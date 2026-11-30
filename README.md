@@ -11,7 +11,7 @@ The foundation includes:
 - FastAPI service with a health endpoint and interactive API documentation.
 - SQLite database for account and Android-instance records.
 - Account-to-instance assignments with database-enforced one-active-assignment limits, release controls, and retained assignment history.
-- Browser dashboard for registering accounts and instances, viewing records, and creating assignments.
+- Browser dashboard for registering accounts and instances, viewing records, creating assignments, and changing account lifecycle status (active, paused, archived).
 - Account activity log for stamina, rallies, event points, upgrades, and notes, with timezone-aware ISO 8601 timestamps.
 - Activity summary endpoint with grouped counts, summed amounts, and latest activity timestamps.
 - API tests covering registry operations and activity logging.
@@ -43,7 +43,7 @@ python -m unittest discover -s tests -v
 ## API
 
 - `GET /health`
-- `POST /api/accounts` and `GET /api/accounts`
+- `POST /api/accounts`, `GET /api/accounts`, and `PATCH /api/accounts/{account_id}/status` (`active`, `paused`, or `archived`)
 - `POST /api/instances` and `GET /api/instances`
 - `POST /api/assignments`, `GET /api/assignments`, `POST /api/assignments/{assignment_id}/release`, and `GET /api/assignments/history` (optional `limit`, 1–500)
 - `POST /api/activity` and `GET /api/activity` (optional `account_id`, `limit` query parameters)
