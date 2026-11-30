@@ -60,3 +60,7 @@ def connect(db_path: str | Path | None = None) -> sqlite3.Connection:
 def initialize_database(db_path: str | Path | None = None) -> None:
     with connect(db_path) as connection:
         connection.executescript(SCHEMA)
+        # Additive migration for databases created before instance heartbeats existed.
+        columns = {row['name'] for row in connection.execute('PRAGMA table_info(android_instances)')}
+        if 'last_seen_at' not in columns:
+            connection.execute('ALTER TABLE android_instances ADD COLUMN last_seen_at TEXT')
