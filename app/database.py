@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS android_instances (
  status TEXT NOT NULL DEFAULT 'planned'
  CHECK(status IN ('planned','provisioning','online','offline','error')),
  endpoint TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
- last_seen_at TEXT, heartbeat_token_hash TEXT
+ last_seen_at TEXT, heartbeat_token_hash TEXT, runtime_seen_at TEXT
 );
 CREATE TABLE IF NOT EXISTS assignments (
  id TEXT PRIMARY KEY,
@@ -67,3 +67,5 @@ def initialize_database(db_path: str | Path | None = None) -> None:
             connection.execute('ALTER TABLE android_instances ADD COLUMN last_seen_at TEXT')
         if 'heartbeat_token_hash' not in columns:
             connection.execute('ALTER TABLE android_instances ADD COLUMN heartbeat_token_hash TEXT')
+        if 'runtime_seen_at' not in columns:
+            connection.execute('ALTER TABLE android_instances ADD COLUMN runtime_seen_at TEXT')
