@@ -119,7 +119,10 @@ class RegistryTests(unittest.TestCase):
 
     def test_reconcile_marks_stale_heartbeat_offline(self):
         instance = self.client.post('/api/instances', json={'name':'android-stale'}).json()
-        self.client.post('/api/instances/' + instance['id'] + '/heartbeat')
+        token = self.client.post('/api/instances/' + instance['id'] + '/heartbeat-token').json()['heartbeat_token']
+        heartbeat = TestClient(app, headers={'Authorization': 'Bearer ' + token}).post(
+            '/api/instances/' + instance['id'] + '/heartbeat')
+        self.assertEqual(heartbeat.status_code, 200)
         db_path = Path(os.environ['MONKEY_BOT_DB'])
         with sqlite3.connect(db_path) as db:
             db.execute("UPDATE android_instances SET last_seen_at='2020-01-01T00:00:00+00:00' WHERE id=?",
