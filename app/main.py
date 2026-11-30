@@ -168,5 +168,28 @@ def list_activity(account_id: str | None = None, limit: int = 100):
                 ORDER BY x.occurred_at DESC LIMIT ?''', (limit,)).fetchall()
     return [dict(row) for row in rows]
 
+
+@app.get('/api/activity/summary')
+def activity_summary(account_id: str | None = None):
+    """Return aggregate activity totals without exposing account secrets."""
+    with connect() as db:
+        where = 'WHERE account_id=?' if account_id else ''
+        params = (account_id,) if account_id else ()
+        rows = db.execute(f'''SELECT account_id, activity_type,
+            COUNT(*) AS entries,
+            COALESCE(SUM(amount), 0) AS total_amount,
+            MAX(occurred_at) AS last_occurred_at
+            FROM account_activity {where}
+            GROUP BY account_id, activity_type
+            ORDER BY account_id, activity_type''', params).fetchall()
+        totals = db.execute(f'''SELECT COUNT(*) AS entries,
+            COALESCE(SUM(amount), 0) AS total_amount
+            FROM account_activity {where}''', params).fetchone()
+    return {
+        'entries': totals['entries'],
+        'total_amount': totals['total_amount'],
+        'by_account_and_type': [dict(row) for row in rows],
+    }
+
 # Keep the dashboard mount last so it cannot shadow API routes.
 app.mount('/', StaticFiles(directory=Path(__file__).parent / 'static', html=True), name='dashboard')
