@@ -13,6 +13,7 @@ The foundation includes:
 - Account-to-instance assignments with database-enforced one-active-assignment limits.
 - Browser dashboard for registering accounts and instances, viewing records, and creating assignments.
 - Account activity log for stamina, rallies, event points, upgrades, and notes, with timezone-aware ISO 8601 timestamps.
+- Activity summary endpoint with grouped counts, summed amounts, and latest activity timestamps.
 - API tests covering registry operations and activity logging.
 
 The Android runtime, VPN integration, and scheduling workers are not implemented yet. API bearer-token authentication now protects data endpoints and interactive API documentation. Hosting is not assumed to be provisioned. Tests are present but should be run in a clean local environment before deployment.
@@ -46,6 +47,7 @@ python -m unittest discover -s tests -v
 - `POST /api/instances` and `GET /api/instances`
 - `POST /api/assignments` and `GET /api/assignments`
 - `POST /api/activity` and `GET /api/activity` (optional `account_id`, `limit` query parameters)
+- `GET /api/activity/summary` (optional `account_id` query parameter)
 
 Activity types: `stamina`, `rally`, `event_points`, `upgrade`, and `note`.
 
