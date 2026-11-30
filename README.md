@@ -90,6 +90,36 @@ python scripts/instance_heartbeat.py
 
 The agent checks in every 60 seconds by default and retries on the next interval after failures. Remote URLs must use HTTPS; plain HTTP is accepted only for localhost/loopback development. Keep the token private. Rotating it in the dashboard invalidates the previous token. The agent is a prototype and has not been installed on a provisioned Android runtime.
 
+### Run the agent as a Linux service (systemd)
+
+For a Linux Android-hosting VM that uses systemd, the repository includes
+`services/monkey-bot-heartbeat.service`. After placing the project at
+`/opt/monkey-bot`, creating a dedicated `monkeybot` system user, and creating
+its virtual environment, create the private environment file:
+
+```bash
+sudo install -d -m 700 -o root -g root /etc/monkey-bot
+sudo sh -c 'umask 077; cat > /etc/monkey-bot/heartbeat.env' <<'EOF'
+MONKEY_BOT_URL=https://your-secure-monkey-bot-host
+MONKEY_BOT_INSTANCE_ID=your-instance-id
+MONKEY_BOT_HEARTBEAT_TOKEN=your-one-time-instance-token
+MONKEY_BOT_HEARTBEAT_INTERVAL=60
+MONKEY_BOT_HEARTBEAT_TIMEOUT=10
+EOF
+sudo chmod 600 /etc/monkey-bot/heartbeat.env
+sudo install -m 644 services/monkey-bot-heartbeat.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now monkey-bot-heartbeat
+sudo systemctl status monkey-bot-heartbeat
+```
+
+The environment file contains the instance credential and must remain readable
+only by root. The service runs as the dedicated `monkeybot` user, restarts
+after failures, and applies systemd filesystem/kernel hardening. Adapt paths and
+ownership if your installation differs. This unit is for Linux hosts with
+systemd; it is not an Android APK or an Android-runtime installer. Do not install
+it until the remote Monkey Bot endpoint is deployed behind HTTPS.
+
 ## Security status
 
 Bearer-token authentication is now implemented for API data routes and API documentation. This is a single shared admin token, not multi-user or role-based authorization. Keep the service local until HTTPS, firewall restrictions, secure secret handling, and deployment hardening are configured. Never expose it directly to the public internet.
