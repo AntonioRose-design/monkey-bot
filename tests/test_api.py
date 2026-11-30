@@ -19,6 +19,11 @@ class RegistryTests(unittest.TestCase):
         os.environ.pop('MONKEY_BOT_API_TOKEN', None)
         self.temp.cleanup()
 
+    def set_instance_online(self, instance_id):
+        response = self.client.patch('/api/instances/' + instance_id + '/status',
+                                     json={'status': 'online'})
+        self.assertEqual(response.status_code, 200)
+
     def test_api_rejects_missing_token(self):
         response = TestClient(app).get('/api/accounts')
         self.assertEqual(response.status_code, 401)
@@ -38,6 +43,7 @@ class RegistryTests(unittest.TestCase):
         instance = self.client.post('/api/instances', json={'name':'android-01','provider':'ZMTO'})
         self.assertEqual(account.status_code, 201)
         self.assertEqual(instance.status_code, 201)
+        self.set_instance_online(instance.json()['id'])
         assigned = self.client.post('/api/assignments', json={
             'account_id':account.json()['id'], 'instance_id':instance.json()['id']})
         self.assertEqual(assigned.status_code, 201)
@@ -47,6 +53,8 @@ class RegistryTests(unittest.TestCase):
         account = self.client.post('/api/accounts', json={'label':'Main nest'}).json()
         first = self.client.post('/api/instances', json={'name':'android-01'}).json()
         second = self.client.post('/api/instances', json={'name':'android-02'}).json()
+        self.set_instance_online(first['id'])
+        self.set_instance_online(second['id'])
         self.assertEqual(self.client.post('/api/assignments', json={'account_id':account['id'],'instance_id':first['id']}).status_code, 201)
         conflict = self.client.post('/api/assignments', json={'account_id':account['id'],'instance_id':second['id']})
         self.assertEqual(conflict.status_code, 409)
@@ -70,10 +78,38 @@ class RegistryTests(unittest.TestCase):
         })
         self.assertEqual(response.status_code, 409)
 
+    def test_only_online_instances_can_receive_new_assignments(self):
+        account = self.client.post('/api/accounts', json={'label':'Availability test'}).json()
+        instance = self.client.post('/api/instances', json={'name':'android-not-ready'}).json()
+        response = self.client.post('/api/assignments', json={
+            'account_id': account['id'], 'instance_id': instance['id']
+        })
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()['detail'],
+                         'Only online Android instances can receive new assignments')
+        self.set_instance_online(instance['id'])
+        assigned = self.client.post('/api/assignments', json={
+            'account_id': account['id'], 'instance_id': instance['id']
+        })
+        self.assertEqual(assigned.status_code, 201)
+
+    def test_offline_instance_cannot_receive_new_assignment(self):
+        account = self.client.post('/api/accounts', json={'label':'Offline test'}).json()
+        instance = self.client.post('/api/instances', json={'name':'android-offline'}).json()
+        self.set_instance_online(instance['id'])
+        self.client.patch('/api/instances/' + instance['id'] + '/status',
+                          json={'status':'offline'})
+        response = self.client.post('/api/assignments', json={
+            'account_id': account['id'], 'instance_id': instance['id']
+        })
+        self.assertEqual(response.status_code, 409)
+
     def test_release_assignment_preserves_history_and_frees_instance(self):
         account = self.client.post('/api/accounts', json={'label':'Main nest'}).json()
         first = self.client.post('/api/instances', json={'name':'android-01'}).json()
         second = self.client.post('/api/instances', json={'name':'android-02'}).json()
+        self.set_instance_online(first['id'])
+        self.set_instance_online(second['id'])
         assigned = self.client.post('/api/assignments', json={
             'account_id': account['id'], 'instance_id': first['id']
         }).json()
@@ -96,6 +132,7 @@ class RegistryTests(unittest.TestCase):
     def test_release_assignment_twice_returns_409(self):
         account = self.client.post('/api/accounts', json={'label':'Main nest'}).json()
         instance = self.client.post('/api/instances', json={'name':'android-01'}).json()
+        self.set_instance_online(instance['id'])
         assigned = self.client.post('/api/assignments', json={
             'account_id': account['id'], 'instance_id': instance['id']
         }).json()
