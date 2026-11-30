@@ -1,0 +1,100 @@
+"""Minimal per-instance Monkey Bot heartbeat client.
+
+This agent only reports runtime health. It does not interact with game accounts.
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+from dataclasses import dataclass
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote, urlparse
+from urllib.request import Request, urlopen
+
+
+@dataclass(frozen=True)
+class Config:
+    base_url: str
+    instance_id: str
+    token: str
+    interval_seconds: int = 60
+    timeout_seconds: int = 10
+
+    @classmethod
+    def from_env(cls) -> "Config":
+        base_url = os.environ.get("MONKEY_BOT_URL", "").strip().rstrip("/")
+        instance_id = os.environ.get("MONKEY_BOT_INSTANCE_ID", "").strip()
+        token = os.environ.get("MONKEY_BOT_HEARTBEAT_TOKEN", "").strip()
+        if not base_url or not instance_id or not token:
+            raise ValueError(
+                "Set MONKEY_BOT_URL, MONKEY_BOT_INSTANCE_ID, and "
+                "MONKEY_BOT_HEARTBEAT_TOKEN."
+            )
+        parsed = urlparse(base_url)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise ValueError("MONKEY_BOT_URL must be an absolute HTTP(S) URL.")
+        if parsed.scheme != "https" and parsed.hostname not in {"localhost", "127.0.0.1", "::1"}:
+            raise ValueError("Use HTTPS except for local loopback testing.")
+        try:
+            interval = int(os.environ.get("MONKEY_BOT_HEARTBEAT_INTERVAL", "60"))
+            timeout = int(os.environ.get("MONKEY_BOT_HEARTBEAT_TIMEOUT", "10"))
+        except ValueError as exc:
+            raise ValueError("Heartbeat interval and timeout must be integers.") from exc
+        if not 15 <= interval <= 3600:
+            raise ValueError("Heartbeat interval must be between 15 and 3600 seconds.")
+        if not 1 <= timeout <= 60:
+            raise ValueError("Heartbeat timeout must be between 1 and 60 seconds.")
+        return cls(base_url, instance_id, token, interval, timeout)
+
+
+def send_heartbeat(config: Config) -> dict:
+    url = (
+        f"{config.base_url}/api/instances/"
+        f"{quote(config.instance_id, safe='')}/heartbeat"
+    )
+    request = Request(
+        url,
+        data=b"{}",
+        headers={
+            "Authorization": f"Bearer {config.token}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        },
+        method="POST",
+    )
+    with urlopen(request, timeout=config.timeout_seconds) as response:
+        if response.status < 200 or response.status >= 300:
+            raise RuntimeError(f"Heartbeat returned HTTP {response.status}.")
+        return json.loads(response.read().decode("utf-8"))
+
+
+def run(config: Config) -> None:
+    while True:
+        try:
+            result = send_heartbeat(config)
+            print(
+                f"Heartbeat accepted for instance {result.get('id', config.instance_id)}.",
+                flush=True,
+            )
+        except (HTTPError, URLError, TimeoutError, OSError, ValueError, RuntimeError) as exc:
+            # Do not print request headers or credentials.
+            status = getattr(exc, "code", None)
+            detail = f"HTTP {status}" if status else type(exc).__name__
+            print(f"Heartbeat failed ({detail}); will retry.", file=sys.stderr, flush=True)
+        time.sleep(config.interval_seconds)
+
+
+def main() -> int:
+    try:
+        config = Config.from_env()
+    except ValueError as exc:
+        print(f"Configuration error: {exc}", file=sys.stderr)
+        return 2
+    run(config)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
