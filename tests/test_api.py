@@ -63,6 +63,20 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(history.json()[0]['amount'], 18000)
         self.assertEqual(history.json()[0]['activity_type'], 'rally')
 
+    def test_activity_summary_aggregates_amounts(self):
+        account = self.client.post('/api/accounts', json={'label':'THC nest'}).json()
+        for amount in (12000, 18000):
+            response = self.client.post('/api/activity', json={
+                'account_id': account['id'], 'activity_type': 'rally',
+                'amount': amount
+            })
+            self.assertEqual(response.status_code, 201)
+        summary = self.client.get('/api/activity/summary').json()
+        self.assertEqual(summary['entries'], 2)
+        self.assertEqual(summary['total_amount'], 30000)
+        self.assertEqual(summary['by_account_and_type'][0]['entries'], 2)
+        self.assertEqual(summary['by_account_and_type'][0]['total_amount'], 30000)
+
     def test_activity_rejects_invalid_timestamp(self):
         account = self.client.post('/api/accounts', json={'label':'THF nest'}).json()
         response = self.client.post('/api/activity', json={
