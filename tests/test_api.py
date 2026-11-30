@@ -77,6 +77,25 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(summary['by_account_and_type'][0]['entries'], 2)
         self.assertEqual(summary['by_account_and_type'][0]['total_amount'], 30000)
 
+    def test_activity_summary_can_filter_by_type(self):
+        account = self.client.post('/api/accounts', json={'label':'THC nest'}).json()
+        for kind, amount in (('rally', 18000), ('stamina', 25)):
+            response = self.client.post('/api/activity', json={
+                'account_id': account['id'], 'activity_type': kind, 'amount': amount
+            })
+            self.assertEqual(response.status_code, 201)
+        summary = self.client.get('/api/activity/summary', params={
+            'account_id': account['id'], 'activity_type': 'rally'
+        })
+        self.assertEqual(summary.status_code, 200)
+        self.assertEqual(summary.json()['entries'], 1)
+        self.assertEqual(summary.json()['total_amount'], 18000)
+        self.assertEqual(summary.json()['by_account_and_type'][0]['activity_type'], 'rally')
+
+    def test_activity_summary_rejects_unknown_type(self):
+        response = self.client.get('/api/activity/summary', params={'activity_type': 'password'})
+        self.assertEqual(response.status_code, 422)
+
     def test_activity_rejects_invalid_timestamp(self):
         account = self.client.post('/api/accounts', json={'label':'THF nest'}).json()
         response = self.client.post('/api/activity', json={
