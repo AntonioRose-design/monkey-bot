@@ -9,14 +9,14 @@ Monkey Bot is being developed as a browser-accessible control center for managin
 The foundation includes:
 
 - FastAPI service with a health endpoint and interactive API documentation.
-- SQLite database for account and Android-instance records.
+- SQLite database for account and Android-instance records, including additive migration support for instance check-in timestamps.
 - Account-to-instance assignments with database-enforced one-active-assignment limits, release controls, retained assignment history, active-account-only checks, and online-instance-only assignment checks.
-- Browser dashboard for registering accounts and instances, viewing records, creating assignments, and changing account and instance lifecycle statuses.
+- Browser dashboard for registering accounts and instances, viewing records, creating assignments, changing lifecycle statuses, and viewing each instance's last check-in.
 - Account activity log for stamina, rallies, event points, upgrades, and notes, with timezone-aware ISO 8601 timestamps.
 - Activity summary endpoint with grouped counts, summed amounts, and latest activity timestamps.
 - API tests covering registry operations and activity logging.
 
-The Android runtime, VPN integration, and scheduling workers are not implemented yet. API bearer-token authentication now protects data endpoints and interactive API documentation. Hosting is not assumed to be provisioned. Tests are present but should be run in a clean local environment before deployment.
+A heartbeat API now lets an instance agent check in, mark itself online, and record its last-seen time; an actual Android runtime/agent, automatic missed-heartbeat detection, VPN integration, and scheduling workers are not implemented yet. API bearer-token authentication now protects data endpoints and interactive API documentation. Hosting is not assumed to be provisioned. Tests are present but should be run in a clean local environment before deployment.
 
 ## Run locally
 
@@ -44,7 +44,7 @@ python -m unittest discover -s tests -v
 
 - `GET /health`
 - `POST /api/accounts`, `GET /api/accounts`, and `PATCH /api/accounts/{account_id}/status` (`active`, `paused`, or `archived`)
-- `POST /api/instances`, `GET /api/instances`, and `PATCH /api/instances/{instance_id}/status` (`planned`, `provisioning`, `online`, `offline`, or `error`)
+- `POST /api/instances`, `GET /api/instances`, `PATCH /api/instances/{instance_id}/status` (`planned`, `provisioning`, `online`, `offline`, or `error`), and `POST /api/instances/{instance_id}/heartbeat`
 - `POST /api/assignments` (requires an active account and online instance), `GET /api/assignments`, `POST /api/assignments/{assignment_id}/release`, and `GET /api/assignments/history` (optional `limit`, 1–500)
 - `POST /api/activity` and `GET /api/activity` (optional `account_id`, `limit` query parameters)
 - `GET /api/activity/summary` (optional `account_id` query parameter)
