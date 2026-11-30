@@ -25,6 +25,7 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px 7px
 <div class="stat"><small>Android instances</small><strong id="instance-count">—</strong></div>
 <div class="stat"><small>Active assignments</small><strong id="assignment-count">—</strong></div>
 </section>
+<div class="panel" style="margin:16px 0"><h2>Dashboard access</h2><form id="token-form"><input id="api-token" type="password" autocomplete="off" placeholder="API access token" required><button type="submit">Unlock dashboard</button></form><p class="muted">Token is kept only in this browser tab and cleared when the tab session ends.</p></div>
 <div id="message" role="status"></div>
 <section class="grid">
 <div class="panel"><h2>Add account</h2><form id="account-form">
@@ -56,7 +57,10 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px 7px
 <script>
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-async function api(path,options={}){const r=await fetch(path,{...options,headers:{'Content-Type':'application/json',...(options.headers||{})}});const data=await r.json().catch(()=>({}));if(!r.ok)throw new Error(data.detail||'Request failed');return data}
+let apiToken=sessionStorage.getItem('monkeyBotApiToken')||'';
+$('api-token').value=apiToken;
+$('token-form').addEventListener('submit',async e=>{e.preventDefault();apiToken=$('api-token').value;sessionStorage.setItem('monkeyBotApiToken',apiToken);try{await refresh();message('Dashboard unlocked.')}catch(err){message(err.message)}});
+async function api(path,options={}){const r=await fetch(path,{...options,headers:{'Content-Type':'application/json','Authorization':'Bearer '+apiToken,...(options.headers||{})}});const data=await r.json().catch(()=>({}));if(!r.ok)throw new Error(data.detail||'Request failed');return data}
 function formData(form){return Object.fromEntries(new FormData(form).entries())}
 function rows(target,items,render,cols=3){$(target).innerHTML=items.length?items.map(render).join(''):'<tr><td colspan="'+cols+'" class="muted">Nothing here yet</td></tr>'}
 async function refresh(){const [a,i,x,log]=await Promise.all([api('/api/accounts'),api('/api/instances'),api('/api/assignments'),api('/api/activity?limit=50')]);
@@ -74,5 +78,5 @@ $('account-form').addEventListener('submit',async e=>{e.preventDefault();try{awa
 $('instance-form').addEventListener('submit',async e=>{e.preventDefault();try{await api('/api/instances',{method:'POST',body:JSON.stringify(formData(e.target))});e.target.reset();message('Instance registered.');await refresh()}catch(err){message(err.message)}});
 $('assignment-form').addEventListener('submit',async e=>{e.preventDefault();try{await api('/api/assignments',{method:'POST',body:JSON.stringify(formData(e.target))});message('Assignment created.');await refresh()}catch(err){message(err.message)}});
 $('activity-form').addEventListener('submit',async e=>{e.preventDefault();try{const data=formData(e.target);data.amount=data.amount===''?null:Number(data.amount);await api('/api/activity',{method:'POST',body:JSON.stringify(data)});e.target.reset();message('Activity saved.');await refresh()}catch(err){message(err.message)}});
-refresh().catch(err=>message('Dashboard could not load: '+err.message));
+if(apiToken){refresh().catch(err=>message('Dashboard could not load: '+err.message))}else{message('Enter your API access token to unlock the dashboard.')}
 </script></body></html>
