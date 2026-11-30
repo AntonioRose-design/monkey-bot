@@ -1,6 +1,7 @@
-"""Initial Monkey Bot API: account and Android instance registry."""
+"""Monkey Bot API for account registry and activity logging."""
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Literal
 from uuid import uuid4
 from fastapi import FastAPI, HTTPException, status
 from fastapi.staticfiles import StaticFiles
@@ -8,7 +9,7 @@ from pydantic import BaseModel, Field
 from sqlite3 import IntegrityError
 from .database import connect, initialize_database
 
-app = FastAPI(title='Monkey Bot API', version='0.2.0')
+app = FastAPI(title='Monkey Bot API', version='0.3.0')
 
 @app.on_event('startup')
 def startup():
@@ -32,9 +33,16 @@ class AssignmentCreate(BaseModel):
     account_id: str
     instance_id: str
 
+class ActivityCreate(BaseModel):
+    account_id: str
+    activity_type: Literal['stamina', 'rally', 'event_points', 'upgrade', 'note']
+    amount: float | None = Field(default=None, ge=0, le=1_000_000_000_000)
+    details: str | None = Field(default=None, max_length=1000)
+    occurred_at: str | None = Field(default=None, max_length=40)
+
 @app.get('/health')
 def health():
-    return {'status': 'ok', 'service': 'monkey-bot-api', 'version': '0.2.0'}
+    return {'status': 'ok', 'service': 'monkey-bot-api', 'version': '0.3.0'}
 
 @app.post('/api/accounts', status_code=status.HTTP_201_CREATED)
 def create_account(payload: AccountCreate):
@@ -93,6 +101,40 @@ def list_assignments():
           FROM assignments a JOIN accounts ac ON ac.id=a.account_id
           JOIN android_instances i ON i.id=a.instance_id
           WHERE a.released_at IS NULL ORDER BY a.assigned_at''').fetchall()
+    return [dict(row) for row in rows]
+
+@app.post('/api/activity', status_code=status.HTTP_201_CREATED)
+def create_activity(payload: ActivityCreate):
+    with connect() as db:
+        if not db.execute('SELECT id FROM accounts WHERE id=?', (payload.account_id,)).fetchone():
+            raise HTTPException(404, 'Account not found')
+        record = {
+            'id': str(uuid4()),
+            'account_id': payload.account_id,
+            'activity_type': payload.activity_type,
+            'amount': payload.amount,
+            'details': payload.details.strip() if payload.details else None,
+            'occurred_at': payload.occurred_at or now(),
+            'created_at': now(),
+        }
+        db.execute('''INSERT INTO account_activity
+            (id,account_id,activity_type,amount,details,occurred_at,created_at)
+            VALUES(:id,:account_id,:activity_type,:amount,:details,:occurred_at,:created_at)''', record)
+    return record
+
+@app.get('/api/activity')
+def list_activity(account_id: str | None = None, limit: int = 100):
+    if limit < 1 or limit > 500:
+        raise HTTPException(422, 'limit must be between 1 and 500')
+    with connect() as db:
+        if account_id:
+            rows = db.execute('''SELECT x.*,a.label AS account_label FROM account_activity x
+                JOIN accounts a ON a.id=x.account_id WHERE x.account_id=?
+                ORDER BY x.occurred_at DESC LIMIT ?''', (account_id, limit)).fetchall()
+        else:
+            rows = db.execute('''SELECT x.*,a.label AS account_label FROM account_activity x
+                JOIN accounts a ON a.id=x.account_id
+                ORDER BY x.occurred_at DESC LIMIT ?''', (limit,)).fetchall()
     return [dict(row) for row in rows]
 
 # Keep the dashboard mount last so it cannot shadow API routes.
