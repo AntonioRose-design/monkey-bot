@@ -6,16 +6,16 @@ Monkey Bot is being developed as a browser-accessible control center for managin
 
 ## Current development status
 
-The initial foundation now includes:
+The foundation includes:
 
 - FastAPI service with a health endpoint and interactive API documentation.
 - SQLite database for account and Android-instance records.
 - Account-to-instance assignments with database-enforced one-active-assignment limits.
-- Environment-based database path configuration.
 - Browser dashboard for registering accounts and instances, viewing records, and creating assignments.
-- Basic API tests for health, creation, assignment, and duplicate-assignment protection.
+- Account activity log for stamina, rallies, event points, upgrades, and notes.
+- API tests covering registry operations and activity logging.
 
-The Android runtime, VPN integration, authentication, and scheduling workers are not implemented yet. Hosting is not assumed to be provisioned.
+The Android runtime, VPN integration, authentication, and scheduling workers are not implemented yet. Hosting is not assumed to be provisioned. Tests are present but should be run in a clean local environment before deployment.
 
 ## Run locally
 
@@ -37,12 +37,15 @@ Run tests with:
 python -m unittest discover -s tests -v
 ```
 
-## Initial API
+## API
 
 - `GET /health`
 - `POST /api/accounts` and `GET /api/accounts`
 - `POST /api/instances` and `GET /api/instances`
 - `POST /api/assignments` and `GET /api/assignments`
+- `POST /api/activity` and `GET /api/activity` (optional `account_id`, `limit` query parameters)
+
+Activity types: `stamina`, `rally`, `event_points`, `upgrade`, and `note`.
 
 The registry stores account labels and optional reference text only. Do not put game passwords, email passwords, VPN credentials, or access tokens in account records or notes. A dedicated encrypted secret-management design must be implemented before credentials are supported.
 
@@ -53,8 +56,8 @@ The current dashboard and API have no login or role-based authorization. They ar
 ## Planned stages
 
 1. Core registry and configuration (implemented).
-2. Browser dashboard (initial version implemented; needs authentication before remote use).
-3. Account activity and event tracking.
+2. Browser dashboard (initial local version implemented; needs authentication before remote use).
+3. Account activity and event tracking (initial logging implemented).
 4. Android runtime provisioning and remote access.
 5. Per-instance VPN configuration and health monitoring.
 6. Scheduling, notifications, and additional permitted task workflows.
