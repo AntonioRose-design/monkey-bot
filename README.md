@@ -10,7 +10,7 @@ The foundation includes:
 
 - FastAPI service with a health endpoint and interactive API documentation.
 - SQLite database for account and Android-instance records.
-- Account-to-instance assignments with database-enforced one-active-assignment limits.
+- Account-to-instance assignments with database-enforced one-active-assignment limits, release controls, and retained assignment history.
 - Browser dashboard for registering accounts and instances, viewing records, and creating assignments.
 - Account activity log for stamina, rallies, event points, upgrades, and notes, with timezone-aware ISO 8601 timestamps.
 - Activity summary endpoint with grouped counts, summed amounts, and latest activity timestamps.
@@ -45,7 +45,7 @@ python -m unittest discover -s tests -v
 - `GET /health`
 - `POST /api/accounts` and `GET /api/accounts`
 - `POST /api/instances` and `GET /api/instances`
-- `POST /api/assignments` and `GET /api/assignments`
+- `POST /api/assignments`, `GET /api/assignments`, `POST /api/assignments/{assignment_id}/release`, and `GET /api/assignments/history` (optional `limit`, 1–500)
 - `POST /api/activity` and `GET /api/activity` (optional `account_id`, `limit` query parameters)
 - `GET /api/activity/summary` (optional `account_id` query parameter)
 
@@ -64,9 +64,10 @@ Bearer-token authentication is now implemented for API data routes and API docum
 1. Core registry and configuration (implemented).
 2. Browser dashboard (initial local version implemented; needs authentication before remote use).
 3. Account activity and event tracking (initial logging implemented).
-4. Android runtime provisioning and remote access.
-5. Per-instance VPN configuration and health monitoring.
-6. Scheduling, notifications, and additional permitted task workflows.
+4. Account and instance lifecycle management (assignment release/history implemented; account status controls remain).
+5. Android runtime provisioning and remote access.
+6. Per-instance VPN configuration and health monitoring.
+7. Scheduling, notifications, and additional permitted task workflows.
 
 ## Design principles
 
