@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Monkey Bot · Control Center</title>
+<style>
+:root{color-scheme:dark;--bg:#10150f;--panel:#1a2318;--line:#34432f;--text:#edf2e8;--muted:#aab7a0;--green:#a6c96a;--yellow:#e4c66b}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px system-ui,sans-serif}
+header{padding:28px max(22px,calc((100% - 1100px)/2));border-bottom:1px solid var(--line);background:#151d13}
+h1{margin:0;font-size:27px}header p{color:var(--muted);margin:6px 0 0}.wrap{max-width:1100px;margin:28px auto;padding:0 20px}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}.panel,.stat{background:var(--panel);border:1px solid var(--line);border-radius:13px;padding:18px}
+.stat small{color:var(--muted)}.stat strong{display:block;font-size:30px;margin-top:6px;color:var(--green)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:18px}h2{font-size:18px;margin:0 0 14px}
+form{display:grid;gap:10px}input,select,button{font:inherit;border-radius:8px;padding:10px 12px;border:1px solid var(--line);background:#111910;color:var(--text)}
+button{background:var(--green);color:#17200f;border:0;font-weight:700;cursor:pointer}button:hover{filter:brightness(1.08)}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px 7px;border-bottom:1px solid var(--line);font-size:13px}th{color:var(--muted)}
+.table-wrap{overflow-x:auto}.wide{grid-column:1/-1}.muted{color:var(--muted)}#message{margin:14px 0;color:var(--yellow);min-height:20px}
+@media(max-width:700px){.stats,.grid{grid-template-columns:1fr}.wide{grid-column:auto}}
+</style></head>
+<body>
+<header><h1>🐒 Monkey Bot</h1><p>Control Center · Account and Android instance registry</p></header>
+<main class="wrap">
+<section class="stats">
+<div class="stat"><small>Tracked accounts</small><strong id="account-count">—</strong></div>
+<div class="stat"><small>Android instances</small><strong id="instance-count">—</strong></div>
+<div class="stat"><small>Active assignments</small><strong id="assignment-count">—</strong></div>
+</section>
+<div id="message" role="status"></div>
+<section class="grid">
+<div class="panel"><h2>Add account</h2><form id="account-form">
+<input name="label" placeholder="Account label (e.g. Main nest)" required maxlength="80">
+<input name="game_server" placeholder="Game server (optional)" maxlength="80">
+<input name="account_reference" placeholder="Non-secret account reference (optional)" maxlength="120">
+<button type="submit">Save account</button></form></div>
+<div class="panel"><h2>Register Android instance</h2><form id="instance-form">
+<input name="name" placeholder="Instance name (e.g. android-01)" required maxlength="80">
+<input name="provider" placeholder="Provider (e.g. ZMTO)" maxlength="80">
+<input name="region" placeholder="Region (optional)" maxlength="80">
+<button type="submit">Register instance</button></form></div>
+<div class="panel wide"><h2>Assign account to instance</h2><form id="assignment-form">
+<select name="account_id" id="account-select" required><option value="">Choose account</option></select>
+<select name="instance_id" id="instance-select" required><option value="">Choose instance</option></select>
+<button type="submit">Create assignment</button></form></div>
+<div class="panel"><h2>Accounts</h2><div class="table-wrap"><table><thead><tr><th>Label</th><th>Server</th><th>Status</th></tr></thead><tbody id="accounts"></tbody></table></div></div>
+<div class="panel"><h2>Android instances</h2><div class="table-wrap"><table><thead><tr><th>Name</th><th>Provider</th><th>Status</th></tr></thead><tbody id="instances"></tbody></table></div></div>
+<div class="panel wide"><h2>Active assignments</h2><div class="table-wrap"><table><thead><tr><th>Account</th><th>Instance</th><th>Assigned</th></tr></thead><tbody id="assignments"></tbody></table></div></div>
+<p class="muted wide">Security note: never enter passwords, email credentials, VPN keys, or access tokens here. This first dashboard is intended for local development; do not expose it to the public internet until authentication and authorization are implemented.</p>
+</section></main>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+async function api(path,options={}){const r=await fetch(path,{...options,headers:{'Content-Type':'application/json',...(options.headers||{})}});const data=await r.json().catch(()=>({}));if(!r.ok)throw new Error(data.detail||'Request failed');return data}
+function formData(form){return Object.fromEntries(new FormData(form).entries())}
+function rows(target,items,render){$(target).innerHTML=items.length?items.map(render).join(''):'<tr><td colspan="3" class="muted">Nothing here yet</td></tr>'}
+async function refresh(){const [a,i,x]=await Promise.all([api('/api/accounts'),api('/api/instances'),api('/api/assignments')]);
+$('account-count').textContent=a.length;$('instance-count').textContent=i.length;$('assignment-count').textContent=x.length;
+rows('accounts',a,v=>'<tr><td>'+esc(v.label)+'</td><td>'+esc(v.game_server||'—')+'</td><td>'+esc(v.status)+'</td></tr>');
+rows('instances',i,v=>'<tr><td>'+esc(v.name)+'</td><td>'+esc(v.provider||'—')+'</td><td>'+esc(v.status)+'</td></tr>');
+rows('assignments',x,v=>'<tr><td>'+esc(v.account_label)+'</td><td>'+esc(v.instance_name)+'</td><td>'+esc(new Date(v.assigned_at).toLocaleString())+'</td></tr>');
+$('account-select').innerHTML='<option value="">Choose account</option>'+a.map(v=>'<option value="'+esc(v.id)+'">'+esc(v.label)+'</option>').join('');
+$('instance-select').innerHTML='<option value="">Choose instance</option>'+i.map(v=>'<option value="'+esc(v.id)+'">'+esc(v.name)+' · '+esc(v.status)+'</option>').join('');
+}
+function message(text){$('message').textContent=text}
+$('account-form').addEventListener('submit',async e=>{e.preventDefault();try{await api('/api/accounts',{method:'POST',body:JSON.stringify(formData(e.target))});e.target.reset();message('Account saved.');await refresh()}catch(err){message(err.message)}});
+$('instance-form').addEventListener('submit',async e=>{e.preventDefault();try{await api('/api/instances',{method:'POST',body:JSON.stringify(formData(e.target))});e.target.reset();message('Instance registered.');await refresh()}catch(err){message(err.message)}});
+$('assignment-form').addEventListener('submit',async e=>{e.preventDefault();try{await api('/api/assignments',{method:'POST',body:JSON.stringify(formData(e.target))});message('Assignment created.');await refresh()}catch(err){message(err.message)}});
+refresh().catch(err=>message('Dashboard could not load: '+err.message));
+</script></body></html>
