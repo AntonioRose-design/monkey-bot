@@ -173,18 +173,18 @@ def list_activity(account_id: str | None = None, limit: int = 100):
 def activity_summary(account_id: str | None = None):
     """Return aggregate activity totals without exposing account secrets."""
     with connect() as db:
-        where = 'WHERE account_id=?' if account_id else ''
+        where = 'WHERE x.account_id=?' if account_id else ''
         params = (account_id,) if account_id else ()
-        rows = db.execute(f'''SELECT account_id, activity_type,
+        rows = db.execute(f'''SELECT x.account_id, a.label AS account_label, x.activity_type,
             COUNT(*) AS entries,
-            COALESCE(SUM(amount), 0) AS total_amount,
-            MAX(occurred_at) AS last_occurred_at
-            FROM account_activity {where}
-            GROUP BY account_id, activity_type
-            ORDER BY account_id, activity_type''', params).fetchall()
+            COALESCE(SUM(x.amount), 0) AS total_amount,
+            MAX(x.occurred_at) AS last_occurred_at
+            FROM account_activity x JOIN accounts a ON a.id=x.account_id {where}
+            GROUP BY x.account_id, a.label, x.activity_type
+            ORDER BY a.label, x.activity_type''', params).fetchall()
         totals = db.execute(f'''SELECT COUNT(*) AS entries,
-            COALESCE(SUM(amount), 0) AS total_amount
-            FROM account_activity {where}''', params).fetchone()
+            COALESCE(SUM(x.amount), 0) AS total_amount
+            FROM account_activity x {where}''', params).fetchone()
     return {
         'entries': totals['entries'],
         'total_amount': totals['total_amount'],
