@@ -4,6 +4,13 @@ Example: python scripts/reconcile_instance_health.py --stale-after-seconds 300
 """
 import argparse
 import json
+import sys
+from pathlib import Path
+
+# Allow direct execution as: python scripts/reconcile_instance_health.py
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 from app.maintenance import reconcile_stale_instances
 
