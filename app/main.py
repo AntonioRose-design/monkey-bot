@@ -141,8 +141,12 @@ def assign_account(payload: AssignmentCreate):
             raise HTTPException(404, 'Account not found')
         if account['status'] != 'active':
             raise HTTPException(409, 'Only active accounts can be assigned')
-        if not db.execute('SELECT id FROM android_instances WHERE id=?', (payload.instance_id,)).fetchone():
+        instance = db.execute('SELECT id,status FROM android_instances WHERE id=?',
+                                (payload.instance_id,)).fetchone()
+        if not instance:
             raise HTTPException(404, 'Android instance not found')
+        if instance['status'] != 'online':
+            raise HTTPException(409, 'Only online Android instances can receive new assignments')
         try:
             assignment_id = str(uuid4())
             db.execute('INSERT INTO assignments(id,account_id,instance_id,assigned_at) VALUES(?,?,?,?)',
