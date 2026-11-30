@@ -10,7 +10,7 @@ The foundation includes:
 
 - FastAPI service with a health endpoint and interactive API documentation.
 - SQLite database for account and Android-instance records.
-- Account-to-instance assignments with database-enforced one-active-assignment limits, release controls, and retained assignment history.
+- Account-to-instance assignments with database-enforced one-active-assignment limits, release controls, retained assignment history, and active-account-only assignment checks.
 - Browser dashboard for registering accounts and instances, viewing records, creating assignments, and changing account lifecycle status (active, paused, archived).
 - Account activity log for stamina, rallies, event points, upgrades, and notes, with timezone-aware ISO 8601 timestamps.
 - Activity summary endpoint with grouped counts, summed amounts, and latest activity timestamps.
