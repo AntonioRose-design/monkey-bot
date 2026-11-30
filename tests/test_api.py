@@ -39,6 +39,25 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(response.json()['status'], 'ok')
         self.assertEqual(response.json()['version'], '0.4.0')
 
+    def test_instance_health_diagnostics_do_not_expose_token_hash(self):
+        instance = self.client.post('/api/instances', json={'name': 'diagnostic-node'}).json()
+        before = self.client.get('/api/instances/health').json()['instances'][0]
+        self.assertEqual(before['health'], 'not_configured')
+        self.assertNotIn('heartbeat_token_hash', before)
+        issued = self.client.post('/api/instances/' + instance['id'] + '/heartbeat-token')
+        self.assertEqual(issued.status_code, 200)
+        waiting = self.client.get('/api/instances/health').json()['instances'][0]
+        self.assertEqual(waiting['health'], 'waiting_first_checkin')
+        token = issued.json()['heartbeat_token']
+        agent = TestClient(app, headers={'Authorization': 'Bearer ' + token})
+        self.assertEqual(agent.post('/api/instances/' + instance['id'] + '/heartbeat').status_code, 200)
+        healthy = self.client.get('/api/instances/health').json()['instances'][0]
+        self.assertEqual(healthy['health'], 'healthy')
+        self.assertIsNone(healthy.get('heartbeat_token_hash'))
+
+    def test_instance_health_rejects_invalid_threshold(self):
+        self.assertEqual(self.client.get('/api/instances/health?stale_after_seconds=1').status_code, 422)
+
     def test_create_and_assign(self):
         account = self.client.post('/api/accounts', json={'label':'Main nest','game_server':'426'})
         instance = self.client.post('/api/instances', json={'name':'android-01','provider':'ZMTO'})
