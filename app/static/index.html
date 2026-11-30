@@ -64,7 +64,7 @@ $('token-form').addEventListener('submit',async e=>{e.preventDefault();apiToken=
 async function api(path,options={}){const r=await fetch(path,{...options,headers:{'Content-Type':'application/json','Authorization':'Bearer '+apiToken,...(options.headers||{})}});const data=await r.json().catch(()=>({}));if(!r.ok)throw new Error(data.detail||'Request failed');return data}
 function formData(form){return Object.fromEntries(new FormData(form).entries())}
 function rows(target,items,render,cols=3){$(target).innerHTML=items.length?items.map(render).join(''):'<tr><td colspan="'+cols+'" class="muted">Nothing here yet</td></tr>'}
-async function refresh(){const [a,i,x,log]=await Promise.all([api('/api/accounts'),api('/api/instances'),api('/api/assignments'),api('/api/activity?limit=50')]);
+async function refresh(){const selectedSummaryAccount=$('summary-account').value;const selectedSummaryType=$('summary-type').value;const [a,i,x,log]=await Promise.all([api('/api/accounts'),api('/api/instances'),api('/api/assignments'),api('/api/activity?limit=50')]);
 $('account-count').textContent=a.length;$('instance-count').textContent=i.length;$('assignment-count').textContent=x.length;
 rows('accounts',a,v=>'<tr><td>'+esc(v.label)+'</td><td>'+esc(v.game_server||'—')+'</td><td>'+esc(v.status)+'</td></tr>');
 rows('instances',i,v=>'<tr><td>'+esc(v.name)+'</td><td>'+esc(v.provider||'—')+'</td><td>'+esc(v.status)+'</td></tr>');
@@ -73,7 +73,7 @@ const summaryParams=new URLSearchParams();if($('summary-account').value)summaryP
 rows('activity-summary',summary.by_account_and_type,v=>'<tr><td>'+esc(v.account_label)+'</td><td>'+esc(v.activity_type.replace('_',' '))+'</td><td>'+esc(v.entries)+'</td><td>'+esc(v.total_amount)+'</td><td>'+esc(v.last_occurred_at?new Date(v.last_occurred_at).toLocaleString():'—')+'</td></tr>',5);
 rows('activity',log,v=>'<tr><td>'+esc(v.account_label)+'</td><td>'+esc(v.activity_type.replace('_',' '))+'</td><td>'+esc(v.amount??'—')+'</td><td>'+esc(v.details||'—')+'</td><td>'+esc(new Date(v.occurred_at).toLocaleString())+'</td></tr>',5);
 const options='<option value="">Choose account</option>'+a.map(v=>'<option value="'+esc(v.id)+'">'+esc(v.label)+'</option>').join('');
-$('account-select').innerHTML=options;$('activity-account').innerHTML=options;$('summary-account').innerHTML='<option value="">All accounts</option>'+a.map(v=>'<option value="'+esc(v.id)+'">'+esc(v.label)+'</option>').join('');
+$('account-select').innerHTML=options;$('activity-account').innerHTML=options;$('summary-account').innerHTML='<option value="">All accounts</option>'+a.map(v=>'<option value="'+esc(v.id)+'">'+esc(v.label)+'</option>').join('');$('summary-account').value=selectedSummaryAccount;$('summary-type').value=selectedSummaryType;
 $('instance-select').innerHTML='<option value="">Choose instance</option>'+i.map(v=>'<option value="'+esc(v.id)+'">'+esc(v.name)+' · '+esc(v.status)+'</option>').join('');
 }
 $('summary-filter').addEventListener('submit',async e=>{e.preventDefault();try{await refresh()}catch(err){message(err.message)}});
