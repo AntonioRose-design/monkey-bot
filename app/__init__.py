@@ -1,0 +1,1 @@
+"""Monkey Bot application package."""
