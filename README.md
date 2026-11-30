@@ -74,6 +74,22 @@ Set `MONKEY_BOT_API_TOKEN` to a long, random secret before starting the service.
 
 The registry stores account labels and optional reference text only. Do not put game passwords, email passwords, VPN credentials, or access tokens in account records or notes. A dedicated encrypted secret-management design must be implemented before credentials are supported.
 
+## Instance heartbeat agent (prototype)
+
+A small Python check-in client is available at `scripts/instance_heartbeat.py`. It reports only instance health; it does not automate or interact with the game. It requires Python 3.10+ and the standard library.
+
+Generate a per-instance token from that instance's dashboard control, then configure the agent using environment variables (never commit the token):
+
+```bash
+export MONKEY_BOT_URL="https://your-secure-monkey-bot-host"
+export MONKEY_BOT_INSTANCE_ID="your-instance-id"
+export MONKEY_BOT_HEARTBEAT_TOKEN="the-one-time-token-from-the-dashboard"
+export MONKEY_BOT_HEARTBEAT_INTERVAL="60"
+python scripts/instance_heartbeat.py
+```
+
+The agent checks in every 60 seconds by default and retries on the next interval after failures. Remote URLs must use HTTPS; plain HTTP is accepted only for localhost/loopback development. Keep the token private. Rotating it in the dashboard invalidates the previous token. The agent is a prototype and has not been installed on a provisioned Android runtime.
+
 ## Security status
 
 Bearer-token authentication is now implemented for API data routes and API documentation. This is a single shared admin token, not multi-user or role-based authorization. Keep the service local until HTTPS, firewall restrictions, secure secret handling, and deployment hardening are configured. Never expose it directly to the public internet.
