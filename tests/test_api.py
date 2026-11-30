@@ -52,6 +52,22 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(history.json()[0]['amount'], 18000)
         self.assertEqual(history.json()[0]['activity_type'], 'rally')
 
+    def test_activity_rejects_invalid_timestamp(self):
+        account = self.client.post('/api/accounts', json={'label':'THF nest'}).json()
+        response = self.client.post('/api/activity', json={
+            'account_id': account['id'], 'activity_type': 'note',
+            'occurred_at': 'yesterday'
+        })
+        self.assertEqual(response.status_code, 422)
+
+    def test_activity_rejects_timestamp_without_timezone(self):
+        account = self.client.post('/api/accounts', json={'label':'THF nest'}).json()
+        response = self.client.post('/api/activity', json={
+            'account_id': account['id'], 'activity_type': 'note',
+            'occurred_at': '2026-11-30T12:00:00'
+        })
+        self.assertEqual(response.status_code, 422)
+
     def test_activity_requires_existing_account(self):
         response = self.client.post('/api/activity', json={
             'account_id': 'missing', 'activity_type': 'note', 'details': 'test'
