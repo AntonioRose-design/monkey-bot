@@ -188,6 +188,56 @@ def reconcile_instance_health(stale_after_seconds: int = 300):
         raise HTTPException(422, str(exc)) from exc
 
 
+@app.get('/api/instances/health')
+def instance_health(stale_after_seconds: int = 300):
+    """Explain each instance's heartbeat state without exposing credential material."""
+    if stale_after_seconds < 30 or stale_after_seconds > 86400:
+        raise HTTPException(422, 'stale_after_seconds must be between 30 and 86400')
+    current = datetime.now(timezone.utc)
+    with connect() as db:
+        rows = db.execute('''SELECT id,name,provider,region,status,last_seen_at,
+            CASE WHEN heartbeat_token_hash IS NULL OR heartbeat_token_hash='' THEN 0 ELSE 1 END
+            AS heartbeat_configured
+            FROM android_instances ORDER BY created_at,name''').fetchall()
+    instances = []
+    for row in rows:
+        item = dict(row)
+        item['heartbeat_configured'] = bool(item['heartbeat_configured'])
+        item['age_seconds'] = None
+        if not item['heartbeat_configured']:
+            item['health'] = 'not_configured'
+            item['diagnosis'] = 'No heartbeat credential has been generated for this instance.'
+        elif not item['last_seen_at']:
+            item['health'] = 'waiting_first_checkin'
+            item['diagnosis'] = 'Credential exists, but this instance has never checked in.'
+        else:
+            try:
+                seen = datetime.fromisoformat(item['last_seen_at'].replace('Z', '+00:00'))
+                if seen.tzinfo is None or seen.utcoffset() is None:
+                    raise ValueError('timestamp has no timezone')
+                age = max(0, int((current - seen.astimezone(timezone.utc)).total_seconds()))
+            except ValueError:
+                item['health'] = 'invalid_timestamp'
+                item['diagnosis'] = 'Stored check-in timestamp is invalid; inspect the instance record.'
+            else:
+                item['age_seconds'] = age
+                if age <= stale_after_seconds and item['status'] == 'online':
+                    item['health'] = 'healthy'
+                    item['diagnosis'] = 'Recent check-in received.'
+                elif age > stale_after_seconds:
+                    item['health'] = 'overdue'
+                    item['diagnosis'] = 'No recent check-in; verify the agent, network, and endpoint.'
+                else:
+                    item['health'] = 'offline'
+                    item['diagnosis'] = 'Last check-in is recent, but the instance is marked offline.'
+        instances.append(item)
+    counts = {}
+    for item in instances:
+        counts[item['health']] = counts.get(item['health'], 0) + 1
+    return {'stale_after_seconds': stale_after_seconds, 'total': len(instances),
+            'counts': counts, 'instances': instances}
+
+
 @app.post('/api/assignments', status_code=status.HTTP_201_CREATED)
 def assign_account(payload: AssignmentCreate):
     with connect() as db:
