@@ -120,8 +120,11 @@ def list_instances():
 @app.post('/api/assignments', status_code=status.HTTP_201_CREATED)
 def assign_account(payload: AssignmentCreate):
     with connect() as db:
-        if not db.execute('SELECT id FROM accounts WHERE id=?', (payload.account_id,)).fetchone():
+        account = db.execute('SELECT id,status FROM accounts WHERE id=?', (payload.account_id,)).fetchone()
+        if not account:
             raise HTTPException(404, 'Account not found')
+        if account['status'] != 'active':
+            raise HTTPException(409, 'Only active accounts can be assigned')
         if not db.execute('SELECT id FROM android_instances WHERE id=?', (payload.instance_id,)).fetchone():
             raise HTTPException(404, 'Android instance not found')
         try:
