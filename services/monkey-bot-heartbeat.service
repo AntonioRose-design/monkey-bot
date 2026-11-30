@@ -1,0 +1,26 @@
+[Unit]
+Description=Monkey Bot Android instance heartbeat agent
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=monkeybot
+Group=monkeybot
+WorkingDirectory=/opt/monkey-bot
+EnvironmentFile=/etc/monkey-bot/heartbeat.env
+ExecStart=/opt/monkey-bot/.venv/bin/python /opt/monkey-bot/scripts/instance_heartbeat.py
+Restart=always
+RestartSec=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target
