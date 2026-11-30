@@ -69,7 +69,7 @@ $('account-count').textContent=a.length;$('instance-count').textContent=i.length
 rows('accounts',a,v=>'<tr><td>'+esc(v.label)+'</td><td>'+esc(v.game_server||'—')+'</td><td>'+esc(v.status)+'</td></tr>');
 rows('instances',i,v=>'<tr><td>'+esc(v.name)+'</td><td>'+esc(v.provider||'—')+'</td><td>'+esc(v.status)+'</td></tr>');
 rows('assignments',x,v=>'<tr><td>'+esc(v.account_label)+'</td><td>'+esc(v.instance_name)+'</td><td>'+esc(new Date(v.assigned_at).toLocaleString())+'</td></tr>');
-rows('activity-summary',summary.by_account_and_type,v=>'<tr><td>'+esc(v.account_id)+'</td><td>'+esc(v.activity_type.replace('_',' '))+'</td><td>'+esc(v.entries)+'</td><td>'+esc(v.total_amount)+'</td><td>'+esc(v.last_occurred_at?new Date(v.last_occurred_at).toLocaleString():'—')+'</td></tr>',5);
+rows('activity-summary',summary.by_account_and_type,v=>'<tr><td>'+esc(v.account_label)+'</td><td>'+esc(v.activity_type.replace('_',' '))+'</td><td>'+esc(v.entries)+'</td><td>'+esc(v.total_amount)+'</td><td>'+esc(v.last_occurred_at?new Date(v.last_occurred_at).toLocaleString():'—')+'</td></tr>',5);
 rows('activity',log,v=>'<tr><td>'+esc(v.account_label)+'</td><td>'+esc(v.activity_type.replace('_',' '))+'</td><td>'+esc(v.amount??'—')+'</td><td>'+esc(v.details||'—')+'</td><td>'+esc(new Date(v.occurred_at).toLocaleString())+'</td></tr>',5);
 const options='<option value="">Choose account</option>'+a.map(v=>'<option value="'+esc(v.id)+'">'+esc(v.label)+'</option>').join('');
 $('account-select').innerHTML=options;$('activity-account').innerHTML=options;
