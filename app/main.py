@@ -133,6 +133,21 @@ def update_instance_status(instance_id: str, payload: InstanceStatusUpdate):
         updated = db.execute('SELECT * FROM android_instances WHERE id=?', (instance_id,)).fetchone()
     return dict(updated)
 
+@app.post('/api/instances/{instance_id}/heartbeat')
+def instance_heartbeat(instance_id: str):
+    """Record a check-in from an instance agent and mark the instance online."""
+    checked_in_at = now()
+    with connect() as db:
+        cursor = db.execute('''UPDATE android_instances
+            SET status='online',last_seen_at=?,updated_at=? WHERE id=?''',
+            (checked_in_at, checked_in_at, instance_id))
+        if cursor.rowcount == 0:
+            raise HTTPException(404, 'Android instance not found')
+        updated = db.execute('SELECT * FROM android_instances WHERE id=?',
+                             (instance_id,)).fetchone()
+    return dict(updated)
+
+
 @app.post('/api/assignments', status_code=status.HTTP_201_CREATED)
 def assign_account(payload: AssignmentCreate):
     with connect() as db:
