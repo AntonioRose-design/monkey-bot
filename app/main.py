@@ -1,12 +1,14 @@
 """Initial Monkey Bot API: account and Android instance registry."""
 from datetime import datetime, timezone
+from pathlib import Path
 from uuid import uuid4
 from fastapi import FastAPI, HTTPException, status
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlite3 import IntegrityError
 from .database import connect, initialize_database
 
-app = FastAPI(title='Monkey Bot API', version='0.1.0')
+app = FastAPI(title='Monkey Bot API', version='0.2.0')
 
 @app.on_event('startup')
 def startup():
@@ -32,7 +34,7 @@ class AssignmentCreate(BaseModel):
 
 @app.get('/health')
 def health():
-    return {'status': 'ok', 'service': 'monkey-bot-api', 'version': '0.1.0'}
+    return {'status': 'ok', 'service': 'monkey-bot-api', 'version': '0.2.0'}
 
 @app.post('/api/accounts', status_code=status.HTTP_201_CREATED)
 def create_account(payload: AccountCreate):
@@ -92,3 +94,6 @@ def list_assignments():
           JOIN android_instances i ON i.id=a.instance_id
           WHERE a.released_at IS NULL ORDER BY a.assigned_at''').fetchall()
     return [dict(row) for row in rows]
+
+# Keep the dashboard mount last so it cannot shadow API routes.
+app.mount('/', StaticFiles(directory=Path(__file__).parent / 'static', html=True), name='dashboard')
