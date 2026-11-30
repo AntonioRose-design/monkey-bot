@@ -1,4 +1,5 @@
 import os
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -89,6 +90,35 @@ class RegistryTests(unittest.TestCase):
     def test_instance_heartbeat_unknown_instance_returns_404(self):
         response = self.client.post('/api/instances/missing/heartbeat')
         self.assertEqual(response.status_code, 404)
+
+    def test_reconcile_marks_stale_heartbeat_offline(self):
+        instance = self.client.post('/api/instances', json={'name':'android-stale'}).json()
+        self.client.post('/api/instances/' + instance['id'] + '/heartbeat')
+        db_path = Path(os.environ['MONKEY_BOT_DB'])
+        with sqlite3.connect(db_path) as db:
+            db.execute("UPDATE android_instances SET last_seen_at='2020-01-01T00:00:00+00:00' WHERE id=?",
+                       (instance['id'],))
+        response = self.client.post('/api/instances/health/reconcile?stale_after_seconds=300')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['count'], 1)
+        self.assertEqual(response.json()['marked_offline'][0]['id'], instance['id'])
+        current = self.client.get('/api/instances').json()[0]
+        self.assertEqual(current['status'], 'offline')
+
+    def test_reconcile_does_not_change_instances_without_heartbeat(self):
+        instance = self.client.post('/api/instances', json={'name':'android-never-seen'}).json()
+        self.client.patch('/api/instances/' + instance['id'] + '/status', json={'status':'online'})
+        response = self.client.post('/api/instances/health/reconcile')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['count'], 0)
+        current = self.client.get('/api/instances').json()[0]
+        self.assertEqual(current['status'], 'online')
+
+    def test_reconcile_rejects_out_of_range_threshold(self):
+        for value in (29, 86401):
+            response = self.client.post('/api/instances/health/reconcile',
+                                        params={'stale_after_seconds': value})
+            self.assertEqual(response.status_code, 422)
 
     def test_only_online_instances_can_receive_new_assignments(self):
         account = self.client.post('/api/accounts', json={'label':'Availability test'}).json()
