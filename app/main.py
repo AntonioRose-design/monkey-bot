@@ -3,13 +3,35 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
-from fastapi import FastAPI, HTTPException, status
+from fastapi import FastAPI, HTTPException, Request, status
+from fastapi.responses import JSONResponse
+import hmac
+import os
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlite3 import IntegrityError
 from .database import connect, initialize_database
 
-app = FastAPI(title='Monkey Bot API', version='0.3.0')
+app = FastAPI(title='Monkey Bot API', version='0.4.0')
+
+@app.middleware('http')
+async def require_api_token(request: Request, call_next):
+    # Keep health public for uptime checks; protect all data APIs and API docs.
+    protected = request.url.path.startswith('/api/') or request.url.path in {
+        '/docs', '/redoc', '/openapi.json'
+    }
+    if protected:
+        configured_token = os.getenv('MONKEY_BOT_API_TOKEN', '')
+        if not configured_token:
+            return JSONResponse(
+                status_code=503,
+                content={'detail': 'API authentication is not configured. Set MONKEY_BOT_API_TOKEN.'}
+            )
+        supplied = request.headers.get('authorization', '')
+        expected = f'Bearer {configured_token}'
+        if not hmac.compare_digest(supplied, expected):
+            return JSONResponse(status_code=401, content={'detail': 'Missing or invalid bearer token'})
+    return await call_next(request)
 
 @app.on_event('startup')
 def startup():
@@ -42,7 +64,7 @@ class ActivityCreate(BaseModel):
 
 @app.get('/health')
 def health():
-    return {'status': 'ok', 'service': 'monkey-bot-api', 'version': '0.3.0'}
+    return {'status': 'ok', 'service': 'monkey-bot-api', 'version': '0.4.0'}
 
 @app.post('/api/accounts', status_code=status.HTTP_201_CREATED)
 def create_account(payload: AccountCreate):
