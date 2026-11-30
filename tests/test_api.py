@@ -51,6 +51,38 @@ class RegistryTests(unittest.TestCase):
         conflict = self.client.post('/api/assignments', json={'account_id':account['id'],'instance_id':second['id']})
         self.assertEqual(conflict.status_code, 409)
 
+    def test_release_assignment_preserves_history_and_frees_instance(self):
+        account = self.client.post('/api/accounts', json={'label':'Main nest'}).json()
+        first = self.client.post('/api/instances', json={'name':'android-01'}).json()
+        second = self.client.post('/api/instances', json={'name':'android-02'}).json()
+        assigned = self.client.post('/api/assignments', json={
+            'account_id': account['id'], 'instance_id': first['id']
+        }).json()
+        released = self.client.post('/api/assignments/' + assigned['id'] + '/release')
+        self.assertEqual(released.status_code, 200)
+        self.assertIsNotNone(released.json()['released_at'])
+        self.assertEqual(self.client.get('/api/assignments').json(), [])
+        history = self.client.get('/api/assignments/history').json()
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0]['id'], assigned['id'])
+        reassigned = self.client.post('/api/assignments', json={
+            'account_id': account['id'], 'instance_id': second['id']
+        })
+        self.assertEqual(reassigned.status_code, 201)
+
+    def test_release_unknown_assignment_returns_404(self):
+        response = self.client.post('/api/assignments/not-a-real-id/release')
+        self.assertEqual(response.status_code, 404)
+
+    def test_release_assignment_twice_returns_409(self):
+        account = self.client.post('/api/accounts', json={'label':'Main nest'}).json()
+        instance = self.client.post('/api/instances', json={'name':'android-01'}).json()
+        assigned = self.client.post('/api/assignments', json={
+            'account_id': account['id'], 'instance_id': instance['id']
+        }).json()
+        self.assertEqual(self.client.post('/api/assignments/' + assigned['id'] + '/release').status_code, 200)
+        self.assertEqual(self.client.post('/api/assignments/' + assigned['id'] + '/release').status_code, 409)
+
     def test_activity_log_round_trip(self):
         account = self.client.post('/api/accounts', json={'label':'THC nest'}).json()
         created = self.client.post('/api/activity', json={
