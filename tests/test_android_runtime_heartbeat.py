@@ -1,0 +1,60 @@
+import os
+import unittest
+from unittest.mock import patch
+
+from scripts.android_runtime_heartbeat import Config, send_runtime_heartbeat
+
+
+class AndroidRuntimeHeartbeatTests(unittest.TestCase):
+    def test_config_requires_credentials(self):
+        with patch.dict(os.environ, {}, clear=True):
+            with self.assertRaisesRegex(ValueError, "Set MONKEY_BOT_URL"):
+                Config.from_env()
+
+    def test_remote_endpoint_requires_https(self):
+        env = {
+            "MONKEY_BOT_URL": "http://example.com",
+            "MONKEY_BOT_INSTANCE_ID": "android-1",
+            "MONKEY_BOT_HEARTBEAT_TOKEN": "private-token",
+        }
+        with patch.dict(os.environ, env, clear=True):
+            with self.assertRaisesRegex(ValueError, "Use HTTPS"):
+                Config.from_env()
+
+    def test_runtime_interval_is_bounded(self):
+        env = {
+            "MONKEY_BOT_URL": "https://bot.example",
+            "MONKEY_BOT_INSTANCE_ID": "android-1",
+            "MONKEY_BOT_HEARTBEAT_TOKEN": "private-token",
+            "MONKEY_BOT_RUNTIME_INTERVAL": "5",
+        }
+        with patch.dict(os.environ, env, clear=True):
+            with self.assertRaisesRegex(ValueError, "between 15 and 3600"):
+                Config.from_env()
+
+    def test_posts_to_android_runtime_endpoint_with_instance_token(self):
+        config = Config("https://bot.example", "android/one", "private-token")
+
+        class Response:
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *args): pass
+            def read(self): return b'{"id":"android/one","runtime_seen_at":"2026-11-30T12:00:00+00:00"}'
+
+        def fake_urlopen(request, timeout):
+            self.assertEqual(
+                request.full_url,
+                "https://bot.example/api/instances/android%2Fone/runtime-heartbeat",
+            )
+            self.assertEqual(request.get_method(), "POST")
+            self.assertEqual(request.get_header("Authorization"), "Bearer private-token")
+            self.assertEqual(timeout, 10)
+            return Response()
+
+        with patch("scripts.android_runtime_heartbeat.urlopen", side_effect=fake_urlopen):
+            result = send_runtime_heartbeat(config)
+        self.assertEqual(result["id"], "android/one")
+
+
+if __name__ == "__main__":
+    unittest.main()
