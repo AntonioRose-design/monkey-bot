@@ -15,7 +15,7 @@ The foundation includes:
 - Account activity log for stamina, rallies, event points, upgrades, and notes, with timezone-aware ISO 8601 timestamps.
 - API tests covering registry operations and activity logging.
 
-The Android runtime, VPN integration, authentication, and scheduling workers are not implemented yet. Hosting is not assumed to be provisioned. Tests are present but should be run in a clean local environment before deployment.
+The Android runtime, VPN integration, and scheduling workers are not implemented yet. API bearer-token authentication now protects data endpoints and interactive API documentation. Hosting is not assumed to be provisioned. Tests are present but should be run in a clean local environment before deployment.
 
 ## Run locally
 
@@ -26,6 +26,8 @@ python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
+# Generate a strong token and export it in your shell before starting the app:
+export MONKEY_BOT_API_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
 uvicorn app.main:app --reload
 ```
 
@@ -47,11 +49,13 @@ python -m unittest discover -s tests -v
 
 Activity types: `stamina`, `rally`, `event_points`, `upgrade`, and `note`.
 
+Set `MONKEY_BOT_API_TOKEN` to a long, random secret before starting the service. The dashboard asks for this token and keeps it only in the current browser tab's session storage. Requests to `/api/*`, `/docs`, `/redoc`, and `/openapi.json` require an `Authorization: Bearer <token>` header. If the token is unset, protected endpoints fail closed with HTTP 503. `/health` remains public for uptime checks. Use HTTPS before any remote access, and do not commit the token.
+
 The registry stores account labels and optional reference text only. Do not put game passwords, email passwords, VPN credentials, or access tokens in account records or notes. A dedicated encrypted secret-management design must be implemented before credentials are supported.
 
 ## Security status
 
-The current dashboard and API have no login or role-based authorization. They are for local development only and must not be exposed to the public internet or bound to a public interface until authentication, authorization, and secure deployment settings are implemented.
+Bearer-token authentication is now implemented for API data routes and API documentation. This is a single shared admin token, not multi-user or role-based authorization. Keep the service local until HTTPS, firewall restrictions, secure secret handling, and deployment hardening are configured. Never expose it directly to the public internet.
 
 ## Planned stages
 
