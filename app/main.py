@@ -170,11 +170,21 @@ def list_activity(account_id: str | None = None, limit: int = 100):
 
 
 @app.get('/api/activity/summary')
-def activity_summary(account_id: str | None = None):
-    """Return aggregate activity totals without exposing account secrets."""
+def activity_summary(account_id: str | None = None, activity_type: str | None = None):
+    """Return aggregate activity totals, optionally filtered by account and type."""
+    allowed_types = {'stamina', 'rally', 'event_points', 'upgrade', 'note'}
+    if activity_type is not None and activity_type not in allowed_types:
+        raise HTTPException(422, 'Unsupported activity_type')
+    filters = []
+    params = []
+    if account_id:
+        filters.append('x.account_id=?')
+        params.append(account_id)
+    if activity_type:
+        filters.append('x.activity_type=?')
+        params.append(activity_type)
+    where = ('WHERE ' + ' AND '.join(filters)) if filters else ''
     with connect() as db:
-        where = 'WHERE x.account_id=?' if account_id else ''
-        params = (account_id,) if account_id else ()
         rows = db.execute(f'''SELECT x.account_id, a.label AS account_label, x.activity_type,
             COUNT(*) AS entries,
             COALESCE(SUM(x.amount), 0) AS total_amount,
