@@ -83,6 +83,23 @@ def list_accounts():
     with connect() as db:
         return [dict(row) for row in db.execute('SELECT * FROM accounts ORDER BY created_at,label')]
 
+
+class AccountStatusUpdate(BaseModel):
+    status: Literal['active', 'paused', 'archived']
+
+
+@app.patch('/api/accounts/{account_id}/status')
+def update_account_status(account_id: str, payload: AccountStatusUpdate):
+    """Change account lifecycle status without deleting its activity history."""
+    with connect() as db:
+        account = db.execute('SELECT id,status FROM accounts WHERE id=?', (account_id,)).fetchone()
+        if not account:
+            raise HTTPException(404, 'Account not found')
+        db.execute('UPDATE accounts SET status=?,updated_at=? WHERE id=?',
+                   (payload.status, now(), account_id))
+        updated = db.execute('SELECT * FROM accounts WHERE id=?', (account_id,)).fetchone()
+    return dict(updated)
+
 @app.post('/api/instances', status_code=status.HTTP_201_CREATED)
 def create_instance(payload: InstanceCreate):
     record = {'id': str(uuid4()), 'name': payload.name.strip(), 'provider': payload.provider,
