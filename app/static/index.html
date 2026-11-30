@@ -18,7 +18,7 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px 7px
 @media(max-width:700px){.stats,.grid{grid-template-columns:1fr}.wide{grid-column:auto}}
 </style></head>
 <body>
-<header><h1>🐒 Monkey Bot</h1><p>Control Center · Account and Android instance registry</p></header>
+<header><h1>🐒 Monkey Bot</h1><p>Control Center · Accounts, instances, and activity</p></header>
 <main class="wrap">
 <section class="stats">
 <div class="stat"><small>Tracked accounts</small><strong id="account-count">—</strong></div>
@@ -41,28 +41,38 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px 7px
 <select name="account_id" id="account-select" required><option value="">Choose account</option></select>
 <select name="instance_id" id="instance-select" required><option value="">Choose instance</option></select>
 <button type="submit">Create assignment</button></form></div>
+<div class="panel wide"><h2>Log account activity</h2><form id="activity-form">
+<select name="account_id" id="activity-account" required><option value="">Choose account</option></select>
+<select name="activity_type" required><option value="stamina">Stamina</option><option value="rally">Rally</option><option value="event_points">Event points</option><option value="upgrade">Upgrade</option><option value="note">Note</option></select>
+<input name="amount" type="number" min="0" step="any" placeholder="Amount (optional)">
+<input name="details" placeholder="Details (e.g. Predator rally, 18k points)" maxlength="1000">
+<button type="submit">Save activity</button></form></div>
 <div class="panel"><h2>Accounts</h2><div class="table-wrap"><table><thead><tr><th>Label</th><th>Server</th><th>Status</th></tr></thead><tbody id="accounts"></tbody></table></div></div>
 <div class="panel"><h2>Android instances</h2><div class="table-wrap"><table><thead><tr><th>Name</th><th>Provider</th><th>Status</th></tr></thead><tbody id="instances"></tbody></table></div></div>
 <div class="panel wide"><h2>Active assignments</h2><div class="table-wrap"><table><thead><tr><th>Account</th><th>Instance</th><th>Assigned</th></tr></thead><tbody id="assignments"></tbody></table></div></div>
-<p class="muted wide">Security note: never enter passwords, email credentials, VPN keys, or access tokens here. This first dashboard is intended for local development; do not expose it to the public internet until authentication and authorization are implemented.</p>
+<div class="panel wide"><h2>Recent activity</h2><div class="table-wrap"><table><thead><tr><th>Account</th><th>Type</th><th>Amount</th><th>Details</th><th>When</th></tr></thead><tbody id="activity"></tbody></table></div></div>
+<p class="muted wide">Security note: never enter passwords, email credentials, VPN keys, or access tokens here. This dashboard is for local development only; do not expose it to the public internet until authentication and authorization are implemented.</p>
 </section></main>
 <script>
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 async function api(path,options={}){const r=await fetch(path,{...options,headers:{'Content-Type':'application/json',...(options.headers||{})}});const data=await r.json().catch(()=>({}));if(!r.ok)throw new Error(data.detail||'Request failed');return data}
 function formData(form){return Object.fromEntries(new FormData(form).entries())}
-function rows(target,items,render){$(target).innerHTML=items.length?items.map(render).join(''):'<tr><td colspan="3" class="muted">Nothing here yet</td></tr>'}
-async function refresh(){const [a,i,x]=await Promise.all([api('/api/accounts'),api('/api/instances'),api('/api/assignments')]);
+function rows(target,items,render,cols=3){$(target).innerHTML=items.length?items.map(render).join(''):'<tr><td colspan="'+cols+'" class="muted">Nothing here yet</td></tr>'}
+async function refresh(){const [a,i,x,log]=await Promise.all([api('/api/accounts'),api('/api/instances'),api('/api/assignments'),api('/api/activity?limit=50')]);
 $('account-count').textContent=a.length;$('instance-count').textContent=i.length;$('assignment-count').textContent=x.length;
 rows('accounts',a,v=>'<tr><td>'+esc(v.label)+'</td><td>'+esc(v.game_server||'—')+'</td><td>'+esc(v.status)+'</td></tr>');
 rows('instances',i,v=>'<tr><td>'+esc(v.name)+'</td><td>'+esc(v.provider||'—')+'</td><td>'+esc(v.status)+'</td></tr>');
 rows('assignments',x,v=>'<tr><td>'+esc(v.account_label)+'</td><td>'+esc(v.instance_name)+'</td><td>'+esc(new Date(v.assigned_at).toLocaleString())+'</td></tr>');
-$('account-select').innerHTML='<option value="">Choose account</option>'+a.map(v=>'<option value="'+esc(v.id)+'">'+esc(v.label)+'</option>').join('');
+rows('activity',log,v=>'<tr><td>'+esc(v.account_label)+'</td><td>'+esc(v.activity_type.replace('_',' '))+'</td><td>'+esc(v.amount??'—')+'</td><td>'+esc(v.details||'—')+'</td><td>'+esc(new Date(v.occurred_at).toLocaleString())+'</td></tr>',5);
+const options='<option value="">Choose account</option>'+a.map(v=>'<option value="'+esc(v.id)+'">'+esc(v.label)+'</option>').join('');
+$('account-select').innerHTML=options;$('activity-account').innerHTML=options;
 $('instance-select').innerHTML='<option value="">Choose instance</option>'+i.map(v=>'<option value="'+esc(v.id)+'">'+esc(v.name)+' · '+esc(v.status)+'</option>').join('');
 }
 function message(text){$('message').textContent=text}
 $('account-form').addEventListener('submit',async e=>{e.preventDefault();try{await api('/api/accounts',{method:'POST',body:JSON.stringify(formData(e.target))});e.target.reset();message('Account saved.');await refresh()}catch(err){message(err.message)}});
 $('instance-form').addEventListener('submit',async e=>{e.preventDefault();try{await api('/api/instances',{method:'POST',body:JSON.stringify(formData(e.target))});e.target.reset();message('Instance registered.');await refresh()}catch(err){message(err.message)}});
 $('assignment-form').addEventListener('submit',async e=>{e.preventDefault();try{await api('/api/assignments',{method:'POST',body:JSON.stringify(formData(e.target))});message('Assignment created.');await refresh()}catch(err){message(err.message)}});
+$('activity-form').addEventListener('submit',async e=>{e.preventDefault();try{const data=formData(e.target);data.amount=data.amount===''?null:Number(data.amount);await api('/api/activity',{method:'POST',body:JSON.stringify(data)});e.target.reset();message('Activity saved.');await refresh()}catch(err){message(err.message)}});
 refresh().catch(err=>message('Dashboard could not load: '+err.message));
 </script></body></html>
