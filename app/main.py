@@ -23,7 +23,8 @@ async def require_api_token(request: Request, call_next):
     # Instance heartbeats use their own per-instance credential, not the admin token.
     instance_heartbeat = (request.method == 'POST' and
         request.url.path.startswith('/api/instances/') and
-        request.url.path.endswith('/heartbeat'))
+        (request.url.path.endswith('/heartbeat') or
+         request.url.path.endswith('/runtime-heartbeat')))
     protected = (request.url.path.startswith('/api/') and not instance_heartbeat) or request.url.path in {
         '/docs', '/redoc', '/openapi.json'
     }
