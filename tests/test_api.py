@@ -40,5 +40,23 @@ class RegistryTests(unittest.TestCase):
         conflict = self.client.post('/api/assignments', json={'account_id':account['id'],'instance_id':second['id']})
         self.assertEqual(conflict.status_code, 409)
 
+    def test_activity_log_round_trip(self):
+        account = self.client.post('/api/accounts', json={'label':'THC nest'}).json()
+        created = self.client.post('/api/activity', json={
+            'account_id': account['id'], 'activity_type': 'rally',
+            'amount': 18000, 'details': 'Predator rally'
+        })
+        self.assertEqual(created.status_code, 201)
+        history = self.client.get('/api/activity', params={'account_id': account['id']})
+        self.assertEqual(len(history.json()), 1)
+        self.assertEqual(history.json()[0]['amount'], 18000)
+        self.assertEqual(history.json()[0]['activity_type'], 'rally')
+
+    def test_activity_requires_existing_account(self):
+        response = self.client.post('/api/activity', json={
+            'account_id': 'missing', 'activity_type': 'note', 'details': 'test'
+        })
+        self.assertEqual(response.status_code, 404)
+
 if __name__ == '__main__':
     unittest.main()
