@@ -348,5 +348,28 @@ class RegistryTests(unittest.TestCase):
         })
         self.assertEqual(response.status_code, 404)
 
+    def test_host_heartbeat_does_not_claim_android_runtime_is_verified(self):
+        instance = self.client.post('/api/instances', json={'name': 'separate-health'}).json()
+        token = self.client.post('/api/instances/' + instance['id'] + '/heartbeat-token').json()['heartbeat_token']
+        agent = TestClient(app, headers={'Authorization': 'Bearer ' + token})
+        self.assertEqual(agent.post('/api/instances/' + instance['id'] + '/heartbeat').status_code, 200)
+        diagnostic = self.client.get('/api/instances/health').json()['instances'][0]
+        self.assertEqual(diagnostic['health'], 'healthy')
+        self.assertEqual(diagnostic['runtime_health'], 'unverified')
+        self.assertIsNone(diagnostic['runtime_age_seconds'])
+
+    def test_android_runtime_checkin_is_separate_and_token_protected(self):
+        instance = self.client.post('/api/instances', json={'name': 'runtime-check'}).json()
+        token = self.client.post('/api/instances/' + instance['id'] + '/heartbeat-token').json()['heartbeat_token']
+        agent = TestClient(app, headers={'Authorization': 'Bearer ' + token})
+        rejected = TestClient(app).post('/api/instances/' + instance['id'] + '/runtime-heartbeat')
+        self.assertEqual(rejected.status_code, 401)
+        response = agent.post('/api/instances/' + instance['id'] + '/runtime-heartbeat')
+        self.assertEqual(response.status_code, 200)
+        diagnostic = self.client.get('/api/instances/health').json()['instances'][0]
+        self.assertEqual(diagnostic['runtime_health'], 'verified')
+        self.assertIsNotNone(diagnostic['runtime_age_seconds'])
+        self.assertNotIn('heartbeat_token_hash', diagnostic)
+
 if __name__ == '__main__':
     unittest.main()
