@@ -135,6 +135,25 @@ class RegistryTests(unittest.TestCase):
         response = self.client.patch('/api/accounts/missing/status', json={'status':'paused'})
         self.assertEqual(response.status_code, 404)
 
+    def test_instance_status_can_be_updated(self):
+        instance = self.client.post('/api/instances', json={'name':'android-lifecycle'}).json()
+        for value in ('provisioning', 'online', 'offline', 'error', 'planned'):
+            response = self.client.patch('/api/instances/' + instance['id'] + '/status',
+                                         json={'status': value})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()['status'], value)
+
+    def test_instance_status_rejects_invalid_value(self):
+        instance = self.client.post('/api/instances', json={'name':'android-invalid'}).json()
+        response = self.client.patch('/api/instances/' + instance['id'] + '/status',
+                                     json={'status':'running'})
+        self.assertEqual(response.status_code, 422)
+
+    def test_instance_status_unknown_instance_returns_404(self):
+        response = self.client.patch('/api/instances/missing/status',
+                                     json={'status':'offline'})
+        self.assertEqual(response.status_code, 404)
+
     def test_activity_log_round_trip(self):
         account = self.client.post('/api/accounts', json={'label':'THC nest'}).json()
         created = self.client.post('/api/activity', json={
