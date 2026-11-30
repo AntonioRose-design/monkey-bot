@@ -78,6 +78,18 @@ class RegistryTests(unittest.TestCase):
         })
         self.assertEqual(response.status_code, 409)
 
+    def test_instance_heartbeat_marks_online_and_records_last_seen(self):
+        instance = self.client.post('/api/instances', json={'name':'android-heartbeat'}).json()
+        response = self.client.post('/api/instances/' + instance['id'] + '/heartbeat')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['status'], 'online')
+        self.assertIsNotNone(response.json()['last_seen_at'])
+        self.assertEqual(response.json()['last_seen_at'], response.json()['updated_at'])
+
+    def test_instance_heartbeat_unknown_instance_returns_404(self):
+        response = self.client.post('/api/instances/missing/heartbeat')
+        self.assertEqual(response.status_code, 404)
+
     def test_only_online_instances_can_receive_new_assignments(self):
         account = self.client.post('/api/accounts', json={'label':'Availability test'}).json()
         instance = self.client.post('/api/instances', json={'name':'android-not-ready'}).json()
