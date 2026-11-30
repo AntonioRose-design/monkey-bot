@@ -33,6 +33,17 @@ CREATE UNIQUE INDEX IF NOT EXISTS one_active_assignment_per_account
 CREATE UNIQUE INDEX IF NOT EXISTS one_active_assignment_per_instance
  ON assignments(instance_id) WHERE released_at IS NULL;
 CREATE INDEX IF NOT EXISTS assignments_history ON assignments(account_id, assigned_at DESC);
+CREATE TABLE IF NOT EXISTS account_activity (
+ id TEXT PRIMARY KEY,
+ account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+ activity_type TEXT NOT NULL CHECK(activity_type IN ('stamina','rally','event_points','upgrade','note')),
+ amount REAL,
+ details TEXT,
+ occurred_at TEXT NOT NULL,
+ created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS account_activity_recent
+ ON account_activity(account_id, occurred_at DESC);
 """
 
 def database_path() -> Path:
