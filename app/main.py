@@ -108,13 +108,22 @@ def create_activity(payload: ActivityCreate):
     with connect() as db:
         if not db.execute('SELECT id FROM accounts WHERE id=?', (payload.account_id,)).fetchone():
             raise HTTPException(404, 'Account not found')
+        occurred_at = now()
+        if payload.occurred_at:
+            try:
+                parsed_time = datetime.fromisoformat(payload.occurred_at.replace('Z', '+00:00'))
+            except ValueError as exc:
+                raise HTTPException(422, 'occurred_at must be a valid ISO 8601 timestamp') from exc
+            if parsed_time.tzinfo is None or parsed_time.utcoffset() is None:
+                raise HTTPException(422, 'occurred_at must include a timezone, such as Z or +00:00')
+            occurred_at = parsed_time.isoformat()
         record = {
             'id': str(uuid4()),
             'account_id': payload.account_id,
             'activity_type': payload.activity_type,
             'amount': payload.amount,
             'details': payload.details.strip() if payload.details else None,
-            'occurred_at': payload.occurred_at or now(),
+            'occurred_at': occurred_at,
             'created_at': now(),
         }
         db.execute('''INSERT INTO account_activity
