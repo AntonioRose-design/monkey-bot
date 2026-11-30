@@ -117,6 +117,22 @@ def list_instances():
     with connect() as db:
         return [dict(row) for row in db.execute('SELECT * FROM android_instances ORDER BY created_at,name')]
 
+class InstanceStatusUpdate(BaseModel):
+    status: Literal['planned', 'provisioning', 'online', 'offline', 'error']
+
+
+@app.patch('/api/instances/{instance_id}/status')
+def update_instance_status(instance_id: str, payload: InstanceStatusUpdate):
+    """Update the recorded lifecycle state of an Android instance."""
+    with connect() as db:
+        instance = db.execute('SELECT id FROM android_instances WHERE id=?', (instance_id,)).fetchone()
+        if not instance:
+            raise HTTPException(404, 'Android instance not found')
+        db.execute('UPDATE android_instances SET status=?,updated_at=? WHERE id=?',
+                   (payload.status, now(), instance_id))
+        updated = db.execute('SELECT * FROM android_instances WHERE id=?', (instance_id,)).fetchone()
+    return dict(updated)
+
 @app.post('/api/assignments', status_code=status.HTTP_201_CREATED)
 def assign_account(payload: AssignmentCreate):
     with connect() as db:
