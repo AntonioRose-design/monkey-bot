@@ -104,7 +104,9 @@ export MONKEY_BOT_RUNTIME_INTERVAL="60"
 python android_runtime_heartbeat.py
 ```
 
-Use HTTPS for remote connections. Keep the token private; do not paste it into shared logs or commit it to source control. The client retries at the next interval after a failed check-in. Android may stop background processes to save battery, so this prototype must remain running in the foreground for reliable check-ins. It does not install itself, start at boot, or configure Android battery exemptions. The same per-instance token authorizes the host and runtime check-in endpoints; rotating it invalidates both clients' old token.
+For a guided Termux setup, put `install_termux_runtime.sh` and `android_runtime_heartbeat.py` in the same directory on the Android device, then run `bash install_termux_runtime.sh`. The installer asks for the HTTPS URL, instance ID, and token (hidden input), saves the config with owner-only file permissions, and creates a launcher under `~/.termux/boot/`. Run the generated launcher once to start check-ins immediately. To start automatically after device reboot, install and open the separate Termux:Boot app once; the installer cannot install that app for you. The launcher uses `termux-wake-lock` when available and writes logs under `~/.local/share/monkey-bot/runtime.log`. Android battery management may still stop background activity; configure the device's battery settings as needed.
+
+Use HTTPS for remote connections. Keep the token private; do not paste it into shared logs or commit it to source control. The client retries at the next interval after a failed check-in. The same per-instance token authorizes the host and runtime check-in endpoints; rotating it invalidates both clients' old token.
 
 ### Run the agent as a Linux service (systemd)
 
