@@ -9,18 +9,29 @@ class RegistryTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         os.environ['MONKEY_BOT_DB'] = str(Path(self.temp.name) / 'test.sqlite3')
-        self.context = TestClient(app)
+        os.environ['MONKEY_BOT_API_TOKEN'] = 'test-only-token'
+        self.context = TestClient(app, headers={'Authorization': 'Bearer test-only-token'})
         self.client = self.context.__enter__()
 
     def tearDown(self):
         self.context.__exit__(None, None, None)
         os.environ.pop('MONKEY_BOT_DB', None)
+        os.environ.pop('MONKEY_BOT_API_TOKEN', None)
         self.temp.cleanup()
+
+    def test_api_rejects_missing_token(self):
+        response = TestClient(app).get('/api/accounts')
+        self.assertEqual(response.status_code, 401)
+
+    def test_api_rejects_wrong_token(self):
+        response = TestClient(app, headers={'Authorization': 'Bearer wrong'}).get('/api/accounts')
+        self.assertEqual(response.status_code, 401)
 
     def test_health(self):
         response = self.client.get('/health')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()['status'], 'ok')
+        self.assertEqual(response.json()['version'], '0.4.0')
 
     def test_create_and_assign(self):
         account = self.client.post('/api/accounts', json={'label':'Main nest','game_server':'426'})
