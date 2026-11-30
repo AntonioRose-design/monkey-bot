@@ -16,7 +16,7 @@ The foundation includes:
 - Activity summary endpoint with grouped counts, summed amounts, and latest activity timestamps.
 - API tests covering registry operations and activity logging.
 
-A host-agent heartbeat API lets the Linux-side agent check in, mark its instance online, and record its last-seen time. A separate Android runtime heartbeat endpoint records check-ins from a component running inside Android; host-agent check-ins alone never mark the Android runtime verified. A manual reconciliation endpoint and dashboard control mark heartbeat-managed instances offline after 300 seconds without a check-in. The reconciliation logic is also available as a command-line maintenance runner that can be scheduled with cron or a hosting provider's scheduler. The app does not schedule it automatically, and an actual Android runtime/agent is not implemented yet. VPN integration and scheduling workers are also not implemented. API bearer-token authentication now protects data endpoints and interactive API documentation. Hosting is not assumed to be provisioned. Tests are present but should be run in a clean local environment before deployment.
+A host-agent heartbeat API lets the Linux-side agent check in, mark its instance online, and record its last-seen time. A separate Android runtime heartbeat endpoint records check-ins from a component running inside Android; host-agent check-ins alone never mark the Android runtime verified. A manual reconciliation endpoint and dashboard control mark heartbeat-managed instances offline after 300 seconds without a check-in. The reconciliation logic is also available as a command-line maintenance runner that can be scheduled with cron or a hosting provider's scheduler. The app does not schedule reconciliation automatically. A prototype Termux-compatible Android-side runtime check-in client is included; it must be installed and run manually inside the Android environment. It is not a native APK, Android background service, or automatic boot integration. VPN integration and scheduling workers are not implemented. API bearer-token authentication now protects data endpoints and interactive API documentation. Hosting is not assumed to be provisioned. Tests are present but should be run in a clean local environment before deployment.
 
 ## Run locally
 
@@ -89,6 +89,22 @@ python scripts/instance_heartbeat.py
 ```
 
 The agent checks in every 60 seconds by default and retries on the next interval after failures. Remote URLs must use HTTPS; plain HTTP is accepted only for localhost/loopback development. Keep the token private. Rotating it in the dashboard invalidates the previous token. The agent is a prototype and has not been installed on a provisioned Android runtime. Its heartbeat proves only that the host-side agent can reach the API. Android runtime verification requires a separate component running inside the Android environment to call `/api/instances/{instance_id}/runtime-heartbeat` with that instance's bearer token; that Android-side component is not implemented or installed yet.
+
+### Android-side runtime check-in (Termux prototype)
+
+The separate `scripts/android_runtime_heartbeat.py` client can run inside an Android environment that has Python available (for example, Termux). This is distinct from the Linux host heartbeat: it verifies that this Python process inside Android can reach the API. It does not prove the game app is open, automate gameplay, or provide a native Android service.
+
+In the Android environment, place the script on the device and configure it with the instance ID and the per-instance token generated in the dashboard:
+
+```bash
+export MONKEY_BOT_URL="https://your-secure-monkey-bot-host"
+export MONKEY_BOT_INSTANCE_ID="your-instance-id"
+export MONKEY_BOT_HEARTBEAT_TOKEN="the-one-time-token-from-the-dashboard"
+export MONKEY_BOT_RUNTIME_INTERVAL="60"
+python android_runtime_heartbeat.py
+```
+
+Use HTTPS for remote connections. Keep the token private; do not paste it into shared logs or commit it to source control. The client retries at the next interval after a failed check-in. Android may stop background processes to save battery, so this prototype must remain running in the foreground for reliable check-ins. It does not install itself, start at boot, or configure Android battery exemptions. The same per-instance token authorizes the host and runtime check-in endpoints; rotating it invalidates both clients' old token.
 
 ### Run the agent as a Linux service (systemd)
 
