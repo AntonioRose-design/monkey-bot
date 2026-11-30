@@ -1,0 +1,94 @@
+"""Initial Monkey Bot API: account and Android instance registry."""
+from datetime import datetime, timezone
+from uuid import uuid4
+from fastapi import FastAPI, HTTPException, status
+from pydantic import BaseModel, Field
+from sqlite3 import IntegrityError
+from .database import connect, initialize_database
+
+app = FastAPI(title='Monkey Bot API', version='0.1.0')
+
+@app.on_event('startup')
+def startup():
+    initialize_database()
+
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
+class AccountCreate(BaseModel):
+    label: str = Field(min_length=1, max_length=80)
+    game_server: str | None = Field(default=None, max_length=80)
+    account_reference: str | None = Field(default=None, max_length=120)
+    notes: str | None = Field(default=None, max_length=1000)
+
+class InstanceCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    provider: str | None = Field(default=None, max_length=80)
+    region: str | None = Field(default=None, max_length=80)
+
+class AssignmentCreate(BaseModel):
+    account_id: str
+    instance_id: str
+
+@app.get('/health')
+def health():
+    return {'status': 'ok', 'service': 'monkey-bot-api', 'version': '0.1.0'}
+
+@app.post('/api/accounts', status_code=status.HTTP_201_CREATED)
+def create_account(payload: AccountCreate):
+    record = {'id': str(uuid4()), 'label': payload.label.strip(), 'game_server': payload.game_server,
+              'account_reference': payload.account_reference, 'status': 'active', 'notes': payload.notes,
+              'created_at': now(), 'updated_at': now()}
+    if not record['label']:
+        raise HTTPException(422, 'label must not be blank')
+    with connect() as db:
+        db.execute('''INSERT INTO accounts(id,label,game_server,account_reference,status,notes,created_at,updated_at)
+                      VALUES(:id,:label,:game_server,:account_reference,:status,:notes,:created_at,:updated_at)''', record)
+    return record
+
+@app.get('/api/accounts')
+def list_accounts():
+    with connect() as db:
+        return [dict(row) for row in db.execute('SELECT * FROM accounts ORDER BY created_at,label')]
+
+@app.post('/api/instances', status_code=status.HTTP_201_CREATED)
+def create_instance(payload: InstanceCreate):
+    record = {'id': str(uuid4()), 'name': payload.name.strip(), 'provider': payload.provider,
+              'region': payload.region, 'status': 'planned', 'endpoint': None,
+              'created_at': now(), 'updated_at': now()}
+    if not record['name']:
+        raise HTTPException(422, 'name must not be blank')
+    with connect() as db:
+        db.execute('''INSERT INTO android_instances(id,name,provider,region,status,endpoint,created_at,updated_at)
+                      VALUES(:id,:name,:provider,:region,:status,:endpoint,:created_at,:updated_at)''', record)
+    return record
+
+@app.get('/api/instances')
+def list_instances():
+    with connect() as db:
+        return [dict(row) for row in db.execute('SELECT * FROM android_instances ORDER BY created_at,name')]
+
+@app.post('/api/assignments', status_code=status.HTTP_201_CREATED)
+def assign_account(payload: AssignmentCreate):
+    with connect() as db:
+        if not db.execute('SELECT id FROM accounts WHERE id=?', (payload.account_id,)).fetchone():
+            raise HTTPException(404, 'Account not found')
+        if not db.execute('SELECT id FROM android_instances WHERE id=?', (payload.instance_id,)).fetchone():
+            raise HTTPException(404, 'Android instance not found')
+        try:
+            assignment_id = str(uuid4())
+            db.execute('INSERT INTO assignments(id,account_id,instance_id,assigned_at) VALUES(?,?,?,?)',
+                       (assignment_id, payload.account_id, payload.instance_id, now()))
+        except IntegrityError as exc:
+            raise HTTPException(409, 'Account or instance already has an active assignment') from exc
+    return {'id': assignment_id, 'account_id': payload.account_id, 'instance_id': payload.instance_id, 'status': 'assigned'}
+
+@app.get('/api/assignments')
+def list_assignments():
+    with connect() as db:
+        rows = db.execute('''SELECT a.id,a.account_id,ac.label AS account_label,
+          a.instance_id,i.name AS instance_name,a.assigned_at,a.released_at
+          FROM assignments a JOIN accounts ac ON ac.id=a.account_id
+          JOIN android_instances i ON i.id=a.instance_id
+          WHERE a.released_at IS NULL ORDER BY a.assigned_at''').fetchall()
+    return [dict(row) for row in rows]
