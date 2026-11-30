@@ -12,7 +12,7 @@ The foundation includes:
 - SQLite database for account and Android-instance records.
 - Account-to-instance assignments with database-enforced one-active-assignment limits.
 - Browser dashboard for registering accounts and instances, viewing records, and creating assignments.
-- Account activity log for stamina, rallies, event points, upgrades, and notes.
+- Account activity log for stamina, rallies, event points, upgrades, and notes, with timezone-aware ISO 8601 timestamps.
 - API tests covering registry operations and activity logging.
 
 The Android runtime, VPN integration, authentication, and scheduling workers are not implemented yet. Hosting is not assumed to be provisioned. Tests are present but should be run in a clean local environment before deployment.
