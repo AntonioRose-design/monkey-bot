@@ -16,7 +16,7 @@ The foundation includes:
 - Activity summary endpoint with grouped counts, summed amounts, and latest activity timestamps.
 - API tests covering registry operations and activity logging.
 
-A heartbeat API lets an instance agent check in, mark itself online, and record its last-seen time. A manual reconciliation endpoint and dashboard control mark heartbeat-managed instances offline after 300 seconds without a check-in. The reconciliation logic is also available as a command-line maintenance runner that can be scheduled with cron or a hosting provider's scheduler. The app does not schedule it automatically, and an actual Android runtime/agent is not implemented yet. VPN integration and scheduling workers are also not implemented. API bearer-token authentication now protects data endpoints and interactive API documentation. Hosting is not assumed to be provisioned. Tests are present but should be run in a clean local environment before deployment.
+A host-agent heartbeat API lets the Linux-side agent check in, mark its instance online, and record its last-seen time. A separate Android runtime heartbeat endpoint records check-ins from a component running inside Android; host-agent check-ins alone never mark the Android runtime verified. A manual reconciliation endpoint and dashboard control mark heartbeat-managed instances offline after 300 seconds without a check-in. The reconciliation logic is also available as a command-line maintenance runner that can be scheduled with cron or a hosting provider's scheduler. The app does not schedule it automatically, and an actual Android runtime/agent is not implemented yet. VPN integration and scheduling workers are also not implemented. API bearer-token authentication now protects data endpoints and interactive API documentation. Hosting is not assumed to be provisioned. Tests are present but should be run in a clean local environment before deployment.
 
 ## Run locally
 
@@ -63,7 +63,7 @@ The command prints a JSON summary. Configure the scheduler only after the databa
 
 - `GET /health`
 - `POST /api/accounts`, `GET /api/accounts`, and `PATCH /api/accounts/{account_id}/status` (`active`, `paused`, or `archived`)
-- `POST /api/instances`, `GET /api/instances`, `PATCH /api/instances/{instance_id}/status` (`planned`, `provisioning`, `online`, `offline`, or `error`), and `POST /api/instances/{instance_id}/heartbeat`; `POST /api/instances/health/reconcile` (optional `stale_after_seconds`, 30–86400; defaults to 300)
+- `POST /api/instances`, `GET /api/instances`, `PATCH /api/instances/{instance_id}/status` (`planned`, `provisioning`, `online`, `offline`, or `error`), `POST /api/instances/{instance_id}/heartbeat` (host agent), and `POST /api/instances/{instance_id}/runtime-heartbeat` (Android-side component); `POST /api/instances/health/reconcile` (optional `stale_after_seconds`, 30–86400; defaults to 300)
 - `POST /api/assignments` (requires an active account and online instance), `GET /api/assignments`, `POST /api/assignments/{assignment_id}/release`, and `GET /api/assignments/history` (optional `limit`, 1–500)
 - `POST /api/activity` and `GET /api/activity` (optional `account_id`, `limit` query parameters)
 - `GET /api/activity/summary` (optional `account_id` query parameter)
@@ -88,7 +88,7 @@ export MONKEY_BOT_HEARTBEAT_INTERVAL="60"
 python scripts/instance_heartbeat.py
 ```
 
-The agent checks in every 60 seconds by default and retries on the next interval after failures. Remote URLs must use HTTPS; plain HTTP is accepted only for localhost/loopback development. Keep the token private. Rotating it in the dashboard invalidates the previous token. The agent is a prototype and has not been installed on a provisioned Android runtime.
+The agent checks in every 60 seconds by default and retries on the next interval after failures. Remote URLs must use HTTPS; plain HTTP is accepted only for localhost/loopback development. Keep the token private. Rotating it in the dashboard invalidates the previous token. The agent is a prototype and has not been installed on a provisioned Android runtime. Its heartbeat proves only that the host-side agent can reach the API. Android runtime verification requires a separate component running inside the Android environment to call `/api/instances/{instance_id}/runtime-heartbeat` with that instance's bearer token; that Android-side component is not implemented or installed yet.
 
 ### Run the agent as a Linux service (systemd)
 
