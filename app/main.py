@@ -179,6 +179,29 @@ def instance_heartbeat(instance_id: str, request: Request):
     return dict(updated)
 
 
+@app.post('/api/instances/{instance_id}/runtime-heartbeat')
+def instance_runtime_heartbeat(instance_id: str, request: Request):
+    """Record a distinct check-in from a component running inside Android."""
+    supplied = request.headers.get('authorization', '')
+    if not supplied.startswith('Bearer '):
+        raise HTTPException(401, 'Missing or invalid instance bearer token')
+    token_hash = hashlib.sha256(supplied[7:].encode('utf-8')).hexdigest()
+    checked_in_at = now()
+    with connect() as db:
+        instance = db.execute('SELECT heartbeat_token_hash FROM android_instances WHERE id=?',
+                              (instance_id,)).fetchone()
+        if not instance:
+            raise HTTPException(404, 'Android instance not found')
+        stored_hash = instance['heartbeat_token_hash']
+        if not stored_hash or not hmac.compare_digest(token_hash, stored_hash):
+            raise HTTPException(401, 'Missing or invalid instance bearer token')
+        db.execute('UPDATE android_instances SET runtime_seen_at=?,updated_at=? WHERE id=?',
+                   (checked_in_at, checked_in_at, instance_id))
+        updated = db.execute('SELECT id,name,runtime_seen_at FROM android_instances WHERE id=?',
+                             (instance_id,)).fetchone()
+    return dict(updated)
+
+
 @app.post('/api/instances/health/reconcile')
 def reconcile_instance_health(stale_after_seconds: int = 300):
     """Mark heartbeat-managed online instances offline after a configurable silence."""
@@ -195,7 +218,7 @@ def instance_health(stale_after_seconds: int = 300):
         raise HTTPException(422, 'stale_after_seconds must be between 30 and 86400')
     current = datetime.now(timezone.utc)
     with connect() as db:
-        rows = db.execute('''SELECT id,name,provider,region,status,last_seen_at,
+        rows = db.execute('''SELECT id,name,provider,region,status,last_seen_at,runtime_seen_at,
             CASE WHEN heartbeat_token_hash IS NULL OR heartbeat_token_hash='' THEN 0 ELSE 1 END
             AS heartbeat_configured
             FROM android_instances ORDER BY created_at,name''').fetchall()
@@ -203,6 +226,17 @@ def instance_health(stale_after_seconds: int = 300):
     for row in rows:
         item = dict(row)
         item['heartbeat_configured'] = bool(item['heartbeat_configured'])
+        item['runtime_age_seconds'] = None
+        item['runtime_health'] = 'unverified'
+        if item.get('runtime_seen_at'):
+            try:
+                runtime_seen = datetime.fromisoformat(item['runtime_seen_at'].replace('Z', '+00:00'))
+                if runtime_seen.tzinfo is None or runtime_seen.utcoffset() is None:
+                    raise ValueError('timestamp has no timezone')
+                item['runtime_age_seconds'] = max(0, int((current - runtime_seen.astimezone(timezone.utc)).total_seconds()))
+                item['runtime_health'] = 'verified' if item['runtime_age_seconds'] <= stale_after_seconds else 'overdue'
+            except ValueError:
+                item['runtime_health'] = 'invalid_timestamp'
         item['age_seconds'] = None
         if not item['heartbeat_configured']:
             item['health'] = 'not_configured'
@@ -223,10 +257,10 @@ def instance_health(stale_after_seconds: int = 300):
                 item['age_seconds'] = age
                 if age <= stale_after_seconds and item['status'] == 'online':
                     item['health'] = 'healthy'
-                    item['diagnosis'] = 'Recent check-in received.'
+                    item['diagnosis'] = 'Host heartbeat is recent. Android runtime remains unverified until its own component checks in.'
                 elif age > stale_after_seconds:
                     item['health'] = 'overdue'
-                    item['diagnosis'] = 'No recent check-in; verify the agent, network, and endpoint.'
+                    item['diagnosis'] = 'Host agent check-in is overdue; verify the agent, network, and endpoint.'
                 else:
                     item['health'] = 'offline'
                     item['diagnosis'] = 'Last check-in is recent, but the instance is marked offline.'
