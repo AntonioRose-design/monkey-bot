@@ -125,6 +125,39 @@ def list_assignments():
           WHERE a.released_at IS NULL ORDER BY a.assigned_at''').fetchall()
     return [dict(row) for row in rows]
 
+
+@app.post('/api/assignments/{assignment_id}/release')
+def release_assignment(assignment_id: str):
+    """Release an active account-to-instance assignment while retaining its history."""
+    released_at = now()
+    with connect() as db:
+        cursor = db.execute('''UPDATE assignments SET released_at=?
+            WHERE id=? AND released_at IS NULL''', (released_at, assignment_id))
+        if cursor.rowcount == 0:
+            exists = db.execute('SELECT id FROM assignments WHERE id=?', (assignment_id,)).fetchone()
+            if not exists:
+                raise HTTPException(404, 'Assignment not found')
+            raise HTTPException(409, 'Assignment has already been released')
+        row = db.execute('''SELECT a.id,a.account_id,ac.label AS account_label,
+            a.instance_id,i.name AS instance_name,a.assigned_at,a.released_at
+            FROM assignments a JOIN accounts ac ON ac.id=a.account_id
+            JOIN android_instances i ON i.id=a.instance_id WHERE a.id=?''',
+            (assignment_id,)).fetchone()
+    return dict(row)
+
+
+@app.get('/api/assignments/history')
+def assignment_history(limit: int = 100):
+    if limit < 1 or limit > 500:
+        raise HTTPException(422, 'limit must be between 1 and 500')
+    with connect() as db:
+        rows = db.execute('''SELECT a.id,a.account_id,ac.label AS account_label,
+            a.instance_id,i.name AS instance_name,a.assigned_at,a.released_at
+            FROM assignments a JOIN accounts ac ON ac.id=a.account_id
+            JOIN android_instances i ON i.id=a.instance_id
+            ORDER BY a.assigned_at DESC LIMIT ?''', (limit,)).fetchall()
+    return [dict(row) for row in rows]
+
 @app.post('/api/activity', status_code=status.HTTP_201_CREATED)
 def create_activity(payload: ActivityCreate):
     with connect() as db:
