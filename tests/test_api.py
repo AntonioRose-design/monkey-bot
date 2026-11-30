@@ -83,6 +83,39 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(self.client.post('/api/assignments/' + assigned['id'] + '/release').status_code, 200)
         self.assertEqual(self.client.post('/api/assignments/' + assigned['id'] + '/release').status_code, 409)
 
+    def test_account_status_can_be_paused_and_reactivated(self):
+        account = self.client.post('/api/accounts', json={'label':'Main nest'}).json()
+        paused = self.client.patch('/api/accounts/' + account['id'] + '/status',
+                                   json={'status':'paused'})
+        self.assertEqual(paused.status_code, 200)
+        self.assertEqual(paused.json()['status'], 'paused')
+        active = self.client.patch('/api/accounts/' + account['id'] + '/status',
+                                   json={'status':'active'})
+        self.assertEqual(active.status_code, 200)
+        self.assertEqual(active.json()['status'], 'active')
+
+    def test_account_can_be_archived_without_losing_activity(self):
+        account = self.client.post('/api/accounts', json={'label':'Old nest'}).json()
+        self.client.post('/api/activity', json={
+            'account_id': account['id'], 'activity_type':'note', 'details':'Keep this record'
+        })
+        archived = self.client.patch('/api/accounts/' + account['id'] + '/status',
+                                     json={'status':'archived'})
+        self.assertEqual(archived.status_code, 200)
+        self.assertEqual(archived.json()['status'], 'archived')
+        history = self.client.get('/api/activity', params={'account_id':account['id']})
+        self.assertEqual(len(history.json()), 1)
+
+    def test_account_status_rejects_invalid_value(self):
+        account = self.client.post('/api/accounts', json={'label':'Main nest'}).json()
+        response = self.client.patch('/api/accounts/' + account['id'] + '/status',
+                                     json={'status':'deleted'})
+        self.assertEqual(response.status_code, 422)
+
+    def test_account_status_unknown_account_returns_404(self):
+        response = self.client.patch('/api/accounts/missing/status', json={'status':'paused'})
+        self.assertEqual(response.status_code, 404)
+
     def test_activity_log_round_trip(self):
         account = self.client.post('/api/accounts', json={'label':'THC nest'}).json()
         created = self.client.post('/api/activity', json={
