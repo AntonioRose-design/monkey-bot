@@ -6,15 +6,16 @@ Monkey Bot is being developed as a browser-accessible control center for managin
 
 ## Current development status
 
-The first software foundation is now in place:
+The initial foundation now includes:
 
-- FastAPI service with a health endpoint.
+- FastAPI service with a health endpoint and interactive API documentation.
 - SQLite database for account and Android-instance records.
 - Account-to-instance assignments with database-enforced one-active-assignment limits.
 - Environment-based database path configuration.
+- Browser dashboard for registering accounts and instances, viewing records, and creating assignments.
 - Basic API tests for health, creation, assignment, and duplicate-assignment protection.
 
-The Android runtime, web dashboard, VPN integration, and scheduling workers are not implemented yet. Hosting is not assumed to be provisioned.
+The Android runtime, VPN integration, authentication, and scheduling workers are not implemented yet. Hosting is not assumed to be provisioned.
 
 ## Run locally
 
@@ -28,7 +29,7 @@ cp .env.example .env
 uvicorn app.main:app --reload
 ```
 
-Open `http://127.0.0.1:8000/docs` for the interactive API documentation and `http://127.0.0.1:8000/health` for the health check.
+Open `http://127.0.0.1:8000/` for the dashboard, `http://127.0.0.1:8000/docs` for interactive API documentation, and `http://127.0.0.1:8000/health` for the health check.
 
 Run tests with:
 
@@ -45,13 +46,18 @@ python -m unittest discover -s tests -v
 
 The registry stores account labels and optional reference text only. Do not put game passwords, email passwords, VPN credentials, or access tokens in account records or notes. A dedicated encrypted secret-management design must be implemented before credentials are supported.
 
+## Security status
+
+The current dashboard and API have no login or role-based authorization. They are for local development only and must not be exposed to the public internet or bound to a public interface until authentication, authorization, and secure deployment settings are implemented.
+
 ## Planned stages
 
-1. Core registry and configuration (current).
-2. Dashboard and account activity tracking.
-3. Android runtime provisioning and remote access.
-4. Per-instance VPN configuration and health monitoring.
-5. Scheduling, notifications, and additional permitted task workflows.
+1. Core registry and configuration (implemented).
+2. Browser dashboard (initial version implemented; needs authentication before remote use).
+3. Account activity and event tracking.
+4. Android runtime provisioning and remote access.
+5. Per-instance VPN configuration and health monitoring.
+6. Scheduling, notifications, and additional permitted task workflows.
 
 ## Design principles
 
