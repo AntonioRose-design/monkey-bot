@@ -79,17 +79,43 @@ class RegistryTests(unittest.TestCase):
         })
         self.assertEqual(response.status_code, 409)
 
-    def test_instance_heartbeat_marks_online_and_records_last_seen(self):
+    def test_instance_heartbeat_requires_dedicated_token(self):
         instance = self.client.post('/api/instances', json={'name':'android-heartbeat'}).json()
-        response = self.client.post('/api/instances/' + instance['id'] + '/heartbeat')
+        missing = self.client.post('/api/instances/' + instance['id'] + '/heartbeat')
+        self.assertEqual(missing.status_code, 401)
+        issued = self.client.post('/api/instances/' + instance['id'] + '/heartbeat-token')
+        self.assertEqual(issued.status_code, 200)
+        token = issued.json()['heartbeat_token']
+        self.assertEqual(len(token), 43)
+        response = TestClient(app, headers={'Authorization': 'Bearer ' + token}).post(
+            '/api/instances/' + instance['id'] + '/heartbeat')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()['status'], 'online')
         self.assertIsNotNone(response.json()['last_seen_at'])
         self.assertEqual(response.json()['last_seen_at'], response.json()['updated_at'])
+        self.assertNotIn('heartbeat_token_hash', response.json())
+        self.assertNotIn('heartbeat_token_hash', self.client.get('/api/instances').json()[0])
+
+    def test_instance_heartbeat_token_rotation_invalidates_old_token(self):
+        instance = self.client.post('/api/instances', json={'name':'android-rotate'}).json()
+        first = self.client.post('/api/instances/' + instance['id'] + '/heartbeat-token').json()['heartbeat_token']
+        second = self.client.post('/api/instances/' + instance['id'] + '/heartbeat-token').json()['heartbeat_token']
+        old_response = TestClient(app, headers={'Authorization': 'Bearer ' + first}).post(
+            '/api/instances/' + instance['id'] + '/heartbeat')
+        new_response = TestClient(app, headers={'Authorization': 'Bearer ' + second}).post(
+            '/api/instances/' + instance['id'] + '/heartbeat')
+        self.assertEqual(old_response.status_code, 401)
+        self.assertEqual(new_response.status_code, 200)
 
     def test_instance_heartbeat_unknown_instance_returns_404(self):
-        response = self.client.post('/api/instances/missing/heartbeat')
+        response = TestClient(app, headers={'Authorization': 'Bearer random-instance-token'}).post(
+            '/api/instances/missing/heartbeat')
         self.assertEqual(response.status_code, 404)
+
+    def test_heartbeat_token_issuance_remains_admin_protected(self):
+        instance = self.client.post('/api/instances', json={'name':'android-admin'}).json()
+        response = TestClient(app).post('/api/instances/' + instance['id'] + '/heartbeat-token')
+        self.assertEqual(response.status_code, 401)
 
     def test_reconcile_marks_stale_heartbeat_offline(self):
         instance = self.client.post('/api/instances', json={'name':'android-stale'}).json()
