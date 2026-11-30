@@ -1,0 +1,51 @@
+"""SQLite persistence for Monkey Bot's core registry."""
+
+from __future__ import annotations
+
+import os
+import sqlite3
+from pathlib import Path
+
+DEFAULT_DB_PATH = Path('./data/monkey-bot.sqlite3')
+
+SCHEMA = """
+PRAGMA foreign_keys = ON;
+CREATE TABLE IF NOT EXISTS accounts (
+ id TEXT PRIMARY KEY, label TEXT NOT NULL, game_server TEXT,
+ account_reference TEXT, status TEXT NOT NULL DEFAULT 'active'
+ CHECK(status IN ('active','paused','archived')),
+ notes TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS android_instances (
+ id TEXT PRIMARY KEY, name TEXT NOT NULL, provider TEXT, region TEXT,
+ status TEXT NOT NULL DEFAULT 'planned'
+ CHECK(status IN ('planned','provisioning','online','offline','error')),
+ endpoint TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS assignments (
+ id TEXT PRIMARY KEY,
+ account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+ instance_id TEXT NOT NULL REFERENCES android_instances(id) ON DELETE CASCADE,
+ assigned_at TEXT NOT NULL, released_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_active_assignment_per_account
+ ON assignments(account_id) WHERE released_at IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS one_active_assignment_per_instance
+ ON assignments(instance_id) WHERE released_at IS NULL;
+CREATE INDEX IF NOT EXISTS assignments_history ON assignments(account_id, assigned_at DESC);
+"""
+
+def database_path() -> Path:
+    return Path(os.environ.get('MONKEY_BOT_DB', str(DEFAULT_DB_PATH))).expanduser()
+
+def connect(db_path: str | Path | None = None) -> sqlite3.Connection:
+    path = Path(db_path) if db_path is not None else database_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(path)
+    connection.row_factory = sqlite3.Row
+    connection.execute('PRAGMA foreign_keys = ON')
+    return connection
+
+def initialize_database(db_path: str | Path | None = None) -> None:
+    with connect(db_path) as connection:
+        connection.executescript(SCHEMA)
