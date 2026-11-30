@@ -1,5 +1,7 @@
 """Monkey Bot API for account registry and activity logging."""
 from datetime import datetime, timezone
+import hashlib
+import secrets
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
@@ -18,7 +20,11 @@ app = FastAPI(title='Monkey Bot API', version='0.4.0')
 @app.middleware('http')
 async def require_api_token(request: Request, call_next):
     # Keep health public for uptime checks; protect all data APIs and API docs.
-    protected = request.url.path.startswith('/api/') or request.url.path in {
+    # Instance heartbeats use their own per-instance credential, not the admin token.
+    instance_heartbeat = (request.method == 'POST' and
+        request.url.path.startswith('/api/instances/') and
+        request.url.path.endswith('/heartbeat'))
+    protected = (request.url.path.startswith('/api/') and not instance_heartbeat) or request.url.path in {
         '/docs', '/redoc', '/openapi.json'
     }
     if protected:
@@ -116,7 +122,9 @@ def create_instance(payload: InstanceCreate):
 @app.get('/api/instances')
 def list_instances():
     with connect() as db:
-        return [dict(row) for row in db.execute('SELECT * FROM android_instances ORDER BY created_at,name')]
+        rows = db.execute('''SELECT id,name,provider,region,status,endpoint,created_at,
+            updated_at,last_seen_at FROM android_instances ORDER BY created_at,name''')
+        return [dict(row) for row in rows]
 
 class InstanceStatusUpdate(BaseModel):
     status: Literal['planned', 'provisioning', 'online', 'offline', 'error']
@@ -134,18 +142,40 @@ def update_instance_status(instance_id: str, payload: InstanceStatusUpdate):
         updated = db.execute('SELECT * FROM android_instances WHERE id=?', (instance_id,)).fetchone()
     return dict(updated)
 
-@app.post('/api/instances/{instance_id}/heartbeat')
-def instance_heartbeat(instance_id: str):
-    """Record a check-in from an instance agent and mark the instance online."""
-    checked_in_at = now()
+@app.post('/api/instances/{instance_id}/heartbeat-token')
+def issue_instance_heartbeat_token(instance_id: str):
+    """Issue or rotate a one-time per-instance heartbeat credential."""
+    token = secrets.token_urlsafe(32)
+    token_hash = hashlib.sha256(token.encode('utf-8')).hexdigest()
     with connect() as db:
-        cursor = db.execute('''UPDATE android_instances
-            SET status='online',last_seen_at=?,updated_at=? WHERE id=?''',
-            (checked_in_at, checked_in_at, instance_id))
+        cursor = db.execute('''UPDATE android_instances SET heartbeat_token_hash=?,updated_at=?
+            WHERE id=?''', (token_hash, now(), instance_id))
         if cursor.rowcount == 0:
             raise HTTPException(404, 'Android instance not found')
-        updated = db.execute('SELECT * FROM android_instances WHERE id=?',
-                             (instance_id,)).fetchone()
+    return {'instance_id': instance_id, 'heartbeat_token': token}
+
+
+@app.post('/api/instances/{instance_id}/heartbeat')
+def instance_heartbeat(instance_id: str, request: Request):
+    """Record a check-in using this instance's dedicated credential."""
+    supplied = request.headers.get('authorization', '')
+    if not supplied.startswith('Bearer '):
+        raise HTTPException(401, 'Missing or invalid instance bearer token')
+    token_hash = hashlib.sha256(supplied[7:].encode('utf-8')).hexdigest()
+    checked_in_at = now()
+    with connect() as db:
+        instance = db.execute('SELECT * FROM android_instances WHERE id=?',
+                              (instance_id,)).fetchone()
+        if not instance:
+            raise HTTPException(404, 'Android instance not found')
+        stored_hash = instance['heartbeat_token_hash']
+        if not stored_hash or not hmac.compare_digest(token_hash, stored_hash):
+            raise HTTPException(401, 'Missing or invalid instance bearer token')
+        db.execute('''UPDATE android_instances SET status='online',last_seen_at=?,updated_at=?
+            WHERE id=?''', (checked_in_at, checked_in_at, instance_id))
+        updated = db.execute('''SELECT id,name,provider,region,status,endpoint,created_at,
+            updated_at,last_seen_at FROM android_instances WHERE id=?''',
+            (instance_id,)).fetchone()
     return dict(updated)
 
 
