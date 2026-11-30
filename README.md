@@ -11,7 +11,7 @@ The foundation includes:
 - FastAPI service with a health endpoint and interactive API documentation.
 - SQLite database for account and Android-instance records, including additive migration support for instance check-in timestamps.
 - Account-to-instance assignments with database-enforced one-active-assignment limits, release controls, retained assignment history, active-account-only checks, and online-instance-only assignment checks.
-- Browser dashboard for registering accounts and instances, viewing records, creating assignments, changing lifecycle statuses, and viewing each instance's last check-in.
+- Browser dashboard for registering accounts and instances, viewing records, creating assignments, changing lifecycle statuses, and viewing each instance's last check-in. The connection diagnostics panel supports manual refresh and automatically polls every 60 seconds while the dashboard tab is visible and unlocked.
 - Account activity log for stamina, rallies, event points, upgrades, and notes, with timezone-aware ISO 8601 timestamps.
 - Activity summary endpoint with grouped counts, summed amounts, and latest activity timestamps.
 - API tests covering registry operations and activity logging.
