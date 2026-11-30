@@ -1,5 +1,5 @@
 """Monkey Bot API for account registry and activity logging."""
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
@@ -11,6 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlite3 import IntegrityError
 from .database import connect, initialize_database
+from .maintenance import reconcile_stale_instances
 
 app = FastAPI(title='Monkey Bot API', version='0.4.0')
 
@@ -151,23 +152,10 @@ def instance_heartbeat(instance_id: str):
 @app.post('/api/instances/health/reconcile')
 def reconcile_instance_health(stale_after_seconds: int = 300):
     """Mark heartbeat-managed online instances offline after a configurable silence."""
-    if stale_after_seconds < 30 or stale_after_seconds > 86400:
-        raise HTTPException(422, 'stale_after_seconds must be between 30 and 86400')
-    cutoff = (datetime.now(timezone.utc) - timedelta(seconds=stale_after_seconds)).isoformat()
-    with connect() as db:
-        stale = db.execute('''SELECT id,name,last_seen_at FROM android_instances
-            WHERE status='online' AND last_seen_at IS NOT NULL AND last_seen_at < ?
-            ORDER BY name''', (cutoff,)).fetchall()
-        if stale:
-            db.executemany('''UPDATE android_instances SET status='offline',updated_at=?
-                WHERE id=? AND status='online' AND last_seen_at IS NOT NULL AND last_seen_at < ?''',
-                [(now(), row['id'], cutoff) for row in stale])
-    return {
-        'status': 'ok',
-        'stale_after_seconds': stale_after_seconds,
-        'marked_offline': [dict(row) for row in stale],
-        'count': len(stale),
-    }
+    try:
+        return reconcile_stale_instances(stale_after_seconds)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @app.post('/api/assignments', status_code=status.HTTP_201_CREATED)
