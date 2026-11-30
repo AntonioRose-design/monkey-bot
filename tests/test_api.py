@@ -51,6 +51,25 @@ class RegistryTests(unittest.TestCase):
         conflict = self.client.post('/api/assignments', json={'account_id':account['id'],'instance_id':second['id']})
         self.assertEqual(conflict.status_code, 409)
 
+    def test_paused_account_cannot_receive_new_assignment(self):
+        account = self.client.post('/api/accounts', json={'label':'Paused nest'}).json()
+        instance = self.client.post('/api/instances', json={'name':'android-paused'}).json()
+        self.client.patch('/api/accounts/' + account['id'] + '/status', json={'status':'paused'})
+        response = self.client.post('/api/assignments', json={
+            'account_id': account['id'], 'instance_id': instance['id']
+        })
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()['detail'], 'Only active accounts can be assigned')
+
+    def test_archived_account_cannot_receive_new_assignment(self):
+        account = self.client.post('/api/accounts', json={'label':'Archived nest'}).json()
+        instance = self.client.post('/api/instances', json={'name':'android-archived'}).json()
+        self.client.patch('/api/accounts/' + account['id'] + '/status', json={'status':'archived'})
+        response = self.client.post('/api/assignments', json={
+            'account_id': account['id'], 'instance_id': instance['id']
+        })
+        self.assertEqual(response.status_code, 409)
+
     def test_release_assignment_preserves_history_and_frees_instance(self):
         account = self.client.post('/api/accounts', json={'label':'Main nest'}).json()
         first = self.client.post('/api/instances', json={'name':'android-01'}).json()
