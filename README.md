@@ -11,7 +11,7 @@ The foundation includes:
 - FastAPI service with a health endpoint and interactive API documentation.
 - SQLite database for account and Android-instance records.
 - Account-to-instance assignments with database-enforced one-active-assignment limits, release controls, retained assignment history, and active-account-only assignment checks.
-- Browser dashboard for registering accounts and instances, viewing records, creating assignments, and changing account lifecycle status (active, paused, archived).
+- Browser dashboard for registering accounts and instances, viewing records, creating assignments, and changing account and instance lifecycle statuses.
 - Account activity log for stamina, rallies, event points, upgrades, and notes, with timezone-aware ISO 8601 timestamps.
 - Activity summary endpoint with grouped counts, summed amounts, and latest activity timestamps.
 - API tests covering registry operations and activity logging.
@@ -44,7 +44,7 @@ python -m unittest discover -s tests -v
 
 - `GET /health`
 - `POST /api/accounts`, `GET /api/accounts`, and `PATCH /api/accounts/{account_id}/status` (`active`, `paused`, or `archived`)
-- `POST /api/instances` and `GET /api/instances`
+- `POST /api/instances`, `GET /api/instances`, and `PATCH /api/instances/{instance_id}/status` (`planned`, `provisioning`, `online`, `offline`, or `error`)
 - `POST /api/assignments`, `GET /api/assignments`, `POST /api/assignments/{assignment_id}/release`, and `GET /api/assignments/history` (optional `limit`, 1–500)
 - `POST /api/activity` and `GET /api/activity` (optional `account_id`, `limit` query parameters)
 - `GET /api/activity/summary` (optional `account_id` query parameter)
@@ -64,7 +64,7 @@ Bearer-token authentication is now implemented for API data routes and API docum
 1. Core registry and configuration (implemented).
 2. Browser dashboard (initial local version implemented; needs authentication before remote use).
 3. Account activity and event tracking (initial logging implemented).
-4. Account and instance lifecycle management (assignment release/history implemented; account status controls remain).
+4. Account and instance lifecycle management (account statuses, instance status controls, and assignment release/history implemented).
 5. Android runtime provisioning and remote access.
 6. Per-instance VPN configuration and health monitoring.
 7. Scheduling, notifications, and additional permitted task workflows.
