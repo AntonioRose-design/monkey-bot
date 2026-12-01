@@ -7,12 +7,25 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sys
 import time
 from dataclasses import dataclass
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlparse
 from urllib.request import Request, urlopen
+
+
+def is_android_runtime(environ: dict[str, str] | None = None) -> bool:
+    """Return whether Android runtime markers are present.
+
+    Termux exposes ANDROID_ROOT/ANDROID_DATA, and Android provides getprop.
+    A plain Linux host (including ChromeOS Linux) should fail this check.
+    """
+    environment = os.environ if environ is None else environ
+    if environment.get("ANDROID_ROOT") or environment.get("ANDROID_DATA"):
+        return True
+    return shutil.which("getprop") is not None
 
 
 @dataclass(frozen=True)
@@ -87,6 +100,12 @@ def run(config: Config) -> None:
 
 
 def main() -> int:
+    if not is_android_runtime():
+        print(
+            "Platform error: this client must run inside Android (for example, in Termux).",
+            file=sys.stderr,
+        )
+        return 2
     try:
         config = Config.from_env()
     except ValueError as exc:
