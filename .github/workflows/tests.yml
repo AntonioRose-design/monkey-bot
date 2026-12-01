@@ -22,5 +22,26 @@ jobs:
         run: |
           bash -n scripts/install_heartbeat_service.sh
           bash -n scripts/install_termux_runtime.sh
+      - name: Set up Node.js for dashboard syntax checks
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Check dashboard JavaScript syntax
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import re
+
+          html = Path("app/static/index.html").read_text(encoding="utf-8")
+          scripts = re.findall(
+              r"<script[^>]*>(.*?)</script>",
+              html,
+              flags=re.IGNORECASE | re.DOTALL,
+          )
+          if len(scripts) != 1:
+              raise SystemExit(f"Expected exactly one inline script, found {len(scripts)}")
+          Path("/tmp/monkey-dashboard.js").write_text(scripts[0], encoding="utf-8")
+          PY
+          node --check /tmp/monkey-dashboard.js
       - name: Run test suite
         run: python -m unittest discover -s tests -v

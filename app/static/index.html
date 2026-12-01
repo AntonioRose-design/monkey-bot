@@ -87,7 +87,7 @@ async function refreshConnectionStatus(){
  const [instances,health]=await Promise.all([api('/api/instances'),api('/api/instances/health')]);
  $('instance-count').textContent=instances.length;
  $('health-overview').textContent=health.total+' instances · '+Object.entries(health.counts).map(([k,v])=>v+' '+k.replaceAll('_',' ')).join(' · ');
- rows('instance-health',health.instances,v=>'<tr><td>'+esc(v.name)+'</td><td>'+esc(v.health.replaceAll('_',' '))+'</td><td>'+esc(v.age_seconds===null?'—':v.age_seconds+'s')+'</td><td>'+esc(v.diagnosis)+'</td></tr>',4);
+ rows('instance-health',health.instances,v=>'<tr><td>'+esc(v.name)+'</td><td>'+esc(v.health.replaceAll('_',' '))+'</td><td>'+esc(v.runtime_health.replaceAll('_',' '))+'</td><td>'+esc(v.age_seconds===null?'—':v.age_seconds+'s')+'</td><td>'+esc(v.diagnosis)+'</td></tr>',5);
  $('health-refreshed').textContent='Updated '+new Date().toLocaleTimeString();
 }
 $('refresh-health').addEventListener('click',()=>refreshConnectionStatus().catch(err=>message('Connection refresh failed: '+err.message)));
