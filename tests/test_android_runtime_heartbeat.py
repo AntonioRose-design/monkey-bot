@@ -2,10 +2,36 @@ import os
 import unittest
 from unittest.mock import patch
 
-from scripts.android_runtime_heartbeat import Config, send_runtime_heartbeat
+from scripts.android_runtime_heartbeat import (
+    Config,
+    is_android_runtime,
+    main,
+    send_runtime_heartbeat,
+)
 
 
 class AndroidRuntimeHeartbeatTests(unittest.TestCase):
+    def test_linux_environment_is_not_android(self):
+        with patch("scripts.android_runtime_heartbeat.shutil.which", return_value=None):
+            self.assertFalse(is_android_runtime({}))
+
+    def test_android_root_marker_identifies_android(self):
+        self.assertTrue(is_android_runtime({"ANDROID_ROOT": "/system"}))
+
+    def test_android_data_marker_identifies_android(self):
+        self.assertTrue(is_android_runtime({"ANDROID_DATA": "/data"}))
+
+    def test_getprop_identifies_android(self):
+        with patch("scripts.android_runtime_heartbeat.shutil.which", return_value="/system/bin/getprop"):
+            self.assertTrue(is_android_runtime({}))
+
+    def test_main_fails_closed_outside_android(self):
+        with patch("scripts.android_runtime_heartbeat.is_android_runtime", return_value=False):
+            with patch("scripts.android_runtime_heartbeat.run") as run:
+                with patch("scripts.android_runtime_heartbeat.sys.stderr"):
+                    self.assertEqual(main(), 2)
+                run.assert_not_called()
+
     def test_config_requires_credentials(self):
         with patch.dict(os.environ, {}, clear=True):
             with self.assertRaisesRegex(ValueError, "Set MONKEY_BOT_URL"):
