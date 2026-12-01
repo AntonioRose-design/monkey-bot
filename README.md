@@ -6,17 +6,21 @@ Monkey Bot is being developed as a browser-accessible control center for managin
 
 ## Current development status
 
-The foundation includes:
+The current core includes:
 
-- FastAPI service with a health endpoint and interactive API documentation.
-- SQLite database for account and Android-instance records, including additive migration support for instance check-in timestamps.
+- FastAPI service with a public health endpoint and authenticated data APIs.
+- SQLite account and Android-instance registry, including additive schema migrations.
 - Account-to-instance assignments with database-enforced one-active-assignment limits, release controls, retained assignment history, active-account-only checks, and online-instance-only assignment checks.
-- Browser dashboard for registering accounts and instances, viewing records, creating assignments, changing lifecycle statuses, and viewing each instance's last check-in. The connection diagnostics panel supports manual refresh and automatically polls every 60 seconds while the dashboard tab is visible and unlocked.
+- Browser dashboard for registering accounts and instances, viewing records, managing lifecycle statuses, and viewing connection diagnostics. The dashboard refreshes diagnostics manually or every 60 seconds while visible.
 - Account activity log for stamina, rallies, event points, upgrades, and notes, with timezone-aware ISO 8601 timestamps.
 - Activity summary endpoint with grouped counts, summed amounts, and latest activity timestamps.
-- API tests covering registry operations and activity logging.
+- Host heartbeat API and Linux-side heartbeat client.
+- Separate Android runtime heartbeat API and a Python client intended for Termux. The client checks for Android environment markers and refuses to start on an ordinary Linux/ChromeOS environment. This is a best-effort platform check, not proof that the game is running.
+- Guided Termux installer that can create a Termux:Boot launcher. Automatic startup requires the separate Termux:Boot app to be installed and opened once.
 
-A host-agent heartbeat API lets the Linux-side agent check in, mark its instance online, and record its last-seen time. A separate Android runtime heartbeat endpoint records check-ins from a component running inside Android; host-agent check-ins alone never mark the Android runtime verified. A manual reconciliation endpoint and dashboard control mark heartbeat-managed instances offline after 300 seconds without a check-in. The reconciliation logic is also available as a command-line maintenance runner that can be scheduled with cron or a hosting provider's scheduler. The app does not schedule reconciliation automatically. A prototype Termux-compatible Android-side runtime check-in client is included; it must be installed and run manually inside the Android environment. It is not a native APK, Android background service, or automatic boot integration. VPN integration and scheduling workers are not implemented. API bearer-token authentication now protects data endpoints and interactive API documentation. Hosting is not assumed to be provisioned. Tests are present but should be run in a clean local environment before deployment.
+The host heartbeat and Android runtime heartbeat are intentionally separate: a host check-in does not verify that Android itself is running. Neither heartbeat client controls the game.
+
+**Not implemented yet:** Android VM provisioning, automatic instance lifecycle control, persistent rotation queues/workers, per-instance VPN integration, and scheduling/notification workers. Hosting is not assumed to be provisioned. No live VPS or Android instance has been verified.
 
 ## Run locally
 
@@ -72,13 +76,13 @@ Activity types: `stamina`, `rally`, `event_points`, `upgrade`, and `note`.
 
 Set `MONKEY_BOT_API_TOKEN` to a long, random secret before starting the service. The dashboard asks for this token and keeps it only in the current browser tab's session storage. Requests to `/api/*`, `/docs`, `/redoc`, and `/openapi.json` require an `Authorization: Bearer <token>` header. If the token is unset, protected endpoints fail closed with HTTP 503. `/health` remains public for uptime checks. Use HTTPS before any remote access, and do not commit the token.
 
-The registry stores account labels and optional reference text only. Do not put game passwords, email passwords, VPN credentials, or access tokens in account records or notes. A dedicated encrypted secret-management design must be implemented before credentials are supported.
+The registry stores account labels and optional reference text only. Do not put game passwords, email passwords, recovery codes, verification codes, VPN credentials, or access tokens in account records or notes.
 
-## Instance heartbeat agent (prototype)
+## Host heartbeat agent (Linux prototype)
 
-A small Python check-in client is available at `scripts/instance_heartbeat.py`. It reports only instance health; it does not automate or interact with the game. It requires Python 3.10+ and the standard library.
+A small Python check-in client is available at `scripts/instance_heartbeat.py`. It reports host-side instance health only; it does not automate or interact with the game. It requires Python 3.10+ and the standard library.
 
-Generate a per-instance token from that instance's dashboard control, then configure the agent using environment variables (never commit the token):
+Generate a per-instance token from that instance's dashboard control, then configure the agent using environment variables:
 
 ```bash
 export MONKEY_BOT_URL="https://your-secure-monkey-bot-host"
@@ -88,65 +92,53 @@ export MONKEY_BOT_HEARTBEAT_INTERVAL="60"
 python scripts/instance_heartbeat.py
 ```
 
-The agent checks in every 60 seconds by default and retries on the next interval after failures. Remote URLs must use HTTPS; plain HTTP is accepted only for localhost/loopback development. Keep the token private. Rotating it in the dashboard invalidates the previous token. The agent is a prototype and has not been installed on a provisioned Android runtime. Its heartbeat proves only that the host-side agent can reach the API. Android runtime verification requires a separate component running inside the Android environment to call `/api/instances/{instance_id}/runtime-heartbeat` with that instance's bearer token; that Android-side component is not implemented or installed yet.
+The agent checks in every 60 seconds by default and retries on the next interval after failures. Remote URLs must use HTTPS; plain HTTP is accepted only for localhost/loopback development. Rotating the token in the dashboard invalidates the previous token.
 
-### Android-side runtime check-in (Termux prototype)
+## Android-side runtime check-in (Termux prototype)
 
-The separate `scripts/android_runtime_heartbeat.py` client can run inside an Android environment that has Python available (for example, Termux). This is distinct from the Linux host heartbeat: it verifies that this Python process inside Android can reach the API. It does not prove the game app is open, automate gameplay, or provide a native Android service.
+The separate `scripts/android_runtime_heartbeat.py` client can run inside an Android environment that has Python available (for example, Termux). Its entry point checks for Android environment markers before starting. It verifies only that this Python process can reach the API from an Android-marked environment; it does not prove the game app is open, automate gameplay, or provide a native Android service.
 
-In the Android environment, place the script on the device and configure it with the instance ID and the per-instance token generated in the dashboard:
+For a guided Termux setup, put `install_termux_runtime.sh` and `android_runtime_heartbeat.py` in the same directory on the Android device, then run:
 
 ```bash
-export MONKEY_BOT_URL="https://your-secure-monkey-bot-host"
-export MONKEY_BOT_INSTANCE_ID="your-instance-id"
-export MONKEY_BOT_HEARTBEAT_TOKEN="the-one-time-token-from-the-dashboard"
-export MONKEY_BOT_RUNTIME_INTERVAL="60"
-python android_runtime_heartbeat.py
+bash install_termux_runtime.sh
 ```
 
-For a guided Termux setup, put `install_termux_runtime.sh` and `android_runtime_heartbeat.py` in the same directory on the Android device, then run `bash install_termux_runtime.sh`. The installer asks for the HTTPS URL, instance ID, and token (hidden input), saves the config with owner-only file permissions, and creates a launcher under `~/.termux/boot/`. Run the generated launcher once to start check-ins immediately. To start automatically after device reboot, install and open the separate Termux:Boot app once; the installer cannot install that app for you. The launcher uses `termux-wake-lock` when available and writes logs under `~/.local/share/monkey-bot/runtime.log`. Android battery management may still stop background activity; configure the device's battery settings as needed.
+The installer creates a launcher under `~/.termux/boot/`. Run the generated launcher once to start check-ins immediately. To start automatically after device reboot, install and open the separate Termux:Boot app once. The launcher uses `termux-wake-lock` when available and writes logs under `~/.local/share/monkey-bot/runtime.log`. Android battery management may still stop background activity; configure the device's battery settings as needed.
 
-Use HTTPS for remote connections. Keep the token private; do not paste it into shared logs or commit it to source control. The client retries at the next interval after a failed check-in. The same per-instance token authorizes the host and runtime check-in endpoints; rotating it invalidates both clients' old token.
+**Credential-storage limitation:** the current guided Linux and Termux installers save the per-instance heartbeat token in owner-restricted environment files (root-only on Linux; mode 0600 in Termux), but those files are not application-level encrypted. Treat these installers as development prototypes only. Do not use them for a sensitive or public deployment until OS-backed encrypted secret storage is implemented. The server stores only a SHA-256 hash of each instance token. Never commit tokens or paste them into shared logs.
 
-### Run the agent as a Linux service (systemd)
+## Run the host agent as a Linux service (systemd)
 
-For a Linux host that uses systemd, run the included guided installer from
-the root of a checked-out Monkey Bot repository:
+For a Linux host that uses systemd, run the included guided installer from the root of a checked-out Monkey Bot repository:
 
 ```bash
 sudo bash scripts/install_heartbeat_service.sh
 ```
 
-It checks for systemd and Python 3.10+, creates the restricted `monkeybot`
-system user if needed, installs the standard-library agent, and prompts for
-the HTTPS endpoint, instance ID, and one-time instance token (the token prompt
-does not echo). It writes the credential to
-`/etc/monkey-bot/heartbeat.env` with root-only permissions, installs the
-hardened unit, and enables the service. Check it with:
+It checks for systemd and Python 3.10+, creates the restricted `monkeybot` system user if needed, installs the standard-library agent, and prompts for the HTTPS endpoint, instance ID, and one-time instance token (the token prompt does not echo). Check it with:
 
 ```bash
 sudo systemctl status monkey-bot-heartbeat
 sudo journalctl -u monkey-bot-heartbeat -f
 ```
 
-The installer does not provision a VM, install Android, or deploy the Monkey Bot
-API. Run it only on the intended Linux host after the API endpoint is deployed
-behind HTTPS. The environment file contains the instance credential and must
-remain readable only by root.
+The installer does not provision a VM, install Android, or deploy the Monkey Bot API. Run it only on the intended Linux host after the API endpoint is deployed behind HTTPS. Its current environment-file credential handling is a prototype and is not encrypted at application level; see the credential-storage limitation above.
 
 ## Security status
 
-Bearer-token authentication is now implemented for API data routes and API documentation. This is a single shared admin token, not multi-user or role-based authorization. Keep the service local until HTTPS, firewall restrictions, secure secret handling, and deployment hardening are configured. Never expose it directly to the public internet.
+Bearer-token authentication protects API data routes and API documentation. This is a single shared admin token, not multi-user or role-based authorization. Per-instance tokens are stored as hashes on the server. Local client installers still need encrypted OS-backed secret storage before production use. Keep the service local until HTTPS, firewall restrictions, secure secret handling, and deployment hardening are configured. Never expose it directly to the public internet.
 
 ## Planned stages
 
 1. Core registry and configuration (implemented).
-2. Browser dashboard (initial local version implemented; needs authentication before remote use).
+2. Browser dashboard (initial local version implemented; syntax fix merged).
 3. Account activity and event tracking (initial logging implemented).
-4. Account and instance lifecycle management (account statuses, instance status controls, and assignment release/history implemented).
-5. Android runtime provisioning and remote access.
-6. Per-instance VPN configuration and health monitoring.
-7. Scheduling, notifications, and additional permitted task workflows.
+4. Account and instance lifecycle management (statuses, assignment release/history, and connection diagnostics implemented).
+5. Android runtime provisioning and safe remote access.
+6. Bounded instance rotation with persistent queue/recovery and verified lifecycle control.
+7. Per-instance VPN configuration and health monitoring.
+8. Scheduling, notifications, and additional permitted task workflows.
 
 ## Design principles
 
