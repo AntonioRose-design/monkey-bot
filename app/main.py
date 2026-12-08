@@ -25,7 +25,11 @@ async def require_api_token(request: Request, call_next):
         request.url.path.startswith('/api/instances/') and
         (request.url.path.endswith('/heartbeat') or
          request.url.path.endswith('/runtime-heartbeat')))
-    protected = (request.url.path.startswith('/api/') and not instance_heartbeat) or request.url.path in {
+    host_heartbeat = (request.method == 'POST' and
+        request.url.path.startswith('/api/hosts/') and
+        request.url.path.endswith('/heartbeat'))
+    protected = (request.url.path.startswith('/api/') and
+        not instance_heartbeat and not host_heartbeat) or request.url.path in {
         '/docs', '/redoc', '/openapi.json'
     }
     if protected:
@@ -58,6 +62,21 @@ class InstanceCreate(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     provider: str | None = Field(default=None, max_length=80)
     region: str | None = Field(default=None, max_length=80)
+
+class HostCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    platform: str | None = Field(default=None, max_length=60)
+    architecture: str | None = Field(default=None, max_length=60)
+    provider: str | None = Field(default=None, max_length=80)
+    region: str | None = Field(default=None, max_length=80)
+    capacity_slots: int = Field(default=0, ge=0, le=1000000)
+
+
+class HostStatusUpdate(BaseModel):
+    status: Literal['planned', 'ready', 'offline', 'error']
+    capacity_slots: int | None = Field(default=None, ge=0, le=1000000)
+    active_guests: int | None = Field(default=None, ge=0, le=1000000)
+
 
 class AssignmentCreate(BaseModel):
     account_id: str
@@ -271,6 +290,92 @@ def instance_health(stale_after_seconds: int = 300):
         counts[item['health']] = counts.get(item['health'], 0) + 1
     return {'stale_after_seconds': stale_after_seconds, 'total': len(instances),
             'counts': counts, 'instances': instances}
+
+
+@app.post('/api/hosts', status_code=status.HTTP_201_CREATED)
+def create_host(payload: HostCreate):
+    """Register a compute host separately from the Android guests it may run."""
+    name = payload.name.strip()
+    if not name:
+        raise HTTPException(422, 'name must not be blank')
+    record = {
+        'id': str(uuid4()), 'name': name, 'platform': payload.platform,
+        'architecture': payload.architecture, 'provider': payload.provider,
+        'region': payload.region, 'status': 'planned',
+        'capacity_slots': payload.capacity_slots, 'active_guests': 0,
+        'created_at': now(), 'updated_at': now(), 'last_seen_at': None,
+    }
+    with connect() as db:
+        db.execute('''INSERT INTO compute_hosts
+            (id,name,platform,architecture,provider,region,status,capacity_slots,
+             active_guests,created_at,updated_at,last_seen_at)
+            VALUES(:id,:name,:platform,:architecture,:provider,:region,:status,
+             :capacity_slots,:active_guests,:created_at,:updated_at,:last_seen_at)''', record)
+    return record
+
+
+@app.get('/api/hosts')
+def list_hosts():
+    with connect() as db:
+        rows = db.execute('''SELECT id,name,platform,architecture,provider,region,status,
+            capacity_slots,active_guests,created_at,updated_at,last_seen_at
+            FROM compute_hosts ORDER BY created_at,name''').fetchall()
+    return [dict(row) for row in rows]
+
+
+@app.patch('/api/hosts/{host_id}/status')
+def update_host_status(host_id: str, payload: HostStatusUpdate):
+    with connect() as db:
+        host = db.execute('SELECT id,capacity_slots,active_guests FROM compute_hosts WHERE id=?',
+                          (host_id,)).fetchone()
+        if not host:
+            raise HTTPException(404, 'Compute host not found')
+        capacity = payload.capacity_slots if payload.capacity_slots is not None else host['capacity_slots']
+        active = payload.active_guests if payload.active_guests is not None else host['active_guests']
+        if active > capacity:
+            raise HTTPException(422, 'active_guests cannot exceed capacity_slots')
+        db.execute('''UPDATE compute_hosts SET status=?,capacity_slots=?,active_guests=?,updated_at=?
+            WHERE id=?''', (payload.status, capacity, active, now(), host_id))
+        updated = db.execute('''SELECT id,name,platform,architecture,provider,region,status,
+            capacity_slots,active_guests,created_at,updated_at,last_seen_at
+            FROM compute_hosts WHERE id=?''', (host_id,)).fetchone()
+    return dict(updated)
+
+
+@app.post('/api/hosts/{host_id}/heartbeat-token')
+def issue_host_heartbeat_token(host_id: str):
+    """Issue or rotate a host-specific credential; only its hash is persisted."""
+    token = secrets.token_urlsafe(32)
+    token_hash = hashlib.sha256(token.encode('utf-8')).hexdigest()
+    with connect() as db:
+        cursor = db.execute('UPDATE compute_hosts SET heartbeat_token_hash=?,updated_at=? WHERE id=?',
+                            (token_hash, now(), host_id))
+        if cursor.rowcount == 0:
+            raise HTTPException(404, 'Compute host not found')
+    return {'host_id': host_id, 'heartbeat_token': token}
+
+
+@app.post('/api/hosts/{host_id}/heartbeat')
+def host_heartbeat(host_id: str, request: Request):
+    """Accept a host-agent heartbeat using its dedicated credential."""
+    supplied = request.headers.get('authorization', '')
+    if not supplied.startswith('Bearer '):
+        raise HTTPException(401, 'Missing or invalid host bearer token')
+    supplied_hash = hashlib.sha256(supplied[7:].encode('utf-8')).hexdigest()
+    checked_in_at = now()
+    with connect() as db:
+        host = db.execute('SELECT heartbeat_token_hash FROM compute_hosts WHERE id=?',
+                          (host_id,)).fetchone()
+        if not host:
+            raise HTTPException(404, 'Compute host not found')
+        stored_hash = host['heartbeat_token_hash']
+        if not stored_hash or not hmac.compare_digest(supplied_hash, stored_hash):
+            raise HTTPException(401, 'Missing or invalid host bearer token')
+        db.execute('''UPDATE compute_hosts SET status='ready',last_seen_at=?,updated_at=?
+            WHERE id=?''', (checked_in_at, checked_in_at, host_id))
+        updated = db.execute('''SELECT id,name,status,capacity_slots,active_guests,last_seen_at
+            FROM compute_hosts WHERE id=?''', (host_id,)).fetchone()
+    return dict(updated)
 
 
 @app.post('/api/assignments', status_code=status.HTTP_201_CREATED)
