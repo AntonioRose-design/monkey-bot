@@ -103,6 +103,43 @@ class RegistryTests(unittest.TestCase):
         })
         self.assertEqual(invalid.status_code, 422)
 
+    def test_host_reserves_capacity_for_attached_android_guest(self):
+        host = self.client.post('/api/hosts', json={
+            'name': 'host-attach', 'capacity_slots': 1
+        }).json()
+        token = self.client.post('/api/hosts/' + host['id'] + '/heartbeat-token').json()['heartbeat_token']
+        agent = TestClient(app, headers={'Authorization': 'Bearer ' + token})
+        self.assertEqual(agent.post('/api/hosts/' + host['id'] + '/heartbeat').status_code, 200)
+
+        guest = self.client.post('/api/instances', json={'name': 'guest-01'}).json()
+        attached = self.client.post('/api/hosts/' + host['id'] + '/instances/' + guest['id'] + '/attach')
+        self.assertEqual(attached.status_code, 200)
+        self.assertEqual(attached.json()['host_id'], host['id'])
+        self.assertEqual(attached.json()['status'], 'provisioning')
+        host_state = self.client.get('/api/hosts').json()[0]
+        self.assertEqual(host_state['active_guests'], 1)
+        self.assertEqual(self.client.get('/api/hosts/' + host['id'] + '/instances').json()[0]['id'],
+                         guest['id'])
+
+        second = self.client.post('/api/instances', json={'name': 'guest-02'}).json()
+        full = self.client.post('/api/hosts/' + host['id'] + '/instances/' + second['id'] + '/attach')
+        self.assertEqual(full.status_code, 409)
+        self.assertIn('no available capacity', full.json()['detail'])
+
+        detached = self.client.post('/api/hosts/' + host['id'] + '/instances/' + guest['id'] + '/detach')
+        self.assertEqual(detached.status_code, 200)
+        self.assertIsNone(detached.json()['host_id'])
+        self.assertEqual(self.client.get('/api/hosts').json()[0]['active_guests'], 0)
+
+    def test_host_attach_rejects_unready_host(self):
+        host = self.client.post('/api/hosts', json={
+            'name': 'host-not-ready', 'capacity_slots': 2
+        }).json()
+        guest = self.client.post('/api/instances', json={'name': 'guest-waiting'}).json()
+        response = self.client.post('/api/hosts/' + host['id'] + '/instances/' + guest['id'] + '/attach')
+        self.assertEqual(response.status_code, 409)
+        self.assertIsNone(self.client.get('/api/instances').json()[0]['host_id'])
+
     def test_create_and_assign(self):
         account = self.client.post('/api/accounts', json={'label':'Main nest','game_server':'426'})
         instance = self.client.post('/api/instances', json={'name':'android-01','provider':'ZMTO'})
