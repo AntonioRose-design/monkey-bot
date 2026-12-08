@@ -58,6 +58,51 @@ class RegistryTests(unittest.TestCase):
     def test_instance_health_rejects_invalid_threshold(self):
         self.assertEqual(self.client.get('/api/instances/health?stale_after_seconds=1').status_code, 422)
 
+    def test_compute_host_registry_is_separate_from_android_instances(self):
+        host = self.client.post('/api/hosts', json={
+            'name': 'linux-host-01', 'platform': 'linux',
+            'architecture': 'x86_64', 'provider': 'self-hosted',
+            'capacity_slots': 12,
+        })
+        self.assertEqual(host.status_code, 201)
+        self.assertEqual(host.json()['status'], 'planned')
+        self.assertEqual(host.json()['capacity_slots'], 12)
+        self.assertEqual(self.client.get('/api/instances').json(), [])
+        listed = self.client.get('/api/hosts').json()
+        self.assertEqual(len(listed), 1)
+        self.assertEqual(listed[0]['name'], 'linux-host-01')
+
+    def test_compute_host_heartbeat_uses_dedicated_token(self):
+        host = self.client.post('/api/hosts', json={'name': 'linux-host-02'}).json()
+        token_response = self.client.post('/api/hosts/' + host['id'] + '/heartbeat-token')
+        self.assertEqual(token_response.status_code, 200)
+        token = token_response.json()['heartbeat_token']
+        self.assertEqual(len(token), 43)
+        agent = TestClient(app, headers={'Authorization': 'Bearer ' + token})
+        heartbeat = agent.post('/api/hosts/' + host['id'] + '/heartbeat')
+        self.assertEqual(heartbeat.status_code, 200)
+        self.assertEqual(heartbeat.json()['status'], 'ready')
+        self.assertIsNotNone(heartbeat.json()['last_seen_at'])
+        self.assertNotIn('heartbeat_token_hash', heartbeat.json())
+
+    def test_compute_host_rejects_bad_heartbeat_token(self):
+        host = self.client.post('/api/hosts', json={'name': 'linux-host-03'}).json()
+        self.client.post('/api/hosts/' + host['id'] + '/heartbeat-token')
+        agent = TestClient(app, headers={'Authorization': 'Bearer wrong'})
+        self.assertEqual(agent.post('/api/hosts/' + host['id'] + '/heartbeat').status_code, 401)
+
+    def test_compute_host_capacity_cannot_be_below_active_guests(self):
+        host = self.client.post('/api/hosts', json={'name': 'linux-host-04',
+                                                    'capacity_slots': 4}).json()
+        response = self.client.patch('/api/hosts/' + host['id'] + '/status', json={
+            'status': 'ready', 'active_guests': 3
+        })
+        self.assertEqual(response.status_code, 200)
+        invalid = self.client.patch('/api/hosts/' + host['id'] + '/status', json={
+            'status': 'ready', 'capacity_slots': 2
+        })
+        self.assertEqual(invalid.status_code, 422)
+
     def test_create_and_assign(self):
         account = self.client.post('/api/accounts', json={'label':'Main nest','game_server':'426'})
         instance = self.client.post('/api/instances', json={'name':'android-01','provider':'ZMTO'})
