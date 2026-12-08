@@ -142,7 +142,7 @@ def create_instance(payload: InstanceCreate):
 @app.get('/api/instances')
 def list_instances():
     with connect() as db:
-        rows = db.execute('''SELECT id,name,provider,region,status,endpoint,created_at,
+        rows = db.execute('''SELECT id,name,provider,region,status,endpoint,host_id,created_at,
             updated_at,last_seen_at FROM android_instances ORDER BY created_at,name''')
         return [dict(row) for row in rows]
 
@@ -193,7 +193,7 @@ def instance_heartbeat(instance_id: str, request: Request):
             raise HTTPException(401, 'Missing or invalid instance bearer token')
         db.execute('''UPDATE android_instances SET status='online',last_seen_at=?,updated_at=?
             WHERE id=?''', (checked_in_at, checked_in_at, instance_id))
-        updated = db.execute('''SELECT id,name,provider,region,status,endpoint,created_at,
+        updated = db.execute('''SELECT id,name,provider,region,status,endpoint,host_id,created_at,
             updated_at,last_seen_at FROM android_instances WHERE id=?''',
             (instance_id,)).fetchone()
     return dict(updated)
@@ -376,6 +376,67 @@ def host_heartbeat(host_id: str, request: Request):
         updated = db.execute('''SELECT id,name,status,capacity_slots,active_guests,last_seen_at
             FROM compute_hosts WHERE id=?''', (host_id,)).fetchone()
     return dict(updated)
+
+
+@app.post('/api/hosts/{host_id}/instances/{instance_id}/attach')
+def attach_instance_to_host(host_id: str, instance_id: str):
+    """Reserve one capacity slot and associate an Android guest with a ready host."""
+    with connect() as db:
+        db.execute('BEGIN IMMEDIATE')
+        host = db.execute('SELECT * FROM compute_hosts WHERE id=?', (host_id,)).fetchone()
+        if not host:
+            raise HTTPException(404, 'Compute host not found')
+        if host['status'] != 'ready':
+            raise HTTPException(409, 'Only ready compute hosts can accept guests')
+        instance = db.execute('SELECT id,host_id FROM android_instances WHERE id=?',
+                              (instance_id,)).fetchone()
+        if not instance:
+            raise HTTPException(404, 'Android instance not found')
+        if instance['host_id']:
+            raise HTTPException(409, 'Android instance is already attached to a host')
+        active = db.execute('SELECT COUNT(*) FROM android_instances WHERE host_id=?',
+                            (host_id,)).fetchone()[0]
+        if active >= host['capacity_slots']:
+            raise HTTPException(409, 'Compute host has no available capacity')
+        db.execute("UPDATE android_instances SET host_id=?,status='provisioning',updated_at=? WHERE id=?",
+                   (host_id, now(), instance_id))
+        db.execute('UPDATE compute_hosts SET active_guests=?,updated_at=? WHERE id=?',
+                   (active + 1, now(), host_id))
+        result = db.execute('SELECT id,name,host_id,status FROM android_instances WHERE id=?',
+                            (instance_id,)).fetchone()
+    return dict(result)
+
+
+@app.post('/api/hosts/{host_id}/instances/{instance_id}/detach')
+def detach_instance_from_host(host_id: str, instance_id: str):
+    """Release a guest's host slot without deleting its instance record."""
+    with connect() as db:
+        db.execute('BEGIN IMMEDIATE')
+        instance = db.execute('SELECT id,host_id FROM android_instances WHERE id=?',
+                              (instance_id,)).fetchone()
+        if not instance:
+            raise HTTPException(404, 'Android instance not found')
+        if instance['host_id'] != host_id:
+            raise HTTPException(409, 'Android instance is not attached to this host')
+        db.execute('UPDATE android_instances SET host_id=NULL,status="offline",updated_at=? WHERE id=?',
+                   (now(), instance_id))
+        active = db.execute('SELECT COUNT(*) FROM android_instances WHERE host_id=?',
+                            (host_id,)).fetchone()[0]
+        db.execute('UPDATE compute_hosts SET active_guests=?,updated_at=? WHERE id=?',
+                   (active, now(), host_id))
+        result = db.execute('SELECT id,name,host_id,status FROM android_instances WHERE id=?',
+                            (instance_id,)).fetchone()
+    return dict(result)
+
+
+@app.get('/api/hosts/{host_id}/instances')
+def list_host_instances(host_id: str):
+    with connect() as db:
+        if not db.execute('SELECT id FROM compute_hosts WHERE id=?', (host_id,)).fetchone():
+            raise HTTPException(404, 'Compute host not found')
+        rows = db.execute('''SELECT id,name,provider,region,status,host_id,last_seen_at,runtime_seen_at
+            FROM android_instances WHERE host_id=? ORDER BY created_at,name''', (host_id,)).fetchall()
+    return [dict(row) for row in rows]
 
 
 @app.post('/api/assignments', status_code=status.HTTP_201_CREATED)
