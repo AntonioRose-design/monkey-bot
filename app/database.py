@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS android_instances (
  id TEXT PRIMARY KEY, name TEXT NOT NULL, provider TEXT, region TEXT,
  status TEXT NOT NULL DEFAULT 'planned'
  CHECK(status IN ('planned','provisioning','online','offline','error')),
- endpoint TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+ endpoint TEXT, host_id TEXT REFERENCES compute_hosts(id), created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
  last_seen_at TEXT, heartbeat_token_hash TEXT, runtime_seen_at TEXT
 );
 CREATE TABLE IF NOT EXISTS compute_hosts (
@@ -78,3 +78,5 @@ def initialize_database(db_path: str | Path | None = None) -> None:
             connection.execute('ALTER TABLE android_instances ADD COLUMN heartbeat_token_hash TEXT')
         if 'runtime_seen_at' not in columns:
             connection.execute('ALTER TABLE android_instances ADD COLUMN runtime_seen_at TEXT')
+        if 'host_id' not in columns:
+            connection.execute('ALTER TABLE android_instances ADD COLUMN host_id TEXT REFERENCES compute_hosts(id)')
