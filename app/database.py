@@ -23,6 +23,15 @@ CREATE TABLE IF NOT EXISTS android_instances (
  endpoint TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
  last_seen_at TEXT, heartbeat_token_hash TEXT, runtime_seen_at TEXT
 );
+CREATE TABLE IF NOT EXISTS compute_hosts (
+ id TEXT PRIMARY KEY, name TEXT NOT NULL, platform TEXT, architecture TEXT,
+ provider TEXT, region TEXT, status TEXT NOT NULL DEFAULT 'planned'
+ CHECK(status IN ('planned','ready','offline','error')),
+ capacity_slots INTEGER NOT NULL DEFAULT 0 CHECK(capacity_slots >= 0),
+ active_guests INTEGER NOT NULL DEFAULT 0 CHECK(active_guests >= 0),
+ created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+ last_seen_at TEXT, heartbeat_token_hash TEXT
+);
 CREATE TABLE IF NOT EXISTS assignments (
  id TEXT PRIMARY KEY,
  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
