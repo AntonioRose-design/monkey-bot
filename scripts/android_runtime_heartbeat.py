@@ -5,6 +5,7 @@ not inspect or control the game, and it is not a native Android APK/service.
 """
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import shutil
@@ -99,7 +100,30 @@ def run(config: Config) -> None:
         time.sleep(config.interval_seconds)
 
 
+def check_once(config: Config) -> int:
+    """Send one check-in for guided setup and return a process exit code."""
+    try:
+        result = send_runtime_heartbeat(config)
+    except (HTTPError, URLError, TimeoutError, OSError, ValueError, RuntimeError) as exc:
+        status = getattr(exc, "code", None)
+        detail = f"HTTP {status}" if status else type(exc).__name__
+        print(f"Runtime check-in failed ({detail}).", file=sys.stderr, flush=True)
+        return 1
+    print(
+        f"Android runtime check-in accepted for {result.get('id', config.instance_id)}.",
+        flush=True,
+    )
+    return 0
+
+
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--once",
+        action="store_true",
+        help="send one check-in and exit (useful for validating setup)",
+    )
+    args = parser.parse_args()
     if not is_android_runtime():
         print(
             "Platform error: this client must run inside Android (for example, in Termux).",
@@ -111,6 +135,8 @@ def main() -> int:
     except ValueError as exc:
         print(f"Configuration error: {exc}", file=sys.stderr)
         return 2
+    if args.once:
+        return check_once(config)
     run(config)
     return 0
 
