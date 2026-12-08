@@ -58,6 +58,27 @@ class AndroidRuntimeHeartbeatTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "between 15 and 3600"):
                 Config.from_env()
 
+    def test_check_once_reports_success(self):
+        from scripts.android_runtime_heartbeat import check_once
+        config = Config("https://bot.example", "android-1", "private-token")
+        with patch(
+            "scripts.android_runtime_heartbeat.send_runtime_heartbeat",
+            return_value={"id": "android-1"},
+        ):
+            with patch("scripts.android_runtime_heartbeat.sys.stdout"):
+                self.assertEqual(check_once(config), 0)
+
+    def test_check_once_reports_failure_without_exposing_token(self):
+        from scripts.android_runtime_heartbeat import check_once
+        config = Config("https://bot.example", "android-1", "do-not-print-this")
+        with patch(
+            "scripts.android_runtime_heartbeat.send_runtime_heartbeat",
+            side_effect=RuntimeError("request failed"),
+        ):
+            with patch("scripts.android_runtime_heartbeat.sys.stderr") as stderr:
+                self.assertEqual(check_once(config), 1)
+                self.assertNotIn("do-not-print-this", str(stderr.write.call_args_list))
+
     def test_posts_to_android_runtime_endpoint_with_instance_token(self):
         config = Config("https://bot.example", "android/one", "private-token")
 
