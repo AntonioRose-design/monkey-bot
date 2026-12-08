@@ -29,7 +29,8 @@ class AndroidRuntimeHeartbeatTests(unittest.TestCase):
         with patch("scripts.android_runtime_heartbeat.is_android_runtime", return_value=False):
             with patch("scripts.android_runtime_heartbeat.run") as run:
                 with patch("scripts.android_runtime_heartbeat.sys.stderr"):
-                    self.assertEqual(main(), 2)
+                    with patch("scripts.android_runtime_heartbeat.sys.argv", ["android_runtime_heartbeat"]):
+                        self.assertEqual(main(), 2)
                 run.assert_not_called()
 
     def test_config_requires_credentials(self):
