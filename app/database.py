@@ -96,6 +96,14 @@ CREATE TABLE IF NOT EXISTS instance_screen_frames (
  screen_state TEXT NOT NULL, width INTEGER, height INTEGER,
  captured_at TEXT NOT NULL, recognized_at TEXT
 );
+CREATE TABLE IF NOT EXISTS network_guard_states (
+ instance_id TEXT PRIMARY KEY REFERENCES android_instances(id) ON DELETE CASCADE,
+ connected INTEGER NOT NULL CHECK(connected IN (0,1)),
+ details TEXT,
+ checked_at TEXT NOT NULL,
+ updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS network_guard_recent ON network_guard_states(connected,checked_at DESC);
 """
 def database_path() -> Path:
     return Path(os.environ.get('MONKEY_BOT_DB', str(DEFAULT_DB_PATH))).expanduser()
