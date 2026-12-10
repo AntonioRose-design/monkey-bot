@@ -106,6 +106,17 @@ class AutomationTests(unittest.TestCase):
         status=self.client.get("/api/network/status",headers=self.headers).json()
         self.assertEqual(status["summary"]["paused"],1)
         self.assertTrue(status["slots"][0]["task_execution_paused"])
+    def test_network_drop_blocks_claimed_task_and_revokes_lease(self):
+        inst=self.online();self.set_rule("daily_login_rewards");enqueue_due_tasks()
+        task=self.client.get("/api/tasks",headers=self.headers).json()[0]
+        claim=self.client.post("/api/tasks/"+task["id"]+"/claim",headers=self.headers,json={"agent_id":"agent-1","instance_id":inst["id"]})
+        self.assertEqual(claim.status_code,200)
+        down=self.client.post("/api/instances/"+inst["id"]+"/network-health",headers={"Authorization":"Bearer "+inst["heartbeat_token"]},json={"connected":False,"details":"link down"})
+        self.assertEqual(down.status_code,200)
+        blocked=self.client.get("/api/tasks?status=blocked",headers=self.headers).json()
+        self.assertEqual(blocked[0]["id"],task["id"])
+        heartbeat=self.client.post("/api/tasks/"+task["id"]+"/heartbeat",headers=self.headers,json={"agent_id":"agent-1"})
+        self.assertEqual(heartbeat.status_code,409)
     def test_scheduler_skips_slots_without_network_verification(self):
         inst=self.client.post("/api/instances",headers=self.headers,json={"name":"unverified"}).json()
         self.client.patch("/api/instances/"+inst["id"]+"/status",headers=self.headers,json={"status":"online"})
