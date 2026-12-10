@@ -31,6 +31,13 @@ Requires Python 3.10 or newer.
 These commands use the repository's virtual environment directly, so PowerShell script activation policy does not need to be changed.
 
 ```powershell
+# Check which Python runtimes are installed. Monkey Bot requires Python 3.10 or newer.
+py --list
+
+# If Python 3.11 is not listed, install it with the Windows Python Install Manager:
+# py install 3.11
+
+# Create the environment after a supported runtime is available:
 py -3.11 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install --upgrade pip
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
