@@ -8,6 +8,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 from app.main import app
 from app.runtime_worker import enqueue_due_tasks
+from app.database import connect
 
 class AutomationTests(unittest.TestCase):
     def setUp(self):
@@ -116,7 +117,9 @@ class AutomationTests(unittest.TestCase):
         self.client.patch("/api/instances/"+inst["id"]+"/status",headers=self.headers,json={"status":"online"})
         self.client.post("/api/assignments",headers=self.headers,json={"account_id":self.account["id"],"instance_id":inst["id"]})
         token=self.client.post("/api/instances/"+inst["id"]+"/heartbeat-token",headers=self.headers).json()["heartbeat_token"]
-        self.client.post("/api/instances/"+inst["id"]+"/network-health",headers={"Authorization":"Bearer "+token},json={"connected":True,"checked_at":"2000-01-01T00:00:00Z"})
+        self.client.post("/api/instances/"+inst["id"]+"/network-health",headers={"Authorization":"Bearer "+token},json={"connected":True})
+        with connect() as db:
+            db.execute("UPDATE network_guard_states SET checked_at=? WHERE instance_id=?",("2000-01-01T00:00:00+00:00",inst["id"]))
         self.set_rule("daily_login_rewards")
         self.assertEqual(enqueue_due_tasks(),0)
         status=self.client.get("/api/network/status",headers=self.headers).json()
