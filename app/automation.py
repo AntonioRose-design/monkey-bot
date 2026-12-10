@@ -1,0 +1,314 @@
+"""Routine profile, queue, capacity, and screen telemetry routes."""
+from __future__ import annotations
+import base64
+import binascii
+import hashlib
+import hmac
+import json
+from datetime import datetime,timedelta,timezone
+from typing import Any
+from uuid import uuid4
+from fastapi import APIRouter,HTTPException,Query,Request
+from pydantic import BaseModel,Field
+from .database import connect
+
+router=APIRouter(tags=["automation"])
+def now_dt(): return datetime.now(timezone.utc)
+def stamp(): return now_dt().isoformat()
+def parse_time(value):
+    if not value: return None
+    try:
+        d=datetime.fromisoformat(value.replace("Z","+00:00"))
+        return d.astimezone(timezone.utc) if d.tzinfo and d.utcoffset() is not None else None
+    except (TypeError,ValueError): return None
+
+CATALOG={
+"daily_login_rewards":("Daily Login Rewards","Daily & Base",{"claim_available_only":True}),
+"base_rewards":("Base Rewards","Daily & Base",{"claim_available_only":True}),
+"quest_rewards":("Quest Rewards","Daily & Base",{"claim_available_only":True}),
+"alliance_tasks":("Alliance Tasks","Daily & Base",{"respect_daily_cap":True}),
+"building_upgrading":("Building Upgrading","Daily & Base",{"avoid_premium_speedups":True}),
+"research":("Research","Daily & Base",{"avoid_premium_speedups":True}),
+"talents":("Talents","Daily & Base",{"use_free_actions_only":True}),
+"shield":("Shield","Daily & Base",{"auto_shield":False,"auto_shield_below_minutes":30}),
+"hatch_special_ants":("Hatch Special Ants","Ants & Troops",{"free_hatchery_only":True,"block_diamond_spend":True}),
+"train_ants":("Train Ants","Ants & Troops",{"avoid_premium_speedups":True}),
+"heal_wounded":("Heal Wounded","Ants & Troops",{"healing_pool_only":True,"block_diamond_spend":True}),
+"daisy":("Daisy","Ants & Troops",{"claim_free_rewards_only":True}),
+"gather_resources":("Gather Resources","World Map & Combat",{"collection_tile_guard":True,"skip_occupied_tiles":True}),
+"collect_resources":("Collect Resources","World Map & Combat",{"claim_available_only":True}),
+"mantis_gathering":("Mantis Gathering","World Map & Combat",{"prefer_empty_tiles":True}),
+"hunt_predator":("Hunt Predator","World Map & Combat",{"respect_stamina_budget":True}),
+"host_rally":("Host Rally","World Map & Combat",{"require_confirmation":True,"respect_stamina_budget":True}),
+"join_rally":("Join Rally","World Map & Combat",{"require_confirmation":True,"respect_stamina_budget":True}),
+"adventure":("Adventure","World Map & Combat",{"avoid_premium_purchases":True}),
+"arena":("Arena","World Map & Combat",{"require_confirmation":True}),
+"rank_rewards":("Rank Rewards","World Map & Combat",{"claim_available_only":True}),
+"showdown_sweep":("Showdown Sweep","World Map & Combat",{"ocr_quest_preflight":True,"minimum_ocr_confidence":0.85}),
+}
+class RoutineRule(BaseModel):
+    routine_key:str=Field(min_length=1,max_length=60)
+    enabled:bool=False
+    cooldown_hours:int=Field(default=24,ge=0,le=720)
+    sub_options:dict[str,Any]=Field(default_factory=dict)
+class RoutineUpdate(BaseModel):
+    routines:list[RoutineRule]=Field(default_factory=list,max_length=22)
+class ClaimInput(BaseModel):
+    agent_id:str=Field(min_length=1,max_length=120)
+    instance_id:str=Field(min_length=1,max_length=120)
+    target_tile_id:str|None=Field(default=None,max_length=120)
+    target_tile_occupied:bool|None=None
+    preflight:dict[str,Any]=Field(default_factory=dict)
+class AgentInput(BaseModel):
+    agent_id:str=Field(min_length=1,max_length=120)
+class FailInput(AgentInput):
+    error:str=Field(min_length=1,max_length=1000)
+class CompleteInput(AgentInput):
+    result:dict[str,Any]=Field(default_factory=dict)
+class HostMetrics(BaseModel):
+    cpu_percent:float|None=Field(default=None,ge=0,le=100)
+    ram_total_mb:int|None=Field(default=None,ge=0)
+    ram_used_mb:int|None=Field(default=None,ge=0)
+    active_ldplayer_slots:int=Field(default=0,ge=0,le=100000)
+    max_ldplayer_slots:int=Field(default=0,ge=0,le=100000)
+    active_avd_slots:int=Field(default=0,ge=0,le=100000)
+    max_avd_slots:int=Field(default=0,ge=0,le=100000)
+class ScreenFrame(BaseModel):
+    frame_base64:str=Field(min_length=8,max_length=700000)
+    mime_type:str
+    screen_state:str=Field(min_length=1,max_length=80)
+    width:int|None=Field(default=None,ge=1,le=4096)
+    height:int|None=Field(default=None,ge=1,le=4096)
+    captured_at:str|None=Field(default=None,max_length=40)
+    recognized_at:str|None=Field(default=None,max_length=40)
+
+def find_nest(db,nest_id):
+    row=db.execute("SELECT id,label,account_reference FROM accounts WHERE account_reference=? OR id=? LIMIT 1",(nest_id,nest_id)).fetchone()
+    if not row: raise HTTPException(404,"Nest is not mirrored in Monkey Bot. Mirror the AccountMaster nest first.")
+    return row
+
+def safe_options(key,supplied):
+    defaults=CATALOG[key][2]
+    unknown=set(supplied)-set(defaults)
+    if unknown: raise HTTPException(422,"Unsupported sub-option(s): "+", ".join(sorted(unknown)))
+    merged=dict(defaults)
+    for name,value in supplied.items():
+        default=defaults[name]
+        if isinstance(default,bool) and not isinstance(value,bool): raise HTTPException(422,name+" must be boolean")
+        if isinstance(default,int) and not isinstance(default,bool):
+            if isinstance(value,bool) or not isinstance(value,int): raise HTTPException(422,name+" must be integer")
+            if name=="auto_shield_below_minutes" and not 1<=value<=1440: raise HTTPException(422,name+" must be 1–1440")
+        if isinstance(default,float):
+            if isinstance(value,bool) or not isinstance(value,(float,int)) or not .5<=float(value)<=1: raise HTTPException(422,name+" must be 0.5–1.0")
+        merged[name]=value
+    if key=="gather_resources" and (merged["collection_tile_guard"] is not True or merged["skip_occupied_tiles"] is not True):
+        raise HTTPException(422,"Gather Resources must keep the occupied-tile safety guard enabled.")
+    if key=="hatch_special_ants" and not all(merged[x] for x in ("free_hatchery_only","block_diamond_spend")):
+        raise HTTPException(422,"Hatch Special Ants must remain free-only and block diamond spending.")
+    if key=="heal_wounded" and not all(merged[x] for x in ("healing_pool_only","block_diamond_spend")):
+        raise HTTPException(422,"Heal Wounded must use the Healing Pool and block diamond spending.")
+    return merged
+
+def profile_data(db,nest_id,account):
+    rows=db.execute("SELECT * FROM nest_routine_profiles WHERE nest_id=?",(nest_id,)).fetchall()
+    stored={r["routine_key"]:r for r in rows}
+    current=now_dt()
+    routines=[]
+    for key,(label,group,defaults) in CATALOG.items():
+        row=stored.get(key); options=dict(defaults)
+        enabled=False; cooldown=24; last=None; last_status=None
+        if row:
+            enabled=bool(row["enabled"]); cooldown=int(row["cooldown_hours"]); last=row["last_run_at"]; last_status=row["last_status"]
+            try: options.update(json.loads(row["sub_options_json"] or "{}"))
+            except (ValueError,TypeError): pass
+        last_dt=parse_time(last); next_dt=last_dt+timedelta(hours=cooldown) if last_dt else None
+        remaining=max(0,int((next_dt-current).total_seconds())) if next_dt else 0
+        routines.append({"routine_key":key,"label":label,"group":group,"enabled":enabled,"sub_options":options,
+            "cooldown_hours":cooldown,"last_run_at":last,"next_available_at":next_dt.isoformat() if next_dt else None,
+            "remaining_seconds":remaining,"cooldown_state":"Cooldown" if remaining else "Ready","last_status":last_status})
+    return {"nest_id":nest_id,"nest_label":account["label"],"routine_count":len(routines),"routines":routines}
+
+@router.get("/api/nests/{nest_id}/routines")
+def get_routines(nest_id:str):
+    with connect() as db: return profile_data(db,nest_id,find_nest(db,nest_id))
+
+@router.put("/api/nests/{nest_id}/routines")
+def put_routines(nest_id:str,payload:RoutineUpdate):
+    seen=set()
+    with connect() as db:
+        account=find_nest(db,nest_id); ts=stamp()
+        for rule in payload.routines:
+            key=rule.routine_key
+            if key not in CATALOG: raise HTTPException(422,"Unknown routine: "+key)
+            if key in seen: raise HTTPException(422,"Duplicate routine: "+key)
+            seen.add(key); options=safe_options(key,rule.sub_options)
+            db.execute("""INSERT INTO nest_routine_profiles
+                (nest_id,routine_key,enabled,sub_options_json,cooldown_hours,updated_at) VALUES(?,?,?,?,?,?)
+                ON CONFLICT(nest_id,routine_key) DO UPDATE SET enabled=excluded.enabled,
+                sub_options_json=excluded.sub_options_json,cooldown_hours=excluded.cooldown_hours,updated_at=excluded.updated_at""",
+                (nest_id,key,int(rule.enabled),json.dumps(options,separators=(",",":")),rule.cooldown_hours,ts))
+        return profile_data(db,nest_id,account)
+
+@router.get("/api/tasks")
+def get_tasks(status:str|None=Query(default=None),nest_id:str|None=None,limit:int=Query(default=80,ge=1,le=200)):
+    allowed={"queued","claimed","running","completed","failed","blocked","cancelled"}
+    if status and status not in allowed: raise HTTPException(422,"Invalid task status")
+    sql="""SELECT t.*,a.label AS nest_label FROM automation_tasks t
+        LEFT JOIN accounts a ON a.account_reference=t.nest_id OR a.id=t.nest_id"""
+    clauses=[]; values=[]
+    if status: clauses.append("t.status=?"); values.append(status)
+    if nest_id: clauses.append("t.nest_id=?"); values.append(nest_id)
+    if clauses: sql+=" WHERE "+" AND ".join(clauses)
+    sql+=" ORDER BY t.created_at DESC LIMIT ?"; values.append(limit)
+    with connect() as db: rows=db.execute(sql,values).fetchall()
+    result=[]
+    for row in rows:
+        item=dict(row)
+        try: item["payload"]=json.loads(item.pop("payload_json") or "{}")
+        except (ValueError,TypeError): item["payload"]={}
+        result.append(item)
+    return result
+
+@router.post("/api/tasks/{task_id}/claim")
+def claim_task(task_id:str,payload:ClaimInput):
+    current=now_dt(); blocked=None; result=None
+    with connect() as db:
+        task=db.execute("SELECT * FROM automation_tasks WHERE id=?",(task_id,)).fetchone()
+        if not task: raise HTTPException(404,"Task not found")
+        if task["status"]!="queued": raise HTTPException(409,"Task is not queued")
+        due=parse_time(task["available_at"])
+        if due and due>current: raise HTTPException(409,"Task is waiting for retry window")
+        if task["instance_id"]!=payload.instance_id: raise HTTPException(409,"Task belongs to a different emulator instance")
+        rule=db.execute("SELECT * FROM nest_routine_profiles WHERE nest_id=? AND routine_key=?",(task["nest_id"],task["routine_key"])).fetchone()
+        if not rule or not rule["enabled"]: raise HTTPException(409,"Routine is disabled or missing")
+        last=parse_time(rule["last_run_at"])
+        if last and current<last+timedelta(hours=int(rule["cooldown_hours"])): raise HTTPException(409,"Routine cooldown has not elapsed")
+        opts=dict(CATALOG[task["routine_key"]][2])
+        try: opts.update(json.loads(rule["sub_options_json"] or "{}"))
+        except (ValueError,TypeError): pass
+        if task["routine_key"]=="gather_resources" and opts.get("collection_tile_guard",True):
+            if not payload.target_tile_id or payload.target_tile_occupied is None: raise HTTPException(409,"Tile preflight requires tile ID and verified occupancy")
+            if payload.target_tile_occupied: blocked="Occupied tile blocked by collection tile guard."
+        if task["routine_key"]=="showdown_sweep" and opts.get("ocr_quest_preflight",True):
+            p=payload.preflight; score=p.get("ocr_confidence")
+            if p.get("quest_visible") is not True or p.get("sweep_available") is not True or isinstance(score,bool) or not isinstance(score,(int,float)) or float(score)<float(opts["minimum_ocr_confidence"]):
+                blocked="Showdown OCR preflight did not verify quest visibility, sweep availability, and confidence."
+        ts=current.isoformat()
+        if blocked:
+            db.execute("UPDATE automation_tasks SET status='blocked',last_error=?,updated_at=? WHERE id=?",(blocked,ts,task_id))
+        else:
+            lease=(current+timedelta(minutes=5)).isoformat()
+            db.execute("UPDATE automation_tasks SET status='claimed',claimed_by=?,claimed_at=?,lease_expires_at=?,attempt_count=attempt_count+1,updated_at=? WHERE id=?",
+                (payload.agent_id,ts,lease,ts,task_id))
+            row=db.execute("SELECT * FROM automation_tasks WHERE id=?",(task_id,)).fetchone()
+            result={**dict(row),"claim":payload.dict(),"payload":json.loads(row["payload_json"] or "{}")}
+    if blocked: raise HTTPException(409,blocked)
+    return result
+
+@router.post("/api/tasks/{task_id}/heartbeat")
+def task_heartbeat(task_id:str,payload:AgentInput):
+    lease=(now_dt()+timedelta(minutes=5)).isoformat()
+    with connect() as db:
+        cur=db.execute("UPDATE automation_tasks SET lease_expires_at=?,updated_at=? WHERE id=? AND status IN ('claimed','running') AND claimed_by=?",
+            (lease,stamp(),task_id,payload.agent_id))
+        if not cur.rowcount: raise HTTPException(409,"Task lease is missing or owned by another agent")
+    return {"task_id":task_id,"lease_expires_at":lease}
+
+@router.post("/api/tasks/{task_id}/complete")
+def task_complete(task_id:str,payload:CompleteInput):
+    ts=stamp()
+    with connect() as db:
+        task=db.execute("SELECT * FROM automation_tasks WHERE id=?",(task_id,)).fetchone()
+        if not task: raise HTTPException(404,"Task not found")
+        if task["status"] not in ("claimed","running") or task["claimed_by"]!=payload.agent_id: raise HTTPException(409,"Only lease owner can complete this task")
+        db.execute("UPDATE automation_tasks SET status='completed',completed_at=?,updated_at=?,lease_expires_at=NULL,payload_json=? WHERE id=?",
+            (ts,ts,json.dumps({"source":"routine_scheduler","result":payload.result}),task_id))
+        db.execute("UPDATE nest_routine_profiles SET last_run_at=?,last_status='completed',updated_at=? WHERE nest_id=? AND routine_key=?",
+            (ts,ts,task["nest_id"],task["routine_key"]))
+        return dict(db.execute("SELECT * FROM automation_tasks WHERE id=?",(task_id,)).fetchone())
+
+@router.post("/api/tasks/{task_id}/fail")
+def task_fail(task_id:str,payload:FailInput):
+    ts=now_dt()
+    with connect() as db:
+        task=db.execute("SELECT * FROM automation_tasks WHERE id=?",(task_id,)).fetchone()
+        if not task: raise HTTPException(404,"Task not found")
+        if task["status"] not in ("claimed","running") or task["claimed_by"]!=payload.agent_id: raise HTTPException(409,"Only lease owner can fail this task")
+        terminal=int(task["attempt_count"])>=int(task["max_attempts"])
+        retry=(ts+timedelta(seconds=min(900,30*2**max(0,int(task["attempt_count"])-1)))).isoformat()
+        db.execute("UPDATE automation_tasks SET status=?,last_error=?,available_at=?,updated_at=?,claimed_by=NULL,claimed_at=NULL,lease_expires_at=NULL WHERE id=?",
+            ("failed" if terminal else "queued",payload.error,retry,ts.isoformat(),task_id))
+        return dict(db.execute("SELECT * FROM automation_tasks WHERE id=?",(task_id,)).fetchone())
+
+@router.get("/api/host/capacity")
+def get_capacity():
+    with connect() as db:
+        rows=db.execute("""SELECT h.id,h.name,h.status,h.capacity_slots,h.active_guests,
+            m.cpu_percent,m.ram_total_mb,m.ram_used_mb,m.active_ldplayer_slots,m.max_ldplayer_slots,
+            m.active_avd_slots,m.max_avd_slots,m.recorded_at FROM compute_hosts h
+            LEFT JOIN host_metrics m ON m.host_id=h.id ORDER BY h.name""").fetchall()
+    hosts=[dict(r) for r in rows]
+    cpu=[r["cpu_percent"] for r in hosts if r["cpu_percent"] is not None]
+    return {"hosts":hosts,"summary":{"host_count":len(hosts),"cpu_percent_avg":round(sum(cpu)/len(cpu),1) if cpu else None,
+        "active_slots":sum(r["active_guests"] or 0 for r in hosts),"max_slots":sum(r["capacity_slots"] or 0 for r in hosts),
+        "active_ldplayer_slots":sum(r["active_ldplayer_slots"] or 0 for r in hosts),
+        "max_ldplayer_slots":sum(r["max_ldplayer_slots"] or 0 for r in hosts),
+        "active_avd_slots":sum(r["active_avd_slots"] or 0 for r in hosts),
+        "max_avd_slots":sum(r["max_avd_slots"] or 0 for r in hosts)}}
+
+def verify_host(db,host_id,request):
+    auth=request.headers.get("authorization","")
+    if not auth.startswith("Bearer "): raise HTTPException(401,"Host bearer token required")
+    row=db.execute("SELECT heartbeat_token_hash FROM compute_hosts WHERE id=?",(host_id,)).fetchone()
+    if not row: raise HTTPException(404,"Host not found")
+    supplied=hashlib.sha256(auth[7:].encode()).hexdigest()
+    if not row["heartbeat_token_hash"] or not hmac.compare_digest(supplied,row["heartbeat_token_hash"]): raise HTTPException(401,"Invalid host bearer token")
+
+@router.post("/api/hosts/{host_id}/metrics")
+def post_metrics(host_id:str,payload:HostMetrics,request:Request):
+    if payload.ram_total_mb is not None and payload.ram_used_mb is not None and payload.ram_used_mb>payload.ram_total_mb: raise HTTPException(422,"RAM used cannot exceed total")
+    if payload.active_ldplayer_slots>payload.max_ldplayer_slots or payload.active_avd_slots>payload.max_avd_slots: raise HTTPException(422,"Active emulator slots cannot exceed maximum")
+    ts=stamp()
+    with connect() as db:
+        verify_host(db,host_id,request)
+        db.execute("""INSERT INTO host_metrics(host_id,cpu_percent,ram_total_mb,ram_used_mb,active_ldplayer_slots,max_ldplayer_slots,active_avd_slots,max_avd_slots,recorded_at)
+            VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(host_id) DO UPDATE SET cpu_percent=excluded.cpu_percent,
+            ram_total_mb=excluded.ram_total_mb,ram_used_mb=excluded.ram_used_mb,
+            active_ldplayer_slots=excluded.active_ldplayer_slots,max_ldplayer_slots=excluded.max_ldplayer_slots,
+            active_avd_slots=excluded.active_avd_slots,max_avd_slots=excluded.max_avd_slots,recorded_at=excluded.recorded_at""",
+            (host_id,payload.cpu_percent,payload.ram_total_mb,payload.ram_used_mb,payload.active_ldplayer_slots,payload.max_ldplayer_slots,
+             payload.active_avd_slots,payload.max_avd_slots,ts))
+        db.execute("UPDATE compute_hosts SET status='ready',last_seen_at=?,updated_at=? WHERE id=?",(ts,ts,host_id))
+    return {"host_id":host_id,"recorded_at":ts,"status":"accepted"}
+
+@router.post("/api/instances/{instance_id}/screen")
+def post_screen(instance_id:str,payload:ScreenFrame,request:Request):
+    if payload.mime_type not in ("image/jpeg","image/webp"): raise HTTPException(415,"Only JPEG and WebP thumbnails are accepted")
+    try: frame=base64.b64decode(payload.frame_base64,validate=True)
+    except (binascii.Error,ValueError) as exc: raise HTTPException(422,"Invalid frame_base64") from exc
+    if not frame or len(frame)>512*1024: raise HTTPException(413,"Frame must be at most 512 KiB")
+    valid=frame.startswith(b"\xff\xd8\xff") if payload.mime_type=="image/jpeg" else len(frame)>=12 and frame[:4]==b"RIFF" and frame[8:12]==b"WEBP"
+    if not valid: raise HTTPException(415,"Frame signature does not match MIME type")
+    auth=request.headers.get("authorization","")
+    if not auth.startswith("Bearer "): raise HTTPException(401,"Instance bearer token required")
+    token_hash=hashlib.sha256(auth[7:].encode()).hexdigest(); ts=payload.captured_at or stamp()
+    with connect() as db:
+        inst=db.execute("SELECT heartbeat_token_hash FROM android_instances WHERE id=?",(instance_id,)).fetchone()
+        if not inst: raise HTTPException(404,"Instance not found")
+        if not inst["heartbeat_token_hash"] or not hmac.compare_digest(token_hash,inst["heartbeat_token_hash"]): raise HTTPException(401,"Invalid instance bearer token")
+        db.execute("""INSERT INTO instance_screen_frames(instance_id,frame,mime_type,screen_state,width,height,captured_at,recognized_at)
+            VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(instance_id) DO UPDATE SET frame=excluded.frame,mime_type=excluded.mime_type,
+            screen_state=excluded.screen_state,width=excluded.width,height=excluded.height,captured_at=excluded.captured_at,recognized_at=excluded.recognized_at""",
+            (instance_id,frame,payload.mime_type,payload.screen_state,payload.width,payload.height,ts,payload.recognized_at))
+        db.execute("UPDATE android_instances SET runtime_seen_at=?,updated_at=? WHERE id=?",(ts,stamp(),instance_id))
+    return {"instance_id":instance_id,"captured_at":ts,"screen_state":payload.screen_state}
+
+@router.get("/api/instances/{instance_id}/screen")
+def get_screen(instance_id:str):
+    with connect() as db:
+        row=db.execute("""SELECT f.frame,f.mime_type,f.screen_state,f.width,f.height,f.captured_at,f.recognized_at,i.name
+            FROM instance_screen_frames f JOIN android_instances i ON i.id=f.instance_id WHERE f.instance_id=?""",(instance_id,)).fetchone()
+    if not row: raise HTTPException(404,"No screen frame has been reported by this agent")
+    return {"instance_id":instance_id,"instance_name":row["name"],"mime_type":row["mime_type"],"screen_state":row["screen_state"],
+        "width":row["width"],"height":row["height"],"captured_at":row["captured_at"],"recognized_at":row["recognized_at"],
+        "frame_base64":base64.b64encode(row["frame"]).decode("ascii")}

@@ -242,3 +242,39 @@ Keep Swarm Command integration changes on focused feature branches; do not commi
 ## License
 
 GNU General Public License v3.0 (GPL-3.0).
+
+
+## Routine profiles, queue and telemetry (0.5.x)
+
+Additive SQLite tables now support per-nest routine profiles, queued tasks, host metrics and the latest instance screen thumbnail. The 22 routine keys are returned by GET /api/nests/{nest_id}/routines. A nest must first be mirrored into accounts.account_reference. PUT /api/nests/{nest_id}/routines updates enabled state, task-specific sub-options and cooldown hours (0–720). The in-process scheduler queues enabled routines when cooldowns have elapsed and an active assignment points to an online instance.
+
+The scheduler is a queue producer, not an Android controller. This repository does not include a game UI driver: it does not generate taps, use human-mimic jitter, dismiss pop-ups, reconnect emulators or perform OCR. A separately installed agent must claim and execute work. Gather Resources requires a verified tile ID and occupancy result, and occupied tiles are blocked. Showdown Sweep requires agent-supplied OCR preflight confirming a visible quest, available sweep and sufficient confidence. Hatch and healing settings enforce free-only / no-diamond safeguards.
+
+GET /api/host/capacity reports agent-supplied CPU/RAM and LDPlayer/AVD slot telemetry. Values remain null until a host agent posts to POST /api/hosts/{host_id}/metrics using its one-time host credential. Screen relay uses POST /api/instances/{instance_id}/screen with the instance heartbeat credential and a JPEG/WebP thumbnail up to 512 KiB. GET /api/instances/{instance_id}/screen returns the latest stored frame and agent-reported screen label; no readings or frames are fabricated.
+
+### Windows PowerShell launch
+
+Run from the cloned monkey-bot directory:
+
+    py -3.11 -m venv .venv
+    .\.venv\Scripts\python.exe -m pip install --upgrade pip
+    .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+    $token = (& .\.venv\Scripts\python.exe -c "import secrets; print(secrets.token_urlsafe(32))").Trim()
+    if ([string]::IsNullOrWhiteSpace($token)) { throw "Token generation failed." }
+    $env:MONKEY_BOT_API_TOKEN = $token
+    [System.IO.File]::WriteAllText((Join-Path $env:TEMP "monkey-bot-api-token.txt"), $token)
+    $env:MONKEY_BOT_CORS_ORIGINS = "https://pages.dev,https://accountmaster.pages.dev,http://localhost:5173"
+    $env:MONKEY_BOT_AUTOMATION_SCHEDULER = "1"
+    $env:MONKEY_BOT_DB = (Join-Path $PWD "data\monkey-bot.sqlite3")
+    .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+
+Leave the server window open. Run .\.venv\Scripts\python.exe -m unittest discover -s tests -v from a second PowerShell window in the same checkout. Use Ctrl+C to stop the server before changing code.
+
+### New routes
+
+- GET/PUT /api/nests/{nest_id}/routines
+- GET /api/tasks and POST /api/tasks/{task_id}/claim, /heartbeat, /complete and /fail
+- GET /api/host/capacity and host-token-protected POST /api/hosts/{host_id}/metrics
+- Instance-token-protected POST /api/instances/{instance_id}/screen and admin-token-protected GET of the same route
+
+All admin APIs require Authorization: Bearer token. Host metrics and screen-frame ingestion use their own one-time host/instance credentials.

@@ -1,5 +1,6 @@
 """Monkey Bot API for account registry and activity logging."""
 from datetime import datetime, timezone
+import asyncio
 import hashlib
 import secrets
 from pathlib import Path
@@ -15,8 +16,10 @@ from pydantic import BaseModel, Field
 from sqlite3 import IntegrityError
 from .database import connect, initialize_database
 from .maintenance import reconcile_stale_instances
+from .automation import router as automation_router
 
-app = FastAPI(title='Monkey Bot API', version='0.4.0')
+app = FastAPI(title='Monkey Bot API', version='0.5.0')
+app.include_router(automation_router)
 
 @app.middleware('http')
 async def require_api_token(request: Request, call_next):
@@ -25,10 +28,11 @@ async def require_api_token(request: Request, call_next):
     instance_heartbeat = (request.method == 'POST' and
         request.url.path.startswith('/api/instances/') and
         (request.url.path.endswith('/heartbeat') or
-         request.url.path.endswith('/runtime-heartbeat')))
+         request.url.path.endswith('/runtime-heartbeat') or
+         (request.method == 'POST' and request.url.path.endswith('/screen'))))
     host_heartbeat = (request.method == 'POST' and
         request.url.path.startswith('/api/hosts/') and
-        request.url.path.endswith('/heartbeat'))
+        request.url.path.endswith(('/heartbeat', '/metrics')))
     protected = (request.url.path.startswith('/api/') and
         not instance_heartbeat and not host_heartbeat) or request.url.path in {
         '/docs', '/redoc', '/openapi.json'
@@ -67,7 +71,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=configured_cors_origins(),
     allow_credentials=False,
-    allow_methods=['GET', 'POST', 'PATCH', 'OPTIONS'],
+    allow_methods=['GET', 'POST', 'PATCH', 'PUT', 'OPTIONS'],
     allow_headers=['Authorization', 'Content-Type'],
     max_age=600,
 )
@@ -75,6 +79,25 @@ app.add_middleware(
 @app.on_event('startup')
 def startup():
     initialize_database()
+
+
+@app.on_event('startup')
+async def start_automation_scheduler():
+    if os.getenv('MONKEY_BOT_AUTOMATION_SCHEDULER', '1').strip().lower() in {'0', 'false', 'off', 'no'}:
+        return
+    from .runtime_worker import scheduler_loop
+    app.state.automation_scheduler_task = asyncio.create_task(scheduler_loop())
+
+
+@app.on_event('shutdown')
+async def stop_automation_scheduler():
+    task = getattr(app.state, 'automation_scheduler_task', None)
+    if task is not None:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
 
 def now():
     return datetime.now(timezone.utc).isoformat()
@@ -118,7 +141,7 @@ class ActivityCreate(BaseModel):
 
 @app.get('/health')
 def health():
-    return {'status': 'ok', 'service': 'monkey-bot-api', 'version': '0.4.0'}
+    return {'status': 'ok', 'service': 'monkey-bot-api', 'version': '0.5.0'}
 
 @app.post('/api/accounts', status_code=status.HTTP_201_CREATED)
 def create_account(payload: AccountCreate):

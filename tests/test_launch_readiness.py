@@ -66,6 +66,12 @@ class LaunchReadinessTests(unittest.TestCase):
                     response.headers.get('access-control-allow-headers', '').lower(),
                 )
                 self.assertIn('GET', response.headers.get('access-control-allow-methods', ''))
+                put_response = self.client.options('/api/nests/nest-001/routines', headers={
+                    'Origin': origin, 'Access-Control-Request-Method': 'PUT',
+                    'Access-Control-Request-Headers': 'authorization,content-type',
+                })
+                self.assertEqual(put_response.status_code, 200)
+                self.assertIn('PUT', put_response.headers.get('access-control-allow-methods', ''))
 
     def test_unlisted_origin_is_not_granted_cors_access(self):
         response = self.client.options(
