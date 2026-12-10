@@ -129,7 +129,7 @@ def safe_options(key,supplied):
     if key=="heal_wounded" and not all(merged[x] for x in ("healing_pool_only","block_diamond_spend")):
         raise HTTPException(422,"Heal Wounded must use the Healing Pool and block diamond spending.")
     locked_options={
-        "snail":("avoid_premium_purchases",),
+        "snail":("claim_available_only","avoid_premium_purchases"),
         "peanut":("claim_free_rewards_only","block_paid_actions"),
         "pheromone":("claim_free_rewards_only","respect_daily_cap"),
         "dark_cavern":("require_confirmation","avoid_premium_purchases"),
@@ -160,7 +160,7 @@ def profile_data(db,nest_id,account):
 
 def normalize_quiz_text(value:str)->str:
     value=unicodedata.normalize('NFKC',str(value or '')).casefold()
-    value=re.sub(r"[^\\w\\s]"," ",value,flags=re.UNICODE)
+    value=re.sub(r"[^\w\s]"," ",value,flags=re.UNICODE)
     return " ".join(value.split())
 
 def load_quiz_bank():
