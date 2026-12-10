@@ -331,7 +331,7 @@ def post_network_health(instance_id:str,payload:NetworkHealth,request:Request):
     if newly_paused:
         delivery=send_discord_alert('network_guard_paused',instance_name=instance['name'],details=payload.details or 'The slot reported that its network connection is down. Task claims are paused.')
     return {"instance_id":instance_id,"connected":payload.connected,"status":"healthy" if payload.connected else "paused",
-        "kill_switch_triggered":not payload.connected,"task_execution":"eligible" if payload.connected else "paused",
+        "task_execution_paused":not payload.connected,"task_execution":"eligible" if payload.connected else "paused",
         "checked_at":checked,"alert":delivery}
 
 @router.get("/api/network/status")
@@ -343,7 +343,6 @@ def network_status():
     for row in rows:
         data=dict(row); connected=None if data['connected'] is None else bool(data['connected'])
         data.update({"connected":connected,"guard_status":"unknown" if connected is None else ("healthy" if connected else "paused"),
-            "kill_switch_triggered":False if connected is None else not connected,
             "task_execution_paused":connected is not True})
         slots.append(data)
     return {"slots":slots,"summary":{"total":len(slots),"healthy":sum(s['connected'] is True for s in slots),
