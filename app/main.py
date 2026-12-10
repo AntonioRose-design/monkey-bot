@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 from fastapi import FastAPI, HTTPException, Request, status
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 import hmac
 import os
@@ -44,6 +45,32 @@ async def require_api_token(request: Request, call_next):
         if not hmac.compare_digest(supplied, expected):
             return JSONResponse(status_code=401, content={'detail': 'Missing or invalid bearer token'})
     return await call_next(request)
+
+# CORS must wrap the token middleware so browser OPTIONS preflights are answered
+# before bearer-token validation. Origins are exact matches, never wildcards.
+DEFAULT_CORS_ORIGINS = (
+    'https://pages.dev',
+    'https://accountmaster.pages.dev',
+    'http://localhost:5173',
+)
+
+def configured_cors_origins():
+    override = os.getenv('MONKEY_BOT_CORS_ORIGINS', '').strip()
+    if not override:
+        return list(DEFAULT_CORS_ORIGINS)
+    origins = [origin.strip().rstrip('/') for origin in override.split(',') if origin.strip()]
+    if not origins or '*' in origins:
+        raise RuntimeError('MONKEY_BOT_CORS_ORIGINS must contain exact origins; wildcard origins are not allowed.')
+    return origins
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=configured_cors_origins(),
+    allow_credentials=False,
+    allow_methods=['GET', 'POST', 'PATCH', 'OPTIONS'],
+    allow_headers=['Authorization', 'Content-Type'],
+    max_age=600,
+)
 
 @app.on_event('startup')
 def startup():

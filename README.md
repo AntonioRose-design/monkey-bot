@@ -26,6 +26,63 @@ The host heartbeat and Android runtime heartbeat are intentionally separate: a h
 
 Requires Python 3.10 or newer.
 
+### Windows PowerShell
+
+These commands use the repository's virtual environment directly, so PowerShell script activation policy does not need to be changed.
+
+```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install --upgrade pip
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+
+# Create a new local admin token for this server process and copy it for the Swarm Command UI.
+$env:MONKEY_BOT_API_TOKEN = (& .\.venv\Scripts\python.exe -c "import secrets; print(secrets.token_urlsafe(32))")
+Set-Clipboard -Value $env:MONKEY_BOT_API_TOKEN
+$env:MONKEY_BOT_DB = (Join-Path $PWD "data\monkey-bot.sqlite3")
+
+# Keep this PowerShell window open while testing; the token is scoped to this session.
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+```
+
+In a second PowerShell window, verify the service and protected read endpoints. The token is copied to the clipboard by the command above:
+
+```powershell
+$base = "http://127.0.0.1:8000"
+$headers = @{ Authorization = "Bearer $(Get-Clipboard)" }
+Invoke-RestMethod "$base/health"
+"/api/instances", "/api/assignments", "/api/hosts", "/api/activity" |
+  ForEach-Object { Invoke-RestMethod -Uri ($base + $_) -Headers $headers }
+```
+
+To run the full test suite on Windows:
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+### Linux / macOS
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements-dev.txt
+cp .env.example .env
+# Generate a strong token and export it in your shell before starting the app:
+export MONKEY_BOT_API_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+```
+
+Open `http://127.0.0.1:8000/` for the dashboard, `http://127.0.0.1:8000/docs` for interactive API documentation, and `http://127.0.0.1:8000/health` for the health check.
+
+Install the development dependencies and run tests with:
+
+```bash
+pip install -r requirements-dev.txt
+python -m unittest discover -s tests -v
+```
+
+GitHub Actions runs the same test command on pushes and pull requests.
+
 ```bash
 python -m venv .venv
 source .venv/bin/activate
@@ -46,6 +103,22 @@ python -m unittest discover -s tests -v
 ```
 
 GitHub Actions runs the same test command on pushes and pull requests.
+
+## Swarm Command CORS and browser connection
+
+The FastAPI service allows these exact browser origins by default:
+
+- `https://accountmaster.pages.dev` (the Swarm Command production origin)
+- `https://pages.dev` (included as requested; this is a different origin from the project subdomain)
+- `http://localhost:5173` (local Vite development)
+
+CORS allows the API methods used by the dashboard and the `Authorization` / `Content-Type` headers. The API remains protected by `MONKEY_BOT_API_TOKEN`; `/health` remains public. Bearer-token authorization does not require cookie credentials.
+
+To replace the default allowlist for a custom deployment, set `MONKEY_BOT_CORS_ORIGINS` to a comma-separated list of exact origins (scheme + hostname + optional port, with no path). Do not use wildcard origins.
+
+**Important browser limitation:** CORS is only one part of the production connection. Current Chrome-based browsers gate requests from a public HTTPS site to a local `127.0.0.1` companion server behind Loopback Network Access permission. The HTTPS frontend must initiate the request from a user gesture, request the browser permission, and mark the fetch target as `loopback`. The current Swarm Command API client still needs that frontend-side change before a production Pages tab can reliably reach a local server. For immediate end-to-end testing, run the Vite frontend at `http://localhost:5173`, which is already in the CORS allowlist. See the [Chrome Local Network Access guide](https://developer.chrome.com/docs/modern-web-guidance/guides/security/local-network-access).
+
+Keep the API bound to `127.0.0.1` for local testing. Do not expose the development server directly to the public internet.
 
 ## Scheduled maintenance
 
@@ -68,6 +141,7 @@ The command prints a JSON summary. Configure the scheduler only after the databa
 - `GET /health`
 - `POST /api/accounts`, `GET /api/accounts`, and `PATCH /api/accounts/{account_id}/status` (`active`, `paused`, or `archived`)
 - `POST /api/instances`, `GET /api/instances`, `PATCH /api/instances/{instance_id}/status` (`planned`, `provisioning`, `online`, `offline`, or `error`), `POST /api/instances/{instance_id}/heartbeat` (host agent), and `POST /api/instances/{instance_id}/runtime-heartbeat` (Android-side component); `POST /api/instances/health/reconcile` (optional `stale_after_seconds`, 30–86400; defaults to 300)
+- `POST /api/hosts`, `GET /api/hosts`, `PATCH /api/hosts/{host_id}/status`, `POST /api/hosts/{host_id}/heartbeat-token`, `POST /api/hosts/{host_id}/heartbeat`, and host guest attach/detach/list routes under `/api/hosts/{host_id}/instances`
 - `POST /api/assignments` (requires an active account and online instance), `GET /api/assignments`, `POST /api/assignments/{assignment_id}/release`, and `GET /api/assignments/history` (optional `limit`, 1–500)
 - `POST /api/activity` and `GET /api/activity` (optional `account_id`, `limit` query parameters)
 - `GET /api/activity/summary` (optional `account_id` query parameter)
@@ -147,6 +221,28 @@ Bearer-token authentication protects API data routes and API documentation. This
 - Persistent remote environments.
 - Transparent, documented development.
 - Respect applicable game rules and service terms; no bypassing access controls or platform protections.
+
+## Keep the fork sync-friendly
+
+The fork keeps `origin` pointed at `AntonioRose-design/monkey-bot` and uses the original project as a separate `upstream` remote. Add the upstream remote once:
+
+```bash
+git remote add upstream https://github.com/monkey1923/monkey-bot.git
+git fetch upstream
+```
+
+When you are ready to sync upstream changes, update the fork's `main` branch first, then rebase feature work on the updated fork main:
+
+```bash
+git switch main
+git fetch upstream
+git merge --ff-only upstream/main
+git push origin main
+git switch feature/cors-and-launch-readiness
+git rebase main
+```
+
+Keep Swarm Command integration changes on focused feature branches; do not commit local database files, generated tokens, or machine-specific configuration.
 
 ## License
 
