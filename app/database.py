@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Iterator
 
 DEFAULT_DB_PATH = Path('./data/monkey-bot.sqlite3')
 
@@ -59,13 +61,27 @@ CREATE INDEX IF NOT EXISTS account_activity_recent
 def database_path() -> Path:
     return Path(os.environ.get('MONKEY_BOT_DB', str(DEFAULT_DB_PATH))).expanduser()
 
-def connect(db_path: str | Path | None = None) -> sqlite3.Connection:
+@contextmanager
+def connect(db_path: str | Path | None = None) -> Iterator[sqlite3.Connection]:
+    """Yield a configured connection and always close its file handle.
+
+    sqlite3.Connection's native context manager commits or rolls back, but does
+    not close the connection. Explicit closure is important on Windows, where
+    an open SQLite handle prevents TemporaryDirectory cleanup and file rotation.
+    """
     path = Path(db_path) if db_path is not None else database_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(path)
     connection.row_factory = sqlite3.Row
     connection.execute('PRAGMA foreign_keys = ON')
-    return connection
+    try:
+        yield connection
+        connection.commit()
+    except BaseException:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
 
 def initialize_database(db_path: str | Path | None = None) -> None:
     with connect(db_path) as connection:
