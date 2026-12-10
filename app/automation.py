@@ -17,6 +17,7 @@ from .database import connect
 from .alerts_webhook import send_discord_alert
 
 router=APIRouter(tags=["automation"])
+NETWORK_REPORT_MAX_AGE_SECONDS=90
 def now_dt(): return datetime.now(timezone.utc)
 def stamp(): return now_dt().isoformat()
 def parse_time(value):
@@ -244,8 +245,11 @@ def claim_task(task_id:str,payload:ClaimInput):
         if task["instance_id"]!=payload.instance_id: raise HTTPException(409,"Task belongs to a different emulator instance")
         assigned=db.execute("SELECT status FROM android_instances WHERE id=?",(payload.instance_id,)).fetchone()
         if not assigned or assigned["status"]!="online": raise HTTPException(409,"Assigned emulator is not online")
-        network=db.execute("SELECT connected FROM network_guard_states WHERE instance_id=?",(payload.instance_id,)).fetchone()
-        if not network or not network["connected"]: raise HTTPException(409,"Network guard is not verified healthy; slot tasks remain paused.")
+        network=db.execute("SELECT connected,checked_at FROM network_guard_states WHERE instance_id=?",(payload.instance_id,)).fetchone()
+        network_checked=parse_time(network["checked_at"]) if network else None
+        network_age=(current-network_checked).total_seconds() if network_checked else None
+        if not network or not network["connected"] or network_age is None or network_age < 0 or network_age > NETWORK_REPORT_MAX_AGE_SECONDS:
+            raise HTTPException(409,"Network guard is not freshly verified healthy; slot tasks remain paused.")
         rule=db.execute("SELECT * FROM nest_routine_profiles WHERE nest_id=? AND routine_key=?",(task["nest_id"],task["routine_key"])).fetchone()
         if not rule or not rule["enabled"]: raise HTTPException(409,"Routine is disabled or missing")
         last=parse_time(rule["last_run_at"])
@@ -313,8 +317,8 @@ def task_fail(task_id:str,payload:FailInput):
 def post_network_health(instance_id:str,payload:NetworkHealth,request:Request):
     auth=request.headers.get('authorization','')
     if not auth.startswith('Bearer '): raise HTTPException(401,'Instance bearer token required')
-    supplied=hashlib.sha256(auth[7:].encode()).hexdigest(); ts=parse_time(payload.checked_at) or now_dt()
-    checked=ts.astimezone(timezone.utc).isoformat()
+    supplied=hashlib.sha256(auth[7:].encode()).hexdigest(); ts=now_dt()
+    checked=ts.isoformat()
     with connect() as db:
         instance=db.execute('SELECT name,heartbeat_token_hash FROM android_instances WHERE id=?',(instance_id,)).fetchone()
         if not instance: raise HTTPException(404,'Instance not found')
@@ -342,11 +346,14 @@ def network_status():
     slots=[]
     for row in rows:
         data=dict(row); connected=None if data['connected'] is None else bool(data['connected'])
-        data.update({"connected":connected,"guard_status":"unknown" if connected is None else ("healthy" if connected else "paused"),
-            "task_execution_paused":connected is not True})
+        checked=parse_time(data.get("checked_at")); age=(now_dt()-checked).total_seconds() if checked else None
+        stale=age is None or age < 0 or age > NETWORK_REPORT_MAX_AGE_SECONDS
+        effective="unknown" if connected is None or stale else ("healthy" if connected else "paused")
+        data.update({"connected":connected,"report_age_seconds":int(age) if age is not None and age >= 0 else None,
+            "report_stale":stale,"guard_status":effective,"task_execution_paused":effective != "healthy"})
         slots.append(data)
-    return {"slots":slots,"summary":{"total":len(slots),"healthy":sum(s['connected'] is True for s in slots),
-        "paused":sum(s['connected'] is False for s in slots),"unverified":sum(s['connected'] is None for s in slots)}}
+    return {"slots":slots,"summary":{"total":len(slots),"healthy":sum(s["guard_status"]=="healthy" for s in slots),
+        "paused":sum(s["guard_status"]=="paused" for s in slots),"unverified":sum(s["guard_status"]=="unknown" for s in slots)}}
 
 @router.post("/api/hosts/{host_id}/alerts")
 def host_alert(host_id:str,payload:HostAlert,request:Request):
