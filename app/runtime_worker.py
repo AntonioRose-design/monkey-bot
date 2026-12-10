@@ -24,6 +24,8 @@ def enqueue_due_tasks(current=None):
                 ("failed" if terminal else "queued",(current+timedelta(seconds=30)).isoformat(),"Agent lease expired before completion.",ts,task["id"]))
         profiles=db.execute("SELECT * FROM nest_routine_profiles WHERE enabled=1 ORDER BY updated_at").fetchall()
         for profile in profiles:
+            # Quiz is a read-only answer lookup in this release, not an emulator task.
+            if profile["routine_key"]=="in_game_quiz":continue
             last=parse(profile["last_run_at"])
             if last and current<last+timedelta(hours=int(profile["cooldown_hours"])):continue
             active=db.execute("SELECT id FROM automation_tasks WHERE nest_id=? AND routine_key=? AND status IN ('queued','claimed','running') LIMIT 1",
@@ -32,6 +34,7 @@ def enqueue_due_tasks(current=None):
             account=db.execute("SELECT id FROM accounts WHERE account_reference=? OR id=? LIMIT 1",(profile["nest_id"],profile["nest_id"])).fetchone()
             if not account:continue
             instance=db.execute("""SELECT i.id FROM assignments a JOIN android_instances i ON i.id=a.instance_id
+                JOIN network_guard_states ng ON ng.instance_id=i.id AND ng.connected=1
                 WHERE a.account_id=? AND a.released_at IS NULL AND i.status='online' ORDER BY a.assigned_at DESC LIMIT 1""",(account["id"],)).fetchone()
             if not instance:continue
             db.execute("""INSERT INTO automation_tasks(id,nest_id,routine_key,instance_id,status,payload_json,attempt_count,max_attempts,created_at,updated_at,available_at)
