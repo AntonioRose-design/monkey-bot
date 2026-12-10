@@ -16,6 +16,7 @@ def parse(value):
 def enqueue_due_tasks(current=None):
     current=(current or datetime.now(timezone.utc)).astimezone(timezone.utc); ts=current.isoformat(); count=0
     with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
         expired=db.execute("SELECT id,attempt_count,max_attempts FROM automation_tasks WHERE status='claimed' AND lease_expires_at<=?",(ts,)).fetchall()
         for task in expired:
             terminal=int(task["attempt_count"])>=int(task["max_attempts"])
