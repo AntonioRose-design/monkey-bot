@@ -111,6 +111,17 @@ class AutomationTests(unittest.TestCase):
         self.client.post("/api/assignments",headers=self.headers,json={"account_id":self.account["id"],"instance_id":inst["id"]})
         self.set_rule("daily_login_rewards")
         self.assertEqual(enqueue_due_tasks(),0)
+    def test_stale_network_report_is_shown_as_unverified_and_not_scheduled(self):
+        inst=self.client.post("/api/instances",headers=self.headers,json={"name":"stale"}).json()
+        self.client.patch("/api/instances/"+inst["id"]+"/status",headers=self.headers,json={"status":"online"})
+        self.client.post("/api/assignments",headers=self.headers,json={"account_id":self.account["id"],"instance_id":inst["id"]})
+        token=self.client.post("/api/instances/"+inst["id"]+"/heartbeat-token",headers=self.headers).json()["heartbeat_token"]
+        self.client.post("/api/instances/"+inst["id"]+"/network-health",headers={"Authorization":"Bearer "+token},json={"connected":True,"checked_at":"2000-01-01T00:00:00Z"})
+        self.set_rule("daily_login_rewards")
+        self.assertEqual(enqueue_due_tasks(),0)
+        status=self.client.get("/api/network/status",headers=self.headers).json()
+        self.assertEqual(status["slots"][0]["guard_status"],"unknown")
+        self.assertTrue(status["slots"][0]["task_execution_paused"])
     def test_discord_test_endpoint_is_nonfatal_when_not_configured(self):
         result=self.client.post("/api/alerts/test",headers=self.headers)
         self.assertEqual(result.status_code,200)
