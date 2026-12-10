@@ -1,0 +1,13 @@
+# Automation agent contract
+
+The FastAPI scheduler creates durable queue records only. It does not issue input events to LDPlayer or Android and this repository does not ship a game-control adapter.
+
+1. Poll GET /api/tasks?status=queued using the admin bearer token.
+2. Claim with POST /api/tasks/{task_id}/claim, providing agent_id and the assigned instance_id.
+3. Gather Resources must report target_tile_id and target_tile_occupied=false. Missing occupancy proof is rejected; occupied tiles are blocked.
+4. Showdown Sweep must provide preflight.quest_visible=true, preflight.sweep_available=true and OCR confidence at or above the saved threshold.
+5. Complete or fail the task using the same agent_id. Extend a long-running task's five-minute lease through POST /api/tasks/{task_id}/heartbeat.
+
+Host metrics are posted to POST /api/hosts/{host_id}/metrics using the host's dedicated token. Screen frames are posted to POST /api/instances/{instance_id}/screen using the instance's dedicated heartbeat token. Values and screen labels are host-agent-reported.
+
+No anti-detection tap jitter, game UI OCR engine, automatic popup recovery or emulator reconnect controller is provided. Those capabilities require a separately reviewed and explicitly installed host agent.

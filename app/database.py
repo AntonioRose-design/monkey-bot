@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Iterator
 
 DEFAULT_DB_PATH = Path('./data/monkey-bot.sqlite3')
 
@@ -54,18 +56,71 @@ CREATE TABLE IF NOT EXISTS account_activity (
 );
 CREATE INDEX IF NOT EXISTS account_activity_recent
  ON account_activity(account_id, occurred_at DESC);
-"""
 
+CREATE TABLE IF NOT EXISTS nest_routine_profiles (
+ nest_id TEXT NOT NULL, routine_key TEXT NOT NULL,
+ enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0,1)),
+ sub_options_json TEXT NOT NULL DEFAULT '{}',
+ cooldown_hours INTEGER NOT NULL DEFAULT 24 CHECK(cooldown_hours BETWEEN 0 AND 720),
+ last_run_at TEXT, last_status TEXT, updated_at TEXT NOT NULL,
+ PRIMARY KEY(nest_id,routine_key)
+);
+CREATE TABLE IF NOT EXISTS automation_tasks (
+ id TEXT PRIMARY KEY, nest_id TEXT NOT NULL, routine_key TEXT NOT NULL,
+ instance_id TEXT REFERENCES android_instances(id) ON DELETE SET NULL,
+ status TEXT NOT NULL DEFAULT 'queued'
+ CHECK(status IN ('queued','claimed','running','completed','failed','blocked','cancelled')),
+ payload_json TEXT NOT NULL DEFAULT '{}',
+ attempt_count INTEGER NOT NULL DEFAULT 0 CHECK(attempt_count >= 0),
+ max_attempts INTEGER NOT NULL DEFAULT 3 CHECK(max_attempts BETWEEN 1 AND 10),
+ created_at TEXT NOT NULL, updated_at TEXT NOT NULL, available_at TEXT NOT NULL,
+ claimed_by TEXT, claimed_at TEXT, lease_expires_at TEXT, completed_at TEXT, last_error TEXT
+);
+CREATE INDEX IF NOT EXISTS automation_tasks_queue ON automation_tasks(status,available_at,created_at);
+CREATE INDEX IF NOT EXISTS automation_tasks_nest ON automation_tasks(nest_id,routine_key,created_at DESC);
+CREATE TABLE IF NOT EXISTS host_metrics (
+ host_id TEXT PRIMARY KEY REFERENCES compute_hosts(id) ON DELETE CASCADE,
+ cpu_percent REAL CHECK(cpu_percent IS NULL OR (cpu_percent >= 0 AND cpu_percent <= 100)),
+ ram_total_mb INTEGER CHECK(ram_total_mb IS NULL OR ram_total_mb >= 0),
+ ram_used_mb INTEGER CHECK(ram_used_mb IS NULL OR ram_used_mb >= 0),
+ active_ldplayer_slots INTEGER NOT NULL DEFAULT 0 CHECK(active_ldplayer_slots >= 0),
+ max_ldplayer_slots INTEGER NOT NULL DEFAULT 0 CHECK(max_ldplayer_slots >= 0),
+ active_avd_slots INTEGER NOT NULL DEFAULT 0 CHECK(active_avd_slots >= 0),
+ max_avd_slots INTEGER NOT NULL DEFAULT 0 CHECK(max_avd_slots >= 0),
+ recorded_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS instance_screen_frames (
+ instance_id TEXT PRIMARY KEY REFERENCES android_instances(id) ON DELETE CASCADE,
+ frame BLOB NOT NULL,
+ mime_type TEXT NOT NULL CHECK(mime_type IN ('image/jpeg','image/webp')),
+ screen_state TEXT NOT NULL, width INTEGER, height INTEGER,
+ captured_at TEXT NOT NULL, recognized_at TEXT
+);
+"""
 def database_path() -> Path:
     return Path(os.environ.get('MONKEY_BOT_DB', str(DEFAULT_DB_PATH))).expanduser()
 
-def connect(db_path: str | Path | None = None) -> sqlite3.Connection:
+@contextmanager
+def connect(db_path: str | Path | None = None) -> Iterator[sqlite3.Connection]:
+    """Yield a configured connection and always close its file handle.
+
+    sqlite3.Connection's native context manager commits or rolls back, but does
+    not close the connection. Explicit closure is important on Windows, where
+    an open SQLite handle prevents TemporaryDirectory cleanup and file rotation.
+    """
     path = Path(db_path) if db_path is not None else database_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(path)
     connection.row_factory = sqlite3.Row
     connection.execute('PRAGMA foreign_keys = ON')
-    return connection
+    try:
+        yield connection
+        connection.commit()
+    except BaseException:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
 
 def initialize_database(db_path: str | Path | None = None) -> None:
     with connect(db_path) as connection:
