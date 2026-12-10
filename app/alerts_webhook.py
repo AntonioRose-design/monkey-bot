@@ -5,6 +5,7 @@ import json
 import os
 from datetime import datetime, timezone
 from urllib.request import Request, urlopen
+from urllib.parse import urlparse
 
 EVENTS = {
     "shield_auto_bubble_failed": ("Shield (Auto-Bubble) Failed", 0xF59E0B),
@@ -22,6 +23,9 @@ def send_discord_alert(event_type: str, *, host_name: str | None = None,
     webhook = os.getenv("DISCORD_WEBHOOK_URL", "").strip()
     if not webhook:
         return {"sent": False, "reason": "not_configured"}
+    parsed = urlparse(webhook)
+    if parsed.scheme != "https" or parsed.hostname not in {"discord.com", "discordapp.com"} or not parsed.path.startswith("/api/webhooks/"):
+        return {"sent": False, "reason": "invalid_configuration"}
     title, color = event
     fields = []
     if host_name:
