@@ -142,7 +142,7 @@ class ActivityCreate(BaseModel):
 
 @app.get('/health')
 def health():
-    return {'status': 'ok', 'service': 'monkey-bot-api', 'version': '0.5.0'}
+    return {'status': 'ok', 'service': 'monkey-bot-api', 'version': '0.6.0'}
 
 @app.post('/api/accounts', status_code=status.HTTP_201_CREATED)
 def create_account(payload: AccountCreate):
