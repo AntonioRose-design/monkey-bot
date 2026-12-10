@@ -5,12 +5,16 @@ import binascii
 import hashlib
 import hmac
 import json
+import re
+import unicodedata
+from pathlib import Path
 from datetime import datetime,timedelta,timezone
-from typing import Any
+from typing import Any,Literal
 from uuid import uuid4
 from fastapi import APIRouter,HTTPException,Query,Request
 from pydantic import BaseModel,Field
 from .database import connect
+from .alerts_webhook import send_discord_alert
 
 router=APIRouter(tags=["automation"])
 def now_dt(): return datetime.now(timezone.utc)
@@ -35,6 +39,9 @@ CATALOG={
 "train_ants":("Train Ants","Ants & Troops",{"avoid_premium_speedups":True}),
 "heal_wounded":("Heal Wounded","Ants & Troops",{"healing_pool_only":True,"block_diamond_spend":True}),
 "daisy":("Daisy","Ants & Troops",{"claim_free_rewards_only":True}),
+"snail":("Snail","Ants & Troops",{"claim_available_only":True,"avoid_premium_purchases":True}),
+"peanut":("Peanut","Ants & Troops",{"claim_free_rewards_only":True,"block_paid_actions":True}),
+"pheromone":("Pheromone","Ants & Troops",{"claim_free_rewards_only":True,"respect_daily_cap":True}),
 "gather_resources":("Gather Resources","World Map & Combat",{"collection_tile_guard":True,"skip_occupied_tiles":True}),
 "collect_resources":("Collect Resources","World Map & Combat",{"claim_available_only":True}),
 "mantis_gathering":("Mantis Gathering","World Map & Combat",{"prefer_empty_tiles":True}),
@@ -45,6 +52,8 @@ CATALOG={
 "arena":("Arena","World Map & Combat",{"require_confirmation":True}),
 "rank_rewards":("Rank Rewards","World Map & Combat",{"claim_available_only":True}),
 "showdown_sweep":("Showdown Sweep","World Map & Combat",{"ocr_quest_preflight":True,"minimum_ocr_confidence":0.85}),
+"dark_cavern":("Dark Cavern","World Map & Combat",{"require_confirmation":True,"avoid_premium_purchases":True}),
+"in_game_quiz":("In-Game Quiz","World Map & Combat",{"verified_answer_lookup_only":True,"require_human_confirmation":True}),
 }
 class RoutineRule(BaseModel):
     routine_key:str=Field(min_length=1,max_length=60)
@@ -52,7 +61,7 @@ class RoutineRule(BaseModel):
     cooldown_hours:int=Field(default=24,ge=0,le=720)
     sub_options:dict[str,Any]=Field(default_factory=dict)
 class RoutineUpdate(BaseModel):
-    routines:list[RoutineRule]=Field(default_factory=list,max_length=22)
+    routines:list[RoutineRule]=Field(default_factory=list,max_length=27)
 class ClaimInput(BaseModel):
     agent_id:str=Field(min_length=1,max_length=120)
     instance_id:str=Field(min_length=1,max_length=120)
@@ -81,6 +90,18 @@ class ScreenFrame(BaseModel):
     height:int|None=Field(default=None,ge=1,le=4096)
     captured_at:str|None=Field(default=None,max_length=40)
     recognized_at:str|None=Field(default=None,max_length=40)
+class NetworkHealth(BaseModel):
+    connected:bool
+    details:str|None=Field(default=None,max_length=300)
+    checked_at:str|None=Field(default=None,max_length=40)
+class HostAlert(BaseModel):
+    event_type:Literal['shield_auto_bubble_failed','emulator_slot_crash']
+    instance_id:str|None=Field(default=None,max_length=120)
+    details:str|None=Field(default=None,max_length=300)
+class QuizLookupInput(BaseModel):
+    question:str=Field(min_length=3,max_length=500)
+
+QUIZ_ANSWER_BANK=Path(__file__).with_name('quiz_answers.json')
 
 def find_nest(db,nest_id):
     row=db.execute("SELECT id,label,account_reference FROM accounts WHERE account_reference=? OR id=? LIMIT 1",(nest_id,nest_id)).fetchone()
@@ -107,6 +128,15 @@ def safe_options(key,supplied):
         raise HTTPException(422,"Hatch Special Ants must remain free-only and block diamond spending.")
     if key=="heal_wounded" and not all(merged[x] for x in ("healing_pool_only","block_diamond_spend")):
         raise HTTPException(422,"Heal Wounded must use the Healing Pool and block diamond spending.")
+    locked_options={
+        "snail":("avoid_premium_purchases",),
+        "peanut":("claim_free_rewards_only","block_paid_actions"),
+        "pheromone":("claim_free_rewards_only","respect_daily_cap"),
+        "dark_cavern":("require_confirmation","avoid_premium_purchases"),
+        "in_game_quiz":("verified_answer_lookup_only","require_human_confirmation"),
+    }
+    if key in locked_options and not all(merged[name] is True for name in locked_options[key]):
+        raise HTTPException(422,"This routine's free-only and human-confirmation guardrails cannot be disabled.")
     return merged
 
 def profile_data(db,nest_id,account):
@@ -127,6 +157,39 @@ def profile_data(db,nest_id,account):
             "cooldown_hours":cooldown,"last_run_at":last,"next_available_at":next_dt.isoformat() if next_dt else None,
             "remaining_seconds":remaining,"cooldown_state":"Cooldown" if remaining else "Ready","last_status":last_status})
     return {"nest_id":nest_id,"nest_label":account["label"],"routine_count":len(routines),"routines":routines}
+
+def normalize_quiz_text(value:str)->str:
+    value=unicodedata.normalize('NFKC',str(value or '')).casefold()
+    value=re.sub(r"[^\\w\\s]"," ",value,flags=re.UNICODE)
+    return " ".join(value.split())
+
+def load_quiz_bank():
+    try:
+        data=json.loads(QUIZ_ANSWER_BANK.read_text(encoding='utf-8'))
+        return data if isinstance(data,dict) and isinstance(data.get('entries'),list) else {"bank_status":"invalid","entries":[]}
+    except (OSError,ValueError,TypeError):
+        return {"bank_status":"unavailable","entries":[]}
+
+@router.post("/api/quiz/lookup")
+def quiz_lookup(payload:QuizLookupInput):
+    bank=load_quiz_bank(); needle=normalize_quiz_text(payload.question)
+    if not needle or not bank.get('entries'):
+        return {"matched":False,"status":"bank_empty" if not bank.get('entries') else "no_match","answer":None,
+            "bank_status":bank.get('bank_status','unknown'),"verified_count":len(bank.get('entries',[])),
+            "require_human_confirmation":True}
+    matches=[]
+    for entry in bank.get('entries',[]):
+        if not isinstance(entry,dict) or entry.get('verified') is not True: continue
+        candidates=[entry.get('question',''),*(entry.get('aliases') or [])]
+        if needle in [normalize_quiz_text(value) for value in candidates if isinstance(value,str)]: matches.append(entry)
+    if len(matches)!=1:
+        return {"matched":False,"status":"ambiguous" if matches else "no_match","answer":None,
+            "bank_status":bank.get('bank_status','unknown'),"verified_count":len(bank.get('entries',[])),
+            "require_human_confirmation":True}
+    match=matches[0]
+    return {"matched":True,"status":"exact_match","question":match.get('question'),"answer":match.get('answer'),
+        "verified":True,"source":match.get('source'),"bank_status":bank.get('bank_status','unknown'),
+        "require_human_confirmation":True}
 
 @router.get("/api/nests/{nest_id}/routines")
 def get_routines(nest_id:str):
@@ -181,6 +244,8 @@ def claim_task(task_id:str,payload:ClaimInput):
         if task["instance_id"]!=payload.instance_id: raise HTTPException(409,"Task belongs to a different emulator instance")
         assigned=db.execute("SELECT status FROM android_instances WHERE id=?",(payload.instance_id,)).fetchone()
         if not assigned or assigned["status"]!="online": raise HTTPException(409,"Assigned emulator is not online")
+        network=db.execute("SELECT connected FROM network_guard_states WHERE instance_id=?",(payload.instance_id,)).fetchone()
+        if not network or not network["connected"]: raise HTTPException(409,"Network guard is not verified healthy; slot tasks remain paused.")
         rule=db.execute("SELECT * FROM nest_routine_profiles WHERE nest_id=? AND routine_key=?",(task["nest_id"],task["routine_key"])).fetchone()
         if not rule or not rule["enabled"]: raise HTTPException(409,"Routine is disabled or missing")
         last=parse_time(rule["last_run_at"])
@@ -191,6 +256,8 @@ def claim_task(task_id:str,payload:ClaimInput):
         if task["routine_key"]=="gather_resources" and opts.get("collection_tile_guard",True):
             if not payload.target_tile_id or payload.target_tile_occupied is None: raise HTTPException(409,"Tile preflight requires tile ID and verified occupancy")
             if payload.target_tile_occupied: blocked="Occupied tile blocked by collection tile guard."
+        if task["routine_key"]=="dark_cavern" and opts.get("require_confirmation",True) and payload.preflight.get("operator_confirmed") is not True:
+            blocked="Dark Cavern requires explicit operator confirmation before the task can be claimed."
         if task["routine_key"]=="showdown_sweep" and opts.get("ocr_quest_preflight",True):
             p=payload.preflight; score=p.get("ocr_confidence")
             if p.get("quest_visible") is not True or p.get("sweep_available") is not True or isinstance(score,bool) or not isinstance(score,(int,float)) or float(score)<float(opts["minimum_ocr_confidence"]):
@@ -241,6 +308,64 @@ def task_fail(task_id:str,payload:FailInput):
         db.execute("UPDATE automation_tasks SET status=?,last_error=?,available_at=?,updated_at=?,claimed_by=NULL,claimed_at=NULL,lease_expires_at=NULL WHERE id=?",
             ("failed" if terminal else "queued",payload.error,retry,ts.isoformat(),task_id))
         return dict(db.execute("SELECT * FROM automation_tasks WHERE id=?",(task_id,)).fetchone())
+
+@router.post("/api/instances/{instance_id}/network-health")
+def post_network_health(instance_id:str,payload:NetworkHealth,request:Request):
+    auth=request.headers.get('authorization','')
+    if not auth.startswith('Bearer '): raise HTTPException(401,'Instance bearer token required')
+    supplied=hashlib.sha256(auth[7:].encode()).hexdigest(); ts=parse_time(payload.checked_at) or now_dt()
+    checked=ts.astimezone(timezone.utc).isoformat()
+    with connect() as db:
+        instance=db.execute('SELECT name,heartbeat_token_hash FROM android_instances WHERE id=?',(instance_id,)).fetchone()
+        if not instance: raise HTTPException(404,'Instance not found')
+        if not instance['heartbeat_token_hash'] or not hmac.compare_digest(supplied,instance['heartbeat_token_hash']):
+            raise HTTPException(401,'Invalid instance bearer token')
+        previous=db.execute('SELECT connected FROM network_guard_states WHERE instance_id=?',(instance_id,)).fetchone()
+        db.execute('''INSERT INTO network_guard_states(instance_id,connected,details,checked_at,updated_at)
+            VALUES(?,?,?,?,?) ON CONFLICT(instance_id) DO UPDATE SET connected=excluded.connected,
+            details=excluded.details,checked_at=excluded.checked_at,updated_at=excluded.updated_at''',
+            (instance_id,int(payload.connected),payload.details,checked,stamp()))
+        db.execute('UPDATE android_instances SET runtime_seen_at=?,updated_at=? WHERE id=?',(checked,stamp(),instance_id))
+    newly_paused=not payload.connected and (not previous or bool(previous['connected']))
+    delivery=None
+    if newly_paused:
+        delivery=send_discord_alert('network_guard_paused',instance_name=instance['name'],details=payload.details or 'The slot reported that its network connection is down. Task claims are paused.')
+    return {"instance_id":instance_id,"connected":payload.connected,"status":"healthy" if payload.connected else "paused",
+        "kill_switch_triggered":not payload.connected,"task_execution":"eligible" if payload.connected else "paused",
+        "checked_at":checked,"alert":delivery}
+
+@router.get("/api/network/status")
+def network_status():
+    with connect() as db:
+        rows=db.execute('''SELECT i.id,i.name,i.host_id,i.status AS instance_status,n.connected,n.details,n.checked_at
+            FROM android_instances i LEFT JOIN network_guard_states n ON n.instance_id=i.id ORDER BY i.name''').fetchall()
+    slots=[]
+    for row in rows:
+        data=dict(row); connected=None if data['connected'] is None else bool(data['connected'])
+        data.update({"connected":connected,"guard_status":"unknown" if connected is None else ("healthy" if connected else "paused"),
+            "kill_switch_triggered":False if connected is None else not connected,
+            "task_execution_paused":connected is not True})
+        slots.append(data)
+    return {"slots":slots,"summary":{"total":len(slots),"healthy":sum(s['connected'] is True for s in slots),
+        "paused":sum(s['connected'] is False for s in slots),"unverified":sum(s['connected'] is None for s in slots)}}
+
+@router.post("/api/hosts/{host_id}/alerts")
+def host_alert(host_id:str,payload:HostAlert,request:Request):
+    with connect() as db:
+        verify_host(db,host_id,request)
+        host=db.execute('SELECT name FROM compute_hosts WHERE id=?',(host_id,)).fetchone()
+        instance=None
+        if payload.instance_id:
+            instance=db.execute('SELECT name,host_id FROM android_instances WHERE id=?',(payload.instance_id,)).fetchone()
+            if not instance or instance['host_id']!=host_id: raise HTTPException(404,'Instance is not attached to this host')
+    title='Shield (Auto-Bubble) Failed' if payload.event_type=='shield_auto_bubble_failed' else 'Emulator Slot Crash'
+    delivery=send_discord_alert(payload.event_type,host_name=host['name'],instance_name=instance['name'] if instance else None,details=payload.details or '')
+    return {"accepted":True,"event_type":payload.event_type,"delivery":delivery}
+
+@router.post("/api/alerts/test")
+def test_discord_alert():
+    delivery=send_discord_alert('test_alert',details='Test alert from the Swarm Command Monkey Bot console.')
+    return {"accepted":True,"delivery":delivery}
 
 @router.get("/api/host/capacity")
 def get_capacity():
