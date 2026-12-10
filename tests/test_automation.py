@@ -2,18 +2,22 @@ import base64
 import os
 import tempfile
 import unittest
+import json
+from unittest.mock import patch
 from pathlib import Path
 from fastapi.testclient import TestClient
 from app.main import app
 from app.runtime_worker import enqueue_due_tasks
+from app.database import connect
 
 class AutomationTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory()
-        self.old={k:os.environ.get(k) for k in ("MONKEY_BOT_DB","MONKEY_BOT_API_TOKEN","MONKEY_BOT_AUTOMATION_SCHEDULER")}
+        self.old={k:os.environ.get(k) for k in ("MONKEY_BOT_DB","MONKEY_BOT_API_TOKEN","MONKEY_BOT_AUTOMATION_SCHEDULER","DISCORD_WEBHOOK_URL")}
         os.environ["MONKEY_BOT_DB"]=str(Path(self.tmp.name)/"automation.sqlite3")
         os.environ["MONKEY_BOT_API_TOKEN"]="test-automation-token"
         os.environ["MONKEY_BOT_AUTOMATION_SCHEDULER"]="0"
+        os.environ["DISCORD_WEBHOOK_URL"]=""
         self.ctx=TestClient(app);self.client=self.ctx.__enter__()
         self.headers={"Authorization":"Bearer test-automation-token"}
         self.account=self.client.post("/api/accounts",headers=self.headers,json={"label":"Nest 1","account_reference":"nest-1"}).json()
@@ -27,14 +31,27 @@ class AutomationTests(unittest.TestCase):
         inst=self.client.post("/api/instances",headers=self.headers,json={"name":"emu"}).json()
         self.client.patch("/api/instances/"+inst["id"]+"/status",headers=self.headers,json={"status":"online"})
         self.client.post("/api/assignments",headers=self.headers,json={"account_id":self.account["id"],"instance_id":inst["id"]})
+        token=self.client.post("/api/instances/"+inst["id"]+"/heartbeat-token",headers=self.headers).json()["heartbeat_token"]
+        report=self.client.post("/api/instances/"+inst["id"]+"/network-health",headers={"Authorization":"Bearer "+token},json={"connected":True})
+        self.assertEqual(report.status_code,200)
+        inst["heartbeat_token"]=token
         return inst
     def set_rule(self,key,opts=None,cooldown=12):
         return self.client.put("/api/nests/nest-1/routines",headers=self.headers,json={"routines":[{"routine_key":key,"enabled":True,"cooldown_hours":cooldown,"sub_options":opts or {}}]})
-    def test_catalog_contains_all_22_safe_defaults(self):
+    def test_catalog_contains_all_27_safe_defaults(self):
         result=self.client.get("/api/nests/nest-1/routines",headers=self.headers)
-        self.assertEqual(result.status_code,200);self.assertEqual(result.json()["routine_count"],22)
-        gather=next(x for x in result.json()["routines"] if x["routine_key"]=="gather_resources")
-        self.assertTrue(gather["sub_options"]["collection_tile_guard"])
+        self.assertEqual(result.status_code,200);self.assertEqual(result.json()["routine_count"],27)
+        by_key={x["routine_key"]:x for x in result.json()["routines"]}
+        self.assertTrue(by_key["gather_resources"]["sub_options"]["collection_tile_guard"])
+        self.assertEqual(by_key["snail"]["group"],"Ants & Troops")
+        self.assertEqual(by_key["peanut"]["group"],"Ants & Troops")
+        self.assertEqual(by_key["pheromone"]["group"],"Ants & Troops")
+        self.assertEqual(by_key["dark_cavern"]["group"],"World Map & Combat")
+        self.assertTrue(by_key["in_game_quiz"]["sub_options"]["verified_answer_lookup_only"])
+    def test_new_routine_guardrails_cannot_be_disabled(self):
+        for key,opts in (("snail",{"avoid_premium_purchases":False}),("peanut",{"block_paid_actions":False}),("pheromone",{"respect_daily_cap":False}),("dark_cavern",{"require_confirmation":False}),("in_game_quiz",{"require_human_confirmation":False})):
+            result=self.set_rule(key,opts)
+            self.assertEqual(result.status_code,422,key)
     def test_tile_guard_cannot_be_disabled(self):
         result=self.set_rule("gather_resources",{"collection_tile_guard":False})
         self.assertEqual(result.status_code,422)
@@ -65,6 +82,64 @@ class AutomationTests(unittest.TestCase):
         profile=self.client.get("/api/nests/nest-1/routines",headers=self.headers).json()
         item=next(x for x in profile["routines"] if x["routine_key"]=="daily_login_rewards")
         self.assertEqual(item["cooldown_state"],"Cooldown")
+    def test_quiz_lookup_returns_empty_bank_until_verified_export_exists(self):
+        result=self.client.post("/api/quiz/lookup",headers=self.headers,json={"question":"Which ant species is known for cutting leaves?"})
+        self.assertEqual(result.status_code,200)
+        self.assertFalse(result.json()["matched"])
+        self.assertEqual(result.json()["status"],"bank_empty")
+        self.assertIsNone(result.json()["answer"])
+    def test_quiz_lookup_only_returns_exact_verified_entry(self):
+        bank=Path(self.tmp.name)/"quiz_answers.json"
+        bank.write_text(json.dumps({"bank_status":"verified","entries":[{"question":"Which ant is known for cutting leaves?","answer":"Leafcutter ant","verified":True,"source":"Ant META Knowledge Arena"}]}),encoding="utf-8")
+        with patch("app.automation.QUIZ_ANSWER_BANK",bank):
+            result=self.client.post("/api/quiz/lookup",headers=self.headers,json={"question":"WHICH ANT is known for cutting leaves??"})
+        self.assertEqual(result.status_code,200)
+        self.assertTrue(result.json()["matched"])
+        self.assertEqual(result.json()["answer"],"Leafcutter ant")
+        self.assertTrue(result.json()["require_human_confirmation"])
+    def test_network_guard_pauses_slot_and_scheduler(self):
+        inst=self.online();self.set_rule("daily_login_rewards")
+        token=inst["heartbeat_token"]
+        result=self.client.post("/api/instances/"+inst["id"]+"/network-health",headers={"Authorization":"Bearer "+token},json={"connected":False,"details":"test outage"})
+        self.assertEqual(result.status_code,200);self.assertTrue(result.json()["task_execution_paused"])
+        self.assertEqual(enqueue_due_tasks(),0)
+        status=self.client.get("/api/network/status",headers=self.headers).json()
+        self.assertEqual(status["summary"]["paused"],1)
+        self.assertTrue(status["slots"][0]["task_execution_paused"])
+    def test_network_drop_blocks_claimed_task_and_revokes_lease(self):
+        inst=self.online();self.set_rule("daily_login_rewards");enqueue_due_tasks()
+        task=self.client.get("/api/tasks",headers=self.headers).json()[0]
+        claim=self.client.post("/api/tasks/"+task["id"]+"/claim",headers=self.headers,json={"agent_id":"agent-1","instance_id":inst["id"]})
+        self.assertEqual(claim.status_code,200)
+        down=self.client.post("/api/instances/"+inst["id"]+"/network-health",headers={"Authorization":"Bearer "+inst["heartbeat_token"]},json={"connected":False,"details":"link down"})
+        self.assertEqual(down.status_code,200)
+        blocked=self.client.get("/api/tasks?status=blocked",headers=self.headers).json()
+        self.assertEqual(blocked[0]["id"],task["id"])
+        heartbeat=self.client.post("/api/tasks/"+task["id"]+"/heartbeat",headers=self.headers,json={"agent_id":"agent-1"})
+        self.assertEqual(heartbeat.status_code,409)
+    def test_scheduler_skips_slots_without_network_verification(self):
+        inst=self.client.post("/api/instances",headers=self.headers,json={"name":"unverified"}).json()
+        self.client.patch("/api/instances/"+inst["id"]+"/status",headers=self.headers,json={"status":"online"})
+        self.client.post("/api/assignments",headers=self.headers,json={"account_id":self.account["id"],"instance_id":inst["id"]})
+        self.set_rule("daily_login_rewards")
+        self.assertEqual(enqueue_due_tasks(),0)
+    def test_stale_network_report_is_shown_as_unverified_and_not_scheduled(self):
+        inst=self.client.post("/api/instances",headers=self.headers,json={"name":"stale"}).json()
+        self.client.patch("/api/instances/"+inst["id"]+"/status",headers=self.headers,json={"status":"online"})
+        self.client.post("/api/assignments",headers=self.headers,json={"account_id":self.account["id"],"instance_id":inst["id"]})
+        token=self.client.post("/api/instances/"+inst["id"]+"/heartbeat-token",headers=self.headers).json()["heartbeat_token"]
+        self.client.post("/api/instances/"+inst["id"]+"/network-health",headers={"Authorization":"Bearer "+token},json={"connected":True})
+        with connect() as db:
+            db.execute("UPDATE network_guard_states SET checked_at=? WHERE instance_id=?",("2000-01-01T00:00:00+00:00",inst["id"]))
+        self.set_rule("daily_login_rewards")
+        self.assertEqual(enqueue_due_tasks(),0)
+        status=self.client.get("/api/network/status",headers=self.headers).json()
+        self.assertEqual(status["slots"][0]["guard_status"],"unknown")
+        self.assertTrue(status["slots"][0]["task_execution_paused"])
+    def test_discord_test_endpoint_is_nonfatal_when_not_configured(self):
+        result=self.client.post("/api/alerts/test",headers=self.headers)
+        self.assertEqual(result.status_code,200)
+        self.assertEqual(result.json()["delivery"]["reason"],"not_configured")
     def test_metrics_use_host_specific_token(self):
         host=self.client.post("/api/hosts",headers=self.headers,json={"name":"host-1"}).json()
         token=self.client.post("/api/hosts/"+host["id"]+"/heartbeat-token",headers=self.headers).json()["heartbeat_token"]

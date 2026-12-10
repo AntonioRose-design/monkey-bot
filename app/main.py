@@ -18,7 +18,7 @@ from .database import connect, initialize_database
 from .maintenance import reconcile_stale_instances
 from .automation import router as automation_router
 
-app = FastAPI(title='Monkey Bot API', version='0.5.0')
+app = FastAPI(title='Monkey Bot API', version='0.6.0')
 app.include_router(automation_router)
 
 @app.middleware('http')
@@ -29,10 +29,11 @@ async def require_api_token(request: Request, call_next):
         request.url.path.startswith('/api/instances/') and
         (request.url.path.endswith('/heartbeat') or
          request.url.path.endswith('/runtime-heartbeat') or
-         (request.method == 'POST' and request.url.path.endswith('/screen'))))
+         (request.method == 'POST' and request.url.path.endswith('/screen')) or
+         (request.method == 'POST' and request.url.path.endswith('/network-health'))))
     host_heartbeat = (request.method == 'POST' and
         request.url.path.startswith('/api/hosts/') and
-        request.url.path.endswith(('/heartbeat', '/metrics')))
+        request.url.path.endswith(('/heartbeat', '/metrics', '/alerts')))
     protected = (request.url.path.startswith('/api/') and
         not instance_heartbeat and not host_heartbeat) or request.url.path in {
         '/docs', '/redoc', '/openapi.json'
@@ -141,7 +142,7 @@ class ActivityCreate(BaseModel):
 
 @app.get('/health')
 def health():
-    return {'status': 'ok', 'service': 'monkey-bot-api', 'version': '0.5.0'}
+    return {'status': 'ok', 'service': 'monkey-bot-api', 'version': '0.6.0'}
 
 @app.post('/api/accounts', status_code=status.HTTP_201_CREATED)
 def create_account(payload: AccountCreate):
