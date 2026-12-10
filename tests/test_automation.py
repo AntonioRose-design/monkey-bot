@@ -33,6 +33,7 @@ class AutomationTests(unittest.TestCase):
         token=self.client.post("/api/instances/"+inst["id"]+"/heartbeat-token",headers=self.headers).json()["heartbeat_token"]
         report=self.client.post("/api/instances/"+inst["id"]+"/network-health",headers={"Authorization":"Bearer "+token},json={"connected":True})
         self.assertEqual(report.status_code,200)
+        inst["heartbeat_token"]=token
         return inst
     def set_rule(self,key,opts=None,cooldown=12):
         return self.client.put("/api/nests/nest-1/routines",headers=self.headers,json={"routines":[{"routine_key":key,"enabled":True,"cooldown_hours":cooldown,"sub_options":opts or {}}]})
@@ -97,9 +98,7 @@ class AutomationTests(unittest.TestCase):
         self.assertTrue(result.json()["require_human_confirmation"])
     def test_network_guard_pauses_slot_and_scheduler(self):
         inst=self.online();self.set_rule("daily_login_rewards")
-        token=inst["heartbeat_token"] if "heartbeat_token" in inst else None
-        # The instance token is intentionally not returned by the registry API; re-issue it for this test.
-        token=self.client.post("/api/instances/"+inst["id"]+"/heartbeat-token",headers=self.headers).json()["heartbeat_token"]
+        token=inst["heartbeat_token"]
         result=self.client.post("/api/instances/"+inst["id"]+"/network-health",headers={"Authorization":"Bearer "+token},json={"connected":False,"details":"test outage"})
         self.assertEqual(result.status_code,200);self.assertTrue(result.json()["kill_switch_triggered"])
         self.assertEqual(enqueue_due_tasks(),0)
