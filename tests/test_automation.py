@@ -100,7 +100,7 @@ class AutomationTests(unittest.TestCase):
         inst=self.online();self.set_rule("daily_login_rewards")
         token=inst["heartbeat_token"]
         result=self.client.post("/api/instances/"+inst["id"]+"/network-health",headers={"Authorization":"Bearer "+token},json={"connected":False,"details":"test outage"})
-        self.assertEqual(result.status_code,200);self.assertTrue(result.json()["kill_switch_triggered"])
+        self.assertEqual(result.status_code,200);self.assertTrue(result.json()["task_execution_paused"])
         self.assertEqual(enqueue_due_tasks(),0)
         status=self.client.get("/api/network/status",headers=self.headers).json()
         self.assertEqual(status["summary"]["paused"],1)
