@@ -244,9 +244,9 @@ Keep Swarm Command integration changes on focused feature branches; do not commi
 GNU General Public License v3.0 (GPL-3.0).
 
 
-## Routine profiles, queue and telemetry (0.5.x)
+## Routine profiles, queue and telemetry (0.6.x)
 
-Additive SQLite tables now support per-nest routine profiles, queued tasks, host metrics and the latest instance screen thumbnail. The 22 routine keys are returned by GET /api/nests/{nest_id}/routines. A nest must first be mirrored into accounts.account_reference. PUT /api/nests/{nest_id}/routines updates enabled state, task-specific sub-options and cooldown hours (0–720). The in-process scheduler queues enabled routines when cooldowns have elapsed and an active assignment points to an online instance.
+Additive SQLite tables now support per-nest routine profiles, queued tasks, host metrics, the latest instance screen thumbnail and per-instance network guard state. The 27 routine keys are returned by GET /api/nests/{nest_id}/routines. A nest must first be mirrored into accounts.account_reference. PUT /api/nests/{nest_id}/routines updates enabled state, task-specific sub-options and cooldown hours (0–720). The in-process scheduler queues enabled routines only when cooldowns have elapsed, an active assignment points to an online instance, and the instance has reported a healthy network state.
 
 The scheduler is a queue producer, not an Android controller. This repository does not include a game UI driver: it does not generate taps, use human-mimic jitter, dismiss pop-ups, reconnect emulators or perform OCR. A separately installed agent must claim and execute work. Gather Resources requires a verified tile ID and occupancy result, and occupied tiles are blocked. Showdown Sweep requires agent-supplied OCR preflight confirming a visible quest, available sweep and sufficient confidence. Hatch and healing settings enforce free-only / no-diamond safeguards.
 
@@ -278,3 +278,8 @@ Leave the server window open. Run .\.venv\Scripts\python.exe -m unittest discove
 - Instance-token-protected POST /api/instances/{instance_id}/screen and admin-token-protected GET of the same route
 
 All admin APIs require Authorization: Bearer token. Host metrics and screen-frame ingestion use their own one-time host/instance credentials.
+
+
+The final five catalog entries are Snail, Peanut, Pheromone, Dark Cavern and In-Game Quiz. Dark Cavern tasks require explicit operator confirmation. In-Game Quiz is lookup-only and requires a verified exact match from `app/quiz_answers.json`; it is not OCR or an answer-tapping agent. The current bank is intentionally empty until an Ant META Knowledge Arena export with traceable verified answers is added.
+
+`POST /api/instances/{instance_id}/network-health` accepts an instance-token-authenticated connectivity report. Missing or disconnected network reports keep tasks paused. `GET /api/network/status` exposes healthy / paused / unverified state only; this release does not configure proxies or expose exit IP or region. Set `DISCORD_WEBHOOK_URL` in the host environment to enable critical Discord embeds for shield failures, emulator crashes, and network-guard pauses. The webhook is never returned to the browser.
