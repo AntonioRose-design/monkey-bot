@@ -66,31 +66,9 @@ To run the full test suite on Windows:
 python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements-dev.txt
-cp .env.example .env
 # Generate a strong token and export it in your shell before starting the app:
 export MONKEY_BOT_API_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
 uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
-```
-
-Open `http://127.0.0.1:8000/` for the dashboard, `http://127.0.0.1:8000/docs` for interactive API documentation, and `http://127.0.0.1:8000/health` for the health check.
-
-Install the development dependencies and run tests with:
-
-```bash
-pip install -r requirements-dev.txt
-python -m unittest discover -s tests -v
-```
-
-GitHub Actions runs the same test command on pushes and pull requests.
-
-```bash
-python -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env
-# Generate a strong token and export it in your shell before starting the app:
-export MONKEY_BOT_API_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
-uvicorn app.main:app --reload
 ```
 
 Open `http://127.0.0.1:8000/` for the dashboard, `http://127.0.0.1:8000/docs` for interactive API documentation, and `http://127.0.0.1:8000/health` for the health check.
@@ -115,6 +93,16 @@ The FastAPI service allows these exact browser origins by default:
 CORS allows the API methods used by the dashboard and the `Authorization` / `Content-Type` headers. The API remains protected by `MONKEY_BOT_API_TOKEN`; `/health` remains public. Bearer-token authorization does not require cookie credentials.
 
 To replace the default allowlist for a custom deployment, set `MONKEY_BOT_CORS_ORIGINS` to a comma-separated list of exact origins (scheme + hostname + optional port, with no path). Do not use wildcard origins.
+
+To connect the local development frontend:
+
+```powershell
+# From your AccountMaster / Swarm Command checkout:
+npm.cmd install
+npm.cmd run dev -- --host localhost --port 5173
+```
+
+Open `http://localhost:5173`, sign in, and open the **Monkey Bot** tab. Set **Server URL** to `http://127.0.0.1:8000`, paste the token copied to the clipboard into the API token field, then select **Connect & Refresh**. Keep the API server terminal open. The token is an admin credential; do not commit it or paste it into shared channels.
 
 **Important browser limitation:** CORS is only one part of the production connection. Current Chrome-based browsers gate requests from a public HTTPS site to a local `127.0.0.1` companion server behind Loopback Network Access permission. The HTTPS frontend must initiate the request from a user gesture, request the browser permission, and mark the fetch target as `loopback`. The current Swarm Command API client still needs that frontend-side change before a production Pages tab can reliably reach a local server. For immediate end-to-end testing, run the Vite frontend at `http://localhost:5173`, which is already in the CORS allowlist. See the [Chrome Local Network Access guide](https://developer.chrome.com/docs/modern-web-guidance/guides/security/local-network-access).
 
