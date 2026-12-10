@@ -225,9 +225,13 @@ class RegistryTests(unittest.TestCase):
             '/api/instances/' + instance['id'] + '/heartbeat')
         self.assertEqual(heartbeat.status_code, 200)
         db_path = Path(os.environ['MONKEY_BOT_DB'])
-        with sqlite3.connect(db_path) as db:
-            db.execute("UPDATE android_instances SET last_seen_at='2020-01-01T00:00:00+00:00' WHERE id=?",
-                       (instance['id'],))
+        db = sqlite3.connect(db_path)
+        try:
+            with db:
+                db.execute("UPDATE android_instances SET last_seen_at='2020-01-01T00:00:00+00:00' WHERE id=?",
+                           (instance['id'],))
+        finally:
+            db.close()
         response = self.client.post('/api/instances/health/reconcile?stale_after_seconds=300')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()['count'], 1)
