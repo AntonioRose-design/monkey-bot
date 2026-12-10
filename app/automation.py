@@ -280,11 +280,23 @@ def claim_task(task_id:str,payload:ClaimInput):
 
 @router.post("/api/tasks/{task_id}/heartbeat")
 def task_heartbeat(task_id:str,payload:AgentInput):
-    lease=(now_dt()+timedelta(minutes=5)).isoformat()
+    current=now_dt(); lease=(current+timedelta(minutes=5)).isoformat(); error=None
     with connect() as db:
-        cur=db.execute("UPDATE automation_tasks SET lease_expires_at=?,updated_at=? WHERE id=? AND status IN ('claimed','running') AND claimed_by=?",
-            (lease,stamp(),task_id,payload.agent_id))
-        if not cur.rowcount: raise HTTPException(409,"Task lease is missing or owned by another agent")
+        task=db.execute("SELECT instance_id,status,claimed_by FROM automation_tasks WHERE id=?",(task_id,)).fetchone()
+        if not task or task["status"] not in ("claimed","running") or task["claimed_by"]!=payload.agent_id:
+            error="Task lease is missing or owned by another agent"
+        else:
+            network=db.execute("SELECT connected,checked_at FROM network_guard_states WHERE instance_id=?",(task["instance_id"],)).fetchone()
+            checked=parse_time(network["checked_at"]) if network else None
+            age=(current-checked).total_seconds() if checked else None
+            if not network or not network["connected"] or age is None or age < 0 or age > NETWORK_REPORT_MAX_AGE_SECONDS:
+                db.execute("""UPDATE automation_tasks SET status='blocked',last_error='Network guard is disconnected or stale; task lease revoked.',
+                    claimed_by=NULL,claimed_at=NULL,lease_expires_at=NULL,updated_at=? WHERE id=?""",(current.isoformat(),task_id))
+                error="Network guard is disconnected or stale; the task lease was revoked."
+            else:
+                db.execute("UPDATE automation_tasks SET lease_expires_at=?,updated_at=? WHERE id=?",
+                    (lease,current.isoformat(),task_id))
+    if error: raise HTTPException(409,error)
     return {"task_id":task_id,"lease_expires_at":lease}
 
 @router.post("/api/tasks/{task_id}/complete")
@@ -330,6 +342,10 @@ def post_network_health(instance_id:str,payload:NetworkHealth,request:Request):
             details=excluded.details,checked_at=excluded.checked_at,updated_at=excluded.updated_at''',
             (instance_id,int(payload.connected),payload.details,checked,stamp()))
         db.execute('UPDATE android_instances SET runtime_seen_at=?,updated_at=? WHERE id=?',(checked,stamp(),instance_id))
+        if not payload.connected:
+            db.execute("""UPDATE automation_tasks SET status='blocked',last_error='Network guard disconnected; task lease revoked.',
+                claimed_by=NULL,claimed_at=NULL,lease_expires_at=NULL,updated_at=?
+                WHERE instance_id=? AND status IN ('claimed','running')""",(checked,instance_id))
     newly_paused=not payload.connected and (not previous or bool(previous['connected']))
     delivery=None
     if newly_paused:
