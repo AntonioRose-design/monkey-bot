@@ -37,7 +37,7 @@ class RegistryTests(unittest.TestCase):
         response = self.client.get('/health')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()['status'], 'ok')
-        self.assertEqual(response.json()['version'], '0.4.0')
+        self.assertEqual(response.json()['version'], '0.5.0')
 
     def test_instance_health_diagnostics_do_not_expose_token_hash(self):
         instance = self.client.post('/api/instances', json={'name': 'diagnostic-node'}).json()
