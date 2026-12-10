@@ -179,6 +179,8 @@ def claim_task(task_id:str,payload:ClaimInput):
         due=parse_time(task["available_at"])
         if due and due>current: raise HTTPException(409,"Task is waiting for retry window")
         if task["instance_id"]!=payload.instance_id: raise HTTPException(409,"Task belongs to a different emulator instance")
+        assigned=db.execute("SELECT status FROM android_instances WHERE id=?",(payload.instance_id,)).fetchone()
+        if not assigned or assigned["status"]!="online": raise HTTPException(409,"Assigned emulator is not online")
         rule=db.execute("SELECT * FROM nest_routine_profiles WHERE nest_id=? AND routine_key=?",(task["nest_id"],task["routine_key"])).fetchone()
         if not rule or not rule["enabled"]: raise HTTPException(409,"Routine is disabled or missing")
         last=parse_time(rule["last_run_at"])
