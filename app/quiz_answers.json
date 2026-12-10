@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "bank_status": "awaiting_verified_knowledge_arena_export",
+  "source": "Ant META Knowledge Arena",
+  "source_note": "The current Ant-META main branch contains a general knowledge catalog, not a verified quiz question-and-answer bank. No answers have been fabricated.",
+  "verified_count": 0,
+  "entries": []
+}
