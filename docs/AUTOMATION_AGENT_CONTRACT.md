@@ -18,7 +18,7 @@ The routine catalog now includes Snail, Peanut, Pheromone and Dark Cavern with f
 
 ## Network guard
 
-Every emulator agent must report POST /api/instances/{instance_id}/network-health with its dedicated instance heartbeat token and {"connected": true|false}. Task scheduling and claims require a fresh healthy report (90-second maximum age, timestamped by the server). Missing, stale or disconnected reports fail closed; no task is queued for an unverified slot. GET /api/network/status is admin-authenticated and reports health / paused / unverified states. It does not configure proxies, read exit IPs or route game traffic. Network guard alerts are emitted only on a healthy-to-disconnected transition.
+Every emulator agent must report POST /api/instances/{instance_id}/network-health with its dedicated instance heartbeat token and {"connected": true|false}. Task scheduling and claims require a fresh healthy report (90-second maximum age, timestamped by the server). Missing, stale or disconnected reports fail closed. A reported disconnect blocks already-claimed queue rows and task lease heartbeats are refused when the report is stale or unhealthy; no task is queued for an unverified slot. GET /api/network/status is admin-authenticated and reports health / paused / unverified states. It does not configure proxies, read exit IPs or route game traffic. Network guard alerts are emitted only on a healthy-to-disconnected transition.
 
 ## Critical alerts
 
