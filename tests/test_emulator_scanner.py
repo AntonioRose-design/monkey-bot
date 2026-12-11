@@ -51,7 +51,7 @@ class EmulatorScannerParserTests(unittest.TestCase):
 
     def test_ant_legion_package_selection_prefers_official_then_regional_variant(self):
         self.assertEqual(
-            select_ant_legion_package("package:com.example.other\\npackage:com.global.antgame"),
+            select_ant_legion_package("package:com.example.other\npackage:com.global.antgame"),
             "com.global.antgame",
         )
         self.assertEqual(
@@ -63,7 +63,7 @@ class EmulatorScannerParserTests(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             select_ant_legion_package("package:com.example.calendar")
         with self.assertRaises(RuntimeError):
-            select_ant_legion_package("package:com.example.ant.alpha\\npackage:com.example.ant.beta")
+            select_ant_legion_package("package:com.example.ant.alpha\npackage:com.example.ant.beta")
 
     def test_ant_legion_launch_waits_for_boot_then_stabilizes_five_seconds(self):
         adb_responses = [
