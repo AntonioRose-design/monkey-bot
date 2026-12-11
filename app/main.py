@@ -88,7 +88,7 @@ app.add_middleware(
     allow_origins=[] if os.getenv('MONKEY_BOT_DESKTOP', '').strip() == '1' else configured_cors_origins(),
     # Quick Tunnels use a fresh, random subdomain on every launch. Restrict
     # this regex to Cloudflare Pages and trycloudflare HTTPS hostnames only.
-    allow_origin_regex=None if os.getenv('MONKEY_BOT_DESKTOP', '').strip() == '1' else r'^https://([a-z0-9-]+\\.)?(pages\\.dev|trycloudflare\\.com)\\Z',
+    allow_origin_regex=None if os.getenv('MONKEY_BOT_DESKTOP', '').strip() == '1' else r'^https://([a-z0-9-]+\.)?(pages\.dev|trycloudflare\.com)\Z',
     allow_credentials=False,
     allow_methods=['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
     allow_headers=['Authorization', 'Content-Type', 'Bypass-Tunnel-Reminder'],
