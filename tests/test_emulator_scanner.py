@@ -1,6 +1,11 @@
+import subprocess
 import unittest
+from unittest.mock import patch
 
-from app.emulator_scanner import parse_adb_devices, parse_ldconsole_list2
+from app.emulator_scanner import (
+    launch_ant_legion, parse_adb_devices, parse_ldconsole_list2,
+    select_ant_legion_package,
+)
 
 
 class EmulatorScannerParserTests(unittest.TestCase):
@@ -42,6 +47,44 @@ class EmulatorScannerParserTests(unittest.TestCase):
         self.assertEqual(rows[0]["provider"], "BlueStacks")
         self.assertEqual(rows[0]["emulator_engine"], "BlueStacks")
 
+
+
+    def test_ant_legion_package_selection_prefers_official_then_regional_variant(self):
+        self.assertEqual(
+            select_ant_legion_package("package:com.example.other\\npackage:com.global.antgame"),
+            "com.global.antgame",
+        )
+        self.assertEqual(
+            select_ant_legion_package("package:com.example.antlegion.vn"),
+            "com.example.antlegion.vn",
+        )
+
+    def test_ant_legion_package_selection_fails_closed_when_ambiguous_or_missing(self):
+        with self.assertRaises(FileNotFoundError):
+            select_ant_legion_package("package:com.example.calendar")
+        with self.assertRaises(RuntimeError):
+            select_ant_legion_package("package:com.example.ant.alpha\\npackage:com.example.ant.beta")
+
+    def test_ant_legion_launch_waits_for_boot_then_stabilizes_five_seconds(self):
+        adb_responses = [
+            "connected to 127.0.0.1:5555",
+            "device",
+            "1",
+            "package:com.global.antgame",
+        ]
+        def fake_run(argv, timeout=12):
+            return adb_responses.pop(0)
+        completed = subprocess.CompletedProcess(
+            args=["adb"], returncode=0, stdout="Events injected: 1", stderr=""
+        )
+        with patch("app.emulator_scanner._run", side_effect=fake_run), \\
+             patch("app.emulator_scanner.time.sleep") as sleep, \\
+             patch("app.emulator_scanner.subprocess.run", return_value=completed) as run:
+            result = launch_ant_legion(r"C:\\LDPlayer\\adb.exe", 5555)
+        self.assertEqual(result["package"], "com.global.antgame")
+        sleep.assert_called_once_with(5)
+        self.assertEqual(run.call_args.args[0][-1], "1")
+        self.assertIn("monkey", run.call_args.args[0])
 
 if __name__ == "__main__":
     unittest.main()
