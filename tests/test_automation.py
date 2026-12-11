@@ -6,6 +6,7 @@ import json
 from datetime import datetime, timezone
 from unittest.mock import patch
 from pathlib import Path
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from app.main import app
 from app.runtime_worker import enqueue_due_tasks
