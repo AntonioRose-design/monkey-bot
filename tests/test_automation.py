@@ -137,6 +137,22 @@ class AutomationTests(unittest.TestCase):
         self.assertTrue(routine["enabled"])
         self.assertEqual(routine["cooldown_hours"], 6)
 
+    def test_non_ldplayer_routine_profile_editing_does_not_enable_bot_execution(self):
+        instance = self.client.post(
+            "/api/instances", headers=self.headers, json={"name": "SM-G973N"},
+        ).json()
+        with connect() as db:
+            db.execute(
+                "UPDATE android_instances SET emulator_engine='Android Device',status='online' WHERE id=?",
+                (instance["id"],),
+            )
+        started = self.client.post(
+            "/api/instances/" + instance["id"] + "/start-bot",
+            headers=self.headers,
+        )
+        self.assertEqual(started.status_code, 409)
+        self.assertIn("Direct routine automation", started.json()["detail"])
+
     def test_start_bot_works_without_nest_assignment_when_instance_profile_exists(self):
         instance=self.client.post("/api/instances",headers=self.headers,json={"name":"[LD9] Standalone"}).json()
         with connect() as db:
