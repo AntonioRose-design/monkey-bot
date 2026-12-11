@@ -62,7 +62,7 @@ DRAWER_OPENERS = ("Building", "Construction", "Queue")
 RETURN_LABELS = ("Back", "Close X")
 
 UNSAFE_EXPLORATION_LABELS = frozenset({
-    "Diamond", "Purchase", "Spend", "Confirm", "Buy Box",
+    "Diamond", "Purchase", "Spend", "Confirm",
 })
 UNSAFE_DAILY_QUEST_ROWS = ("Buy box x1", "Buy box")
 
@@ -244,10 +244,6 @@ def has_spend_hazard(text: str, regions: list[dict[str, Any]]) -> bool:
     ):
         return True
 
-    currency_present = any(
-        token in text_without_buy_box
-        for token in ("diamond", "diamonds", "gem", "gems")
-    )
     spend_word = re.search(
         r"(?:buy|purchase|spend|cost|pay|confirm|use).{0,44}(?:diamond|diamonds|gem|gems)"
         r"|(?:diamond|diamonds|gem|gems).{0,44}(?:buy|purchase|spend|cost|pay|confirm|use)",
@@ -295,6 +291,8 @@ def safe_ocr_region(
     minimum_confidence: float = 70.0,
 ) -> dict[str, Any] | None:
     wanted = {normalize_label(label) for label in labels}
+    if has_spend_hazard(" ".join(str(item.get("label") or "") for item in regions), regions):
+        return None
     candidates = [
         item for item in regions
         if normalize_label(str(item.get("label") or "")) in wanted
