@@ -18,7 +18,7 @@ from sqlite3 import IntegrityError
 from .database import connect, initialize_database
 from .maintenance import reconcile_stale_instances
 from .automation import router as automation_router
-from .emulator_scanner import WINDOWS_ONLY, launch_ldplayer_instance, scan_host_emulators
+from .emulator_scanner import WINDOWS_ONLY, launch_ldplayer_instance, open_ant_legion_for_instance, scan_host_emulators
 
 _STARTUP_DISCOVERY_ATTEMPTED = False
 
@@ -210,6 +210,7 @@ def create_instance(payload: InstanceCreate):
 def _instance_response(row):
     item = dict(row)
     console_path = item.pop('console_path', None)
+    item['bot_enabled'] = bool(item.get('bot_enabled', 1))
     item['can_launch'] = bool(
         item.get('emulator_engine') == 'LDPlayer'
         and item.get('emulator_index') is not None
@@ -257,7 +258,7 @@ def discover_and_register_instances():
                      record['emulator_state'], record.get('console_path')))
         rows = db.execute('''SELECT id,name,provider,region,status,endpoint,host_id,created_at,
             updated_at,last_seen_at,emulator_engine,emulator_index,adb_port,emulator_state,
-            console_path FROM android_instances WHERE discovery_key IS NOT NULL
+            console_path,bot_enabled FROM android_instances WHERE discovery_key IS NOT NULL
             ORDER BY provider,name,emulator_index''').fetchall()
     instances = [_instance_response(row) for row in rows]
     return {
@@ -283,34 +284,47 @@ def list_instances():
     with connect() as db:
         rows = db.execute('''SELECT id,name,provider,region,status,endpoint,host_id,created_at,
             updated_at,last_seen_at,emulator_engine,emulator_index,adb_port,emulator_state,
-            console_path FROM android_instances ORDER BY created_at,name''').fetchall()
+            console_path,bot_enabled FROM android_instances ORDER BY created_at,name''').fetchall()
     return [_instance_response(row) for row in rows]
 
 
 @app.post('/api/instances/{instance_id}/launch')
 def launch_instance(instance_id: str):
+    """Boot the emulator if needed, wait for Android, then open Ant Legion."""
     with connect() as db:
-        row = db.execute('''SELECT id,name,emulator_engine,emulator_index,
+        row = db.execute('''SELECT id,name,emulator_engine,emulator_index,adb_port,
             console_path,emulator_state FROM android_instances WHERE id=?''',
             (instance_id,)).fetchone()
     if not row:
         raise HTTPException(404, 'Android emulator instance not found')
-    if row['emulator_state'] == 'running':
-        return {'id': instance_id, 'name': row['name'], 'launch_requested': False,
-                'emulator_state': 'running', 'status': 'online'}
     if row['emulator_engine'] != 'LDPlayer' or row['emulator_index'] is None or not row['console_path']:
-        raise HTTPException(409, 'Launch is currently supported for discovered LDPlayer instances only.')
+        raise HTTPException(409, 'Launch & Open Ant Legion is currently supported for discovered LDPlayer instances only.')
+    launch_requested = row['emulator_state'] != 'running'
     try:
-        launch_ldplayer_instance(row['console_path'], int(row['emulator_index']))
+        if launch_requested:
+            launch_ldplayer_instance(row['console_path'], int(row['emulator_index']))
+            with connect() as db:
+                db.execute("""UPDATE android_instances SET status='provisioning',
+                    emulator_state='starting',updated_at=? WHERE id=?""", (now(), instance_id))
+        opened = open_ant_legion_for_instance(
+            row['console_path'], int(row['emulator_index']), row['adb_port']
+        )
     except (FileNotFoundError, ValueError) as exc:
         raise HTTPException(409, str(exc)) from exc
+    except TimeoutError as exc:
+        raise HTTPException(504, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc
     except OSError as exc:
-        raise HTTPException(500, 'LDPlayer could not be launched. Check the local host process logs.') from exc
+        raise HTTPException(500, 'LDPlayer or ADB could not complete the launch. Check the local host logs.') from exc
     with connect() as db:
-        db.execute("""UPDATE android_instances SET status='provisioning',
-            emulator_state='starting',updated_at=? WHERE id=?""", (now(), instance_id))
-    return {'id': instance_id, 'name': row['name'], 'launch_requested': True,
-            'emulator_state': 'starting', 'status': 'provisioning'}
+        db.execute("""UPDATE android_instances SET status='online',
+            emulator_state='running',updated_at=? WHERE id=?""", (now(), instance_id))
+    return {
+        'id': instance_id, 'name': row['name'], 'launch_requested': launch_requested,
+        'emulator_state': 'running', 'status': 'online',
+        'game_launched': True, 'package_name': opened['package_name'], 'adb_serial': opened['serial'],
+    }
 
 class InstanceStatusUpdate(BaseModel):
     status: Literal['planned', 'provisioning', 'online', 'offline', 'error']
