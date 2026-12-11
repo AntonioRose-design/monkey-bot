@@ -13,12 +13,6 @@ import socket
 from datetime import datetime, timezone
 from typing import Any
 
-STICKY_PROXY_KEYS = (
-    "MONKEY_BOT_STICKY_PROXY_URL",
-    "MONKEY_BOT_STICKY_PROXY",
-)
-
-
 def _enabled(value: str | None, default: bool = False) -> bool:
     if value is None:
         return default
@@ -28,7 +22,9 @@ def _enabled(value: str | None, default: bool = False) -> bool:
 def sticky_proxy_configured() -> bool:
     if _enabled(os.getenv("MONKEY_BOT_STICKY_PROXY_REQUIRED")):
         return True
-    return any(os.getenv(key, "").strip() for key in STICKY_PROXY_KEYS)
+    if os.getenv("MONKEY_BOT_STICKY_PROXY_URL", "").strip():
+        return True
+    return _enabled(os.getenv("MONKEY_BOT_STICKY_PROXY"), False)
 
 
 def detect_outbound_interface_ip() -> str | None:
