@@ -26,6 +26,14 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         self.assertIn("-m venv", script)
         self.assertIn("Python.Python.3.11", script)
         self.assertIn("Cloudflare.cloudflared", script)
+        self.assertIn("$env:Path = @($machinePath, $userPath, $env:Path) -join ';'", script)
+        self.assertLess(script.index("$env:Path = @($machinePath, $userPath, $env:Path) -join ';'"),
+                        script.index("$cloudflaredCommand = Get-Command cloudflared"))
+        self.assertIn("-1978335189", script)
+        self.assertIn("HTTP(?:\\s+status)?", script)
+        self.assertIn("npx.cmd", script)
+        self.assertIn("'localtunnel','--port','8000'", script)
+        self.assertIn(".loca\\.lt", script)
         self.assertIn("ExecutionPolicy Bypass", (ROOT / "Launch-Monkey-Bot.bat").read_text(encoding="utf-8"))
 
     def test_log_api_and_event_contract_are_documented(self):
