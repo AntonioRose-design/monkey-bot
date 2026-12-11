@@ -83,6 +83,29 @@ class EmulatorDiscoveryApiTests(unittest.TestCase):
         self.assertEqual(updated["emulator_state"], "running")
         self.assertEqual(updated["game_package"], "com.global.antgame")
 
+    def test_launch_resolves_adb_port_for_a_previously_stopped_instance(self):
+        console = self.root / "ldconsole.exe"
+        console.write_text("test placeholder", encoding="utf-8")
+        record = self._ld_record(console)
+        record["adb_port"] = None
+        with patch("app.main.WINDOWS_ONLY", True), patch("app.main.scan_host_emulators", return_value=[record]):
+            discovered = self.client.post("/api/instances/discover").json()
+        instance_id = discovered["instances"][0]["id"]
+
+        with patch("app.main.launch_ldplayer_instance"), \
+             patch("app.main.find_adb_executable", return_value=self.root / "adb.exe"), \
+             patch("app.main.wait_for_ldplayer_adb_port", return_value=5557) as resolve_port, \
+             patch("app.main.launch_ant_legion", return_value={
+                 "serial": "127.0.0.1:5557", "package": "com.global.antgame", "launch_output": "Events injected: 1"
+             }) as open_game:
+            response = self.client.post(f"/api/instances/{instance_id}/launch")
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["adb_port"], 5557)
+        resolve_port.assert_called_once_with(str(console), 0, timeout_seconds=120)
+        open_game.assert_called_once_with(self.root / "adb.exe", 5557, ready_timeout_seconds=120, stabilization_seconds=5)
+        self.assertEqual(self.client.get("/api/instances").json()[0]["adb_port"], 5557)
+
     def test_start_bot_queues_enabled_routines_and_stop_bot_cancels_them(self):
         console = self.root / "ldconsole.exe"
         console.write_text("test placeholder", encoding="utf-8")
