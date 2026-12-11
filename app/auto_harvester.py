@@ -187,9 +187,11 @@ for _milestone in DAILY_QUEST_MILESTONES:
 
 def canonical_button_label(value: str) -> str | None:
     raw = str(value or "")
-    if is_monetization_blocked(raw) or normalize_label(raw) == "buyboxx1":
-        return "Spend Block"
     normalized = re.sub(r"[^a-z0-9]", "", raw.casefold())
+    if normalized in {"buybox", "buyboxx1"}:
+        return "Buy Box"
+    if is_monetization_blocked(raw):
+        return "Spend Block"
     return CLICKABLE_LABELS.get(normalized)
 
 
