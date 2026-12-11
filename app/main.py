@@ -334,7 +334,7 @@ def launch_instance(instance_id: str):
             db.execute("""UPDATE android_instances SET status='online',
                 emulator_state='running',updated_at=? WHERE id=?""", (now(), instance_id))
         raise HTTPException(409, str(exc)) from exc
-    except (OSError, Exception) as exc:
+    except Exception as exc:
         logging.getLogger(__name__).exception("Ant Legion launch failed for instance %s", instance_id)
         raise HTTPException(500, 'Ant Legion could not be opened. Check the local Monkey Bot host logs.') from exc
     started_at = now()
