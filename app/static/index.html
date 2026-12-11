@@ -449,6 +449,7 @@ async function runSelected(){
  for(const id of selected){try{await launchAndRun(id)}catch(error){toast(error.message);break}}
 }
 async function refreshScreen(){
+ if(document.hidden)return;
  const id=byId('screenInstance').value||selectedInstanceId;const item=instances.find(function(row){return row.id===id});
  if(!id||!item||!isRunning(item)||screenBusy){if(!item||!isRunning(item)){byId('screenState').textContent='SCREEN STANDBY';byId('screenFrame').innerHTML='<div class="screen-placeholder">Launch a named emulator to stream its live ADB screen here.</div>'}return}
  screenBusy=true;
@@ -461,7 +462,7 @@ async function refreshScreen(){
  finally{screenBusy=false}
 }
 async function refreshLogs(){
- if(logBusy||!token)return;logBusy=true;
+ if(logBusy||!token||document.hidden)return;logBusy=true;
  try{
   const suffix=selectedInstanceId?'?limit=100&instance_id='+encodeURIComponent(selectedInstanceId):'?limit=100';
   const entries=await api('/api/logs'+suffix);
@@ -474,7 +475,7 @@ async function refreshLogs(){
  finally{logBusy=false}
 }
 async function updateHarvesterStatus(){
- const id=selectedInstanceId;if(!id)return;
+ const id=selectedInstanceId;if(!id||document.hidden)return;
  try{
   const status=await api('/api/harvester/status?instance_id='+encodeURIComponent(id));
   harvestActive=!!status.active;byId('harvestToggle').checked=harvestActive;
@@ -496,7 +497,7 @@ async function toggleHarvest(enabled){
  }catch(error){byId('harvestToggle').checked=false;harvestActive=false;byId('harvestStatus').textContent=error.message;toast(error.message)}
 }
 async function refreshGallery(){
- if(galleryBusy)return;galleryBusy=true;
+ if(galleryBusy||document.hidden)return;galleryBusy=true;
  try{
   const gallery=await api('/api/harvester/gallery?limit=24');
   byId('harvestDirectory').textContent='Local library: '+gallery.directory;
