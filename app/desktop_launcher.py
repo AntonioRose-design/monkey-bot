@@ -41,6 +41,8 @@ import urllib.error
 import urllib.request
 from urllib.parse import quote
 
+from .process_utils import popen_hidden, run_hidden
+
 HOST = "127.0.0.1"
 PORT = 8000
 BASE_URL = f"http://{HOST}:{PORT}"
@@ -52,7 +54,7 @@ def _quiet_flags() -> int:
 
 
 def _git_command(root: Path, *args: str, timeout: float) -> subprocess.CompletedProcess:
-    return subprocess.run(
+    return run_hidden(
         ["git", *args], cwd=str(root), capture_output=True, text=True,
         encoding="utf-8", errors="replace", timeout=timeout, check=False,
         env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
@@ -239,7 +241,7 @@ def _launch_browser_fallback(url: str, root: Path) -> None:
     browser = None
     for command in _browser_commands(url):
         try:
-            browser = subprocess.Popen(
+            browser = popen_hidden(
                 command,
                 cwd=str(root),
                 stdout=subprocess.DEVNULL,

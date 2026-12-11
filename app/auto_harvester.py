@@ -17,8 +17,11 @@ from typing import Any
 from PIL import Image
 
 from .database import database_path
-from .emulator_scanner import find_adb_for_console, resolve_ldplayer_adb_port
+from .emulator_scanner import (
+    _adb_port_from_serial, find_adb_for_console, resolve_ldplayer_adb_serial,
+)
 from .execution_logs import record_execution_log
+from .process_utils import run_hidden
 
 CLICKABLE_LABELS = {
     "free": "Free",
@@ -99,6 +102,7 @@ class _Worker:
     last_fingerprint: str | None = None
     last_error: str | None = None
     ocr_status: str = "not_checked"
+    adb_serial: str | None = None
 
 
 class AutoHarvester:
@@ -118,43 +122,35 @@ class AutoHarvester:
     def _quiet_flags() -> int:
         return getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
 
-    def _device_is_running(self, adb_path: str, adb_port: int) -> bool:
-        """Probe get-state before capture so stopped LDPlayer slots stay quietly paused."""
-        serial = f"127.0.0.1:{int(adb_port)}"
+    @staticmethod
+    def _serial(value: str | int) -> str:
+        return str(value).strip() if isinstance(value, str) else f"127.0.0.1:{int(value)}"
+
+    def _device_is_running(self, adb_path: str, adb_serial: str | int) -> bool:
+        """Check adb devices -l and require this exact serial to be attached as a device."""
+        serial = self._serial(adb_serial)
         try:
-            subprocess.run(
-                [adb_path, "connect", serial], capture_output=True, text=True,
+            result = run_hidden(
+                [adb_path, "devices", "-l"], capture_output=True, text=True,
                 encoding="utf-8", errors="replace", timeout=3, check=False,
-                creationflags=self._quiet_flags(),
-            )
-            result = subprocess.run(
-                [adb_path, "-s", serial, "get-state"], capture_output=True,
-                text=True, encoding="utf-8", errors="replace", timeout=3,
-                check=False, creationflags=self._quiet_flags(),
             )
         except (OSError, subprocess.TimeoutExpired):
             return False
-        return result.returncode == 0 and (result.stdout or "").strip().lower() == "device"
+        if result.returncode != 0:
+            return False
+        for line in (result.stdout or "").splitlines():
+            fields = line.strip().split()
+            if len(fields) >= 2 and fields[0] == serial:
+                return fields[1] == "device"
+        return False
 
-    def _capture_png(self, adb_path: str, adb_port: int) -> bytes:
-        serial = f"127.0.0.1:{int(adb_port)}"
+    def _capture_png(self, adb_path: str, adb_serial: str | int) -> bytes:
+        """Capture a raw PNG from the selected, already-resolved ADB serial."""
+        serial = self._serial(adb_serial)
         try:
-            subprocess.run(
-                [adb_path, "connect", serial],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=5,
-                check=False,
-                creationflags=self._quiet_flags(),
-            )
-            result = subprocess.run(
+            result = run_hidden(
                 [adb_path, "-s", serial, "exec-out", "screencap", "-p"],
-                capture_output=True,
-                timeout=15,
-                check=False,
-                creationflags=self._quiet_flags(),
+                capture_output=True, timeout=15, check=False,
             )
         except subprocess.TimeoutExpired as exc:
             raise TimeoutError("ADB screen capture timed out.") from exc
@@ -413,7 +409,8 @@ class AutoHarvester:
         )
         try:
             while not worker.stop_event.is_set():
-                if not self._device_is_running(worker.adb_path, worker.adb_port):
+                serial = worker.adb_serial or worker.adb_port
+                if not self._device_is_running(worker.adb_path, serial):
                     if worker.state != "paused":
                         worker.state = "paused"
                         worker.last_error = "Waiting for a RUNNING LDPlayer emulator."
@@ -431,7 +428,7 @@ class AutoHarvester:
                         "Capture resumed because the LDPlayer emulator is RUNNING.",
                     )
                 try:
-                    png = self._capture_png(worker.adb_path, worker.adb_port)
+                    png = self._capture_png(worker.adb_path, serial)
                     result = self._process_frame(worker.instance_id, png)
                     if result:
                         record_execution_log(
@@ -471,7 +468,12 @@ class AutoHarvester:
         if not 1.0 <= interval <= 15.0:
             raise ValueError("Harvester interval must be between 1 and 15 seconds.")
         adb_path = find_adb_for_console(console_path)
-        port = resolve_ldplayer_adb_port(console_path, int(emulator_index), adb_port)
+        serial = resolve_ldplayer_adb_serial(
+            console_path, int(emulator_index), adb_path=adb_path
+        )
+        port = _adb_port_from_serial(serial)
+        if port is None:
+            raise RuntimeError("Resolved LDPlayer ADB serial has no compatible host port.")
         with self._lock:
             existing = self._workers.get(instance_id)
             if existing and existing.thread and existing.thread.is_alive():
@@ -481,6 +483,7 @@ class AutoHarvester:
                 adb_path=adb_path,
                 adb_port=port,
                 interval_seconds=interval,
+                adb_serial=serial,
             )
             thread = threading.Thread(
                 target=self._run,
@@ -525,6 +528,7 @@ class AutoHarvester:
                     "active": bool(worker.thread and worker.thread.is_alive() and not worker.stop_event.is_set()),
                     "state": worker.state,
                     "interval_seconds": worker.interval_seconds,
+                    "adb_serial": worker.adb_serial,
                     "screens_harvested": worker.screens_harvested,
                     "buttons_harvested": worker.buttons_harvested,
                     "last_capture_at": worker.last_capture_at,

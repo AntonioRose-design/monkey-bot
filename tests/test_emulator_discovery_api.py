@@ -71,7 +71,7 @@ class EmulatorDiscoveryApiTests(unittest.TestCase):
         instance_id = discovered["instances"][0]["id"]
         with patch("app.main.launch_ldplayer_instance") as launch, \
              patch("app.main.find_adb_for_console", return_value=str(self.root / "adb.exe")), \
-             patch("app.main.resolve_ldplayer_adb_port", return_value=5555), \
+             patch("app.main.resolve_ldplayer_adb_serial", return_value="127.0.0.1:5555"), \
              patch("app.main.launch_ant_legion", return_value={"serial":"127.0.0.1:5555","package":"com.global.antgame","launched":True}):
             response = self.client.post(f"/api/instances/{instance_id}/launch")
         self.assertEqual(response.status_code, 200)
@@ -142,7 +142,7 @@ class EmulatorDiscoveryApiTests(unittest.TestCase):
         self.assertEqual(second["ldconsole_path"], str(console9))
         with patch("app.main.launch_ldplayer_instance") as launch, \
              patch("app.main.find_adb_for_console", return_value=str(self.root / "adb.exe")), \
-             patch("app.main.resolve_ldplayer_adb_port", return_value=5557), \
+             patch("app.main.resolve_ldplayer_adb_serial", return_value="127.0.0.1:5557"), \
              patch("app.main.launch_ant_legion", return_value={"serial":"127.0.0.1:5557","package":"com.global.antgame","launched":True}):
             response = self.client.post(f"/api/instances/{second['id']}/launch")
         self.assertEqual(response.status_code, 200)
@@ -231,7 +231,7 @@ class EmulatorDiscoveryApiTests(unittest.TestCase):
         self.assertIn(instance_id, listed_ids, "Discovered screen-test instance must remain in the inventory.")
         self.assertIn("/api/instances/{instance_id}/screen", self.client.get("/openapi.json").json()["paths"])
         with patch("app.automation.find_adb_for_console", return_value=str(self.root / "adb.exe")) as adb, \
-             patch("app.automation.resolve_ldplayer_adb_port", return_value=5555) as port, \
+             patch("app.automation.resolve_ldplayer_adb_serial", return_value="127.0.0.1:5555") as serial, \
              patch("app.automation.capture_ldplayer_screen", return_value=(b"jpeg-frame", 480, 270)) as capture:
             response = self.client.get(f"/api/instances/{instance_id}/screen")
         self.assertEqual(response.status_code, 200, response.text)
@@ -241,8 +241,11 @@ class EmulatorDiscoveryApiTests(unittest.TestCase):
         self.assertEqual((payload["width"], payload["height"]), (480, 270))
         self.assertEqual(payload["screen_state"], "running")
         adb.assert_called_once_with(str(console))
-        port.assert_called_once_with(str(console), 0, 5555)
-        capture.assert_called_once_with(str(self.root / "adb.exe"), 5555)
+        serial.assert_called_once_with(
+            str(console), 0, adb_path=str(self.root / "adb.exe"),
+            known_serial=None, timeout=2,
+        )
+        capture.assert_called_once_with(str(self.root / "adb.exe"), "127.0.0.1:5555")
 
     def test_screen_endpoint_rejects_stopped_emulator(self):
         console = self.root / "LDPlayer9" / "ldconsole.exe"

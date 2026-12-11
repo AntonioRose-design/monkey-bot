@@ -122,30 +122,45 @@ class AutoHarvesterTests(unittest.TestCase):
         self.assertTrue(any("paused" in message.lower() for message in messages))
         self.assertFalse(any(call.args[2] == "WARN" for call in log.call_args_list if len(call.args) > 2))
 
-    def test_capture_uses_requested_loopback_adb_serial_and_png_screencap(self):
+    def test_capture_uses_resolved_adb_serial_without_connecting_to_a_guessed_port(self):
         with tempfile.TemporaryDirectory() as folder:
             harvester = AutoHarvester(Path(folder))
-            connect = CompletedProcess(["adb", "connect"], 0, stdout="connected", stderr="")
             capture = CompletedProcess(
-                ["adb", "-s", "127.0.0.1:5559", "exec-out", "screencap", "-p"],
+                ["adb", "-s", "emulator-5554", "exec-out", "screencap", "-p"],
                 0, stdout=png_bytes(), stderr=b"",
             )
-            with patch("app.auto_harvester.subprocess.run", side_effect=[connect, capture]) as run:
-                data = harvester._capture_png("adb.exe", 5559)
+            with patch("app.auto_harvester.subprocess.run", return_value=capture) as run:
+                data = harvester._capture_png("adb.exe", "emulator-5554")
             self.assertTrue(data.startswith(b"\x89PNG\r\n\x1a\n"))
+            run.assert_called_once()
             self.assertEqual(
-                run.call_args_list[1].args[0],
-                ["adb.exe", "-s", "127.0.0.1:5559", "exec-out", "screencap", "-p"],
+                run.call_args.args[0],
+                ["adb.exe", "-s", "emulator-5554", "exec-out", "screencap", "-p"],
+            )
+
+    def test_device_probe_checks_the_resolved_serial_without_a_connect_guess(self):
+        with tempfile.TemporaryDirectory() as folder:
+            harvester = AutoHarvester(Path(folder))
+            result = CompletedProcess(
+                ["adb.exe", "devices", "-l"], 0,
+                stdout="List of devices attached\nemulator-5554 device product:test\n",
+                stderr="",
+            )
+            with patch("app.auto_harvester.subprocess.run", return_value=result) as run:
+                self.assertTrue(harvester._device_is_running("adb.exe", "emulator-5554"))
+            run.assert_called_once_with(
+                ["adb.exe", "devices", "-l"],
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                timeout=3, check=False,
             )
 
     def test_invalid_adb_image_is_rejected(self):
         with tempfile.TemporaryDirectory() as folder:
             harvester = AutoHarvester(Path(folder))
-            connect = CompletedProcess(["adb", "connect"], 0, stdout="connected", stderr="")
             capture = CompletedProcess(["adb"], 1, stdout=b"not a png", stderr=b"offline")
-            with patch("app.auto_harvester.subprocess.run", side_effect=[connect, capture]):
+            with patch("app.auto_harvester.subprocess.run", return_value=capture):
                 with self.assertRaisesRegex(RuntimeError, "offline"):
-                    harvester._capture_png("adb.exe", 5555)
+                    harvester._capture_png("adb.exe", "127.0.0.1:5555")
 
 
 if __name__ == "__main__":
