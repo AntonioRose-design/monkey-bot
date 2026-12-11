@@ -15,11 +15,48 @@ from fastapi import APIRouter,HTTPException,Query,Request
 from pydantic import BaseModel,Field
 from .database import connect
 from .alerts_webhook import send_discord_alert
+from .network_guard import host_network_mode, probe_host_exit_ip
 
 router=APIRouter(tags=["automation"])
 NETWORK_REPORT_MAX_AGE_SECONDS=90
 def now_dt(): return datetime.now(timezone.utc)
 def stamp(): return now_dt().isoformat()
+
+def refresh_host_network_guard():
+    """Sync host egress health into slot reports; failed sticky-proxy probes revoke leases."""
+    mode = host_network_mode()
+    if mode == "manual":
+        return {
+            "mode": mode, "direct_pc_allowed": False, "sticky_proxy_configured": False,
+            "host_network_status": "unverified", "host_exit_ip": None,
+            "host_network_checked_at": None,
+            "host_network_details": "Host direct mode is disabled; per-slot network reports remain required.",
+        }
+    report = probe_host_exit_ip(mode)
+    connected = report.get("status") == "healthy" and bool(report.get("exit_ip"))
+    checked_at = report.get("checked_at") or stamp()
+    details = report.get("details") or ("Host egress verified." if connected else "Host egress verification failed.")
+    with connect() as db:
+        rows = db.execute("SELECT id FROM android_instances").fetchall()
+        for row in rows:
+            db.execute("""INSERT INTO network_guard_states(instance_id,connected,details,checked_at,updated_at)
+                VALUES(?,?,?,?,?) ON CONFLICT(instance_id) DO UPDATE SET
+                connected=excluded.connected,details=excluded.details,
+                checked_at=excluded.checked_at,updated_at=excluded.updated_at""",
+                (row["id"], int(connected), details, checked_at, stamp()))
+        if not connected:
+            db.execute("""UPDATE automation_tasks SET status='blocked',
+                last_error='Host egress verification failed; network kill-switch revoked the task lease.',
+                claimed_by=NULL,claimed_at=NULL,lease_expires_at=NULL,updated_at=?
+                WHERE status IN ('claimed','running')""", (checked_at,))
+    return {
+        "mode": mode, "direct_pc_allowed": mode == "direct_pc",
+        "sticky_proxy_configured": mode == "sticky_proxy",
+        "host_network_status": "healthy" if connected else "paused",
+        "host_exit_ip": report.get("exit_ip") if connected else None,
+        "host_network_checked_at": checked_at, "host_network_details": details,
+    }
+
 def parse_time(value):
     if not value: return None
     try:
@@ -333,6 +370,7 @@ def get_tasks(status:str|None=Query(default=None),nest_id:str|None=None,limit:in
 
 @router.post("/api/tasks/{task_id}/claim")
 def claim_task(task_id:str,payload:ClaimInput):
+    refresh_host_network_guard()
     current=now_dt(); blocked=None; result=None
     with connect() as db:
         task=db.execute("SELECT * FROM automation_tasks WHERE id=?",(task_id,)).fetchone()
@@ -341,8 +379,9 @@ def claim_task(task_id:str,payload:ClaimInput):
         due=parse_time(task["available_at"])
         if due and due>current: raise HTTPException(409,"Task is waiting for retry window")
         if task["instance_id"]!=payload.instance_id: raise HTTPException(409,"Task belongs to a different emulator instance")
-        assigned=db.execute("SELECT status FROM android_instances WHERE id=?",(payload.instance_id,)).fetchone()
+        assigned=db.execute("SELECT status,bot_enabled FROM android_instances WHERE id=?",(payload.instance_id,)).fetchone()
         if not assigned or assigned["status"]!="online": raise HTTPException(409,"Assigned emulator is not online")
+        if not assigned["bot_enabled"]: raise HTTPException(409,"Monkey Bot is stopped for this emulator slot.")
         network=db.execute("SELECT connected,checked_at FROM network_guard_states WHERE instance_id=?",(payload.instance_id,)).fetchone()
         network_checked=parse_time(network["checked_at"]) if network else None
         network_age=(current-network_checked).total_seconds() if network_checked else None
@@ -378,22 +417,30 @@ def claim_task(task_id:str,payload:ClaimInput):
 
 @router.post("/api/tasks/{task_id}/heartbeat")
 def task_heartbeat(task_id:str,payload:AgentInput):
+    refresh_host_network_guard()
     current=now_dt(); lease=(current+timedelta(minutes=5)).isoformat(); error=None
     with connect() as db:
         task=db.execute("SELECT instance_id,status,claimed_by FROM automation_tasks WHERE id=?",(task_id,)).fetchone()
         if not task or task["status"] not in ("claimed","running") or task["claimed_by"]!=payload.agent_id:
             error="Task lease is missing or owned by another agent"
         else:
-            network=db.execute("SELECT connected,checked_at FROM network_guard_states WHERE instance_id=?",(task["instance_id"],)).fetchone()
-            checked=parse_time(network["checked_at"]) if network else None
-            age=(current-checked).total_seconds() if checked else None
-            if not network or not network["connected"] or age is None or age < 0 or age > NETWORK_REPORT_MAX_AGE_SECONDS:
-                db.execute("""UPDATE automation_tasks SET status='blocked',last_error='Network guard is disconnected or stale; task lease revoked.',
-                    claimed_by=NULL,claimed_at=NULL,lease_expires_at=NULL,updated_at=? WHERE id=?""",(current.isoformat(),task_id))
-                error="Network guard is disconnected or stale; the task lease was revoked."
+            slot=db.execute("SELECT bot_enabled FROM android_instances WHERE id=?",(task["instance_id"],)).fetchone()
+            if not slot or not slot["bot_enabled"]:
+                db.execute("""UPDATE automation_tasks SET status='cancelled',last_error='Monkey Bot stopped; task lease revoked.',
+                    claimed_by=NULL,claimed_at=NULL,lease_expires_at=NULL,updated_at=? WHERE id=?""",
+                    (current.isoformat(),task_id))
+                error="Monkey Bot was stopped for this slot; the task lease was cancelled."
             else:
-                db.execute("UPDATE automation_tasks SET lease_expires_at=?,updated_at=? WHERE id=?",
-                    (lease,current.isoformat(),task_id))
+                network=db.execute("SELECT connected,checked_at FROM network_guard_states WHERE instance_id=?",(task["instance_id"],)).fetchone()
+                checked=parse_time(network["checked_at"]) if network else None
+                age=(current-checked).total_seconds() if checked else None
+                if not network or not network["connected"] or age is None or age < 0 or age > NETWORK_REPORT_MAX_AGE_SECONDS:
+                    db.execute("""UPDATE automation_tasks SET status='blocked',last_error='Network guard is disconnected or stale; task lease revoked.',
+                        claimed_by=NULL,claimed_at=NULL,lease_expires_at=NULL,updated_at=? WHERE id=?""",(current.isoformat(),task_id))
+                    error="Network guard is disconnected or stale; the task lease was revoked."
+                else:
+                    db.execute("UPDATE automation_tasks SET lease_expires_at=?,updated_at=? WHERE id=?",
+                        (lease,current.isoformat(),task_id))
     if error: raise HTTPException(409,error)
     return {"task_id":task_id,"lease_expires_at":lease}
 
@@ -422,6 +469,99 @@ def task_fail(task_id:str,payload:FailInput):
         db.execute("UPDATE automation_tasks SET status=?,last_error=?,available_at=?,updated_at=?,claimed_by=NULL,claimed_at=NULL,lease_expires_at=NULL WHERE id=?",
             ("failed" if terminal else "queued",payload.error,retry,ts.isoformat(),task_id))
         return dict(db.execute("SELECT * FROM automation_tasks WHERE id=?",(task_id,)).fetchone())
+
+def _queue_enabled_routines_for_slot(db, instance_id: str, nest_id: str, current=None) -> int:
+    current = (current or now_dt()).astimezone(timezone.utc)
+    ts = current.isoformat()
+    profiles = db.execute(
+        "SELECT * FROM nest_routine_profiles WHERE nest_id=? AND enabled=1 ORDER BY updated_at",
+        (nest_id,),
+    ).fetchall()
+    queued = 0
+    for profile in profiles:
+        if profile["routine_key"] == "in_game_quiz":
+            continue
+        last = parse_time(profile["last_run_at"])
+        if last and current < last + timedelta(hours=int(profile["cooldown_hours"])):
+            continue
+        active = db.execute("""SELECT id FROM automation_tasks
+            WHERE nest_id=? AND routine_key=? AND status IN ('queued','claimed','running') LIMIT 1""",
+            (nest_id, profile["routine_key"]),
+        ).fetchone()
+        if active:
+            continue
+        db.execute("""INSERT INTO automation_tasks
+            (id,nest_id,routine_key,instance_id,status,payload_json,attempt_count,max_attempts,
+             created_at,updated_at,available_at)
+            VALUES(?,?,?,?, 'queued',?,0,3,?,?,?)""",
+            (str(uuid4()), nest_id, profile["routine_key"], instance_id,
+             json.dumps({"source":"manual_start_bot","execution_mode":"queue_only"}),
+             ts, ts, ts),
+        )
+        queued += 1
+    return queued
+
+
+@router.post("/api/instances/{instance_id}/start-bot")
+def start_bot(instance_id: str):
+    """Enable this slot and immediately queue its assigned nest's due Matrix routines."""
+    host = refresh_host_network_guard()
+    current = now_dt()
+    with connect() as db:
+        instance = db.execute("SELECT id,name,status FROM android_instances WHERE id=?",
+                              (instance_id,)).fetchone()
+        if not instance:
+            raise HTTPException(404, "Android instance not found")
+        if instance["status"] != "online":
+            raise HTTPException(409, "Start Bot requires an online emulator slot.")
+        assignment = db.execute("""SELECT a.account_id,ac.account_reference,ac.id AS canonical_account_id
+            FROM assignments a JOIN accounts ac ON ac.id=a.account_id
+            WHERE a.instance_id=? AND a.released_at IS NULL ORDER BY a.assigned_at DESC LIMIT 1""",
+            (instance_id,),
+        ).fetchone()
+        if not assignment:
+            raise HTTPException(409, "Assign an AccountMaster nest to this emulator before starting its bot.")
+        nest_id = assignment["account_reference"] or assignment["canonical_account_id"]
+        if host["mode"] != "manual" and host["host_network_status"] != "healthy":
+            raise HTTPException(409, "Host network verification failed; the network kill-switch is holding this slot paused.")
+        network = db.execute("SELECT connected,checked_at FROM network_guard_states WHERE instance_id=?",
+                             (instance_id,)).fetchone()
+        checked = parse_time(network["checked_at"]) if network else None
+        age = (current - checked).total_seconds() if checked else None
+        if not network or not network["connected"] or age is None or age < 0 or age > NETWORK_REPORT_MAX_AGE_SECONDS:
+            raise HTTPException(409, "Network Guard is not freshly healthy for this slot; tasks remain paused.")
+        db.execute("UPDATE android_instances SET bot_enabled=1,updated_at=? WHERE id=?",
+                   (stamp(), instance_id))
+        queued = _queue_enabled_routines_for_slot(db, instance_id, nest_id, current)
+        enabled = db.execute("SELECT COUNT(*) FROM nest_routine_profiles WHERE nest_id=? AND enabled=1",
+                             (nest_id,)).fetchone()[0]
+    return {
+        "instance_id": instance_id, "instance_name": instance["name"],
+        "bot_enabled": True, "nest_id": nest_id, "enabled_routines": enabled,
+        "queued_tasks": queued, "status": "started", "execution_mode": "queue_only",
+        "message": "Eligible routines were queued. A connected Android execution agent is required to perform game UI actions.",
+    }
+
+
+@router.post("/api/instances/{instance_id}/stop-bot")
+def stop_bot(instance_id: str):
+    """Disable future queueing and cancel outstanding slot work/revoke leases."""
+    ts = stamp()
+    with connect() as db:
+        instance = db.execute("SELECT id,name FROM android_instances WHERE id=?",
+                               (instance_id,)).fetchone()
+        if not instance:
+            raise HTTPException(404, "Android instance not found")
+        db.execute("UPDATE android_instances SET bot_enabled=0,updated_at=? WHERE id=?",
+                   (ts, instance_id))
+        cursor = db.execute("""UPDATE automation_tasks SET status='cancelled',last_error=?,
+            claimed_by=NULL,claimed_at=NULL,lease_expires_at=NULL,updated_at=?
+            WHERE instance_id=? AND status IN ('queued','claimed','running')""",
+            ("Monkey Bot stopped by operator; any active lease was revoked.", ts, instance_id))
+        cancelled = cursor.rowcount
+    return {"instance_id":instance_id,"instance_name":instance["name"],
+            "bot_enabled":False,"cancelled_tasks":cancelled,"status":"stopped"}
+
 
 @router.post("/api/instances/{instance_id}/network-health")
 def post_network_health(instance_id:str,payload:NetworkHealth,request:Request):
@@ -454,6 +594,7 @@ def post_network_health(instance_id:str,payload:NetworkHealth,request:Request):
 
 @router.get("/api/network/status")
 def network_status():
+    host = refresh_host_network_guard()
     with connect() as db:
         rows=db.execute('''SELECT i.id,i.name,i.host_id,i.status AS instance_status,n.connected,n.details,n.checked_at
             FROM android_instances i LEFT JOIN network_guard_states n ON n.instance_id=i.id ORDER BY i.name''').fetchall()
@@ -466,8 +607,24 @@ def network_status():
         data.update({"connected":connected,"report_age_seconds":int(age) if age is not None and age >= 0 else None,
             "report_stale":stale,"guard_status":effective,"task_execution_paused":effective != "healthy"})
         slots.append(data)
-    return {"slots":slots,"summary":{"total":len(slots),"healthy":sum(s["guard_status"]=="healthy" for s in slots),
-        "paused":sum(s["guard_status"]=="paused" for s in slots),"unverified":sum(s["guard_status"]=="unknown" for s in slots)}}
+    for slot in slots:
+        slot["guard_mode"] = host["mode"] if host["mode"] != "manual" else "per_slot_report"
+    return {
+        "slots": slots,
+        "mode": host["mode"],
+        "direct_pc_allowed": host["direct_pc_allowed"],
+        "sticky_proxy_configured": host["sticky_proxy_configured"],
+        "host_network_status": host["host_network_status"],
+        "host_exit_ip": host["host_exit_ip"],
+        "host_network_checked_at": host["host_network_checked_at"],
+        "host_network_details": host["host_network_details"],
+        "summary": {
+            "total": len(slots),
+            "healthy": sum(s["guard_status"] == "healthy" for s in slots),
+            "paused": sum(s["guard_status"] == "paused" for s in slots),
+            "unverified": sum(s["guard_status"] == "unknown" for s in slots),
+        },
+    }
 
 @router.post("/api/hosts/{host_id}/alerts")
 def host_alert(host_id:str,payload:HostAlert,request:Request):
