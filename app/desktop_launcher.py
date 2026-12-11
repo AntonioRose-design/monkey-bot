@@ -133,6 +133,27 @@ class DesktopWindowApi:
         self._window().move(int(x), int(y))
 
 
+def _launch_browser_fallback(url: str, root: Path) -> None:
+    """Launch an isolated Edge/Chrome app window and wait for its lifetime."""
+    browser = None
+    for command in _browser_commands(url):
+        try:
+            browser = subprocess.Popen(
+                command,
+                cwd=str(root),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            break
+        except OSError:
+            continue
+    if browser is None:
+        raise RuntimeError(
+            "Neither pywebview nor Microsoft Edge/Google Chrome app mode is available."
+        )
+    browser.wait()
+
+
 def run_desktop() -> int:
     root = repository_root()
     root.mkdir(parents=True, exist_ok=True)
@@ -181,43 +202,32 @@ def run_desktop() -> int:
 
         try:
             import webview
-        except ImportError:
+        except Exception as exc:
+            logging.info("pywebview could not be initialized (%s); trying Edge/Chrome app mode.", exc)
             webview = None
 
         if webview is not None:
-            logging.info("Starting native pywebview desktop window.")
-            webview.create_window(
-                "MonkeyBot Desktop",
-                app_url,
-                width=1660,
-                height=1040,
-                min_size=(1120, 720),
-                background_color="#07090e",
-                text_select=True,
-                frameless=True,
-                easy_drag=False,
-                js_api=DesktopWindowApi(),
-            )
-            webview.start(debug=False)
+            try:
+                logging.info("Starting native pywebview desktop window.")
+                webview.create_window(
+                    "MonkeyBot Desktop",
+                    app_url,
+                    width=1660,
+                    height=1040,
+                    min_size=(1120, 720),
+                    background_color="#07090e",
+                    text_select=True,
+                    frameless=True,
+                    easy_drag=False,
+                    js_api=DesktopWindowApi(),
+                )
+                webview.start(debug=False)
+            except Exception:
+                logging.exception("pywebview failed; falling back to Edge/Chrome app mode.")
+                _launch_browser_fallback(app_url, root)
         else:
             logging.info("pywebview is unavailable; trying Microsoft Edge/Chrome app mode.")
-            browser = None
-            for command in _browser_commands(app_url):
-                try:
-                    browser = subprocess.Popen(
-                        command,
-                        cwd=str(root),
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                    )
-                    break
-                except OSError:
-                    continue
-            if browser is None:
-                raise RuntimeError(
-                    "Neither pywebview nor Microsoft Edge/Google Chrome app mode is available."
-                )
-            browser.wait()
+            _launch_browser_fallback(app_url, root)
 
         server.should_exit = True
         server_thread.join(timeout=8)
