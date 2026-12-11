@@ -1,0 +1,80 @@
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+from app.main import app
+
+
+class EmulatorDiscoveryApiTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        os.environ["MONKEY_BOT_DB"] = str(self.root / "test.sqlite3")
+        os.environ["MONKEY_BOT_API_TOKEN"] = "test-only-token"
+        self.context = TestClient(app, headers={"Authorization": "Bearer test-only-token"})
+        self.client = self.context.__enter__()
+
+    def tearDown(self):
+        self.context.__exit__(None, None, None)
+        os.environ.pop("MONKEY_BOT_DB", None)
+        os.environ.pop("MONKEY_BOT_API_TOKEN", None)
+        self.temp.cleanup()
+
+    def _ld_record(self, console):
+        return {
+            "discovery_key": "ldplayer:test:0",
+            "name": "Main Nest",
+            "provider": "LDPlayer",
+            "emulator_engine": "LDPlayer",
+            "emulator_index": 0,
+            "adb_port": 5555,
+            "emulator_state": "stopped",
+            "status": "offline",
+            "endpoint": None,
+            "console_path": str(console),
+        }
+
+    def test_discover_registers_idempotently_and_hides_console_path(self):
+        console = self.root / "ldconsole.exe"
+        console.write_text("test placeholder", encoding="utf-8")
+        record = self._ld_record(console)
+        with patch("app.main.WINDOWS_ONLY", True), patch("app.main.scan_host_emulators", return_value=[record]):
+            first = self.client.post("/api/instances/discover")
+            second = self.client.post("/api/instances/discover")
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(first.json()["discovered"], 1)
+        self.assertEqual(second.json()["discovered"], 1)
+        self.assertEqual(len(self.client.get("/api/instances").json()), 1)
+        listed = self.client.get("/api/instances").json()[0]
+        self.assertEqual(listed["emulator_index"], 0)
+        self.assertEqual(listed["adb_port"], 5555)
+        self.assertEqual(listed["emulator_state"], "stopped")
+        self.assertTrue(listed["can_launch"])
+        self.assertNotIn("console_path", listed)
+
+    def test_launch_calls_only_the_discovered_ldplayer_console(self):
+        console = self.root / "ldconsole.exe"
+        console.write_text("test placeholder", encoding="utf-8")
+        record = self._ld_record(console)
+        with patch("app.main.WINDOWS_ONLY", True), patch("app.main.scan_host_emulators", return_value=[record]):
+            discovered = self.client.post("/api/instances/discover").json()
+        instance_id = discovered["instances"][0]["id"]
+        with patch("app.main.launch_ldplayer_instance") as launch:
+            response = self.client.post(f"/api/instances/{instance_id}/launch")
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["launch_requested"])
+        launch.assert_called_once_with(str(console), 0)
+        updated = self.client.get("/api/instances").json()[0]
+        self.assertEqual(updated["status"], "provisioning")
+        self.assertEqual(updated["emulator_state"], "starting")
+
+    def test_discovery_requires_bearer_authentication(self):
+        response = TestClient(app).post("/api/instances/discover")
+        self.assertEqual(response.status_code, 401)
+
+
+if __name__ == "__main__":
+    unittest.main()
