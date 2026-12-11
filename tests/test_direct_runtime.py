@@ -10,6 +10,7 @@ from app.runtime_worker import (
     DirectADBExecutor,
     has_diamond_purchase_prompt,
     routine_action_plan,
+    shield_timer_seconds,
     tile_is_verified_empty,
 )
 from app.rotation_scheduler import RotationScheduler
@@ -66,6 +67,16 @@ class DirectRuntimeSafetyTests(unittest.TestCase):
         self.assertTrue(tile_is_verified_empty("Empty tile"))
         self.assertFalse(tile_is_verified_empty("Tile Occupied"))
         self.assertFalse(tile_is_verified_empty("Not occupied"))
+
+    def test_auto_bubble_only_runs_when_visible_timer_is_inside_configured_threshold(self):
+        self.assertEqual(shield_timer_seconds("Shield expires in 18m"), 18 * 60)
+        self.assertEqual(shield_timer_seconds("Shield expires in 1h 5m"), 65 * 60)
+        self.assertEqual(shield_timer_seconds("Shield 12:30"), 12 * 60 + 30)
+        self.assertIsNone(shield_timer_seconds("Shield is active"))
+        options = {"auto_shield": True, "auto_shield_below_minutes": 30}
+        self.assertEqual(routine_action_plan("shield", options, "Shield expires in 20m"), [("Shield",)])
+        self.assertIsNone(routine_action_plan("shield", options, "Shield expires in 45m"))
+        self.assertIsNone(routine_action_plan("shield", options, "Shield is active"))
 
     def test_human_confirmation_routines_have_no_autonomous_tap_plan(self):
         self.assertIsNone(routine_action_plan("dark_cavern", {}, "Dark Cavern"))
