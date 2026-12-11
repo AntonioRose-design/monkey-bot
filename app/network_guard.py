@@ -16,9 +16,6 @@ from typing import Any
 STICKY_PROXY_KEYS = (
     "MONKEY_BOT_STICKY_PROXY_URL",
     "MONKEY_BOT_STICKY_PROXY",
-    "HTTPS_PROXY",
-    "HTTP_PROXY",
-    "ALL_PROXY",
 )
 
 
@@ -114,7 +111,9 @@ def evaluate_network_guard(
             str(instance.get("status") or "") == "online"
             and str(instance.get("emulator_state") or "") == "running"
         )
-        if local_ready:
+        if fresh and connected is False:
+            state, mode, details = "paused", "direct_pc", "The instance agent reported a network disconnect; direct-PC mode is paused by the kill-switch."
+        elif local_ready:
             state, mode = "healthy", "direct_pc"
             details = "NETWORK READY (DIRECT PC) · local host interface " + str(policy["host_outbound_interface_ip"])
         elif instance.get("emulator_state") in {"stopped", "starting"}:
