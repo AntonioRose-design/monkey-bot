@@ -69,7 +69,7 @@ class EmulatorDiscoveryApiTests(unittest.TestCase):
             response = self.client.post(f"/api/instances/{instance_id}/launch")
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.json()["launch_requested"])
-        self.assertEqual(response.json()["game"]["package"], "com.global.antgame")
+        self.assertTrue(response.json()["game_launch_requested"])
         self.assertEqual(response.json()["stabilization_seconds"], 5)
         launch.assert_called_once_with(str(console), 0)
         updated = self.client.get("/api/instances").json()[0]
