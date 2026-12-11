@@ -154,6 +154,26 @@ class AutomationTests(unittest.TestCase):
         self.assertTrue(result.json()["matched"])
         self.assertEqual(result.json()["answer"],"Leafcutter ant")
         self.assertTrue(result.json()["require_human_confirmation"])
+    def test_network_status_uses_effective_direct_pc_instance_state(self):
+        inst=self.online()
+        policy={
+            "direct_pc_allowed":True,
+            "direct_pc_active":True,
+            "sticky_proxy_configured":False,
+            "host_outbound_interface_ip":"192.168.1.25",
+            "network_mode":"direct_pc",
+        }
+        with patch("app.automation.direct_pc_policy",return_value=policy):
+            result=self.client.get("/api/network/status",headers=self.headers)
+        self.assertEqual(result.status_code,200)
+        payload=result.json()
+        self.assertTrue(payload["direct_pc_active"])
+        self.assertEqual(payload["summary"]["healthy"],1)
+        slot=next(row for row in payload["slots"] if row["id"]==inst["id"])
+        self.assertEqual(slot["guard_status"],"healthy")
+        self.assertEqual(slot["status_label"],"NETWORK READY (DIRECT PC)")
+        self.assertEqual(slot["instance_status"],"online")
+
     def test_network_guard_pauses_slot_and_scheduler(self):
         inst=self.online();self.set_rule("daily_login_rewards")
         token=inst["heartbeat_token"]
