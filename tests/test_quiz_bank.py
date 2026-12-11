@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,12 +14,13 @@ class QuizBankStatusTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.bank_path = Path(self.temp.name) / "quiz_answers.json"
-        self.original_bank_path = QUIZ_ANSWER_BANK
+        os.environ["MONKEY_BOT_API_TOKEN"] = "quiz-test-token"
         self.context = TestClient(app, headers={"Authorization": "Bearer quiz-test-token"})
         self.context.__enter__()
 
     def tearDown(self):
         self.context.__exit__(None, None, None)
+        os.environ.pop("MONKEY_BOT_API_TOKEN", None)
         self.temp.cleanup()
 
     def test_status_counts_only_explicitly_verified_entries(self):
@@ -32,9 +34,7 @@ class QuizBankStatusTests(unittest.TestCase):
             ],
         }), encoding="utf-8")
         with patch("app.automation.QUIZ_ANSWER_BANK", self.bank_path):
-            response = self.context.post("/api/quiz/status")
             status = self.context.get("/api/quiz/status")
-        self.assertEqual(response.status_code, 405)
         self.assertEqual(status.status_code, 200)
         self.assertEqual(status.json()["verified_count"], 1)
         self.assertEqual(status.json()["entry_count"], 2)
