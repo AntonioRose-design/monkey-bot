@@ -7,8 +7,43 @@ Set-Location $repoRoot
 
 $python = Join-Path $repoRoot '.venv\Scripts\python.exe'
 if (-not (Test-Path $python)) {
-    throw "Python environment not found at $python. Create .venv and install requirements-dev.txt first (see README.md)."
+    Write-Host 'Preparing the Monkey Bot Python environment...' -ForegroundColor Yellow
+    $pythonLauncher = Get-Command py -ErrorAction SilentlyContinue
+    $pythonCommand = Get-Command python -ErrorAction SilentlyContinue
+    if (-not $pythonLauncher -and -not $pythonCommand) {
+        $wingetPython = Get-Command winget -ErrorAction SilentlyContinue
+        if (-not $wingetPython) {
+            throw 'Python 3.11+ is required. Install Python from https://www.python.org/downloads/windows/ and rerun this launcher.'
+        }
+        Write-Host 'Installing Python 3.11 with winget...' -ForegroundColor Yellow
+        & $wingetPython.Source install --id Python.Python.3.11 -e --accept-package-agreements --accept-source-agreements
+        if ($LASTEXITCODE -ne 0) { throw "Python installation failed with exit code $LASTEXITCODE." }
+        $pythonLauncher = Get-Command py -ErrorAction SilentlyContinue
+        $pythonCommand = Get-Command python -ErrorAction SilentlyContinue
+    }
+
+    if ($pythonLauncher) {
+        & $pythonLauncher.Source -3.11 -m venv (Join-Path $repoRoot '.venv')
+        if ($LASTEXITCODE -ne 0) { throw "Python could not create .venv (exit code $LASTEXITCODE)." }
+    } elseif ($pythonCommand) {
+        & $pythonCommand.Source -m venv (Join-Path $repoRoot '.venv')
+        if ($LASTEXITCODE -ne 0) { throw "Python could not create .venv (exit code $LASTEXITCODE)." }
+    } else {
+        $candidates = @(
+            (Join-Path $env:LOCALAPPDATA 'Programs\Python\Python311\python.exe'),
+            (Join-Path $env:ProgramFiles 'Python311\python.exe')
+        )
+        $installedPython = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+        if (-not $installedPython) { throw 'Python was installed but is not visible yet. Close this window, then double-click Launch-Monkey-Bot.bat again.' }
+        & $installedPython -m venv (Join-Path $repoRoot '.venv')
+        if ($LASTEXITCODE -ne 0) { throw "Python could not create .venv (exit code $LASTEXITCODE)." }
+    }
 }
+if (-not (Test-Path $python)) { throw "Python environment could not be created at $python." }
+
+Write-Host 'Checking Monkey Bot Python dependencies...' -ForegroundColor Yellow
+& $python -m pip install --disable-pip-version-check -r (Join-Path $repoRoot 'requirements-dev.txt')
+if ($LASTEXITCODE -ne 0) { throw "Dependency installation failed with exit code $LASTEXITCODE." }
 
 $listener = Get-NetTCPConnection -LocalPort 8000 -State Listen -ErrorAction SilentlyContinue
 if ($listener) {
