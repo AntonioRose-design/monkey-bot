@@ -131,6 +131,10 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         self.assertIn("frameless=True", launcher)
         self.assertIn("_apply_windows_window_icon", launcher)
         self.assertIn("monkeybot.ico", launcher)
+        self.assertIn("ensure_desktop_icons", launcher)
+        icon_generator = (ROOT / "app" / "desktop_icon.py").read_text(encoding="utf-8")
+        self.assertIn("PIL", icon_generator)
+        self.assertIn("monkeybot.ico", shortcut)
         self.assertIn("Up to Date", html)
         self.assertIn("/api/desktop/build", html)
         self.assertIn("scrollHeight-logPanel.scrollTop-logPanel.clientHeight)<48", html)
@@ -146,6 +150,23 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         self.assertIn("api('/api/logs'", html)
         self.assertNotIn("#00ff00", html.lower())
         self.assertNotIn("#008000", html.lower())
+
+    def test_pillow_icon_generator_creates_multisize_ico_and_page_favicon(self):
+        from app.desktop_icon import ensure_desktop_icons
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as folder:
+            ico_path, png_path, favicon_path = ensure_desktop_icons(Path(folder))
+            self.assertTrue(ico_path.is_file())
+            self.assertTrue(png_path.is_file())
+            self.assertTrue(favicon_path.is_file())
+            with Image.open(ico_path) as icon:
+                self.assertEqual(icon.format, "ICO")
+                self.assertTrue({(16, 16), (32, 32), (48, 48), (64, 64)}.issubset(icon.ico.sizes()))
+            with Image.open(png_path) as image:
+                self.assertEqual(image.size, (256, 256))
+            with Image.open(favicon_path) as image:
+                self.assertEqual(image.size, (256, 256))
 
     def test_log_api_and_event_contract_are_documented(self):
         docs = (ROOT / "docs" / "execution-log-events.md").read_text(encoding="utf-8")
