@@ -271,6 +271,8 @@ class DirectADBExecutor:
                 if self._dismiss_safety_popup(adb_path, adb_port, instance_id, inspection):
                     continue
                 raise RuntimeError("HARD BLOCK: diamond/gem purchase confirmation detected; no purchase control was tapped.")
+            if self._dismiss_safety_popup(adb_path, adb_port, instance_id, inspection):
+                continue
 
             # Gather is the only tile-moving routine. It requires a visible,
             # explicit Empty / Unoccupied marker and rejects Occupied.
