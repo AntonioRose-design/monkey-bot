@@ -4,7 +4,7 @@ import { runInNewContext } from "node:vm";
 import test from "node:test";
 
 const html = readFileSync(new URL("../app/static/index.html", import.meta.url), "utf8");
-const match = html.match(/function buildGallerySignature\\(gallery, screens, buttons\\)\\s*\\{[\\s\\S]*?\\n\\}/);
+const match = html.match(/function buildGallerySignature\(gallery, screens, buttons\)\s*\{[\s\S]*?\n\}/);
 assert.ok(match, "Dashboard must define buildGallerySignature for stable gallery change detection");
 const buildGallerySignature = runInNewContext(`(${match[0]})`);
 
