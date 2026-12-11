@@ -198,7 +198,7 @@ def _drive_roots() -> list[Path]:
     """Return mounted drive roots on Windows (including secondary data drives)."""
     roots = []
     for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
-        candidate = Path(f"{letter}:\\\\")
+        candidate = Path(f"{letter}:\\")
         try:
             if candidate.is_dir():
                 roots.append(candidate)
@@ -253,8 +253,8 @@ def _config_instance_name(path: Path) -> str:
     except OSError:
         return f"LDPlayer-{_config_instance_index(path)}"
     for pattern in (
-        r'(?im)^\\s*(?:vm_name|name|title|computer_name)\\s*=\\s*["\\']?([^\\r\\n"\\']+)',
-        r'(?im)^\\s*(?:vm_name|name|title)\\s*:\\s*["\\']?([^\\r\\n"\\']+)',
+        r'(?im)^\s*(?:vm_name|name|title|computer_name)\s*=\s*["\']?([^\r\n"\']+)',
+        r'(?im)^\s*(?:vm_name|name|title)\s*:\s*["\']?([^\r\n"\']+)',
     ):
         match = re.search(pattern, content)
         if match and match.group(1).strip():
@@ -263,7 +263,7 @@ def _config_instance_name(path: Path) -> str:
 
 
 def _config_instance_index(path: Path) -> int | None:
-    match = re.fullmatch(r"leidian(\\d+)\\.config", path.name, flags=re.IGNORECASE)
+    match = re.fullmatch(r"leidian(\d+)\.config", path.name, flags=re.IGNORECASE)
     return int(match.group(1)) if match else None
 
 
@@ -278,7 +278,7 @@ def _ldplayer_installation_records(
         root = console.parent
         root_key = str(root.resolve()).lower()
         matching = next(
-            (key for key in config_groups if key == root_key or key.startswith(root_key + os.sep)),
+            (key for key in config_groups if key == root_key or root_key.startswith(key + os.sep)),
             None,
         )
         if matching:
