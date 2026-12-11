@@ -63,6 +63,7 @@ def _configure_environment(root: Path) -> str:
     )
     os.environ["MONKEY_BOT_API_TOKEN"] = secrets.token_urlsafe(36)
     os.environ["MONKEY_BOT_DESKTOP"] = "1"
+    os.environ["MONKEY_BOT_DIRECT_RUNTIME"] = "1"
     os.environ.setdefault("MONKEY_BOT_AUTOMATION_SCHEDULER", "1")
     return os.environ["MONKEY_BOT_API_TOKEN"]
 
