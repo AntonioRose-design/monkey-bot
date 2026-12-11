@@ -194,21 +194,167 @@ def _ldplayer_adb_port(console: Path, index: int) -> int | None:
     return None
 
 
+def _drive_roots() -> list[Path]:
+    """Return mounted drive roots on Windows (including secondary data drives)."""
+    roots = []
+    for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
+        candidate = Path(f"{letter}:\\\\")
+        try:
+            if candidate.is_dir():
+                roots.append(candidate)
+        except OSError:
+            continue
+    return roots
+
+
+def _scan_ldplayer_filesystem() -> tuple[list[Path], dict[str, list[Path]]]:
+    """Find LDPlayer consoles and VM configs across mounted drives.
+
+    Walks all mounted drives, pruning Windows/system/cache trees. Registry and
+    environment discoveries are retained separately by _find_executables().
+    """
+    consoles: dict[str, Path] = {}
+    configs: dict[str, list[Path]] = {}
+    excluded = {
+        "$recycle.bin", "system volume information", "windows", "winsxs",
+        "windowsapps", "programdata\\microsoft\\windows",
+        "node_modules", ".git", "__pycache__", ".venv", "venv",
+    }
+    for drive in _drive_roots():
+        for current, dirs, files in os.walk(str(drive), topdown=True, onerror=lambda _error: None):
+            current_path = Path(current)
+            dirs[:] = [
+                name for name in dirs
+                if name.lower() not in excluded
+                and not (name.startswith(".") and name.lower() not in {".ldplayer"})
+            ]
+            lowered = {name.lower(): name for name in files}
+            for executable in ("ldconsole.exe", "dnconsole.exe"):
+                actual = lowered.get(executable)
+                if actual:
+                    path = current_path / actual
+                    consoles[str(path.resolve()).lower()] = path
+            if current_path.name.lower() == "config" and current_path.parent.name.lower() == "vms":
+                matches = [
+                    current_path / name for name in files
+                    if name.lower().startswith("leidian") and name.lower().endswith(".config")
+                ]
+                if matches:
+                    install_root = current_path.parent.parent
+                    key = str(install_root.resolve()).lower()
+                    configs.setdefault(key, []).extend(matches)
+    return list(consoles.values()), configs
+
+
+def _config_instance_name(path: Path) -> str:
+    """Extract a useful VM title from common LDPlayer config key/value formats."""
+    try:
+        content = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return f"LDPlayer-{_config_instance_index(path)}"
+    for pattern in (
+        r'(?im)^\\s*(?:vm_name|name|title|computer_name)\\s*=\\s*["\\']?([^\\r\\n"\\']+)',
+        r'(?im)^\\s*(?:vm_name|name|title)\\s*:\\s*["\\']?([^\\r\\n"\\']+)',
+    ):
+        match = re.search(pattern, content)
+        if match and match.group(1).strip():
+            return match.group(1).strip()
+    return f"LDPlayer-{_config_instance_index(path)}"
+
+
+def _config_instance_index(path: Path) -> int | None:
+    match = re.fullmatch(r"leidian(\\d+)\\.config", path.name, flags=re.IGNORECASE)
+    return int(match.group(1)) if match else None
+
+
+def _ldplayer_installation_records(
+    consoles: list[Path], config_groups: dict[str, list[Path]]
+) -> tuple[list[dict[str, Any]], set[int]]:
+    """Reconcile every console list2 response with its installation VM configs."""
+    by_install: dict[str, dict[str, Any]] = {}
+    for console in consoles:
+        # A console normally sits at the installation root. Prefer the VM-config
+        # installation root when one is found beneath that same tree.
+        root = console.parent
+        root_key = str(root.resolve()).lower()
+        matching = next(
+            (key for key in config_groups if key == root_key or key.startswith(root_key + os.sep)),
+            None,
+        )
+        if matching:
+            root_key = matching
+            root = Path(matching)
+        entry = by_install.setdefault(root_key, {"root": root, "consoles": []})
+        entry["consoles"].append(console)
+
+    for root_key, files in config_groups.items():
+        entry = by_install.setdefault(root_key, {"root": Path(root_key), "consoles": []})
+        entry["configs"] = files
+
+    # Some installs expose both ldconsole.exe and dnconsole.exe. Query one
+    # preferred console per installation to avoid duplicate instance rows.
+    ordered = sorted(by_install.items(), key=lambda item: item[0])
+    records: list[dict[str, Any]] = []
+    ports: set[int] = set()
+    for install_number, (_key, install) in enumerate(ordered, start=1):
+        candidates = sorted(
+            install.get("consoles", []),
+            key=lambda path: (path.name.lower() != "ldconsole.exe", str(path).lower()),
+        )
+        console = candidates[0] if candidates else None
+        listed: dict[int, dict[str, Any]] = {}
+        if console:
+            output = _run([str(console), "list2"])
+            for record in parse_ldconsole_list2(output, str(console)):
+                index = int(record["emulator_index"])
+                port = _ldplayer_adb_port(console, index)
+                record["adb_port"] = port
+                record["console_path"] = str(console)
+                listed[index] = record
+                if port:
+                    ports.add(port)
+
+        config_files = sorted(install.get("configs", []), key=lambda path: path.name.lower())
+        for config in config_files:
+            index = _config_instance_index(config)
+            if index is None:
+                continue
+            record = listed.get(index)
+            if record is None:
+                record = {
+                    "name": _config_instance_name(config),
+                    "provider": "LDPlayer",
+                    "emulator_engine": "LDPlayer",
+                    "emulator_index": index,
+                    "adb_port": None,
+                    "emulator_state": "stopped",
+                    "status": "offline",
+                    "endpoint": None,
+                    "console_path": str(console) if console else None,
+                }
+                listed[index] = record
+            elif record["name"].startswith("LDPlayer-"):
+                record["name"] = _config_instance_name(config)
+        for index, record in sorted(listed.items()):
+            record["discovery_key"] = f"ldplayer-install{install_number}-{index}"
+            records.append(record)
+    return records, ports
+
+
 def scan_host_emulators() -> list[dict[str, Any]]:
-    """Scan supported Windows installs. Returns [] on non-Windows hosts."""
+    """Scan all supported Windows emulator installs, including secondary drives."""
     if not WINDOWS_ONLY:
         return []
-    discovered: list[dict[str, Any]] = []
-    ld_consoles = _find_executables(("ldconsole.exe", "dnconsole.exe"))
-    ld_ports: set[int] = set()
-    for console in ld_consoles:
-        output = _run([str(console), "list2"])
-        for record in parse_ldconsole_list2(output, str(console)):
-            port = _ldplayer_adb_port(console, int(record["emulator_index"]))
-            record["adb_port"] = port
-            if port:
-                ld_ports.add(port)
-            discovered.append(record)
+
+    filesystem_consoles, config_groups = _scan_ldplayer_filesystem()
+    console_map = {
+        str(path.resolve()).lower(): path for path in
+        [*_find_executables(("ldconsole.exe", "dnconsole.exe")), *filesystem_consoles]
+    }
+    ldplayer_records, ld_ports = _ldplayer_installation_records(
+        list(console_map.values()), config_groups
+    )
+    discovered: list[dict[str, Any]] = list(ldplayer_records)
 
     adb_paths = _find_executables(("adb.exe", "HD-Adb.exe"))
     for adb in adb_paths:
