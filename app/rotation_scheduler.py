@@ -272,7 +272,10 @@ class RotationScheduler:
                     if options.get("auto_shield") is True:
                         last = _parse_time(shield["last_run_at"])
                         due = last + timedelta(hours=int(shield["cooldown_hours"])) if last else now
-                        remaining = max(0.0, (due-now).total_seconds())
+                        candidate = max(0.0, (due-now).total_seconds())
+                        threshold = max(1, int(options.get("auto_shield_below_minutes", 30))) * 60
+                        if candidate <= threshold:
+                            remaining = candidate
                 except (ValueError, TypeError):
                     pass
             priority[instance_id] = (0 if remaining != float("inf") else 1, remaining, instance_id)
