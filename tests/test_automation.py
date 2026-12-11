@@ -217,7 +217,7 @@ class AutomationTests(unittest.TestCase):
             "agent_id":"test-agent","result":{"steps":["rewards checked"]}
         })
         self.assertEqual(completed.status_code,200,completed.text)
-        logs_response=self.client.get("/api/logs?instance_id="+inst["id"])
+        logs_response=self.client.get("/api/logs?instance_id="+inst["id"],headers=self.headers)
         self.assertEqual(logs_response.status_code,200,logs_response.text)
         logs=logs_response.json()
         self.assertIsInstance(logs,list,logs)
