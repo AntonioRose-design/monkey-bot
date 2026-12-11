@@ -89,7 +89,7 @@ def safe_execution_rules(supplied):
         raise HTTPException(422,"daily_sleep_window.enabled must be boolean")
     for field in ("start_time","end_time"):
         value=sleep[field]
-        if not isinstance(value,str) or not re.fullmatch(r"(?:[01]\\d|2[0-3]):[0-5]\\d",value):
+        if not isinstance(value,str) or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d",value):
             raise HTTPException(422,"daily_sleep_window."+field+" must use HH:MM")
     rest=merged["periodic_rest_break"]
     if not isinstance(rest["enabled"],bool):
@@ -220,7 +220,6 @@ def profile_data(db,nest_id,account):
             "cooldown_hours":cooldown,"last_run_at":last,"next_available_at":next_dt.isoformat() if next_dt else None,
             "remaining_seconds":remaining,"cooldown_state":"Cooldown" if remaining else "Ready","last_status":last_status})
     rules_row=db.execute("SELECT execution_rules_json FROM nest_execution_rules WHERE nest_id=?",(nest_id,)).fetchone()
-    execution_rules=dict(DEFAULT_EXECUTION_RULES)
     execution_rules={key:(dict(value) if isinstance(value,dict) else value) for key,value in DEFAULT_EXECUTION_RULES.items()}
     if rules_row:
         try:
