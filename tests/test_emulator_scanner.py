@@ -3,7 +3,10 @@ import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
-from app.emulator_scanner import (\n    launch_ant_legion, parse_adb_devices, parse_ldconsole_list2,\n    _config_instance_index, _config_instance_name, _ldplayer_installation_records,\n)
+from app.emulator_scanner import (
+    launch_ant_legion, parse_adb_devices, parse_ldconsole_list2,
+    _config_instance_index, _config_instance_name, _ldplayer_installation_records,
+)
 
 
 class EmulatorScannerParserTests(unittest.TestCase):
