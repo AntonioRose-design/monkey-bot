@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 import unittest
 from io import BytesIO
@@ -393,6 +394,11 @@ class AutoHarvesterTests(unittest.TestCase):
             (screens / "second.png").write_bytes(second_bytes)
             (buttons / "food.png").write_bytes(png_bytes(size=(40, 20)))
             (buttons / "snail.png").write_bytes(png_bytes(size=(40, 20), color=(90, 80, 70)))
+            # Ensure the newest layout is deterministic on Windows filesystems, where
+            # adjacent writes may receive identical timestamp resolution.
+            os.utime(screens / "first.png", (100, 100))
+            os.utime(screens / "second.png", (200, 200))
+
             (screens / "second.json").write_text(json.dumps({
                 "instance_id": "second", "captured_at": "2026-12-11T10:00:00+00:00",
                 "screen_file": "second.png",
