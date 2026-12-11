@@ -14,6 +14,7 @@ from uuid import uuid4
 from fastapi import APIRouter,HTTPException,Query,Request
 from pydantic import BaseModel,Field
 from .database import connect
+from .network_guard import persist_host_network_state
 from .alerts_webhook import send_discord_alert
 
 router=APIRouter(tags=["automation"])
@@ -333,6 +334,7 @@ def get_tasks(status:str|None=Query(default=None),nest_id:str|None=None,limit:in
 
 @router.post("/api/tasks/{task_id}/claim")
 def claim_task(task_id:str,payload:ClaimInput):
+    persist_host_network_state()
     current=now_dt(); blocked=None; result=None
     with connect() as db:
         task=db.execute("SELECT * FROM automation_tasks WHERE id=?",(task_id,)).fetchone()
@@ -378,6 +380,7 @@ def claim_task(task_id:str,payload:ClaimInput):
 
 @router.post("/api/tasks/{task_id}/heartbeat")
 def task_heartbeat(task_id:str,payload:AgentInput):
+    persist_host_network_state()
     current=now_dt(); lease=(current+timedelta(minutes=5)).isoformat(); error=None
     with connect() as db:
         task=db.execute("SELECT instance_id,status,claimed_by FROM automation_tasks WHERE id=?",(task_id,)).fetchone()
@@ -435,9 +438,10 @@ def post_network_health(instance_id:str,payload:NetworkHealth,request:Request):
         if not instance['heartbeat_token_hash'] or not hmac.compare_digest(supplied,instance['heartbeat_token_hash']):
             raise HTTPException(401,'Invalid instance bearer token')
         previous=db.execute('SELECT connected FROM network_guard_states WHERE instance_id=?',(instance_id,)).fetchone()
-        db.execute('''INSERT INTO network_guard_states(instance_id,connected,details,checked_at,updated_at)
-            VALUES(?,?,?,?,?) ON CONFLICT(instance_id) DO UPDATE SET connected=excluded.connected,
-            details=excluded.details,checked_at=excluded.checked_at,updated_at=excluded.updated_at''',
+        db.execute('''INSERT INTO network_guard_states(instance_id,connected,details,checked_at,updated_at,mode,outbound_ip)
+            VALUES(?,?,?,?,?,'instance_report',NULL) ON CONFLICT(instance_id) DO UPDATE SET
+            connected=excluded.connected,details=excluded.details,checked_at=excluded.checked_at,
+            updated_at=excluded.updated_at,mode='instance_report',outbound_ip=NULL''',
             (instance_id,int(payload.connected),payload.details,checked,stamp()))
         db.execute('UPDATE android_instances SET runtime_seen_at=?,updated_at=? WHERE id=?',(checked,stamp(),instance_id))
         if not payload.connected:
@@ -454,20 +458,43 @@ def post_network_health(instance_id:str,payload:NetworkHealth,request:Request):
 
 @router.get("/api/network/status")
 def network_status():
+    host_network=persist_host_network_state()
     with connect() as db:
-        rows=db.execute('''SELECT i.id,i.name,i.host_id,i.status AS instance_status,n.connected,n.details,n.checked_at
-            FROM android_instances i LEFT JOIN network_guard_states n ON n.instance_id=i.id ORDER BY i.name''').fetchall()
+        rows=db.execute('''SELECT i.id,i.name,i.host_id,i.status AS instance_status,n.connected,n.details,n.checked_at,
+            n.mode,n.outbound_ip FROM android_instances i
+            LEFT JOIN network_guard_states n ON n.instance_id=i.id ORDER BY i.name''').fetchall()
     slots=[]
     for row in rows:
         data=dict(row); connected=None if data['connected'] is None else bool(data['connected'])
         checked=parse_time(data.get("checked_at")); age=(now_dt()-checked).total_seconds() if checked else None
         stale=age is None or age < 0 or age > NETWORK_REPORT_MAX_AGE_SECONDS
         effective="unknown" if connected is None or stale else ("healthy" if connected else "paused")
+        if data.get("mode") == "direct_pc" and effective == "healthy":
+            label="NETWORK READY (DIRECT PC)"
+        elif data.get("mode") == "sticky_proxy" and effective == "healthy":
+            label="NETWORK READY (STICKY PROXY)"
+        elif data.get("mode") == "sticky_proxy" and effective != "healthy":
+            label="STICKY PROXY DISCONNECTED"
+        elif effective == "paused":
+            label="NETWORK DISCONNECTED"
+        else:
+            label="UNVERIFIED / TASKS PAUSED"
         data.update({"connected":connected,"report_age_seconds":int(age) if age is not None and age >= 0 else None,
-            "report_stale":stale,"guard_status":effective,"task_execution_paused":effective != "healthy"})
+            "report_stale":stale,"guard_status":effective,"guard_label":label,
+            "task_execution_paused":effective != "healthy"})
         slots.append(data)
-    return {"slots":slots,"summary":{"total":len(slots),"healthy":sum(s["guard_status"]=="healthy" for s in slots),
-        "paused":sum(s["guard_status"]=="paused" for s in slots),"unverified":sum(s["guard_status"]=="unknown" for s in slots)}}
+    return {
+        "host_network":host_network,
+        "slots":slots,
+        "summary":{
+            "total":len(slots),
+            "healthy":sum(s["guard_status"]=="healthy" for s in slots),
+            "paused":sum(s["guard_status"]=="paused" for s in slots),
+            "unverified":sum(s["guard_status"]=="unknown" for s in slots),
+            "direct_pc":sum(s.get("mode")=="direct_pc" and s["guard_status"]=="healthy" for s in slots),
+            "sticky_proxy":sum(s.get("mode")=="sticky_proxy" and s["guard_status"]=="healthy" for s in slots),
+        },
+    }
 
 @router.post("/api/hosts/{host_id}/alerts")
 def host_alert(host_id:str,payload:HostAlert,request:Request):
