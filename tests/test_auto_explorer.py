@@ -1,19 +1,16 @@
 import unittest
 
+import app.auto_explorer as explorer
 from PIL import Image, ImageDraw
 
 from app.auto_explorer import (
     ARENA_MODES, BUILDING_CATALOG, BUILDING_EXPLORATION_TARGETS,
     BUILDING_INSTANCE_LIMITS, DAILY_QUEST_MILESTONES, DAILY_QUEST_TASKS,
-    EXPLORE_TARGETS, anchor_to_pixel, arena_daily_claim_regions, arena_free_action_region,
+    EXPLORE_TARGETS, anchor_to_pixel, arena_free_action_region,
     arena_modes_to_run, building_drawer_visible, building_go_region,
     daily_quest_go_region, daily_quest_tasks_to_run, has_buy_box,
-    has_spend_hazard, has_red_notification_badge, is_monetization_blocked,
-    alliance_coin_purchase_region, parse_alliance_coin_balance,
-    milestone_claim_region, normalized_anchor, ROUTINE_BUILDING_ROUTES,
-    safe_ocr_region, SAFE_NEST_HUD_TARGETS, COLONY_DRAWER_TARGETS,
-    ALLIANCE_HUB_TARGETS, ALLIANCE_SHOP_TABS, EVENT_CENTER_TABS,
-    EVENT_CENTER_NAMES, ARENA_RANK_TABS,
+    has_spend_hazard, milestone_claim_region, normalized_anchor,
+    ROUTINE_BUILDING_ROUTES, safe_ocr_region,
 )
 
 
@@ -159,29 +156,29 @@ class AutoExplorerTests(unittest.TestCase):
 
     def test_exact_hud_drawer_alliance_arena_and_event_labels_are_catalogued(self):
         self.assertEqual(
-            SAFE_NEST_HUD_TARGETS,
+            getattr(explorer, 'SAFE_NEST_HUD_TARGETS', None),
             ("Specialized Ant", "Quests", "Bag", "Mail", "Alliance", "More"),
         )
         for label in ("Build (0/1)", "Research (0/1)", "Mantis Cave", "Repel Invaders"):
-            self.assertIn(label, COLONY_DRAWER_TARGETS)
+            self.assertIn(label, getattr(explorer, 'COLONY_DRAWER_TARGETS', ()))
         for label in (
             "Alliance Territory", "Gift Level", "Alliance War", "Alliance Tech",
             "Alliance Treasury", "Rank", "Alliance Event", "Alliance Member",
             "Alliance Shop", "Alliance Mail", "Alliance Help",
         ):
-            self.assertIn(label, ALLIANCE_HUB_TARGETS)
-        self.assertEqual(ALLIANCE_SHOP_TABS, (
+            self.assertIn(label, getattr(explorer, 'ALLIANCE_HUB_TARGETS', ()))
+        self.assertEqual(getattr(explorer, 'ALLIANCE_SHOP_TABS', None), (
             "Weekly Discount", "Shop", "Resource", "Speed ↑", "War",
             "Treasure", "Misc", "Stock",
         ))
-        self.assertEqual(ARENA_RANK_TABS, ("Rank Reward", "Daily Challenge", "Daily Reward"))
-        self.assertEqual(EVENT_CENTER_TABS, ("Regular Events", "Holiday Events", "Upcoming Events"))
+        self.assertEqual(getattr(explorer, 'ARENA_RANK_TABS', None), ("Rank Reward", "Daily Challenge", "Daily Reward"))
+        self.assertEqual(getattr(explorer, 'EVENT_CENTER_TABS', None), ("Regular Events", "Holiday Events", "Upcoming Events"))
         for name in (
             "Specialized Ant Operation", "Global Ace Ant", "Elite Tournament",
             "Break Through", "Garden Mayhem", "Jester's Showtime",
             "Advent Calendar Gift Box", "Lucky Carnival", "Aggression", "Gala Shop",
         ):
-            self.assertIn(name, EVENT_CENTER_NAMES)
+            self.assertIn(name, getattr(explorer, 'EVENT_CENTER_NAMES', ()))
 
     def test_monetization_blocklist_matches_topups_passes_dollar_prices_and_buy_box(self):
         blocked = (
@@ -190,17 +187,17 @@ class AutoExplorerTests(unittest.TestCase):
         )
         for label in blocked:
             with self.subTest(label=label):
-                self.assertTrue(is_monetization_blocked(label))
-        self.assertFalse(is_monetization_blocked("Daily Reward"))
-        self.assertFalse(is_monetization_blocked("Alliance Coin 5,000"))
+                self.assertTrue(getattr(explorer, 'is_monetization_blocked', lambda _value: False)(label))
+        self.assertFalse(getattr(explorer, 'is_monetization_blocked', lambda _value: True)("Daily Reward"))
+        self.assertFalse(getattr(explorer, 'is_monetization_blocked', lambda _value: True)("Alliance Coin 5,000"))
 
     def test_red_notification_badge_is_required_for_event_tab_sweep(self):
         image = Image.new("RGB", (240, 120), (18, 20, 25))
         draw = ImageDraw.Draw(image)
         region_data = region("Regular Events", 40, 42, 115, 24)
-        self.assertFalse(has_red_notification_badge(image, region_data))
+        self.assertFalse(getattr(explorer, 'has_red_notification_badge', lambda *_args: False)(image, region_data))
         draw.ellipse((151, 35, 161, 45), fill=(235, 35, 45))
-        self.assertTrue(has_red_notification_badge(image, region_data))
+        self.assertTrue(getattr(explorer, 'has_red_notification_badge', lambda *_args: False)(image, region_data))
 
     def test_arena_daily_challenge_claims_require_matching_challenge_row(self):
         regions = [
@@ -212,9 +209,9 @@ class AutoExplorerTests(unittest.TestCase):
             region("Claim", 720, 320, 65, 25),
             region("Purchase", 700, 420, 80, 25),
         ]
-        claims = arena_daily_claim_regions(960, 540, regions, "Daily Challenge")
+        claims = getattr(explorer, 'arena_daily_claim_regions', lambda *_args: [])(960, 540, regions, "Daily Challenge")
         self.assertEqual(claims, [regions[1], regions[3]])
-        self.assertEqual(arena_daily_claim_regions(960, 540, regions, "Daily Reward"), [])
+        self.assertEqual(getattr(explorer, 'arena_daily_claim_regions', lambda *_args: [])(960, 540, regions, "Daily Reward"), [])
 
     def test_alliance_coin_purchase_is_explicit_item_budget_balance_and_currency_gated(self):
         regions = [
@@ -223,8 +220,8 @@ class AutoExplorerTests(unittest.TestCase):
             region("Purchase", 760, 140, 95, 28),
         ]
         text = "Alliance Coin 5,000 • T1 Gear Upgrade Material • 1,000"
-        self.assertEqual(parse_alliance_coin_balance(text), 5000)
-        self.assertIsNone(alliance_coin_purchase_region(
+        self.assertEqual(getattr(explorer, 'parse_alliance_coin_balance', lambda _text: None)(text), 5000)
+        self.assertIsNone(getattr(explorer, 'alliance_coin_purchase_region', lambda *_args, **_kwargs: None)(
             960, 540, regions, "T1 Gear Upgrade Material", text,
             max_daily_coin_spend=1000, enabled=False,
         ))
