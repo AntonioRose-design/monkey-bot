@@ -350,7 +350,18 @@ class DirectADBExecutor:
 
     def _brain_preflight(self, instance_id: str, adb_path: str, adb_serial: str, routine_key: str) -> None:
         """Recover unexpected/unknown menus before handing control to a routine."""
-        from .ui_brain import NODE_NAMES, brain, traceback_to_nest
+        from .ui_brain import NODE_NAMES, brain, traceback_to_nest, navigate_to
+        target_nodes = {
+            "daily_quest": "daily_quest",
+            "arena": "arena_hub",
+            "in_game_quiz": "katydid_quiz",
+            "alliance_hub": "alliance_hub",
+            "alliance_shop": "alliance_shop",
+            "event_center_sweep": "event_center",
+            "hatch_special_ants": "hatchery",
+            "gather_resources": "world_map",
+        }
+        target_node = target_nodes.get(routine_key)
         expected = {
             "daily_quest": {"nest_hud", "daily_quest"},
             "arena": {"nest_hud", "arena_hub", "arena_legion_war", "arena_specialized_duel"},
@@ -369,6 +380,16 @@ class DirectADBExecutor:
             or node == "unknown_popup" or node not in expected
         )
         if not unexpected:
+            if target_node and node == "nest_hud" and brain.shortest_path("nest_hud", target_node):
+                route = navigate_to(instance_id, target_node)
+                if not route.get("success"):
+                    raise RuntimeError(
+                        f"Smart UI Brain could not follow its learned {target_node} route; routine stopped safely."
+                    )
+                record_execution_log(
+                    instance_id, CATALOG[routine_key][0], "SUCCESS",
+                    f"Smart UI Brain followed {len(route.get('steps', []))} learned edge(s) to {target_node}.",
+                )
             return
         record_execution_log(
             instance_id, CATALOG[routine_key][0], "WARN",
