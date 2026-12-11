@@ -28,6 +28,29 @@ class RegistryTests(unittest.TestCase):
                                      json={'status': 'online'})
         self.assertEqual(response.status_code, 200)
 
+    def test_static_html_and_javascript_responses_declare_utf8(self):
+        from fastapi import FastAPI
+        from app.main import UTF8StaticFiles
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "index.html").write_text("<p>Harvest • LIVE</p>", encoding="utf-8")
+            (root / "dashboard.js").write_text(
+                "const status = 'Update Skipped • Cached';",
+                encoding="utf-8",
+            )
+            static_app = FastAPI()
+            static_app.mount("/", UTF8StaticFiles(directory=folder, html=True), name="static")
+
+            with TestClient(static_app) as static_client:
+                for path in ("/", "/dashboard.js"):
+                    with self.subTest(path=path):
+                        response = static_client.get(path)
+                        self.assertEqual(response.status_code, 200)
+                        self.assertIn("charset=utf-8", response.headers["content-type"].lower())
+                        self.assertIn("•", response.text)
+                        self.assertNotIn("Â·", response.text)
+
     def test_auto_explore_rejects_unsupported_emulator_provider(self):
         instance = self.client.post('/api/instances', json={'name': 'android-no-explore'}).json()
         response = self.client.post('/api/instances/' + instance['id'] + '/explore')
