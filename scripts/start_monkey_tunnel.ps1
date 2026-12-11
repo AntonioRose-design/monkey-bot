@@ -161,7 +161,7 @@ try {
 
     $tunnelUrl = $null
     $cloudflareRateLimited = $false
-    $rateLimitPattern = '(?i)(HTTP(?:\s+status)?\s*[:=]?\s*429|status(?:\s+code)?\s*[:=]?\s*429|429\s+Too Many Requests|rate[- ]?limit)'
+    $rateLimitPattern = '(?i)(\b429\b|rate[- ]?limit)'
     for ($i = 0; $i -lt 60; $i++) {
         $logText = ''
         foreach ($log in @($tunnelOut,$tunnelErr)) {
