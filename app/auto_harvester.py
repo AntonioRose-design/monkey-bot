@@ -128,6 +128,7 @@ EXACT_UI_LABELS = (
     *EVENT_CENTER_NAMES,
     "Event Center", "Quiz", "Hostile", "Irrelevant", "Symbiotic",
     "OK", "Checkbox", "Daily Reward", "Daily Challenge",
+    "T1 Gear Upgrade Material", "5-min Speed ↑",
 )
 for _label in EXACT_UI_LABELS:
     CLICKABLE_LABELS[normalize_label(_label)] = _label
@@ -147,6 +148,8 @@ CLICKABLE_LABELS.update({
     "genepass": "Spend Block",
     "buyboxx1": "Spend Block",
     "499": "Spend Block",
+    "1000": "1,000",
+    "2400": "2,400",
 })
 
 
