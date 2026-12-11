@@ -365,6 +365,16 @@ def start_bot(instance_id: str):
         raise HTTPException(409, 'Launch the emulator and wait until it is online before starting the bot.')
     if row['app_state'] != 'ready':
         raise HTTPException(409, 'Ant Legion is not confirmed open. Use Launch & Open Ant Legion first.')
+    network = persist_host_network_state()
+    with connect() as db:
+        guard = db.execute(
+            'SELECT connected,checked_at,details,mode FROM network_guard_states WHERE instance_id=?',
+            (instance_id,),
+        ).fetchone()
+    guard_checked = datetime.fromisoformat(guard['checked_at'].replace('Z', '+00:00')) if guard else None
+    guard_age = (datetime.now(timezone.utc) - guard_checked.astimezone(timezone.utc)).total_seconds() if guard_checked and guard_checked.tzinfo else None
+    if not guard or not guard['connected'] or guard_age is None or guard_age < 0 or guard_age > 90:
+        raise HTTPException(409, (guard['details'] if guard else None) or 'Network guard is not freshly verified healthy; bot start is paused.')
     with connect() as db:
         db.execute("""UPDATE android_instances SET bot_state='armed',bot_started_at=?,updated_at=?
             WHERE id=?""", (now(), now(), instance_id))
