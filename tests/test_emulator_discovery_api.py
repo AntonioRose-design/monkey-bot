@@ -54,6 +54,7 @@ class EmulatorDiscoveryApiTests(unittest.TestCase):
         self.assertEqual(listed["emulator_state"], "stopped")
         self.assertTrue(listed["can_launch"])
         self.assertNotIn("console_path", listed)
+        self.assertEqual(listed["ldconsole_path"], str(console))
 
     def test_launch_calls_only_the_discovered_ldplayer_console(self):
         console = self.root / "ldconsole.exe"
@@ -78,6 +79,41 @@ class EmulatorDiscoveryApiTests(unittest.TestCase):
         logs = self.client.get("/api/logs?instance_id="+instance_id).json()
         self.assertTrue(any(entry["routine"]=="Emulator Launch" for entry in logs))
         self.assertTrue(any(entry["routine"]=="Ant Legion Launch" for entry in logs))
+
+    def test_launch_routes_to_the_exact_owning_installation_console(self):
+        console14 = self.root / "LDPlayer14" / "ldconsole.exe"
+        console9 = self.root / "LDPlayer9" / "ldconsole.exe"
+        console14.parent.mkdir()
+        console9.parent.mkdir()
+        console14.write_text("LD14", encoding="utf-8")
+        console9.write_text("LD9", encoding="utf-8")
+        records = [
+            {
+                **self._ld_record(console14),
+                "discovery_key": "ldplayer14-0",
+                "name": "[LD14] Beardous",
+                "emulator_index": 0,
+            },
+            {
+                **self._ld_record(console9),
+                "discovery_key": "ldplayer9-0",
+                "name": "[LD9] Farm",
+                "emulator_index": 0,
+            },
+        ]
+        with patch("app.main.WINDOWS_ONLY", True), patch("app.main.scan_host_emulators", return_value=records):
+            discovered = self.client.post("/api/instances/discover").json()
+        self.assertEqual(discovered["discovered"], 2)
+        instances = self.client.get("/api/instances").json()
+        second = next(item for item in instances if item["name"] == "[LD9] Farm")
+        self.assertEqual(second["ldconsole_path"], str(console9))
+        with patch("app.main.launch_ldplayer_instance") as launch, \
+             patch("app.main.find_adb_for_console", return_value=str(self.root / "adb.exe")), \
+             patch("app.main.resolve_ldplayer_adb_port", return_value=5557), \
+             patch("app.main.launch_ant_legion", return_value={"serial":"127.0.0.1:5557","package":"com.global.antgame","launched":True}):
+            response = self.client.post(f"/api/instances/{second['id']}/launch")
+        self.assertEqual(response.status_code, 200)
+        launch.assert_called_once_with(str(console9), 0)
 
     def test_startup_discovery_runs_once_per_process(self):
         with patch("app.main.WINDOWS_ONLY", True), \
