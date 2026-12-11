@@ -52,12 +52,11 @@ class EmulatorScannerParserTests(unittest.TestCase):
             adb = Path(folder) / "adb.exe"
             adb.write_text("test adb placeholder", encoding="utf-8")
             def fake_run(argv, **kwargs):
-                command = argv[3:]
-                if command == ["get-state"]:
+                if "get-state" in argv:
                     stdout = "device"
-                elif command[:3] == ["shell", "getprop", "sys.boot_completed"]:
+                elif "sys.boot_completed" in argv:
                     stdout = "1"
-                elif command[:3] == ["shell", "pm", "list"]:
+                elif "packages" in argv:
                     stdout = "package:com.global.antgame\n"
                 else:
                     stdout = "Events injected: 1"
@@ -79,12 +78,11 @@ class EmulatorScannerParserTests(unittest.TestCase):
             adb = Path(folder) / "adb.exe"
             adb.write_text("test adb placeholder", encoding="utf-8")
             def fake_run(argv, **kwargs):
-                command = argv[3:]
-                if command == ["get-state"]:
+                if "get-state" in argv:
                     stdout = "device"
-                elif command[:3] == ["shell", "getprop", "sys.boot_completed"]:
+                elif "sys.boot_completed" in argv:
                     stdout = "1"
-                elif command[:3] == ["shell", "pm", "list"]:
+                elif "packages" in argv:
                     stdout = "package:com.region.antlegion.game"
                 else:
                     stdout = "Events injected: 1"
