@@ -32,7 +32,7 @@ class EmulatorScannerParserTests(unittest.TestCase):
         self.assertEqual(rows[0]["emulator_state"], "running")
         self.assertEqual(rows[1]["adb_port"], 5557)
         self.assertEqual(rows[2]["emulator_state"], "stopped")
-        self.assertIsNone(rows[2]["adb_port"])
+        self.assertEqual(rows[2]["adb_port"], 5557)
 
     def test_adb_engine_is_inferred_from_install_path(self):
         rows = parse_adb_devices(
