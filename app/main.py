@@ -359,7 +359,8 @@ def start_instance_bot(instance_id: str):
             raise HTTPException(409, 'Assign an AccountMaster nest to this emulator before starting its bot queue.')
         guard = db.execute("SELECT connected,checked_at FROM network_guard_states WHERE instance_id=?", (instance_id,)).fetchone()
         checked = datetime.fromisoformat(guard['checked_at'].replace('Z', '+00:00')) if guard else None
-        if not guard or not guard['connected'] or not checked or (current-checked).total_seconds() > 90:
+        age = (current-checked).total_seconds() if checked else None
+        if not guard or not guard['connected'] or age is None or age < 0 or age > 90:
             raise HTTPException(409, 'Network Guard is not freshly verified. Bot queue remains paused.')
         db.execute("UPDATE android_instances SET bot_enabled=1,updated_at=? WHERE id=?", (ts, instance_id))
         profiles = db.execute("SELECT * FROM nest_routine_profiles WHERE nest_id=? AND enabled=1", (assignment['nest_id'],)).fetchall()
