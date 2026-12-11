@@ -72,11 +72,11 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
                     self.assertIs(sys.stdout, redirected_stream)
                     self.assertIs(sys.stderr, redirected_stream)
                     self.assertTrue(redirected_stream.line_buffering)
-                    sys.stdout.write("pythonw-safe startup\\n")
+                    sys.stdout.write("pythonw-safe startup\n")
 
                 self.assertEqual(
                     log_path.read_text(encoding="utf-8"),
-                    "pythonw-safe startup\\n",
+                    "pythonw-safe startup\n",
                 )
             finally:
                 if redirected_stream is not None:
