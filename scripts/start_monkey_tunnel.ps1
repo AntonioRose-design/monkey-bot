@@ -1,0 +1,119 @@
+[CmdletBinding()]
+param()
+
+$ErrorActionPreference = 'Stop'
+$repoRoot = Split-Path -Parent $PSScriptRoot
+Set-Location $repoRoot
+
+$python = Join-Path $repoRoot '.venv\Scripts\python.exe'
+if (-not (Test-Path $python)) {
+    throw "Python environment not found at $python. Create .venv and install requirements-dev.txt first (see README.md)."
+}
+
+$listener = Get-NetTCPConnection -LocalPort 8000 -State Listen -ErrorAction SilentlyContinue
+if ($listener) {
+    throw 'Port 8000 is already in use. Stop the existing Monkey Bot/Uvicorn window with Ctrl+C, then run this script again.'
+}
+
+$tokenPath = Join-Path $env:TEMP 'monkey-bot-api-token.txt'
+if (-not $env:MONKEY_BOT_API_TOKEN) {
+    if (Test-Path $tokenPath) {
+        $env:MONKEY_BOT_API_TOKEN = (Get-Content $tokenPath -Raw).Trim()
+    } else {
+        $env:MONKEY_BOT_API_TOKEN = (& $python -c "import secrets; print(secrets.token_urlsafe(32))").Trim()
+        Set-Content -Path $tokenPath -Value $env:MONKEY_BOT_API_TOKEN -NoNewline -Encoding ascii
+    }
+}
+if (-not $env:MONKEY_BOT_API_TOKEN) { throw 'Could not load or create MONKEY_BOT_API_TOKEN.' }
+
+try {
+    Set-Clipboard -Value $env:MONKEY_BOT_API_TOKEN
+    Write-Host 'Bearer API token copied to clipboard. Keep it private.' -ForegroundColor Green
+} catch {
+    Write-Warning "Clipboard copy failed. Token is stored at $tokenPath; do not share that file."
+}
+
+$dataDir = Join-Path $repoRoot 'data'
+New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
+$env:MONKEY_BOT_DB = Join-Path $dataDir 'monkey-bot.sqlite3'
+
+$logDir = Join-Path $env:TEMP 'monkey-bot-tunnel'
+New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+$apiOut = Join-Path $logDir 'uvicorn.stdout.log'
+$apiErr = Join-Path $logDir 'uvicorn.stderr.log'
+$tunnelOut = Join-Path $logDir 'cloudflared.stdout.log'
+$tunnelErr = Join-Path $logDir 'cloudflared.stderr.log'
+Remove-Item $apiOut,$apiErr,$tunnelOut,$tunnelErr -Force -ErrorAction SilentlyContinue
+
+$apiProcess = $null
+$tunnelProcess = $null
+try {
+    $apiProcess = Start-Process -FilePath $python -ArgumentList @('-m','uvicorn','app.main:app','--host','127.0.0.1','--port','8000') -WorkingDirectory $repoRoot -PassThru -WindowStyle Hidden -RedirectStandardOutput $apiOut -RedirectStandardError $apiErr
+
+    $apiReady = $false
+    for ($i = 0; $i -lt 30; $i++) {
+        if ($apiProcess.HasExited) { break }
+        try {
+            $health = Invoke-RestMethod -Uri 'http://127.0.0.1:8000/health' -TimeoutSec 2
+            if ($health.status -eq 'ok') { $apiReady = $true; break }
+        } catch { Start-Sleep -Seconds 1 }
+    }
+    if (-not $apiReady) {
+        $details = if (Test-Path $apiErr) { Get-Content $apiErr -Raw } else { 'No Uvicorn log was produced.' }
+        throw "FastAPI did not become healthy. $details"
+    }
+
+    $cloudflaredCommand = Get-Command cloudflared -ErrorAction SilentlyContinue
+    if (-not $cloudflaredCommand) {
+        $winget = Get-Command winget -ErrorAction SilentlyContinue
+        if (-not $winget) { throw 'cloudflared is missing and winget is unavailable. Install Cloudflare cloudflared, then rerun this script.' }
+        Write-Host 'Installing Cloudflare cloudflared with winget...' -ForegroundColor Yellow
+        & winget install --id Cloudflare.cloudflared -e --accept-package-agreements --accept-source-agreements
+        if ($LASTEXITCODE -ne 0) { throw "winget installation failed with exit code $LASTEXITCODE." }
+        $cloudflaredCommand = Get-Command cloudflared -ErrorAction SilentlyContinue
+    }
+    if (-not $cloudflaredCommand) {
+        $candidates = @((Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links\cloudflared.exe'),(Join-Path $env:ProgramFiles 'cloudflared\cloudflared.exe'))
+        $cloudflaredPath = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+        if (-not $cloudflaredPath) { throw 'cloudflared installed but could not be found in PATH. Close and reopen PowerShell, then rerun this script.' }
+    } else {
+        $cloudflaredPath = $cloudflaredCommand.Source
+    }
+
+    $tunnelProcess = Start-Process -FilePath $cloudflaredPath -ArgumentList @('tunnel','--url','http://127.0.0.1:8000') -WorkingDirectory $repoRoot -PassThru -WindowStyle Hidden -RedirectStandardOutput $tunnelOut -RedirectStandardError $tunnelErr
+
+    $tunnelUrl = $null
+    for ($i = 0; $i -lt 60; $i++) {
+        if ($tunnelProcess.HasExited) { break }
+        $logText = ''
+        foreach ($log in @($tunnelOut,$tunnelErr)) {
+            if (Test-Path $log) { $logText += [Environment]::NewLine + (Get-Content $log -Raw -ErrorAction SilentlyContinue) }
+        }
+        $match = [regex]::Match($logText, 'https://[a-zA-Z0-9-]+\.trycloudflare\.com')
+        if ($match.Success) { $tunnelUrl = $match.Value; break }
+        Start-Sleep -Seconds 1
+    }
+    if (-not $tunnelUrl) {
+        $details = ''
+        foreach ($log in @($tunnelOut,$tunnelErr)) {
+            if (Test-Path $log) { $details += [Environment]::NewLine + (Get-Content $log -Raw -ErrorAction SilentlyContinue) }
+        }
+        throw "Cloudflare Quick Tunnel did not return a URL. $details"
+    }
+
+    Write-Host ''
+    Write-Host 'MONKEY BOT IS ONLINE' -ForegroundColor Green
+    Write-Host "Server URL: $tunnelUrl" -ForegroundColor Cyan
+    Write-Host 'Paste this URL into Swarm Command > Monkey Bot > Server URL.'
+    Write-Host 'The Bearer API token is already on your clipboard; paste it into the API token field.'
+    Write-Host 'Keep this PowerShell window open. Closing it stops the tunnel and API.'
+    Write-Host "Logs: $logDir"
+    Write-Host ''
+
+    while (-not $tunnelProcess.HasExited) { Start-Sleep -Seconds 1 }
+    throw 'The Cloudflare tunnel process exited.'
+}
+finally {
+    if ($tunnelProcess -and -not $tunnelProcess.HasExited) { Stop-Process -Id $tunnelProcess.Id -Force -ErrorAction SilentlyContinue }
+    if ($apiProcess -and -not $apiProcess.HasExited) { Stop-Process -Id $apiProcess.Id -Force -ErrorAction SilentlyContinue }
+}
