@@ -146,6 +146,7 @@ main{padding:13px;max-width:2100px;margin:0 auto}
 .brain-meta-card p{margin:3px 0;color:#cbd5e1;overflow-wrap:anywhere}
 .brain-box-safe{fill:rgba(250,204,21,.09);stroke:#facc15;stroke-width:2;vector-effect:non-scaling-stroke}
 .brain-box-blocked{fill:rgba(239,68,68,.13);stroke:#ef4444;stroke-width:2;vector-effect:non-scaling-stroke}
+.brain-box-occupied{fill:rgba(56,189,248,.10);stroke:#38bdf8;stroke-width:2;stroke-dasharray:5 3;vector-effect:non-scaling-stroke}
 .brain-legend{display:flex;gap:10px;flex-wrap:wrap;color:var(--muted);font-size:9px}
 .brain-legend span{display:inline-flex;gap:5px;align-items:center}
 .brain-legend i{width:9px;height:9px;border:1px solid currentColor;display:inline-block}
@@ -280,7 +281,7 @@ main{padding:13px;max-width:2100px;margin:0 auto}
 <div id="toast" role="status"></div>
 <div id="brainInspector" class="brain-inspector" role="dialog" aria-modal="true" aria-labelledby="brainInspectorTitle">
  <div class="brain-modal">
-  <div class="brain-modal-head"><div><span class="upper">Harvest Library • Screen Intelligence</span><h3 id="brainInspectorTitle">Screen State Inspector</h3><div class="brain-legend"><span><i class="safe"></i>Safe OCR / icon cue</span><span><i class="blocked"></i>BLOCKED • monetization</span></div></div><button type="button" id="closeBrainInspector" class="ghost">Close ✕</button></div>
+  <div class="brain-modal-head"><div><span class="upper">Harvest Library • Screen Intelligence</span><h3 id="brainInspectorTitle">Screen State Inspector</h3><div class="brain-legend"><span><i class="safe"></i>Safe OCR / icon cue</span><span><i class="blocked"></i>BLOCKED • monetization</span><span style="color:#38bdf8"><i></i>Occupied tile</span></div></div><button type="button" id="closeBrainInspector" class="ghost">Close ✕</button></div>
   <div class="brain-modal-body">
    <div class="brain-preview" id="brainPreview"><img id="brainInspectorImage" alt="Selected harvested screen"><svg id="brainBoxes" aria-hidden="true"></svg></div>
    <div class="brain-meta">
@@ -366,7 +367,7 @@ async function openBrainInspector(screenFile,knownInfo){
    const svg=byId('brainBoxes');svg.setAttribute('viewBox','0 0 '+image.naturalWidth+' '+image.naturalHeight);
    const boxes=[];
    labels.forEach(function(item){const blocked=/\$|💎|diamond|gem|top.?up|purchase|buy|spend|premium|bundle/i.test(String(item.label||''));boxes.push('<rect class="'+(blocked?'brain-box-blocked':'brain-box-safe')+'" x="'+Number(item.left||0)+'" y="'+Number(item.top||0)+'" width="'+Number(item.width||1)+'" height="'+Number(item.height||1)+'"><title>'+esc(item.label)+'</title></rect>')});
-   detections.forEach(function(item){boxes.push('<rect class="'+(item.kind==='occupied_tile_banner'?'brain-box-blocked':'brain-box-safe')+'" x="'+Number(item.left||0)+'" y="'+Number(item.top||0)+'" width="'+Number(item.width||1)+'" height="'+Number(item.height||1)+'"><title>'+esc(item.label)+'</title></rect>')});
+   detections.forEach(function(item){const boxClass=item.kind==='occupied_tile_banner'?'brain-box-occupied':'brain-box-safe';boxes.push('<rect class="'+boxClass+'" x="'+Number(item.left||0)+'" y="'+Number(item.top||0)+'" width="'+Number(item.width||1)+'" height="'+Number(item.height||1)+'"><title>'+esc(item.label)+'</title></rect>')});
    svg.innerHTML=boxes.join('');
   };
   image.src=imageUrl;
