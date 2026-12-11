@@ -60,6 +60,25 @@ class UIBrainTests(unittest.TestCase):
         self.assertEqual(edge["failures"], 1)
         self.assertAlmostEqual(edge["confidence"], 66.67, places=2)
 
+    def test_hash_only_identification_uses_the_full_24_bit_tolerance(self):
+        image = Image.new("RGB", (320, 180), "black")
+        ImageDraw.Draw(image).rectangle((40, 30, 120, 150), fill="white")
+        fingerprint = dhash(image)
+        self.graph.record_node("nest_hud", fingerprint, 90, [], 320, 180)
+        result = self.graph.classify(image.copy(), [])
+        self.assertEqual(result["node_id"], "nest_hud")
+        self.assertLessEqual(result["hamming_distance"], 24)
+
+    def test_ocr_recalibration_updates_existing_edge_in_place(self):
+        self.graph.record_transition("nest_hud", "daily_quest", "Quests", .1, .1)
+        self.assertTrue(self.graph.recalibrate_transition(
+            "nest_hud", "daily_quest", "Quests", .72, .18,
+        ))
+        edges = self.graph.graph()["edges"]
+        self.assertEqual(len(edges), 1)
+        self.assertEqual(edges[0]["normalized_x"], .72)
+        self.assertEqual(edges[0]["normalized_y"], .18)
+
     def test_shortest_path_uses_known_safe_edges_and_blocks_monetization(self):
         self.graph.record_transition("nest_hud", "daily_quest", "Quests", .2, .1)
         self.graph.record_transition("daily_quest", "event_center", "Events", .3, .2)
