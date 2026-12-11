@@ -3,6 +3,7 @@ import os
 import tempfile
 import unittest
 import json
+from datetime import datetime, timezone
 from unittest.mock import patch
 from pathlib import Path
 from fastapi.testclient import TestClient
@@ -79,6 +80,65 @@ class AutomationTests(unittest.TestCase):
                 with self.assertRaises(Exception) as caught:
                     safe_options(key, options)
                 self.assertEqual(getattr(caught.exception, "status_code", None), 422)
+
+    def test_unassigned_ldplayer_can_load_and_save_its_own_27_routine_profile(self):
+        instance=self.client.post("/api/instances",headers=self.headers,json={"name":"[LD9] Ants052026"}).json()
+        with connect() as db:
+            db.execute("""UPDATE android_instances SET emulator_engine='LDPlayer',
+                emulator_index=9,emulator_state='stopped',console_path='C:/LDPlayer/ldconsole.exe'
+                WHERE id=?""",(instance["id"],))
+        url="/api/instances/"+instance["id"]+"/routines"
+        initial=self.client.get(url,headers=self.headers)
+        self.assertEqual(initial.status_code,200,initial.text)
+        self.assertEqual(initial.json()["routine_count"],27)
+        self.assertEqual(initial.json()["nest_id"],"instance:"+instance["id"])
+        saved=self.client.put(url,headers=self.headers,json={"routines":[{
+            "routine_key":"daily_login_rewards","enabled":True,"cooldown_hours":6,"sub_options":{}
+        }]})
+        self.assertEqual(saved.status_code,200,saved.text)
+        profile=self.client.get(url,headers=self.headers).json()
+        routine=next(item for item in profile["routines"] if item["routine_key"]=="daily_login_rewards")
+        self.assertTrue(routine["enabled"])
+        self.assertEqual(routine["cooldown_hours"],6)
+
+    def test_start_bot_works_without_nest_assignment_when_instance_profile_exists(self):
+        instance=self.client.post("/api/instances",headers=self.headers,json={"name":"[LD9] Standalone"}).json()
+        with connect() as db:
+            db.execute("""UPDATE android_instances SET emulator_engine='LDPlayer',
+                emulator_index=9,emulator_state='running',console_path='C:/LDPlayer/ldconsole.exe',
+                status='online',discovery_key='ldplayer-test-9' WHERE id=?""",(instance["id"],))
+            db.execute("""INSERT INTO network_guard_states(instance_id,connected,details,checked_at,updated_at)
+                VALUES(?,1,'test verified',?,?)""",(instance["id"],datetime.now(timezone.utc).isoformat(),datetime.now(timezone.utc).isoformat()))
+        saved=self.client.put("/api/instances/"+instance["id"]+"/routines",headers=self.headers,json={"routines":[{
+            "routine_key":"daily_login_rewards","enabled":True,"cooldown_hours":6,"sub_options":{}
+        }]})
+        self.assertEqual(saved.status_code,200,saved.text)
+        started=self.client.post("/api/instances/"+instance["id"]+"/start-bot",headers=self.headers)
+        self.assertEqual(started.status_code,200,started.text)
+        self.assertEqual(started.json()["profile_scope"],"instance")
+        self.assertEqual(started.json()["nest_id"],"instance:"+instance["id"])
+        self.assertEqual(started.json()["queued_count"],1)
+        task=self.client.get("/api/tasks?status=queued",headers=self.headers).json()[0]
+        self.assertEqual(task["nest_id"],"instance:"+instance["id"])
+
+    def test_due_task_scheduler_queues_standalone_ldplayer_profiles(self):
+        instance=self.client.post("/api/instances",headers=self.headers,json={"name":"[LD9] Queue Profile"}).json()
+        now=datetime.now(timezone.utc).isoformat()
+        with connect() as db:
+            db.execute("""UPDATE android_instances SET emulator_engine='LDPlayer',emulator_index=9,
+                status='online',emulator_state='running',bot_enabled=1,discovery_key='ldplayer-test-queue',
+                console_path='C:/LDPlayer/ldconsole.exe' WHERE id=?""",(instance["id"],))
+            db.execute("""INSERT INTO network_guard_states(instance_id,connected,details,checked_at,updated_at)
+                VALUES(?,1,'test verified',?,?)""",(instance["id"],now,now))
+        saved=self.client.put("/api/instances/"+instance["id"]+"/routines",headers=self.headers,json={"routines":[{
+            "routine_key":"daily_login_rewards","enabled":True,"cooldown_hours":6,"sub_options":{}
+        }]})
+        self.assertEqual(saved.status_code,200,saved.text)
+        self.assertEqual(enqueue_due_tasks(),1)
+        tasks=self.client.get("/api/tasks?status=queued",headers=self.headers).json()
+        self.assertEqual(len(tasks),1)
+        self.assertEqual(tasks[0]["instance_id"],instance["id"])
+        self.assertEqual(tasks[0]["nest_id"],"instance:"+instance["id"])
 
     def test_execution_rules_are_returned_with_safe_defaults(self):
         result=self.client.get("/api/nests/nest-1/routines",headers=self.headers)
