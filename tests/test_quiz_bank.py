@@ -6,7 +6,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
-from app.automation import QUIZ_ANSWER_BANK
 from app.main import app
 
 
@@ -15,12 +14,14 @@ class QuizBankStatusTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.bank_path = Path(self.temp.name) / "quiz_answers.json"
         os.environ["MONKEY_BOT_API_TOKEN"] = "quiz-test-token"
+        os.environ["MONKEY_BOT_DB"] = str(Path(self.temp.name) / "test.sqlite3")
         self.context = TestClient(app, headers={"Authorization": "Bearer quiz-test-token"})
         self.context.__enter__()
 
     def tearDown(self):
         self.context.__exit__(None, None, None)
         os.environ.pop("MONKEY_BOT_API_TOKEN", None)
+        os.environ.pop("MONKEY_BOT_DB", None)
         self.temp.cleanup()
 
     def test_status_counts_only_explicitly_verified_entries(self):
