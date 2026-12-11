@@ -343,8 +343,9 @@ def claim_task(task_id:str,payload:ClaimInput):
         due=parse_time(task["available_at"])
         if due and due>current: raise HTTPException(409,"Task is waiting for retry window")
         if task["instance_id"]!=payload.instance_id: raise HTTPException(409,"Task belongs to a different emulator instance")
-        assigned=db.execute("SELECT status FROM android_instances WHERE id=?",(payload.instance_id,)).fetchone()
+        assigned=db.execute("SELECT status,bot_enabled FROM android_instances WHERE id=?",(payload.instance_id,)).fetchone()
         if not assigned or assigned["status"]!="online": raise HTTPException(409,"Assigned emulator is not online")
+        if not assigned["bot_enabled"]: raise HTTPException(409,"Bot is stopped for this emulator slot.")
         network=db.execute("SELECT connected,checked_at FROM network_guard_states WHERE instance_id=?",(payload.instance_id,)).fetchone()
         network_checked=parse_time(network["checked_at"]) if network else None
         network_age=(current-network_checked).total_seconds() if network_checked else None
@@ -387,16 +388,22 @@ def task_heartbeat(task_id:str,payload:AgentInput):
         if not task or task["status"] not in ("claimed","running") or task["claimed_by"]!=payload.agent_id:
             error="Task lease is missing or owned by another agent"
         else:
-            network=db.execute("SELECT connected,checked_at FROM network_guard_states WHERE instance_id=?",(task["instance_id"],)).fetchone()
-            checked=parse_time(network["checked_at"]) if network else None
-            age=(current-checked).total_seconds() if checked else None
-            if not network or not network["connected"] or age is None or age < 0 or age > NETWORK_REPORT_MAX_AGE_SECONDS:
-                db.execute("""UPDATE automation_tasks SET status='blocked',last_error='Network guard is disconnected or stale; task lease revoked.',
+            bot=db.execute("SELECT bot_enabled FROM android_instances WHERE id=?",(task["instance_id"],)).fetchone()
+            if not bot or not bot["bot_enabled"]:
+                db.execute("""UPDATE automation_tasks SET status='blocked',last_error='Bot stopped by operator; task lease revoked.',
                     claimed_by=NULL,claimed_at=NULL,lease_expires_at=NULL,updated_at=? WHERE id=?""",(current.isoformat(),task_id))
-                error="Network guard is disconnected or stale; the task lease was revoked."
+                error="Bot stopped by operator; the task lease was revoked."
             else:
-                db.execute("UPDATE automation_tasks SET lease_expires_at=?,updated_at=? WHERE id=?",
-                    (lease,current.isoformat(),task_id))
+                network=db.execute("SELECT connected,checked_at FROM network_guard_states WHERE instance_id=?",(task["instance_id"],)).fetchone()
+                checked=parse_time(network["checked_at"]) if network else None
+                age=(current-checked).total_seconds() if checked else None
+                if not network or not network["connected"] or age is None or age < 0 or age > NETWORK_REPORT_MAX_AGE_SECONDS:
+                    db.execute("""UPDATE automation_tasks SET status='blocked',last_error='Network guard is disconnected or stale; task lease revoked.',
+                        claimed_by=NULL,claimed_at=NULL,lease_expires_at=NULL,updated_at=? WHERE id=?""",(current.isoformat(),task_id))
+                    error="Network guard is disconnected or stale; the task lease was revoked."
+                else:
+                    db.execute("UPDATE automation_tasks SET lease_expires_at=?,updated_at=? WHERE id=?",
+                        (lease,current.isoformat(),task_id))
     if error: raise HTTPException(409,error)
     return {"task_id":task_id,"lease_expires_at":lease}
 
