@@ -157,10 +157,10 @@ class AutoHarvester:
         if discovered:
             return discovered
         roots = [
-            Path(os.environ.get("ProgramFiles", r"C:\\Program Files")),
-            Path(os.environ.get("ProgramFiles(x86)", r"C:\\Program Files (x86)")),
-            Path(r"C:\\Program Files"),
-            Path(r"C:\\Program Files (x86)"),
+            Path(os.environ.get("ProgramFiles", r"C:\Program Files")),
+            Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")),
+            Path(r"C:\Program Files"),
+            Path(r"C:\Program Files (x86)"),
         ]
         candidates = [root / "Tesseract-OCR" / "tesseract.exe" for root in roots]
         return next((str(path) for path in candidates if path.is_file()), None)
