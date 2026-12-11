@@ -227,11 +227,13 @@ class EmulatorDiscoveryApiTests(unittest.TestCase):
         ):
             discovered = self.client.post("/api/instances/discover").json()
         instance_id = discovered["instances"][0]["id"]
+        listed_ids = {item["id"] for item in self.client.get("/api/instances").json()}
+        self.assertIn(instance_id, listed_ids, "Discovered screen-test instance must remain in the inventory.")
         with patch("app.main.find_adb_for_console", return_value=str(self.root / "adb.exe")) as adb, \
              patch("app.main.resolve_ldplayer_adb_port", return_value=5555) as port, \
              patch("app.main.capture_ldplayer_screen", return_value=(b"jpeg-frame", 480, 270)) as capture:
             response = self.client.get(f"/api/instances/{instance_id}/screen")
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 200, response.text)
         payload = response.json()
         self.assertEqual(payload["mime_type"], "image/jpeg")
         self.assertEqual(payload["frame_base64"], "anBlZy1mcmFtZQ==")
@@ -254,7 +256,7 @@ class EmulatorDiscoveryApiTests(unittest.TestCase):
             discovered = self.client.post("/api/instances/discover").json()
         instance_id = discovered["instances"][0]["id"]
         response = self.client.get(f"/api/instances/{instance_id}/screen")
-        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.status_code, 409, response.text)
 
     def test_startup_discovery_runs_once_per_process(self):
         with patch("app.main.WINDOWS_ONLY", True), \
