@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from app.main import app
 from app.runtime_worker import enqueue_due_tasks
 from app.database import connect
+from app.automation import CATALOG, safe_options
 
 class AutomationTests(unittest.TestCase):
     def setUp(self):
@@ -49,6 +50,36 @@ class AutomationTests(unittest.TestCase):
         self.assertEqual(by_key["pheromone"]["group"],"Ants & Troops")
         self.assertEqual(by_key["dark_cavern"]["group"],"World Map & Combat")
         self.assertTrue(by_key["in_game_quiz"]["sub_options"]["verified_answer_lookup_only"])
+    def test_desktop_game_specific_options_are_validated_and_100_percent_quiz_is_locked(self):
+        self.assertEqual(len(CATALOG), 27)
+        train = safe_options("train_ants", {"troop_tier": "T14", "troop_type": "Mover"})
+        self.assertEqual((train["troop_tier"], train["troop_type"]), ("T14", "Mover"))
+        hatch = safe_options("hatch_special_ants", {"hatch_tier": "Superior"})
+        self.assertEqual(hatch["hatch_tier"], "Superior")
+        daisy = safe_options("daisy", {"daisy_resource": "Fungi"})
+        self.assertEqual(daisy["daisy_resource"], "Fungi")
+        talents = safe_options("talents", {"talent_path": "Combat"})
+        self.assertEqual(talents["talent_path"], "Combat")
+        gather = safe_options("gather_resources", {"preferred_tile_level": 7})
+        self.assertEqual(gather["preferred_tile_level"], 7)
+        quiz = safe_options("in_game_quiz", {"minimum_ocr_confidence": 1.0})
+        self.assertEqual(quiz["minimum_ocr_confidence"], 1.0)
+
+        invalid = [
+            ("train_ants", {"troop_tier": "T15"}),
+            ("train_ants", {"troop_type": "Magic"}),
+            ("hatch_special_ants", {"hatch_tier": "Elite"}),
+            ("daisy", {"daisy_resource": "Gold"}),
+            ("talents", {"talent_path": "Premium"}),
+            ("gather_resources", {"preferred_tile_level": 8}),
+            ("in_game_quiz", {"minimum_ocr_confidence": 0.99}),
+        ]
+        for key, options in invalid:
+            with self.subTest(key=key, options=options):
+                with self.assertRaises(Exception) as caught:
+                    safe_options(key, options)
+                self.assertEqual(getattr(caught.exception, "status_code", None), 422)
+
     def test_execution_rules_are_returned_with_safe_defaults(self):
         result=self.client.get("/api/nests/nest-1/routines",headers=self.headers)
         self.assertEqual(result.status_code,200)
