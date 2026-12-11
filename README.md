@@ -22,6 +22,32 @@ The host heartbeat and Android runtime heartbeat are intentionally separate: a h
 
 **Not implemented yet:** Android VM provisioning, automatic instance lifecycle control, persistent rotation queues/workers, per-instance VPN integration, and scheduling/notification workers. Hosting is not assumed to be provisioned. No live VPS or Android instance has been verified.
 
+## MonkeyBot Desktop (Windows, no tunnel)
+
+The native desktop path runs the FastAPI service on **127.0.0.1:8000 only** and opens the bundled Control Deck in a frameless pywebview window. When pywebview is unavailable, the launcher uses Microsoft Edge or Google Chrome in app mode. It does not start Cloudflare Tunnel, LocalTunnel, a public URL, or expose the API on the LAN.
+
+### First launch
+
+From the repository folder, double-click `MonkeyBot-Desktop.bat`. It creates the local `.venv` when needed, installs `requirements-desktop.txt`, then launches the desktop window. Python 3.11+ is recommended. The API uses `data\monkey-bot.sqlite3`; the generated admin token is unique to the desktop session and is passed to the UI through a URL fragment, not an HTTP request.
+
+To create the **MonkeyBot Desktop** icon on the Windows Desktop, run this single command from the repository folder:
+
+```powershell
+.\Create-MonkeyBot-Desktop-Shortcut.bat
+```
+
+The shortcut runs `MonkeyBot-Desktop.bat` with the repository as its working directory. The older `Launch-Monkey-Bot.bat` remains available for the legacy tunnel-based Swarm Command workflow, but is not used by MonkeyBot Desktop.
+
+### Auto-Capture & Learn Screens
+
+The right-side Auto-Capture & Learn toggle captures a selected running LDPlayer screen over its own ADB TCP port. Changed screens are fingerprinted and saved under `data\harvested_templates\screens`; OCR matches are cropped to `data\harvested_templates\buttons`, with JSON metadata alongside each screen. The gallery is served by the local authenticated API.
+
+The Python OCR wrapper is installed with `requirements-desktop.txt`. **The Tesseract OCR executable is a separate Windows installation** and must also be available on PATH, or pointed to by the `TESSERACT_CMD` environment variable. Without it, screen capture and fingerprinting still work, while OCR status reports that the engine is unavailable.
+
+### Automation boundary
+
+MonkeyBot Desktop provides fleet control, per-nest configuration for all 27 catalog routines, safety settings, live screen mirroring, log streaming, and queue controls. The current automation architecture dispatches queued routine work to a compatible Android runtime agent. It does **not** yet perform its own in-game taps or guarantee game actions from OCR labels alone. Launch & Run opens Ant Legion and attempts to queue enabled, due routines; queue start is blocked until the nest assignment and fresh Network Guard checks pass. The 100% OCR Quiz setting remains human-confirmed and does not auto-submit answers.
+
 ## Run locally
 
 Requires Python 3.10 or newer.
