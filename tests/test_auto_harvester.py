@@ -83,6 +83,12 @@ class AutoHarvesterTests(unittest.TestCase):
                 self.assertEqual(canonical_button_label(label), "Spend Block")
         self.assertEqual(canonical_button_label("Buy box x1"), "Buy Box")
 
+    def test_ocr_allowlist_contains_exact_alliance_coin_items_and_prices(self):
+        self.assertEqual(canonical_button_label("T1 Gear Upgrade Material"), "T1 Gear Upgrade Material")
+        self.assertEqual(canonical_button_label("5-min Speed ↑"), "5-min Speed ↑")
+        self.assertEqual(canonical_button_label("1,000"), "1,000")
+        self.assertEqual(canonical_button_label("2,400"), "2,400")
+
     def test_ocr_allowlist_contains_all_nest_buildings_arena_modes_and_daily_quest_rows(self):
         from app.auto_explorer import BUILDING_EXPLORATION_TARGETS, DAILY_QUEST_TASKS, ARENA_MODES
 
