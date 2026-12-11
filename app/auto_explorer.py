@@ -55,6 +55,12 @@ BUILDING_CATALOG = (
 )
 BUILDING_EXPLORATION_TARGETS = tuple(name for name, _limit in BUILDING_CATALOG)
 BUILDING_INSTANCE_LIMITS = dict(BUILDING_CATALOG)
+ROUTINE_BUILDING_ROUTES = {
+    "research": ("Research Lab",),
+    "hatch_special_ants": ("Hatchery",),
+    "heal_wounded": ("Healing Pool",),
+    "arena": ("Arena",),
+}
 NEST_BUILDING_NAME_COUNT = len(BUILDING_CATALOG)
 
 EXPLORE_TARGETS = HUD_EXPLORATION_TARGETS + BUILDING_EXPLORATION_TARGETS
