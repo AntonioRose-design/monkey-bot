@@ -34,6 +34,10 @@ label{color:var(--muted)}
 .brand h1{font-size:17px;line-height:1;margin:0;letter-spacing:.015em}
 .brand p{margin:4px 0 0;font-size:9px;color:var(--muted);letter-spacing:.11em;text-transform:uppercase}
 .top-actions{display:flex;align-items:center;gap:8px}
+.window-controls{display:flex;gap:4px;margin-left:8px}
+.window-controls button{width:27px;height:27px;padding:0;border-radius:6px;background:#151b26;font-size:14px}
+.window-controls button:last-child{color:#fda4af;border-color:rgba(251,113,133,.3)}
+.drag-region{user-select:none;cursor:move}
 .status-pill{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);border-radius:30px;padding:6px 10px;color:var(--muted);font-size:10px;font-weight:800}
 .status-dot{height:7px;width:7px;border-radius:50%;background:var(--gold);box-shadow:0 0 12px rgba(250,204,21,.7)}
 main{padding:13px;max-width:2100px;margin:0 auto}
@@ -137,8 +141,8 @@ main{padding:13px;max-width:2100px;margin:0 auto}
 </head>
 <body>
 <header class="topbar">
- <div class="brand"><div class="brandmark">M</div><div><h1>MonkeyBot Desktop</h1><p>Local Ant Legion control deck · PrimeBot operations</p></div></div>
- <div class="top-actions"><span class="status-pill"><i class="status-dot"></i><span id="connectionState">LOCAL API STARTING</span></span><button class="ghost" id="refreshAll">Refresh</button></div>
+ <div class="brand drag-region" id="dragRegion"><div class="brandmark">M</div><div><h1>MonkeyBot Desktop</h1><p>Local Ant Legion control deck · PrimeBot operations</p></div></div>
+ <div class="top-actions"><span class="status-pill"><i class="status-dot"></i><span id="connectionState">LOCAL API STARTING</span></span><button class="ghost" id="refreshAll">Refresh</button><div id="windowControls" class="window-controls hidden"><button data-window="minimize">—</button><button data-window="maximize">□</button><button data-window="close">×</button></div></div>
 </header>
 <div id="loginGate" class="hidden">
  <span class="upper">Desktop session</span><h2>Unlock local control</h2>
@@ -218,8 +222,9 @@ const esc=function(value){return String(value===null||value===undefined?'':value
 const sleep=function(ms){return new Promise(function(resolve){setTimeout(resolve,ms)})};
 let token=sessionStorage.getItem('monkeyBotApiToken')||'';
 let instances=[],accounts=[],assignments=[],selectedInstanceId='',selectedNestId='',profile=null;
-let centerTab='matrix',screenBusy=false,logBusy=false,galleryBusy=false,harvestActive=false;
-let screenTimer=null,logTimer=null,fleetTimer=null;
+let profileKey='',centerTab='matrix',screenBusy=false,logBusy=false,galleryBusy=false,harvestActive=false;
+let screenTimer=null,logTimer=null,fleetTimer=null,galleryTimer=null;
+const rotationSelection=new Set();
 const lockedOptions=new Set(['free_hatchery_only','block_diamond_spend','healing_pool_only','claim_available_only','claim_free_rewards_only','respect_daily_cap','block_paid_actions','avoid_premium_purchases','verified_answer_lookup_only','require_human_confirmation','collection_tile_guard','skip_occupied_tiles']);
 
 function toast(message){const box=byId('toast');box.textContent=message;box.style.display='block';clearTimeout(toast.timer);toast.timer=setTimeout(function(){box.style.display='none'},5000)}
@@ -268,7 +273,7 @@ function renderFleet(){
  root.innerHTML=instances.map(function(item){
   const version=(String(item.name).match(/^\[LD(\d+)\]/)||[])[1]||'LD';
   return '<article class="fleet-card '+(item.id===selectedInstanceId?'selected':'')+'" data-select-instance="'+esc(item.id)+'">'+
-   '<div class="fleet-top"><input type="checkbox" data-rotation="'+esc(item.id)+'" title="Add this instance to the sequential launch selection">'+
+   '<div class="fleet-top"><input type="checkbox" data-rotation="'+esc(item.id)+'" '+(rotationSelection.has(item.id)?'checked':'')+' title="Add this instance to the sequential launch selection">'+
    '<div class="fleet-title">'+esc(item.name)+'</div><span class="tag '+(isRunning(item)?'running':'')+'">'+(isRunning(item)?'RUNNING':'STOPPED')+'</span></div>'+
    '<div class="fleet-meta"><span class="tag goldtag">LD'+esc(version)+'</span><span class="tag">'+esc(item.adb_port?'ADB '+item.adb_port:'ADB —')+'</span><span class="tag">'+(item.bot_enabled?'BOT ON':'BOT OFF')+'</span></div>'+
    '<div class="fleet-actions"><button class="primary" data-launch="'+esc(item.id)+'">Launch & Run</button><button class="stop" data-stop="'+esc(item.id)+'">Stop</button></div></article>';
@@ -284,8 +289,15 @@ function renderNestControls(){
  byId('selectedSlotLabel').textContent=currentInstance()?currentInstance().name:'No slot selected';
  byId('selectedSlotState').textContent=currentInstance()?(isRunning(currentInstance())?'RUNNING':'STOPPED'):'STANDBY';
  byId('profileSubtitle').textContent=linked?'Routine configuration for '+linked.label:'Assign a mirrored nest account to configure its routine profile.';
- if(assignment&&linked){selectedNestId=linked.account_reference||linked.id;loadProfile().catch(function(e){toast('Profile: '+e.message)})}
- else{selectedNestId='';profile=null;byId('routineList').innerHTML='<div class="empty">No nest is linked to this emulator. Choose an account above and select Link Nest to load its 27 routine profiles.</div>';byId('executionRules').innerHTML='<div class="empty">Link a nest account to edit script rules and sleep windows.</div>'}
+ if(assignment&&linked){
+  selectedNestId=linked.account_reference||linked.id;
+  const key=selectedInstanceId+'|'+selectedNestId;
+  if(key!==profileKey)loadProfile().catch(function(e){profileKey='';toast('Profile: '+e.message)});
+ }else{
+  selectedNestId='';
+  if(profileKey!==''){profileKey='';profile=null;}
+  if(!profile){byId('routineList').innerHTML='<div class="empty">No nest is linked to this emulator. Choose an account above and select Link Nest to load its 27 routine profiles.</div>';byId('executionRules').innerHTML='<div class="empty">Link a nest account to edit script rules and sleep windows.</div>'}
+ }
 }
 function renderScreenSelect(){
  const select=byId('screenInstance');const previous=select.value;
@@ -300,8 +312,11 @@ async function selectInstance(id){
 }
 async function loadProfile(){
  if(!selectedNestId){return}
- profile=await api('/api/nests/'+encodeURIComponent(selectedNestId)+'/routines');
- renderRoutines();renderExecutionRules();
+ const key=selectedInstanceId+'|'+selectedNestId;
+ if(profileKey===key)return;
+ profileKey=key;
+ try{profile=await api('/api/nests/'+encodeURIComponent(selectedNestId)+'/routines');renderRoutines();renderExecutionRules();}
+ catch(error){profileKey='';throw error}
 }
 const selectOptions={
  troop_tier:Array.from({length:14},function(_v,index){return 'T'+(index+1)}),
@@ -429,7 +444,7 @@ async function queueSelected(){
  catch(error){byId('queueNotice').textContent='Queue blocked: '+error.message;toast(error.message)}
 }
 async function runSelected(){
- const selected=Array.from(document.querySelectorAll('[data-rotation]:checked')).map(function(node){return node.dataset.rotation});
+ const selected=Array.from(rotationSelection);
  if(!selected.length){toast('Check one or more fleet boxes to launch sequentially.');return}
  for(const id of selected){try{await launchAndRun(id)}catch(error){toast(error.message);break}}
 }
@@ -503,15 +518,24 @@ function startPolling(){
  screenTimer=setInterval(function(){refreshScreen()},1500);
  logTimer=setInterval(function(){refreshLogs();updateHarvesterStatus()},2000);
  fleetTimer=setInterval(function(){refreshFleet().catch(function(){})},6000);
+ galleryTimer=setInterval(function(){refreshGallery()},6000);
 }
 function setCenterTab(tab){
  centerTab=tab;document.querySelectorAll('[data-center-tab]').forEach(function(button){button.classList.toggle('active',button.dataset.centerTab===tab)});
  byId('matrixPane').classList.toggle('hidden',tab!=='matrix');byId('rulesPane').classList.toggle('hidden',tab!=='rules');
 }
 document.querySelectorAll('[data-center-tab]').forEach(function(button){button.addEventListener('click',function(){setCenterTab(button.dataset.centerTab)})});
+function callNativeWindow(method,args){if(window.pywebview&&window.pywebview.api&&typeof window.pywebview.api[method]==='function')return window.pywebview.api[method].apply(window.pywebview.api,args||[])}
+window.addEventListener('pywebviewready',function(){byId('windowControls').classList.remove('hidden')});
+byId('windowControls').addEventListener('click',function(event){const button=event.target.closest('[data-window]');if(!button)return;const action=button.dataset.window;if(action==='minimize')callNativeWindow('minimize');if(action==='maximize')callNativeWindow('toggle_maximize');if(action==='close')callNativeWindow('close')});
+(function(){const handle=byId('dragRegion');let start=null;handle.addEventListener('pointerdown',function(event){if(event.target.closest('button,input,select'))return;start={screenX:event.screenX,screenY:event.screenY,windowX:window.screenX,windowY:window.screenY}});handle.addEventListener('pointerup',function(event){if(!start)return;const x=start.windowX+(event.screenX-start.screenX);const y=start.windowY+(event.screenY-start.screenY);callNativeWindow('move_window',[Math.round(x),Math.round(y)]);start=null})})();
 byId('unlockButton').addEventListener('click',function(){unlock(byId('tokenInput').value)});
 byId('refreshAll').addEventListener('click',function(){refreshAll().then(function(){toast('Desktop data refreshed.')}).catch(function(error){toast(error.message)})});
 byId('scanFleet').addEventListener('click',async function(){try{const result=await api('/api/instances/discover',{method:'POST'});await refreshFleet();toast('Found '+result.discovered+' validated named emulator(s).')}catch(error){toast(error.message)}});
+byId('fleetList').addEventListener('change',function(event){
+ const box=event.target.closest('[data-rotation]');if(!box)return;
+ if(box.checked)rotationSelection.add(box.dataset.rotation);else rotationSelection.delete(box.dataset.rotation);
+});
 byId('fleetList').addEventListener('click',function(event){
  const launch=event.target.closest('[data-launch]');if(launch){event.stopPropagation();launchAndRun(launch.dataset.launch).catch(function(error){toast(error.message)});return}
  const stop=event.target.closest('[data-stop]');if(stop){event.stopPropagation();stopInstance(stop.dataset.stop);return}
@@ -521,7 +545,7 @@ byId('runSelected').addEventListener('click',runSelected);
 byId('linkNest').addEventListener('click',linkNest);
 byId('saveProfile').addEventListener('click',saveProfile);
 byId('queueSelected').addEventListener('click',queueSelected);
-byId('screenInstance').addEventListener('change',function(){refreshScreen()});
+byId('screenInstance').addEventListener('change',function(event){if(event.target.value)selectInstance(event.target.value).catch(function(error){toast(error.message)})});
 byId('harvestToggle').addEventListener('change',function(event){toggleHarvest(event.target.checked)});
 byId('refreshGallery').addEventListener('click',refreshGallery);
 document.addEventListener('visibilitychange',function(){if(!document.hidden){refreshScreen();refreshLogs()}});
