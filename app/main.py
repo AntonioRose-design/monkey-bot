@@ -122,9 +122,9 @@ async def start_automation_scheduler():
 @app.on_event('shutdown')
 async def stop_automation_scheduler():
     harvester.stop_all()
+    rotation_scheduler.stop()
     from .runtime_worker import direct_runtime_manager
     direct_runtime_manager.stop_all()
-    rotation_scheduler.stop()
     task = getattr(app.state, 'automation_scheduler_task', None)
     if task is not None:
         task.cancel()
