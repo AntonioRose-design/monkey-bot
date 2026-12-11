@@ -457,5 +457,37 @@ class RegistryTests(unittest.TestCase):
         self.assertIsNotNone(diagnostic['runtime_age_seconds'])
         self.assertNotIn('heartbeat_token_hash', diagnostic)
 
+
+    def test_cors_allows_cloudflare_quick_tunnel_with_bearer_header(self):
+        response = self.client.options('/api/accounts', headers={
+            'Origin': 'https://random-subdomain.trycloudflare.com',
+            'Access-Control-Request-Method': 'GET',
+            'Access-Control-Request-Headers': 'authorization',
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers.get('access-control-allow-origin'),
+                         'https://random-subdomain.trycloudflare.com')
+        self.assertIn('authorization',
+                      response.headers.get('access-control-allow-headers', '').lower())
+
+    def test_cors_allows_pages_dev_subdomains(self):
+        response = self.client.options('/api/accounts', headers={
+            'Origin': 'https://accountmaster.pages.dev',
+            'Access-Control-Request-Method': 'GET',
+            'Access-Control-Request-Headers': 'authorization',
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers.get('access-control-allow-origin'),
+                         'https://accountmaster.pages.dev')
+
+    def test_cors_rejects_lookalike_quick_tunnel_domain(self):
+        response = self.client.options('/api/accounts', headers={
+            'Origin': 'https://random-subdomain.trycloudflare.com.attacker.example',
+            'Access-Control-Request-Method': 'GET',
+            'Access-Control-Request-Headers': 'authorization',
+        })
+        self.assertNotEqual(response.headers.get('access-control-allow-origin'),
+                            'https://random-subdomain.trycloudflare.com.attacker.example')
+
 if __name__ == '__main__':
     unittest.main()
