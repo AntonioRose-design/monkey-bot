@@ -542,9 +542,10 @@ class AutoHarvester:
     def ocr_engine_status() -> str:
         try:
             import pytesseract
-            configured = os.environ.get("TESSERACT_CMD", "").strip()
-            if configured:
-                pytesseract.pytesseract.tesseract_cmd = configured
+            command = AutoHarvester._tesseract_command()
+            if not command:
+                return "tesseract_executable_not_found"
+            pytesseract.pytesseract.tesseract_cmd = command
             pytesseract.get_tesseract_version()
             return "ready"
         except ImportError:
