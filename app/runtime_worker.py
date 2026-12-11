@@ -8,7 +8,7 @@ from uuid import uuid4
 from .database import connect
 from .network_guard import refresh_direct_pc_states
 from .execution_logs import record_execution_log
-from .automation import CATALOG
+from .automation import CATALOG, lookup_verified_quiz_entry
 from .auto_explorer import (
     ALLIANCE_COIN_ITEM_CATALOG,
     ALLIANCE_HUB_TARGETS,
@@ -40,6 +40,7 @@ from .auto_explorer import (
     parse_alliance_coin_balance,
     safe_content_swipe,
     safe_ocr_region,
+    _same_row_candidates,
 )
 log=logging.getLogger("monkey_bot.runtime_worker")
 def parse(value):
@@ -836,6 +837,395 @@ class DirectADBExecutor:
             )
         return after
 
+    def _find_same_row_action(
+        self,
+        inspection: dict,
+        row_labels: tuple[str, ...],
+        action_labels: tuple[str, ...],
+        row_tolerance: int = 32,
+    ) -> dict | None:
+        image = inspection["image"]
+        pairs = _same_row_candidates(
+            image.width, image.height, inspection.get("regions", []),
+            row_labels, action_labels, row_tolerance=row_tolerance,
+        )
+        return min(pairs, key=lambda item: item[0])[2] if pairs else None
+
+    def _tap_back_once(
+        self, instance_id: str, routine: str, adb_path: str, adb_serial: str,
+        inspection: dict, taps: list[dict], stop_event=None,
+    ) -> dict | None:
+        region = self._best_region(inspection, ("Close X", "X", "Back"))
+        if region is None:
+            return None
+        return self._tap_verified_region(
+            instance_id, routine, adb_path, adb_serial,
+            inspection, region, taps, stop_event,
+        )
+
+    def _navigate_sequence(
+        self, instance_id: str, routine: str, adb_path: str, adb_serial: str,
+        inspection: dict, labels: tuple[str, ...], taps: list[dict], stop_event=None,
+        require_each: bool = True,
+    ) -> dict:
+        for label in labels:
+            if stop_event is not None and stop_event.is_set():
+                raise RuntimeError(f"{routine} navigation stopped by operator.")
+            if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+                raise RuntimeError("HARD BLOCK: monetization screen detected during navigation.")
+            region = self._best_region(inspection, (label,))
+            if region is None:
+                if require_each:
+                    raise RuntimeError(f"{routine}: OCR did not verify navigation control '{label}'.")
+                continue
+            if is_monetization_blocked(str(region.get("label") or "")):
+                raise RuntimeError(f"HARD BLOCK: monetization control '{label}' was not tapped.")
+            inspection = self._tap_verified_region(
+                instance_id, routine, adb_path, adb_serial,
+                inspection, region, taps, stop_event,
+            )
+        return inspection
+
+    def _claim_arena_reward_tab(
+        self, instance_id: str, routine: str, adb_path: str, adb_serial: str,
+        inspection: dict, tab: str, taps: list[dict], stop_event=None,
+    ) -> tuple[dict, int]:
+        region = self._best_region(inspection, (tab,))
+        if region is None:
+            return inspection, 0
+        inspection = self._tap_verified_region(
+            instance_id, routine, adb_path, adb_serial,
+            inspection, region, taps, stop_event,
+        )
+        claimed = 0
+        for _ in range(10):
+            if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+                raise RuntimeError("HARD BLOCK: monetization screen detected in Arena rank rewards.")
+            image = inspection["image"]
+            claims = arena_daily_claim_regions(
+                image.width, image.height, inspection.get("regions", []), tab,
+            )
+            if not claims:
+                break
+            claim = claims[0]
+            inspection = self._tap_verified_region(
+                instance_id, routine, adb_path, adb_serial,
+                inspection, claim, taps, stop_event,
+            )
+            claimed += 1
+        return inspection, claimed
+
+    def _claim_arena_rank_rewards(
+        self, instance_id: str, routine: str, adb_path: str, adb_serial: str,
+        inspection: dict, taps: list[dict], stop_event=None,
+    ) -> tuple[dict, int]:
+        total = 0
+        rank_region = self._best_region(inspection, ("Rank Reward",))
+        if rank_region is None:
+            return inspection, 0
+        inspection = self._tap_verified_region(
+            instance_id, routine, adb_path, adb_serial,
+            inspection, rank_region, taps, stop_event,
+        )
+        for tab in ("Daily Challenge", "Daily Reward"):
+            inspection, count = self._claim_arena_reward_tab(
+                instance_id, routine, adb_path, adb_serial,
+                inspection, tab, taps, stop_event,
+            )
+            total += count
+        inspection = self._tap_back_once(
+            instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event,
+        ) or inspection
+        return inspection, total
+
+    def _execute_katydid_quiz(
+        self, task: dict, instance: dict, options: dict, stop_event,
+        adb_path: str, adb_serial: str,
+    ) -> dict:
+        instance_id = str(instance["id"])
+        routine = CATALOG["in_game_quiz"][0]
+        taps: list[dict] = []
+        inspection = self._navigate_to_building(
+            instance_id, routine, adb_path, adb_serial,
+            "Katydid", taps, stop_event,
+        )
+        question_text = str(inspection.get("text") or "")
+        entry = lookup_verified_quiz_entry(question_text)
+        if entry is None or entry.get("verified") is not True:
+            raise RuntimeError("Katydid quiz stopped: OCR question did not exactly match one unique verified quiz-bank entry.")
+        options_list = entry["options"]
+        answer_index = int(entry["correct_index"])
+        if not 0 <= answer_index < len(options_list):
+            raise RuntimeError("Katydid quiz stopped: verified answer index is invalid.")
+        expected_options = set(options_list)
+        visible = {
+            str(region.get("label") or "")
+            for region in inspection.get("regions", [])
+        }
+        if not expected_options.issubset(visible):
+            raise RuntimeError("Katydid quiz stopped: all three answer options were not OCR-confirmed.")
+        if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+            raise RuntimeError("HARD BLOCK: monetization screen detected in Katydid quiz.")
+        answer_region = self._best_region(inspection, (options_list[answer_index],))
+        if answer_region is None:
+            raise RuntimeError("Katydid quiz stopped: correct option checkbox was not OCR-confirmed.")
+        inspection = self._tap_verified_region(
+            instance_id, routine, adb_path, adb_serial,
+            inspection, answer_region, taps, stop_event,
+        )
+        if normalize_quiz_text(str(inspection.get("text") or "")) != normalize_quiz_text(question_text):
+            # OCR order can shift when a checkbox is selected; exact question
+            # re-match is the durable proof, not a guessed checkbox coordinate.
+            match = lookup_verified_quiz_entry(str(inspection.get("text") or ""))
+            if match is None or match.get("answer") != entry.get("answer"):
+                raise RuntimeError("Katydid quiz stopped: question no longer matched after selecting the answer.")
+        ok_region = self._best_region(inspection, ("OK",))
+        if ok_region is None:
+            raise RuntimeError("Katydid quiz stopped: gold OK button was not OCR-confirmed.")
+        inspection = self._tap_verified_region(
+            instance_id, routine, adb_path, adb_serial,
+            inspection, ok_region, taps, stop_event,
+        )
+        claimed: list[str] = []
+        for reward in ("Participant Reward", "Winner Reward"):
+            if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+                raise RuntimeError("HARD BLOCK: monetization screen detected after Katydid quiz.")
+            claim = self._find_same_row_action(
+                inspection, (reward,), ("Claim",), row_tolerance=46,
+            )
+            if claim is None:
+                continue
+            inspection = self._tap_verified_region(
+                instance_id, routine, adb_path, adb_serial,
+                inspection, claim, taps, stop_event,
+            )
+            claimed.append(reward)
+        if not claimed:
+            raise RuntimeError("Katydid quiz accepted, but no OCR-paired Participant Reward or Winner Reward Claim was visible.")
+        record_execution_log(
+            instance_id, routine, "SUCCESS",
+            f"Verified Katydid answer '{entry['answer']}' and claimed {', '.join(claimed)}.",
+        )
+        return {
+            "executor": "windows_adb_katydid_verified_quiz",
+            "verified": True,
+            "question": entry["question"],
+            "answer": entry["answer"],
+            "rewards_claimed": claimed,
+            "tap_count": len(taps),
+            "taps": taps,
+        }
+
+    def _execute_alliance_hub(
+        self, task: dict, instance: dict, options: dict, stop_event,
+        adb_path: str, adb_serial: str,
+    ) -> dict:
+        instance_id = str(instance["id"])
+        routine = CATALOG["alliance_hub"][0]
+        taps: list[dict] = []
+        inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
+        if not any(self._has_label(inspection, (label,)) for label in ALLIANCE_HUB_TARGETS):
+            inspection = self._navigate_sequence(
+                instance_id, routine, adb_path, adb_serial,
+                inspection, ("Alliance",), taps, stop_event,
+            )
+        gift_claims = 0
+        gift_region = self._best_region(inspection, ("Gift Level",))
+        if gift_region is not None and options.get("claim_gift_level_red_dot_only", True):
+            if has_red_notification_badge(inspection["image"], gift_region):
+                inspection = self._tap_verified_region(
+                    instance_id, routine, adb_path, adb_serial,
+                    inspection, gift_region, taps, stop_event,
+                )
+                claim = self._best_region(inspection, ("Claim",))
+                if claim is not None:
+                    inspection = self._tap_verified_region(
+                        instance_id, routine, adb_path, adb_serial,
+                        inspection, claim, taps, stop_event,
+                    )
+                    gift_claims += 1
+                inspection = self._tap_back_once(
+                    instance_id, routine, adb_path, adb_serial,
+                    inspection, taps, stop_event,
+                ) or inspection
+        help_region = self._best_region(inspection, ("Alliance Help",))
+        helped = False
+        if help_region is not None and options.get("help_all_allies", True):
+            inspection = self._tap_verified_region(
+                instance_id, routine, adb_path, adb_serial,
+                inspection, help_region, taps, stop_event,
+            )
+            help_all = self._best_region(inspection, ("Help All", "Help"))
+            if help_all is not None:
+                inspection = self._tap_verified_region(
+                    instance_id, routine, adb_path, adb_serial,
+                    inspection, help_all, taps, stop_event,
+                )
+                helped = True
+        record_execution_log(
+            instance_id, routine, "SUCCESS",
+            f"Alliance hub pass: {gift_claims} red-dot Gift Level claim(s); help all allies {'sent' if helped else 'not available'}.",
+        )
+        return {
+            "executor": "windows_adb_alliance_hub",
+            "verified": True,
+            "gift_level_claims": gift_claims,
+            "help_all_sent": helped,
+            "tap_count": len(taps),
+            "taps": taps,
+        }
+
+    def _execute_alliance_shop(
+        self, task: dict, instance: dict, options: dict, stop_event,
+        adb_path: str, adb_serial: str,
+    ) -> dict:
+        instance_id = str(instance["id"])
+        routine = CATALOG["alliance_shop"][0]
+        taps: list[dict] = []
+        inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
+        if not self._has_label(inspection, ("Alliance Shop", "Weekly Discount", "Stock")):
+            inspection = self._navigate_sequence(
+                instance_id, routine, adb_path, adb_serial,
+                inspection, ("Alliance", "Alliance Shop"), taps, stop_event,
+            )
+        free_claims = 0
+        if options.get("free_claims_enabled", True):
+            for _ in range(20):
+                region = free_token_claim_region(
+                    inspection["image"].width, inspection["image"].height,
+                    inspection.get("regions", []),
+                )
+                if region is None:
+                    break
+                inspection = self._tap_verified_region(
+                    instance_id, routine, adb_path, adb_serial,
+                    inspection, region, taps, stop_event,
+                )
+                free_claims += 1
+        coin_purchase = False
+        if options.get("coin_purchase_enabled", False):
+            item = str(options.get("coin_purchase_item") or "")
+            region = alliance_coin_purchase_region(
+                inspection["image"].width, inspection["image"].height,
+                inspection.get("regions", []), item,
+                str(inspection.get("text") or ""),
+                max_daily_coin_spend=int(options.get("max_daily_coin_spend") or 0),
+                enabled=True,
+            )
+            if region is not None:
+                expected_price = ALLIANCE_COIN_ITEM_CATALOG[item]["price"]
+                inspection = self._tap_verified_region(
+                    instance_id, routine, adb_path, adb_serial,
+                    inspection, region, taps, stop_event,
+                )
+                modal_text = str(inspection.get("text") or "")
+                if (
+                    item not in modal_text
+                    or "alliance coin" not in modal_text.casefold()
+                    or str(expected_price) not in modal_text.replace(",", "")
+                    or is_monetization_blocked(modal_text)
+                ):
+                    raise RuntimeError("Alliance Coin purchase stopped: exact item, currency, price and safe confirmation were not all verified.")
+                confirm = self._best_region(inspection, ("Confirm",))
+                if confirm is None:
+                    raise RuntimeError("Alliance Coin purchase stopped: confirmation button was not OCR-confirmed.")
+                inspection = self._tap_verified_region(
+                    instance_id, routine, adb_path, adb_serial,
+                    inspection, confirm, taps, stop_event,
+                )
+                coin_purchase = True
+        record_execution_log(
+            instance_id, routine, "SUCCESS",
+            f"Alliance Shop pass: {free_claims} free/token claim(s); Alliance Coin purchase {'completed' if coin_purchase else 'not enabled or no exact eligible item was available'}.",
+        )
+        return {
+            "executor": "windows_adb_alliance_shop",
+            "verified": True,
+            "free_claims": free_claims,
+            "coin_purchase": coin_purchase,
+            "coin_purchase_item": options.get("coin_purchase_item") if coin_purchase else None,
+            "coin_spend_limit": options.get("max_daily_coin_spend", 0),
+            "tap_count": len(taps),
+            "taps": taps,
+        }
+
+    def _execute_event_center_sweep(
+        self, task: dict, instance: dict, options: dict, stop_event,
+        adb_path: str, adb_serial: str,
+    ) -> dict:
+        instance_id = str(instance["id"])
+        routine = CATALOG["event_center_sweep"][0]
+        taps: list[dict] = []
+        inspected_tabs: list[str] = []
+        visited_events: list[str] = []
+        claims = 0
+        inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
+        if not self._has_label(inspection, ("Event Center", *EVENT_CENTER_TABS)):
+            inspection = self._navigate_sequence(
+                instance_id, routine, adb_path, adb_serial,
+                inspection, ("More", "Event Center"), taps, stop_event,
+            )
+        tab_options = {
+            "Regular Events": "regular_events_enabled",
+            "Holiday Events": "holiday_events_enabled",
+            "Upcoming Events": "upcoming_events_enabled",
+        }
+        for tab, option_key in tab_options.items():
+            if stop_event is not None and stop_event.is_set():
+                raise RuntimeError("Event Center sweep stopped by operator.")
+            if options.get(option_key, True) is not True:
+                continue
+            tab_region = self._best_region(inspection, (tab,))
+            if tab_region is None or not has_red_notification_badge(inspection["image"], tab_region):
+                continue
+            inspection = self._tap_verified_region(
+                instance_id, routine, adb_path, adb_serial,
+                inspection, tab_region, taps, stop_event,
+            )
+            inspected_tabs.append(tab)
+            for event_name in EVENT_CENTER_NAMES:
+                event_region = self._best_region(inspection, (event_name,))
+                if event_region is None or not has_red_notification_badge(inspection["image"], event_region):
+                    continue
+                inspection = self._tap_verified_region(
+                    instance_id, routine, adb_path, adb_serial,
+                    inspection, event_region, taps, stop_event,
+                )
+                visited_events.append(event_name)
+                for _ in range(8):
+                    if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+                        raise RuntimeError("HARD BLOCK: monetization screen detected in Event Center.")
+                    claim = self._find_same_row_action(
+                        inspection,
+                        ("Free", "Daily Check-In", "Check-In", "Check In"),
+                        ("Claim", "Check-In", "Check In", "Get"),
+                        row_tolerance=40,
+                    )
+                    if claim is None:
+                        break
+                    inspection = self._tap_verified_region(
+                        instance_id, routine, adb_path, adb_serial,
+                        inspection, claim, taps, stop_event,
+                    )
+                    claims += 1
+                inspection = self._tap_back_once(
+                    instance_id, routine, adb_path, adb_serial,
+                    inspection, taps, stop_event,
+                ) or inspection
+        record_execution_log(
+            instance_id, routine, "SUCCESS",
+            f"Event Center red-dot pass: {len(inspected_tabs)} tab(s), {len(visited_events)} event(s), {claims} free/check-in claim(s).",
+        )
+        return {
+            "executor": "windows_adb_event_center",
+            "verified": True,
+            "tabs_inspected": inspected_tabs,
+            "events_visited": visited_events,
+            "free_claims": claims,
+            "tap_count": len(taps),
+            "taps": taps,
+        }
+
     def _execute_arena(
         self,
         task: dict,
@@ -962,6 +1352,14 @@ class DirectADBExecutor:
             return self._execute_daily_quest(task, instance, options, stop_event, adb_path, adb_serial)
         if routine_key == "arena":
             return self._execute_arena(task, instance, options, stop_event, adb_path, adb_serial)
+        if routine_key == "in_game_quiz":
+            return self._execute_katydid_quiz(task, instance, options, stop_event, adb_path, adb_serial)
+        if routine_key == "alliance_hub":
+            return self._execute_alliance_hub(task, instance, options, stop_event, adb_path, adb_serial)
+        if routine_key == "alliance_shop":
+            return self._execute_alliance_shop(task, instance, options, stop_event, adb_path, adb_serial)
+        if routine_key == "event_center_sweep":
+            return self._execute_event_center_sweep(task, instance, options, stop_event, adb_path, adb_serial)
         plan = None
         taps = []
         previous_fingerprint = None
