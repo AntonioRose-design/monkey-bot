@@ -244,7 +244,7 @@ let instances=[],accounts=[],assignments=[],selectedInstanceId='',selectedNestId
 let profileKey='',profileScope='instance',centerTab='matrix',screenBusy=false,logBusy=false,galleryBusy=false,harvestActive=false,exploreBusy=false,rotationBusy=false,autoScrollEnabled=true;
 let screenTimer=null,logTimer=null,fleetTimer=null,galleryTimer=null,rotationTimer=null;
 let lastGalleryRenderSignature='';
-let logFilterInstanceId=null;
+let logFilterInstanceId=null,lastRenderedLogId=0;
 const renderedLogKeys=new Set();
 let rotationStatus={active:false,paused:false,max_concurrent_slots:3,slots:[]};
 const rotationSelection=new Set();
@@ -609,6 +609,7 @@ function appendLogEntry(panel,item){
  const context=document.createElement('span');context.textContent=String(item.instance_name||'HOST')+' • '+String(item.routine||'');
  const message=document.createElement('span');message.className='msg';message.textContent=String(item.message||'');
  row.append(time,level,context,message);panel.appendChild(row);renderedLogKeys.add(logEntryKey(item));
+ const numericId=Number(item.id);if(Number.isFinite(numericId))lastRenderedLogId=Math.max(lastRenderedLogId,numericId);
  while(panel.children.length>100)panel.removeChild(panel.firstElementChild);
 }
 async function refreshLogs(){
@@ -619,11 +620,11 @@ async function refreshLogs(){
   const entries=await api('/api/logs'+suffix),panel=byId('logs');
   const shouldAutoScroll=autoScrollEnabled;
   if(logFilterInstanceId!==filter){
-   logFilterInstanceId=filter;renderedLogKeys.clear();panel.replaceChildren();
+   logFilterInstanceId=filter;lastRenderedLogId=0;renderedLogKeys.clear();panel.replaceChildren();
    if(!entries.length){const empty=document.createElement('div');empty.className='empty';empty.textContent='No execution events yet.';panel.appendChild(empty)}
    entries.slice().reverse().forEach(function(item){appendLogEntry(panel,item)});
   }else{
-   entries.slice().reverse().forEach(function(item){
+   entries.filter(function(item){const id=Number(item.id);return (Number.isFinite(id)&&id>lastRenderedLogId)||!renderedLogKeys.has(logEntryKey(item))}).slice().reverse().forEach(function(item){
     if(renderedLogKeys.has(logEntryKey(item)))return;
     const empty=panel.querySelector('.empty');if(empty)empty.remove();
     appendLogEntry(panel,item);
