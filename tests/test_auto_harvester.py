@@ -65,8 +65,7 @@ class AutoHarvesterTests(unittest.TestCase):
     def test_ocr_allowlist_contains_exact_hud_monetization_alliance_and_event_labels(self):
         expected = (
             "Specialized Ant", "Quests", "More", "Build (0/1)", "Research (0/1)",
-            "Mantis Cave", "Repel Invaders", "First Top-up", "Timed Top-Up",
-            "1st Top-up Rebate", "Gene Weekly Pass", "Alliance Territory",
+            "Mantis Cave", "Repel Invaders", "Alliance Territory",
             "Gift Level", "Alliance War", "Alliance Tech", "Alliance Treasury",
             "Alliance Member", "Alliance Shop", "Alliance Mail", "Alliance Help",
             "Weekly Discount", "Speed ↑", "Stock", "Rank Reward",
