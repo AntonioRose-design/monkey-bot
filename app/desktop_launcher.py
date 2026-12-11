@@ -55,6 +55,7 @@ def _git_command(root: Path, *args: str, timeout: float) -> subprocess.Completed
     return subprocess.run(
         ["git", *args], cwd=str(root), capture_output=True, text=True,
         encoding="utf-8", errors="replace", timeout=timeout, check=False,
+        env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
         creationflags=_quiet_flags(),
     )
 
@@ -260,8 +261,6 @@ def run_desktop() -> int:
     root.mkdir(parents=True, exist_ok=True)
     os.chdir(root)
     sys.path.insert(0, str(root))
-    from app.desktop_icon import ensure_desktop_icons
-    ensure_desktop_icons(root)
     log_path = _LOG_PATH
     logging.basicConfig(
         filename=log_path,
@@ -269,9 +268,6 @@ def run_desktop() -> int:
         format="%(asctime)s %(levelname)s %(message)s",
         encoding="utf-8",
     )
-    os.chdir(root)
-    sys.path.insert(0, str(root))
-
     if os.name != "nt":
         message = "MonkeyBot Desktop is a Windows-only desktop launcher."
         _show_error(message, log_path)
@@ -286,6 +282,9 @@ def run_desktop() -> int:
     os.environ["MONKEY_BOT_DESKTOP_COMMIT"] = commit_hash
     os.environ["MONKEY_BOT_DESKTOP_UPDATE_STATUS"] = update_status
     logging.info("Desktop startup update: %s · commit %s", update_status, commit_hash)
+
+    from app.desktop_icon import ensure_desktop_icons
+    ensure_desktop_icons(root)
 
     token = _configure_environment(root)
     app_url = desktop_url(token)
