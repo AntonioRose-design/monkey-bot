@@ -144,6 +144,7 @@ def _registry_install_roots() -> list[Path]:
 def _known_roots() -> list[Path]:
     env_names = ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA", "ProgramData", "USERPROFILE")
     roots = [Path(os.environ[name]) for name in env_names if os.environ.get(name)]
+    roots.extend([Path(os.environ.get("SystemDrive", "C:\\\\")) / "\\\\", Path("C:\\\\")])
     roots += [Path(os.environ[name]) for name in ("LDPLAYER_HOME", "LDPLAYER9_HOME", "LDPLAYER4_HOME", "MEMU_HOME", "BLUESTACKS_HOME") if os.environ.get(name)]
     roots += _registry_install_roots()
     bases = list(roots)
@@ -223,6 +224,8 @@ def scan_host_emulators() -> list[dict[str, Any]]:
 def launch_ldplayer_instance(console_path: str, index: int) -> None:
     """Launch one existing LDPlayer instance without a shell command interpreter."""
     console = Path(console_path)
+    if console.name.lower() not in {"ldconsole.exe", "dnconsole.exe"}:
+        raise ValueError("The selected executable is not an LDPlayer console.")
     if not console.is_file():
         raise FileNotFoundError("The discovered LDPlayer console executable is no longer available.")
     subprocess.Popen(
