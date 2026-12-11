@@ -41,7 +41,10 @@ class EmulatorDiscoveryApiTests(unittest.TestCase):
         console = self.root / "ldconsole.exe"
         console.write_text("test placeholder", encoding="utf-8")
         record = self._ld_record(console)
-        with patch("app.main.WINDOWS_ONLY", True), patch("app.main.scan_host_emulators", return_value=[record]):
+        with patch("app.main.WINDOWS_ONLY", True), patch(
+            "app.main.scan_host_emulators_with_status",
+            return_value=([record], {str(console.resolve()).lower()}),
+        ):
             first = self.client.post("/api/instances/discover")
             second = self.client.post("/api/instances/discover")
         self.assertEqual(first.status_code, 200)
@@ -60,7 +63,10 @@ class EmulatorDiscoveryApiTests(unittest.TestCase):
         console = self.root / "ldconsole.exe"
         console.write_text("test placeholder", encoding="utf-8")
         record = self._ld_record(console)
-        with patch("app.main.WINDOWS_ONLY", True), patch("app.main.scan_host_emulators", return_value=[record]):
+        with patch("app.main.WINDOWS_ONLY", True), patch(
+            "app.main.scan_host_emulators_with_status",
+            return_value=([record], {str(console.resolve()).lower()}),
+        ):
             discovered = self.client.post("/api/instances/discover").json()
         instance_id = discovered["instances"][0]["id"]
         with patch("app.main.launch_ldplayer_instance") as launch, \
@@ -86,11 +92,17 @@ class EmulatorDiscoveryApiTests(unittest.TestCase):
         console.write_text("placeholder", encoding="utf-8")
         legacy = self._ld_record(console)
         legacy["discovery_key"] = f"ldplayer:{str(console).lower()}:0"
-        with patch("app.main.WINDOWS_ONLY", True), patch("app.main.scan_host_emulators", return_value=[legacy]):
+        with patch("app.main.WINDOWS_ONLY", True), patch(
+            "app.main.scan_host_emulators_with_status",
+            return_value=([legacy], {str(console.resolve()).lower()}),
+        ):
             first = self.client.post("/api/instances/discover")
         self.assertEqual(first.status_code, 200)
         migrated = {**legacy, "discovery_key": "ldplayer14-0", "name": "[LD14] Main Nest"}
-        with patch("app.main.WINDOWS_ONLY", True), patch("app.main.scan_host_emulators", return_value=[migrated]):
+        with patch("app.main.WINDOWS_ONLY", True), patch(
+            "app.main.scan_host_emulators_with_status",
+            return_value=([migrated], {str(console.resolve()).lower()}),
+        ):
             second = self.client.post("/api/instances/discover")
         self.assertEqual(second.status_code, 200)
         instances = self.client.get("/api/instances").json()
@@ -119,7 +131,10 @@ class EmulatorDiscoveryApiTests(unittest.TestCase):
                 "emulator_index": 0,
             },
         ]
-        with patch("app.main.WINDOWS_ONLY", True), patch("app.main.scan_host_emulators", return_value=records):
+        with patch("app.main.WINDOWS_ONLY", True), patch(
+            "app.main.scan_host_emulators_with_status",
+            return_value=(records, {str(console14.resolve()).lower(), str(console9.resolve()).lower()}),
+        ):
             discovered = self.client.post("/api/instances/discover").json()
         self.assertEqual(discovered["discovered"], 2)
         instances = self.client.get("/api/instances").json()
@@ -132,6 +147,117 @@ class EmulatorDiscoveryApiTests(unittest.TestCase):
             response = self.client.post(f"/api/instances/{second['id']}/launch")
         self.assertEqual(response.status_code, 200)
         launch.assert_called_once_with(str(console9), 0)
+
+    def test_discovery_purges_saved_ldplayer_ghosts_missing_from_successful_list2_scan(self):
+        console = self.root / "LDPlayer9" / "ldconsole.exe"
+        console.parent.mkdir()
+        console.write_text("placeholder", encoding="utf-8")
+        vm_root = console.parent / "vms"
+        (vm_root / "leidian0").mkdir(parents=True)
+        (vm_root / "leidian1").mkdir()
+        real = self._ld_record(console)
+        real.update({"discovery_key": "ldplayer9-0", "name": "[LD9] Main Nest", "emulator_state": "running", "status": "online"})
+        ghost = {**self._ld_record(console), "discovery_key": "ldplayer9-1", "name": "[LD9] LDPlayer-1", "emulator_index": 1}
+        scanned = {str(console.resolve()).lower()}
+
+        with patch("app.main.WINDOWS_ONLY", True), patch(
+            "app.main.scan_host_emulators_with_status", return_value=([real, ghost], scanned)
+        ):
+            first = self.client.post("/api/instances/discover")
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(first.json()["discovered"], 2)
+
+        with patch("app.main.WINDOWS_ONLY", True), patch(
+            "app.main.scan_host_emulators_with_status", return_value=([real], scanned)
+        ):
+            second = self.client.post("/api/instances/discover")
+        self.assertEqual(second.status_code, 200)
+        instances = self.client.get("/api/instances").json()
+        self.assertEqual(len(instances), 1)
+        self.assertEqual(instances[0]["name"], "[LD9] Main Nest")
+
+    def test_retiring_assigned_ghost_preserves_assignment_history_and_hides_it(self):
+        console = self.root / "LDPlayer9" / "ldconsole.exe"
+        console.parent.mkdir()
+        console.write_text("placeholder", encoding="utf-8")
+        vm_root = console.parent / "vms"
+        (vm_root / "leidian0").mkdir(parents=True)
+        (vm_root / "leidian1").mkdir()
+        real = self._ld_record(console)
+        real.update({"discovery_key": "ldplayer9-0", "name": "[LD9] Main Nest"})
+        ghost = {**self._ld_record(console), "discovery_key": "ldplayer9-1",
+                 "name": "[LD9] LDPlayer-1", "emulator_index": 1,
+                 "emulator_state": "running", "status": "online"}
+        scanned = {str(console.resolve()).lower()}
+        with patch("app.main.WINDOWS_ONLY", True), patch(
+            "app.main.scan_host_emulators_with_status", return_value=([real, ghost], scanned)
+        ):
+            discovered = self.client.post("/api/instances/discover").json()
+        ghost_id = next(row["id"] for row in discovered["instances"] if row["name"] == "[LD9] LDPlayer-1")
+        account = self.client.post("/api/accounts", json={"label": "History Test"}).json()
+        assigned = self.client.post("/api/assignments", json={
+            "account_id": account["id"], "instance_id": ghost_id
+        })
+        self.assertEqual(assigned.status_code, 201)
+
+        with patch("app.main.WINDOWS_ONLY", True), patch(
+            "app.main.scan_host_emulators_with_status", return_value=([real], scanned)
+        ):
+            result = self.client.post("/api/instances/discover")
+        self.assertEqual(result.status_code, 200)
+        visible = self.client.get("/api/instances").json()
+        self.assertEqual([row["name"] for row in visible], ["[LD9] Main Nest"])
+        self.assertEqual(self.client.get("/api/assignments").json(), [])
+        history = self.client.get("/api/assignments/history").json()
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0]["instance_id"], ghost_id)
+        self.assertTrue(history[0]["instance_name"].startswith("[Retired]"))
+        self.assertIsNotNone(history[0]["released_at"])
+
+    def test_screen_endpoint_captures_running_ldplayer_as_jpeg(self):
+        console = self.root / "LDPlayer9" / "ldconsole.exe"
+        console.parent.mkdir()
+        console.write_text("placeholder", encoding="utf-8")
+        record = self._ld_record(console)
+        record.update({"discovery_key": "ldplayer9-0", "name": "[LD9] Main Nest",
+                       "emulator_state": "running", "status": "online"})
+        with patch("app.main.WINDOWS_ONLY", True), patch(
+            "app.main.scan_host_emulators_with_status",
+            return_value=([record], {str(console.resolve()).lower()}),
+        ):
+            discovered = self.client.post("/api/instances/discover").json()
+        instance_id = discovered["instances"][0]["id"]
+        listed_ids = {item["id"] for item in self.client.get("/api/instances").json()}
+        self.assertIn(instance_id, listed_ids, "Discovered screen-test instance must remain in the inventory.")
+        self.assertIn("/api/instances/{instance_id}/screen", self.client.get("/openapi.json").json()["paths"])
+        with patch("app.automation.find_adb_for_console", return_value=str(self.root / "adb.exe")) as adb, \
+             patch("app.automation.resolve_ldplayer_adb_port", return_value=5555) as port, \
+             patch("app.automation.capture_ldplayer_screen", return_value=(b"jpeg-frame", 480, 270)) as capture:
+            response = self.client.get(f"/api/instances/{instance_id}/screen")
+        self.assertEqual(response.status_code, 200, response.text)
+        payload = response.json()
+        self.assertEqual(payload["mime_type"], "image/jpeg")
+        self.assertEqual(payload["frame_base64"], "anBlZy1mcmFtZQ==")
+        self.assertEqual((payload["width"], payload["height"]), (480, 270))
+        self.assertEqual(payload["screen_state"], "running")
+        adb.assert_called_once_with(str(console))
+        port.assert_called_once_with(str(console), 0, 5555)
+        capture.assert_called_once_with(str(self.root / "adb.exe"), 5555)
+
+    def test_screen_endpoint_rejects_stopped_emulator(self):
+        console = self.root / "LDPlayer9" / "ldconsole.exe"
+        console.parent.mkdir()
+        console.write_text("placeholder", encoding="utf-8")
+        record = self._ld_record(console)
+        record.update({"discovery_key": "ldplayer9-0", "name": "[LD9] Main Nest"})
+        with patch("app.main.WINDOWS_ONLY", True), patch(
+            "app.main.scan_host_emulators_with_status",
+            return_value=([record], {str(console.resolve()).lower()}),
+        ):
+            discovered = self.client.post("/api/instances/discover").json()
+        instance_id = discovered["instances"][0]["id"]
+        response = self.client.get(f"/api/instances/{instance_id}/screen")
+        self.assertEqual(response.status_code, 409, response.text)
 
     def test_startup_discovery_runs_once_per_process(self):
         with patch("app.main.WINDOWS_ONLY", True), \

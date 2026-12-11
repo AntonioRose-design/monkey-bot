@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 import hmac
 import os
 import logging
+import re
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlite3 import IntegrityError
@@ -19,7 +20,8 @@ from .database import connect, initialize_database
 from .maintenance import reconcile_stale_instances
 from .automation import router as automation_router, CATALOG
 from .emulator_scanner import (WINDOWS_ONLY, launch_ldplayer_instance, scan_host_emulators,
-    find_adb_for_console, resolve_ldplayer_adb_port, launch_ant_legion)
+    scan_host_emulators_with_status, find_adb_for_console, resolve_ldplayer_adb_port,
+    launch_ant_legion)
 from .network_guard import refresh_direct_pc_states
 from .execution_logs import record_execution_log
 
@@ -229,13 +231,16 @@ def _instance_response(row):
 
 
 def discover_and_register_instances():
-    """Scan the local Windows host and idempotently sync discovered emulators."""
+    """Sync validated host inventory and purge stale/unnamed scanner-managed LDPlayer rows."""
     if not WINDOWS_ONLY:
         return {'supported': False, 'discovered': 0, 'running': 0, 'stopped': 0, 'instances': []}
-    discovered = scan_host_emulators()
+    discovered, scanned_console_paths = scan_host_emulators_with_status()
     checked_at = now()
+    discovered_ldplayer_keys = {
+        record['discovery_key'] for record in discovered
+        if record.get('provider') == 'LDPlayer'
+    }
     with connect() as db:
-        # Only scanner-managed records are changed. Absent records remain registered as stopped.
         db.execute("""UPDATE android_instances
             SET emulator_state='stopped',status='offline',updated_at=?
             WHERE discovery_key IS NOT NULL""", (checked_at,))
@@ -244,8 +249,7 @@ def discover_and_register_instances():
                 'SELECT id FROM android_instances WHERE discovery_key=?',
                 (record['discovery_key'],)
             ).fetchone()
-            # Migrate the previous path-qualified LDPlayer key in place. This
-            # avoids leaving duplicate stale rows when moving to versioned IDs.
+            # Migrate the previous path-qualified LDPlayer key in place.
             if not existing and record['provider'] == 'LDPlayer':
                 existing = db.execute(
                     """SELECT id FROM android_instances
@@ -272,6 +276,60 @@ def discover_and_register_instances():
                      record['discovery_key'], record['emulator_engine'],
                      record.get('emulator_index'), record.get('adb_port'),
                      record['emulator_state'], record.get('console_path')))
+
+        # Remove legacy config-file ghosts and other scanner-managed LDPlayer rows
+        # that the corresponding successful list2 scan no longer reports. If a
+        # console is unavailable, missing executables/VM disks and generic names
+        # are still safe indicators that the saved row is no longer a real slot.
+        saved_ldplayer = db.execute("""SELECT id,name,console_path,emulator_index,discovery_key
+            FROM android_instances WHERE discovery_key IS NOT NULL AND provider='LDPlayer'""").fetchall()
+        for saved in saved_ldplayer:
+            if saved['discovery_key'] in discovered_ldplayer_keys:
+                continue
+            name = str(saved['name'] or '').strip()
+            generic_name = not name or name.lower().startswith('ldplayer-') or bool(
+                re.match(r'^\[LD\d+\]\s*LDPlayer-', name, flags=re.IGNORECASE)
+            )
+            console_path = str(saved['console_path'] or '')
+            console_key = ''
+            console_exists = False
+            vm_directory_exists = False
+            if console_path:
+                console = Path(console_path)
+                try:
+                    console_key = str(console.resolve()).lower()
+                except OSError:
+                    console_key = console_path.lower()
+                console_exists = console.is_file()
+                if saved['emulator_index'] is not None:
+                    vm_directory_exists = (
+                        console.parent / 'vms' / f"leidian{int(saved['emulator_index'])}"
+                    ).is_dir()
+            successful_scan_missed_row = console_key in scanned_console_paths
+            orphaned_disk_or_install = bool(console_path) and (not console_exists or not vm_directory_exists)
+            if generic_name or successful_scan_missed_row or orphaned_disk_or_install:
+                # Keep the referenced instance row as a hidden tombstone when
+                # assignment history points to it: assignments use ON DELETE
+                # CASCADE, so a hard delete would silently erase audit history.
+                references = db.execute(
+                    'SELECT COUNT(*) AS total FROM assignments WHERE instance_id=?',
+                    (saved['id'],)
+                ).fetchone()['total']
+                if references:
+                    db.execute(
+                        """UPDATE assignments SET released_at=COALESCE(released_at,?)
+                           WHERE instance_id=? AND released_at IS NULL""",
+                        (checked_at, saved['id'])
+                    )
+                    db.execute(
+                        """UPDATE android_instances SET name=?,provider='LDPlayer (retired)',
+                           status='offline',emulator_state='stopped',discovery_key=NULL,
+                           bot_enabled=0,updated_at=? WHERE id=?""",
+                        ('[Retired] ' + name, checked_at, saved['id'])
+                    )
+                else:
+                    db.execute('DELETE FROM android_instances WHERE id=?', (saved['id'],))
+
         rows = db.execute('''SELECT id,name,provider,region,status,endpoint,host_id,created_at,
             updated_at,last_seen_at,emulator_engine,emulator_index,adb_port,emulator_state,
             console_path,bot_enabled FROM android_instances WHERE discovery_key IS NOT NULL
@@ -300,7 +358,9 @@ def list_instances():
     with connect() as db:
         rows = db.execute('''SELECT id,name,provider,region,status,endpoint,host_id,created_at,
             updated_at,last_seen_at,emulator_engine,emulator_index,adb_port,emulator_state,
-            console_path,bot_enabled FROM android_instances ORDER BY created_at,name''').fetchall()
+            console_path,bot_enabled FROM android_instances
+            WHERE provider IS NULL OR provider!='LDPlayer (retired)'
+            ORDER BY created_at,name''').fetchall()
     return [_instance_response(row) for row in rows]
 
 
@@ -545,7 +605,9 @@ def instance_health(stale_after_seconds: int = 300):
         rows = db.execute('''SELECT id,name,provider,region,status,last_seen_at,runtime_seen_at,
             CASE WHEN heartbeat_token_hash IS NULL OR heartbeat_token_hash='' THEN 0 ELSE 1 END
             AS heartbeat_configured
-            FROM android_instances ORDER BY created_at,name''').fetchall()
+            FROM android_instances
+            WHERE provider IS NULL OR provider!='LDPlayer (retired)'
+            ORDER BY created_at,name''').fetchall()
     instances = []
     for row in rows:
         item = dict(row)
@@ -739,7 +801,9 @@ def list_host_instances(host_id: str):
         if not db.execute('SELECT id FROM compute_hosts WHERE id=?', (host_id,)).fetchone():
             raise HTTPException(404, 'Compute host not found')
         rows = db.execute('''SELECT id,name,provider,region,status,host_id,last_seen_at,runtime_seen_at
-            FROM android_instances WHERE host_id=? ORDER BY created_at,name''', (host_id,)).fetchall()
+            FROM android_instances WHERE host_id=?
+              AND (provider IS NULL OR provider!='LDPlayer (retired)')
+            ORDER BY created_at,name''', (host_id,)).fetchall()
     return [dict(row) for row in rows]
 
 

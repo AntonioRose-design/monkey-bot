@@ -21,7 +21,8 @@ def _quiet_flags() -> int:
     return getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
-def _run(argv: list[str], timeout: int = 12) -> str:
+def _run_with_status(argv: list[str], timeout: int = 12) -> tuple[str, bool]:
+    """Run a host command and preserve whether it completed successfully."""
     try:
         result = subprocess.run(
             argv, capture_output=True, text=True, encoding="utf-8",
@@ -29,8 +30,13 @@ def _run(argv: list[str], timeout: int = 12) -> str:
             creationflags=_quiet_flags(),
         )
     except (OSError, subprocess.TimeoutExpired):
-        return ""
-    return (result.stdout or "") + "\n" + (result.stderr or "")
+        return "", False
+    output = (result.stdout or "") + "\n" + (result.stderr or "")
+    return output, result.returncode == 0
+
+
+def _run(argv: list[str], timeout: int = 12) -> str:
+    return _run_with_status(argv, timeout)[0]
 
 
 def parse_ldconsole_list2(output: str, console_path: str) -> list[dict[str, Any]]:
@@ -41,7 +47,10 @@ def parse_ldconsole_list2(output: str, console_path: str) -> list[dict[str, Any]
         if len(fields) < 5 or not fields[0].isdigit() or fields[4] not in {"0", "1"}:
             continue
         index = int(fields[0])
-        title = fields[1] or f"LDPlayer-{index}"
+        title = fields[1].strip()
+        # list2 is authoritative: an empty title is not a real named instance.
+        if not title:
+            continue
         records.append({
             "discovery_key": f"ldplayer:{str(Path(console_path)).lower()}:{index}",
             "name": title,
@@ -208,9 +217,8 @@ def _drive_roots() -> list[Path]:
 
 
 def _scan_ldplayer_filesystem() -> tuple[list[Path], dict[str, list[Path]]]:
-    """Find all LDPlayer installations and VM configs without walking entire drives."""
+    """Find LDPlayer console executables without treating VM config files as instances."""
     consoles: dict[str, Path] = {}
-    configs: dict[str, list[Path]] = {}
     search_roots: dict[str, Path] = {}
     for drive in _drive_roots():
         ldplayer_root = drive / "LDPlayer"
@@ -234,15 +242,13 @@ def _scan_ldplayer_filesystem() -> tuple[list[Path], dict[str, list[Path]]]:
             children = list(root.iterdir())
         except OSError:
             continue
-        # LDPlayer installs commonly live in versioned siblings, e.g. LDPlayer14
-        # and LDPlayer9. Inspect each child independently so neither is skipped.
+        # Inspect the top-level install and versioned siblings independently.
         candidates = [root, *[child for child in children if child.is_dir()]]
         for install_root in candidates:
             try:
                 for current, dirs, files in os.walk(
                     str(install_root), topdown=True, onerror=lambda _error: None
                 ):
-                    current_path = Path(current)
                     dirs[:] = [
                         name for name in dirs
                         if name.lower() not in {
@@ -255,20 +261,13 @@ def _scan_ldplayer_filesystem() -> tuple[list[Path], dict[str, list[Path]]]:
                     for executable in ("ldconsole.exe", "dnconsole.exe"):
                         actual = lowered.get(executable)
                         if actual:
-                            path = current_path / actual
+                            path = Path(current) / actual
                             consoles[str(path.resolve()).lower()] = path
-                    if current_path.name.lower() == "config" and current_path.parent.name.lower() == "vms":
-                        matches = [
-                            current_path / name for name in files
-                            if name.lower().startswith("leidian") and name.lower().endswith(".config")
-                        ]
-                        if matches:
-                            owner_root = current_path.parent.parent
-                            key = str(owner_root.resolve()).lower()
-                            configs.setdefault(key, []).extend(matches)
             except OSError:
                 continue
-    return list(consoles.values()), configs
+    # Keep the second return value for compatibility with callers/tests; it is
+    # intentionally empty because vms\\config files are not inventory records.
+    return list(consoles.values()), {}
 
 
 def _config_instance_name(path: Path) -> str:
@@ -292,96 +291,79 @@ def _config_instance_index(path: Path) -> int | None:
     return int(match.group(1)) if match else None
 
 
-def _ldplayer_installation_records(
-    consoles: list[Path], config_groups: dict[str, list[Path]]
-) -> tuple[list[dict[str, Any]], set[int]]:
-    """Reconcile every console list2 response with its installation VM configs."""
+def _ldplayer_installation_records_with_status(
+    consoles: list[Path],
+) -> tuple[list[dict[str, Any]], set[int], set[str]]:
+    """Use each installation's list2 output plus its matching on-disk VM directory."""
     by_install: dict[str, dict[str, Any]] = {}
     for console in consoles:
-        # A console normally sits at the installation root. Prefer the VM-config
-        # installation root when one is found beneath that same tree.
         root = console.parent
         root_key = str(root.resolve()).lower()
-        matching = next(
-            (key for key in config_groups if key == root_key or root_key.startswith(key + os.sep)),
-            None,
-        )
-        if matching:
-            root_key = matching
-            root = Path(matching)
         entry = by_install.setdefault(root_key, {"root": root, "consoles": []})
         entry["consoles"].append(console)
 
-    for root_key, files in config_groups.items():
-        entry = by_install.setdefault(root_key, {"root": Path(root_key), "consoles": []})
-        entry["configs"] = files
-
-    # Some installs expose both ldconsole.exe and dnconsole.exe. Query one
-    # preferred console per installation to avoid duplicate instance rows.
-    ordered = sorted(by_install.items(), key=lambda item: item[0])
     records: list[dict[str, Any]] = []
     ports: set[int] = set()
+    scanned_console_paths: set[str] = set()
+    ordered = sorted(by_install.items(), key=lambda item: item[0])
     for install_number, (_key, install) in enumerate(ordered, start=1):
         candidates = sorted(
             install.get("consoles", []),
             key=lambda path: (path.name.lower() != "ldconsole.exe", str(path).lower()),
         )
         console = candidates[0] if candidates else None
-        listed: dict[int, dict[str, Any]] = {}
-        if console:
-            output = _run([str(console), "list2"])
-            for record in parse_ldconsole_list2(output, str(console)):
-                index = int(record["emulator_index"])
-                port = _ldplayer_adb_port(console, index)
-                record["adb_port"] = port
-                record["console_path"] = str(console)
-                listed[index] = record
-                if port:
-                    ports.add(port)
+        if console is None:
+            continue
 
-        config_files = sorted(install.get("configs", []), key=lambda path: path.name.lower())
-        for config in config_files:
-            index = _config_instance_index(config)
-            if index is None:
+        output, command_succeeded = _run_with_status([str(console), "list2"])
+        if command_succeeded:
+            scanned_console_paths.add(str(console.resolve()).lower())
+
+        listed: dict[int, dict[str, Any]] = {}
+        for record in parse_ldconsole_list2(output, str(console)):
+            index = int(record["emulator_index"])
+            # A list2 row is real only while its matching VM disk directory exists.
+            vm_directory = console.parent / "vms" / f"leidian{index}"
+            if not vm_directory.is_dir():
                 continue
-            record = listed.get(index)
-            if record is None:
-                record = {
-                    "name": _config_instance_name(config),
-                    "provider": "LDPlayer",
-                    "emulator_engine": "LDPlayer",
-                    "emulator_index": index,
-                    "adb_port": None,
-                    "emulator_state": "stopped",
-                    "status": "offline",
-                    "endpoint": None,
-                    "console_path": str(console) if console else None,
-                }
-                listed[index] = record
-            elif record["name"].startswith("LDPlayer-"):
-                record["name"] = _config_instance_name(config)
+            port = _ldplayer_adb_port(console, index)
+            record["adb_port"] = port
+            record["console_path"] = str(console)
+            listed[index] = record
+            if port:
+                ports.add(port)
+
+        version_match = re.search(r"ldplayer(\d+)", str(install["root"]), flags=re.IGNORECASE)
+        install_label = f"ldplayer{version_match.group(1)}" if version_match else f"ldplayer-install{install_number}"
         for index, record in sorted(listed.items()):
-            version_match = re.search(r"ldplayer(\d+)", str(install["root"]), flags=re.IGNORECASE)
-            install_label = f"ldplayer{version_match.group(1)}" if version_match else f"ldplayer-install{install_number}"
-            record["name"] = f"[LD{version_match.group(1)}] {record['name']}" if version_match else f"[LD{install_number}] {record['name']}"
+            version_prefix = f"[LD{version_match.group(1)}]" if version_match else f"[LD{install_number}]"
+            record["name"] = f"{version_prefix} {record['name']}"
             record["discovery_key"] = f"{install_label}-{index}"
-            record["ldconsole_path"] = str(console) if console else None
+            record["ldconsole_path"] = str(console)
             records.append(record)
+    return records, ports, scanned_console_paths
+
+
+def _ldplayer_installation_records(
+    consoles: list[Path], config_groups: dict[str, list[Path]] | None = None
+) -> tuple[list[dict[str, Any]], set[int]]:
+    """Compatibility wrapper; config files deliberately do not create instance rows."""
+    records, ports, _scanned = _ldplayer_installation_records_with_status(consoles)
     return records, ports
 
 
-def scan_host_emulators() -> list[dict[str, Any]]:
-    """Scan all supported Windows emulator installs, including secondary drives."""
+def scan_host_emulators_with_status() -> tuple[list[dict[str, Any]], set[str]]:
+    """Scan host emulators and report which LDPlayer consoles returned list2 successfully."""
     if not WINDOWS_ONLY:
-        return []
+        return [], set()
 
-    filesystem_consoles, config_groups = _scan_ldplayer_filesystem()
+    filesystem_consoles, _unused_config_groups = _scan_ldplayer_filesystem()
     console_map = {
         str(path.resolve()).lower(): path for path in
         [*_find_executables(("ldconsole.exe", "dnconsole.exe")), *filesystem_consoles]
     }
-    ldplayer_records, ld_ports = _ldplayer_installation_records(
-        list(console_map.values()), config_groups
+    ldplayer_records, ld_ports, scanned_console_paths = _ldplayer_installation_records_with_status(
+        list(console_map.values())
     )
     discovered: list[dict[str, Any]] = list(ldplayer_records)
 
@@ -395,7 +377,12 @@ def scan_host_emulators() -> list[dict[str, Any]]:
     unique: dict[str, dict[str, Any]] = {}
     for record in discovered:
         unique[record["discovery_key"]] = record
-    return list(unique.values())
+    return list(unique.values()), scanned_console_paths
+
+
+def scan_host_emulators() -> list[dict[str, Any]]:
+    """Backward-compatible scanner entry point returning validated device rows only."""
+    return scan_host_emulators_with_status()[0]
 
 
 def launch_ldplayer_instance(console_path: str, index: int) -> None:
@@ -540,3 +527,54 @@ def resolve_ldplayer_adb_port(console_path: str, index: int, known_port: int | N
     if not port:
         raise RuntimeError("LDPlayer did not report an ADB TCP port for this instance.")
     return port
+
+
+
+def capture_ldplayer_screen(
+    adb_path: str, adb_port: int, max_width: int = 480, timeout: int = 15
+) -> tuple[bytes, int, int]:
+    """Capture one ADB PNG frame and return a width-limited JPEG for browser preview."""
+    if not 1 <= int(adb_port) <= 65535:
+        raise ValueError("A valid ADB TCP port is required for screen capture.")
+    adb = Path(adb_path)
+    if adb.name.lower() not in {"adb.exe", "adb"} or not adb.is_file():
+        raise FileNotFoundError("A verified ADB executable is required for screen capture.")
+    serial = f"127.0.0.1:{int(adb_port)}"
+
+    try:
+        subprocess.run(
+            [str(adb), "connect", serial], capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=5, check=False,
+            creationflags=_quiet_flags(),
+        )
+        result = subprocess.run(
+            [str(adb), "-s", serial, "exec-out", "screencap", "-p"],
+            capture_output=True, timeout=timeout, check=False,
+            creationflags=_quiet_flags(),
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise TimeoutError("ADB screen capture timed out.") from exc
+    except OSError as exc:
+        raise RuntimeError("ADB could not execute the screen capture command.") from exc
+
+    png_bytes = result.stdout or b""
+    if result.returncode != 0 or not png_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+        detail = (result.stderr or b"").decode("utf-8", errors="replace").strip()
+        raise RuntimeError(detail[:300] or "ADB did not return a valid PNG screen frame.")
+
+    try:
+        from io import BytesIO
+        from PIL import Image
+        with Image.open(BytesIO(png_bytes)) as source:
+            source.load()
+            image = source.copy()
+        if image.width > max_width:
+            height = max(1, round(image.height * max_width / image.width))
+            image = image.resize((max_width, height), Image.Resampling.LANCZOS)
+        if image.mode != "RGB":
+            image = image.convert("RGB")
+        output = BytesIO()
+        image.save(output, format="JPEG", quality=78, optimize=True, progressive=True)
+        return output.getvalue(), image.width, image.height
+    except Exception as exc:
+        raise RuntimeError("ADB returned an unreadable screen image.") from exc
