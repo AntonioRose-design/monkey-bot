@@ -241,12 +241,34 @@ def load_quiz_bank():
     except (OSError,ValueError,TypeError):
         return {"bank_status":"unavailable","entries":[]}
 
+@router.get("/api/quiz/status")
+def quiz_bank_status():
+    """Return bank coverage metadata without exposing question content."""
+    bank = load_quiz_bank()
+    verified_count = sum(
+        1 for entry in bank.get('entries', [])
+        if isinstance(entry, dict) and entry.get('verified') is True
+    )
+    return {
+        "bank_status": bank.get("bank_status", "unknown"),
+        "source": bank.get("source", "unknown"),
+        "source_revision": bank.get("source_revision"),
+        "verified_count": verified_count,
+        "entry_count": len(bank.get("entries", [])),
+        "require_human_confirmation": True,
+    }
+
+
 @router.post("/api/quiz/lookup")
 def quiz_lookup(payload:QuizLookupInput):
     bank=load_quiz_bank(); needle=normalize_quiz_text(payload.question)
+    verified_count = sum(
+        1 for entry in bank.get('entries', [])
+        if isinstance(entry, dict) and entry.get('verified') is True
+    )
     if not needle or not bank.get('entries'):
         return {"matched":False,"status":"bank_empty" if not bank.get('entries') else "no_match","answer":None,
-            "bank_status":bank.get('bank_status','unknown'),"verified_count":len(bank.get('entries',[])),
+            "bank_status":bank.get('bank_status','unknown'),"verified_count":verified_count,
             "require_human_confirmation":True}
     matches=[]
     for entry in bank.get('entries',[]):
