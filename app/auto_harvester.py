@@ -1182,6 +1182,28 @@ class AutoHarvester:
         target: str,
     ) -> bool:
         path = EXPLORATION_PATHS.get(target, (target,))
+        if target in EVENT_CENTER_NAMES:
+            for label in ("More", "Event Center"):
+                image, regions, _saved = self._capture_exploration_frame(worker)
+                if not self._tap_exploration_region(worker, image, regions, label):
+                    return False
+            for tab in EVENT_CENTER_TABS:
+                image, regions, _saved = self._capture_exploration_frame(worker)
+                tab_region = self._safe_target_region(image, regions, tab)
+                if tab_region is None or not has_red_notification_badge(image, tab_region):
+                    continue
+                if not self._tap_exploration_region(
+                    worker, image, regions, tab, require_red_dot=True,
+                ):
+                    continue
+                image, regions, _saved = self._capture_exploration_frame(worker)
+                event_region = self._safe_target_region(image, regions, target)
+                if event_region is not None and self._tap_exploration_region(
+                    worker, image, regions, target,
+                ):
+                    self._capture_exploration_frame(worker)
+                    return True
+            return False
         if not path:
             return False
         for label in path:
