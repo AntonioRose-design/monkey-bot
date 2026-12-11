@@ -277,7 +277,7 @@ def quiz_lookup(payload:QuizLookupInput):
         if needle in [normalize_quiz_text(value) for value in candidates if isinstance(value,str)]: matches.append(entry)
     if len(matches)!=1:
         return {"matched":False,"status":"ambiguous" if matches else "no_match","answer":None,
-            "bank_status":bank.get('bank_status','unknown'),"verified_count":len(bank.get('entries',[])),
+            "bank_status":bank.get('bank_status','unknown'),"verified_count":verified_count,
             "require_human_confirmation":True}
     match=matches[0]
     return {"matched":True,"status":"exact_match","question":match.get('question'),"answer":match.get('answer'),
