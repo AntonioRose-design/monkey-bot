@@ -36,7 +36,7 @@ class AutomationTests(unittest.TestCase):
         inst=self.client.post("/api/instances",headers=self.headers,json={"name":"emu"}).json()
         self.client.patch("/api/instances/"+inst["id"]+"/status",headers=self.headers,json={"status":"online"})
         self.client.post("/api/assignments",headers=self.headers,json={"account_id":self.account["id"],"instance_id":inst["id"]})
-        with connect() as db: db.execute("UPDATE android_instances SET bot_enabled=1 WHERE id=?",(inst["id"],))
+        with connect() as db: db.execute("UPDATE android_instances SET bot_enabled=1,emulator_engine='LDPlayer' WHERE id=?",(inst["id"],))
         token=self.client.post("/api/instances/"+inst["id"]+"/heartbeat-token",headers=self.headers).json()["heartbeat_token"]
         report=self.client.post("/api/instances/"+inst["id"]+"/network-health",headers={"Authorization":"Bearer "+token},json={"connected":True})
         self.assertEqual(report.status_code,200)
