@@ -152,7 +152,8 @@ def _known_roots() -> list[Path]:
         roots.extend([
             root / "LDPlayer", root / "LDPlayer" / "LDPlayer9", root / "LDPlayer" / "LDPlayer4",
             root / "LDPlayer9", root / "LDPlayer4", root / "BlueStacks_nxt",
-            root / "BlueStacks", root / "Microvirt" / "MEmu", root / "MEmu",
+            root / "BlueStacks", root / "Microvirt" / "MEmu", root / "Microvirt" / "MEmuHyperv",
+            root / "MEmu", root / "MEmuHyperv",
             root / "Android" / "Sdk" / "platform-tools",
         ])
     unique = []
