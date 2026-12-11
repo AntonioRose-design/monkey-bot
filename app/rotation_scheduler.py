@@ -243,8 +243,9 @@ class RotationScheduler:
                 self._active.clear()
                 for instance_id in self._instance_ids:
                     item = self._slots.get(instance_id)
-                    if item and item["state"] == "running":
+                    if item and item["state"] in {"running", "queued"}:
                         item["state"] = "paused" if self._pause_event.is_set() else "completed"
+                        item["message"] = "Rotation paused." if self._pause_event.is_set() else "Rotation stopped or completed."
                         item["running_slot"] = None
             record_execution_log(None, "Rotation Scheduler", "INFO", "Rotation scheduler worker exited.")
 
