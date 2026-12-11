@@ -478,8 +478,9 @@ def post_network_health(instance_id:str,payload:NetworkHealth,request:Request):
 def network_status():
     policy=direct_pc_policy()
     with connect() as db:
-        rows=db.execute('''SELECT i.id,i.name,i.host_id,i.status AS instance_status,i.emulator_state,
-            i.bot_state,i.adb_port,n.connected,n.proxy_connected,n.proxy_exit_ip,n.details,n.checked_at
+        rows=db.execute('''SELECT i.id,i.name,i.host_id,i.status AS status,
+            i.status AS instance_status,i.emulator_state,i.bot_state,i.adb_port,
+            n.connected,n.proxy_connected,n.proxy_exit_ip,n.details,n.checked_at
             FROM android_instances i LEFT JOIN network_guard_states n ON n.instance_id=i.id ORDER BY i.name''').fetchall()
     slots=[]
     for row in rows:
