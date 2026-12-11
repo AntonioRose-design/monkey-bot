@@ -229,6 +229,7 @@ class EmulatorDiscoveryApiTests(unittest.TestCase):
         instance_id = discovered["instances"][0]["id"]
         listed_ids = {item["id"] for item in self.client.get("/api/instances").json()}
         self.assertIn(instance_id, listed_ids, "Discovered screen-test instance must remain in the inventory.")
+        self.assertIn("/api/instances/{instance_id}/screen", self.client.get("/openapi.json").json()["paths"])
         with patch("app.main.find_adb_for_console", return_value=str(self.root / "adb.exe")) as adb, \
              patch("app.main.resolve_ldplayer_adb_port", return_value=5555) as port, \
              patch("app.main.capture_ldplayer_screen", return_value=(b"jpeg-frame", 480, 270)) as capture:
