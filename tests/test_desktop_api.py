@@ -48,7 +48,7 @@ class DesktopApiTests(unittest.TestCase):
         with patch("app.main.WINDOWS_ONLY", True), \
              patch("app.main.stop_instance_bot", return_value={"status": "stopped"}) as stop_bot, \
              patch("app.main.harvester.stop", return_value={"active": False}) as stop_harvest, \
-             patch("app.main.subprocess.run", return_value=completed) as run:
+             patch("app.main.run_hidden", return_value=completed) as run:
             response = self.client.post("/api/instances/" + instance_id + "/stop")
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["emulator_state"], "stopped")

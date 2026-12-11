@@ -222,7 +222,7 @@ class EmulatorScannerParserTests(unittest.TestCase):
             def advance(seconds):
                 clock[0] += seconds
             events = []
-            with patch("app.emulator_scanner.subprocess.run", side_effect=fake_run), \
+            with patch("app.emulator_scanner.run_hidden", side_effect=fake_run), \
                  patch("app.emulator_scanner.time.monotonic", side_effect=lambda: clock[0]), \
                  patch("app.emulator_scanner.time.sleep", side_effect=advance) as sleep:
                 result = launch_ant_legion(str(adb), 5555, log_event=lambda level, message: events.append((level, message)))
@@ -256,7 +256,7 @@ class EmulatorScannerParserTests(unittest.TestCase):
                 if "runapp" in argv:
                     return CompletedProcess(argv, 0, stdout="started", stderr="")
                 return CompletedProcess(argv, 0, stdout="", stderr="")
-            with patch("app.emulator_scanner.subprocess.run", side_effect=fake_run), \
+            with patch("app.emulator_scanner.run_hidden", side_effect=fake_run), \
                  patch("app.emulator_scanner.time.sleep") as sleep:
                 result = launch_ant_legion(
                     str(adb), "emulator-5554", console_path=str(console), emulator_index=0
@@ -287,7 +287,7 @@ class EmulatorScannerParserTests(unittest.TestCase):
             clock = [0.0]
             def advance(seconds):
                 clock[0] += seconds
-            with patch("app.emulator_scanner.subprocess.run", side_effect=fake_run), \
+            with patch("app.emulator_scanner.run_hidden", side_effect=fake_run), \
                  patch("app.emulator_scanner.time.monotonic", side_effect=lambda: clock[0]), \
                  patch("app.emulator_scanner.time.sleep", side_effect=advance):
                 result = launch_ant_legion(str(adb), 5557)
@@ -305,7 +305,7 @@ class EmulatorScannerParserTests(unittest.TestCase):
                 ["adb", "-s", "127.0.0.1:5555", "exec-out", "screencap", "-p"],
                 0, stdout=png.getvalue(), stderr=b"",
             )
-            with patch("app.emulator_scanner.subprocess.run", return_value=completed_capture) as run:
+            with patch("app.emulator_scanner.run_hidden", return_value=completed_capture) as run:
                 frame, width, height = capture_ldplayer_screen(str(adb), "127.0.0.1:5555")
             self.assertEqual((width, height), (480, 270))
             self.assertEqual(run.call_args_list[1].args[0][1:],
@@ -322,7 +322,7 @@ class EmulatorScannerParserTests(unittest.TestCase):
                 ["adb", "-s", "127.0.0.1:5555", "exec-out", "screencap", "-p"],
                 1, stdout=b"not png", stderr=b"device offline",
             )
-            with patch("app.emulator_scanner.subprocess.run", return_value=completed_capture):
+            with patch("app.emulator_scanner.run_hidden", return_value=completed_capture):
                 with self.assertRaisesRegex(RuntimeError, "device offline"):
                     capture_ldplayer_screen(str(adb), "127.0.0.1:5555")
 

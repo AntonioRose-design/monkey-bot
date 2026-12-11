@@ -60,7 +60,7 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
             CompletedProcess(["git", "pull", "--ff-only", "origin", "main"], 0, "Already up to date.", ""),
             CompletedProcess(["git", "rev-parse", "--short", "HEAD"], 0, "def5678", ""),
         ]
-        with patch("app.desktop_launcher.subprocess.run", side_effect=completed) as run:
+        with patch("app.desktop_launcher.run_hidden", side_effect=completed) as run:
             commit_hash, update_status = launcher._auto_update_repository(Path("repo"))
 
         self.assertEqual(commit_hash, "def5678")
@@ -72,7 +72,7 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
     def test_startup_auto_update_falls_back_to_cached_commit_when_offline(self):
         import app.desktop_launcher as launcher
 
-        with patch("app.desktop_launcher.subprocess.run", side_effect=[
+        with patch("app.desktop_launcher.run_hidden", side_effect=[
             CompletedProcess(["git", "rev-parse", "--short", "HEAD"], 0, "abc1234", ""),
             TimeoutExpired(["git", "pull"], 5),
         ]) as run:

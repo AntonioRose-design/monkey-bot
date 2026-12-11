@@ -129,7 +129,7 @@ class AutoHarvesterTests(unittest.TestCase):
                 ["adb", "-s", "emulator-5554", "exec-out", "screencap", "-p"],
                 0, stdout=png_bytes(), stderr=b"",
             )
-            with patch("app.auto_harvester.subprocess.run", return_value=capture) as run:
+            with patch("app.auto_harvester.run_hidden", return_value=capture) as run:
                 data = harvester._capture_png("adb.exe", "emulator-5554")
             self.assertTrue(data.startswith(b"\x89PNG\r\n\x1a\n"))
             run.assert_called_once()
@@ -146,7 +146,7 @@ class AutoHarvesterTests(unittest.TestCase):
                 stdout="List of devices attached\nemulator-5554 device product:test\n",
                 stderr="",
             )
-            with patch("app.auto_harvester.subprocess.run", return_value=result) as run:
+            with patch("app.auto_harvester.run_hidden", return_value=result) as run:
                 self.assertTrue(harvester._device_is_running("adb.exe", "emulator-5554"))
             run.assert_called_once_with(
                 ["adb.exe", "devices", "-l"],
@@ -158,7 +158,7 @@ class AutoHarvesterTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             harvester = AutoHarvester(Path(folder))
             capture = CompletedProcess(["adb"], 1, stdout=b"not a png", stderr=b"offline")
-            with patch("app.auto_harvester.subprocess.run", return_value=capture):
+            with patch("app.auto_harvester.run_hidden", return_value=capture):
                 with self.assertRaisesRegex(RuntimeError, "offline"):
                     harvester._capture_png("adb.exe", "127.0.0.1:5555")
 
