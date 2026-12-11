@@ -208,41 +208,66 @@ def _drive_roots() -> list[Path]:
 
 
 def _scan_ldplayer_filesystem() -> tuple[list[Path], dict[str, list[Path]]]:
-    """Find LDPlayer consoles and VM configs across mounted drives.
-
-    Walks all mounted drives, pruning Windows/system/cache trees. Registry and
-    environment discoveries are retained separately by _find_executables().
-    """
+    """Find all LDPlayer installations and VM configs without walking entire drives."""
     consoles: dict[str, Path] = {}
     configs: dict[str, list[Path]] = {}
-    excluded = {
-        "$recycle.bin", "system volume information", "windows", "winsxs",
-        "windowsapps", "programdata\\microsoft\\windows",
-        "node_modules", ".git", "__pycache__", ".venv", "venv",
-    }
+    search_roots: dict[str, Path] = {}
     for drive in _drive_roots():
-        for current, dirs, files in os.walk(str(drive), topdown=True, onerror=lambda _error: None):
-            current_path = Path(current)
-            dirs[:] = [
-                name for name in dirs
-                if name.lower() not in excluded
-                and not (name.startswith(".") and name.lower() not in {".ldplayer"})
-            ]
-            lowered = {name.lower(): name for name in files}
-            for executable in ("ldconsole.exe", "dnconsole.exe"):
-                actual = lowered.get(executable)
-                if actual:
-                    path = current_path / actual
-                    consoles[str(path.resolve()).lower()] = path
-            if current_path.name.lower() == "config" and current_path.parent.name.lower() == "vms":
-                matches = [
-                    current_path / name for name in files
-                    if name.lower().startswith("leidian") and name.lower().endswith(".config")
-                ]
-                if matches:
-                    install_root = current_path.parent.parent
-                    key = str(install_root.resolve()).lower()
-                    configs.setdefault(key, []).extend(matches)
+        ldplayer_root = drive / "LDPlayer"
+        if ldplayer_root.is_dir():
+            search_roots[str(ldplayer_root.resolve()).lower()] = ldplayer_root
+
+    # Also honor custom and registry install roots discovered by the existing
+    # registry/environment logic, not just the conventional C:\\LDPlayer tree.
+    for root in _known_roots():
+        candidate = root if root.name.lower().startswith("ldplayer") else root / "LDPlayer"
+        try:
+            if candidate.is_dir():
+                search_roots[str(candidate.resolve()).lower()] = candidate
+            if root.name.lower().startswith("ldplayer") and root.is_dir():
+                search_roots[str(root.resolve()).lower()] = root
+        except OSError:
+            continue
+
+    for root in search_roots.values():
+        try:
+            children = list(root.iterdir())
+        except OSError:
+            continue
+        # LDPlayer installs commonly live in versioned siblings, e.g. LDPlayer14
+        # and LDPlayer9. Inspect each child independently so neither is skipped.
+        candidates = [root, *[child for child in children if child.is_dir()]]
+        for install_root in candidates:
+            try:
+                for current, dirs, files in os.walk(
+                    str(install_root), topdown=True, onerror=lambda _error: None
+                ):
+                    current_path = Path(current)
+                    dirs[:] = [
+                        name for name in dirs
+                        if name.lower() not in {
+                            "$recycle.bin", "system volume information", "windows",
+                            "winsxs", "windowsapps", "node_modules", ".git",
+                            "__pycache__", ".venv", "venv",
+                        }
+                    ]
+                    lowered = {name.lower(): name for name in files}
+                    for executable in ("ldconsole.exe", "dnconsole.exe"):
+                        actual = lowered.get(executable)
+                        if actual:
+                            path = current_path / actual
+                            consoles[str(path.resolve()).lower()] = path
+                    if current_path.name.lower() == "config" and current_path.parent.name.lower() == "vms":
+                        matches = [
+                            current_path / name for name in files
+                            if name.lower().startswith("leidian") and name.lower().endswith(".config")
+                        ]
+                        if matches:
+                            owner_root = current_path.parent.parent
+                            key = str(owner_root.resolve()).lower()
+                            configs.setdefault(key, []).extend(matches)
+            except OSError:
+                continue
     return list(consoles.values()), configs
 
 
@@ -336,7 +361,11 @@ def _ldplayer_installation_records(
             elif record["name"].startswith("LDPlayer-"):
                 record["name"] = _config_instance_name(config)
         for index, record in sorted(listed.items()):
-            record["discovery_key"] = f"ldplayer-install{install_number}-{index}"
+            version_match = re.search(r"ldplayer(\\d+)", str(install["root"]), flags=re.IGNORECASE)
+            install_label = f"ldplayer{version_match.group(1)}" if version_match else f"ldplayer-install{install_number}"
+            record["name"] = f"[LD{version_match.group(1)}] {record['name']}" if version_match else f"[LD{install_number}] {record['name']}"
+            record["discovery_key"] = f"{install_label}-{index}"
+            record["ldconsole_path"] = str(console) if console else None
             records.append(record)
     return records, ports
 
