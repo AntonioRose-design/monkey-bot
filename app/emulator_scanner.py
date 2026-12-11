@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from pathlib import Path
 from typing import Any
 
@@ -234,3 +235,112 @@ def launch_ldplayer_instance(console_path: str, index: int) -> None:
         cwd=str(console.parent), shell=False, close_fds=True,
         creationflags=_quiet_flags(),
     )
+
+
+def find_adb_executable(console_path: str | None = None) -> Path:
+    """Find the ADB client paired with LDPlayer or available on the Windows host."""
+    candidates: list[Path] = []
+    if console_path:
+        parent = Path(console_path).parent
+        candidates.extend((parent / "adb.exe", parent / "adb" / "adb.exe"))
+        for ancestor in (parent.parent, parent.parent.parent):
+            candidates.append(ancestor / "adb.exe")
+    for name in ("adb.exe", "adb"):
+        located = shutil.which(name)
+        if located:
+            candidates.append(Path(located))
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    for candidate in _find_executables(("adb.exe",)):
+        if candidate.is_file():
+            return candidate
+    raise FileNotFoundError("Android Debug Bridge (adb.exe) was not found beside LDPlayer or on PATH.")
+
+
+def _run_adb(adb_path: str | Path, serial: str, args: list[str], timeout: int = 20) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [str(adb_path), "-s", serial, *args],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        timeout=timeout, check=False, creationflags=_quiet_flags(),
+    )
+
+
+def wait_for_adb_device(
+    adb_path: str | Path,
+    port: int,
+    timeout_seconds: int = 120,
+    poll_seconds: float = 2.0,
+) -> str:
+    """Connect to and wait for the LDPlayer ADB transport to report the device state."""
+    if not 1 <= int(port) <= 65535:
+        raise ValueError("A valid LDPlayer ADB port is required before starting Ant Legion.")
+    serial = f"127.0.0.1:{int(port)}"
+    try:
+        subprocess.run(
+            [str(adb_path), "connect", serial],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=15, check=False, creationflags=_quiet_flags(),
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError("ADB could not connect to " + serial + ".") from exc
+
+    deadline = time.monotonic() + max(1, int(timeout_seconds))
+    last_state = "not responding"
+    while time.monotonic() < deadline:
+        try:
+            result = _run_adb(adb_path, serial, ["get-state"], timeout=8)
+            last_state = (result.stdout or result.stderr or "").strip()
+            if result.returncode == 0 and last_state == "device":
+                return serial
+        except (OSError, subprocess.TimeoutExpired):
+            last_state = "not responding"
+        time.sleep(max(0.25, float(poll_seconds)))
+    raise TimeoutError(f"LDPlayer ADB device {serial} did not become ready (last state: {last_state}).")
+
+
+def detect_ant_legion_package(adb_path: str | Path, serial: str) -> str:
+    """Prefer the global package and otherwise accept one unambiguous Ant Legion variant."""
+    result = _run_adb(adb_path, serial, ["shell", "pm", "list", "packages"], timeout=30)
+    if result.returncode != 0:
+        raise RuntimeError("Android package discovery failed: " + (result.stderr or result.stdout or "ADB error").strip()[:300])
+    packages = sorted({
+        match.group(1).strip()
+        for line in (result.stdout or "").splitlines()
+        if (match := re.match(r"\s*package:([A-Za-z0-9_.]+)", line))
+    })
+    if "com.global.antgame" in packages:
+        return "com.global.antgame"
+    candidates = [
+        package for package in packages
+        if "ant" in package.casefold()
+        and ("legion" in package.casefold() or "antgame" in package.casefold())
+    ]
+    if len(candidates) == 1:
+        return candidates[0]
+    if not candidates:
+        raise FileNotFoundError("Ant Legion is not installed on this emulator. No Ant Legion package was found.")
+    raise RuntimeError("More than one Ant Legion package variant was found; install/select the intended package: " + ", ".join(candidates[:8]))
+
+
+def launch_ant_legion(
+    adb_path: str | Path,
+    port: int,
+    *,
+    ready_timeout_seconds: int = 120,
+    stabilization_seconds: int = 5,
+) -> dict[str, str]:
+    """Wait for Android, stabilize for five seconds, then open Ant Legion."""
+    serial = wait_for_adb_device(adb_path, port, timeout_seconds=ready_timeout_seconds)
+    # Explicit cooldown requested so Android finishes boot services before app launch.
+    time.sleep(max(0, int(stabilization_seconds)))
+    package = detect_ant_legion_package(adb_path, serial)
+    result = _run_adb(
+        adb_path, serial,
+        ["shell", "monkey", "-p", package, "-c", "android.intent.category.LAUNCHER", "1"],
+        timeout=30,
+    )
+    output = (result.stdout or "") + "\n" + (result.stderr or "")
+    if result.returncode != 0 or "Events injected: 1" not in output:
+        raise RuntimeError("ADB could not open Ant Legion (" + package + "): " + output.strip()[:300])
+    return {"serial": serial, "package": package, "launch_output": output.strip()[:300]}
