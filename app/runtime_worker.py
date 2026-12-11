@@ -461,7 +461,7 @@ class DirectADBExecutor:
     def _daily_quest_page_visible(self, inspection: dict) -> bool:
         if (
             self._has_label(inspection, ("Daily Quest",))
-            or re.search(r"daily\\s+quest", str(inspection.get("text") or ""), re.IGNORECASE)
+            or re.search(r"daily\s+quest", str(inspection.get("text") or ""), re.IGNORECASE)
         ):
             return True
         image = inspection["image"]
