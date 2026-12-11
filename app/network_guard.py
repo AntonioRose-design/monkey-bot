@@ -46,10 +46,10 @@ def refresh_direct_pc_states(db) -> dict:
     """Probe the active host path and refresh only scanner-managed local slots."""
     allowed = direct_pc_allowed()
     proxy_url = os.getenv("MONKEY_BOT_STICKY_PROXY_URL", "").strip() or None
-    if not allowed:
+    if not allowed and not proxy_url:
         return {
             "enabled": False, "mode": "guarded", "connected": False,
-            "outbound_ip": None, "sticky_proxy_configured": bool(proxy_url),
+            "outbound_ip": None, "sticky_proxy_configured": False,
             "details": "Direct PC mode is disabled; a fresh per-instance network report is required.",
         }
 
