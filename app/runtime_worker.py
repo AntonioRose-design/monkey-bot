@@ -487,7 +487,7 @@ class DirectADBExecutor:
             inspection, daily_region, taps, stop_event,
         )
         if not self._has_label(inspection, ("Daily Quest",)) and not re.search(
-            r"daily\\s+quest", str(inspection.get("text") or ""), re.IGNORECASE,
+            r"daily\s+quest", str(inspection.get("text") or ""), re.IGNORECASE,
         ):
             # Some layouts hide the active tab label after selection. Continue only
             # when at least one allowlisted daily objective or milestone is visible.
