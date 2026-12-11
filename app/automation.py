@@ -345,7 +345,8 @@ def claim_task(task_id:str,payload:ClaimInput):
         if due and due>current: raise HTTPException(409,"Task is waiting for retry window")
         if task["instance_id"]!=payload.instance_id: raise HTTPException(409,"Task belongs to a different emulator instance")
         assigned=db.execute("SELECT id,status,emulator_state,bot_state FROM android_instances WHERE id=?",(payload.instance_id,)).fetchone()
-        if not assigned or assigned["status"]!="online": raise HTTPException(409,"Assigned emulator is not online")
+        if not assigned or assigned["status"]!="online" or assigned["emulator_state"]!="running":
+            raise HTTPException(409,"Assigned emulator is not fully running; queued tasks cannot be claimed.")
         if assigned["bot_state"]!="running": raise HTTPException(409,"Start Bot is stopped for this emulator; queued tasks cannot be claimed.")
         network=db.execute("SELECT connected,proxy_connected,details,checked_at FROM network_guard_states WHERE instance_id=?",(payload.instance_id,)).fetchone()
         guard=evaluate_network_guard(dict(assigned),dict(network) if network else None,now=current,
@@ -392,8 +393,14 @@ def task_heartbeat(task_id:str,payload:AgentInput):
             network=db.execute("SELECT connected,proxy_connected,details,checked_at FROM network_guard_states WHERE instance_id=?",(task["instance_id"],)).fetchone()
             guard=evaluate_network_guard(dict(instance) if instance else {},dict(network) if network else None,
                 now=current,policy=direct_pc_policy(),max_age_seconds=NETWORK_REPORT_MAX_AGE_SECONDS)
-            if not instance or instance["bot_state"]!="running" or guard["guard_status"]!="healthy":
-                reason="Bot stopped; task lease revoked." if instance and instance["bot_state"]!="running" else "Network guard is disconnected or stale; task lease revoked."
+            if (not instance or instance["status"]!="online" or instance["emulator_state"]!="running"
+                    or instance["bot_state"]!="running" or guard["guard_status"]!="healthy"):
+                if instance and (instance["status"]!="online" or instance["emulator_state"]!="running"):
+                    reason="Emulator stopped or went offline; task lease revoked."
+                elif instance and instance["bot_state"]!="running":
+                    reason="Bot stopped; task lease revoked."
+                else:
+                    reason="Network guard is disconnected or stale; task lease revoked."
                 db.execute("""UPDATE automation_tasks SET status='blocked',last_error=?,
                     claimed_by=NULL,claimed_at=NULL,lease_expires_at=NULL,updated_at=? WHERE id=?""",(reason,current.isoformat(),task_id))
                 error=reason
