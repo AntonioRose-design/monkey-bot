@@ -66,7 +66,7 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         self.assertIn("#facc15", html)
         self.assertIn("#07090e", html)
         self.assertIn("Auto-Capture & Learn Screens", html)
-        self.assertIn("window.setInterval(function(){refreshScreen()},1500)", html)
+        self.assertIn("setInterval(function(){refreshScreen()},1500)", html)
         self.assertIn("api('/api/logs'", html)
         self.assertNotIn("#00ff00", html.lower())
         self.assertNotIn("#008000", html.lower())
