@@ -33,6 +33,22 @@ from .rotation_scheduler import rotation_scheduler
 _STARTUP_DISCOVERY_ATTEMPTED = False
 harvester = AutoHarvester()
 
+class UTF8StaticFiles(StaticFiles):
+    """Serve static HTML and JavaScript with an explicit UTF-8 charset."""
+
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        content_type = response.headers.get("content-type", "")
+        media_type = content_type.split(";", 1)[0].strip().lower()
+        javascript_path = path.lower().endswith((".js", ".mjs", ".cjs"))
+        javascript_type = media_type in {"text/javascript", "application/javascript"}
+        if media_type == "text/html" or javascript_path or javascript_type:
+            if not media_type and javascript_path:
+                media_type = "application/javascript"
+            response.headers["content-type"] = f"{media_type}; charset=utf-8"
+        return response
+
+
 app = FastAPI(title='Monkey Bot API', version='0.6.0')
 app.include_router(automation_router)
 
@@ -1299,4 +1315,4 @@ def activity_summary(account_id: str | None = None, activity_type: str | None = 
     }
 
 # Keep the dashboard mount last so it cannot shadow API routes.
-app.mount('/', StaticFiles(directory=Path(__file__).parent / 'static', html=True), name='dashboard')
+app.mount('/', UTF8StaticFiles(directory=Path(__file__).parent / 'static', html=True), name='dashboard')
