@@ -92,7 +92,7 @@ class AutomationTests(unittest.TestCase):
             safe_options("daily_quest", {"skip_buy_box": False})
 
     def test_desktop_game_specific_options_are_validated_and_100_percent_quiz_is_locked(self):
-        self.assertEqual(len(CATALOG), 28)
+        self.assertEqual(len(CATALOG), 31)
         train = safe_options("train_ants", {"troop_tier": "T14", "troop_type": "Mover"})
         self.assertEqual((train["troop_tier"], train["troop_type"]), ("T14", "Mover"))
         hatch = safe_options("hatch_special_ants", {"hatch_tier": "Superior"})
@@ -130,7 +130,7 @@ class AutomationTests(unittest.TestCase):
         url="/api/instances/"+instance["id"]+"/routines"
         initial=self.client.get(url,headers=self.headers)
         self.assertEqual(initial.status_code,200,initial.text)
-        self.assertEqual(initial.json()["routine_count"],28)
+        self.assertEqual(initial.json()["routine_count"],31)
         self.assertEqual(initial.json()["nest_id"],"instance:"+instance["id"])
         with connect() as db:
             persisted=db.execute("SELECT COUNT(*) AS total FROM nest_routine_profiles WHERE nest_id=?",
