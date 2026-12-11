@@ -308,7 +308,7 @@ class EmulatorScannerParserTests(unittest.TestCase):
             with patch("app.emulator_scanner.run_hidden", return_value=completed_capture) as run:
                 frame, width, height = capture_ldplayer_screen(str(adb), "127.0.0.1:5555")
             self.assertEqual((width, height), (480, 270))
-            self.assertEqual(run.call_args_list[1].args[0][1:],
+            self.assertEqual(run.call_args_list[0].args[0][1:],
                              ["-s", "127.0.0.1:5555", "exec-out", "screencap", "-p"])
             image = Image.open(BytesIO(frame))
             self.assertEqual(image.format, "JPEG")
