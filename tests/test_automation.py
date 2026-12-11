@@ -13,11 +13,14 @@ from app.database import connect
 class AutomationTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory()
-        self.old={k:os.environ.get(k) for k in ("MONKEY_BOT_DB","MONKEY_BOT_API_TOKEN","MONKEY_BOT_AUTOMATION_SCHEDULER","DISCORD_WEBHOOK_URL")}
+        self.old={k:os.environ.get(k) for k in ("MONKEY_BOT_DB","MONKEY_BOT_API_TOKEN","MONKEY_BOT_AUTOMATION_SCHEDULER","DISCORD_WEBHOOK_URL","MONKEY_BOT_DIRECT_PC_ALLOWED","MONKEY_BOT_STICKY_PROXY_URL","MONKEY_BOT_STICKY_PROXY_EXPECTED_IP")}
         os.environ["MONKEY_BOT_DB"]=str(Path(self.tmp.name)/"automation.sqlite3")
         os.environ["MONKEY_BOT_API_TOKEN"]="test-automation-token"
         os.environ["MONKEY_BOT_AUTOMATION_SCHEDULER"]="0"
         os.environ["DISCORD_WEBHOOK_URL"]=""
+        os.environ["MONKEY_BOT_DIRECT_PC_ALLOWED"]="0"
+        os.environ["MONKEY_BOT_STICKY_PROXY_URL"]=""
+        os.environ["MONKEY_BOT_STICKY_PROXY_EXPECTED_IP"]=""
         self.ctx=TestClient(app);self.client=self.ctx.__enter__()
         self.headers={"Authorization":"Bearer test-automation-token"}
         self.account=self.client.post("/api/accounts",headers=self.headers,json={"label":"Nest 1","account_reference":"nest-1"}).json()
@@ -34,6 +37,8 @@ class AutomationTests(unittest.TestCase):
         token=self.client.post("/api/instances/"+inst["id"]+"/heartbeat-token",headers=self.headers).json()["heartbeat_token"]
         report=self.client.post("/api/instances/"+inst["id"]+"/network-health",headers={"Authorization":"Bearer "+token},json={"connected":True})
         self.assertEqual(report.status_code,200)
+        with connect() as db:
+            db.execute("UPDATE android_instances SET bot_state='armed',app_state='ready' WHERE id=?",(inst["id"],))
         inst["heartbeat_token"]=token
         return inst
     def set_rule(self,key,opts=None,cooldown=12):
@@ -103,6 +108,39 @@ class AutomationTests(unittest.TestCase):
         self.assertEqual(enqueue_due_tasks(),1)
         tasks=self.client.get("/api/tasks",headers=self.headers).json()
         self.assertEqual(tasks[0]["instance_id"],inst["id"])
+    def test_start_bot_arms_slot_and_queues_due_enabled_routines(self):
+        inst=self.online()
+        self.set_rule("daily_login_rewards")
+        with connect() as db:
+            db.execute("UPDATE android_instances SET bot_state='stopped' WHERE id=?",(inst["id"],))
+        result=self.client.post("/api/instances/"+inst["id"]+"/start-bot",headers=self.headers)
+        self.assertEqual(result.status_code,200,result.text)
+        self.assertEqual(result.json()["bot_state"],"armed")
+        self.assertEqual(result.json()["queued_now"],1)
+        self.assertFalse(result.json()["game_input_agent_installed"])
+        tasks=self.client.get("/api/tasks?status=queued",headers=self.headers).json()
+        self.assertEqual(len(tasks),1)
+        self.assertEqual(tasks[0]["instance_id"],inst["id"])
+        with connect() as db:
+            state=db.execute("SELECT bot_state FROM android_instances WHERE id=?",(inst["id"],)).fetchone()
+        self.assertEqual(state["bot_state"],"armed")
+
+    def test_stop_bot_cancels_queued_tasks_and_disarms_slot(self):
+        inst=self.online()
+        self.set_rule("daily_login_rewards")
+        with connect() as db:
+            db.execute("UPDATE android_instances SET bot_state='stopped' WHERE id=?",(inst["id"],))
+        started=self.client.post("/api/instances/"+inst["id"]+"/start-bot",headers=self.headers)
+        self.assertEqual(started.status_code,200,started.text)
+        stopped=self.client.post("/api/instances/"+inst["id"]+"/stop-bot",headers=self.headers)
+        self.assertEqual(stopped.status_code,200)
+        self.assertGreaterEqual(stopped.json()["cancelled_tasks"],1)
+        tasks=self.client.get("/api/tasks?status=cancelled",headers=self.headers).json()
+        self.assertEqual(tasks[0]["instance_id"],inst["id"])
+        with connect() as db:
+            state=db.execute("SELECT bot_state FROM android_instances WHERE id=?",(inst["id"],)).fetchone()
+        self.assertEqual(state["bot_state"],"stopped")
+
     def test_occupied_tile_is_persistently_blocked(self):
         inst=self.online();self.set_rule("gather_resources");enqueue_due_tasks()
         task=self.client.get("/api/tasks",headers=self.headers).json()[0]
