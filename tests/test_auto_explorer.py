@@ -246,6 +246,7 @@ class AutoExplorerTests(unittest.TestCase):
         ]
         text = "Alliance Coin 5,000 • T1 Gear Upgrade Material • 1,000"
         self.assertEqual(getattr(explorer, 'parse_alliance_coin_balance', lambda _text: None)(text), 5000)
+        self.assertEqual(getattr(explorer, 'parse_alliance_coin_balance', lambda _text: None)("Alliance Coins: 5,000"), 5000)
         self.assertIsNone(getattr(explorer, 'alliance_coin_purchase_region', lambda *_args, **_kwargs: None)(
             960, 540, regions, "T1 Gear Upgrade Material", text,
             max_daily_coin_spend=1000, enabled=False,
