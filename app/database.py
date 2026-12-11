@@ -23,7 +23,9 @@ CREATE TABLE IF NOT EXISTS android_instances (
  status TEXT NOT NULL DEFAULT 'planned'
  CHECK(status IN ('planned','provisioning','online','offline','error')),
  endpoint TEXT, host_id TEXT REFERENCES compute_hosts(id), created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
- last_seen_at TEXT, heartbeat_token_hash TEXT, runtime_seen_at TEXT
+ last_seen_at TEXT, heartbeat_token_hash TEXT, runtime_seen_at TEXT,
+ discovery_key TEXT, emulator_engine TEXT, emulator_index INTEGER,
+ adb_port INTEGER, emulator_state TEXT, console_path TEXT
 );
 CREATE TABLE IF NOT EXISTS compute_hosts (
  id TEXT PRIMARY KEY, name TEXT NOT NULL, platform TEXT, architecture TEXT,
@@ -153,3 +155,17 @@ def initialize_database(db_path: str | Path | None = None) -> None:
             connection.execute('ALTER TABLE android_instances ADD COLUMN runtime_seen_at TEXT')
         if 'host_id' not in columns:
             connection.execute('ALTER TABLE android_instances ADD COLUMN host_id TEXT REFERENCES compute_hosts(id)')
+        # Additive metadata fields for host-local emulator discovery. console_path
+        # remains private to the host and is never returned by API list routes.
+        for column, sql_type in (
+            ('discovery_key', 'TEXT'),
+            ('emulator_engine', 'TEXT'),
+            ('emulator_index', 'INTEGER'),
+            ('adb_port', 'INTEGER'),
+            ('emulator_state', 'TEXT'),
+            ('console_path', 'TEXT'),
+        ):
+            if column not in columns:
+                connection.execute(f'ALTER TABLE android_instances ADD COLUMN {column} {sql_type}')
+        connection.execute('''CREATE UNIQUE INDEX IF NOT EXISTS ix_android_instances_discovery_key
+            ON android_instances(discovery_key) WHERE discovery_key IS NOT NULL''')
