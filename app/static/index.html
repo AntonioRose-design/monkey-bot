@@ -553,7 +553,7 @@ async function updateHarvesterStatus(){
   harvestActive=!!status.active;byId('harvestToggle').checked=harvestActive;
   byId('harvestCounts').textContent=(status.screens_harvested||0)+' screens · '+(status.buttons_harvested||0)+' button templates';
   byId('harvestStatus').textContent=harvestActive?'Capturing changed screens every '+status.interval_seconds+' seconds.':(status.last_error||'Screens are harvested only when the image changes.');
-  byId('ocrState').textContent=String(status.ocr_status||'OCR READY').replaceAll('_',' ').toUpperCase();
+  byId('ocrState').textContent=['available','ready'].includes(String(status.ocr_status||'').toLowerCase())?'TESSERACT READY':String(status.ocr_status||'OCR CHECK').replaceAll('_',' ').toUpperCase();
  }catch(error){byId('harvestStatus').textContent=error.message}
 }
 async function toggleHarvest(enabled){
@@ -573,7 +573,7 @@ async function refreshGallery(){
  try{
   const gallery=await api('/api/harvester/gallery?limit=24');
   byId('harvestDirectory').textContent='Local library: '+gallery.directory;
-  byId('ocrState').textContent=String(gallery.ocr_engine||'unknown').replaceAll('_',' ').toUpperCase();
+  byId('ocrState').textContent=String(gallery.ocr_engine||'unknown').toLowerCase()==='ready'?'TESSERACT READY':String(gallery.ocr_engine||'unknown').replaceAll('_',' ').toUpperCase();
   if(!gallery.screens.length)byId('screenGallery').innerHTML='<div class="empty">No changed screens harvested yet.</div>';
   else{
    byId('screenGallery').innerHTML=gallery.screens.map(function(item,index){
