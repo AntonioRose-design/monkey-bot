@@ -538,15 +538,41 @@ class DirectADBExecutor:
                 instance_id, routine_label, "SUCCESS",
                 f"Claimed the unlocked {points}-point Daily Quest milestone chest.",
             )
-            # A reward toast can temporarily hide the Daily Quest header. Close it
-            # only through an OCR-confirmed control, then re-validate the quest page.
-            if not self._has_label(inspection, ("Daily Quest",)):
+            # A reward toast can temporarily hide the Daily Quest header. Keep
+            # going only when either the active page or its objective rows are visible.
+            page_visible = (
+                self._has_label(inspection, ("Daily Quest",))
+                or bool(re.search(r"daily\\s+quest", str(inspection.get("text") or ""), re.IGNORECASE))
+                or any(
+                    daily_quest_go_region(
+                        inspection["image"].width, inspection["image"].height,
+                        inspection.get("regions", []), item,
+                    ) is not None
+                    for item in daily_quest_tasks_to_run({})
+                )
+                or any(
+                    milestone_claim_region(
+                        inspection["image"].width, inspection["image"].height,
+                        inspection.get("regions", []), threshold,
+                    ) is not None
+                    for threshold in DAILY_QUEST_MILESTONES
+                )
+            )
+            if not page_visible:
                 close_region = self._best_region(inspection, ("Back", "Close X"))
-                if close_region is not None:
-                    inspection = self._tap_verified_region(
-                        instance_id, routine_label, adb_path, adb_serial,
-                        inspection, close_region, taps, stop_event,
+                if close_region is None:
+                    raise RuntimeError(
+                        f"Claimed {points}-point chest, but no OCR-confirmed return control or Daily Quest page was visible."
                     )
+                inspection = self._tap_verified_region(
+                    instance_id, routine_label, adb_path, adb_serial,
+                    inspection, close_region, taps, stop_event,
+                )
+                if not (
+                    self._has_label(inspection, ("Daily Quest",))
+                    or re.search(r"daily\\s+quest", str(inspection.get("text") or ""), re.IGNORECASE)
+                ):
+                    raise RuntimeError("Daily Quest page could not be re-confirmed after closing the milestone reward.")
         return inspection
 
     def _claim_free_token_shop_items(
@@ -654,6 +680,11 @@ class DirectADBExecutor:
                     + (f" Claimed {claimed_shop} free/token shop item(s)." if quest_task.get("shop") else ""),
                 )
             if not pending:
+                if options.get("claim_milestone_chests", True) is True:
+                    inspection = self._claim_daily_milestones(
+                        instance_id, adb_path, adb_serial, inspection,
+                        taps, claimed_milestones, stop_event,
+                    )
                 break
             if found_on_page:
                 # Process all visible targets before scrolling, preserving the
