@@ -330,6 +330,64 @@ class DirectADBExecutor:
             for region in inspection.get("regions", [])
         )
 
+    @staticmethod
+    def _record_brain_transition(
+        instance_id: str, before: dict, after: dict, label: str,
+        normalized_x: float | None = None, normalized_y: float | None = None,
+    ) -> None:
+        """Record only observed screen changes; graph errors never authorize a tap."""
+        try:
+            from .ui_brain import brain, NODE_NAMES
+            before_image, after_image = before.get("image"), after.get("image")
+            if before_image is None or after_image is None:
+                return
+            source = brain.classify(before_image, before.get("regions", []))["node_id"]
+            target = brain.classify(after_image, after.get("regions", []))["node_id"]
+            if source in NODE_NAMES and target in NODE_NAMES and source != target:
+                brain.record_transition(source, target, label, normalized_x, normalized_y, success=True)
+        except Exception as exc:
+            log.debug("UI Brain transition capture skipped for %s: %s", instance_id, exc)
+
+    def _brain_preflight(self, instance_id: str, adb_path: str, adb_serial: str, routine_key: str) -> None:
+        """Recover unexpected/unknown menus before handing control to a routine."""
+        from .ui_brain import NODE_NAMES, brain, traceback_to_nest
+        expected = {
+            "daily_quest": {"nest_hud", "daily_quest"},
+            "arena": {"nest_hud", "arena_hub", "arena_legion_war", "arena_specialized_duel"},
+            "in_game_quiz": {"nest_hud", "katydid_quiz"},
+            "alliance_hub": {"nest_hud", "alliance_hub"},
+            "alliance_shop": {"nest_hud", "alliance_hub", "alliance_shop"},
+            "event_center_sweep": {"nest_hud", "event_center"},
+            "hatch_special_ants": {"nest_hud", "hatchery"},
+            "gather_resources": {"nest_hud", "world_map"},
+        }.get(routine_key, {"nest_hud"})
+        inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
+        identified = brain.classify(inspection["image"], inspection["regions"])
+        node = identified["node_id"]
+        unexpected = (
+            node not in NODE_NAMES or identified["confidence"] < 55
+            or node == "unknown_popup" or node not in expected
+        )
+        if not unexpected:
+            return
+        record_execution_log(
+            instance_id, CATALOG[routine_key][0], "WARN",
+            f"Smart UI Brain found unexpected screen '{node}' ({identified['confidence']:.0f}%); attempting safe traceback to nest before the routine.",
+        )
+        recovery = traceback_to_nest(instance_id, max_hops=5)
+        if not recovery.get("recovered"):
+            raise RuntimeError(
+                f"Smart UI Brain could not safely return to nest; routine stopped. Last screen: {recovery.get('node_id', 'unknown')}."
+            )
+        restored = self._capture_inspection(instance_id, adb_path, adb_serial)
+        verified = brain.classify(restored["image"], restored["regions"])
+        if verified["node_id"] != "nest_hud" or verified["confidence"] < 55:
+            raise RuntimeError("Smart UI Brain traceback did not verify the nest HUD; routine stopped.")
+        record_execution_log(
+            instance_id, CATALOG[routine_key][0], "SUCCESS",
+            "Smart UI Brain recovered to a verified nest HUD before routine execution.",
+        )
+
     def _tap_verified_region(
         self,
         instance_id: str,
@@ -372,6 +430,10 @@ class DirectADBExecutor:
         )
         self._sleep(self._random.uniform(0.7, 1.2))
         after = self._capture_inspection(instance_id, adb_path, adb_serial)
+        self._record_brain_transition(
+            instance_id, inspection, after, region_label,
+            anchor.get("x_pct"), anchor.get("y_pct"),
+        )
         if require_transition and after["fingerprint"] == inspection["fingerprint"]:
             raise RuntimeError(
                 f"Screen did not change after tapping {region.get('label')}; stopping without repeating the action."
@@ -1430,6 +1492,7 @@ class DirectADBExecutor:
         )
         record_execution_log(instance_id, CATALOG[routine_key][0], "INFO",
             f"Direct Windows ADB execution started on confirmed serial {adb_serial}.")
+        self._brain_preflight(instance_id, adb_path, adb_serial, routine_key)
         if routine_key == "daily_quest":
             return self._execute_daily_quest(task, instance, options, stop_event, adb_path, adb_serial)
         if routine_key == "arena":
@@ -1525,6 +1588,11 @@ class DirectADBExecutor:
 
             after_png = self.harvester._capture_png(adb_path, adb_serial)
             after = self.harvester.inspect_live_frame(instance_id, after_png)
+            anchor = normalized_anchor(region, inspection["image"].width, inspection["image"].height) or {}
+            self._record_brain_transition(
+                instance_id, inspection, after, str(region.get("label") or ""),
+                anchor.get("x_pct"), anchor.get("y_pct"),
+            )
             if after["fingerprint"] == inspection["fingerprint"]:
                 raise RuntimeError(f"Screen did not change after tapping {region['label']}; stopping without marking routine complete.")
             previous_fingerprint = after["fingerprint"]
