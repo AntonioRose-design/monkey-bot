@@ -156,20 +156,21 @@ class DirectRuntimeSafetyTests(unittest.TestCase):
         scheduler._prioritized_order = lambda: list(ids)
         scheduler._seconds_until_next_due = lambda: 0
         scheduler._thread = threading.Thread(target=scheduler._run, daemon=True)
-        scheduler._thread.start()
+        with patch("app.rotation_scheduler.record_execution_log"):
+            scheduler._thread.start()
 
-        first_wave = [entered.get(timeout=2) for _ in range(3)]
-        with lock:
-            self.assertEqual(active, 3)
-            self.assertLessEqual(maximum_active, 3)
-        gate.set()
-        second_wave = [entered.get(timeout=2) for _ in range(3)]
-        self.assertEqual(set(first_wave + second_wave), set(ids))
-        with lock:
-            self.assertLessEqual(maximum_active, 3)
-        scheduler._stop_event.set()
-        scheduler._thread.join(timeout=3)
-        self.assertFalse(scheduler._thread.is_alive())
+            first_wave = [entered.get(timeout=2) for _ in range(3)]
+            with lock:
+                self.assertEqual(active, 3)
+                self.assertLessEqual(maximum_active, 3)
+            gate.set()
+            second_wave = [entered.get(timeout=2) for _ in range(3)]
+            self.assertEqual(set(first_wave + second_wave), set(ids))
+            with lock:
+                self.assertLessEqual(maximum_active, 3)
+            scheduler._stop_event.set()
+            scheduler._thread.join(timeout=3)
+            self.assertFalse(scheduler._thread.is_alive())
 
     def test_rotation_status_defaults_to_idle_with_three_slots(self):
         status = RotationScheduler().status()
