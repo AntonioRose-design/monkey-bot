@@ -117,6 +117,17 @@ CREATE TABLE IF NOT EXISTS network_guard_states (
  updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS network_guard_recent ON network_guard_states(connected,checked_at DESC);
+CREATE TABLE IF NOT EXISTS execution_logs (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ timestamp TEXT NOT NULL,
+ instance_id TEXT,
+ instance_name TEXT,
+ routine TEXT NOT NULL,
+ level TEXT NOT NULL CHECK(level IN ('INFO','SUCCESS','WARN','ERROR')),
+ message TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS execution_logs_recent ON execution_logs(id DESC);
+CREATE INDEX IF NOT EXISTS execution_logs_instance_level ON execution_logs(instance_id,level,id DESC);
 """
 def database_path() -> Path:
     return Path(os.environ.get('MONKEY_BOT_DB', str(DEFAULT_DB_PATH))).expanduser()
