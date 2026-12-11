@@ -1,5 +1,5 @@
 """Monkey Bot API for account registry and activity logging."""
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 import asyncio
 import hashlib
 import secrets
@@ -17,9 +17,8 @@ from pydantic import BaseModel, Field
 from sqlite3 import IntegrityError
 from .database import connect, initialize_database
 from .maintenance import reconcile_stale_instances
-from .automation import router as automation_router
-from .emulator_scanner import WINDOWS_ONLY, launch_ldplayer_instance, scan_host_emulators
-
+from .automation import router as automation_router, CATALOG
+from .emulator_scanner import (WINDOWS_ONLY, launch_ldplayer_instance, scan_host_emulators,\n    find_adb_for_console, resolve_ldplayer_adb_port, launch_ant_legion)\nfrom .network_guard import refresh_direct_pc_states\n
 _STARTUP_DISCOVERY_ATTEMPTED = False
 
 app = FastAPI(title='Monkey Bot API', version='0.6.0')
@@ -290,27 +289,109 @@ def list_instances():
 @app.post('/api/instances/{instance_id}/launch')
 def launch_instance(instance_id: str):
     with connect() as db:
-        row = db.execute('''SELECT id,name,emulator_engine,emulator_index,
+        row = db.execute('''SELECT id,name,emulator_engine,emulator_index,adb_port,
             console_path,emulator_state FROM android_instances WHERE id=?''',
             (instance_id,)).fetchone()
     if not row:
         raise HTTPException(404, 'Android emulator instance not found')
-    if row['emulator_state'] == 'running':
-        return {'id': instance_id, 'name': row['name'], 'launch_requested': False,
-                'emulator_state': 'running', 'status': 'online'}
     if row['emulator_engine'] != 'LDPlayer' or row['emulator_index'] is None or not row['console_path']:
-        raise HTTPException(409, 'Launch is currently supported for discovered LDPlayer instances only.')
+        raise HTTPException(409, 'Launch and app auto-start are currently supported for discovered LDPlayer instances only.')
     try:
-        launch_ldplayer_instance(row['console_path'], int(row['emulator_index']))
-    except (FileNotFoundError, ValueError) as exc:
+        if row['emulator_state'] != 'running':
+            launch_ldplayer_instance(row['console_path'], int(row['emulator_index']))
+            with connect() as db:
+                db.execute("""UPDATE android_instances SET status='provisioning',
+                    emulator_state='starting',updated_at=? WHERE id=?""", (now(), instance_id))
+        adb_path = find_adb_for_console(row['console_path'])
+        adb_port = resolve_ldplayer_adb_port(row['console_path'], int(row['emulator_index']), row['adb_port'])
+        game = launch_ant_legion(adb_path, adb_port)
+    except (FileNotFoundError, ValueError, RuntimeError, TimeoutError) as exc:
         raise HTTPException(409, str(exc)) from exc
-    except OSError as exc:
-        raise HTTPException(500, 'LDPlayer could not be launched. Check the local host process logs.') from exc
+    except (OSError, Exception) as exc:
+        logging.getLogger(__name__).exception("LDPlayer/Ant Legion launch failed")
+        raise HTTPException(500, 'LDPlayer or Ant Legion could not be started. Check local host logs.') from exc
     with connect() as db:
-        db.execute("""UPDATE android_instances SET status='provisioning',
-            emulator_state='starting',updated_at=? WHERE id=?""", (now(), instance_id))
-    return {'id': instance_id, 'name': row['name'], 'launch_requested': True,
-            'emulator_state': 'starting', 'status': 'provisioning'}
+        db.execute("""UPDATE android_instances SET status='online',
+            emulator_state='running',adb_port=?,updated_at=? WHERE id=?""",
+            (adb_port, now(), instance_id))
+    return {'id': instance_id, 'name': row['name'], 'launch_requested': row['emulator_state'] != 'running',
+            'emulator_state': 'running', 'status': 'online', 'game': game,
+            'stabilization_seconds': 5}
+
+
+@app.post('/api/instances/{instance_id}/start-bot')
+def start_instance_bot(instance_id: str):
+    """Queue enabled nest routines for this slot; a separate Android agent executes claimed tasks."""
+    current = datetime.now(timezone.utc)
+    ts = current.isoformat()
+    with connect() as db:
+        refresh_direct_pc_states(db)
+        instance = db.execute("SELECT id,name,status FROM android_instances WHERE id=?", (instance_id,)).fetchone()
+        if not instance:
+            raise HTTPException(404, 'Android emulator instance not found')
+        if instance['status'] != 'online':
+            raise HTTPException(409, 'Launch the emulator and Ant Legion before starting its bot queue.')
+        assignment = db.execute("""SELECT a.id AS assignment_id,ac.id AS account_id,
+            COALESCE(NULLIF(ac.account_reference,''),ac.id) AS nest_id,ac.label AS nest_label
+            FROM assignments a JOIN accounts ac ON ac.id=a.account_id
+            WHERE a.instance_id=? AND a.released_at IS NULL""", (instance_id,)).fetchone()
+        if not assignment:
+            raise HTTPException(409, 'Assign an AccountMaster nest to this emulator before starting its bot queue.')
+        guard = db.execute("SELECT connected,checked_at FROM network_guard_states WHERE instance_id=?", (instance_id,)).fetchone()
+        checked = datetime.fromisoformat(guard['checked_at'].replace('Z', '+00:00')) if guard else None
+        if not guard or not guard['connected'] or not checked or (current-checked).total_seconds() > 90:
+            raise HTTPException(409, 'Network Guard is not freshly verified. Bot queue remains paused.')
+        profiles = db.execute("SELECT * FROM nest_routine_profiles WHERE nest_id=? AND enabled=1", (assignment['nest_id'],)).fetchall()
+        queued = []
+        for profile in profiles:
+            key = profile['routine_key']
+            if key not in CATALOG or key == 'in_game_quiz':
+                continue
+            last = profile['last_run_at']
+            if last:
+                try:
+                    last_dt = datetime.fromisoformat(last.replace('Z', '+00:00'))
+                    if current < last_dt + timedelta(hours=int(profile['cooldown_hours'])):
+                        continue
+                except (TypeError, ValueError):
+                    pass
+            active = db.execute("""SELECT id FROM automation_tasks WHERE nest_id=? AND routine_key=?
+                AND status IN ('queued','claimed','running') LIMIT 1""", (assignment['nest_id'], key)).fetchone()
+            if active:
+                continue
+            task_id = str(uuid4())
+            db.execute("""INSERT INTO automation_tasks
+                (id,nest_id,routine_key,instance_id,status,payload_json,attempt_count,max_attempts,created_at,updated_at,available_at)
+                VALUES(?,?,?,?,'queued',?,0,3,?,?,?)""",
+                (task_id, assignment['nest_id'], key, instance_id,
+                 '{"source":"start_bot_button","dispatch":"agent_required"}', ts, ts, ts))
+            queued.append(key)
+    return {'instance_id': instance_id, 'instance_name': instance['name'],
+            'nest_id': assignment['nest_id'], 'nest_label': assignment['nest_label'],
+            'queued_count': len(queued), 'queued_routines': queued,
+            'status': 'queued' if queued else 'idle',
+            'execution_started': False,
+            'message': 'Routines are queued for an installed Android agent. This release does not include a game-input executor.'}
+
+
+@app.post('/api/instances/{instance_id}/stop-bot')
+def stop_instance_bot(instance_id: str):
+    """Cancel pending bot work and revoke active leases for one emulator slot."""
+    ts = now()
+    with connect() as db:
+        exists = db.execute("SELECT id FROM android_instances WHERE id=?", (instance_id,)).fetchone()
+        if not exists:
+            raise HTTPException(404, 'Android emulator instance not found')
+        pending = db.execute("""UPDATE automation_tasks SET status='cancelled',updated_at=?,
+            last_error='Stopped by operator from Monkey Bot console.'
+            WHERE instance_id=? AND status='queued'""", (ts, instance_id)).rowcount
+        active = db.execute("""UPDATE automation_tasks SET status='blocked',updated_at=?,
+            claimed_by=NULL,claimed_at=NULL,lease_expires_at=NULL,
+            last_error='Operator stop requested; task lease revoked.'
+            WHERE instance_id=? AND status IN ('claimed','running')""", (ts, instance_id)).rowcount
+    return {'instance_id': instance_id, 'cancelled_queued': pending,
+            'revoked_active_leases': active, 'status': 'stopped',
+            'message': 'Queued work cancelled and active leases revoked. This does not terminate an external agent process.'}
 
 class InstanceStatusUpdate(BaseModel):
     status: Literal['planned', 'provisioning', 'online', 'offline', 'error']
