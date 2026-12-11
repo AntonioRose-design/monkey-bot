@@ -261,7 +261,7 @@ def launch_ant_legion(adb_path: str, adb_port: int, timeout: int = 120) -> dict[
             encoding="utf-8", errors="replace", timeout=command_timeout,
             check=False, creationflags=_quiet_flags(),
         )
-        return (result.stdout or "") + "\\n" + (result.stderr or "")
+        return (result.stdout or "") + chr(10) + (result.stderr or "")
 
     deadline = time.monotonic() + max(15, min(int(timeout), 240))
     ready = False
