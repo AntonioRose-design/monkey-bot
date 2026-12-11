@@ -41,9 +41,10 @@ class QuizBankStatusTests(unittest.TestCase):
         self.assertEqual(status.json()["entry_count"], 2)
 
     def test_katydid_ant_aphid_question_matches_the_verified_bank_answer(self):
-        from app.automation import lookup_verified_quiz_entry
-
-        result = lookup_verified_quiz_entry("What is the relationship between the Ant and the Aphid?")
+        import app.automation as automation
+        lookup = getattr(automation, 'lookup_verified_quiz_entry', None)
+        self.assertTrue(callable(lookup))
+        result = lookup("What is the relationship between the Ant and the Aphid?")
         self.assertIsNotNone(result)
         self.assertTrue(result["verified"])
         self.assertEqual(result["answer"], "Symbiotic")
