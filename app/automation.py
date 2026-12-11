@@ -640,6 +640,7 @@ def claim_task(task_id:str,payload:ClaimInput):
         try: opts.update(json.loads(rule["sub_options_json"] or "{}"))
         except (ValueError,TypeError): pass
         rules_row=db.execute("SELECT execution_rules_json FROM nest_execution_rules WHERE nest_id=?",(task["nest_id"],)).fetchone()
+        if not rules_row:rules_row=db.execute("SELECT execution_rules_json FROM nest_execution_rules WHERE nest_id='__global__'").fetchone()
         try:execution_rules=safe_execution_rules(json.loads(rules_row["execution_rules_json"] or "{}")) if rules_row else safe_execution_rules({})
         except (ValueError,TypeError):execution_rules=safe_execution_rules({})
         reserve=execution_rules.get("stamina_ap_reserve",{})
