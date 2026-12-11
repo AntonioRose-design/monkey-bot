@@ -89,8 +89,7 @@ class UIBrainTests(unittest.TestCase):
     def test_identify_current_screen_is_callable_and_returns_classification(self):
         with patch("app.ui_brain._capture_instance", return_value=("adb", "serial", b"png")):
             with patch("app.ui_brain._screen_from_bytes", return_value=Image.new("RGB", (10, 10))):
-                with patch.object(self.graph, "identify_image", return_value={"node_id": "nest_hud"}):
-                    # The public helper uses the module singleton, so its capture boundary is tested here.
+                with patch("app.ui_brain.brain.identify_image", return_value={"node_id": "nest_hud"}):
                     result = identify_current_screen("instance")
         self.assertEqual(result["node_id"], "nest_hud")
 
