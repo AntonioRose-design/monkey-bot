@@ -6,6 +6,7 @@ from PIL import Image, ImageDraw
 from app.auto_explorer import (
     ARENA_MODES, BUILDING_CATALOG, BUILDING_EXPLORATION_TARGETS,
     BUILDING_INSTANCE_LIMITS, DAILY_QUEST_MILESTONES, DAILY_QUEST_TASKS,
+    COLONY_DRAWER_TARGETS, ALLIANCE_HUB_TARGETS, alliance_coin_purchase_region,
     EXPLORE_TARGETS, anchor_to_pixel, arena_free_action_region,
     arena_modes_to_run, building_drawer_visible, building_go_region,
     daily_quest_go_region, daily_quest_tasks_to_run, has_buy_box,
