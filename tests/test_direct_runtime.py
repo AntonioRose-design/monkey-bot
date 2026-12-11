@@ -1,6 +1,9 @@
 import os
 import tempfile
+import threading
+import time
 import unittest
+from queue import Queue
 from pathlib import Path
 from subprocess import CompletedProcess
 from unittest.mock import patch
@@ -122,6 +125,51 @@ class DirectRuntimeSafetyTests(unittest.TestCase):
             with self.subTest(invalid=invalid):
                 with self.assertRaisesRegex(ValueError, "between 1 and 6"):
                     scheduler.start(["slot"], invalid)
+
+    def test_rotation_pool_never_exceeds_configured_concurrency(self):
+        scheduler = RotationScheduler()
+        ids = [f"slot-{index}" for index in range(6)]
+        gate = threading.Event()
+        entered = Queue()
+        lock = threading.Lock()
+        active = 0
+        maximum_active = 0
+
+        def run_slot(instance_id, _stop_event, _pause_event, _slot, _set_state):
+            nonlocal active, maximum_active
+            with lock:
+                active += 1
+                maximum_active = max(maximum_active, active)
+            entered.put(instance_id)
+            gate.wait(3)
+            with lock:
+                active -= 1
+            return {"state": "completed", "message": "test slot complete"}
+
+        scheduler._slot_runner = run_slot
+        scheduler._instance_ids = ids
+        scheduler._max_slots = 3
+        scheduler._slots = {
+            instance_id: {"instance_id": instance_id, "state": "queued"}
+            for instance_id in ids
+        }
+        scheduler._prioritized_order = lambda: list(ids)
+        scheduler._seconds_until_next_due = lambda: 0
+        scheduler._thread = threading.Thread(target=scheduler._run, daemon=True)
+        scheduler._thread.start()
+
+        first_wave = [entered.get(timeout=2) for _ in range(3)]
+        with lock:
+            self.assertEqual(active, 3)
+            self.assertLessEqual(maximum_active, 3)
+        gate.set()
+        second_wave = [entered.get(timeout=2) for _ in range(3)]
+        self.assertEqual(set(first_wave + second_wave), set(ids))
+        with lock:
+            self.assertLessEqual(maximum_active, 3)
+        scheduler._stop_event.set()
+        scheduler._thread.join(timeout=3)
+        self.assertFalse(scheduler._thread.is_alive())
 
     def test_rotation_status_defaults_to_idle_with_three_slots(self):
         status = RotationScheduler().status()
