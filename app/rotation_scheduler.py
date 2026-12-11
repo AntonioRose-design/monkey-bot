@@ -310,7 +310,9 @@ class RotationScheduler:
                 last_error='Rotation slot is entering cooldown or was paused.'
                 WHERE instance_id=? AND status='queued'""",
                 (datetime.now(timezone.utc).isoformat(), instance_id))
-        if console_path and os.path.isfile(console_path):
+        if not console_path or not os.path.isfile(console_path):
+            raise RuntimeError("The owning LDPlayer console executable is missing; slot state was not changed.")
+        if console_path:
             quit_result = subprocess.run(
                 [console_path, "quit", "--index", str(int(index))],
                 capture_output=True, text=True, encoding="utf-8", errors="replace",
