@@ -211,6 +211,27 @@ def has_diamond_purchase_prompt(screen_text: str) -> bool:
     ))
 
 
+def alliance_coin_spent_today(instance_id: str, now: datetime | None = None) -> int:
+    """Sum successful Alliance Coin shop purchase logs for this instance and UTC day."""
+    current = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    start = current.replace(hour=0, minute=0, second=0, microsecond=0)
+    end = start + timedelta(days=1)
+    with connect() as db:
+        rows = db.execute(
+            """SELECT message FROM execution_logs
+               WHERE instance_id=? AND routine='Alliance Shop' AND level='SUCCESS'
+                 AND timestamp>=? AND timestamp<?
+                 AND message LIKE '%Alliance Coin item purchased for % coins.%'""",
+            (instance_id, start.isoformat(), end.isoformat()),
+        ).fetchall()
+    total = 0
+    for row in rows:
+        match = re.search(r"purchased for\\s+([0-9][0-9,]*)\\s+coins", str(row["message"] or ""), re.IGNORECASE)
+        if match:
+            total += int(match.group(1).replace(",", ""))
+    return total
+
+
 def tile_is_verified_empty(screen_text: str) -> bool:
     text = str(screen_text or "").casefold()
     if re.search(r"(?<!un)\boccupied\b", text):
@@ -1095,6 +1116,9 @@ class DirectADBExecutor:
         free_claims = 0
         coin_purchase = False
         coin_spent = 0
+        daily_coin_spent_before = alliance_coin_spent_today(instance_id)
+        daily_coin_budget = int(options.get("max_daily_coin_spend") or 0)
+        remaining_coin_budget = max(0, daily_coin_budget - daily_coin_spent_before)
         selected_item = str(options.get("coin_purchase_item") or "")
         allowed_item = ALLIANCE_COIN_ITEM_CATALOG.get(selected_item)
         purchase_category = allowed_item["category"] if allowed_item else None
@@ -1138,7 +1162,7 @@ class DirectADBExecutor:
                     inspection["image"].width, inspection["image"].height,
                     inspection.get("regions", []), selected_item,
                     str(inspection.get("text") or ""),
-                    max_daily_coin_spend=int(options.get("max_daily_coin_spend") or 0),
+                    max_daily_coin_spend=remaining_coin_budget,
                     enabled=True,
                 )
                 if purchase_region is not None:
@@ -1171,7 +1195,8 @@ class DirectADBExecutor:
             instance_id, routine, "SUCCESS",
             f"Alliance Shop pass: {free_claims} free/token claim(s); "
             + (f"one allowlisted Alliance Coin item purchased for {coin_spent} coins."
-               if coin_purchase else "no Alliance Coin purchase was enabled and verified."),
+               if coin_purchase else "no Alliance Coin purchase was enabled and verified.")
+            + f" UTC daily Alliance Coin spend: {daily_coin_spent_before + coin_spent}/{daily_coin_budget}.",
         )
         return {
             "executor": "windows_adb_alliance_shop",
@@ -1180,7 +1205,9 @@ class DirectADBExecutor:
             "coin_purchase": coin_purchase,
             "coin_purchase_item": selected_item if coin_purchase else None,
             "coin_spent": coin_spent,
-            "coin_spend_limit": options.get("max_daily_coin_spend", 0),
+            "coin_spend_limit": daily_coin_budget,
+            "coin_spent_today": daily_coin_spent_before + coin_spent,
+            "coin_remaining_today": max(0, daily_coin_budget - daily_coin_spent_before - coin_spent),
             "tap_count": len(taps),
             "taps": taps,
         }
