@@ -278,12 +278,37 @@ class UIBrain:
                 "anchors": sorted(set(str(item) for item in anchors))[:32],
                 "width": int(width), "height": int(height),
                 "screen_file": screen_file or previous.get("screen_file"),
+                "advisor_observations": previous.get("advisor_observations", []),
                 "learned_at": previous.get("learned_at") or _utc_now(),
                 "updated_at": _utc_now(),
             }
             self._nodes[node_id] = record
             self._persist()
             return dict(record)
+
+    def record_advisory_hint(self, advice: dict[str, Any]) -> None:
+        """Persist local VLM suggestions as unverified metadata, never as a learned action."""
+        node_hint = str(advice.get("node_name", "unknown"))
+        if node_hint not in NODE_NAMES:
+            node_hint = "unknown"
+        labels = [
+            item for item in advice.get("safe_label_hints", [])
+            if isinstance(item, dict) and item.get("unverified") is True
+        ][:20]
+        if node_hint == "unknown" and not labels:
+            return
+        with self._lock:
+            record = self._nodes.setdefault("unknown_popup", {"node_id": "unknown_popup"})
+            history = list(record.get("advisor_observations", []))
+            history.append({
+                "node_hint": node_hint,
+                "safe_label_hints": labels,
+                "unverified": True,
+                "observed_at": _utc_now(),
+            })
+            record["advisor_observations"] = history[-20:]
+            record["updated_at"] = _utc_now()
+            self._persist()
 
     def record_transition(
         self, from_node: str, to_node: str, tap_label: str,
@@ -432,6 +457,8 @@ class UIBrain:
             try:
                 from .local_vlm_advisor import advise_screen
                 advice = advise_screen(image_bytes)
+                if advice.get("available"):
+                    self.record_advisory_hint(advice)
             except Exception:
                 advice = {"available": False, "approved": False, "reason": "advisor_unavailable"}
         return {
