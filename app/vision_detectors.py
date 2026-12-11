@@ -35,10 +35,48 @@ def _components(
     width = max(1, int(original_width * scale))
     height = max(1, int(original_height * scale))
     work = source.resize((width, height), Image.Resampling.NEAREST)
+    regions: list[dict[str, Any]] = []
+    # OpenCV's connected-components pass is substantially faster on large frames.
+    # It remains optional so stock installations need only Pillow.
+    try:
+        import cv2
+        import numpy as np
+
+        rgb = np.asarray(work, dtype=np.uint8)
+        if predicate is _red:
+            selected = (rgb[:, :, 0] >= 150) & (rgb[:, :, 1] <= 112) & (rgb[:, :, 2] <= 125) & (rgb[:, :, 0] >= rgb[:, :, 1] * 1.35) & (rgb[:, :, 0] >= rgb[:, :, 2] * 1.15)
+        elif predicate is _green:
+            selected = (rgb[:, :, 1] >= 105) & (rgb[:, :, 1] >= rgb[:, :, 0] * 1.22) & (rgb[:, :, 1] >= rgb[:, :, 2] * 1.15) & ((rgb[:, :, 1].astype(np.int16) - rgb[:, :, 0]) >= 28)
+        elif predicate is _blue:
+            selected = (rgb[:, :, 2] > 115) & (rgb[:, :, 2] > rgb[:, :, 0] * 1.22) & (rgb[:, :, 2] >= rgb[:, :, 1] * .92)
+        else:
+            selected = np.zeros((height, width), dtype=bool)
+        count, _labels, stats, _centroids = cv2.connectedComponentsWithStats(
+            selected.astype(np.uint8), connectivity=8,
+        )
+        for index in range(1, count):
+            left, top, box_width, box_height, area = (int(v) for v in stats[index])
+            if not (min_area <= area <= max_area):
+                continue
+            if box_width < min_width or box_height < min_height:
+                continue
+            if max_width is not None and box_width > max_width:
+                continue
+            if max_height is not None and box_height > max_height:
+                continue
+            regions.append({
+                "left": round(left / scale), "top": round(top / scale),
+                "width": max(1, round(box_width / scale)),
+                "height": max(1, round(box_height / scale)), "area": area,
+            })
+        regions.sort(key=lambda item: item["area"], reverse=True)
+        return regions
+    except ImportError:
+        pass
+
     pixels = list(work.getdata())
     mask = bytearray(1 if predicate(*pixel) else 0 for pixel in pixels)
     seen = bytearray(width * height)
-    regions: list[dict[str, Any]] = []
     for seed, value in enumerate(mask):
         if not value or seen[seed]:
             continue
@@ -88,6 +126,10 @@ def _green(r: int, g: int, b: int) -> bool:
     return g >= 105 and g >= r * 1.22 and g >= b * 1.15 and (g - r) >= 28
 
 
+def _blue(r: int, g: int, b: int) -> bool:
+    return b > 115 and b > r * 1.22 and b >= g * .92
+
+
 def detect_red_dots(image: Image.Image) -> list[dict[str, Any]]:
     """Detect small crimson notification dots even when no text is present."""
     regions = _components(
@@ -109,6 +151,13 @@ def detect_green_actions(image: Image.Image) -> list[dict[str, Any]]:
 def detect_close_x(image: Image.Image) -> list[dict[str, Any]]:
     """Find white cross-shaped close glyphs in common modal close zones."""
     gray = _rgb_image(image).convert("L")
+    original_width, original_height = gray.size
+    scale = min(1.0, 480.0 / max(1, original_width))
+    if scale < 1.0:
+        gray = gray.resize(
+            (max(1, int(original_width * scale)), max(1, int(original_height * scale))),
+            Image.Resampling.NEAREST,
+        )
     width, height = gray.size
     pixels = gray.load()
     zones = [
@@ -132,8 +181,9 @@ def detect_close_x(image: Image.Image) -> list[dict[str, Any]]:
                     )
                     if diag_a >= 5 and diag_b >= 5:
                         box = {
-                            "left": cx - radius, "top": cy - radius,
-                            "width": radius * 2 + 1, "height": radius * 2 + 1,
+                            "left": round((cx - radius) / scale), "top": round((cy - radius) / scale),
+                            "width": max(1, round((radius * 2 + 1) / scale)),
+                            "height": max(1, round((radius * 2 + 1) / scale)),
                             "kind": "close_x", "label": "Close X",
                             "confidence": 0.78,
                         }
@@ -150,7 +200,7 @@ def detect_close_x(image: Image.Image) -> list[dict[str, Any]]:
 def detect_occupied_tiles(image: Image.Image) -> list[dict[str, Any]]:
     """Detect colored player/alliance nameplate banners on the world map."""
     color_tests = (
-        ("blue", lambda r, g, b: b > 115 and b > r * 1.22 and b >= g * 0.92),
+        ("blue", _blue),
         ("red", _red),
         ("green", _green),
     )
@@ -172,6 +222,13 @@ def detect_occupied_tiles(image: Image.Image) -> list[dict[str, Any]]:
 def detect_incoming_attack_border(image: Image.Image) -> dict[str, Any]:
     """Detect a red alert border using only the outer image bands."""
     source = _rgb_image(image)
+    original_width, original_height = source.size
+    scale = min(1.0, 480.0 / max(1, original_width))
+    if scale < 1.0:
+        source = source.resize(
+            (max(1, int(original_width * scale)), max(1, int(original_height * scale))),
+            Image.Resampling.NEAREST,
+        )
     width, height = source.size
     pixels = source.load()
     band_x = max(2, int(width * 0.025))
