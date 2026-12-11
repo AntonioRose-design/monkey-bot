@@ -1125,6 +1125,76 @@ class AutoHarvester:
         y=max(0,min(image.height-1,y+random.randint(-4,4)))
         self._send_adb_input(adb_path,serial,"tap",str(x),str(y));return True
 
+    def _tap_exploration_region(
+        self,
+        worker: _ExplorationWorker,
+        image: Image.Image,
+        regions: list[dict[str, Any]],
+        label: str,
+        *,
+        require_red_dot: bool = False,
+    ) -> bool:
+        if is_monetization_blocked(label):
+            return False
+        text = " ".join(str(item.get("label") or "") for item in regions)
+        if has_spend_hazard(text, regions):
+            return False
+        if label in BUILDING_EXPLORATION_TARGETS:
+            region = building_go_region(image.width, image.height, regions, label)
+        else:
+            region = self._safe_target_region(image, regions, label)
+        if region is None:
+            return False
+        if require_red_dot and not has_red_notification_badge(image, region):
+            return False
+        anchor = normalized_anchor(region, image.width, image.height)
+        if anchor is None:
+            return False
+        before = _fingerprint(image)
+        x, y = anchor_to_pixel(anchor, image.width, image.height)
+        self._send_adb_input(
+            worker.adb_path, worker.adb_serial, "tap", str(x), str(y),
+        )
+        time.sleep(.7)
+        after_image, after_regions, _saved = self._capture_exploration_frame(worker)
+        return _fingerprint(after_image) != before and not has_spend_hazard(
+            " ".join(str(item.get("label") or "") for item in after_regions),
+            after_regions,
+        )
+
+    def _navigate_exploration_path(
+        self,
+        worker: _ExplorationWorker,
+        target: str,
+    ) -> bool:
+        path = EXPLORATION_PATHS.get(target, (target,))
+        if not path:
+            return False
+        for label in path:
+            image, regions, _saved = self._capture_exploration_frame(worker)
+            text = " ".join(str(item.get("label") or "") for item in regions)
+            if has_spend_hazard(text, regions):
+                return False
+            if label in BUILDING_EXPLORATION_TARGETS:
+                if not building_drawer_visible(image.width, image.height, regions):
+                    if not self._open_building_drawer(worker):
+                        return False
+                    image, regions, _saved = self._capture_exploration_frame(worker)
+                if not self._tap_exploration_region(worker, image, regions, label):
+                    return False
+                continue
+            gated = (
+                label in EVENT_CENTER_TABS
+                or label in EVENT_CENTER_NAMES
+                or label == "Gift Level"
+            )
+            if not self._tap_exploration_region(
+                worker, image, regions, label, require_red_dot=gated,
+            ):
+                return False
+        self._capture_exploration_frame(worker)
+        return True
+
     def _open_building_drawer(self,worker:_ExplorationWorker)->bool:
         image,regions,_saved=self._capture_exploration_frame(worker)
         if building_drawer_visible(image.width,image.height,regions):return True
@@ -1138,17 +1208,31 @@ class AutoHarvester:
         image,regions,_saved=self._capture_exploration_frame(worker)
         return building_drawer_visible(image.width,image.height,regions)
 
-    def _return_to_colony(self,worker:_ExplorationWorker)->bool:
-        image,regions,_saved=self._capture_exploration_frame(worker)
-        text=" ".join(str(x.get("label") or "") for x in regions)
-        if has_spend_hazard(text,regions):return False
-        region=safe_ocr_region(image.width,image.height,regions,RETURN_LABELS)
-        if region is None:return False
-        anchor=normalized_anchor(region,image.width,image.height)
-        if anchor is None:return False
-        x,y=anchor_to_pixel(anchor,image.width,image.height)
-        self._send_adb_input(worker.adb_path,worker.adb_serial,"tap",str(x),str(y));time.sleep(.5)
-        self._capture_exploration_frame(worker);return True
+    def _return_to_colony(self, worker: _ExplorationWorker) -> bool:
+        for _ in range(5):
+            image, regions, _saved = self._capture_exploration_frame(worker)
+            text = " ".join(str(item.get("label") or "") for item in regions)
+            if has_spend_hazard(text, regions):
+                return False
+            if (
+                any(str(item.get("label") or "") in {"Specialized Ant", "Quests", "More"}
+                    for item in regions)
+                and not any(str(item.get("label") or "") in ALLIANCE_HUB_TARGETS
+                            for item in regions)
+                and not any(str(item.get("label") or "") in EVENT_CENTER_TABS
+                            for item in regions)
+            ):
+                return True
+            region = safe_ocr_region(image.width, image.height, regions, RETURN_LABELS)
+            if region is None:
+                return False
+            anchor = normalized_anchor(region, image.width, image.height)
+            if anchor is None:
+                return False
+            x, y = anchor_to_pixel(anchor, image.width, image.height)
+            self._send_adb_input(worker.adb_path, worker.adb_serial, "tap", str(x), str(y))
+            time.sleep(.45)
+        return False
 
     def _safe_exploration_swipe(
         self,
