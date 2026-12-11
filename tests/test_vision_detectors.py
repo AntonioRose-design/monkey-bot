@@ -22,6 +22,14 @@ class VisionDetectorTests(unittest.TestCase):
         self.assertTrue(detections)
         self.assertEqual(detections[0]["kind"], "green_action_button")
 
+    def test_close_x_detector_finds_modal_close_glyph(self):
+        image = Image.new("RGB", (640, 360), (25, 30, 40))
+        draw = ImageDraw.Draw(image)
+        draw.line((580, 28, 612, 60), fill=(240, 240, 240), width=5)
+        draw.line((612, 28, 580, 60), fill=(240, 240, 240), width=5)
+        detections = __import__("app.vision_detectors", fromlist=["detect_close_x"]).detect_close_x(image)
+        self.assertTrue(any(item["kind"] == "close_x" for item in detections))
+
     def test_occupied_tile_nameplate_is_not_clear(self):
         image = Image.new("RGB", (640, 360), (25, 30, 40))
         ImageDraw.Draw(image).rectangle((220, 150, 390, 178), fill=(30, 100, 210))
