@@ -227,8 +227,8 @@ class EmulatorDiscoveryApiTests(unittest.TestCase):
         ):
             discovered = self.client.post("/api/instances/discover").json()
         instance_id = discovered["instances"][0]["id"]
-        with patch("app.main.find_adb_for_console", return_value=str(self.root / "adb.exe")) as adb, \\
-             patch("app.main.resolve_ldplayer_adb_port", return_value=5555) as port, \\
+        with patch("app.main.find_adb_for_console", return_value=str(self.root / "adb.exe")) as adb, \
+             patch("app.main.resolve_ldplayer_adb_port", return_value=5555) as port, \
              patch("app.main.capture_ldplayer_screen", return_value=(b"jpeg-frame", 480, 270)) as capture:
             response = self.client.get(f"/api/instances/{instance_id}/screen")
         self.assertEqual(response.status_code, 200)
