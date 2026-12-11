@@ -202,7 +202,8 @@ def wait_for_ldplayer_adb_port(
 ) -> int:
     """Resolve a stopped LDPlayer instance's ADB port after its console starts."""
     console = Path(console_path)
-    if console.name.lower() not in {"ldconsole.exe", "dnconsole.exe"}:
+    executable_name = str(console_path).replace("\\", "/").rsplit("/", 1)[-1].lower()
+    if executable_name not in {"ldconsole.exe", "dnconsole.exe"}:
         raise ValueError("The selected executable is not an LDPlayer console.")
     deadline = time.monotonic() + max(1, int(timeout_seconds))
     while time.monotonic() < deadline:
@@ -252,7 +253,8 @@ def scan_host_emulators() -> list[dict[str, Any]]:
 def launch_ldplayer_instance(console_path: str, index: int) -> None:
     """Launch one existing LDPlayer instance without a shell command interpreter."""
     console = Path(console_path)
-    if console.name.lower() not in {"ldconsole.exe", "dnconsole.exe"}:
+    executable_name = str(console_path).replace("\\", "/").rsplit("/", 1)[-1].lower()
+    if executable_name not in {"ldconsole.exe", "dnconsole.exe"}:
         raise ValueError("The selected executable is not an LDPlayer console.")
     if not console.is_file():
         raise FileNotFoundError("The discovered LDPlayer console executable is no longer available.")
