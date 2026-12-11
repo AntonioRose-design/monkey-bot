@@ -47,7 +47,7 @@ class EmulatorScannerParserTests(unittest.TestCase):
                 if "list2" in argv:
                     return "0,Main Nest,1,2,1,7000,8000,1080,1920,240"
                 if "--command" in argv:
-                    return "5555"
+                    return "5555" if "LDPlayer9" in argv[0] else "5557"
                 return ""
 
             with patch("app.emulator_scanner._run", side_effect=fake_run):
@@ -56,12 +56,14 @@ class EmulatorScannerParserTests(unittest.TestCase):
             self.assertEqual(len(rows), 4)
             self.assertEqual(
                 {row["discovery_key"] for row in rows},
-                {"ldplayer-install1-0", "ldplayer-install1-1",
-                 "ldplayer-install2-0", "ldplayer-install2-1"},
+                {"ldplayer9-0", "ldplayer9-1", "ldplayer4-0", "ldplayer4-1"},
             )
             self.assertEqual(len({row["discovery_key"] for row in rows}), 4)
             self.assertEqual(sum(row["name"] == "Farm Nest" for row in rows), 2)
             self.assertTrue(all(row["console_path"] for row in rows))
+            self.assertTrue(all(row["ldconsole_path"] == row["console_path"] for row in rows))
+            self.assertTrue(any(row["name"] == "[LD9] Main Nest" for row in rows))
+            self.assertTrue(any(row["name"] == "[LD4] Main Nest" for row in rows))
             self.assertEqual(len(ports), 2)
 
     def test_ldplayer_config_filename_and_name_are_parsed(self):
