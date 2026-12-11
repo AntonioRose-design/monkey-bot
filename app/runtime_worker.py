@@ -101,7 +101,7 @@ def routine_action_plan(routine_key: str, options: dict, screen_text: str = "") 
     if routine_key == "hatch_special_ants":
         if options.get("free_hatchery_only") is not True or options.get("block_diamond_spend") is not True:
             return None
-        return [("Hatch",), ("Free",)]
+        return [("Free Hatch", "Free")]
     if routine_key == "train_ants":
         tier = str(options.get("troop_tier", "T1"))
         troop_type = str(options.get("troop_type", "Melee"))
@@ -113,7 +113,7 @@ def routine_action_plan(routine_key: str, options: dict, screen_text: str = "") 
     if routine_key == "heal_wounded":
         if not options.get("healing_pool_only") or not options.get("block_diamond_spend"):
             return None
-        if not re.search(r"healing\\s+pool|\\bfree\\b", screen_text, re.IGNORECASE):
+        if not re.search(r"healing\s+pool|\bfree\b", screen_text, re.IGNORECASE):
             return None
         return [("Heal",)]
     if routine_key == "daisy":
@@ -137,18 +137,18 @@ def routine_action_plan(routine_key: str, options: dict, screen_text: str = "") 
 
 def has_diamond_purchase_prompt(screen_text: str) -> bool:
     text = str(screen_text or "").casefold()
-    has_currency = bool(re.search(r"\\bdiamonds?\\b|\\bgems?\\b|💎", text))
+    has_currency = bool(re.search(r"\bdiamonds?\b|\bgems?\b|💎", text))
     has_purchase_context = bool(re.search(
-        r"\\b(confirm|purchase|buy|spend|cost|use|pay|insufficient)\\b", text
+        r"\b(confirm|purchase|buy|spend|cost|use|pay|insufficient)\b", text
     ))
     return has_currency and has_purchase_context
 
 
 def tile_is_verified_empty(screen_text: str) -> bool:
     text = str(screen_text or "").casefold()
-    if re.search(r"(?<!un)\\boccupied\\b", text):
+    if re.search(r"(?<!un)\boccupied\b", text):
         return False
-    return bool(re.search(r"\\bunoccupied\\b|\\bempty\\b|\\bempty tile\\b", text))
+    return bool(re.search(r"\bunoccupied\b|\bempty\b|\bempty tile\b", text))
 
 
 class DirectADBExecutor:
@@ -266,14 +266,13 @@ class DirectADBExecutor:
                     f"Could not verify step {step_index + 1}/{len(plan)} ({' / '.join(step_candidates)}) "
                     "with live OCR/template confidence."
                 )
+            if routine_key == "showdown_sweep":
+                minimum = max(85.0, float(options.get("minimum_ocr_confidence", 0.85)) * 100.0)
+                if float(region.get("confidence") or 0) < minimum:
+                    raise RuntimeError("Showdown OCR preflight confidence is below the configured threshold.")
 
-            # Free-only guards: never activate a Hatch/Heal confirmation unless
-            # a Free marker is also visible on that exact screen.
-            if routine_key == "hatch_special_ants" and region["label"] == "Hatch":
-                if not self._best_region(inspection, ("Free", "Free Hatch")):
-                    raise RuntimeError("Free-only Hatch guard: no visible Free control; hatch action blocked.")
             if routine_key == "heal_wounded" and region["label"] == "Heal":
-                if not re.search(r"healing\\s+pool|\\bfree\\b", text, re.IGNORECASE):
+                if not re.search(r"healing\s+pool|\bfree\b", text, re.IGNORECASE):
                     raise RuntimeError("Healing Pool guard: no visible Healing Pool / Free evidence; heal blocked.")
 
             x = int(region["left"]) + int(region["width"]) // 2
