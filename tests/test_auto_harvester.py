@@ -79,9 +79,10 @@ class AutoHarvesterTests(unittest.TestCase):
         for label in expected:
             with self.subTest(label=label):
                 self.assertEqual(canonical_button_label(label), label)
-        for label in ("First Top-up", "Timed Top-Up", "1st Top-up Rebate", "Gene Weekly Pass", "$4.99", "Buy box x1"):
+        for label in ("First Top-up", "Timed Top-Up", "1st Top-up Rebate", "Gene Weekly Pass", "$4.99"):
             with self.subTest(blocked=label):
                 self.assertEqual(canonical_button_label(label), "Spend Block")
+        self.assertEqual(canonical_button_label("Buy box x1"), "Buy Box")
 
     def test_ocr_allowlist_contains_all_nest_buildings_arena_modes_and_daily_quest_rows(self):
         from app.auto_explorer import BUILDING_EXPLORATION_TARGETS, DAILY_QUEST_TASKS, ARENA_MODES
