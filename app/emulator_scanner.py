@@ -361,7 +361,7 @@ def _ldplayer_installation_records(
             elif record["name"].startswith("LDPlayer-"):
                 record["name"] = _config_instance_name(config)
         for index, record in sorted(listed.items()):
-            version_match = re.search(r"ldplayer(\\d+)", str(install["root"]), flags=re.IGNORECASE)
+            version_match = re.search(r"ldplayer(\d+)", str(install["root"]), flags=re.IGNORECASE)
             install_label = f"ldplayer{version_match.group(1)}" if version_match else f"ldplayer-install{install_number}"
             record["name"] = f"[LD{version_match.group(1)}] {record['name']}" if version_match else f"[LD{install_number}] {record['name']}"
             record["discovery_key"] = f"{install_label}-{index}"
