@@ -147,6 +147,10 @@ class AutoHarvesterTests(unittest.TestCase):
             self.assertEqual(saved["button_count"], 1)
             self.assertEqual(saved["buttons"][0]["screen_bucket"], saved["screen_bucket"])
             self.assertEqual(harvester.gallery()["button_count"], 1)
+            image = Image.new("RGB", (960, 540), (30, 40, 55))
+            self.assertIsNotNone(harvester._template_score(
+                "a-different-emulator", image, regions[0],
+            ))
 
     def test_exploration_never_taps_a_target_overlapping_diamond_or_purchase_controls(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -155,6 +159,20 @@ class AutoHarvesterTests(unittest.TestCase):
             regions = [
                 {"label": "Snail", "left": 400, "top": 220, "width": 60, "height": 30, "confidence": 95.0},
                 {"label": "Diamond", "left": 450, "top": 215, "width": 70, "height": 35, "confidence": 98.0},
+            ]
+            with patch("app.auto_harvester.run_hidden") as run:
+                tapped = harvester._tap_explore_target(
+                    "adb.exe", "127.0.0.1:5555", image, regions, "Snail",
+                )
+            self.assertFalse(tapped)
+            run.assert_not_called()
+
+    def test_exploration_skips_low_confidence_ocr_targets(self):
+        with tempfile.TemporaryDirectory() as folder:
+            harvester = AutoHarvester(Path(folder))
+            image = Image.new("RGB", (960, 540), (20, 20, 20))
+            regions = [
+                {"label": "Snail", "left": 400, "top": 220, "width": 60, "height": 30, "confidence": 45.0},
             ]
             with patch("app.auto_harvester.run_hidden") as run:
                 tapped = harvester._tap_explore_target(

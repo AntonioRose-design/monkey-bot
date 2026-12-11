@@ -383,9 +383,9 @@ class AutoHarvester:
         from PIL import ImageChops, ImageOps, ImageStat
 
         label = str(region.get("label") or "")
-        safe_instance = re.sub(r"[^a-zA-Z0-9_-]", "_", instance_id)[:48] or "instance"
         label_slug = re.sub(r"[^a-z0-9]+", "_", label.casefold()).strip("_")
-        templates = sorted(self.buttons_dir.glob(f"{safe_instance}_{label_slug}_*.png"))
+        # Screen buckets are global, so templates must be reusable across emulator slots.
+        templates = sorted(self.buttons_dir.glob(f"*_{label_slug}_*.png"))
         if not templates:
             return None
         pad_x = max(8, int(region["width"] * 0.22))
@@ -474,7 +474,7 @@ class AutoHarvester:
                     continue
                 self._button_keys.add(button_key)
             label_slug = re.sub(r"[^a-z0-9]+", "_", str(region["label"]).casefold()).strip("_")
-            button_name = f"{safe_instance}_{label_slug}_{fingerprint[:12]}.png"
+            button_name = f"screen_{label_slug}_{fingerprint[:12]}.png"
             button_path = self.buttons_dir / button_name
             try:
                 if not button_path.exists():
@@ -674,7 +674,8 @@ class AutoHarvester:
             top = int(candidate.get("top", 0))
             width = int(candidate.get("width", 0))
             height = int(candidate.get("height", 0))
-            if width < 4 or height < 4 or width > image.width * 0.45 or height > image.height * 0.25:
+            confidence = float(candidate.get("confidence", 0))
+            if confidence < 70 or width < 4 or height < 4 or width > image.width * 0.45 or height > image.height * 0.25:
                 continue
             # Never tap an OCR target if its box or an 8px safety margin overlaps
             # an explicit Diamond, Purchase, Spend, or Confirm control.
