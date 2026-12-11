@@ -9,7 +9,7 @@ from pathlib import Path
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from app.main import app
-from app.runtime_worker import enqueue_due_tasks
+from app.runtime_worker import enqueue_due_tasks, parse_reserve_readings
 from app.database import connect
 from app.automation import CATALOG, safe_options, safe_execution_rules, _fast_screen_jpeg
 from io import BytesIO
@@ -83,6 +83,20 @@ class AutomationTests(unittest.TestCase):
         self.assertEqual(getattr(caught.exception,"status_code",None),422)
         with self.assertRaises(Exception):
             safe_execution_rules({"fatigue_micro_breaks":{"min_active_minutes":76}})
+
+    def test_reserve_parser_requires_explicit_stamina_and_ap_ocr_values(self):
+        self.assertEqual(
+            parse_reserve_readings("Stamina: 34/100   AP: 21/50"),
+            {"stamina": 34, "ap": 21},
+        )
+        self.assertEqual(
+            parse_reserve_readings("Stamina 19"),
+            {"stamina": 19, "ap": None},
+        )
+        self.assertEqual(
+            parse_reserve_readings("No reserve values visible"),
+            {"stamina": None, "ap": None},
+        )
 
     def test_fast_screen_preview_resizes_to_640px_and_emits_jpeg(self):
         source=Image.new("RGB",(1280,720),(22,33,44))

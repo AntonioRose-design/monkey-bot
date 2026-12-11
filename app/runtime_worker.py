@@ -156,6 +156,15 @@ TEMPLATE_CONFIDENCE_MINIMUM = 0.52
 # Only routines with a deterministic visible-control path are enabled here.
 # The remaining catalog routines stay queued-but-blocked with an explicit reason
 # rather than guessing screen coordinates or spending premium currency.
+def parse_reserve_readings(screen_text: str) -> dict[str,int | None]:
+    """Read only explicit visible Stamina and Action Points values; never guess."""
+    text=str(screen_text or "")
+    stamina=re.search(r"\b(?:stamina|stam|sta)\s*[:：-]?\s*(\d+)(?:\s*/\s*\d+)?",text,re.IGNORECASE)
+    action_points=re.search(r"\b(?:action\s*points?|ap)\s*[:：-]?\s*(\d+)(?:\s*/\s*\d+)?",text,re.IGNORECASE)
+    return {"stamina":int(stamina.group(1)) if stamina else None,
+            "ap":int(action_points.group(1)) if action_points else None}
+
+
 def shield_timer_seconds(screen_text: str) -> int | None:
     text = str(screen_text or "").casefold()
     hour_match = re.search(r"\b(\d+)\s*h(?:ours?)?\b", text)
@@ -1592,6 +1601,16 @@ class DirectADBExecutor:
                 png = self.harvester._capture_png(adb_path, adb_serial)
                 inspection = self.harvester.inspect_live_frame(instance_id, png)
             text = str(inspection.get("text") or "")
+            reserve=(rules or {}).get("stamina_ap_reserve",{})
+            if reserve.get("enabled",True) and routine_key in {"hunt_predator","host_rally","join_rally"}:
+                readings=parse_reserve_readings(text)
+                for field,minimum in (("stamina",int(reserve.get("min_stamina",30))),
+                                      ("ap",int(reserve.get("min_ap",20)))):
+                    value=readings[field]
+                    if value is None:
+                        raise RuntimeError(f"Reserve Floor: visible {field.upper()} value was not verified; this hunting/rally action is paused.")
+                    if value<minimum:
+                        raise RuntimeError(f"Reserve Floor: {field.upper()} is {value}, below the configured minimum of {minimum}; this action is paused.")
             self._guard_incoming_attack(instance_id, inspection["image"], stop_event)
             override=(rules or {}).get("under_attack_override",{})
             shield_seconds=shield_timer_seconds(text)
