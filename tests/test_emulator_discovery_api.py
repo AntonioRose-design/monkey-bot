@@ -80,6 +80,24 @@ class EmulatorDiscoveryApiTests(unittest.TestCase):
         self.assertTrue(any(entry["routine"]=="Emulator Launch" for entry in logs))
         self.assertTrue(any(entry["routine"]=="Ant Legion Launch" for entry in logs))
 
+    def test_discovery_migrates_legacy_path_key_without_duplicate_row(self):
+        console = self.root / "LDPlayer14" / "ldconsole.exe"
+        console.parent.mkdir()
+        console.write_text("placeholder", encoding="utf-8")
+        legacy = self._ld_record(console)
+        legacy["discovery_key"] = f"ldplayer:{str(console).lower()}:0"
+        with patch("app.main.WINDOWS_ONLY", True), patch("app.main.scan_host_emulators", return_value=[legacy]):
+            first = self.client.post("/api/instances/discover")
+        self.assertEqual(first.status_code, 200)
+        migrated = {**legacy, "discovery_key": "ldplayer14-0", "name": "[LD14] Main Nest"}
+        with patch("app.main.WINDOWS_ONLY", True), patch("app.main.scan_host_emulators", return_value=[migrated]):
+            second = self.client.post("/api/instances/discover")
+        self.assertEqual(second.status_code, 200)
+        instances = self.client.get("/api/instances").json()
+        self.assertEqual(len(instances), 1)
+        self.assertEqual(instances[0]["name"], "[LD14] Main Nest")
+        self.assertEqual(instances[0]["ldconsole_path"], str(console))
+
     def test_launch_routes_to_the_exact_owning_installation_console(self):
         console14 = self.root / "LDPlayer14" / "ldconsole.exe"
         console9 = self.root / "LDPlayer9" / "ldconsole.exe"
