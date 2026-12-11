@@ -1147,6 +1147,7 @@ class AutoHarvester:
         label: str,
         *,
         require_red_dot: bool = False,
+        require_transition: bool = True,
     ) -> bool:
         if is_monetization_blocked(label):
             return False
@@ -1171,7 +1172,8 @@ class AutoHarvester:
         )
         time.sleep(.7)
         after_image, after_regions, _saved = self._capture_exploration_frame(worker)
-        return _fingerprint(after_image) != before and not has_spend_hazard(
+        changed = _fingerprint(after_image) != before
+        return (changed or not require_transition) and not has_spend_hazard(
             " ".join(str(item.get("label") or "") for item in after_regions),
             after_regions,
         )
@@ -1194,6 +1196,7 @@ class AutoHarvester:
                     continue
                 if not self._tap_exploration_region(
                     worker, image, regions, tab, require_red_dot=True,
+                    require_transition=False,
                 ):
                     continue
                 image, regions, _saved = self._capture_exploration_frame(worker)
