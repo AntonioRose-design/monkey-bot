@@ -3,7 +3,10 @@ import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
-from app.emulator_scanner import launch_ant_legion, parse_adb_devices, parse_ldconsole_list2
+from app.emulator_scanner import (
+    launch_ant_legion, parse_adb_devices, parse_ldconsole_list2,
+    _config_instance_index, _config_instance_name, _ldplayer_installation_records,
+)
 
 
 class EmulatorScannerParserTests(unittest.TestCase):
@@ -20,6 +23,55 @@ class EmulatorScannerParserTests(unittest.TestCase):
         self.assertEqual(rows[0]["emulator_state"], "running")
         self.assertEqual(rows[1]["emulator_state"], "stopped")
         self.assertEqual(rows[1]["status"], "offline")
+
+    def test_config_files_reconcile_multiple_installations_with_unique_ids(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            consoles = []
+            groups = {}
+            for install in ("C-LDPlayer9", "D-CustomLDPlayer4"):
+                root = base / install
+                root.mkdir()
+                console = root / "ldconsole.exe"
+                console.write_text("placeholder", encoding="utf-8")
+                consoles.append(console)
+                config_dir = root / "vms" / "config"
+                config_dir.mkdir(parents=True)
+                (config_dir / "leidian0.config").write_text('vm_name="Main Nest"', encoding="utf-8")
+                (config_dir / "leidian1.config").write_text('vm_name="Farm Nest"', encoding="utf-8")
+                groups[str(root.resolve()).lower()] = [
+                    config_dir / "leidian0.config", config_dir / "leidian1.config"
+                ]
+
+            def fake_run(argv, **kwargs):
+                if "list2" in argv:
+                    return "0,Main Nest,1,2,1,7000,8000,1080,1920,240"
+                if "--command" in argv:
+                    return "5555" if "LDPlayer9" in argv[0] else "5557"
+                return ""
+
+            with patch("app.emulator_scanner._run", side_effect=fake_run):
+                rows, ports = _ldplayer_installation_records(consoles, groups)
+
+            self.assertEqual(len(rows), 4)
+            self.assertEqual(
+                {row["discovery_key"] for row in rows},
+                {"ldplayer9-0", "ldplayer9-1", "ldplayer4-0", "ldplayer4-1"},
+            )
+            self.assertEqual(len({row["discovery_key"] for row in rows}), 4)
+            self.assertEqual(sum(row["name"].endswith("Farm Nest") for row in rows), 2)
+            self.assertTrue(all(row["console_path"] for row in rows))
+            self.assertTrue(all(row["ldconsole_path"] == row["console_path"] for row in rows))
+            self.assertTrue(any(row["name"] == "[LD9] Main Nest" for row in rows))
+            self.assertTrue(any(row["name"] == "[LD4] Main Nest" for row in rows))
+            self.assertEqual(len(ports), 2)
+
+    def test_ldplayer_config_filename_and_name_are_parsed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            config = Path(folder) / "leidian12.config"
+            config.write_text('vm_name="Alliance Farm"', encoding="utf-8")
+            self.assertEqual(_config_instance_index(config), 12)
+            self.assertEqual(_config_instance_name(config), "Alliance Farm")
 
     def test_adb_devices_parses_tcp_ports_and_ignores_headers(self):
         rows = parse_adb_devices(

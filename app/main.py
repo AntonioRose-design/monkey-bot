@@ -216,6 +216,7 @@ def create_instance(payload: InstanceCreate):
 def _instance_response(row):
     item = dict(row)
     console_path = item.pop('console_path', None)
+    item['ldconsole_path'] = console_path
     item['bot_enabled'] = bool(item.get('bot_enabled', 1))
     item['can_launch'] = bool(
         item.get('emulator_engine') == 'LDPlayer'
@@ -243,15 +244,24 @@ def discover_and_register_instances():
                 'SELECT id FROM android_instances WHERE discovery_key=?',
                 (record['discovery_key'],)
             ).fetchone()
+            # Migrate the previous path-qualified LDPlayer key in place. This
+            # avoids leaving duplicate stale rows when moving to versioned IDs.
+            if not existing and record['provider'] == 'LDPlayer':
+                existing = db.execute(
+                    """SELECT id FROM android_instances
+                       WHERE provider='LDPlayer' AND console_path=? AND emulator_index=?
+                         AND discovery_key LIKE 'ldplayer:%' LIMIT 1""",
+                    (record.get('console_path'), record.get('emulator_index'))
+                ).fetchone()
             if existing:
                 db.execute("""UPDATE android_instances SET name=?,provider=?,status=?,
                     endpoint=?,updated_at=?,emulator_engine=?,emulator_index=?,adb_port=?,
-                    emulator_state=?,console_path=? WHERE discovery_key=?""",
+                    emulator_state=?,console_path=?,discovery_key=? WHERE id=?""",
                     (record['name'], record['provider'], record['status'],
                      record.get('endpoint'), checked_at, record['emulator_engine'],
                      record.get('emulator_index'), record.get('adb_port'),
                      record['emulator_state'], record.get('console_path'),
-                     record['discovery_key']))
+                     record['discovery_key'], existing['id']))
             else:
                 db.execute("""INSERT INTO android_instances
                     (id,name,provider,region,status,endpoint,created_at,updated_at,
