@@ -240,6 +240,7 @@ def is_monetization_blocked(value: str) -> bool:
         any(term in normalized for term in MONETIZATION_BLOCK_TERMS if term != "$")
         or "$" in raw
         or "💎" in raw and bool(re.search(r"buy|purchase|spend|use|cost|confirm", raw))
+        or "diamond" in normalized and bool(re.search(r"buy|purchase|spend|use|cost|confirm", raw))
     )
 
 
