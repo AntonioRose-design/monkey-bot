@@ -91,6 +91,18 @@ class UIBrainTests(unittest.TestCase):
         self.assertTrue(is_blocked_action("💎"))
         self.assertFalse(is_blocked_action("Close X"))
 
+    def test_vlm_observations_persist_but_remain_unverified(self):
+        self.graph.record_advisory_hint({
+            "available": True, "approved": False, "node_name": "daily_quest",
+            "safe_label_hints": [{"label": "Free Claim", "x": .7, "y": .8, "unverified": True}],
+        })
+        payload = json.loads(self.graph.graph_path.read_text(encoding="utf-8"))
+        observation = payload["nodes"]["unknown_popup"]["advisor_observations"][-1]
+        self.assertEqual(observation["node_hint"], "daily_quest")
+        self.assertTrue(observation["unverified"])
+        self.assertTrue(observation["safe_label_hints"][0]["unverified"])
+        self.assertEqual(self.graph.shortest_path("unknown_popup", "daily_quest"), [])
+
     def test_reloaded_graph_preserves_nodes_and_edges(self):
         self.graph.record_node("nest_hud", "0123456789abcdef", 88, ["queen"], 1280, 720)
         self.graph.record_transition("nest_hud", "daily_quest", "Quests", .4, .2)
