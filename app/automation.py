@@ -362,9 +362,9 @@ def _ensure_instance_profile(db, instance_id: str, instance_name: str) -> str:
 def get_instance_routines(instance_id: str):
     with connect() as db:
         instance=db.execute("""SELECT id,name FROM android_instances
-            WHERE id=? AND emulator_engine='LDPlayer' AND emulator_index IS NOT NULL""",(instance_id,)).fetchone()
+            WHERE id=?""",(instance_id,)).fetchone()
         if not instance:
-            raise HTTPException(404,"Discovered LDPlayer instance not found")
+            raise HTTPException(404,"Android emulator instance not found")
         profile_key=_ensure_instance_profile(db,instance_id,instance["name"])
         return profile_data(db,profile_key,{"label":instance["name"]})
 
@@ -373,9 +373,9 @@ def get_instance_routines(instance_id: str):
 def put_instance_routines(instance_id: str,payload: RoutineUpdate):
     with connect() as db:
         instance=db.execute("""SELECT id,name FROM android_instances
-            WHERE id=? AND emulator_engine='LDPlayer' AND emulator_index IS NOT NULL""",(instance_id,)).fetchone()
+            WHERE id=?""",(instance_id,)).fetchone()
         if not instance:
-            raise HTTPException(404,"Discovered LDPlayer instance not found")
+            raise HTTPException(404,"Android emulator instance not found")
         profile_key=_ensure_instance_profile(db,instance_id,instance["name"])
         return _persist_routine_profile(db,profile_key,{"label":instance["name"]},payload)
 
