@@ -103,7 +103,8 @@ try {
 
     # Build an auto-connect deep link. The token is only ever placed in the
     # launch URL so AccountMaster can capture it into sessionStorage and remove
-    # it from the address bar immediately. Never echo this URL to console/logs.
+    # it from the address bar immediately. It is shown only in this interactive
+    # terminal for reuse; do not write it to persistent logs or public channels.
     $autoConnectUrl = 'https://accountmaster.pages.dev/?monkey_url=' +
         [Uri]::EscapeDataString($tunnelUrl) + '&monkey_token=' +
         [Uri]::EscapeDataString($env:MONKEY_BOT_API_TOKEN) + '#monkeybot'
