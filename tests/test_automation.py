@@ -31,6 +31,8 @@ class AutomationTests(unittest.TestCase):
         inst=self.client.post("/api/instances",headers=self.headers,json={"name":"emu"}).json()
         self.client.patch("/api/instances/"+inst["id"]+"/status",headers=self.headers,json={"status":"online"})
         self.client.post("/api/assignments",headers=self.headers,json={"account_id":self.account["id"],"instance_id":inst["id"]})
+        with connect() as db:
+            db.execute("UPDATE android_instances SET emulator_state='running',bot_state='running',game_package='com.global.antgame' WHERE id=?",(inst["id"],))
         token=self.client.post("/api/instances/"+inst["id"]+"/heartbeat-token",headers=self.headers).json()["heartbeat_token"]
         report=self.client.post("/api/instances/"+inst["id"]+"/network-health",headers={"Authorization":"Bearer "+token},json={"connected":True})
         self.assertEqual(report.status_code,200)
@@ -103,6 +105,18 @@ class AutomationTests(unittest.TestCase):
         self.assertEqual(enqueue_due_tasks(),1)
         tasks=self.client.get("/api/tasks",headers=self.headers).json()
         self.assertEqual(tasks[0]["instance_id"],inst["id"])
+    def test_scheduler_does_not_queue_until_bot_is_started(self):
+        inst=self.client.post("/api/instances",headers=self.headers,json={"name":"stopped-bot"}).json()
+        self.client.patch("/api/instances/"+inst["id"]+"/status",headers=self.headers,json={"status":"online"})
+        self.client.post("/api/assignments",headers=self.headers,json={"account_id":self.account["id"],"instance_id":inst["id"]})
+        token=self.client.post("/api/instances/"+inst["id"]+"/heartbeat-token",headers=self.headers).json()["heartbeat_token"]
+        self.client.post("/api/instances/"+inst["id"]+"/network-health",headers={"Authorization":"Bearer "+token},json={"connected":True})
+        with connect() as db:
+            db.execute("UPDATE android_instances SET emulator_state='running',game_package='com.global.antgame' WHERE id=?",(inst["id"],))
+        self.set_rule("daily_login_rewards")
+        self.assertEqual(enqueue_due_tasks(),0)
+        self.assertEqual(self.client.get("/api/tasks",headers=self.headers).json(),[])
+
     def test_occupied_tile_is_persistently_blocked(self):
         inst=self.online();self.set_rule("gather_resources");enqueue_due_tasks()
         task=self.client.get("/api/tasks",headers=self.headers).json()[0]
