@@ -100,13 +100,13 @@ TEMPLATE_CONFIDENCE_MINIMUM = 0.52
 # rather than guessing screen coordinates or spending premium currency.
 def shield_timer_seconds(screen_text: str) -> int | None:
     text = str(screen_text or "").casefold()
-    hour_match = re.search(r"\\b(\\d+)\\s*h(?:ours?)?\\b", text)
-    minute_match = re.search(r"\\b(\\d+)\\s*m(?:in(?:ute)?s?)?\\b", text)
+    hour_match = re.search(r"\b(\d+)\s*h(?:ours?)?\b", text)
+    minute_match = re.search(r"\b(\d+)\s*m(?:in(?:ute)?s?)?\b", text)
     if hour_match or minute_match:
         hours = int(hour_match.group(1)) if hour_match else 0
         minutes = int(minute_match.group(1)) if minute_match else 0
         return hours * 3600 + minutes * 60
-    clock_match = re.search(r"\\b(\\d{1,3}):(\\d{2})\\b", text)
+    clock_match = re.search(r"\b(\d{1,3}):(\d{2})\b", text)
     if clock_match:
         return int(clock_match.group(1)) * 60 + int(clock_match.group(2))
     return None
