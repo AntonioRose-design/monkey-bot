@@ -26,7 +26,7 @@ from .database import connect, database_path
 from .emulator_scanner import find_adb_for_console, resolve_ldplayer_adb_serial
 from .process_utils import run_hidden
 from .vision_detectors import detect_visual_cues
-from .world_navigator import pan_world_map, spiral_search_world_map, scroll_menu_until_target
+from .world_navigator import pan_world_map, spiral_search_world_map, scroll_menu_until_target, reverse_pan_path
 
 router = APIRouter(prefix="/api/ui-brain", tags=["ui-brain"])
 
@@ -232,6 +232,7 @@ class UIBrain:
                     "ON CONFLICT(node_id) DO UPDATE SET payload_json=excluded.payload_json,updated_at=excluded.updated_at",
                     (node_id, json.dumps(node, ensure_ascii=False), node.get("updated_at", _utc_now())),
                 )
+            db.execute("DELETE FROM ui_brain_edges")
             for edge in self._edges:
                 db.execute(
                     "INSERT INTO ui_brain_edges(from_node,to_node,tap_label,normalized_x,normalized_y,"
@@ -505,6 +506,8 @@ def _execute_edge(
     if region:
         x = int(region["left"] + region["width"] / 2)
         y = int(region["top"] + region["height"] / 2)
+        edge["normalized_x"] = x / max(1, image.width)
+        edge["normalized_y"] = y / max(1, image.height)
     elif label.casefold() in {"close x", "x"}:
         cues = detect_visual_cues(image).get("close_x", [])
         if not cues:
@@ -549,8 +552,9 @@ def traceback_to_nest(instance_id: str, max_hops: int = 5) -> dict[str, Any]:
         try:
             if chosen:
                 regions, _text, _status = _ocr_scan(image)
+                origin = current
                 _execute_edge(adb_path, serial, image, chosen, regions)
-                steps.append({"action": chosen["tap_label"], "to_node": chosen["to_node"]})
+                steps.append({"action": chosen["tap_label"], "from_node": origin, "to_node": chosen["to_node"]})
             else:
                 _adb_back(adb_path, serial)
                 steps.append({"action": "Android Back", "to_node": "pending"})
@@ -563,10 +567,9 @@ def traceback_to_nest(instance_id: str, max_hops: int = 5) -> dict[str, Any]:
                 previous = steps[-1]
                 if previous["to_node"] == "pending":
                     previous["to_node"] = current
-                elif current in NODE_NAMES:
+                elif current in NODE_NAMES and previous.get("from_node") in NODE_NAMES:
                     brain.record_transition(
-                        previous.get("from_node", "unknown_popup") if previous.get("from_node") in NODE_NAMES else current,
-                        current, previous["action"], success=True,
+                        previous["from_node"], current, previous["action"], success=True,
                     )
         except Exception as exc:
             steps.append({"action": "recovery_stopped", "error": str(exc)[:180]})
@@ -678,11 +681,16 @@ def get_ui_graph():
     return brain.graph()
 
 
-@router.post("/identify")
-def identify_live_screen(payload: InstanceRequest):
-    _adb, _serial, raw = _capture_instance(payload.instance_id)
+def identify_current_screen(instance_id: str) -> dict[str, Any]:
+    """Capture and classify the currently visible emulator frame."""
+    _adb, _serial, raw = _capture_instance(instance_id)
     image = _screen_from_bytes(raw)
     return brain.identify_image(image, raw)
+
+
+@router.post("/identify")
+def identify_live_screen(payload: InstanceRequest):
+    return identify_current_screen(payload.instance_id)
 
 
 @router.get("/classify")
@@ -737,16 +745,61 @@ def api_pan(payload: PanRequest):
         raise HTTPException(422, str(exc)) from exc
 
 
+def _inspect_world_frame(frame: Image.Image) -> list[dict[str, Any]]:
+    regions, full_text, _status = _ocr_scan(frame)
+    cues = detect_visual_cues(frame)
+    banners = cues.get("occupied_tiles", [])
+    if cues.get("incoming_attack", {}).get("alert"):
+        return []
+    searchable = ("food", "leaf", "water", "fungus", "predator nest", "rally")
+    candidates = []
+    for region in regions:
+        label = str(region.get("label", "")).strip()
+        normalized = normalize_label(label)
+        if not any(term.replace(" ", "") in normalized for term in searchable):
+            continue
+        level_match = re.search(r"lv\s*([1-7])", full_text, re.IGNORECASE)
+        if "predator" not in normalized and "rally" not in normalized and not level_match:
+            continue
+        left = max(0, int(region["left"] - region["width"] * .7))
+        top = max(0, int(region["top"] - region["height"] * 1.3))
+        box = {
+            "left": left, "top": top,
+            "width": min(frame.width - left, int(region["width"] * 2.4)),
+            "height": min(frame.height - top, int(region["height"] * 3.0)),
+        }
+        right, bottom = box["left"] + box["width"], box["top"] + box["height"]
+        occupied = any(
+            item["left"] < right and item["left"] + item["width"] > left
+            and item["top"] < bottom and item["top"] + item["height"] > top
+            for item in banners
+        )
+        candidates.append({
+            "label": label, "resource_text": full_text[:300],
+            "level": int(level_match.group(1)) if level_match else None,
+            "box": box, "occupied": occupied, "unoccupied": not occupied,
+        })
+    return candidates
+
+
 @router.post("/spiral")
 def api_spiral(payload: SpiralRequest):
     adb_path, serial, width, height = _screen_dimensions(payload.instance_id)
+    capture = lambda: _screen_from_bytes(_capture_instance(payload.instance_id)[2])
     result = spiral_search_world_map(
-        adb_path, serial, width, height, max_rings=payload.max_rings,
+        adb_path, serial, width, height, capture=capture,
+        inspect=_inspect_world_frame, max_rings=payload.max_rings,
         pause_seconds=.2,
     )
+    recentered = []
+    if result.get("visited"):
+        recentered = reverse_pan_path(
+            adb_path, serial, width, height, result["visited"],
+        )
     return {
-        **result,
-        "note": "Panning only. A gather-ready target requires a separate explicit tile scan and unoccupied-banner verification.",
+        **result, "recentered": bool(recentered),
+        "recenter_swipes": len(recentered),
+        "note": "Map panning and OCR search only; no gather or rally march is launched. Occupied nameplates and incoming-attack borders are rejected.",
     }
 
 
