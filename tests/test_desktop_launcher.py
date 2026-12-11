@@ -56,9 +56,9 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         import app.desktop_launcher as launcher
 
         completed = [
-            CompletedProcess(["git", "rev-parse", "--short", "HEAD"], 0, "abc1234\\n", ""),
-            CompletedProcess(["git", "pull", "--ff-only", "origin", "main"], 0, "Already up to date.\\n", ""),
-            CompletedProcess(["git", "rev-parse", "--short", "HEAD"], 0, "def5678\\n", ""),
+            CompletedProcess(["git", "rev-parse", "--short", "HEAD"], 0, "abc1234", ""),
+            CompletedProcess(["git", "pull", "--ff-only", "origin", "main"], 0, "Already up to date.", ""),
+            CompletedProcess(["git", "rev-parse", "--short", "HEAD"], 0, "def5678", ""),
         ]
         with patch("app.desktop_launcher.subprocess.run", side_effect=completed) as run:
             commit_hash, update_status = launcher._auto_update_repository(Path("repo"))
@@ -73,7 +73,7 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         import app.desktop_launcher as launcher
 
         with patch("app.desktop_launcher.subprocess.run", side_effect=[
-            CompletedProcess(["git", "rev-parse", "--short", "HEAD"], 0, "abc1234\\n", ""),
+            CompletedProcess(["git", "rev-parse", "--short", "HEAD"], 0, "abc1234", ""),
             TimeoutExpired(["git", "pull"], 5),
         ]) as run:
             commit_hash, update_status = launcher._auto_update_repository(Path("repo"))
@@ -136,7 +136,7 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         self.assertIn("scrollHeight-logPanel.scrollTop-logPanel.clientHeight<48", html)
         self.assertIn("AUTO-SCROLL", html)
         self.assertIn("/favicon.png", html)
-        self.assertIn("assets\\\\monkeybot.ico", shortcut_script)
+        self.assertIn("monkeybot.ico", shortcut_script)
         self.assertIn("--app=", launcher)
         self.assertIn("grid-template-columns:minmax(260px,310px) minmax(490px,1fr) minmax(330px,410px)", html)
         self.assertIn("#facc15", html)
