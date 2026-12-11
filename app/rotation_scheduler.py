@@ -168,7 +168,7 @@ class RotationScheduler:
         try:
             while not self._stop_event.is_set():
                 while self._pause_event.is_set() and not self._stop_event.is_set():
-                    self._pause_event.wait(0.5)
+                    self._stop_event.wait(0.5)
                 if self._stop_event.is_set():
                     break
                 order = self._prioritized_order()
@@ -193,7 +193,8 @@ class RotationScheduler:
                         else:
                             while pending and len(futures) < self._max_slots:
                                 instance_id = pending.pop(0)
-                                position = len(futures) + 1
+                                occupied_slots = {slot for _future, (_active_id, slot) in futures.items()}
+                                position = next(slot for slot in range(1, self._max_slots + 1) if slot not in occupied_slots)
                                 self._set_state(instance_id, "running",
                                                 f"Starting rotation cycle {cycle}.", running_slot=position)
                                 with self._lock:
@@ -244,58 +245,79 @@ class RotationScheduler:
     def _prioritized_order(self) -> list[str]:
         with self._lock:
             ids = list(self._instance_ids)
-        priority: dict[str, tuple[int, float, str]] = {}
-        placeholders = ",".join("?" for _ in ids)
         if not ids:
             return []
-        with connect() as db:
-            rows = db.execute(
-                f"""SELECT i.id,COALESCE(NULLIF(a.account_reference,''),a.id) AS nest_id,
-                    p.last_run_at,p.cooldown_hours,p.sub_options_json
-                    FROM android_instances i
-                    JOIN assignments x ON x.instance_id=i.id AND x.released_at IS NULL
-                    JOIN accounts a ON a.id=x.account_id
-                    LEFT JOIN nest_routine_profiles p ON p.nest_id=COALESCE(NULLIF(a.account_reference,''),a.id)
-                        AND p.routine_key='shield'
-                    WHERE i.id IN ({placeholders})""", ids
-            ).fetchall()
-        for row in rows:
+        priority: dict[str, tuple[int, float, str]] = {}
+        now = datetime.now(timezone.utc)
+        for instance_id in ids:
+            with connect() as db:
+                assignment = db.execute("""SELECT COALESCE(NULLIF(a.account_reference,''),a.id) AS nest_id
+                    FROM assignments x JOIN accounts a ON a.id=x.account_id
+                    WHERE x.instance_id=? AND x.released_at IS NULL LIMIT 1""", (instance_id,)).fetchone()
+                profile_key = assignment["nest_id"] if assignment else "instance:" + instance_id
+                shield = db.execute("""SELECT last_run_at,cooldown_hours,sub_options_json
+                    FROM nest_routine_profiles WHERE nest_id=? AND routine_key='shield' AND enabled=1""",
+                    (profile_key,)).fetchone()
             remaining = float("inf")
-            try:
-                import json
-                options = json.loads(row["sub_options_json"] or "{}")
-                if options.get("auto_shield") is True:
-                    last = _parse_time(row["last_run_at"])
-                    due = (last + timedelta(hours=int(row["cooldown_hours"]))) if last else datetime.now(timezone.utc)
-                    remaining = max(0.0, (due - datetime.now(timezone.utc)).total_seconds())
-            except (ValueError, TypeError):
-                pass
-            priority[row["id"]] = (0 if remaining != float("inf") else 1, remaining, row["id"])
-        return sorted(ids, key=lambda item: priority.get(item, (2, float("inf"), item)))
+            if shield:
+                try:
+                    import json
+                    options = json.loads(shield["sub_options_json"] or "{}")
+                    if options.get("auto_shield") is True:
+                        last = _parse_time(shield["last_run_at"])
+                        due = last + timedelta(hours=int(shield["cooldown_hours"])) if last else now
+                        remaining = max(0.0, (due-now).total_seconds())
+                except (ValueError, TypeError):
+                    pass
+            priority[instance_id] = (0 if remaining != float("inf") else 1, remaining, instance_id)
+        return sorted(ids, key=lambda item: priority[item])
 
     def _seconds_until_next_due(self) -> int | None:
         with self._lock:
             ids = list(self._instance_ids)
         if not ids:
             return None
-        placeholders = ",".join("?" for _ in ids)
         now = datetime.now(timezone.utc)
-        seconds: list[float] = []
+        due: list[float] = []
+        for instance_id in ids:
+            with connect() as db:
+                assignment = db.execute("""SELECT COALESCE(NULLIF(a.account_reference,''),a.id) AS nest_id
+                    FROM assignments x JOIN accounts a ON a.id=x.account_id
+                    WHERE x.instance_id=? AND x.released_at IS NULL LIMIT 1""", (instance_id,)).fetchone()
+                profile_key = assignment["nest_id"] if assignment else "instance:" + instance_id
+                rows = db.execute("""SELECT last_run_at,cooldown_hours,routine_key
+                    FROM nest_routine_profiles WHERE nest_id=? AND enabled=1""", (profile_key,)).fetchall()
+            for row in rows:
+                if row["routine_key"] == "in_game_quiz":
+                    continue
+                last = _parse_time(row["last_run_at"])
+                next_run = last + timedelta(hours=int(row["cooldown_hours"])) if last else now
+                due.append(max(0.0, (next_run-now).total_seconds()))
+        return int(min(due)) if due else None
+
+    def _close_ldplayer(self, instance_id: str, console_path: str, index: int) -> None:
+        stop_direct_runtime(instance_id)
         with connect() as db:
-            rows = db.execute(
-                f"""SELECT p.last_run_at,p.cooldown_hours
-                    FROM nest_routine_profiles p
-                    JOIN assignments x ON (x.released_at IS NULL)
-                    JOIN accounts a ON a.id=x.account_id
-                    JOIN android_instances i ON i.id=x.instance_id
-                    WHERE i.id IN ({placeholders}) AND p.nest_id=COALESCE(NULLIF(a.account_reference,''),a.id)
-                      AND p.enabled=1""", ids
-            ).fetchall()
-        for row in rows:
-            last = _parse_time(row["last_run_at"])
-            due = last + timedelta(hours=int(row["cooldown_hours"])) if last else now
-            seconds.append(max(0.0, (due - now).total_seconds()))
-        return int(min(seconds)) if seconds else None
+            db.execute("UPDATE android_instances SET bot_enabled=0,updated_at=? WHERE id=?",
+                       (datetime.now(timezone.utc).isoformat(), instance_id))
+            db.execute("""UPDATE automation_tasks SET status='cancelled',updated_at=?,
+                last_error='Rotation slot is entering cooldown or was paused.'
+                WHERE instance_id=? AND status='queued'""",
+                (datetime.now(timezone.utc).isoformat(), instance_id))
+        if console_path and os.path.isfile(console_path):
+            quit_result = subprocess.run(
+                [console_path, "quit", "--index", str(int(index))],
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                timeout=25, check=False,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            if quit_result.returncode != 0:
+                raise RuntimeError((quit_result.stderr or quit_result.stdout or
+                                    "LDPlayer refused its quit command.").strip()[:300])
+        with connect() as db:
+            db.execute("""UPDATE android_instances SET status='offline',emulator_state='stopped',
+                bot_enabled=0,updated_at=? WHERE id=?""",
+                (datetime.now(timezone.utc).isoformat(), instance_id))
 
     def _run_slot(self, instance_id: str, stop_event: threading.Event,
                   pause_event: threading.Event, running_slot: int,
@@ -306,100 +328,100 @@ class RotationScheduler:
             assignment = db.execute("""SELECT COALESCE(NULLIF(a.account_reference,''),a.id) AS nest_id,a.label
                 FROM assignments x JOIN accounts a ON a.id=x.account_id
                 WHERE x.instance_id=? AND x.released_at IS NULL""", (instance_id,)).fetchone()
-            due_count = 0
-            if assignment:
-                now = datetime.now(timezone.utc)
-                profiles = db.execute("""SELECT * FROM nest_routine_profiles
-                    WHERE nest_id=? AND enabled=1""", (assignment["nest_id"],)).fetchall()
-                for profile in profiles:
-                    last = _parse_time(profile["last_run_at"])
-                    if not last or now >= last + timedelta(hours=int(profile["cooldown_hours"])):
-                        due_count += 1
         if not row:
             raise RuntimeError("Selected emulator disappeared from the local registry.")
-        if not assignment:
-            raise RuntimeError("Selected emulator has no linked nest assignment.")
-        if due_count == 0:
-            remaining = self._nest_cooldown_seconds(assignment["nest_id"])
-            set_state(instance_id, "cooldown", "All enabled routines are cooling down; emulator left closed.",
+        if row["emulator_engine"] != "LDPlayer" or row["emulator_index"] is None or not row["console_path"]:
+            raise RuntimeError("Rotation supports discovered LDPlayer slots only.")
+        profile_key = assignment["nest_id"] if assignment else "instance:" + instance_id
+        nest_label = assignment["label"] if assignment else row["name"]
+        with connect() as db:
+            profiles = db.execute("""SELECT * FROM nest_routine_profiles
+                WHERE nest_id=? AND enabled=1""", (profile_key,)).fetchall()
+        now = datetime.now(timezone.utc)
+        due_profiles = []
+        for profile in profiles:
+            if profile["routine_key"] == "in_game_quiz":
+                continue
+            last = _parse_time(profile["last_run_at"])
+            if not last or now >= last + timedelta(hours=int(profile["cooldown_hours"])):
+                due_profiles.append(profile)
+        if not due_profiles:
+            remaining = self._nest_cooldown_seconds(profile_key)
+            if str(row["emulator_state"] or "").lower() == "running":
+                self._close_ldplayer(instance_id, str(row["console_path"]), int(row["emulator_index"]))
+                record_execution_log(instance_id, "Rotation Scheduler", "INFO",
+                                     "LDPlayer closed because this slot's enabled routines are cooling down.")
+            set_state(instance_id, "cooldown", f"All enabled routines for {nest_label} are cooling down; emulator is closed.",
                       cooldown_seconds=remaining)
             return {"state": "cooldown", "message": "All enabled routines are cooling down.", "cooldown_seconds": remaining}
 
-        console_path = str(row["console_path"] or "")
+        console_path = str(row["console_path"])
         index = int(row["emulator_index"])
-        if row["emulator_state"] != "running":
-            record_execution_log(instance_id, "Rotation Scheduler", "INFO",
-                                 f"Booting LDPlayer index {index} for rotation slot {running_slot}.")
-            launch_ldplayer_instance(console_path, index)
+        try:
+            if str(row["emulator_state"] or "").lower() != "running":
+                record_execution_log(instance_id, "Rotation Scheduler", "INFO",
+                                     f"Booting LDPlayer index {index} for rotation slot {running_slot}.")
+                launch_ldplayer_instance(console_path, index)
 
-        adb_path = find_adb_for_console(console_path)
-        adb_port = resolve_ldplayer_adb_port(console_path, index, row["adb_port"])
-        game = launch_ant_legion(adb_path, adb_port, timeout=180,
-            log_event=lambda level, message: record_execution_log(instance_id, "Ant Legion Launch", level, message))
-        with connect() as db:
-            db.execute("""UPDATE android_instances SET status='online',emulator_state='running',
-                adb_port=?,updated_at=? WHERE id=?""",
-                (adb_port, datetime.now(timezone.utc).isoformat(), instance_id))
-            guard = refresh_direct_pc_states(db)
-        if not guard.get("connected"):
-            raise RuntimeError("Network Guard failed; no in-game ADB input was sent.")
-        with connect() as db:
-            db.execute("UPDATE android_instances SET bot_enabled=1,updated_at=? WHERE id=?",
-                       (datetime.now(timezone.utc).isoformat(), instance_id))
-        queued = enqueue_due_tasks()
-        start_direct_runtime(instance_id)
-        record_execution_log(instance_id, "Rotation Scheduler", "SUCCESS",
-                             f"Ant Legion launched ({game.get('package','package')}); {queued} routine task(s) queued for host ADB execution.")
-
-        idle_since = time.monotonic()
-        completed_before = 0
-        while not stop_event.is_set() and not pause_event.is_set():
+            adb_path = find_adb_for_console(console_path)
+            adb_port = resolve_ldplayer_adb_port(console_path, index, row["adb_port"])
+            game = launch_ant_legion(adb_path, adb_port, timeout=180,
+                log_event=lambda level, message: record_execution_log(instance_id, "Ant Legion Launch", level, message))
             with connect() as db:
-                counts = db.execute("""SELECT
-                    SUM(CASE WHEN status IN ('queued','claimed','running') THEN 1 ELSE 0 END) AS active,
-                    SUM(CASE WHEN status='completed' THEN 1 ELSE 0 END) AS completed
-                    FROM automation_tasks WHERE instance_id=?""", (instance_id,)).fetchone()
-            active = int(counts["active"] or 0)
-            completed = int(counts["completed"] or 0)
-            if active:
-                idle_since = time.monotonic()
-            elif time.monotonic() - idle_since >= 10:
-                completed_before = completed
-                break
-            stop_event.wait(1.0)
+                db.execute("""UPDATE android_instances SET status='online',emulator_state='running',
+                    adb_port=?,updated_at=? WHERE id=?""",
+                    (adb_port, datetime.now(timezone.utc).isoformat(), instance_id))
+                guard = refresh_direct_pc_states(db)
+            if not guard.get("connected"):
+                raise RuntimeError("Network Guard failed; no in-game ADB input was sent.")
+            with connect() as db:
+                db.execute("UPDATE android_instances SET bot_enabled=1,updated_at=? WHERE id=?",
+                           (datetime.now(timezone.utc).isoformat(), instance_id))
+            queued = enqueue_due_tasks()
+            runtime = start_direct_runtime(instance_id)
+            if not runtime.get("active"):
+                raise RuntimeError("Windows host-side direct ADB runtime could not start for this LDPlayer slot.")
+            record_execution_log(instance_id, "Rotation Scheduler", "SUCCESS",
+                                 f"Ant Legion launched ({game.get('package','package')}); {queued} routine task(s) queued for direct ADB execution.")
 
-        stop_direct_runtime(instance_id)
-        with connect() as db:
-            db.execute("UPDATE android_instances SET bot_enabled=0,updated_at=? WHERE id=?",
-                       (datetime.now(timezone.utc).isoformat(), instance_id))
-            db.execute("""UPDATE automation_tasks SET status='cancelled',updated_at=?,
-                last_error='Rotation slot is entering cooldown or was paused.'
-                WHERE instance_id=? AND status='queued'""",
-                (datetime.now(timezone.utc).isoformat(), instance_id))
-        # A paused/stopped rotation also closes cleanly; no other emulator index
-        # is touched by this owning-console call.
-        quit_result = subprocess.run(
-            [console_path, "quit", "--index", str(index)],
-            capture_output=True, text=True, encoding="utf-8", errors="replace",
-            timeout=25, check=False,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-        if quit_result.returncode != 0:
-            raise RuntimeError((quit_result.stderr or quit_result.stdout or "LDPlayer refused its quit command.").strip()[:300])
-        with connect() as db:
-            db.execute("""UPDATE android_instances SET status='offline',emulator_state='stopped',
-                bot_enabled=0,updated_at=? WHERE id=?""",
-                (datetime.now(timezone.utc).isoformat(), instance_id))
-        self._nest_cooldown_seconds(assignment["nest_id"])
-        record_execution_log(instance_id, "Rotation Scheduler", "SUCCESS",
-                             f"Rotation slot closed LDPlayer index {index}; {completed_before} routine task(s) completed.")
-        if pause_event.is_set():
-            return {"state": "paused", "message": "Slot closed after its current tap; queue is paused."}
-        if stop_event.is_set():
-            return {"state": "completed", "message": "Slot closed after rotation stop."}
-        remaining = self._nest_cooldown_seconds(assignment["nest_id"])
-        return {"state": "cooldown", "message": f"All ready work finished; next routine due in {remaining}s.",
-                "cooldown_seconds": remaining}
+            idle_since = time.monotonic()
+            with connect() as db:
+                initial = db.execute("""SELECT COUNT(*) AS total FROM automation_tasks
+                    WHERE instance_id=? AND status='completed'""", (instance_id,)).fetchone()
+            completed_initial = int(initial["total"] or 0)
+            completed_delta = 0
+            while not stop_event.is_set() and not pause_event.is_set():
+                with connect() as db:
+                    counts = db.execute("""SELECT
+                        SUM(CASE WHEN status IN ('queued','claimed','running') THEN 1 ELSE 0 END) AS active,
+                        SUM(CASE WHEN status='completed' THEN 1 ELSE 0 END) AS completed
+                        FROM automation_tasks WHERE instance_id=?""", (instance_id,)).fetchone()
+                active = int(counts["active"] or 0)
+                completed = int(counts["completed"] or 0)
+                if active:
+                    idle_since = time.monotonic()
+                elif time.monotonic() - idle_since >= 10:
+                    completed_delta = max(0, completed-completed_initial)
+                    break
+                stop_event.wait(1.0)
+
+            self._close_ldplayer(instance_id, console_path, index)
+            remaining = self._nest_cooldown_seconds(profile_key)
+            record_execution_log(instance_id, "Rotation Scheduler", "SUCCESS",
+                                 f"Rotation slot closed LDPlayer index {index}; {completed_delta} routine task(s) completed.")
+            if pause_event.is_set():
+                return {"state": "paused", "message": "Slot closed after the current verified action; queue is paused."}
+            if stop_event.is_set():
+                return {"state": "completed", "message": "Slot closed after rotation stop."}
+            return {"state": "cooldown", "message": f"All ready work finished for {nest_label}; next routine due in {remaining}s.",
+                    "cooldown_seconds": remaining}
+        except Exception:
+            try:
+                self._close_ldplayer(instance_id, console_path, index)
+            except Exception as close_error:
+                record_execution_log(instance_id, "Rotation Scheduler", "ERROR",
+                                     f"Could not close failed slot: {close_error}")
+            raise
 
     @staticmethod
     def _nest_cooldown_seconds(nest_id: str) -> int | None:
