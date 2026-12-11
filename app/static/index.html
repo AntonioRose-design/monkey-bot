@@ -141,7 +141,7 @@ main{padding:13px;max-width:2100px;margin:0 auto}
 </head>
 <body>
 <header class="topbar">
- <div class="brand drag-region" id="dragRegion"><div class="brandmark">M</div><div><h1>MonkeyBot Desktop</h1><p>Local Ant Legion control deck · PrimeBot operations</p></div></div>
+ <div class="brand drag-region pywebview-drag-region" id="dragRegion"><div class="brandmark">M</div><div><h1>MonkeyBot Desktop</h1><p>Local Ant Legion control deck · PrimeBot operations</p></div></div>
  <div class="top-actions"><span class="status-pill"><i class="status-dot"></i><span id="connectionState">LOCAL API STARTING</span></span><button class="ghost" id="refreshAll">Refresh</button><div id="windowControls" class="window-controls hidden"><button data-window="minimize">—</button><button data-window="maximize">□</button><button data-window="close">×</button></div></div>
 </header>
 <div id="loginGate" class="hidden">
@@ -225,7 +225,7 @@ let instances=[],accounts=[],assignments=[],selectedInstanceId='',selectedNestId
 let profileKey='',centerTab='matrix',screenBusy=false,logBusy=false,galleryBusy=false,harvestActive=false;
 let screenTimer=null,logTimer=null,fleetTimer=null,galleryTimer=null;
 const rotationSelection=new Set();
-const lockedOptions=new Set(['free_hatchery_only','block_diamond_spend','healing_pool_only','claim_available_only','claim_free_rewards_only','respect_daily_cap','block_paid_actions','avoid_premium_purchases','verified_answer_lookup_only','require_human_confirmation','collection_tile_guard','skip_occupied_tiles']);
+const lockedOptions=new Set(['free_hatchery_only','block_diamond_spend','healing_pool_only','claim_available_only','claim_free_rewards_only','respect_daily_cap','block_paid_actions','avoid_premium_purchases','verified_answer_lookup_only','require_human_confirmation','collection_tile_guard','skip_occupied_tiles','minimum_ocr_confidence']);
 
 function toast(message){const box=byId('toast');box.textContent=message;box.style.display='block';clearTimeout(toast.timer);toast.timer=setTimeout(function(){box.style.display='none'},5000)}
 async function api(path,options){
@@ -331,7 +331,7 @@ function optionControl(routine,key,value){
  if(typeof value==='boolean')return '<label class="option"><input type="checkbox" data-option="'+esc(key)+'" '+(value?'checked':'')+(locked?' disabled':'')+'> '+esc(label)+(locked?' · LOCKED':'')+'</label>';
  if(selectOptions[key])return '<label class="option">'+esc(label)+' <select data-option="'+esc(key)+'">'+selectOptions[key].map(function(choice){return '<option '+(choice===value?'selected':'')+'>'+esc(choice)+'</option>'}).join('')+'</select></label>';
  if(typeof value==='number'){
-  const min=key==='preferred_tile_level'?1:(key==='minimum_ocr_confidence'?.5:1);
+  const min=key==='preferred_tile_level'?1:(key==='minimum_ocr_confidence'?1:1);
   const max=key==='preferred_tile_level'?7:(key==='minimum_ocr_confidence'?1:(key==='auto_shield_below_minutes'?1440:100));
   const step=key==='minimum_ocr_confidence'?.05:1;
   return '<label class="option">'+esc(label)+' <input type="number" data-option="'+esc(key)+'" min="'+min+'" max="'+max+'" step="'+step+'" value="'+esc(value)+'" '+(locked?'disabled':'')+'></label>';
