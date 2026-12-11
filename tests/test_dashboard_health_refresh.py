@@ -9,7 +9,8 @@ class DashboardHealthRefreshTests(unittest.TestCase):
         self.assertIn("async function refreshScreen()", html)
         self.assertIn("setInterval(function(){refreshScreen()},1500)", html)
         self.assertIn("setInterval(function(){refreshLogs();updateHarvesterStatus()},2000)", html)
-        self.assertIn("setInterval(function(){refreshFleet().catch(function(){})},6000)", html)
+        self.assertIn("fleetTimer=setInterval(function(){refreshFleet().catch(function(){});refreshRotationStatus()},6000)", html)
+        self.assertIn("rotationTimer=setInterval(function(){refreshRotationStatus()},2000)", html)
         self.assertIn("document.addEventListener('visibilitychange'", html)
 
     def test_desktop_polling_requires_session_token_and_visible_window(self):
