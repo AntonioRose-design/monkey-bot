@@ -18,6 +18,49 @@ def _preferred_pythonw(root: Path) -> Path | None:
     return next((candidate for candidate in candidates if candidate.is_file()), None)
 
 
+def _ensure_desktop_shortcut(root: Path) -> bool:
+    """Repair the per-user Desktop shortcut so it launches pythonw directly."""
+    pythonw = _preferred_pythonw(root)
+    script = root / "scripts" / "create_desktop_shortcut.ps1"
+    icon = root / "assets" / "monkeybot.ico"
+    if pythonw is None or not script.is_file() or not icon.is_file():
+        logging.getLogger(__name__).warning(
+            "Desktop shortcut repair skipped: pythonw, shortcut script, or icon is missing."
+        )
+        return False
+
+    command = [
+        "powershell.exe", "-NoProfile", "-NonInteractive",
+        "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden",
+        "-File", str(script),
+        "-IconPath", str(icon),
+        "-PythonwPath", str(pythonw),
+    ]
+    try:
+        result = run_hidden(
+            command,
+            cwd=str(root),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=12,
+            check=False,
+            creationflags=_quiet_flags(),
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        logging.getLogger(__name__).warning("Desktop shortcut repair failed: %s", exc)
+        return False
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "").strip()
+        logging.getLogger(__name__).warning(
+            "Desktop shortcut repair returned %s: %s", result.returncode, detail[:500]
+        )
+        return False
+    logging.getLogger(__name__).info("Desktop shortcut repaired to launch %s directly.", pythonw)
+    return True
+
+
 def _relaunch_with_preferred_pythonw(root: Path) -> bool:
     """Re-exec through the local pythonw so imports always use the installed venv."""
     if os.name != "nt":
@@ -222,10 +265,12 @@ def _browser_commands(url: str) -> list[list[str]]:
         if normalized in seen:
             continue
         seen.add(normalized)
-        profile_dir = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "MonkeyBot" / "DesktopBrowserProfile"
+        profile_dir = Path(os.environ.get("LOCALAPPDATA") or str(Path.home())) / "monkeybot" / "app_profile"
         profile_dir.mkdir(parents=True, exist_ok=True)
         commands.append([
             str(path), f"--app={url}", "--no-first-run",
+            "--window-size=1360,840",
+            "--window-position=100,60",
             f"--user-data-dir={profile_dir}",
         ])
     return commands
@@ -321,6 +366,7 @@ def run_desktop() -> int:
 
     from app.desktop_icon import ensure_desktop_icons
     ensure_desktop_icons(root)
+    _ensure_desktop_shortcut(root)
 
     token = _configure_environment(root)
     app_url = desktop_url(token)
@@ -360,6 +406,7 @@ def run_desktop() -> int:
                     width=1360,
                     height=840,
                     min_size=(960, 640),
+                    maximized=False,
                     resizable=True,
                     fullscreen=False,
                     background_color="#07090e",
