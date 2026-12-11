@@ -129,7 +129,7 @@ class RotationScheduler:
             else:
                 thread = None
         if thread and thread is not threading.current_thread():
-            thread.join(timeout=12.0)
+            thread.join(timeout=35.0)
         record_execution_log(None, "Rotation Scheduler", "WARN", "Rotation queue stop requested.")
         return self.status()
 
@@ -310,7 +310,8 @@ class RotationScheduler:
             harvester.stop(instance_id)
         except Exception:
             pass
-        stop_direct_runtime(instance_id)
+        if not stop_direct_runtime(instance_id, timeout=25.0):
+            raise RuntimeError("The direct ADB worker did not finish its current action; refusing to close this LDPlayer instance.")
         with connect() as db:
             db.execute("UPDATE android_instances SET bot_enabled=0,updated_at=? WHERE id=?",
                        (datetime.now(timezone.utc).isoformat(), instance_id))
