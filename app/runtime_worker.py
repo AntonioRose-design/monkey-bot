@@ -7,6 +7,8 @@ from datetime import datetime,timedelta,timezone
 from uuid import uuid4
 from .database import connect
 from .network_guard import refresh_direct_pc_states
+from .execution_logs import record_execution_log
+from .automation import CATALOG
 log=logging.getLogger("monkey_bot.runtime_worker")
 def parse(value):
     if not value:return None
@@ -16,6 +18,7 @@ def parse(value):
     except (TypeError,ValueError):return None
 def enqueue_due_tasks(current=None):
     current=(current or datetime.now(timezone.utc)).astimezone(timezone.utc); ts=current.isoformat(); count=0
+    queued_events=[]
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         refresh_direct_pc_states(db)
@@ -43,7 +46,11 @@ def enqueue_due_tasks(current=None):
             db.execute("""INSERT INTO automation_tasks(id,nest_id,routine_key,instance_id,status,payload_json,attempt_count,max_attempts,created_at,updated_at,available_at)
                 VALUES(?,?,?,?, 'queued',?,0,3,?,?,?)""",
                 (str(uuid4()),profile["nest_id"],profile["routine_key"],instance["id"],json.dumps({"source":"routine_scheduler"}),ts,ts,ts))
+            queued_events.append((instance["id"],profile["routine_key"]))
             count+=1
+    for instance_id,routine_key in queued_events:
+        label=CATALOG.get(routine_key,(routine_key,))[0]
+        record_execution_log(instance_id,label,"INFO","Routine queued by the scheduler; awaiting an execution agent.")
     return count
 async def scheduler_loop():
     try:interval=max(5,min(300,int(os.getenv("MONKEY_BOT_SCHEDULER_INTERVAL_SECONDS","15"))))
