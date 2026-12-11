@@ -67,6 +67,7 @@ class QuizBankStatusTests(unittest.TestCase):
         self.assertTrue(response.json()["matched"])
         self.assertEqual(response.json()["answer"], "The alliance leader")
         self.assertEqual(response.json()["verified"], True)
+        self.assertFalse(response.json()["require_human_confirmation"])
 
 
 if __name__ == "__main__":
