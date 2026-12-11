@@ -8,7 +8,7 @@ from uuid import uuid4
 from .database import connect
 from .network_guard import refresh_direct_pc_states
 from .execution_logs import record_execution_log
-from .automation import CATALOG, lookup_verified_quiz_entry
+from .automation import CATALOG, lookup_verified_quiz_entry, normalize_quiz_text
 from .auto_explorer import (
     ALLIANCE_COIN_ITEM_CATALOG,
     ALLIANCE_HUB_TARGETS,
@@ -1265,6 +1265,10 @@ class DirectADBExecutor:
             inspection = self._tap_verified_region(
                 instance_id, routine_label, adb_path, adb_serial,
                 inspection, mode_region, taps, stop_event,
+            )
+            inspection, rank_claims = self._claim_arena_rank_rewards(
+                instance_id, routine_label, adb_path, adb_serial,
+                inspection, taps, stop_event,
             )
             completed = 0
             for _attempt in range(ARENA_FREE_ATTEMPTS_PER_MODE):
