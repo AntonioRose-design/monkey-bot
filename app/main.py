@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse
 import hmac
 import os
 import logging
+import re
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlite3 import IntegrityError
@@ -288,7 +289,7 @@ def discover_and_register_instances():
                 continue
             name = str(saved['name'] or '').strip()
             generic_name = not name or name.lower().startswith('ldplayer-') or bool(
-                __import__('re').match(r'^\\[LD\\d+\\]\\s*LDPlayer-', name, flags=__import__('re').IGNORECASE)
+                re.match(r'^\[LD\d+\]\s*LDPlayer-', name, flags=re.IGNORECASE)
             )
             console_path = str(saved['console_path'] or '')
             console_key = ''
