@@ -457,8 +457,8 @@ def start_instance_bot(instance_id: str):
     ts = current.isoformat()
     with connect() as db:
         refresh_direct_pc_states(db)
-        instance = db.execute("""SELECT id,name,status,bot_enabled,emulator_engine,emulator_index
-            FROM android_instances WHERE id=?""", (instance_id,)).fetchone()
+        instance = db.execute("""SELECT id,name,status,bot_enabled,emulator_engine,emulator_index,
+            adb_port,console_path FROM android_instances WHERE id=?""", (instance_id,)).fetchone()
         if not instance:
             raise HTTPException(404, 'Android emulator instance not found')
         if instance['status'] != 'online':
@@ -509,6 +509,13 @@ def start_instance_bot(instance_id: str):
     from .runtime_worker import start_direct_runtime
     runtime = start_direct_runtime(instance_id)
     execution_started = bool(runtime.get("active"))
+    if execution_started:
+        try:
+            harvester.start(instance_id, instance["console_path"], int(instance["emulator_index"]),
+                            instance["adb_port"], interval_seconds=2.0)
+        except Exception as exc:
+            record_execution_log(instance_id, "Auto-Capture & Learn", "WARN",
+                                 f"Automatic template harvesting could not start: {exc}")
     record_execution_log(instance_id, "Bot Control", "SUCCESS",
         f"Start Bot enabled this slot and queued {len(queued)} due routine(s); "
         + ("direct Windows ADB runtime started." if execution_started else "tasks remain available for a compatible runtime agent."))
