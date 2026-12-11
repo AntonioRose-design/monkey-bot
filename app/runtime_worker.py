@@ -706,7 +706,7 @@ class DirectADBExecutor:
             return inspection
         return self._navigate_to_building(
             instance_id, routine_label, adb_path, adb_serial,
-            "Arena", taps, stop_event,
+            ROUTINE_BUILDING_ROUTES["arena"][0], taps, stop_event,
         )
 
     def _complete_arena_free_attempt(
@@ -938,12 +938,24 @@ class DirectADBExecutor:
         plan = None
         taps = []
         previous_fingerprint = None
+        routed_inspection = None
+        building_route = ROUTINE_BUILDING_ROUTES.get(routine_key, ())
+        if building_route:
+            if len(building_route) != 1:
+                raise RuntimeError(f"{routine_key} building route requires a dedicated multi-building executor.")
+            routed_inspection = self._navigate_to_building(
+                instance_id, CATALOG[routine_key][0], adb_path, adb_serial,
+                building_route[0], taps, stop_event,
+            )
 
         for step_index in range(5):
             if stop_event is not None and stop_event.is_set():
                 raise RuntimeError("Direct execution stopped by operator.")
-            png = self.harvester._capture_png(adb_path, adb_serial)
-            inspection = self.harvester.inspect_live_frame(instance_id, png)
+            if step_index == 0 and routed_inspection is not None:
+                inspection = routed_inspection
+            else:
+                png = self.harvester._capture_png(adb_path, adb_serial)
+                inspection = self.harvester.inspect_live_frame(instance_id, png)
             text = str(inspection.get("text") or "")
 
             if has_diamond_purchase_prompt(text):
