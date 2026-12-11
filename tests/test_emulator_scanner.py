@@ -1,11 +1,16 @@
 import unittest
 import tempfile
+from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
+from subprocess import CompletedProcess
+
+from PIL import Image
 
 from app.emulator_scanner import (
     launch_ant_legion, parse_adb_devices, parse_ldconsole_list2,
-    _config_instance_index, _config_instance_name, _ldplayer_installation_records,
+    capture_ldplayer_screen, _config_instance_index, _config_instance_name,
+    _ldplayer_installation_records,
 )
 
 
@@ -24,47 +29,64 @@ class EmulatorScannerParserTests(unittest.TestCase):
         self.assertEqual(rows[1]["emulator_state"], "stopped")
         self.assertEqual(rows[1]["status"], "offline")
 
-    def test_config_files_reconcile_multiple_installations_with_unique_ids(self):
+    def test_only_named_list2_rows_with_matching_vm_disk_directories_are_returned(self):
         with tempfile.TemporaryDirectory() as folder:
             base = Path(folder)
             consoles = []
-            groups = {}
+            configs = {}
             for install in ("C-LDPlayer9", "D-CustomLDPlayer4"):
                 root = base / install
                 root.mkdir()
                 console = root / "ldconsole.exe"
                 console.write_text("placeholder", encoding="utf-8")
                 consoles.append(console)
-                config_dir = root / "vms" / "config"
-                config_dir.mkdir(parents=True)
-                (config_dir / "leidian0.config").write_text('vm_name="Main Nest"', encoding="utf-8")
-                (config_dir / "leidian1.config").write_text('vm_name="Farm Nest"', encoding="utf-8")
-                groups[str(root.resolve()).lower()] = [
-                    config_dir / "leidian0.config", config_dir / "leidian1.config"
-                ]
+                vm_root = root / "vms"
+                (vm_root / "leidian0").mkdir(parents=True)
+                (vm_root / "leidian1").mkdir()
+                config_dir = vm_root / "config"
+                config_dir.mkdir()
+                # A stale config file must never create an instance without a list2 row.
+                (config_dir / "leidian2.config").write_text('vm_name="Deleted Farm"', encoding="utf-8")
+                configs[str(root.resolve()).lower()] = [config_dir / "leidian2.config"]
+
+            def fake_list2(argv, **kwargs):
+                if "list2" in argv:
+                    return (
+                        "0,Main Nest,1,2,1,7000,8000,1080,1920,240\\n"
+                        "1,   ,3,4,0,0,0,1080,1920,240\\n"
+                        "2,Deleted Farm,5,6,0,0,0,1080,1920,240",
+                        True,
+                    )
+                return "", False
 
             def fake_run(argv, **kwargs):
-                if "list2" in argv:
-                    return "0,Main Nest,1,2,1,7000,8000,1080,1920,240"
                 if "--command" in argv:
                     return "5555" if "LDPlayer9" in argv[0] else "5557"
                 return ""
 
-            with patch("app.emulator_scanner._run", side_effect=fake_run):
-                rows, ports = _ldplayer_installation_records(consoles, groups)
+            with patch("app.emulator_scanner._run_with_status", side_effect=fake_list2), \\
+                 patch("app.emulator_scanner._run", side_effect=fake_run):
+                rows, ports = _ldplayer_installation_records(consoles, configs)
 
-            self.assertEqual(len(rows), 4)
+            self.assertEqual(len(rows), 2)
             self.assertEqual(
                 {row["discovery_key"] for row in rows},
-                {"ldplayer9-0", "ldplayer9-1", "ldplayer4-0", "ldplayer4-1"},
+                {"ldplayer9-0", "ldplayer4-0"},
             )
-            self.assertEqual(len({row["discovery_key"] for row in rows}), 4)
-            self.assertEqual(sum(row["name"].endswith("Farm Nest") for row in rows), 2)
+            self.assertTrue(all(row["name"].endswith("Main Nest") for row in rows))
             self.assertTrue(all(row["console_path"] for row in rows))
             self.assertTrue(all(row["ldconsole_path"] == row["console_path"] for row in rows))
             self.assertTrue(any(row["name"] == "[LD9] Main Nest" for row in rows))
             self.assertTrue(any(row["name"] == "[LD4] Main Nest" for row in rows))
             self.assertEqual(len(ports), 2)
+
+    def test_ldplayer_list2_discards_empty_titles(self):
+        rows = parse_ldconsole_list2(
+            "0,   ,1,2,1,7000,8000,1080,1920,240\\n"
+            "1,Named Nest,3,4,0,0,0,1080,1920,240",
+            r"C:\\LDPlayer\\LDPlayer9\\ldconsole.exe",
+        )
+        self.assertEqual([row["name"] for row in rows], ["Named Nest"])
 
     def test_ldplayer_config_filename_and_name_are_parsed(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -151,6 +173,41 @@ class EmulatorScannerParserTests(unittest.TestCase):
                  patch("app.emulator_scanner.time.sleep", side_effect=advance):
                 result = launch_ant_legion(str(adb), 5557)
             self.assertEqual(result["package"], "com.region.antlegion.game")
+
+
+
+    def test_capture_ldplayer_screen_returns_480px_wide_jpeg(self):
+        with tempfile.TemporaryDirectory() as folder:
+            adb = Path(folder) / "adb.exe"
+            adb.write_text("adb placeholder", encoding="utf-8")
+            png = BytesIO()
+            Image.new("RGB", (960, 540), (20, 40, 60)).save(png, format="PNG")
+            completed_connect = CompletedProcess(["adb", "connect"], 0, stdout="connected", stderr="")
+            completed_capture = CompletedProcess(
+                ["adb", "-s", "127.0.0.1:5555", "exec-out", "screencap", "-p"],
+                0, stdout=png.getvalue(), stderr=b"",
+            )
+            with patch("app.emulator_scanner.subprocess.run", side_effect=[completed_connect, completed_capture]) as run:
+                frame, width, height = capture_ldplayer_screen(str(adb), 5555)
+            self.assertEqual((width, height), (480, 270))
+            self.assertEqual(run.call_args_list[1].args[0][1:],
+                             ["-s", "127.0.0.1:5555", "exec-out", "screencap", "-p"])
+            image = Image.open(BytesIO(frame))
+            self.assertEqual(image.format, "JPEG")
+            self.assertEqual(image.size, (480, 270))
+
+    def test_capture_ldplayer_screen_rejects_invalid_adb_image(self):
+        with tempfile.TemporaryDirectory() as folder:
+            adb = Path(folder) / "adb.exe"
+            adb.write_text("adb placeholder", encoding="utf-8")
+            completed_connect = CompletedProcess(["adb", "connect"], 0, stdout="connected", stderr="")
+            completed_capture = CompletedProcess(
+                ["adb", "-s", "127.0.0.1:5555", "exec-out", "screencap", "-p"],
+                1, stdout=b"not png", stderr=b"device offline",
+            )
+            with patch("app.emulator_scanner.subprocess.run", side_effect=[completed_connect, completed_capture]):
+                with self.assertRaisesRegex(RuntimeError, "device offline"):
+                    capture_ldplayer_screen(str(adb), 5555)
 
 if __name__ == "__main__":
     unittest.main()
