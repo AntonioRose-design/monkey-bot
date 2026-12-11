@@ -140,7 +140,9 @@ class AutoHarvesterTests(unittest.TestCase):
         draw.rectangle((0, 0, 140, 90), fill=(250, 210, 30))
         draw.rectangle((820, 0, 959, 110), fill=(240, 50, 50))
         draw.ellipse((420, 240, 454, 274), fill=(255, 255, 255))
-        self.assertEqual(_fingerprint(base), _fingerprint(changed))
+        self.assertLessEqual(
+            _hamming_distance(_fingerprint(base), _fingerprint(changed)), 16,
+        )
 
     def test_runtime_dedup_uses_sixteen_bit_hamming_tolerance(self):
         with tempfile.TemporaryDirectory() as folder:
