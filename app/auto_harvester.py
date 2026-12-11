@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import random
 import re
 import shutil
 import subprocess
@@ -38,6 +39,17 @@ CLICKABLE_LABELS = {
     "x": "Close X",
     "closex": "Close X",
     "back": "Back",
+    "ants": "Ants",
+    "alliance": "Alliance",
+    "mail": "Mail",
+    "bag": "Bag",
+    "quest": "Quest",
+    "events": "Events",
+    "worldmap": "World Map",
+    "queen": "Queen",
+    "hatchery": "Hatchery",
+    "healingpool": "Healing Pool",
+    "barracks": "Barracks",
     "daisy": "Daisy",
     "food": "Food",
     "leaf": "Leaf",
@@ -77,14 +89,54 @@ def canonical_button_label(value: str) -> str | None:
     return CLICKABLE_LABELS.get(normalized)
 
 
+HUD_EXPLORATION_TARGETS = ("Ants", "Alliance", "Mail", "Bag", "Quest", "Events", "World Map")
+BUILDING_EXPLORATION_TARGETS = ("Queen", "Hatchery", "Daisy", "Snail", "Peanut", "Healing Pool", "Barracks")
+EXPLORE_TARGETS = HUD_EXPLORATION_TARGETS + BUILDING_EXPLORATION_TARGETS
+UNSAFE_EXPLORATION_LABELS = frozenset({"Diamond", "Purchase", "Spend", "Confirm"})
+
+
 def _fingerprint(image: Image.Image) -> str:
-    sample = image.convert("L")
-    sample.thumbnail((48, 48), Image.Resampling.LANCZOS)
-    return hashlib.sha256(sample.tobytes()).hexdigest()
+    """Return a 64-bit difference hash (dHash) that tolerates small visual changes."""
+    sample = image.convert("L").resize((9, 8), Image.Resampling.LANCZOS)
+    pixels = list(sample.getdata())
+    bits = 0
+    for y in range(8):
+        for x in range(8):
+            bits = (bits << 1) | int(pixels[y * 9 + x] > pixels[y * 9 + x + 1])
+    return f"{bits:016x}"
+
+
+def _hamming_distance(left: str, right: str) -> int:
+    try:
+        return (int(left, 16) ^ int(right, 16)).bit_count()
+    except (TypeError, ValueError):
+        return 65
+
+
+def _normalized_button_label(value: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(value or "").casefold())
 
 
 def _stamp() -> str:
     return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S_%fZ")
+
+
+@dataclass
+class _ExplorationWorker:
+    instance_id: str
+    adb_path: str
+    adb_serial: str
+    thread: threading.Thread | None = None
+    state: str = "starting"
+    targets_total: int = len(EXPLORE_TARGETS)
+    targets_visited: int = 0
+    targets_skipped: int = 0
+    screens_saved: int = 0
+    buttons_saved: int = 0
+    current_target: str | None = None
+    last_error: str | None = None
+    started_at: str | None = None
+    finished_at: str | None = None
 
 
 @dataclass
@@ -116,7 +168,41 @@ class AutoHarvester:
         self.screens_dir.mkdir(parents=True, exist_ok=True)
         self.buttons_dir.mkdir(parents=True, exist_ok=True)
         self._workers: dict[str, _Worker] = {}
+        self._explorers: dict[str, _ExplorationWorker] = {}
+        self._known_screen_hashes: set[str] = set()
+        self._screen_buckets_by_file: dict[str, str] = {}
+        self._button_keys: set[tuple[str, str]] = set()
         self._lock = threading.RLock()
+        self._load_existing_catalog()
+
+    def _load_existing_catalog(self) -> None:
+        """Index older and current library files so deduplication survives restarts."""
+        canonical_buckets: list[str] = []
+        for screen_path in sorted(self.screens_dir.glob("*.png"), key=lambda item: item.name):
+            try:
+                with Image.open(screen_path) as opened:
+                    opened.load()
+                    bucket_hash = _fingerprint(opened)
+            except (OSError, ValueError):
+                continue
+            self._known_screen_hashes.add(bucket_hash)
+            canonical = next(
+                (item for item in canonical_buckets if _hamming_distance(bucket_hash, item) <= 10),
+                None,
+            )
+            if canonical is None:
+                canonical = bucket_hash
+                canonical_buckets.append(canonical)
+            self._screen_buckets_by_file[screen_path.name] = canonical
+            sidecar = screen_path.with_suffix(".json")
+            try:
+                data = json.loads(sidecar.read_text(encoding="utf-8"))
+            except (OSError, ValueError, TypeError):
+                continue
+            for button in data.get("buttons", []):
+                normalized = _normalized_button_label(button.get("label", ""))
+                if normalized:
+                    self._button_keys.add((normalized, canonical))
 
     @staticmethod
     def _quiet_flags() -> int:
@@ -324,7 +410,13 @@ class AutoHarvester:
                 continue
         return round(best, 3) if templates else None
 
-    def _process_frame(self, instance_id: str, png_bytes: bytes) -> dict[str, Any] | None:
+    def _process_frame(
+        self,
+        instance_id: str,
+        png_bytes: bytes,
+        regions_override: list[dict[str, Any]] | None = None,
+        ocr_status_override: str | None = None,
+    ) -> dict[str, Any] | None:
         from io import BytesIO
 
         try:
@@ -336,18 +428,28 @@ class AutoHarvester:
 
         fingerprint = _fingerprint(image)
         with self._lock:
-            worker = self._workers.get(instance_id)
-            if worker is not None and worker.last_fingerprint == fingerprint:
+            if any(_hamming_distance(fingerprint, known) <= 10
+                   for known in self._known_screen_hashes):
                 return None
+            self._known_screen_hashes.add(fingerprint)
 
         captured_at = datetime.now(timezone.utc).isoformat()
         stamp = _stamp()
         safe_instance = re.sub(r"[^a-zA-Z0-9_-]", "_", instance_id)[:48] or "instance"
         screen_name = f"{safe_instance}_{stamp}_{fingerprint[:12]}.png"
         screen_path = self.screens_dir / screen_name
-        image.save(screen_path, format="PNG", optimize=True)
+        try:
+            image.save(screen_path, format="PNG", optimize=True)
+        except Exception:
+            with self._lock:
+                self._known_screen_hashes.discard(fingerprint)
+            raise
 
-        regions, ocr_status = self._ocr_regions(image)
+        if regions_override is None:
+            regions, ocr_status = self._ocr_regions(image)
+        else:
+            regions = regions_override
+            ocr_status = ocr_status_override or "available"
         button_records: list[dict[str, Any]] = []
         for region in regions:
             pad_x = max(8, int(region["width"] * 0.22))
@@ -363,15 +465,29 @@ class AutoHarvester:
             crop.save(buffer, format="PNG", optimize=True)
             crop_bytes = buffer.getvalue()
             crop_hash = hashlib.sha256(crop_bytes).hexdigest()
-            label_slug = re.sub(r"[^a-z0-9]+", "_", region["label"].casefold()).strip("_")
-            button_name = f"{safe_instance}_{label_slug}_{crop_hash[:12]}.png"
+            normalized_label = _normalized_button_label(region.get("label", ""))
+            if not normalized_label:
+                continue
+            button_key = (normalized_label, fingerprint)
+            with self._lock:
+                if button_key in self._button_keys:
+                    continue
+                self._button_keys.add(button_key)
+            label_slug = re.sub(r"[^a-z0-9]+", "_", str(region["label"]).casefold()).strip("_")
+            button_name = f"{safe_instance}_{label_slug}_{fingerprint[:12]}.png"
             button_path = self.buttons_dir / button_name
-            if not button_path.exists():
-                button_path.write_bytes(crop_bytes)
+            try:
+                if not button_path.exists():
+                    button_path.write_bytes(crop_bytes)
+            except Exception:
+                with self._lock:
+                    self._button_keys.discard(button_key)
+                raise
             button_records.append({
                 "label": region["label"],
                 "file": button_name,
                 "fingerprint": crop_hash,
+                "screen_bucket": fingerprint,
                 "confidence": region["confidence"],
                 "bounds": {"left": left, "top": top, "width": right-left, "height": bottom-top},
             })
@@ -380,6 +496,7 @@ class AutoHarvester:
             "instance_id": instance_id,
             "captured_at": captured_at,
             "fingerprint": fingerprint,
+            "screen_bucket": fingerprint,
             "screen_file": screen_name,
             "width": image.width,
             "height": image.height,
@@ -390,6 +507,7 @@ class AutoHarvester:
         sidecar = screen_path.with_suffix(".json")
         sidecar.write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
         with self._lock:
+            self._screen_buckets_by_file[screen_name] = fingerprint
             worker = self._workers.get(instance_id)
             if worker is not None:
                 worker.last_fingerprint = fingerprint
@@ -512,9 +630,239 @@ class AutoHarvester:
             workers = list(self._workers.values())
             for worker in workers:
                 worker.stop_event.set()
+            explorers = list(self._explorers.values())
         for worker in workers:
             if worker.thread and worker.thread is not threading.current_thread():
                 worker.thread.join(timeout=1.0)
+        for explorer in explorers:
+            if explorer.thread and explorer.thread is not threading.current_thread():
+                explorer.thread.join(timeout=1.0)
+
+    @staticmethod
+    def _send_adb_input(adb_path: str, serial: str, *arguments: str) -> None:
+        command = [adb_path, "-s", serial, "shell", "input", *arguments]
+        try:
+            result = run_hidden(
+                command, capture_output=True, text=True, encoding="utf-8",
+                errors="replace", timeout=8, check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise RuntimeError("ADB input command failed during menu exploration.") from exc
+        if result.returncode != 0:
+            detail = (result.stderr or result.stdout or "").strip()[:240]
+            raise RuntimeError(detail or "ADB rejected a menu exploration input command.")
+
+    @staticmethod
+    def _safe_target_region(
+        image: Image.Image,
+        regions: list[dict[str, Any]],
+        target: str,
+    ) -> dict[str, Any] | None:
+        if target not in EXPLORE_TARGETS:
+            return None
+        hazards = [
+            item for item in regions
+            if str(item.get("label") or "") in UNSAFE_EXPLORATION_LABELS
+        ]
+        candidates = sorted(
+            (item for item in regions if str(item.get("label") or "") == target),
+            key=lambda item: float(item.get("confidence", 0)),
+            reverse=True,
+        )
+        for candidate in candidates:
+            left = int(candidate.get("left", 0))
+            top = int(candidate.get("top", 0))
+            width = int(candidate.get("width", 0))
+            height = int(candidate.get("height", 0))
+            if width < 4 or height < 4 or width > image.width * 0.45 or height > image.height * 0.25:
+                continue
+            # Never tap an OCR target if its box or an 8px safety margin overlaps
+            # an explicit Diamond, Purchase, Spend, or Confirm control.
+            overlaps_hazard = False
+            for hazard in hazards:
+                h_left = int(hazard.get("left", 0)) - 8
+                h_top = int(hazard.get("top", 0)) - 8
+                h_right = int(hazard.get("left", 0)) + int(hazard.get("width", 0)) + 8
+                h_bottom = int(hazard.get("top", 0)) + int(hazard.get("height", 0)) + 8
+                if left < h_right and left + width > h_left and top < h_bottom and top + height > h_top:
+                    overlaps_hazard = True
+                    break
+            if not overlaps_hazard:
+                return candidate
+        return None
+
+    def _tap_explore_target(
+        self,
+        adb_path: str,
+        serial: str,
+        image: Image.Image,
+        regions: list[dict[str, Any]],
+        target: str,
+    ) -> bool:
+        region = self._safe_target_region(image, regions, target)
+        if region is None:
+            return False
+        x = max(0, min(image.width - 1, int(region["left"]) + int(region["width"]) // 2 + random.randint(-4, 4)))
+        y = max(0, min(image.height - 1, int(region["top"]) + int(region["height"]) // 2 + random.randint(-4, 4)))
+        self._send_adb_input(adb_path, serial, "tap", str(x), str(y))
+        return True
+
+    def _safe_exploration_swipe(
+        self,
+        adb_path: str,
+        serial: str,
+        image: Image.Image,
+        regions: list[dict[str, Any]],
+    ) -> bool:
+        """Scroll only a central content lane that is clear of paid-action OCR regions."""
+        center_x = image.width // 2
+        start_y = int(image.height * 0.76)
+        end_y = int(image.height * 0.38)
+        lane_left, lane_right = center_x - 18, center_x + 18
+        for hazard in regions:
+            if str(hazard.get("label") or "") not in UNSAFE_EXPLORATION_LABELS:
+                continue
+            h_left = int(hazard.get("left", 0)) - 12
+            h_right = int(hazard.get("left", 0)) + int(hazard.get("width", 0)) + 12
+            h_top = int(hazard.get("top", 0)) - 12
+            h_bottom = int(hazard.get("top", 0)) + int(hazard.get("height", 0)) + 12
+            if lane_left < h_right and lane_right > h_left and end_y < h_bottom and start_y > h_top:
+                return False
+        x1 = max(0, min(image.width - 1, center_x + random.randint(-4, 4)))
+        x2 = max(0, min(image.width - 1, center_x + random.randint(-4, 4)))
+        y1 = max(0, min(image.height - 1, start_y + random.randint(-4, 4)))
+        y2 = max(0, min(image.height - 1, end_y + random.randint(-4, 4)))
+        self._send_adb_input(adb_path, serial, "swipe", str(x1), str(y1), str(x2), str(y2), "450")
+        return True
+
+    def _capture_exploration_frame(
+        self, worker: _ExplorationWorker,
+    ) -> tuple[Image.Image, list[dict[str, Any]], dict[str, Any] | None]:
+        from io import BytesIO
+
+        png = self._capture_png(worker.adb_path, worker.adb_serial)
+        try:
+            with Image.open(BytesIO(png)) as opened:
+                opened.load()
+                image = opened.convert("RGB")
+        except Exception as exc:
+            raise RuntimeError("Captured exploration screen could not be decoded.") from exc
+        regions, _full_text, ocr_status = self._ocr_scan(image)
+        saved = self._process_frame(
+            worker.instance_id, png, regions_override=regions,
+            ocr_status_override=ocr_status,
+        )
+        if saved:
+            worker.screens_saved += 1
+            worker.buttons_saved += int(saved.get("button_count", 0))
+        return image, regions, saved
+
+    def _run_exploration(self, worker: _ExplorationWorker) -> None:
+        worker.state = "running"
+        worker.started_at = datetime.now(timezone.utc).isoformat()
+        record_execution_log(
+            worker.instance_id, "Auto-Explore Menus & Buildings", "INFO",
+            "OCR-guided exploration started. Only allowlisted menu/building labels can be tapped; Diamond and purchase controls are excluded.",
+        )
+        try:
+            self._capture_exploration_frame(worker)
+            for target in EXPLORE_TARGETS:
+                worker.current_target = target
+                attempts = 3 if target in BUILDING_EXPLORATION_TARGETS else 1
+                visited = False
+                for attempt in range(attempts):
+                    image, regions, _saved = self._capture_exploration_frame(worker)
+                    if self._tap_explore_target(
+                        worker.adb_path, worker.adb_serial, image, regions, target,
+                    ):
+                        worker.targets_visited += 1
+                        visited = True
+                        time.sleep(0.95)
+                        self._capture_exploration_frame(worker)
+                        self._send_adb_input(worker.adb_path, worker.adb_serial, "keyevent", "4")
+                        time.sleep(0.4)
+                        self._capture_exploration_frame(worker)
+                        break
+                    if attempt < attempts - 1:
+                        if not self._safe_exploration_swipe(
+                            worker.adb_path, worker.adb_serial, image, regions,
+                        ):
+                            break
+                        time.sleep(0.45)
+                if not visited:
+                    worker.targets_skipped += 1
+                    record_execution_log(
+                        worker.instance_id, "Auto-Explore Menus & Buildings", "INFO",
+                        f"Skipped {target}: no safe OCR target was visible; no guessed coordinate was tapped.",
+                    )
+            worker.state = "completed"
+            record_execution_log(
+                worker.instance_id, "Auto-Explore Menus & Buildings", "SUCCESS",
+                f"Exploration completed: {worker.targets_visited} target(s) visited, {worker.targets_skipped} safely skipped, {worker.screens_saved} unique screen(s) and {worker.buttons_saved} unique button template(s) saved.",
+            )
+        except Exception as exc:
+            worker.last_error = str(exc)[:300]
+            worker.state = "error"
+            record_execution_log(
+                worker.instance_id, "Auto-Explore Menus & Buildings", "ERROR",
+                f"Exploration stopped safely: {worker.last_error}",
+            )
+        finally:
+            worker.current_target = None
+            worker.finished_at = datetime.now(timezone.utc).isoformat()
+
+    def start_exploration(
+        self,
+        instance_id: str,
+        console_path: str,
+        emulator_index: int,
+        adb_port: int | None,
+    ) -> dict[str, Any]:
+        adb_path = find_adb_for_console(console_path)
+        serial = resolve_ldplayer_adb_serial(
+            console_path, int(emulator_index), adb_path=adb_path,
+        )
+        if not self._device_is_running(adb_path, serial):
+            raise RuntimeError("Launch Ant Legion in the running LDPlayer slot and confirm its ADB device is attached before exploring.")
+        with self._lock:
+            existing = self._explorers.get(instance_id)
+            if existing and existing.thread and existing.thread.is_alive():
+                return self.explore_status(instance_id)
+            worker = _ExplorationWorker(
+                instance_id=instance_id, adb_path=adb_path, adb_serial=serial,
+            )
+            thread = threading.Thread(
+                target=self._run_exploration, args=(worker,),
+                name=f"monkey-explore-{instance_id[:8]}", daemon=True,
+            )
+            worker.thread = thread
+            self._explorers[instance_id] = worker
+            thread.start()
+        return self.explore_status(instance_id)
+
+    def explore_status(self, instance_id: str) -> dict[str, Any]:
+        with self._lock:
+            worker = self._explorers.get(instance_id)
+            if worker is None:
+                return {
+                    "instance_id": instance_id, "active": False, "state": "idle",
+                    "targets_total": len(EXPLORE_TARGETS), "targets_visited": 0,
+                    "targets_skipped": 0, "screens_saved": 0, "buttons_saved": 0,
+                }
+            return {
+                "instance_id": worker.instance_id,
+                "active": bool(worker.thread and worker.thread.is_alive()),
+                "state": worker.state,
+                "targets_total": worker.targets_total,
+                "targets_visited": worker.targets_visited,
+                "targets_skipped": worker.targets_skipped,
+                "screens_saved": worker.screens_saved,
+                "buttons_saved": worker.buttons_saved,
+                "current_target": worker.current_target,
+                "last_error": worker.last_error,
+                "started_at": worker.started_at,
+                "finished_at": worker.finished_at,
+            }
 
     def status(self, instance_id: str | None = None) -> dict[str, Any]:
         with self._lock:
@@ -549,21 +897,39 @@ class AutoHarvester:
 
     def gallery(self, limit: int = 30) -> dict[str, Any]:
         screens: list[dict[str, Any]] = []
+        seen_screen_buckets: set[str] = set()
         for sidecar in sorted(self.screens_dir.glob("*.json"), key=lambda item: item.stat().st_mtime, reverse=True):
             try:
                 data = json.loads(sidecar.read_text(encoding="utf-8"))
-                if not (self.screens_dir / str(data.get("screen_file", ""))).is_file():
+                screen_file = str(data.get("screen_file", ""))
+                if not (self.screens_dir / screen_file).is_file():
                     continue
+                screen_bucket = str(
+                    data.get("screen_bucket")
+                    or self._screen_buckets_by_file.get(screen_file)
+                    or data.get("fingerprint", "")
+                )
+                if screen_bucket and screen_bucket in seen_screen_buckets:
+                    continue
+                if screen_bucket:
+                    seen_screen_buckets.add(screen_bucket)
+                data["screen_bucket"] = screen_bucket
                 screens.append(data)
             except (OSError, ValueError, TypeError):
                 continue
             if len(screens) >= max(1, min(int(limit), 100)):
                 break
-        button_map: dict[str, dict[str, Any]] = {}
+        button_map: dict[tuple[str, str], dict[str, Any]] = {}
         for screen in screens:
+            bucket = str(screen.get("screen_bucket") or screen.get("fingerprint", ""))
             for button in screen.get("buttons", []):
-                button_map.setdefault(button["file"], {
+                normalized = _normalized_button_label(button.get("label", ""))
+                key = (normalized, bucket)
+                if not normalized:
+                    continue
+                button_map.setdefault(key, {
                     **button,
+                    "screen_bucket": bucket,
                     "instance_id": screen["instance_id"],
                     "captured_at": screen["captured_at"],
                 })

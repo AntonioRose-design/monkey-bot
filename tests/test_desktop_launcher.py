@@ -129,6 +129,16 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         self.assertIn("pywebview", requirements)
         self.assertIn("pytesseract", requirements)
         self.assertIn("frameless=True", launcher)
+        self.assertIn("resizable=True", launcher)
+        self.assertIn("fullscreen=False", launcher)
+        self.assertIn("width=1360", launcher)
+        self.assertIn("height=840", launcher)
+        self.assertIn("min_size=(960, 640)", launcher)
+        self.assertIn("TargetPath = $PythonwPath", shortcut_script)
+        self.assertIn("Arguments = '-m app.desktop_launcher'", shortcut_script)
+        self.assertIn(".venv\\Scripts\\pythonw.exe", shortcut_script)
+        self.assertIn("venv\\Scripts\\pythonw.exe", shortcut_script)
+        self.assertIn("PYTHONW_EXE", shortcut)
         self.assertIn("_apply_windows_window_icon", launcher)
         self.assertIn("monkeybot.ico", launcher)
         self.assertIn("ensure_desktop_icons", launcher)
@@ -150,6 +160,24 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         self.assertIn("api('/api/logs'", html)
         self.assertNotIn("#00ff00", html.lower())
         self.assertNotIn("#008000", html.lower())
+
+    def test_desktop_shortcut_prefers_dot_venv_pythonw_then_falls_back_to_venv(self):
+        from app.desktop_launcher import _preferred_pythonw
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            legacy = root / "venv" / "Scripts" / "pythonw.exe"
+            preferred = root / ".venv" / "Scripts" / "pythonw.exe"
+            legacy.parent.mkdir(parents=True)
+            preferred.parent.mkdir(parents=True)
+            legacy.touch()
+            preferred.touch()
+
+            self.assertEqual(_preferred_pythonw(root), preferred)
+            preferred.unlink()
+            self.assertEqual(_preferred_pythonw(root), legacy)
+            legacy.unlink()
+            self.assertIsNone(_preferred_pythonw(root))
 
     def test_pillow_icon_generator_creates_multisize_ico_and_page_favicon(self):
         from app.desktop_icon import ensure_desktop_icons

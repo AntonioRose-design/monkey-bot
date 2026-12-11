@@ -3,7 +3,9 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from fastapi.testclient import TestClient
+from app.database import connect
 from app.main import app
 
 class RegistryTests(unittest.TestCase):
@@ -24,6 +26,59 @@ class RegistryTests(unittest.TestCase):
         response = self.client.patch('/api/instances/' + instance_id + '/status',
                                      json={'status': 'online'})
         self.assertEqual(response.status_code, 200)
+
+    def test_auto_explore_rejects_unsupported_emulator_provider(self):
+        instance = self.client.post('/api/instances', json={'name': 'android-no-explore'}).json()
+        response = self.client.post('/api/instances/' + instance['id'] + '/explore')
+        self.assertEqual(response.status_code, 409)
+        self.assertIn('LDPlayer', response.json()['detail'])
+
+    def test_auto_explore_starts_for_running_ldplayer_and_uses_instance_metadata(self):
+        instance = self.client.post('/api/instances', json={'name': 'ldplayer-explore'}).json()
+        with connect() as db:
+            db.execute("""UPDATE android_instances
+                SET emulator_engine='LDPlayer', emulator_index=7,
+                    console_path='C:/LDPlayer/ldconsole.exe', emulator_state='running'
+                WHERE id=?""", (instance['id'],))
+
+        with patch('app.main.harvester.start_exploration', return_value={
+            'instance_id': instance['id'], 'active': True, 'state': 'running',
+            'targets_total': 14, 'targets_visited': 0, 'targets_skipped': 0,
+            'screens_saved': 0, 'buttons_saved': 0,
+        }) as start:
+            response = self.client.post('/api/instances/' + instance['id'] + '/explore')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()['active'])
+        self.assertEqual(response.json()['targets_total'], 14)
+        self.assertEqual(start.call_count, 1)
+        self.assertEqual(start.call_args.args[0], instance['id'])
+        self.assertEqual(start.call_args.args[1], 'C:/LDPlayer/ldconsole.exe')
+        self.assertEqual(start.call_args.args[2], 7)
+
+    def test_auto_explore_requires_running_emulator_state(self):
+        instance = self.client.post('/api/instances', json={'name': 'ldplayer-stopped'}).json()
+        with connect() as db:
+            db.execute("""UPDATE android_instances
+                SET emulator_engine='LDPlayer', emulator_index=2,
+                    console_path='C:/LDPlayer/ldconsole.exe', emulator_state='stopped'
+                WHERE id=?""", (instance['id'],))
+        with patch('app.main.harvester.start_exploration') as start:
+            response = self.client.post('/api/instances/' + instance['id'] + '/explore')
+        self.assertEqual(response.status_code, 409)
+        self.assertIn('Launch the emulator', response.json()['detail'])
+        start.assert_not_called()
+
+    def test_auto_explore_status_endpoint_returns_worker_progress(self):
+        with patch('app.main.harvester.explore_status', return_value={
+            'instance_id': 'test-slot', 'active': False, 'state': 'completed',
+            'targets_total': 14, 'targets_visited': 11, 'targets_skipped': 3,
+            'screens_saved': 8, 'buttons_saved': 12,
+        }) as status:
+            response = self.client.get('/api/harvester/explore-status?instance_id=test-slot')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['targets_visited'], 11)
+        status.assert_called_once_with('test-slot')
 
     def test_api_rejects_missing_token(self):
         response = TestClient(app).get('/api/accounts')

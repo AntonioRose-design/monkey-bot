@@ -795,6 +795,36 @@ def start_harvester(payload: HarvesterStart):
         raise HTTPException(502, str(exc)) from exc
 
 
+@app.post('/api/instances/{instance_id}/explore')
+def explore_instance(instance_id: str):
+    """Start OCR-guided, allowlist-only menu and colony-building exploration."""
+    with connect() as db:
+        row = db.execute('''SELECT id,name,emulator_engine,emulator_index,adb_port,
+            console_path,emulator_state FROM android_instances WHERE id=?''',
+            (instance_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, 'Android emulator instance not found')
+    if row['emulator_engine'] != 'LDPlayer' or row['emulator_index'] is None or not row['console_path']:
+        raise HTTPException(409, 'Auto-Explore is currently supported for discovered LDPlayer slots only.')
+    if row['emulator_state'] != 'running':
+        raise HTTPException(409, 'Launch the emulator and Ant Legion before starting Auto-Explore.')
+    try:
+        return harvester.start_exploration(
+            row['id'], row['console_path'], int(row['emulator_index']), row['adb_port'],
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(502, 'ADB could not start menu exploration.') from exc
+
+
+@app.get('/api/harvester/explore-status')
+def get_explore_status(instance_id: str):
+    return harvester.explore_status(instance_id)
+
+
 @app.post('/api/harvester/{instance_id}/stop')
 def stop_harvester(instance_id: str):
     return harvester.stop(instance_id)
