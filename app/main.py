@@ -26,6 +26,7 @@ from .emulator_scanner import (WINDOWS_ONLY, launch_ldplayer_instance, scan_host
 from .network_guard import refresh_direct_pc_states
 from .execution_logs import record_execution_log
 from .auto_harvester import AutoHarvester
+from .rotation_scheduler import rotation_scheduler
 
 _STARTUP_DISCOVERY_ATTEMPTED = False
 harvester = AutoHarvester()
@@ -121,6 +122,9 @@ async def start_automation_scheduler():
 @app.on_event('shutdown')
 async def stop_automation_scheduler():
     harvester.stop_all()
+    rotation_scheduler.stop()
+    from .runtime_worker import direct_runtime_manager
+    direct_runtime_manager.stop_all()
     task = getattr(app.state, 'automation_scheduler_task', None)
     if task is not None:
         task.cancel()
@@ -172,6 +176,15 @@ class ActivityCreate(BaseModel):
 class HarvesterStart(BaseModel):
     instance_id: str = Field(min_length=1, max_length=120)
     interval_seconds: float = Field(default=2.0, ge=1.0, le=15.0)
+
+
+class RotationStart(BaseModel):
+    instance_ids: list[str] = Field(min_length=1, max_length=100)
+    max_concurrent_slots: int = Field(default=3, ge=1, le=6)
+
+
+class RotationPause(BaseModel):
+    paused: bool
 
 @app.get('/health')
 def health():
@@ -438,13 +451,14 @@ def launch_instance(instance_id: str, background_tasks: BackgroundTasks):
 
 @app.post('/api/instances/{instance_id}/start-bot')
 def start_instance_bot(instance_id: str):
-    """Queue enabled nest routines for this slot; a separate Android agent executes claimed tasks."""
-    record_execution_log(instance_id, "Bot Control", "INFO", "Start Bot requested; validating nest, network guard, and due routines.")
+    """Start enabled routines for the linked nest or the slot's standalone profile."""
+    record_execution_log(instance_id, "Bot Control", "INFO", "Start Bot requested; validating profile, network guard, and due routines.")
     current = datetime.now(timezone.utc)
     ts = current.isoformat()
     with connect() as db:
         refresh_direct_pc_states(db)
-        instance = db.execute("SELECT id,name,status,bot_enabled FROM android_instances WHERE id=?", (instance_id,)).fetchone()
+        instance = db.execute("""SELECT id,name,status,bot_enabled,emulator_engine,emulator_index,
+            adb_port,console_path FROM android_instances WHERE id=?""", (instance_id,)).fetchone()
         if not instance:
             raise HTTPException(404, 'Android emulator instance not found')
         if instance['status'] != 'online':
@@ -453,15 +467,21 @@ def start_instance_bot(instance_id: str):
             COALESCE(NULLIF(ac.account_reference,''),ac.id) AS nest_id,ac.label AS nest_label
             FROM assignments a JOIN accounts ac ON ac.id=a.account_id
             WHERE a.instance_id=? AND a.released_at IS NULL""", (instance_id,)).fetchone()
-        if not assignment:
-            raise HTTPException(409, 'Assign an AccountMaster nest to this emulator before starting its bot queue.')
+        if assignment:
+            profile_nest_id = assignment['nest_id']
+            nest_label = assignment['nest_label']
+        else:
+            if instance['emulator_engine'] != 'LDPlayer' or instance['emulator_index'] is None:
+                raise HTTPException(409, 'Standalone Matrix profiles are available only for discovered LDPlayer slots.')
+            profile_nest_id = 'instance:' + instance_id
+            nest_label = instance['name']
         guard = db.execute("SELECT connected,checked_at FROM network_guard_states WHERE instance_id=?", (instance_id,)).fetchone()
         checked = datetime.fromisoformat(guard['checked_at'].replace('Z', '+00:00')) if guard else None
         age = (current-checked).total_seconds() if checked else None
         if not guard or not guard['connected'] or age is None or age < 0 or age > 90:
             raise HTTPException(409, 'Network Guard is not freshly verified. Bot queue remains paused.')
         db.execute("UPDATE android_instances SET bot_enabled=1,updated_at=? WHERE id=?", (ts, instance_id))
-        profiles = db.execute("SELECT * FROM nest_routine_profiles WHERE nest_id=? AND enabled=1", (assignment['nest_id'],)).fetchall()
+        profiles = db.execute("SELECT * FROM nest_routine_profiles WHERE nest_id=? AND enabled=1", (profile_nest_id,)).fetchall()
         queued = []
         for profile in profiles:
             key = profile['routine_key']
@@ -476,29 +496,45 @@ def start_instance_bot(instance_id: str):
                 except (TypeError, ValueError):
                     pass
             active = db.execute("""SELECT id FROM automation_tasks WHERE nest_id=? AND routine_key=?
-                AND status IN ('queued','claimed','running') LIMIT 1""", (assignment['nest_id'], key)).fetchone()
+                AND status IN ('queued','claimed','running') LIMIT 1""", (profile_nest_id, key)).fetchone()
             if active:
                 continue
             task_id = str(uuid4())
             db.execute("""INSERT INTO automation_tasks
                 (id,nest_id,routine_key,instance_id,status,payload_json,attempt_count,max_attempts,created_at,updated_at,available_at)
                 VALUES(?,?,?,?,'queued',?,0,3,?,?,?)""",
-                (task_id, assignment['nest_id'], key, instance_id,
-                 '{"source":"start_bot_button","dispatch":"agent_required"}', ts, ts, ts))
+                (task_id, profile_nest_id, key, instance_id,
+                 '{"source":"start_bot_button","dispatch":"desktop_or_agent"}', ts, ts, ts))
             queued.append(key)
+    from .runtime_worker import start_direct_runtime
+    runtime = start_direct_runtime(instance_id)
+    execution_started = bool(runtime.get("active"))
+    if execution_started:
+        try:
+            harvester.start(instance_id, instance["console_path"], int(instance["emulator_index"]),
+                            instance["adb_port"], interval_seconds=2.0)
+        except Exception as exc:
+            record_execution_log(instance_id, "Auto-Capture & Learn", "WARN",
+                                 f"Automatic template harvesting could not start: {exc}")
     record_execution_log(instance_id, "Bot Control", "SUCCESS",
-        f"Start Bot enabled this slot and queued {len(queued)} due routine(s).")
+        f"Start Bot enabled this slot and queued {len(queued)} due routine(s); "
+        + ("direct Windows ADB runtime started." if execution_started else "tasks remain available for a compatible runtime agent."))
     return {'instance_id': instance_id, 'instance_name': instance['name'],
-            'nest_id': assignment['nest_id'], 'nest_label': assignment['nest_label'],
+            'nest_id': profile_nest_id, 'nest_label': nest_label,
+            'profile_scope': 'nest' if assignment else 'instance',
             'queued_count': len(queued), 'queued_routines': queued,
-            'status': 'queued' if queued else 'idle', 'bot_enabled': True,
-            'execution_started': False,
-            'message': 'Routines are queued for an installed Android agent. This release does not include a game-input executor.'}
-
+            'status': 'running' if execution_started else ('queued' if queued else 'idle'),
+            'bot_enabled': True, 'execution_started': execution_started,
+            'execution_mode': runtime.get("mode"),
+            'message': ('Direct Windows ADB execution is active for this LDPlayer slot.' if execution_started else
+                        'Routines are queued for a compatible runtime agent.')}
 
 @app.post('/api/instances/{instance_id}/stop-bot')
 def stop_instance_bot(instance_id: str):
-    """Cancel pending bot work and revoke active leases for one emulator slot."""
+    """Cancel pending work and stop the matching local ADB runtime worker."""
+    from .runtime_worker import stop_direct_runtime
+    if not stop_direct_runtime(instance_id, timeout=25.0):
+        raise HTTPException(409, "The direct ADB worker did not finish its current action; the emulator was not closed.")
     ts = now()
     with connect() as db:
         exists = db.execute("SELECT id FROM android_instances WHERE id=?", (instance_id,)).fetchone()
@@ -564,6 +600,34 @@ def stop_emulator(instance_id: str):
         'bot_enabled': False,
         'message': 'The automation queue is stopped and the native LDPlayer instance was asked to close.',
     }
+
+
+@app.post('/api/rotation/start')
+def start_rotation(payload: RotationStart):
+    try:
+        return rotation_scheduler.start(payload.instance_ids, payload.max_concurrent_slots)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@app.post('/api/rotation/pause')
+def pause_rotation(payload: RotationPause):
+    try:
+        return rotation_scheduler.pause(payload.paused)
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@app.post('/api/rotation/stop')
+def stop_rotation():
+    return rotation_scheduler.stop()
+
+
+@app.get('/api/rotation/status')
+def get_rotation_status():
+    return rotation_scheduler.status()
 
 
 @app.get('/api/harvester/status')

@@ -67,6 +67,15 @@ main{padding:13px;max-width:2100px;margin:0 auto}
 .fleet-actions{display:grid;grid-template-columns:1fr 62px;gap:6px}
 .fleet-actions button{font-size:10px;padding:7px 6px}
 .selected-bar{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:9px}
+.rotation-controls{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:8px 0}
+.rotation-controls .slot-stepper{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:9px;padding:8px 9px;background:#0a0e15;border:1px solid #293344;border-radius:8px;color:var(--muted);font-size:10px}
+.slot-stepper input{width:68px}
+.rotation-controls button{font-size:10px;padding:7px 6px}
+.rotation-summary{font-size:9px;color:var(--muted);margin:0 0 9px;min-height:14px}
+.rotation-badge{font-size:8px;padding:3px 5px;border-radius:5px;border:1px solid rgba(250,204,21,.32);background:rgba(250,204,21,.08);color:#fde68a;white-space:nowrap}
+.rotation-badge.queued{border-color:#3b4658;background:#171e2a;color:#cbd5e1}
+.rotation-badge.cooldown{border-color:rgba(103,213,237,.3);background:rgba(103,213,237,.07);color:#a5f3fc}
+.rotation-badge.error{border-color:rgba(251,113,133,.4);background:rgba(251,113,133,.08);color:#fda4af}
 .selected-bar strong{font-size:12px}
 .nest-row{display:grid;grid-template-columns:1fr auto;gap:6px;margin-bottom:9px}
 .nest-row select{width:100%}
@@ -157,9 +166,16 @@ main{padding:13px;max-width:2100px;margin:0 auto}
     <div class="panel-head"><div><span class="upper">01 · Fleet Control</span><h2>Named LDPlayer Fleet</h2><p>LDPlayer14 + LDPlayer9 · validated list2 inventory</p></div><div class="panel-tools"><button id="scanFleet">Scan PC</button></div></div>
     <div class="kpis"><div class="kpi"><small>Named slots</small><strong id="fleetTotal">—</strong></div><div class="kpi"><small>Running</small><strong id="fleetRunning">—</strong></div><div class="kpi"><small>Bot active</small><strong id="fleetBots">—</strong></div></div>
     <div class="panel-body">
-     <div class="selected-bar"><span class="small">Select a slot for Matrix + Screen Mirror</span><button class="ghost" id="runSelected">Launch selected sequentially</button></div>
+     <div class="selected-bar"><span class="small">Check slots to add them to the unattended queue</span><span class="tag goldtag">31 SLOTS SUPPORTED</span></div>
+     <div class="rotation-controls">
+      <label class="slot-stepper"><span>Max Concurrent Slots (1–6)</span><input id="maxConcurrentSlots" type="number" min="1" max="6" step="1" value="3"></label>
+      <button class="primary" id="startRotation">Start Rotation Queue</button>
+      <button id="pauseRotation">Pause Rotation</button>
+      <button class="ghost" id="stopRotation">Stop Rotation</button>
+     </div>
+     <div id="rotationSummary" class="rotation-summary">Rotation queue is idle. Select one or more LDPlayer instances above.</div>
      <div id="fleetList" class="fleet-list"><div class="empty">Connect to the local API to scan named emulator instances.</div></div>
-     <div class="notice">Multi-select launches selected Windows VMs one by one. It does not rotate accounts automatically. Routine execution still requires a compatible Android runtime agent.</div>
+     <div class="notice">Direct ADB runs locally on this Windows PC. Ambiguous controls, premium prompts, unverified gathering tiles, and human-confirmation routines are blocked rather than guessed.</div>
     </div>
    </article>
   </section>
@@ -181,8 +197,8 @@ main{padding:13px;max-width:2100px;margin:0 auto}
     </div>
    </article>
    <article class="panel">
-    <div class="panel-head"><div><span class="upper">Queue Status</span><h2>Enabled Routine Dispatch</h2><p>Due routines queue to an attached Android agent.</p></div><button id="queueSelected" class="primary">Queue Enabled</button></div>
-    <div class="panel-body"><div id="queueNotice" class="notice warning">This build safely manages profiles and queues. It does not yet inject taps or execute in-game routines on its own.</div><div class="small" id="queueSummary">No queue action requested.</div></div>
+    <div class="panel-head"><div><span class="upper">Queue Status</span><h2>Direct ADB Routine Executor</h2><p>Local Windows host input · no external Android agent.</p></div><button id="queueSelected" class="primary">Start Bot</button></div>
+    <div class="panel-body"><div id="queueNotice" class="notice warning">Routine controls are tapped only when OCR and harvested templates identify a safe visible target. Paid prompts and human-confirmation flows are never accepted.</div><div class="small" id="queueSummary">No direct execution requested.</div></div>
    </article>
   </section>
 
@@ -222,8 +238,9 @@ const esc=function(value){return String(value===null||value===undefined?'':value
 const sleep=function(ms){return new Promise(function(resolve){setTimeout(resolve,ms)})};
 let token=sessionStorage.getItem('monkeyBotApiToken')||'';
 let instances=[],accounts=[],assignments=[],selectedInstanceId='',selectedNestId='',profile=null;
-let profileKey='',centerTab='matrix',screenBusy=false,logBusy=false,galleryBusy=false,harvestActive=false;
-let screenTimer=null,logTimer=null,fleetTimer=null,galleryTimer=null;
+let profileKey='',profileScope='instance',centerTab='matrix',screenBusy=false,logBusy=false,galleryBusy=false,harvestActive=false,rotationBusy=false;
+let screenTimer=null,logTimer=null,fleetTimer=null,galleryTimer=null,rotationTimer=null;
+let rotationStatus={active:false,paused:false,max_concurrent_slots:3,slots:[]};
 const rotationSelection=new Set();
 const lockedOptions=new Set(['free_hatchery_only','block_diamond_spend','healing_pool_only','claim_available_only','claim_free_rewards_only','respect_daily_cap','block_paid_actions','avoid_premium_purchases','verified_answer_lookup_only','require_human_confirmation','collection_tile_guard','skip_occupied_tiles','minimum_ocr_confidence']);
 
@@ -267,38 +284,80 @@ async function refreshFleet(){
  byId('fleetBots').textContent=instances.filter(function(item){return item.bot_enabled}).length;
  byId('routineCount').textContent='27 ROUTINES';
 }
+function formatDuration(seconds){
+ if(seconds===null||seconds===undefined||!Number.isFinite(Number(seconds)))return '—';
+ const total=Math.max(0,Math.floor(Number(seconds))),hours=Math.floor(total/3600),minutes=Math.floor((total%3600)/60);
+ return hours?hours+'h '+String(minutes).padStart(2,'0')+'m':minutes+'m';
+}
+function rotationSlot(id){return (rotationStatus.slots||[]).find(function(slot){return slot.instance_id===id})||null}
 function renderFleet(){
  const root=byId('fleetList');
  if(!instances.length){root.innerHTML='<div class="empty">No named LDPlayer instances found. Select Scan PC to run list2 discovery.</div>';return}
  root.innerHTML=instances.map(function(item){
   const version=(String(item.name).match(/^\[LD(\d+)\]/)||[])[1]||'LD';
+  const slot=rotationSlot(item.id);let queueBadge='';
+  if(slot){
+   const state=slot.state||'queued';
+   const label=state==='running'?'RUNNING SLOT '+(slot.running_slot||1)+'/'+rotationStatus.max_concurrent_slots:
+    state==='queued'?'QUEUED #'+(slot.queue_position||'—'):
+    state==='cooldown'?'COOLDOWN '+formatDuration(slot.cooldown_seconds):state.toUpperCase();
+   queueBadge='<span class="rotation-badge '+(state==='queued'?'queued':state==='cooldown'?'cooldown':state==='error'?'error':'')+'">'+esc(label)+'</span>';
+  }
   return '<article class="fleet-card '+(item.id===selectedInstanceId?'selected':'')+'" data-select-instance="'+esc(item.id)+'">'+
-   '<div class="fleet-top"><input type="checkbox" data-rotation="'+esc(item.id)+'" '+(rotationSelection.has(item.id)?'checked':'')+' title="Add this instance to the sequential launch selection">'+
+   '<div class="fleet-top"><input type="checkbox" data-rotation="'+esc(item.id)+'" '+(rotationSelection.has(item.id)?'checked':'')+' title="Add this instance to the rotation queue">'+
    '<div class="fleet-title">'+esc(item.name)+'</div><span class="tag '+(isRunning(item)?'running':'')+'">'+(isRunning(item)?'RUNNING':'STOPPED')+'</span></div>'+
-   '<div class="fleet-meta"><span class="tag goldtag">LD'+esc(version)+'</span><span class="tag">'+esc(item.adb_port?'ADB '+item.adb_port:'ADB —')+'</span><span class="tag">'+(item.bot_enabled?'BOT ON':'BOT OFF')+'</span></div>'+
+   '<div class="fleet-meta"><span class="tag goldtag">LD'+esc(version)+'</span><span class="tag">'+esc(item.adb_port?'ADB '+item.adb_port:'ADB —')+'</span><span class="tag">'+(item.bot_enabled?'BOT ON':'BOT OFF')+'</span>'+queueBadge+'</div>'+
    '<div class="fleet-actions"><button class="primary" data-launch="'+esc(item.id)+'">Launch & Run</button><button class="stop" data-stop="'+esc(item.id)+'">Stop</button></div></article>';
  }).join('');
 }
+async function refreshRotationStatus(){
+ if(rotationBusy||!token||document.hidden)return;rotationBusy=true;
+ try{
+  rotationStatus=await api('/api/rotation/status');
+  const active=!!rotationStatus.active,paused=!!rotationStatus.paused;
+  byId('pauseRotation').textContent=paused?'Resume Rotation':'Pause Rotation';
+  byId('pauseRotation').disabled=!active;byId('stopRotation').disabled=!active;
+  byId('rotationSummary').textContent=active?
+   (paused?'Rotation paused · ':'Rotation active · ')+(rotationStatus.active_count||0)+'/'+rotationStatus.max_concurrent_slots+' slots running · '+rotationStatus.selected_count+' selected · cycle '+rotationStatus.cycle:
+   'Rotation queue is idle.'+(rotationStatus.last_error?' Last error: '+rotationStatus.last_error:'');
+  renderFleet();
+ }catch(error){byId('rotationSummary').textContent='Rotation status unavailable: '+error.message}
+ finally{rotationBusy=false}
+}
 function renderNestControls(){
  const select=byId('nestSelect'),assignment=currentAssignment();
- const linked=assignedAccount();
- select.innerHTML='<option value="">'+(linked?esc(linked.label)+' · linked':'Choose a nest account to link')+'</option>'+
+ const linked=assignedAccount(),instance=currentInstance();
+ select.innerHTML='<option value="">'+(linked?esc(linked.label)+' · linked':'Choose a nest account to link (optional)')+'</option>'+
  accounts.map(function(account){return '<option value="'+esc(account.id)+'">'+esc(account.label)+(account.game_server?' · '+esc(account.game_server):'')+'</option>'}).join('');
  byId('linkNest').textContent=assignment?'Nest Linked':'Link Nest';
  byId('linkNest').disabled=!!assignment;
- byId('selectedSlotLabel').textContent=currentInstance()?currentInstance().name:'No slot selected';
- byId('selectedSlotState').textContent=currentInstance()?(isRunning(currentInstance())?'RUNNING':'STOPPED'):'STANDBY';
- byId('profileSubtitle').textContent=linked?'Routine configuration for '+linked.label:'Assign a mirrored nest account to configure its routine profile.';
+ byId('selectedSlotLabel').textContent=instance?instance.name:'No slot selected';
+ byId('selectedSlotState').textContent=instance?(isRunning(instance)?'RUNNING':'STOPPED'):'STANDBY';
  if(assignment&&linked){
-  selectedNestId=linked.account_reference||linked.id;
-  const key=selectedInstanceId+'|'+selectedNestId;
+  profileScope='nest';selectedNestId=linked.account_reference||linked.id;
+  byId('profileSubtitle').textContent='Routine configuration for linked nest '+linked.label+'.';
+ }else if(instance){
+  profileScope='instance';selectedNestId=instance.id;
+  byId('profileSubtitle').textContent='Standalone per-slot Matrix for '+instance.name+'. Link a nest later to use shared nest settings.';
+ }else{
+  selectedNestId='';profileScope='instance';
+  byId('profileSubtitle').textContent='Select an LDPlayer slot to configure its Matrix.';
+ }
+ const key=profileScope+'|'+selectedInstanceId+'|'+selectedNestId;
+ if(instance&&selectedNestId){
   if(key!==profileKey)loadProfile().catch(function(e){profileKey='';toast('Profile: '+e.message)});
  }else{
-  selectedNestId='';
-  if(profileKey!==''){profileKey='';profile=null;}
-  if(!profile){byId('routineList').innerHTML='<div class="empty">No nest is linked to this emulator. Choose an account above and select Link Nest to load its 27 routine profiles.</div>';byId('executionRules').innerHTML='<div class="empty">Link a nest account to edit script rules and sleep windows.</div>'}
+  profileKey='';profile=null;
+  byId('routineList').innerHTML='<div class="empty">Select an LDPlayer slot to load its 27 routine profiles.</div>';
+  byId('executionRules').innerHTML='<div class="empty">Select a slot to edit Script Rules & Sleep.</div>';
  }
 }
+function profileEndpoint(){
+ return profileScope==='instance'
+  ? '/api/instances/'+encodeURIComponent(selectedNestId)+'/routines'
+  : '/api/nests/'+encodeURIComponent(selectedNestId)+'/routines';
+}
+
 function renderScreenSelect(){
  const select=byId('screenInstance');const previous=select.value;
  const running=instances.filter(isRunning);
@@ -312,12 +371,13 @@ async function selectInstance(id){
 }
 async function loadProfile(){
  if(!selectedNestId){return}
- const key=selectedInstanceId+'|'+selectedNestId;
+ const key=profileScope+'|'+selectedInstanceId+'|'+selectedNestId;
  if(profileKey===key)return;
  profileKey=key;
- try{profile=await api('/api/nests/'+encodeURIComponent(selectedNestId)+'/routines');renderRoutines();renderExecutionRules();}
+ try{profile=await api(profileEndpoint());renderRoutines();renderExecutionRules();}
  catch(error){profileKey='';throw error}
 }
+
 const selectOptions={
  troop_tier:Array.from({length:14},function(_v,index){return 'T'+(index+1)}),
  troop_type:['Melee','Ranged','Haste','Mover'],
@@ -396,9 +456,9 @@ function collectProfile(){
  return {routines:routines,execution_rules:rules};
 }
 async function saveProfile(){
- if(!selectedNestId||!profile){toast('Link a nest account before saving routine settings.');return}
+ if(!selectedNestId||!profile){toast('Select an LDPlayer slot before saving routine settings.');return}
  const payload=collectProfile();
- try{profile=await api('/api/nests/'+encodeURIComponent(selectedNestId)+'/routines',{method:'PUT',body:JSON.stringify(payload)});renderRoutines();renderExecutionRules();byId('profileStatus').textContent='Saved '+new Date().toLocaleTimeString();toast('Routine matrix and script rules saved for '+profile.nest_label+'.')}
+ try{profile=await api(profileEndpoint(),{method:'PUT',body:JSON.stringify(payload)});renderRoutines();renderExecutionRules();byId('profileStatus').textContent='Saved '+new Date().toLocaleTimeString();toast('Routine matrix and script rules saved for '+profile.nest_label+'.')}
  catch(error){toast('Save failed: '+error.message)}
 }
 async function linkNest(){
@@ -427,8 +487,8 @@ async function launchAndRun(id){
  try{
   const queue=await api('/api/instances/'+encodeURIComponent(id)+'/start-bot',{method:'POST'});
   byId('queueNotice').textContent=queue.message||('Queued '+queue.queued_count+' routine(s).');
-  byId('queueSummary').textContent=queue.queued_count+' due routine(s) queued. Android-agent execution is separate from this desktop app.';
-  toast('Ant Legion is open. '+queue.queued_count+' routine(s) queued.');
+  byId('queueSummary').textContent=queue.queued_count+' due routine(s) queued. '+(queue.execution_started?'Direct Windows ADB runtime is active.':'External-agent queue mode is active.');
+  toast(queue.execution_started?'Ant Legion is open. Direct ADB runtime started.':'Ant Legion is open. '+queue.queued_count+' routine(s) queued.');
  }catch(error){
   byId('queueNotice').textContent='Emulator is running, but the routine queue was not started: '+error.message;
   toast('Ant Legion launched. Queue remains paused: '+error.message);
@@ -440,14 +500,26 @@ async function stopInstance(id){
 }
 async function queueSelected(){
  if(!selectedInstanceId){toast('Select a fleet slot first.');return}
- try{const result=await api('/api/instances/'+encodeURIComponent(selectedInstanceId)+'/start-bot',{method:'POST'});byId('queueSummary').textContent=result.queued_count+' routine(s) queued for '+result.instance_name+'.';byId('queueNotice').textContent=result.message;toast(result.message)}
+ try{const result=await api('/api/instances/'+encodeURIComponent(selectedInstanceId)+'/start-bot',{method:'POST'});byId('queueSummary').textContent=result.queued_count+' routine(s) queued for '+result.instance_name+'. '+(result.execution_started?'Direct Windows ADB executor active.':'External agent mode.');byId('queueNotice').textContent=result.message;toast(result.message)}
  catch(error){byId('queueNotice').textContent='Queue blocked: '+error.message;toast(error.message)}
 }
-async function runSelected(){
- const selected=Array.from(rotationSelection);
- if(!selected.length){toast('Check one or more fleet boxes to launch sequentially.');return}
- for(const id of selected){try{await launchAndRun(id)}catch(error){toast(error.message);break}}
+async function startRotation(){
+ const ids=Array.from(rotationSelection),max=Number(byId('maxConcurrentSlots').value);
+ if(!ids.length){toast('Check one or more LDPlayer instances before starting rotation.');return}
+ if(!Number.isInteger(max)||max<1||max>6){toast('Max Concurrent Slots must be a whole number from 1 to 6.');return}
+ try{rotationStatus=await api('/api/rotation/start',{method:'POST',body:JSON.stringify({instance_ids:ids,max_concurrent_slots:max})});await refreshRotationStatus();toast('Rotation queue started for '+ids.length+' LDPlayer slot(s).')}
+ catch(error){toast('Rotation could not start: '+error.message)}
 }
+async function toggleRotationPause(){
+ if(!rotationStatus.active){toast('No rotation queue is active.');return}
+ try{rotationStatus=await api('/api/rotation/pause',{method:'POST',body:JSON.stringify({paused:!rotationStatus.paused})});await refreshRotationStatus();toast(rotationStatus.paused?'Rotation paused safely.':'Rotation resumed.')}
+ catch(error){toast(error.message)}
+}
+async function stopRotation(){
+ try{rotationStatus=await api('/api/rotation/stop',{method:'POST'});await refreshRotationStatus();toast('Rotation stop requested; active slots are closing.')}
+ catch(error){toast(error.message)}
+}
+
 async function refreshScreen(){
  if(document.hidden)return;
  const id=byId('screenInstance').value||selectedInstanceId;const item=instances.find(function(row){return row.id===id});
@@ -481,7 +553,7 @@ async function updateHarvesterStatus(){
   harvestActive=!!status.active;byId('harvestToggle').checked=harvestActive;
   byId('harvestCounts').textContent=(status.screens_harvested||0)+' screens · '+(status.buttons_harvested||0)+' button templates';
   byId('harvestStatus').textContent=harvestActive?'Capturing changed screens every '+status.interval_seconds+' seconds.':(status.last_error||'Screens are harvested only when the image changes.');
-  byId('ocrState').textContent=String(status.ocr_status||'OCR READY').replaceAll('_',' ').toUpperCase();
+  byId('ocrState').textContent=['available','ready'].includes(String(status.ocr_status||'').toLowerCase())?'TESSERACT READY':String(status.ocr_status||'OCR CHECK').replaceAll('_',' ').toUpperCase();
  }catch(error){byId('harvestStatus').textContent=error.message}
 }
 async function toggleHarvest(enabled){
@@ -501,7 +573,7 @@ async function refreshGallery(){
  try{
   const gallery=await api('/api/harvester/gallery?limit=24');
   byId('harvestDirectory').textContent='Local library: '+gallery.directory;
-  byId('ocrState').textContent=String(gallery.ocr_engine||'unknown').replaceAll('_',' ').toUpperCase();
+  byId('ocrState').textContent=String(gallery.ocr_engine||'unknown').toLowerCase()==='ready'?'TESSERACT READY':String(gallery.ocr_engine||'unknown').replaceAll('_',' ').toUpperCase();
   if(!gallery.screens.length)byId('screenGallery').innerHTML='<div class="empty">No changed screens harvested yet.</div>';
   else{
    byId('screenGallery').innerHTML=gallery.screens.map(function(item,index){
@@ -519,8 +591,9 @@ function startPolling(){
  if(screenTimer)clearInterval(screenTimer);if(logTimer)clearInterval(logTimer);if(fleetTimer)clearInterval(fleetTimer);
  screenTimer=setInterval(function(){refreshScreen()},1500);
  logTimer=setInterval(function(){refreshLogs();updateHarvesterStatus()},2000);
- fleetTimer=setInterval(function(){refreshFleet().catch(function(){})},6000);
+ fleetTimer=setInterval(function(){refreshFleet().catch(function(){});refreshRotationStatus()},6000);
  galleryTimer=setInterval(function(){refreshGallery()},6000);
+ rotationTimer=setInterval(function(){refreshRotationStatus()},2000);
 }
 function setCenterTab(tab){
  centerTab=tab;document.querySelectorAll('[data-center-tab]').forEach(function(button){button.classList.toggle('active',button.dataset.centerTab===tab)});
@@ -543,10 +616,12 @@ byId('fleetList').addEventListener('click',function(event){
  const stop=event.target.closest('[data-stop]');if(stop){event.stopPropagation();stopInstance(stop.dataset.stop);return}
  const card=event.target.closest('[data-select-instance]');if(card&&!event.target.closest('[data-rotation]'))selectInstance(card.dataset.selectInstance).catch(function(error){toast(error.message)});
 });
-byId('runSelected').addEventListener('click',runSelected);
 byId('linkNest').addEventListener('click',linkNest);
 byId('saveProfile').addEventListener('click',saveProfile);
 byId('queueSelected').addEventListener('click',queueSelected);
+byId('startRotation').addEventListener('click',startRotation);
+byId('pauseRotation').addEventListener('click',toggleRotationPause);
+byId('stopRotation').addEventListener('click',stopRotation);
 byId('screenInstance').addEventListener('change',function(event){if(event.target.value)selectInstance(event.target.value).catch(function(error){toast(error.message)})});
 byId('harvestToggle').addEventListener('change',function(event){toggleHarvest(event.target.checked)});
 byId('refreshGallery').addEventListener('click',refreshGallery);

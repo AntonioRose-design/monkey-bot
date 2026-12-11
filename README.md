@@ -20,7 +20,7 @@ The current core includes:
 
 The host heartbeat and Android runtime heartbeat are intentionally separate: a host check-in does not verify that Android itself is running. Neither heartbeat client controls the game.
 
-**Not implemented yet:** Android VM provisioning, automatic instance lifecycle control, persistent rotation queues/workers, per-instance VPN integration, and scheduling/notification workers. Hosting is not assumed to be provisioned. No live VPS or Android instance has been verified.
+**Still out of scope:** provisioning remote Android VMs, per-instance VPN configuration, and cloud-hosted scheduling/notification workers. The direct ADB runtime and bounded LDPlayer rotation described below run locally on the Windows desktop host; they do not provision or verify remote Android infrastructure.
 
 ## MonkeyBot Desktop (Windows, no tunnel)
 
@@ -40,13 +40,21 @@ The shortcut runs `MonkeyBot-Desktop.bat` with the repository as its working dir
 
 ### Auto-Capture & Learn Screens
 
-The right-side Auto-Capture & Learn toggle captures a selected running LDPlayer screen over its own ADB TCP port. Changed screens are fingerprinted and saved under `data\harvested_templates\screens`; OCR matches are cropped to `data\harvested_templates\buttons`, with JSON metadata alongside each screen. The gallery is served by the local authenticated API.
+The right-side capture panel records changed LDPlayer screens and OCR-detected button crops under `data\harvested_templates\screens` and `data\harvested_templates\buttons`. The Windows Desktop direct executor also starts harvesting automatically for a slot while its local runtime is active. Saved button crops are used as a visual cross-check alongside live Tesseract OCR.
 
-The Python OCR wrapper is installed with `requirements-desktop.txt`. **The Tesseract OCR executable is a separate Windows installation** and must also be available on PATH, or pointed to by the `TESSERACT_CMD` environment variable. Without it, screen capture and fingerprinting still work, while OCR status reports that the engine is unavailable.
+The Python OCR wrapper is installed with `requirements-desktop.txt`. The executable is detected from `TESSERACT_CMD`, the current PATH, and the standard `C:\Program Files\Tesseract-OCR\tesseract.exe` / `C:\Program Files (x86)\Tesseract-OCR\tesseract.exe` locations. The dashboard reports **TESSERACT READY** when the executable responds successfully. A separate Tesseract installation is still required; installing the Python wrapper alone does not install the OCR engine.
 
-### Automation boundary
+### Direct Windows ADB runtime
 
-MonkeyBot Desktop provides fleet control, per-nest configuration for all 27 catalog routines, safety settings, live screen mirroring, log streaming, and queue controls. The current automation architecture dispatches queued routine work to a compatible Android runtime agent. It does **not** yet perform its own in-game taps or guarantee game actions from OCR labels alone. Launch & Run opens Ant Legion and attempts to queue enabled, due routines; queue start is blocked until the nest assignment and fresh Network Guard checks pass. The 100% OCR Quiz setting remains human-confirmed and does not auto-submit answers.
+In MonkeyBot Desktop on Windows, **Start Bot** uses the local host runtime to capture screens, inspect OCR/template matches, and issue taps through the selected LDPlayer installation's ADB executable. Each tap and detected screen transition is recorded in the existing `GET /api/logs` stream. The runtime is local-only; it does not require a separate Android agent for supported LDPlayer workflows. API-only / non-Windows modes can continue to use the existing external-agent task queue.
+
+The runtime is deliberately fail-closed. It hard-blocks diamond/gem purchase prompts, requires an explicit empty/unoccupied marker before gathering, uses free-only evidence for Hatch and Healing, applies randomized `±4px` tap offsets and `0.8–2.2s` pacing, and dismisses verified X/Back popup controls. It does not guess coordinates. The current catalog does **not** mean all 27 routines run fully autonomously: Dark Cavern, quiz submission, rallies, arena, and other unsupported or human-confirmation paths are blocked until a specific safe screen flow is available. The 100% OCR Quiz remains human-confirmed.
+
+### Unattended LDPlayer rotation
+
+Select the fleet slots, set **Max Concurrent Slots** from 1 to 6 (default 3), then choose **Start Rotation Queue**. The scheduler launches up to that number of selected LDPlayer instances concurrently, waits for ADB/Android readiness and the existing 5-second stabilization period, opens Ant Legion, and runs the routines that are both enabled and due. When a slot's ready work completes or it reaches cooldown, the scheduler stops its local runtime and capture worker, then closes that exact VM through its owning `ldconsole.exe quit --index X` command. The next queued slot uses the released concurrency slot. Slots with Auto-Bubble enabled and a verified shield timer nearing the configured threshold are prioritized.
+
+**Pause Rotation** lets the active action unwind and closes the active rotation slots; Resume continues the queue. Stop ends the queue. Live fleet badges show running slot, queue position, cooldown, or error. Rotation is an in-process desktop scheduler, not a cloud service: it runs while MonkeyBot Desktop is open. A slot that cannot safely stop its active ADB worker is not force-closed.
 
 ## Run locally
 
@@ -227,13 +235,12 @@ Bearer-token authentication protects API data routes and API documentation. This
 ## Planned stages
 
 1. Core registry and configuration (implemented).
-2. Browser dashboard (initial local version implemented; syntax fix merged).
-3. Account activity and event tracking (initial logging implemented).
-4. Account and instance lifecycle management (statuses, assignment release/history, and connection diagnostics implemented).
-5. Android runtime provisioning and safe remote access.
-6. Bounded instance rotation with persistent queue/recovery and verified lifecycle control.
-7. Per-instance VPN configuration and health monitoring.
-8. Scheduling, notifications, and additional permitted task workflows.
+2. Browser dashboard and Windows Desktop Control Deck (implemented).
+3. Account activity and event tracking (implemented).
+4. Account and instance lifecycle management (implemented).
+5. Direct Windows ADB execution for supported, verified LDPlayer screen flows (implemented; remaining catalog flows are intentionally fail-closed).
+6. Bounded 1–6 slot LDPlayer rotation with pause/stop, shield-threshold prioritization, and owning-console shutdown (implemented as a local in-process Desktop scheduler).
+7. Remote Android provisioning, per-instance VPN configuration, persistent cloud recovery, and background notifications (future work).
 
 ## Design principles
 
@@ -274,7 +281,7 @@ GNU General Public License v3.0 (GPL-3.0).
 
 Additive SQLite tables now support per-nest routine profiles, queued tasks, host metrics, the latest instance screen thumbnail and per-instance network guard state. The 27 routine keys are returned by GET /api/nests/{nest_id}/routines. A nest must first be mirrored into accounts.account_reference. PUT /api/nests/{nest_id}/routines updates enabled state, task-specific sub-options and cooldown hours (0–720). The in-process scheduler queues enabled routines only when cooldowns have elapsed, an active assignment points to an online instance, and the instance has reported a healthy network state.
 
-The scheduler is a queue producer, not an Android controller. This repository does not include a game UI driver: it does not generate taps, use human-mimic jitter, dismiss pop-ups, reconnect emulators or perform OCR. A separately installed agent must claim and execute work. Gather Resources requires a verified tile ID and occupancy result, and occupied tiles are blocked. Showdown Sweep requires agent-supplied OCR preflight confirming a visible quest, available sweep and sufficient confidence. Hatch and healing settings enforce free-only / no-diamond safeguards.
+This describes the original API/agent queue model. In the Windows Desktop mode, the local Direct ADB Runtime now consumes queued tasks directly using live OCR and harvested button templates, with randomized pacing, popup handling, hard diamond blocks, and strict collection-tile checks. Only supported screen flows are executed; unknown, paid, or human-confirmation flows remain blocked. Outside Windows Desktop, the existing task-claim API remains available for a compatible external runtime agent. Instance-specific routine profiles can be used without linking an AccountMaster nest via GET/PUT /api/instances/{instance_id}/routines.
 
 GET /api/host/capacity reports agent-supplied CPU/RAM and LDPlayer/AVD slot telemetry. Values remain null until a host agent posts to POST /api/hosts/{host_id}/metrics using its one-time host credential. Screen relay uses POST /api/instances/{instance_id}/screen with the instance heartbeat credential and a JPEG/WebP thumbnail up to 512 KiB. GET /api/instances/{instance_id}/screen returns the latest stored frame and agent-reported screen label; no readings or frames are fabricated.
 
@@ -298,7 +305,9 @@ Leave the server window open. Run .\.venv\Scripts\python.exe -m unittest discove
 
 ### New routes
 
-- GET/PUT /api/nests/{nest_id}/routines
+- GET/PUT /api/nests/{nest_id}/routines (shared nest profiles)
+- GET/PUT /api/instances/{instance_id}/routines (auto-created per-LDPlayer profiles; nest link optional)
+- POST /api/rotation/start, POST /api/rotation/pause, POST /api/rotation/stop, GET /api/rotation/status
 - GET /api/tasks and POST /api/tasks/{task_id}/claim, /heartbeat, /complete and /fail
 - GET /api/host/capacity and host-token-protected POST /api/hosts/{host_id}/metrics
 - Instance-token-protected POST /api/instances/{instance_id}/screen and admin-token-protected GET of the same route
