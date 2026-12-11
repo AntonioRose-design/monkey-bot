@@ -246,6 +246,14 @@ def launch_ant_legion(adb_path: str, adb_port: int, timeout: int = 120) -> dict[
     if adb.name.lower() not in {"adb.exe", "adb"} or not adb.is_file():
         raise FileNotFoundError("A verified ADB executable is required.")
     serial = f"127.0.0.1:{int(adb_port)}"
+    try:
+        subprocess.run(
+            [str(adb), "connect", serial], capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=8, check=False,
+            creationflags=_quiet_flags(),
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        pass
 
     def run(*args: str, command_timeout: int = 8) -> str:
         result = subprocess.run(
