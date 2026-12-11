@@ -71,6 +71,16 @@ class EmulatorDiscoveryApiTests(unittest.TestCase):
         self.assertEqual(updated["status"], "provisioning")
         self.assertEqual(updated["emulator_state"], "starting")
 
+    def test_startup_discovery_runs_once_per_process(self):
+        with patch("app.main.WINDOWS_ONLY", True), \
+             patch("app.main._STARTUP_DISCOVERY_ATTEMPTED", False), \
+             patch("app.main.discover_and_register_instances") as discover:
+            with TestClient(app):
+                pass
+            with TestClient(app):
+                pass
+        discover.assert_called_once_with()
+
     def test_discovery_requires_bearer_authentication(self):
         response = TestClient(app).post("/api/instances/discover")
         self.assertEqual(response.status_code, 401)
