@@ -25,19 +25,29 @@ from .emulator_scanner import (
 )
 from .execution_logs import record_execution_log
 from .auto_explorer import (
+    ALLIANCE_HUB_TARGETS,
+    ALLIANCE_SHOP_TABS,
     ARENA_EXCHANGE_SHOP,
     ARENA_MODES,
+    ARENA_RANK_TABS,
     BUILDING_EXPLORATION_TARGETS,
+    COLONY_DRAWER_TARGETS,
     DAILY_QUEST_MILESTONES,
     DAILY_QUEST_TASKS,
     DRAWER_OPENERS,
+    EVENT_CENTER_NAMES,
+    EVENT_CENTER_TABS,
     EXPLORE_TARGETS,
+    EXPLORATION_PATHS,
     RETURN_LABELS,
+    SAFE_NEST_HUD_TARGETS,
     UNSAFE_EXPLORATION_LABELS,
     anchor_to_pixel,
     building_drawer_visible,
     building_go_region,
+    has_red_notification_badge,
     has_spend_hazard,
+    is_monetization_blocked,
     normalize_label,
     normalized_anchor,
     safe_ocr_region,
@@ -107,6 +117,39 @@ CLICKABLE_LABELS = {
 }
 CLICKABLE_LABELS.update({f"t{level}": f"T{level}" for level in range(1, 15)})
 
+# Exact controls from the user-supplied live-game map.
+EXACT_UI_LABELS = (
+    *SAFE_NEST_HUD_TARGETS,
+    *COLONY_DRAWER_TARGETS,
+    *ALLIANCE_HUB_TARGETS,
+    *ALLIANCE_SHOP_TABS,
+    *ARENA_RANK_TABS,
+    *EVENT_CENTER_TABS,
+    *EVENT_CENTER_NAMES,
+    "Event Center", "Quiz", "Hostile", "Irrelevant", "Symbiotic",
+    "OK", "Checkbox", "Daily Reward", "Daily Challenge",
+)
+for _label in EXACT_UI_LABELS:
+    CLICKABLE_LABELS[normalize_label(_label)] = _label
+CLICKABLE_LABELS.update({
+    "specializedant": "Specialized Ant",
+    "quests": "Quests",
+    "build01": "Build (0/1)",
+    "research01": "Research (0/1)",
+    "speed": "Speed ↑",
+    "speedup": "Speed ↑",
+    "rankreward": "Rank Reward",
+    "dailychallenge": "Daily Challenge",
+    "dailyreward": "Daily Reward",
+    "firsttopup": "Spend Block",
+    "timedtopup": "Spend Block",
+    "1sttopuprebate": "Spend Block",
+    "genepass": "Spend Block",
+    "buyboxx1": "Spend Block",
+    "499": "Spend Block",
+})
+
+
 # Canonical OCR names are sourced from the shared game-structure catalog.
 for _building_name in BUILDING_EXPLORATION_TARGETS:
     CLICKABLE_LABELS[normalize_label(_building_name)] = _building_name
@@ -143,7 +186,10 @@ for _milestone in DAILY_QUEST_MILESTONES:
 
 
 def canonical_button_label(value: str) -> str | None:
-    normalized = re.sub(r"[^a-z0-9]", "", str(value or "").casefold())
+    raw = str(value or "")
+    if is_monetization_blocked(raw) or normalize_label(raw) == "buyboxx1":
+        return "Spend Block"
+    normalized = re.sub(r"[^a-z0-9]", "", raw.casefold())
     return CLICKABLE_LABELS.get(normalized)
 
 
@@ -1064,7 +1110,7 @@ class AutoHarvester:
 
     @staticmethod
     def _safe_target_region(image: Image.Image, regions: list[dict[str, Any]], target: str) -> dict[str, Any] | None:
-        if target not in EXPLORE_TARGETS:return None
+        if target not in EXPLORE_TARGETS and target not in COLONY_DRAWER_TARGETS:return None
         return safe_ocr_region(image.width,image.height,regions,(target,))
 
     def _tap_explore_target(self,adb_path:str,serial:str,image:Image.Image,regions:list[dict[str,Any]],target:str)->bool:
