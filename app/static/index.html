@@ -112,9 +112,12 @@ main{padding:13px;max-width:2100px;margin:0 auto}
 .screen-frame img{display:block;max-width:100%;max-height:390px;object-fit:contain}
 .screen-placeholder{padding:26px 18px;text-align:center;color:var(--muted);font-size:10px}
 .screen-caption{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--muted);font-size:9px}
-.harvest-row{display:flex;align-items:center;justify-content:space-between;gap:9px;padding:9px;border:1px solid #33323a;background:rgba(250,204,21,.04);border-radius:9px}
+.harvest-row{display:flex;align-items:center;justify-content:space-between;gap:9px;flex-wrap:wrap;padding:9px;border:1px solid #33323a;background:rgba(250,204,21,.04);border-radius:9px}
 .harvest-row strong{display:block;font-size:10px;color:var(--gold)}
 .harvest-row small{display:block;color:var(--muted);font-size:9px;margin-top:2px}
+.harvest-controls{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.harvest-controls button{font-size:9px;padding:6px 8px;line-height:1.2}
+.explore-status{min-height:12px;font-size:9px;color:var(--muted)}
 .switch{display:flex;align-items:center;gap:7px;font-size:10px;color:#f1e4a0;font-weight:800;white-space:nowrap}
 .gallery-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;max-height:280px;overflow:auto}
 .gallery-item{border:1px solid #293344;border-radius:8px;overflow:hidden;background:#0a0e15;min-width:0}
@@ -212,12 +215,13 @@ main{padding:13px;max-width:2100px;margin:0 auto}
      <select id="screenInstance" class="screen-select"><option value="">Select running instance</option></select>
      <div class="screen-frame" id="screenFrame"><div class="screen-placeholder">Launch a named emulator to stream its live ADB screen here.</div></div>
      <div class="screen-caption"><span id="screenState">SCREEN STANDBY</span><span id="screenTime">—</span></div>
-     <div class="harvest-row"><div><strong>Auto-Capture & Learn Screens</strong><small id="harvestStatus">Screens are harvested only when the image changes.</small></div><label class="switch"><input type="checkbox" id="harvestToggle"> ON</label></div>
+     <div class="harvest-row"><div><strong>Auto-Capture & Learn Screens</strong><small id="harvestStatus">Screens are saved only when a unique layout is detected.</small></div><div class="harvest-controls"><button type="button" id="exploreMenus">Auto-Explore Menus & Buildings</button><label class="switch"><input type="checkbox" id="harvestToggle"> ON</label></div></div>
+     <div class="explore-status" id="exploreStatus">Select a running LDPlayer slot to explore menu tabs and colony buildings.</div>
      <div class="screen-caption"><span id="harvestCounts">0 screens · 0 button templates</span><span id="ocrState">OCR CHECK</span></div>
     </div>
    </article>
    <article class="panel">
-    <div class="panel-head"><div><span class="upper">Harvest Library</span><h2>Harvested Screens & Auto-Detected Buttons</h2></div><button id="refreshGallery">Refresh</button></div>
+    <div class="panel-head"><div><span class="upper">Harvest Library</span><h2>Harvested Screens & Auto-Detected Buttons</h2></div><div class="panel-tools"><button id="refreshGallery">Refresh</button><button id="cleanHarvestLibrary" class="ghost">Clean Duplicates / Reset Library</button></div></div>
     <div class="panel-body">
      <div id="screenGallery" class="gallery-grid"><div class="empty">No changed screens harvested yet.</div></div>
      <div class="upper" style="margin:10px 0 5px">Detected button templates</div>
@@ -241,7 +245,7 @@ const esc=function(value){return String(value===null||value===undefined?'':value
 const sleep=function(ms){return new Promise(function(resolve){setTimeout(resolve,ms)})};
 let token=sessionStorage.getItem('monkeyBotApiToken')||'';
 let instances=[],accounts=[],assignments=[],selectedInstanceId='',selectedNestId='',profile=null;
-let profileKey='',profileScope='instance',centerTab='matrix',screenBusy=false,logBusy=false,galleryBusy=false,harvestActive=false,rotationBusy=false,autoScrollEnabled=true;
+let profileKey='',profileScope='instance',centerTab='matrix',screenBusy=false,logBusy=false,galleryBusy=false,harvestActive=false,exploreBusy=false,rotationBusy=false,autoScrollEnabled=true;
 let screenTimer=null,logTimer=null,fleetTimer=null,galleryTimer=null,rotationTimer=null;
 let rotationStatus={active:false,paused:false,max_concurrent_slots:3,slots:[]};
 const rotationSelection=new Set();
@@ -258,9 +262,12 @@ async function api(path,options){
  return data;
 }
 async function protectedImage(path){
- const response=await fetch(path,{headers:{'Authorization':'Bearer '+token}});
- if(!response.ok)throw new Error('Could not load harvested image.');
- return URL.createObjectURL(await response.blob());
+ const endpoint='/api/harvest/image?path='+encodeURIComponent(path);
+ const response=await fetch(endpoint,{headers:{'Authorization':'Bearer '+token},cache:'no-store'});
+ if(!response.ok)throw new Error('Could not load harvested image ('+response.status+').');
+ const blob=await response.blob();
+ if(!blob.type.startsWith('image/'))throw new Error('Harvest endpoint returned a non-image response.');
+ return URL.createObjectURL(blob);
 }
 function isRunning(item){return String(item.emulator_state||'').toLowerCase()==='running'||String(item.status||'').toLowerCase()==='online'}
 function supportsDirectAutomation(item){return !!item&&item.emulator_engine==='LDPlayer'}
@@ -605,6 +612,7 @@ async function refreshLogs(){
 async function updateHarvesterStatus(){
  const id=selectedInstanceId;if(document.hidden)return;
  const item=currentInstance();
+ updateExploreStatus();
  if(!id||!item||!supportsDirectAutomation(item)){
   harvestActive=false;byId('harvestToggle').checked=false;byId('harvestToggle').disabled=true;
   byId('harvestStatus').textContent='Auto-Capture & Learn is currently supported for LDPlayer slots only.';
@@ -632,6 +640,64 @@ async function toggleHarvest(enabled){
   await refreshGallery();await updateHarvesterStatus();
  }catch(error){byId('harvestToggle').checked=false;harvestActive=false;byId('harvestStatus').textContent=error.message;toast(error.message)}
 }
+async function updateExploreStatus(){
+ const button=byId('exploreMenus');
+ const id=selectedInstanceId;
+ const item=currentInstance();
+ const supported=!!id&&supportsDirectAutomation(item)&&isRunning(item);
+ button.disabled=!supported||exploreBusy;
+ if(!supported){
+  byId('exploreStatus').textContent='Select a running LDPlayer slot. Exploration never uses guessed screen coordinates.';
+  return;
+ }
+ try{
+  const status=await api('/api/harvester/explore-status?instance_id='+encodeURIComponent(id));
+  const progress=(status.targets_visited||0)+'/'+(status.targets_total||14)+' visited · '+(status.targets_skipped||0)+' safely skipped';
+  if(status.active){
+   button.disabled=true;
+   byId('exploreStatus').textContent='Exploring '+(status.current_target||'Ant Legion')+' · '+progress;
+  }else if(status.state==='completed'){
+   button.disabled=false;
+   byId('exploreStatus').textContent='Completed · '+progress+' · '+(status.screens_saved||0)+' unique screens · '+(status.buttons_saved||0)+' unique buttons';
+  }else if(status.state==='error'){
+   button.disabled=false;
+   byId('exploreStatus').textContent='Stopped safely · '+(status.last_error||'ADB exploration failed.');
+  }else{
+   byId('exploreStatus').textContent='Ready · OCR-matched menu and building labels only; Diamond/Purchase controls are excluded.';
+  }
+ }catch(error){
+  byId('exploreStatus').textContent=error.message;
+ }
+}
+async function startAutoExplore(){
+ const item=currentInstance();
+ if(!selectedInstanceId||!supportsDirectAutomation(item)||!isRunning(item)){
+  toast('Select a running LDPlayer emulator before Auto-Explore.');return;
+ }
+ exploreBusy=true;byId('exploreMenus').disabled=true;
+ byId('exploreStatus').textContent='Starting OCR-guided menu and building exploration…';
+ try{
+  const status=await api('/api/instances/'+encodeURIComponent(selectedInstanceId)+'/explore',{method:'POST'});
+  toast(status.active?'Auto-Explore started.':'Auto-Explore request accepted.');
+  await updateExploreStatus();
+ }catch(error){
+  byId('exploreStatus').textContent=error.message;toast(error.message);
+ }finally{
+  exploreBusy=false;await updateExploreStatus();
+ }
+}
+async function cleanHarvestLibrary(){
+ const button=byId('cleanHarvestLibrary');
+ if(!window.confirm('Clean duplicate screenshots, duplicate button crops, orphaned files, and enforce Harvest Library storage limits? Unique learned layouts are kept.'))return;
+ button.disabled=true;button.textContent='Cleaning…';
+ try{
+  const result=await api('/api/harvester/cleanup',{method:'POST'});
+  await refreshGallery();
+  toast('Harvest Library cleaned · '+result.duplicate_screens_removed+' duplicate screens · '+result.duplicate_buttons_removed+' duplicate buttons · '+result.orphan_files_removed+' orphaned files removed · '+result.screens_kept+' screens / '+result.buttons_kept+' buttons retained.');
+  byId('harvestDirectory').textContent='Local library: '+result.screens_kept+' unique screens · '+result.buttons_kept+' unique buttons · '+Math.round(result.bytes_after/1024/1024)+' MB';
+ }catch(error){toast(error.message)}
+ finally{button.disabled=false;button.textContent='Clean Duplicates / Reset Library'}
+}
 async function refreshGallery(){
  if(galleryBusy||document.hidden)return;galleryBusy=true;
  try{
@@ -641,13 +707,13 @@ async function refreshGallery(){
   if(!gallery.screens.length)byId('screenGallery').innerHTML='<div class="empty">No changed screens harvested yet.</div>';
   else{
    byId('screenGallery').innerHTML=gallery.screens.map(function(item,index){
-    return '<div class="gallery-item"><img alt="Harvested screen" data-protected-image="/api/harvester/media/screens/'+encodeURIComponent(item.screen_file)+'"><div><strong>'+esc(item.instance_id)+'</strong><small>'+esc(new Date(item.captured_at).toLocaleTimeString())+' · '+item.button_count+' button(s)</small></div></div>';
+    return '<div class="gallery-item"><img alt="Harvested screen" data-protected-image="'+esc('screens/'+item.screen_file)+'"><div><strong>'+esc(item.instance_id)+'</strong><small>'+esc(new Date(item.captured_at).toLocaleTimeString())+' · '+item.button_count+' button(s)</small></div></div>';
    }).join('');
   }
   if(!gallery.buttons.length)byId('buttonGallery').innerHTML='<span class="small">No OCR buttons saved yet. Ensure Tesseract OCR is installed.</span>';
-  else byId('buttonGallery').innerHTML=gallery.buttons.map(function(item){return '<div class="button-template"><img alt="'+esc(item.label)+'" data-protected-image="/api/harvester/media/buttons/'+encodeURIComponent(item.file)+'"><span>'+esc(item.label)+'</span></div>'}).join('');
+  else byId('buttonGallery').innerHTML=gallery.buttons.map(function(item){return '<div class="button-template"><img alt="'+esc(item.label)+'" data-protected-image="'+esc('buttons/'+item.file)+'"><span>'+esc(item.label)+'</span></div>'}).join('');
   const images=Array.from(document.querySelectorAll('[data-protected-image]'));
-  for(const image of images){if(image.dataset.loaded==='1')continue;image.dataset.loaded='1';try{image.src=await protectedImage(image.dataset.protectedImage)}catch(error){image.alt='Image unavailable'}}
+  for(const image of images){if(image.dataset.loaded==='1')continue;image.dataset.loaded='1';try{image.src=await protectedImage(image.dataset.protectedImage)}catch(error){image.alt='Image unavailable';delete image.dataset.loaded}}
  }catch(error){byId('screenGallery').innerHTML='<div class="empty">'+esc(error.message)+'</div>'}
  finally{galleryBusy=false}
 }
@@ -688,7 +754,9 @@ byId('pauseRotation').addEventListener('click',toggleRotationPause);
 byId('stopRotation').addEventListener('click',stopRotation);
 byId('screenInstance').addEventListener('change',function(event){if(event.target.value)selectInstance(event.target.value).catch(function(error){toast(error.message)})});
 byId('harvestToggle').addEventListener('change',function(event){toggleHarvest(event.target.checked)});
+byId('exploreMenus').addEventListener('click',startAutoExplore);
 byId('refreshGallery').addEventListener('click',refreshGallery);
+byId('cleanHarvestLibrary').addEventListener('click',cleanHarvestLibrary);
 byId('logAutoScrollToggle').addEventListener('click',function(){
  autoScrollEnabled=!autoScrollEnabled;
  const button=byId('logAutoScrollToggle');

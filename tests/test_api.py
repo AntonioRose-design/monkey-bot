@@ -3,7 +3,10 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from fastapi.testclient import TestClient
+from app.auto_harvester import AutoHarvester
+from app.database import connect
 from app.main import app
 
 class RegistryTests(unittest.TestCase):
@@ -24,6 +27,104 @@ class RegistryTests(unittest.TestCase):
         response = self.client.patch('/api/instances/' + instance_id + '/status',
                                      json={'status': 'online'})
         self.assertEqual(response.status_code, 200)
+
+    def test_auto_explore_rejects_unsupported_emulator_provider(self):
+        instance = self.client.post('/api/instances', json={'name': 'android-no-explore'}).json()
+        response = self.client.post('/api/instances/' + instance['id'] + '/explore')
+        self.assertEqual(response.status_code, 409)
+        self.assertIn('LDPlayer', response.json()['detail'])
+
+    def test_auto_explore_starts_for_running_ldplayer_and_uses_instance_metadata(self):
+        instance = self.client.post('/api/instances', json={'name': 'ldplayer-explore'}).json()
+        with connect() as db:
+            db.execute("""UPDATE android_instances
+                SET emulator_engine='LDPlayer', emulator_index=7,
+                    console_path='C:/LDPlayer/ldconsole.exe', emulator_state='running'
+                WHERE id=?""", (instance['id'],))
+
+        with patch('app.main.harvester.start_exploration', return_value={
+            'instance_id': instance['id'], 'active': True, 'state': 'running',
+            'targets_total': 14, 'targets_visited': 0, 'targets_skipped': 0,
+            'screens_saved': 0, 'buttons_saved': 0,
+        }) as start:
+            response = self.client.post('/api/instances/' + instance['id'] + '/explore')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()['active'])
+        self.assertEqual(response.json()['targets_total'], 14)
+        self.assertEqual(start.call_count, 1)
+        self.assertEqual(start.call_args.args[0], instance['id'])
+        self.assertEqual(start.call_args.args[1], 'C:/LDPlayer/ldconsole.exe')
+        self.assertEqual(start.call_args.args[2], 7)
+
+    def test_auto_explore_requires_running_emulator_state(self):
+        instance = self.client.post('/api/instances', json={'name': 'ldplayer-stopped'}).json()
+        with connect() as db:
+            db.execute("""UPDATE android_instances
+                SET emulator_engine='LDPlayer', emulator_index=2,
+                    console_path='C:/LDPlayer/ldconsole.exe', emulator_state='stopped'
+                WHERE id=?""", (instance['id'],))
+        with patch('app.main.harvester.start_exploration') as start:
+            response = self.client.post('/api/instances/' + instance['id'] + '/explore')
+        self.assertEqual(response.status_code, 409)
+        self.assertIn('Launch the emulator', response.json()['detail'])
+        start.assert_not_called()
+
+    def test_auto_explore_status_endpoint_returns_worker_progress(self):
+        with patch('app.main.harvester.explore_status', return_value={
+            'instance_id': 'test-slot', 'active': False, 'state': 'completed',
+            'targets_total': 14, 'targets_visited': 11, 'targets_skipped': 3,
+            'screens_saved': 8, 'buttons_saved': 12,
+        }) as status:
+            response = self.client.get('/api/harvester/explore-status?instance_id=test-slot')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['targets_visited'], 11)
+        status.assert_called_once_with('test-slot')
+
+    def test_harvest_image_endpoint_serves_confined_png_and_rejects_traversal(self):
+        with tempfile.TemporaryDirectory() as folder:
+            library = AutoHarvester(Path(folder))
+            image_file = library.screens_dir / "api-thumbnail.png"
+            image_file.write_bytes(b"PNG fixture bytes")
+            with patch("app.main.harvester.image_path", side_effect=library.image_path):
+                response = self.client.get(
+                    "/api/harvest/image",
+                    params={"path": "screens/api-thumbnail.png"},
+                )
+                traversal = self.client.get(
+                    "/api/harvest/image",
+                    params={"path": "screens/../../outside.png"},
+                )
+
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.headers.get("content-type"), "image/png")
+            self.assertEqual(response.content, b"PNG fixture bytes")
+            self.assertEqual(traversal.status_code, 404)
+
+        unauthorized = TestClient(app).get(
+            "/api/harvest/image", params={"path": "screens/api-thumbnail.png"},
+        )
+        self.assertEqual(unauthorized.status_code, 401)
+
+    def test_harvest_cleanup_endpoint_runs_library_deduplication(self):
+        summary = {
+            "duplicate_screens_removed": 200,
+            "duplicate_buttons_removed": 40,
+            "orphan_files_removed": 10,
+            "capped_screens_removed": 0,
+            "capped_buttons_removed": 0,
+            "cleanup_errors": 0,
+            "screens_kept": 12,
+            "buttons_kept": 24,
+            "bytes_before": 1024 * 1024,
+            "bytes_after": 128 * 1024,
+        }
+        with patch("app.main.harvester.cleanup_library", return_value=summary) as cleanup:
+            response = self.client.post("/api/harvester/cleanup")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["duplicate_screens_removed"], 200)
+        self.assertEqual(response.json()["screens_kept"], 12)
+        cleanup.assert_called_once_with()
 
     def test_api_rejects_missing_token(self):
         response = TestClient(app).get('/api/accounts')

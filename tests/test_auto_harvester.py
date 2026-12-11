@@ -6,14 +6,28 @@ from pathlib import Path
 from subprocess import CompletedProcess
 from unittest.mock import patch
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
-from app.auto_harvester import AutoHarvester, _Worker, canonical_button_label
+from app.auto_harvester import (
+    AutoHarvester, _Worker, _fingerprint, _hamming_distance,
+    canonical_button_label,
+)
 
 
 def png_bytes(size=(960, 540), color=(30, 40, 55)):
     buffer = BytesIO()
     Image.new("RGB", size, color).save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def patterned_png(reverse=False):
+    image = Image.new("RGB", (960, 540), (0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    for index, left in enumerate(range(0, 960, 120)):
+        value = 255 if bool(index % 2) != reverse else 0
+        draw.rectangle((left, 0, left + 119, 539), fill=(value, value, value))
+    buffer = BytesIO()
+    image.save(buffer, format="PNG")
     return buffer.getvalue()
 
 
@@ -90,13 +104,261 @@ class AutoHarvesterTests(unittest.TestCase):
             worker = _Worker("instance-abc", "adb.exe", 5555, 2.0)
             harvester._workers[worker.instance_id] = worker
             harvester._ocr_regions = lambda _image: ([], "pytesseract_not_installed")
-            first = harvester._process_frame(worker.instance_id, png_bytes(color=(0, 0, 0)))
-            second = harvester._process_frame(worker.instance_id, png_bytes(color=(230, 230, 230)))
+            first = harvester._process_frame(worker.instance_id, patterned_png())
+            second = harvester._process_frame(worker.instance_id, patterned_png(reverse=True))
             self.assertIsNotNone(first)
             self.assertIsNotNone(second)
             self.assertNotEqual(first["fingerprint"], second["fingerprint"])
             self.assertEqual(worker.screens_harvested, 2)
 
+
+    def test_dhash_tolerance_deduplicates_near_identical_frames_across_restarts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            first_image = Image.new("RGB", (960, 540), (30, 40, 55))
+            second_image = Image.new("RGB", (960, 540), (31, 40, 55))
+            first_hash = _fingerprint(first_image)
+            second_hash = _fingerprint(second_image)
+            self.assertLessEqual(_hamming_distance(first_hash, second_hash), 10)
+
+            first_harvester = AutoHarvester(root)
+            first = first_harvester._process_frame("instance-one", png_bytes(color=(30, 40, 55)))
+            self.assertIsNotNone(first)
+
+            restarted_harvester = AutoHarvester(root)
+            duplicate = restarted_harvester._process_frame(
+                "instance-two", png_bytes(color=(31, 40, 55)),
+            )
+            self.assertIsNone(duplicate)
+            self.assertEqual(len(list(restarted_harvester.screens_dir.glob("*.png"))), 1)
+
+    def test_button_templates_are_unique_by_normalized_label_and_screen_bucket(self):
+        with tempfile.TemporaryDirectory() as folder:
+            harvester = AutoHarvester(Path(folder))
+            regions = [
+                {"label": "Food", "left": 100, "top": 80, "width": 48, "height": 24, "confidence": 92.0},
+                {"label": "FOOD", "left": 300, "top": 80, "width": 48, "height": 24, "confidence": 91.0},
+            ]
+            saved = harvester._process_frame(
+                "instance-food", png_bytes(), regions_override=regions,
+                ocr_status_override="available",
+            )
+            self.assertIsNotNone(saved)
+            self.assertEqual(saved["button_count"], 1)
+            self.assertEqual(saved["buttons"][0]["screen_bucket"], saved["screen_bucket"])
+            self.assertEqual(harvester.gallery()["button_count"], 1)
+            image = Image.new("RGB", (960, 540), (30, 40, 55))
+            self.assertIsNotNone(harvester._template_score(
+                "a-different-emulator", image, regions[0],
+            ))
+
+    def test_exploration_never_taps_a_target_overlapping_diamond_or_purchase_controls(self):
+        with tempfile.TemporaryDirectory() as folder:
+            harvester = AutoHarvester(Path(folder))
+            image = Image.new("RGB", (960, 540), (20, 20, 20))
+            regions = [
+                {"label": "Snail", "left": 400, "top": 220, "width": 60, "height": 30, "confidence": 95.0},
+                {"label": "Diamond", "left": 450, "top": 215, "width": 70, "height": 35, "confidence": 98.0},
+            ]
+            with patch("app.auto_harvester.run_hidden") as run:
+                tapped = harvester._tap_explore_target(
+                    "adb.exe", "127.0.0.1:5555", image, regions, "Snail",
+                )
+            self.assertFalse(tapped)
+            run.assert_not_called()
+
+    def test_exploration_skips_low_confidence_ocr_targets(self):
+        with tempfile.TemporaryDirectory() as folder:
+            harvester = AutoHarvester(Path(folder))
+            image = Image.new("RGB", (960, 540), (20, 20, 20))
+            regions = [
+                {"label": "Snail", "left": 400, "top": 220, "width": 60, "height": 30, "confidence": 45.0},
+            ]
+            with patch("app.auto_harvester.run_hidden") as run:
+                tapped = harvester._tap_explore_target(
+                    "adb.exe", "127.0.0.1:5555", image, regions, "Snail",
+                )
+            self.assertFalse(tapped)
+            run.assert_not_called()
+
+    def test_exploration_taps_only_allowlisted_ocr_targets_with_four_pixel_jitter(self):
+        with tempfile.TemporaryDirectory() as folder:
+            harvester = AutoHarvester(Path(folder))
+            image = Image.new("RGB", (960, 540), (20, 20, 20))
+            regions = [
+                {"label": "Snail", "left": 400, "top": 220, "width": 60, "height": 30, "confidence": 95.0},
+                {"label": "Diamond", "left": 820, "top": 20, "width": 60, "height": 24, "confidence": 98.0},
+            ]
+            completed = CompletedProcess(["adb"], 0, stdout="", stderr="")
+            with patch("app.auto_harvester.random.randint", return_value=4), patch(
+                "app.auto_harvester.run_hidden", return_value=completed,
+            ) as run:
+                tapped = harvester._tap_explore_target(
+                    "adb.exe", "127.0.0.1:5555", image, regions, "Snail",
+                )
+                rejected = harvester._tap_explore_target(
+                    "adb.exe", "127.0.0.1:5555", image, regions, "Diamond",
+                )
+            self.assertTrue(tapped)
+            self.assertFalse(rejected)
+            self.assertEqual(run.call_count, 1)
+            self.assertEqual(
+                run.call_args.args[0],
+                ["adb.exe", "-s", "127.0.0.1:5555", "shell", "input", "tap", "434", "239"],
+            )
+
+    def test_exploration_swipe_refuses_a_paid_action_corridor(self):
+        with tempfile.TemporaryDirectory() as folder:
+            harvester = AutoHarvester(Path(folder))
+            image = Image.new("RGB", (960, 540), (20, 20, 20))
+            hazards = [
+                {"label": "Purchase", "left": 460, "top": 270, "width": 80, "height": 40},
+            ]
+            with patch("app.auto_harvester.run_hidden") as run:
+                allowed = harvester._safe_exploration_swipe(
+                    "adb.exe", "127.0.0.1:5555", image, hazards,
+                )
+            self.assertFalse(allowed)
+            run.assert_not_called()
+
+    def test_startup_cleanup_purges_duplicate_layouts_buttons_and_orphan_files(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            screens = root / "screens"
+            buttons = root / "buttons"
+            screens.mkdir(parents=True)
+            buttons.mkdir(parents=True)
+            screen_data = png_bytes()
+            crop_data = png_bytes(size=(80, 40), color=(80, 90, 100))
+            with Image.open(BytesIO(screen_data)) as image:
+                bucket = _fingerprint(image)
+
+            (screens / "older.png").write_bytes(screen_data)
+            (buttons / "older-food.png").write_bytes(crop_data)
+            (screens / "older.json").write_text(json.dumps({
+                "instance_id": "old-slot",
+                "captured_at": "2026-12-10T10:00:00+00:00",
+                "screen_file": "older.png",
+                "buttons": [{
+                    "label": "Food", "file": "older-food.png",
+                    "confidence": 80, "screen_bucket": bucket,
+                }],
+            }), encoding="utf-8")
+
+            (screens / "newer.png").write_bytes(screen_data)
+            (buttons / "newer-food.png").write_bytes(crop_data)
+            (screens / "newer.json").write_text(json.dumps({
+                "instance_id": "new-slot",
+                "captured_at": "2026-12-11T10:00:00+00:00",
+                "screen_file": "newer.png",
+                "buttons": [{
+                    "label": "FOOD", "file": "newer-food.png",
+                    "confidence": 95, "screen_bucket": bucket,
+                }],
+            }), encoding="utf-8")
+            (buttons / "orphan.png").write_bytes(crop_data)
+
+            harvester = AutoHarvester(root)
+
+            self.assertEqual([path.name for path in screens.glob("*.png")], ["newer.png"])
+            self.assertEqual([path.name for path in buttons.glob("*.png")], ["newer-food.png"])
+            retained = json.loads((screens / "newer.json").read_text(encoding="utf-8"))
+            self.assertEqual(retained["button_count"], 1)
+            self.assertEqual(retained["buttons"][0]["label"], "FOOD")
+            self.assertEqual(harvester.gallery()["screen_count"], 1)
+            self.assertEqual(harvester.gallery()["button_count"], 1)
+            self.assertEqual(len(harvester._known_screen_hashes), 1)
+            self.assertEqual(len(harvester._button_keys), 1)
+
+    def test_cleanup_enforces_screen_and_button_count_caps(self):
+        with tempfile.TemporaryDirectory() as folder, \
+             patch("app.auto_harvester.MAX_SCREEN_LAYOUTS", 1), \
+             patch("app.auto_harvester.MAX_BUTTON_TEMPLATES", 1):
+            root = Path(folder)
+            screens = root / "screens"
+            buttons = root / "buttons"
+            screens.mkdir(parents=True)
+            buttons.mkdir(parents=True)
+
+            first_bytes = patterned_png()
+            second_bytes = patterned_png(reverse=True)
+            (screens / "first.png").write_bytes(first_bytes)
+            (screens / "first.json").write_text(json.dumps({
+                "instance_id": "first", "captured_at": "2026-12-10T10:00:00+00:00",
+                "screen_file": "first.png", "buttons": [],
+            }), encoding="utf-8")
+
+            (screens / "second.png").write_bytes(second_bytes)
+            (buttons / "food.png").write_bytes(png_bytes(size=(40, 20)))
+            (buttons / "snail.png").write_bytes(png_bytes(size=(40, 20), color=(90, 80, 70)))
+            (screens / "second.json").write_text(json.dumps({
+                "instance_id": "second", "captured_at": "2026-12-11T10:00:00+00:00",
+                "screen_file": "second.png",
+                "buttons": [
+                    {"label": "Food", "file": "food.png", "confidence": 99},
+                    {"label": "Snail", "file": "snail.png", "confidence": 70},
+                ],
+            }), encoding="utf-8")
+
+            harvester = AutoHarvester(root)
+            self.assertEqual(len(list(screens.glob("*.png"))), 1)
+            self.assertEqual(len(list(buttons.glob("*.png"))), 1)
+            self.assertEqual(harvester.gallery()["screen_count"], 1)
+            self.assertEqual(harvester.gallery()["button_count"], 1)
+
+    def test_cleanup_enforces_total_byte_cap(self):
+        with tempfile.TemporaryDirectory() as folder, \
+             patch("app.auto_harvester.MAX_HARVEST_LIBRARY_BYTES", 1):
+            root = Path(folder)
+            screens = root / "screens"
+            buttons = root / "buttons"
+            screens.mkdir(parents=True)
+            buttons.mkdir(parents=True)
+            (screens / "oversized.png").write_bytes(png_bytes())
+            (screens / "oversized.json").write_text(json.dumps({
+                "instance_id": "oversized",
+                "captured_at": "2026-12-11T10:00:00+00:00",
+                "screen_file": "oversized.png",
+                "buttons": [],
+            }), encoding="utf-8")
+
+            harvester = AutoHarvester(root)
+            self.assertEqual(list(screens.glob("*.png")), [])
+            self.assertEqual(harvester.gallery()["screen_count"], 0)
+            self.assertLessEqual(harvester._library_bytes, 1)
+
+    def test_verified_image_path_accepts_only_confined_pngs(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            harvester = AutoHarvester(root)
+            screen = harvester.screens_dir / "screen.png"
+            button = harvester.buttons_dir / "button.png"
+            screen.write_bytes(png_bytes())
+            button.write_bytes(png_bytes(size=(80, 40)))
+            outside = root.parent / (Path(folder).name + "-outside.png")
+            outside.write_bytes(png_bytes())
+            try:
+                self.assertEqual(harvester.image_path("screens/screen.png"), screen.resolve())
+                self.assertEqual(harvester.image_path("buttons/button.png"), button.resolve())
+                for value in (
+                    "../outside.png",
+                    "screens/../../outside.png",
+                    "screens\\..\\outside.png",
+                    str(outside),
+                    "screens/not-an-image.txt",
+                    "other/screen.png",
+                ):
+                    with self.subTest(path=value):
+                        self.assertIsNone(harvester.image_path(value))
+
+                link = harvester.buttons_dir / "outside-link.png"
+                try:
+                    link.symlink_to(outside)
+                except (OSError, NotImplementedError):
+                    return
+                self.assertIsNone(harvester.image_path("buttons/outside-link.png"))
+            finally:
+                outside.unlink(missing_ok=True)
 
     def test_worker_pauses_without_emulator_and_does_not_spam_adb_offline_warnings(self):
         class StopAfterOneWait:

@@ -50,6 +50,8 @@ The Solar Banana Gold & Obsidian app icon is stored at `assets/monkeybot.ico` an
 
 The right-side capture panel records changed LDPlayer screens and OCR-detected button crops under `data\harvested_templates\screens` and `data\harvested_templates\buttons`. The Windows Desktop direct executor also starts harvesting automatically for a slot while its local runtime is active. Saved button crops are used as a visual cross-check alongside live Tesseract OCR.
 
+The Harvest Library runs a startup deduplication and cleanup pass. It keeps one screen per 64-bit dHash layout (Hamming distance at most 10), merges unique button labels found across duplicate captures, then keeps one crop per normalized label and screen bucket. The dashboard's **Clean Duplicates / Reset Library** control runs the same cleanup manually; it does not erase unique learned layouts. Storage is bounded to 500 screen layouts, 1,500 button templates, and 256 MiB of screens, crops, and sidecar metadata. Authenticated thumbnails are served from `GET /api/harvest/image?path=screens/<filename>.png` or `buttons/<filename>.png`; paths are confined to those two library folders and cannot traverse outside the Harvest Library.
+
 The Python OCR wrapper is installed with `requirements-desktop.txt`. The executable is detected from `TESSERACT_CMD`, the current PATH, and the standard `C:\Program Files\Tesseract-OCR\tesseract.exe` / `C:\Program Files (x86)\Tesseract-OCR\tesseract.exe` locations. The dashboard reports **TESSERACT READY** when the executable responds successfully. A separate Tesseract installation is still required; installing the Python wrapper alone does not install the OCR engine.
 
 ### Universal emulator discovery and read-only settings

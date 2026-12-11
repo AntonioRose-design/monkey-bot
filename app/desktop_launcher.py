@@ -4,8 +4,41 @@ from __future__ import annotations
 # pythonw.exe starts without console streams. Restore missing streams before
 # importing logging or Uvicorn so their default handlers can be initialized.
 import os
+import subprocess
 import sys
 from pathlib import Path
+
+
+def _preferred_pythonw(root: Path) -> Path | None:
+    """Return the repository's preferred windowless venv interpreter."""
+    candidates = (
+        root / ".venv" / "Scripts" / "pythonw.exe",
+        root / "venv" / "Scripts" / "pythonw.exe",
+    )
+    return next((candidate for candidate in candidates if candidate.is_file()), None)
+
+
+def _relaunch_with_preferred_pythonw(root: Path) -> bool:
+    """Re-exec through the local pythonw so imports always use the installed venv."""
+    if os.name != "nt":
+        return False
+    interpreter = _preferred_pythonw(root)
+    if interpreter is None:
+        return False
+    current = os.path.normcase(os.path.abspath(sys.executable))
+    preferred = os.path.normcase(str(interpreter.resolve()))
+    if current == preferred:
+        return False
+    subprocess.Popen(
+        [str(interpreter), "-m", "app.desktop_launcher"],
+        cwd=str(root),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        close_fds=True,
+    )
+    return True
 
 _LOG_DIR = Path(
     os.environ.get("LOCALAPPDATA") or str(Path(__file__).resolve().parents[1])
@@ -34,7 +67,6 @@ import logging
 import secrets
 import shutil
 import socket
-import subprocess
 import threading
 import time
 import urllib.error
@@ -261,6 +293,8 @@ def _launch_browser_fallback(url: str, root: Path) -> None:
 def run_desktop() -> int:
     root = repository_root()
     root.mkdir(parents=True, exist_ok=True)
+    if _relaunch_with_preferred_pythonw(root):
+        return 0
     os.chdir(root)
     sys.path.insert(0, str(root))
     log_path = _LOG_PATH
@@ -323,9 +357,11 @@ def run_desktop() -> int:
                 window = webview.create_window(
                     "MonkeyBot Desktop",
                     app_url,
-                    width=1660,
-                    height=1040,
-                    min_size=(1120, 720),
+                    width=1360,
+                    height=840,
+                    min_size=(960, 640),
+                    resizable=True,
+                    fullscreen=False,
                     background_color="#07090e",
                     text_select=True,
                     frameless=True,
