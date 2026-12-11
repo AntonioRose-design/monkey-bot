@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from pathlib import Path
 from typing import Any
 
@@ -234,3 +235,86 @@ def launch_ldplayer_instance(console_path: str, index: int) -> None:
         cwd=str(console.parent), shell=False, close_fds=True,
         creationflags=_quiet_flags(),
     )
+
+
+def find_adb_executable(console_path: str | None = None) -> str:
+    """Prefer the ADB binary shipped beside the selected LDPlayer install."""
+    if console_path:
+        parent = Path(console_path).parent
+        for root in (parent, parent.parent, parent / "adb"):
+            for name in ("adb.exe", "HD-Adb.exe"):
+                candidate = root / name
+                if candidate.is_file():
+                    return str(candidate)
+    paths = _find_executables(("adb.exe", "HD-Adb.exe"))
+    if not paths:
+        raise FileNotFoundError("No ADB executable was found in the emulator installation or PATH.")
+    preferred = next((p for p in paths if "ldplayer" in str(p).lower()), paths[0])
+    return str(preferred)
+
+
+def select_ant_legion_package(package_output: str) -> str:
+    """Choose the official package first, then a regional Ant Legion variant."""
+    packages = []
+    for line in (package_output or "").splitlines():
+        value = line.strip()
+        if value.startswith("package:"):
+            package = value.split(":", 1)[1].strip()
+            if package and package not in packages:
+                packages.append(package)
+    if "com.global.antgame" in packages:
+        return "com.global.antgame"
+    variants = [p for p in packages if "ant" in p.lower()]
+    if not variants:
+        raise FileNotFoundError("Ant Legion was not found in the installed Android package list.")
+    for package in variants:
+        lower = package.lower()
+        if "legion" in lower:
+            return package
+    for package in variants:
+        if "antgame" in package.lower():
+            return package
+    if len(variants) == 1:
+        return variants[0]
+    raise RuntimeError("Multiple Ant-related packages were found; install or identify the Ant Legion package explicitly.")
+
+
+def launch_ant_legion(adb_path: str, adb_port: int, boot_timeout_seconds: int = 180) -> dict[str, str]:
+    """Wait for an LDPlayer ADB target to finish booting, stabilize, then open Ant Legion."""
+    if not 1 <= int(adb_port) <= 65535:
+        raise ValueError("ADB port is outside the valid TCP port range.")
+    adb = str(Path(adb_path))
+    serial = f"127.0.0.1:{int(adb_port)}"
+    _run([adb, "connect", serial], timeout=10)
+
+    deadline = time.monotonic() + max(15, min(int(boot_timeout_seconds), 600))
+    ready = False
+    while time.monotonic() < deadline:
+        state = _run([adb, "-s", serial, "get-state"], timeout=8).strip().splitlines()
+        if state and state[-1].strip().lower() == "device":
+            boot = _run([adb, "-s", serial, "shell", "getprop", "sys.boot_completed"], timeout=8).strip().splitlines()
+            if boot and boot[-1].strip() == "1":
+                ready = True
+                break
+        time.sleep(2)
+    if not ready:
+        raise TimeoutError("Android did not report ADB device readiness and completed boot before the timeout.")
+
+    # Explicit stabilization cooldown requested after Android reports boot complete.
+    time.sleep(5)
+
+    packages = _run([adb, "-s", serial, "shell", "pm", "list", "packages"], timeout=20)
+    package = select_ant_legion_package(packages)
+    try:
+        result = subprocess.run(
+            [adb, "-s", serial, "shell", "monkey", "-p", package,
+             "-c", "android.intent.category.LAUNCHER", "1"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=25, check=False, creationflags=_quiet_flags(),
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError("ADB could not open Ant Legion on the emulator.") from exc
+    output = (result.stdout or "") + "\n" + (result.stderr or "")
+    if result.returncode != 0 or "monkey aborted" in output.lower() or "no activities found" in output.lower():
+        raise RuntimeError("Ant Legion launcher did not start successfully.")
+    return {"serial": serial, "package": package, "launch_output": output.strip()[:500]}
