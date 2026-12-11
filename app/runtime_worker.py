@@ -405,12 +405,17 @@ def _finish_direct_task(task_id: str, context: dict, result: dict) -> None:
             (ts, ts, task["nest_id"], task["routine_key"]))
 
 
-def _block_direct_task(task_id: str, error: str) -> None:
+def _block_direct_task(task_id: str, error: str, apply_cooldown: bool = True) -> None:
     ts = datetime.now(timezone.utc).isoformat()
     with connect() as db:
+        task = db.execute("SELECT nest_id,routine_key FROM automation_tasks WHERE id=?", (task_id,)).fetchone()
         db.execute("""UPDATE automation_tasks SET status='blocked',last_error=?,claimed_by=NULL,
             claimed_at=NULL,lease_expires_at=NULL,updated_at=? WHERE id=?""",
             (str(error)[:1000], ts, task_id))
+        if task and apply_cooldown:
+            db.execute("""UPDATE nest_routine_profiles SET last_run_at=?,last_status='blocked',updated_at=?
+                WHERE nest_id=? AND routine_key=?""",
+                (ts, ts, task["nest_id"], task["routine_key"]))
 
 
 class DirectRuntimeManager:
@@ -493,7 +498,7 @@ class DirectRuntimeManager:
                         )
                         _finish_direct_task(task["id"], context, result)
                     except Exception as exc:
-                        _block_direct_task(task["id"], str(exc))
+                        _block_direct_task(task["id"], str(exc), apply_cooldown=not stop_event.is_set())
                         record_execution_log(instance_id, CATALOG[context["task"]["routine_key"]][0],
                                              "WARN", f"Direct ADB routine blocked: {exc}")
                 else:
