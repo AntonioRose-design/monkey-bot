@@ -212,6 +212,7 @@ def create_instance(payload: InstanceCreate):
 def _instance_response(row):
     item = dict(row)
     console_path = item.pop('console_path', None)
+    item['bot_enabled'] = bool(item.get('bot_enabled', 1))
     item['can_launch'] = bool(
         item.get('emulator_engine') == 'LDPlayer'
         and item.get('emulator_index') is not None
@@ -259,7 +260,7 @@ def discover_and_register_instances():
                      record['emulator_state'], record.get('console_path')))
         rows = db.execute('''SELECT id,name,provider,region,status,endpoint,host_id,created_at,
             updated_at,last_seen_at,emulator_engine,emulator_index,adb_port,emulator_state,
-            console_path FROM android_instances WHERE discovery_key IS NOT NULL
+            console_path,bot_enabled FROM android_instances WHERE discovery_key IS NOT NULL
             ORDER BY provider,name,emulator_index''').fetchall()
     instances = [_instance_response(row) for row in rows]
     return {
@@ -285,7 +286,7 @@ def list_instances():
     with connect() as db:
         rows = db.execute('''SELECT id,name,provider,region,status,endpoint,host_id,created_at,
             updated_at,last_seen_at,emulator_engine,emulator_index,adb_port,emulator_state,
-            console_path FROM android_instances ORDER BY created_at,name''').fetchall()
+            console_path,bot_enabled FROM android_instances ORDER BY created_at,name''').fetchall()
     return [_instance_response(row) for row in rows]
 
 
@@ -329,7 +330,7 @@ def start_instance_bot(instance_id: str):
     ts = current.isoformat()
     with connect() as db:
         refresh_direct_pc_states(db)
-        instance = db.execute("SELECT id,name,status FROM android_instances WHERE id=?", (instance_id,)).fetchone()
+        instance = db.execute("SELECT id,name,status,bot_enabled FROM android_instances WHERE id=?", (instance_id,)).fetchone()
         if not instance:
             raise HTTPException(404, 'Android emulator instance not found')
         if instance['status'] != 'online':
@@ -344,6 +345,7 @@ def start_instance_bot(instance_id: str):
         checked = datetime.fromisoformat(guard['checked_at'].replace('Z', '+00:00')) if guard else None
         if not guard or not guard['connected'] or not checked or (current-checked).total_seconds() > 90:
             raise HTTPException(409, 'Network Guard is not freshly verified. Bot queue remains paused.')
+        db.execute("UPDATE android_instances SET bot_enabled=1,updated_at=? WHERE id=?", (ts, instance_id))
         profiles = db.execute("SELECT * FROM nest_routine_profiles WHERE nest_id=? AND enabled=1", (assignment['nest_id'],)).fetchall()
         queued = []
         for profile in profiles:
@@ -372,7 +374,7 @@ def start_instance_bot(instance_id: str):
     return {'instance_id': instance_id, 'instance_name': instance['name'],
             'nest_id': assignment['nest_id'], 'nest_label': assignment['nest_label'],
             'queued_count': len(queued), 'queued_routines': queued,
-            'status': 'queued' if queued else 'idle',
+            'status': 'queued' if queued else 'idle', 'bot_enabled': True,
             'execution_started': False,
             'message': 'Routines are queued for an installed Android agent. This release does not include a game-input executor.'}
 
@@ -385,6 +387,7 @@ def stop_instance_bot(instance_id: str):
         exists = db.execute("SELECT id FROM android_instances WHERE id=?", (instance_id,)).fetchone()
         if not exists:
             raise HTTPException(404, 'Android emulator instance not found')
+        db.execute("UPDATE android_instances SET bot_enabled=0,updated_at=? WHERE id=?", (ts, instance_id))
         pending = db.execute("""UPDATE automation_tasks SET status='cancelled',updated_at=?,
             last_error='Stopped by operator from Monkey Bot console.'
             WHERE instance_id=? AND status='queued'""", (ts, instance_id)).rowcount
@@ -393,7 +396,7 @@ def stop_instance_bot(instance_id: str):
             last_error='Operator stop requested; task lease revoked.'
             WHERE instance_id=? AND status IN ('claimed','running')""", (ts, instance_id)).rowcount
     return {'instance_id': instance_id, 'cancelled_queued': pending,
-            'revoked_active_leases': active, 'status': 'stopped',
+            'revoked_active_leases': active, 'status': 'stopped', 'bot_enabled': False,
             'message': 'Queued work cancelled and active leases revoked. This does not terminate an external agent process.'}
 
 class InstanceStatusUpdate(BaseModel):
