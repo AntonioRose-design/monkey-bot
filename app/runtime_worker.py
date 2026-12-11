@@ -458,6 +458,24 @@ class DirectADBExecutor:
             raise RuntimeError("No OCR-confirmed Back / Close X was visible; refusing an unverified return action.")
         return after
 
+    def _daily_quest_page_visible(self, inspection: dict) -> bool:
+        if (
+            self._has_label(inspection, ("Daily Quest",))
+            or re.search(r"daily\\s+quest", str(inspection.get("text") or ""), re.IGNORECASE)
+        ):
+            return True
+        image = inspection["image"]
+        regions = inspection.get("regions", [])
+        if any(
+            daily_quest_go_region(image.width, image.height, regions, item) is not None
+            for item in daily_quest_tasks_to_run({})
+        ):
+            return True
+        return any(
+            milestone_claim_region(image.width, image.height, regions, threshold) is not None
+            for threshold in DAILY_QUEST_MILESTONES
+        )
+
     def _ensure_daily_quest_page(
         self,
         instance_id: str,
@@ -468,9 +486,7 @@ class DirectADBExecutor:
         stop_event: threading.Event | None = None,
     ) -> dict:
         routine_label = CATALOG["daily_quest"][0]
-        if self._has_label(inspection, ("Daily Quest",)) or re.search(
-            r"daily\s+quest", str(inspection.get("text") or ""), re.IGNORECASE,
-        ):
+        if self._daily_quest_page_visible(inspection):
             return inspection
         quest_region = self._best_region(inspection, ("Quest",))
         if quest_region is None:
@@ -486,27 +502,8 @@ class DirectADBExecutor:
             instance_id, routine_label, adb_path, adb_serial,
             inspection, daily_region, taps, stop_event,
         )
-        if not self._has_label(inspection, ("Daily Quest",)) and not re.search(
-            r"daily\s+quest", str(inspection.get("text") or ""), re.IGNORECASE,
-        ):
-            # Some layouts hide the active tab label after selection. Continue only
-            # when at least one allowlisted daily objective or milestone is visible.
-            visible_task = any(
-                daily_quest_go_region(
-                    inspection["image"].width, inspection["image"].height,
-                    inspection.get("regions", []), task,
-                ) is not None
-                for task in daily_quest_tasks_to_run({})
-            )
-            visible_milestone = any(
-                milestone_claim_region(
-                    inspection["image"].width, inspection["image"].height,
-                    inspection.get("regions", []), points,
-                ) is not None
-                for points in DAILY_QUEST_MILESTONES
-            )
-            if not visible_task and not visible_milestone:
-                raise RuntimeError("Daily Quest navigation completed without a verifiable Daily Quest screen.")
+        if not self._daily_quest_page_visible(inspection):
+            raise RuntimeError("Daily Quest navigation completed without a verifiable Daily Quest screen.")
         return inspection
 
     def _claim_daily_milestones(
@@ -540,24 +537,7 @@ class DirectADBExecutor:
             )
             # A reward toast can temporarily hide the Daily Quest header. Keep
             # going only when either the active page or its objective rows are visible.
-            page_visible = (
-                self._has_label(inspection, ("Daily Quest",))
-                or bool(re.search(r"daily\s+quest", str(inspection.get("text") or ""), re.IGNORECASE))
-                or any(
-                    daily_quest_go_region(
-                        inspection["image"].width, inspection["image"].height,
-                        inspection.get("regions", []), item,
-                    ) is not None
-                    for item in daily_quest_tasks_to_run({})
-                )
-                or any(
-                    milestone_claim_region(
-                        inspection["image"].width, inspection["image"].height,
-                        inspection.get("regions", []), threshold,
-                    ) is not None
-                    for threshold in DAILY_QUEST_MILESTONES
-                )
-            )
+            page_visible = self._daily_quest_page_visible(inspection)
             if not page_visible:
                 close_region = self._best_region(inspection, ("Back", "Close X"))
                 if close_region is None:
@@ -568,10 +548,7 @@ class DirectADBExecutor:
                     instance_id, routine_label, adb_path, adb_serial,
                     inspection, close_region, taps, stop_event,
                 )
-                if not (
-                    self._has_label(inspection, ("Daily Quest",))
-                    or re.search(r"daily\s+quest", str(inspection.get("text") or ""), re.IGNORECASE)
-                ):
+                if not self._daily_quest_page_visible(inspection):
                     raise RuntimeError("Daily Quest page could not be re-confirmed after closing the milestone reward.")
         return inspection
 
