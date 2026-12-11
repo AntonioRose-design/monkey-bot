@@ -1,0 +1,99 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from PIL import Image, ImageDraw
+
+from app.ui_brain import (
+    UIBrain, NODE_NAMES, dhash, hamming_distance, is_blocked_action,
+    identify_current_screen, _find_ocr_target,
+)
+
+
+class UIBrainTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        root = Path(self.temp.name)
+        self.graph = UIBrain(root / "ui_graph.json", root / "brain.sqlite3")
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_supported_nodes_match_requested_catalog(self):
+        self.assertEqual(set(NODE_NAMES), {
+            "nest_hud", "daily_quest", "arena_hub", "arena_legion_war",
+            "arena_specialized_duel", "alliance_hub", "alliance_shop",
+            "katydid_quiz", "event_center", "hatchery", "world_map",
+            "unknown_popup",
+        })
+
+    def test_dhash_and_hamming_distance_are_stable(self):
+        image = Image.new("RGB", (640, 360), "black")
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((80, 70, 240, 280), fill="white")
+        self.assertEqual(dhash(image), dhash(image.copy()))
+        self.assertEqual(hamming_distance(dhash(image), dhash(image)), 0)
+        self.assertEqual(hamming_distance("broken", "0000"), 65)
+
+    def test_classification_uses_ocr_anchors_and_persists_node(self):
+        image = Image.new("RGB", (800, 450), "navy")
+        result = self.graph.classify(image, [
+            {"label": "Queen", "left": 20, "top": 20, "width": 50, "height": 20, "confidence": 95},
+            {"label": "Quests", "left": 90, "top": 20, "width": 50, "height": 20, "confidence": 95},
+            {"label": "Alliance", "left": 160, "top": 20, "width": 60, "height": 20, "confidence": 95},
+        ])
+        self.assertEqual(result["node_id"], "nest_hud")
+        self.assertGreaterEqual(result["confidence"], 70)
+        self.assertIn("nest_hud", self.graph.graph()["nodes"])
+        payload = json.loads(self.graph.graph_path.read_text(encoding="utf-8"))
+        self.assertIn("nest_hud", payload["nodes"])
+
+    def test_transition_edges_track_counts_and_confidence(self):
+        self.graph.record_transition("nest_hud", "daily_quest", "Quests", .13, .08)
+        self.graph.record_transition("nest_hud", "daily_quest", "Quests", .13, .08)
+        self.graph.record_transition("nest_hud", "daily_quest", "Quests", .13, .08, success=False)
+        edge = self.graph.graph()["edges"][0]
+        self.assertEqual(edge["traversal_count"], 3)
+        self.assertEqual(edge["successes"], 2)
+        self.assertEqual(edge["failures"], 1)
+        self.assertAlmostEqual(edge["confidence"], 66.67, places=2)
+
+    def test_shortest_path_uses_known_safe_edges_and_blocks_monetization(self):
+        self.graph.record_transition("nest_hud", "daily_quest", "Quests", .2, .1)
+        self.graph.record_transition("daily_quest", "event_center", "Events", .3, .2)
+        self.graph.record_transition("nest_hud", "world_map", "$ Buy Gems", .8, .8)
+        path = self.graph.shortest_path("nest_hud", "event_center")
+        self.assertEqual([edge["tap_label"] for edge in path], ["Quests", "Events"])
+        self.assertEqual(self.graph.shortest_path("nest_hud", "world_map"), [])
+        self.assertTrue(is_blocked_action("$"))
+        self.assertTrue(is_blocked_action("Buy Diamond Bundle"))
+        self.assertTrue(is_blocked_action("💎"))
+        self.assertFalse(is_blocked_action("Close X"))
+
+    def test_reloaded_graph_preserves_nodes_and_edges(self):
+        self.graph.record_node("nest_hud", "0123456789abcdef", 88, ["queen"], 1280, 720)
+        self.graph.record_transition("nest_hud", "daily_quest", "Quests", .4, .2)
+        reloaded = UIBrain(self.graph.graph_path, self.graph.db_path)
+        self.assertIn("nest_hud", reloaded.graph()["nodes"])
+        self.assertEqual(reloaded.shortest_path("nest_hud", "daily_quest")[0]["tap_label"], "Quests")
+
+    def test_ocr_relocation_prefers_highest_confidence_label(self):
+        found = _find_ocr_target([
+            {"label": "Quest", "confidence": 45, "left": 0, "top": 0},
+            {"label": "Quests", "confidence": 93, "left": 100, "top": 40},
+        ], "Quests")
+        self.assertEqual(found["left"], 100)
+
+    def test_identify_current_screen_is_callable_and_returns_classification(self):
+        with patch("app.ui_brain._capture_instance", return_value=("adb", "serial", b"png")):
+            with patch("app.ui_brain._screen_from_bytes", return_value=Image.new("RGB", (10, 10))):
+                with patch.object(self.graph, "identify_image", return_value={"node_id": "nest_hud"}):
+                    # The public helper uses the module singleton, so its capture boundary is tested here.
+                    result = identify_current_screen("instance")
+        self.assertEqual(result["node_id"], "nest_hud")
+
+
+if __name__ == "__main__":
+    unittest.main()
