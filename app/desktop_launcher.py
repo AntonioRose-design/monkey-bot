@@ -285,33 +285,6 @@ def _show_error(message: str, log_path: Path) -> None:
         print(full, file=sys.stderr)
 
 
-class DesktopWindowApi:
-    """Small pywebview bridge for a custom frameless window chrome."""
-
-    @staticmethod
-    def _window():
-        import webview
-        windows = webview.windows
-        if not windows:
-            raise RuntimeError("The MonkeyBot Desktop window is not available.")
-        return windows[0]
-
-    def minimize(self) -> None:
-        self._window().minimize()
-
-    def toggle_maximize(self) -> None:
-        window = self._window()
-        if getattr(window, "maximized", False):
-            window.restore()
-        else:
-            window.maximize()
-
-    def close(self) -> None:
-        self._window().destroy()
-
-    def move_window(self, x: int, y: int) -> None:
-        self._window().move(int(x), int(y))
-
 
 def _launch_browser_fallback(url: str, root: Path) -> None:
     """Launch an isolated Edge/Chrome app window and wait for its lifetime."""
@@ -411,9 +384,7 @@ def run_desktop() -> int:
                     fullscreen=False,
                     background_color="#07090e",
                     text_select=True,
-                    frameless=True,
-                    easy_drag=False,
-                    js_api=DesktopWindowApi(),
+                    frameless=False,
                 )
                 if os.name == "nt":
                     window.events.shown += lambda: _apply_windows_window_icon(icon_path)

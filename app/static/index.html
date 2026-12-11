@@ -35,10 +35,6 @@ label{color:var(--muted)}
 .brand h1{font-size:17px;line-height:1;margin:0;letter-spacing:.015em}
 .brand p{margin:4px 0 0;font-size:9px;color:var(--muted);letter-spacing:.11em;text-transform:uppercase}
 .top-actions{display:flex;align-items:center;gap:8px}
-.window-controls{display:flex;gap:4px;margin-left:8px}
-.window-controls button{width:27px;height:27px;padding:0;border-radius:6px;background:#151b26;font-size:14px}
-.window-controls button:last-child{color:#fda4af;border-color:rgba(251,113,133,.3)}
-.drag-region{user-select:none;cursor:move}
 .status-pill{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);border-radius:30px;padding:6px 10px;color:var(--muted);font-size:10px;font-weight:800}
 .status-dot{height:7px;width:7px;border-radius:50%;background:var(--gold);box-shadow:0 0 12px rgba(250,204,21,.7)}
 main{padding:13px;max-width:2100px;margin:0 auto}
@@ -156,8 +152,8 @@ main{padding:13px;max-width:2100px;margin:0 auto}
 </head>
 <body>
 <header class="topbar">
- <div class="brand drag-region pywebview-drag-region" id="dragRegion"><div class="brandmark">M</div><div><h1>MonkeyBot Desktop</h1><p>Local Ant Legion control deck · PrimeBot operations</p></div></div>
- <div class="top-actions"><span class="status-pill"><i class="status-dot"></i><span id="connectionState">LOCAL API STARTING</span></span><span class="tag goldtag" id="buildStatus">CHECKING UPDATE</span><span class="tag" id="buildHash">COMMIT —</span><button class="ghost" id="refreshAll">Refresh</button><div id="windowControls" class="window-controls hidden"><button data-window="minimize">—</button><button data-window="maximize">□</button><button data-window="close">×</button></div></div>
+ <div class="brand"><div class="brandmark">M</div><div><h1>MonkeyBot Desktop</h1><p>Local Ant Legion control deck • PrimeBot operations</p></div></div>
+ <div class="top-actions"><span class="status-pill"><i class="status-dot"></i><span id="connectionState">LOCAL API STARTING</span></span><span class="tag goldtag" id="buildStatus">CHECKING UPDATE</span><span class="tag" id="buildHash">COMMIT —</span><button class="ghost" id="refreshAll">Refresh</button></div>
 </header>
 <div id="loginGate" class="hidden">
  <span class="upper">Desktop session</span><h2>Unlock local control</h2>
@@ -169,7 +165,7 @@ main{padding:13px;max-width:2100px;margin:0 auto}
  <div class="deck">
   <section class="column left">
    <article class="panel">
-    <div class="panel-head"><div><span class="upper">01 · Fleet Control</span><h2>Universal Emulator Fleet</h2><p>LDPlayer · BlueStacks 5 · MEmu · Nox · ADB devices</p></div><div class="panel-tools"><button id="scanFleet">Scan PC</button></div></div>
+    <div class="panel-head"><div><span class="upper">01 • Fleet Control</span><h2>Universal Emulator Fleet</h2><p>LDPlayer • BlueStacks 5 • MEmu • Nox • ADB devices</p></div><div class="panel-tools"><button id="scanFleet">Scan PC</button></div></div>
     <div class="kpis"><div class="kpi"><small>Named slots</small><strong id="fleetTotal">—</strong></div><div class="kpi"><small>Running</small><strong id="fleetRunning">—</strong></div><div class="kpi"><small>Bot active</small><strong id="fleetBots">—</strong></div></div>
     <div class="panel-body">
      <div class="selected-bar"><span class="small">Check slots to add them to the unattended queue</span><span class="tag goldtag">31 SLOTS SUPPORTED</span></div>
@@ -188,7 +184,7 @@ main{padding:13px;max-width:2100px;margin:0 auto}
 
   <section class="column center">
    <article class="panel">
-    <div class="panel-head"><div><span class="upper">02 · MonkeyBot Matrix</span><h2>Script Rules & Automation Profile</h2><p id="profileSubtitle">Select a running fleet slot and linked nest account.</p></div><div class="panel-tools"><span class="tag goldtag" id="routineCount">27 ROUTINES</span></div></div>
+    <div class="panel-head"><div><span class="upper">02 • MonkeyBot Matrix</span><h2>Script Rules & Automation Profile</h2><p id="profileSubtitle">Select a running fleet slot and linked nest account.</p></div><div class="panel-tools"><span class="tag goldtag" id="routineCount">27 ROUTINES</span></div></div>
     <div class="panel-body">
      <div class="selected-bar"><strong id="selectedSlotLabel">No slot selected</strong><span class="tag" id="selectedSlotState">STANDBY</span></div>
      <div class="nest-row"><select id="nestSelect"><option value="">Select a nest account</option></select><button class="primary" id="linkNest">Link Nest</button></div>
@@ -203,21 +199,21 @@ main{padding:13px;max-width:2100px;margin:0 auto}
     </div>
    </article>
    <article class="panel">
-    <div class="panel-head"><div><span class="upper">Queue Status</span><h2>Direct ADB Routine Executor</h2><p>Local Windows host input · no external Android agent.</p></div><button id="queueSelected" class="primary">Start Bot</button></div>
+    <div class="panel-head"><div><span class="upper">Queue Status</span><h2>Direct ADB Routine Executor</h2><p>Local Windows host input • no external Android agent.</p></div><button id="queueSelected" class="primary">Start Bot</button></div>
     <div class="panel-body"><div id="queueNotice" class="notice warning">Routine controls are tapped only when OCR and harvested templates identify a safe visible target. Paid prompts and human-confirmation flows are never accepted.</div><div class="small" id="queueSummary">No direct execution requested.</div></div>
    </article>
   </section>
 
   <section class="column right">
    <article class="panel">
-    <div class="panel-head"><div><span class="upper">03 · Jungle Vision Relay</span><h2>Live ADB Screen Mirror</h2><p>Automatic refresh from a selected running LDPlayer slot.</p></div><span class="tag goldtag">1.5 SEC</span></div>
+    <div class="panel-head"><div><span class="upper">03 • Jungle Vision Relay</span><h2>Live ADB Screen Mirror</h2><p>Automatic refresh from a selected running LDPlayer slot.</p></div><span class="tag goldtag">1.5 SEC</span></div>
     <div class="panel-body screen-panel">
      <select id="screenInstance" class="screen-select"><option value="">Select running instance</option></select>
      <div class="screen-frame" id="screenFrame"><div class="screen-placeholder">Launch a named emulator to stream its live ADB screen here.</div></div>
      <div class="screen-caption"><span id="screenState">SCREEN STANDBY</span><span id="screenTime">—</span></div>
      <div class="harvest-row"><div><strong>Auto-Capture & Learn Screens</strong><small id="harvestStatus">Screens are saved only when a unique layout is detected.</small></div><div class="harvest-controls"><button type="button" id="exploreMenus">Auto-Explore Menus & Buildings</button><label class="switch"><input type="checkbox" id="harvestToggle"> ON</label></div></div>
      <div class="explore-status" id="exploreStatus">Select a running LDPlayer slot to explore menu tabs and colony buildings.</div>
-     <div class="screen-caption"><span id="harvestCounts">0 screens · 0 button templates</span><span id="ocrState">OCR CHECK</span></div>
+     <div class="screen-caption"><span id="harvestCounts">0 screens • 0 button templates</span><span id="ocrState">OCR CHECK</span></div>
     </div>
    </article>
    <article class="panel">
@@ -235,7 +231,7 @@ main{padding:13px;max-width:2100px;margin:0 auto}
    </article>
   </section>
  </div>
- <div class="footer-note">Local-only desktop session · API bound to 127.0.0.1 · Gold & Obsidian operations console</div>
+ <div class="footer-note">Local-only desktop session • API bound to 127.0.0.1 • Gold & Obsidian operations console</div>
 </main>
 <div id="toast" role="status"></div>
 
@@ -247,6 +243,7 @@ let token=sessionStorage.getItem('monkeyBotApiToken')||'';
 let instances=[],accounts=[],assignments=[],selectedInstanceId='',selectedNestId='',profile=null;
 let profileKey='',profileScope='instance',centerTab='matrix',screenBusy=false,logBusy=false,galleryBusy=false,harvestActive=false,exploreBusy=false,rotationBusy=false,autoScrollEnabled=true;
 let screenTimer=null,logTimer=null,fleetTimer=null,galleryTimer=null,rotationTimer=null;
+let lastGalleryRenderSignature='';
 let rotationStatus={active:false,paused:false,max_concurrent_slots:3,slots:[]};
 const rotationSelection=new Set();
 const lockedOptions=new Set(['free_hatchery_only','block_diamond_spend','healing_pool_only','claim_available_only','claim_free_rewards_only','respect_daily_cap','block_paid_actions','avoid_premium_purchases','verified_answer_lookup_only','require_human_confirmation','collection_tile_guard','skip_occupied_tiles','minimum_ocr_confidence']);
@@ -359,7 +356,7 @@ async function refreshRotationStatus(){
   byId('pauseRotation').textContent=paused?'Resume Rotation':'Pause Rotation';
   byId('pauseRotation').disabled=!active;byId('stopRotation').disabled=!active;
   byId('rotationSummary').textContent=active?
-   (paused?'Rotation paused · ':'Rotation active · ')+(rotationStatus.active_count||0)+'/'+rotationStatus.max_concurrent_slots+' slots running · '+rotationStatus.selected_count+' selected · cycle '+rotationStatus.cycle:
+   (paused?'Rotation paused • ':'Rotation active • ')+(rotationStatus.active_count||0)+'/'+rotationStatus.max_concurrent_slots+' slots running • '+rotationStatus.selected_count+' selected • cycle '+rotationStatus.cycle:
    'Rotation queue is idle.'+(rotationStatus.last_error?' Last error: '+rotationStatus.last_error:'');
   renderFleet();
  }catch(error){byId('rotationSummary').textContent='Rotation status unavailable: '+error.message}
@@ -368,8 +365,8 @@ async function refreshRotationStatus(){
 function renderNestControls(){
  const select=byId('nestSelect'),assignment=currentAssignment();
  const linked=assignedAccount(),instance=currentInstance();
- select.innerHTML='<option value="">'+(linked?esc(linked.label)+' · linked':'Choose a nest account to link (optional)')+'</option>'+
- accounts.map(function(account){return '<option value="'+esc(account.id)+'">'+esc(account.label)+(account.game_server?' · '+esc(account.game_server):'')+'</option>'}).join('');
+ select.innerHTML='<option value="">'+(linked?esc(linked.label)+' • linked':'Choose a nest account to link (optional)')+'</option>'+
+ accounts.map(function(account){return '<option value="'+esc(account.id)+'">'+esc(account.label)+(account.game_server?' • '+esc(account.game_server):'')+'</option>'}).join('');
  byId('linkNest').textContent=assignment?'Nest Linked':'Link Nest';
  byId('linkNest').disabled=!!assignment;
  byId('selectedSlotLabel').textContent=instance?instance.name:'No slot selected';
@@ -429,7 +426,7 @@ const selectOptions={
 function optionControl(routine,key,value){
  const label=key.replaceAll('_',' ');
  const locked=lockedOptions.has(key);
- if(typeof value==='boolean')return '<label class="option"><input type="checkbox" data-option="'+esc(key)+'" '+(value?'checked':'')+(locked?' disabled':'')+'> '+esc(label)+(locked?' · LOCKED':'')+'</label>';
+ if(typeof value==='boolean')return '<label class="option"><input type="checkbox" data-option="'+esc(key)+'" '+(value?'checked':'')+(locked?' disabled':'')+'> '+esc(label)+(locked?' • LOCKED':'')+'</label>';
  if(selectOptions[key])return '<label class="option">'+esc(label)+' <select data-option="'+esc(key)+'">'+selectOptions[key].map(function(choice){return '<option '+(choice===value?'selected':'')+'>'+esc(choice)+'</option>'}).join('')+'</select></label>';
  if(typeof value==='number'){
   const min=key==='preferred_tile_level'?1:(key==='minimum_ocr_confidence'?1:1);
@@ -529,7 +526,7 @@ async function launchAndRun(id){
  if(current.emulator_engine!=='LDPlayer'||['disabled','not_attached','unknown'].includes(String(current.adb_status||''))){
   const note=current.adb_message||'Direct routine automation remains available for LDPlayer slots only.';
   byId('queueNotice').textContent=note;
-  byId('queueSummary').textContent='Emulator launched · routine automation not started for this provider.';
+  byId('queueSummary').textContent='Emulator launched • routine automation not started for this provider.';
   toast('Ant Legion is open. '+note);
   return;
  }
@@ -588,7 +585,7 @@ async function refreshScreen(){
  try{
   const frame=await api('/api/instances/'+encodeURIComponent(id)+'/screen');
   byId('screenFrame').innerHTML='<img alt="Live LDPlayer ADB screen" src="data:'+esc(frame.mime_type)+';base64,'+frame.frame_base64+'">';
-  byId('screenState').textContent='LIVE · '+esc(frame.screen_state||'running');
+  byId('screenState').textContent='LIVE • '+esc(frame.screen_state||'running');
   byId('screenTime').textContent=frame.captured_at?new Date(frame.captured_at).toLocaleTimeString():'—';
  }catch(error){byId('screenState').textContent='SCREEN ERROR';if(!byId('screenFrame').querySelector('img'))byId('screenFrame').innerHTML='<div class="screen-placeholder">'+esc(error.message)+'</div>'}
  finally{screenBusy=false}
@@ -602,9 +599,9 @@ async function refreshLogs(){
   const nearBottom=(logPanel.scrollHeight-logPanel.scrollTop-logPanel.clientHeight)<48;
   const shouldAutoScroll=autoScrollEnabled&&nearBottom;
   byId('logs').innerHTML=entries.length?entries.slice().reverse().map(function(item){
-   return '<div class="log-line '+esc(String(item.level||'INFO').toLowerCase())+'"><time>'+esc(new Date(item.timestamp).toLocaleTimeString())+'</time><b>'+esc(item.level)+'</b><span>'+esc(item.instance_name||'HOST')+' · '+esc(item.routine)+'</span><span class="msg">'+esc(item.message)+'</span></div>';
+   return '<div class="log-line '+esc(String(item.level||'INFO').toLowerCase())+'"><time>'+esc(new Date(item.timestamp).toLocaleTimeString())+'</time><b>'+esc(item.level)+'</b><span>'+esc(item.instance_name||'HOST')+' • '+esc(item.routine)+'</span><span class="msg">'+esc(item.message)+'</span></div>';
   }).join(''):'<div class="empty">No execution events yet.</div>';
-  byId('logState').textContent='LIVE · '+entries.length;
+  byId('logState').textContent='LIVE • '+entries.length;
   if(shouldAutoScroll)logPanel.scrollTop=logPanel.scrollHeight;
  }catch(error){byId('logState').textContent='LOG OFFLINE'}
  finally{logBusy=false}
@@ -622,8 +619,8 @@ async function updateHarvesterStatus(){
  try{
   const status=await api('/api/harvester/status?instance_id='+encodeURIComponent(id));
   harvestActive=!!status.active;byId('harvestToggle').checked=harvestActive;
-  byId('harvestCounts').textContent=(status.screens_harvested||0)+' screens · '+(status.buttons_harvested||0)+' button templates';
-  byId('harvestStatus').textContent=status.state==='paused'?'Paused · waiting for a RUNNING LDPlayer emulator.':(harvestActive?'Capturing changed screens every '+status.interval_seconds+' seconds.':(status.last_error||'Screens are harvested only when the image changes.'));
+  byId('harvestCounts').textContent=(status.screens_harvested||0)+' screens • '+(status.buttons_harvested||0)+' button templates';
+  byId('harvestStatus').textContent=status.state==='paused'?'Paused • waiting for a RUNNING LDPlayer emulator.':(harvestActive?'Capturing changed screens every '+status.interval_seconds+' seconds.':(status.last_error||'Screens are harvested only when the image changes.'));
   byId('ocrState').textContent=['available','ready'].includes(String(status.ocr_status||'').toLowerCase())?'TESSERACT READY':String(status.ocr_status||'OCR CHECK').replaceAll('_',' ').toUpperCase();
  }catch(error){byId('harvestStatus').textContent=error.message}
 }
@@ -652,18 +649,18 @@ async function updateExploreStatus(){
  }
  try{
   const status=await api('/api/harvester/explore-status?instance_id='+encodeURIComponent(id));
-  const progress=(status.targets_visited||0)+'/'+(status.targets_total||14)+' visited · '+(status.targets_skipped||0)+' safely skipped';
+  const progress=(status.targets_visited||0)+'/'+(status.targets_total||14)+' visited • '+(status.targets_skipped||0)+' safely skipped';
   if(status.active){
    button.disabled=true;
-   byId('exploreStatus').textContent='Exploring '+(status.current_target||'Ant Legion')+' · '+progress;
+   byId('exploreStatus').textContent='Exploring '+(status.current_target||'Ant Legion')+' • '+progress;
   }else if(status.state==='completed'){
    button.disabled=false;
-   byId('exploreStatus').textContent='Completed · '+progress+' · '+(status.screens_saved||0)+' unique screens · '+(status.buttons_saved||0)+' unique buttons';
+   byId('exploreStatus').textContent='Completed • '+progress+' • '+(status.screens_saved||0)+' unique screens • '+(status.buttons_saved||0)+' unique buttons';
   }else if(status.state==='error'){
    button.disabled=false;
-   byId('exploreStatus').textContent='Stopped safely · '+(status.last_error||'ADB exploration failed.');
+   byId('exploreStatus').textContent='Stopped safely • '+(status.last_error||'ADB exploration failed.');
   }else{
-   byId('exploreStatus').textContent='Ready · OCR-matched menu and building labels only; Diamond/Purchase controls are excluded.';
+   byId('exploreStatus').textContent='Ready • OCR-matched menu and building labels only; Diamond/Purchase controls are excluded.';
   }
  }catch(error){
   byId('exploreStatus').textContent=error.message;
@@ -693,8 +690,8 @@ async function cleanHarvestLibrary(){
  try{
   const result=await api('/api/harvester/cleanup',{method:'POST'});
   await refreshGallery();
-  toast('Harvest Library cleaned · '+result.duplicate_screens_removed+' duplicate screens · '+result.duplicate_buttons_removed+' duplicate buttons · '+result.orphan_files_removed+' orphaned files removed · '+result.screens_kept+' screens / '+result.buttons_kept+' buttons retained.');
-  byId('harvestDirectory').textContent='Local library: '+result.screens_kept+' unique screens · '+result.buttons_kept+' unique buttons · '+Math.round(result.bytes_after/1024/1024)+' MB';
+  toast('Harvest Library cleaned • '+result.duplicate_screens_removed+' duplicate screens • '+result.duplicate_buttons_removed+' duplicate buttons • '+result.orphan_files_removed+' orphaned files removed • '+result.screens_kept+' screens / '+result.buttons_kept+' buttons retained.');
+  byId('harvestDirectory').textContent='Local library: '+result.screens_kept+' unique screens • '+result.buttons_kept+' unique buttons • '+Math.round(result.bytes_after/1024/1024)+' MB';
  }catch(error){toast(error.message)}
  finally{button.disabled=false;button.textContent='Clean Duplicates / Reset Library'}
 }
@@ -702,19 +699,38 @@ async function refreshGallery(){
  if(galleryBusy||document.hidden)return;galleryBusy=true;
  try{
   const gallery=await api('/api/harvester/gallery?limit=24');
+  const screens=Array.isArray(gallery.screens)?gallery.screens:[];
+  const buttons=Array.isArray(gallery.buttons)?gallery.buttons:[];
   byId('harvestDirectory').textContent='Local library: '+gallery.directory;
   byId('ocrState').textContent=String(gallery.ocr_engine||'unknown').toLowerCase()==='ready'?'TESSERACT READY':String(gallery.ocr_engine||'unknown').replaceAll('_',' ').toUpperCase();
-  if(!gallery.screens.length)byId('screenGallery').innerHTML='<div class="empty">No changed screens harvested yet.</div>';
-  else{
-   byId('screenGallery').innerHTML=gallery.screens.map(function(item,index){
-    return '<div class="gallery-item"><img alt="Harvested screen" data-protected-image="'+esc('screens/'+item.screen_file)+'"><div><strong>'+esc(item.instance_id)+'</strong><small>'+esc(new Date(item.captured_at).toLocaleTimeString())+' · '+item.button_count+' button(s)</small></div></div>';
+  const screenCount=Number(gallery.screen_count||screens.length||0);
+  const buttonCount=Number(gallery.button_count||buttons.length||0);
+  const latestScreenId=screens.length?String(screens[0].screen_file||screens[0].id||''):'';
+  const latestButtonId=buttons.length?String(buttons[0].file||buttons[0].id||''):'';
+  const gallerySignature=JSON.stringify([screenCount,latestScreenId,buttonCount,latestButtonId]);
+  if(gallerySignature!==lastGalleryRenderSignature){
+   const screenGallery=byId('screenGallery');
+   const buttonGallery=byId('buttonGallery');
+   const screenScrollTop=screenGallery.scrollTop;
+   const screenScrollLeft=screenGallery.scrollLeft;
+   const buttonScrollTop=buttonGallery.scrollTop;
+   const buttonScrollLeft=buttonGallery.scrollLeft;
+   const pageScroller=document.scrollingElement;
+   const pageScrollTop=pageScroller?pageScroller.scrollTop:window.scrollY;
+   if(!screens.length)screenGallery.innerHTML='<div class="empty">No changed screens harvested yet.</div>';
+   else screenGallery.innerHTML=screens.map(function(item){
+    return '<div class="gallery-item"><img alt="Harvested screen" data-protected-image="'+esc('screens/'+item.screen_file)+'"><div><strong>'+esc(item.instance_id)+'</strong><small>'+esc(new Date(item.captured_at).toLocaleTimeString())+' • '+item.button_count+' button(s)</small></div></div>';
    }).join('');
+   if(!buttons.length)buttonGallery.innerHTML='<span class="small">No OCR buttons saved yet. Ensure Tesseract OCR is installed.</span>';
+   else buttonGallery.innerHTML=buttons.map(function(item){return '<div class="button-template"><img alt="'+esc(item.label)+'" data-protected-image="'+esc('buttons/'+item.file)+'"><span>'+esc(item.label)+'</span></div>'}).join('');
+   screenGallery.scrollTop=screenScrollTop;screenGallery.scrollLeft=screenScrollLeft;
+   buttonGallery.scrollTop=buttonScrollTop;buttonGallery.scrollLeft=buttonScrollLeft;
+   if(pageScroller)pageScroller.scrollTop=pageScrollTop;
+   lastGalleryRenderSignature=gallerySignature;
   }
-  if(!gallery.buttons.length)byId('buttonGallery').innerHTML='<span class="small">No OCR buttons saved yet. Ensure Tesseract OCR is installed.</span>';
-  else byId('buttonGallery').innerHTML=gallery.buttons.map(function(item){return '<div class="button-template"><img alt="'+esc(item.label)+'" data-protected-image="'+esc('buttons/'+item.file)+'"><span>'+esc(item.label)+'</span></div>'}).join('');
-  const images=Array.from(document.querySelectorAll('[data-protected-image]'));
+  const images=Array.from(document.querySelectorAll('#screenGallery [data-protected-image],#buttonGallery [data-protected-image]'));
   for(const image of images){if(image.dataset.loaded==='1')continue;image.dataset.loaded='1';try{image.src=await protectedImage(image.dataset.protectedImage)}catch(error){image.alt='Image unavailable';delete image.dataset.loaded}}
- }catch(error){byId('screenGallery').innerHTML='<div class="empty">'+esc(error.message)+'</div>'}
+ }catch(error){byId('harvestDirectory').textContent='Library refresh unavailable: '+error.message}
  finally{galleryBusy=false}
 }
 function startPolling(){
@@ -730,10 +746,6 @@ function setCenterTab(tab){
  byId('matrixPane').classList.toggle('hidden',tab!=='matrix');byId('rulesPane').classList.toggle('hidden',tab!=='rules');
 }
 document.querySelectorAll('[data-center-tab]').forEach(function(button){button.addEventListener('click',function(){setCenterTab(button.dataset.centerTab)})});
-function callNativeWindow(method,args){if(window.pywebview&&window.pywebview.api&&typeof window.pywebview.api[method]==='function')return window.pywebview.api[method].apply(window.pywebview.api,args||[])}
-window.addEventListener('pywebviewready',function(){byId('windowControls').classList.remove('hidden')});
-byId('windowControls').addEventListener('click',function(event){const button=event.target.closest('[data-window]');if(!button)return;const action=button.dataset.window;if(action==='minimize')callNativeWindow('minimize');if(action==='maximize')callNativeWindow('toggle_maximize');if(action==='close')callNativeWindow('close')});
-(function(){const handle=byId('dragRegion');let start=null;handle.addEventListener('pointerdown',function(event){if(event.target.closest('button,input,select'))return;start={screenX:event.screenX,screenY:event.screenY,windowX:window.screenX,windowY:window.screenY}});handle.addEventListener('pointerup',function(event){if(!start)return;const x=start.windowX+(event.screenX-start.screenX);const y=start.windowY+(event.screenY-start.screenY);callNativeWindow('move_window',[Math.round(x),Math.round(y)]);start=null})})();
 byId('unlockButton').addEventListener('click',function(){unlock(byId('tokenInput').value)});
 byId('refreshAll').addEventListener('click',function(){refreshAll().then(function(){toast('Desktop data refreshed.')}).catch(function(error){toast(error.message)})});
 byId('scanFleet').addEventListener('click',async function(){try{const result=await api('/api/instances/discover',{method:'POST'});await refreshFleet();toast('Found '+result.discovered+' validated named emulator(s).')}catch(error){toast(error.message)}});

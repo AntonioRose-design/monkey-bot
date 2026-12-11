@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 import unittest
 from io import BytesIO
@@ -9,8 +10,8 @@ from unittest.mock import patch
 from PIL import Image, ImageDraw
 
 from app.auto_harvester import (
-    AutoHarvester, _Worker, _fingerprint, _hamming_distance,
-    canonical_button_label,
+    AutoHarvester, SCREEN_DEDUP_HAMMING_DISTANCE, SCREEN_DEDUP_OCR_WINDOW_SECONDS,
+    _Worker, _fingerprint, _hamming_distance, canonical_button_label,
 )
 
 
@@ -32,6 +33,14 @@ def patterned_png(reverse=False):
 
 
 class AutoHarvesterTests(unittest.TestCase):
+    def test_harvester_imports_the_global_process_hook_after_future_annotations(self):
+        source = (Path(__file__).resolve().parents[1] / "app" / "auto_harvester.py").read_text(encoding="utf-8")
+        self.assertLess(source.index("from __future__ import annotations"), source.index("import app.process_utils"))
+
+    def test_colony_screen_deduplication_uses_requested_thresholds(self):
+        self.assertEqual(SCREEN_DEDUP_HAMMING_DISTANCE, 24)
+        self.assertEqual(SCREEN_DEDUP_OCR_WINDOW_SECONDS, 20.0)
+
     def test_canonical_button_labels_match_only_supported_game_actions(self):
         expected = {
             "Free": "Free",
@@ -141,14 +150,14 @@ class AutoHarvesterTests(unittest.TestCase):
         draw.rectangle((820, 0, 959, 110), fill=(240, 50, 50))
         draw.ellipse((420, 240, 454, 274), fill=(255, 255, 255))
         self.assertLessEqual(
-            _hamming_distance(_fingerprint(base), _fingerprint(changed)), 16,
+            _hamming_distance(_fingerprint(base), _fingerprint(changed)), 24,
         )
 
-    def test_runtime_dedup_uses_sixteen_bit_hamming_tolerance(self):
+    def test_runtime_dedup_uses_twenty_four_bit_hamming_tolerance(self):
         with tempfile.TemporaryDirectory() as folder:
             harvester = AutoHarvester(Path(folder))
             with patch("app.auto_harvester._fingerprint", side_effect=[
-                "0000000000000000", "0000000000000fff",
+                "0000000000000000", "00000000000fffff",
             ]), patch.object(harvester, "_ocr_regions", return_value=([], "available")):
                 first = harvester._process_frame("slot", png_bytes())
                 second = harvester._process_frame("slot", png_bytes(color=(40, 50, 60)))
@@ -156,7 +165,7 @@ class AutoHarvesterTests(unittest.TestCase):
             self.assertIsNone(second)
             self.assertEqual(harvester.gallery()["screen_count"], 1)
 
-    def test_identical_ocr_label_sets_deduplicate_frames_within_five_seconds(self):
+    def test_identical_ocr_label_sets_deduplicate_frames_within_twenty_seconds(self):
         region = {
             "label": "Food", "left": 100, "top": 80,
             "width": 48, "height": 24, "confidence": 95.0,
@@ -167,7 +176,7 @@ class AutoHarvesterTests(unittest.TestCase):
                 "0000000000000000", "ffffffffffffffff",
             ]), patch.object(harvester, "_ocr_regions",
                              return_value=([region], "available")), patch(
-                "app.auto_harvester.time.time", side_effect=[100.0, 104.9],
+                "app.auto_harvester.time.time", side_effect=[100.0, 119.9],
             ):
                 first = harvester._process_frame("slot", png_bytes())
                 second = harvester._process_frame("slot", png_bytes(color=(70, 80, 90)))
@@ -175,7 +184,7 @@ class AutoHarvesterTests(unittest.TestCase):
             self.assertIsNone(second)
             self.assertEqual(harvester.gallery()["screen_count"], 1)
 
-    def test_identical_ocr_label_sets_are_allowed_after_five_seconds(self):
+    def test_identical_ocr_label_sets_are_allowed_after_twenty_seconds(self):
         region = {
             "label": "Food", "left": 100, "top": 80,
             "width": 48, "height": 24, "confidence": 95.0,
@@ -186,7 +195,7 @@ class AutoHarvesterTests(unittest.TestCase):
                 "0000000000000000", "ffffffffffffffff",
             ]), patch.object(harvester, "_ocr_regions",
                              return_value=([region], "available")), patch(
-                "app.auto_harvester.time.time", side_effect=[100.0, 105.1],
+                "app.auto_harvester.time.time", side_effect=[100.0, 120.1],
             ):
                 first = harvester._process_frame("slot", png_bytes())
                 second = harvester._process_frame("slot", png_bytes(color=(70, 80, 90)))
@@ -194,7 +203,7 @@ class AutoHarvesterTests(unittest.TestCase):
             self.assertIsNotNone(second)
             self.assertEqual(harvester.gallery()["screen_count"], 2)
 
-    def test_startup_cleanup_deduplicates_same_ocr_labels_within_five_seconds(self):
+    def test_startup_cleanup_deduplicates_same_ocr_labels_within_twenty_seconds(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             screens = root / "screens"
@@ -207,11 +216,11 @@ class AutoHarvesterTests(unittest.TestCase):
                 first_hash = _fingerprint(image)
             with Image.open(BytesIO(second_bytes)) as image:
                 second_hash = _fingerprint(image)
-            self.assertGreater(_hamming_distance(first_hash, second_hash), 16)
+            self.assertGreater(_hamming_distance(first_hash, second_hash), 24)
 
             for name, data, captured in (
                 ("older", first_bytes, "2026-12-11T10:00:00+00:00"),
-                ("newer", second_bytes, "2026-12-11T10:00:04+00:00"),
+                ("newer", second_bytes, "2026-12-11T10:00:19+00:00"),
             ):
                 (screens / (name + ".png")).write_bytes(data)
                 (screens / (name + ".json")).write_text(json.dumps({
@@ -385,6 +394,11 @@ class AutoHarvesterTests(unittest.TestCase):
             (screens / "second.png").write_bytes(second_bytes)
             (buttons / "food.png").write_bytes(png_bytes(size=(40, 20)))
             (buttons / "snail.png").write_bytes(png_bytes(size=(40, 20), color=(90, 80, 70)))
+            # Ensure the newest layout is deterministic on Windows filesystems, where
+            # adjacent writes may receive identical timestamp resolution.
+            os.utime(screens / "first.png", (100, 100))
+            os.utime(screens / "second.png", (200, 200))
+
             (screens / "second.json").write_text(json.dumps({
                 "instance_id": "second", "captured_at": "2026-12-11T10:00:00+00:00",
                 "screen_file": "second.png",
