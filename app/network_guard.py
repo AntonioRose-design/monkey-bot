@@ -18,7 +18,7 @@ PROBE_URL = os.getenv("MONKEY_BOT_IP_CHECK_URL", "https://api.ipify.org?format=j
 def direct_pc_allowed() -> bool:
     configured = os.getenv("MONKEY_BOT_DIRECT_PC_ALLOWED")
     if configured is None:
-        return os.name == "nt"
+        return os.name == "nt" and os.getenv("CI", "").strip().lower() not in {"1", "true", "yes"}
     return configured.strip().lower() in {"1", "true", "yes", "on"}
 
 
