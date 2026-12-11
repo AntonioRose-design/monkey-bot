@@ -1284,45 +1284,76 @@ class AutoHarvester:
             worker.buttons_saved += int(saved.get("button_count", 0))
         return image, regions, saved
 
-    def _run_exploration(self,worker:_ExplorationWorker)->None:
-        worker.state="running";worker.started_at=datetime.now(timezone.utc).isoformat()
-        record_execution_log(worker.instance_id,"Auto-Explore Menus & Buildings","INFO","OCR-guided exploration started. Buildings require exact name + same-row Go pairs; diamond/purchase controls remain blocked.")
+    def _run_exploration(self, worker: _ExplorationWorker) -> None:
+        worker.state = "running"
+        worker.started_at = datetime.now(timezone.utc).isoformat()
+        record_execution_log(
+            worker.instance_id, "Auto-Explore Menus & Buildings", "INFO",
+            "OCR-guided exploration started. Nest, Alliance, Arena and Event Center destinations require exact visible labels; event destinations additionally require a red notification dot.",
+        )
         try:
-            self._capture_exploration_frame(worker);drawer_ready=False
+            self._capture_exploration_frame(worker)
             for target in EXPLORE_TARGETS:
-                worker.current_target=target;visited=False;attempts=3 if target in BUILDING_EXPLORATION_TARGETS else 1
+                worker.current_target = target
+                visited = False
+                attempts = 3 if target in BUILDING_EXPLORATION_TARGETS else 1
                 for attempt in range(attempts):
-                    image,regions,_saved=self._capture_exploration_frame(worker)
-                    text=" ".join(str(x.get("label") or "") for x in regions)
-                    if has_spend_hazard(text,regions):
-                        worker.targets_skipped+=1
-                        record_execution_log(worker.instance_id,"Auto-Explore Menus & Buildings","WARN","Diamond/purchase/confirmation screen detected; no control was tapped.")
+                    image, regions, _saved = self._capture_exploration_frame(worker)
+                    screen_text = " ".join(str(item.get("label") or "") for item in regions)
+                    if has_spend_hazard(screen_text, regions):
+                        record_execution_log(
+                            worker.instance_id, "Auto-Explore Menus & Buildings", "WARN",
+                            f"Skipped {target}: monetization or Diamond spend surface detected; no control was tapped.",
+                        )
                         break
                     if target in BUILDING_EXPLORATION_TARGETS:
-                        if not drawer_ready or not building_drawer_visible(image.width,image.height,regions):
-                            drawer_ready=self._open_building_drawer(worker)
-                            if not drawer_ready:break
-                            image,regions,_saved=self._capture_exploration_frame(worker)
-                    if self._tap_explore_target(worker.adb_path,worker.adb_serial,image,regions,target):
-                        worker.targets_visited+=1;visited=True;time.sleep(.9);self._capture_exploration_frame(worker)
+                        if not building_drawer_visible(image.width, image.height, regions):
+                            if not self._open_building_drawer(worker):
+                                break
+                            image, regions, _saved = self._capture_exploration_frame(worker)
+                        if self._tap_explore_target(
+                            worker.adb_path, worker.adb_serial, image, regions, target,
+                        ):
+                            visited = True
+                    else:
+                        visited = self._navigate_exploration_path(worker, target)
+                    if visited:
+                        worker.targets_visited += 1
+                        time.sleep(.5)
+                        self._capture_exploration_frame(worker)
                         if not self._return_to_colony(worker):
-                            record_execution_log(worker.instance_id,"Auto-Explore Menus & Buildings","WARN",f"Visited {target}, but no OCR-confirmed Back / Close X was available; no guessed return action was issued.")
-                            drawer_ready=False
-                        elif target in BUILDING_EXPLORATION_TARGETS:drawer_ready=False
+                            record_execution_log(
+                                worker.instance_id, "Auto-Explore Menus & Buildings", "WARN",
+                                f"Visited {target}, but an OCR-confirmed Back / Close X chain did not return to the nest.",
+                            )
                         break
-                    if attempt<attempts-1:
-                        if not self._safe_exploration_swipe(worker.adb_path,worker.adb_serial,image,regions):break
+                    if attempt < attempts - 1:
+                        if not self._safe_exploration_swipe(
+                            worker.adb_path, worker.adb_serial, image, regions,
+                        ):
+                            break
                         time.sleep(.45)
                 if not visited:
-                    worker.targets_skipped+=1
-                    record_execution_log(worker.instance_id,"Auto-Explore Menus & Buildings","INFO",f"Skipped {target}: no safe OCR-confirmed target was visible; no guessed coordinate was tapped.")
-            worker.state="completed"
-            record_execution_log(worker.instance_id,"Auto-Explore Menus & Buildings","SUCCESS",f"Exploration completed: {worker.targets_visited} target(s) visited, {worker.targets_skipped} safely skipped, {worker.screens_saved} unique screen(s) and {worker.buttons_saved} unique button template(s) saved.")
+                    worker.targets_skipped += 1
+                    record_execution_log(
+                        worker.instance_id, "Auto-Explore Menus & Buildings", "INFO",
+                        f"Skipped {target}: the exact OCR label/path or required red-dot evidence was not safely visible.",
+                    )
+            worker.state = "completed"
+            record_execution_log(
+                worker.instance_id, "Auto-Explore Menus & Buildings", "SUCCESS",
+                f"Exploration completed: {worker.targets_visited} target(s) visited, {worker.targets_skipped} safely skipped, {worker.screens_saved} unique screen(s) and {worker.buttons_saved} unique button template(s) saved.",
+            )
         except Exception as exc:
-            worker.last_error=str(exc)[:300];worker.state="error"
-            record_execution_log(worker.instance_id,"Auto-Explore Menus & Buildings","ERROR",f"Exploration stopped safely: {worker.last_error}")
+            worker.last_error = str(exc)[:300]
+            worker.state = "error"
+            record_execution_log(
+                worker.instance_id, "Auto-Explore Menus & Buildings", "ERROR",
+                f"Exploration stopped safely: {worker.last_error}",
+            )
         finally:
-            worker.current_target=None;worker.finished_at=datetime.now(timezone.utc).isoformat()
+            worker.current_target = None
+            worker.finished_at = datetime.now(timezone.utc).isoformat()
 
     def start_exploration(
         self,
