@@ -193,7 +193,7 @@ def has_diamond_purchase_prompt(screen_text: str) -> bool:
     text = re.sub(r"buy\s+box\s+x?1", "", text)
     return bool(re.search(
         r"(?:\b(?:buy|purchase|spend|cost|pay|confirm|use)\b.{0,44}\b(?:diamonds?|gems?)\b)"
-        r"|(?:\b(?:diamonds?|gems?)\b.{0,44}\b(?:buy|purchase|spend|cost|pay|confirm|use)\b)|💎.{0,28}(?:buy|purchase|spend|confirm)",
+        r"|(?:\b(?:diamonds?|gems?)\b.{0,44}\b(?:buy|purchase|spend|cost|pay|confirm|use)\b)|💎.{0,28}(?:buy|purchase|spend|confirm)|(?:buy|purchase|spend|cost|pay|confirm|use).{0,28}💎",
         text,
     ))
 
