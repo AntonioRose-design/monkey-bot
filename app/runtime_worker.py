@@ -331,6 +331,28 @@ class DirectADBExecutor:
         )
 
     @staticmethod
+    def _guard_incoming_attack(instance_id: str, image) -> None:
+        from .vision_detectors import detect_incoming_attack_border
+        alert = detect_incoming_attack_border(image)
+        if alert.get("alert"):
+            record_execution_log(
+                instance_id, "World Map Color Guard", "ERROR",
+                f"Incoming red attack border detected (ratio {alert.get('red_ratio', 0):.3f}); movement stopped.",
+            )
+            raise RuntimeError("World Map Color Guard: incoming attack alert detected; no movement action was taken.")
+
+    @staticmethod
+    def _guard_gather_tile(instance_id: str, image) -> None:
+        from .vision_detectors import detect_occupied_tiles
+        occupied = detect_occupied_tiles(image)
+        if occupied:
+            record_execution_log(
+                instance_id, "Gather Tile Color Guard", "WARN",
+                f"Detected {len(occupied)} colored player/alliance nameplate(s); Gather was blocked.",
+            )
+            raise RuntimeError("Gather Tile Color Guard: occupied player/alliance nameplate detected; Gather was blocked.")
+
+    @staticmethod
     def _record_brain_transition(
         instance_id: str, before: dict, after: dict, label: str,
         normalized_x: float | None = None, normalized_y: float | None = None,
@@ -429,6 +451,7 @@ class DirectADBExecutor:
         if is_monetization_blocked(region_label):
             raise RuntimeError(f"HARD BLOCK: monetization control '{region_label}' is never actionable.")
         image = inspection["image"]
+        self._guard_incoming_attack(instance_id, image)
         anchor = normalized_anchor(region, image.width, image.height)
         if anchor is None:
             raise RuntimeError("OCR target had no valid normalized tap anchor.")
@@ -1548,6 +1571,9 @@ class DirectADBExecutor:
                 png = self.harvester._capture_png(adb_path, adb_serial)
                 inspection = self.harvester.inspect_live_frame(instance_id, png)
             text = str(inspection.get("text") or "")
+            self._guard_incoming_attack(instance_id, inspection["image"])
+            if routine_key == "gather_resources":
+                self._guard_gather_tile(instance_id, inspection["image"])
 
             if has_diamond_purchase_prompt(text):
                 if self._dismiss_safety_popup(adb_path, adb_serial, instance_id, inspection):
