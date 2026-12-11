@@ -28,6 +28,7 @@ def pan_world_map(
     *,
     rng: random.Random | Any = random,
     runner: Callable[..., Any] = run_hidden,
+    magnitude: float = 1.0,
 ) -> dict[str, Any]:
     """Perform one jittered ADB drag within the captured display bounds."""
     direction = str(direction or "").upper()
@@ -36,8 +37,9 @@ def pan_world_map(
     width, height = int(width), int(height)
     if width < 320 or height < 240:
         raise ValueError("screen dimensions are too small for safe map panning")
+    magnitude = max(0.5, min(float(magnitude), 1.8))
     dx, dy = DIRECTIONS[direction]
-    distance = int(min(width, height) * 0.27)
+    distance = int(min(width, height) * 0.27 * magnitude)
     center_x, center_y = width // 2, height // 2
     start_x = center_x - int(dx * distance * 0.48)
     start_y = center_y - int(dy * distance * 0.48)
@@ -65,6 +67,7 @@ def pan_world_map(
         "end": [end_x, end_y],
         "duration_ms": duration,
         "jitter_px": 12,
+        "magnitude": magnitude,
     }
 
 
@@ -94,6 +97,7 @@ def spiral_search_world_map(
         for direction in SPIRAL_ORDER:
             pan = pan_world_map(
                 adb_path, serial, direction, width, height, rng=rng, runner=runner,
+                magnitude=min(1.8, 1.0 + (ring - 1) * 0.25),
             )
             pan["ring"] = ring
             visited.append(pan)
@@ -169,6 +173,6 @@ def reverse_pan_path(
     for item in reversed(visited):
         result.append(pan_world_map(
             adb_path, serial, opposite[item["direction"]], width, height,
-            rng=rng, runner=runner,
+            rng=rng, runner=runner, magnitude=float(item.get("magnitude", 1.0)),
         ))
     return result
