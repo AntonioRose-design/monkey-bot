@@ -23,3 +23,9 @@ Every emulator agent must report POST /api/instances/{instance_id}/network-healt
 ## Critical alerts
 
 Set DISCORD_WEBHOOK_URL only in the local host environment. Host agents may POST /api/hosts/{host_id}/alerts with their dedicated host token for shield_auto_bubble_failed or emulator_slot_crash. The admin-only POST /api/alerts/test sends a test embed. Missing webhook configuration is a non-fatal delivery result and no browser token or webhook URL is returned.
+
+## Per-nest execution policy profile
+
+GET and PUT /api/nests/{nest_id}/routines also read/write an additive `execution_rules` object. It persists a daily sleep window, periodic rest-break preferences, the always-wake-for-shield override, bounded action pacing, popup/reconnect preferences, and two enforced safety locks (diamond prompts blocked; strict occupied-tile guard enabled). Invalid times, out-of-range durations, reversed pacing ranges, unknown keys, or attempts to disable either safety lock are rejected.
+
+These values are profile preferences only in this release. The current queue worker / host agent does not consume sleep windows, rest breaks, popup dismissal, or reconnect preferences. Action pacing is a future host-agent pacing contract, not a human-mimicry or anti-detection feature. No randomized tap offsets or anti-detection input variation are part of this API. An agent implementation must be separately reviewed before these settings control execution.

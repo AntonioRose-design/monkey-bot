@@ -56,6 +56,67 @@ CATALOG={
 "dark_cavern":("Dark Cavern","World Map & Combat",{"require_confirmation":True,"avoid_premium_purchases":True}),
 "in_game_quiz":("In-Game Quiz","World Map & Combat",{"verified_answer_lookup_only":True,"require_human_confirmation":True}),
 }
+DEFAULT_EXECUTION_RULES={
+    "daily_sleep_window":{"enabled":False,"start_time":"23:00","end_time":"07:00"},
+    "periodic_rest_break":{"enabled":False,"rest_minutes":15,"every_hours":4},
+    "always_wake_for_shield":True,
+    "action_pacing":{"min_seconds":0.5,"max_seconds":1.5},
+    "auto_dismiss_popups_and_reconnect":False,
+    "block_all_diamond_confirmation_prompts":True,
+    "strict_occupied_tile_guard":True,
+}
+
+def safe_execution_rules(supplied):
+    if not isinstance(supplied,dict):
+        raise HTTPException(422,"execution_rules must be an object")
+    unknown=set(supplied)-set(DEFAULT_EXECUTION_RULES)
+    if unknown:
+        raise HTTPException(422,"Unsupported execution rule(s): "+", ".join(sorted(unknown)))
+    merged={key:(dict(value) if isinstance(value,dict) else value) for key,value in DEFAULT_EXECUTION_RULES.items()}
+    for key,value in supplied.items():
+        default=DEFAULT_EXECUTION_RULES[key]
+        if isinstance(default,dict):
+            if not isinstance(value,dict):
+                raise HTTPException(422,key+" must be an object")
+            extra=set(value)-set(default)
+            if extra:
+                raise HTTPException(422,"Unsupported "+key+" option(s): "+", ".join(sorted(extra)))
+            merged[key].update(value)
+        else:
+            merged[key]=value
+    sleep=merged["daily_sleep_window"]
+    if not isinstance(sleep["enabled"],bool):
+        raise HTTPException(422,"daily_sleep_window.enabled must be boolean")
+    for field in ("start_time","end_time"):
+        value=sleep[field]
+        if not isinstance(value,str) or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d",value):
+            raise HTTPException(422,"daily_sleep_window."+field+" must use HH:MM")
+    rest=merged["periodic_rest_break"]
+    if not isinstance(rest["enabled"],bool):
+        raise HTTPException(422,"periodic_rest_break.enabled must be boolean")
+    for field,low,high in (("rest_minutes",5,60),("every_hours",1,12)):
+        value=rest[field]
+        if isinstance(value,bool) or not isinstance(value,int) or not low<=value<=high:
+            raise HTTPException(422,"periodic_rest_break."+field+" is outside its supported range")
+    if not isinstance(merged["always_wake_for_shield"],bool):
+        raise HTTPException(422,"always_wake_for_shield must be boolean")
+    pacing=merged["action_pacing"]
+    low,high=pacing["min_seconds"],pacing["max_seconds"]
+    for field,value in (("min_seconds",low),("max_seconds",high)):
+        if isinstance(value,bool) or not isinstance(value,(int,float)) or not 0.1<=float(value)<=10:
+            raise HTTPException(422,"action_pacing."+field+" must be between 0.1 and 10 seconds")
+        pacing[field]=float(value)
+    if pacing["min_seconds"]>pacing["max_seconds"]:
+        raise HTTPException(422,"action_pacing.min_seconds cannot exceed max_seconds")
+    for key in ("auto_dismiss_popups_and_reconnect","block_all_diamond_confirmation_prompts","strict_occupied_tile_guard"):
+        if not isinstance(merged[key],bool):
+            raise HTTPException(422,key+" must be boolean")
+    if merged["block_all_diamond_confirmation_prompts"] is not True:
+        raise HTTPException(422,"Diamond confirmation prompts must remain blocked.")
+    if merged["strict_occupied_tile_guard"] is not True:
+        raise HTTPException(422,"Strict occupied-tile guard must remain enabled.")
+    return merged
+
 class RoutineRule(BaseModel):
     routine_key:str=Field(min_length=1,max_length=60)
     enabled:bool=False
@@ -63,6 +124,7 @@ class RoutineRule(BaseModel):
     sub_options:dict[str,Any]=Field(default_factory=dict)
 class RoutineUpdate(BaseModel):
     routines:list[RoutineRule]=Field(default_factory=list,max_length=27)
+    execution_rules:dict[str,Any]|None=None
 class ClaimInput(BaseModel):
     agent_id:str=Field(min_length=1,max_length=120)
     instance_id:str=Field(min_length=1,max_length=120)
@@ -157,7 +219,15 @@ def profile_data(db,nest_id,account):
         routines.append({"routine_key":key,"label":label,"group":group,"enabled":enabled,"sub_options":options,
             "cooldown_hours":cooldown,"last_run_at":last,"next_available_at":next_dt.isoformat() if next_dt else None,
             "remaining_seconds":remaining,"cooldown_state":"Cooldown" if remaining else "Ready","last_status":last_status})
-    return {"nest_id":nest_id,"nest_label":account["label"],"routine_count":len(routines),"routines":routines}
+    rules_row=db.execute("SELECT execution_rules_json FROM nest_execution_rules WHERE nest_id=?",(nest_id,)).fetchone()
+    execution_rules={key:(dict(value) if isinstance(value,dict) else value) for key,value in DEFAULT_EXECUTION_RULES.items()}
+    if rules_row:
+        try:
+            saved=json.loads(rules_row["execution_rules_json"] or "{}")
+            execution_rules=safe_execution_rules(saved)
+        except (ValueError,TypeError,HTTPException):
+            pass
+    return {"nest_id":nest_id,"nest_label":account["label"],"routine_count":len(routines),"routines":routines,"execution_rules":execution_rules}
 
 def normalize_quiz_text(value:str)->str:
     value=unicodedata.normalize('NFKC',str(value or '')).casefold()
@@ -211,6 +281,12 @@ def put_routines(nest_id:str,payload:RoutineUpdate):
                 ON CONFLICT(nest_id,routine_key) DO UPDATE SET enabled=excluded.enabled,
                 sub_options_json=excluded.sub_options_json,cooldown_hours=excluded.cooldown_hours,updated_at=excluded.updated_at""",
                 (nest_id,key,int(rule.enabled),json.dumps(options,separators=(",",":")),rule.cooldown_hours,ts))
+        if payload.execution_rules is not None:
+            execution_rules=safe_execution_rules(payload.execution_rules)
+            db.execute("""INSERT INTO nest_execution_rules(nest_id,execution_rules_json,updated_at)
+                VALUES(?,?,?) ON CONFLICT(nest_id) DO UPDATE SET
+                execution_rules_json=excluded.execution_rules_json,updated_at=excluded.updated_at""",
+                (nest_id,json.dumps(execution_rules,separators=(",",":")),ts))
         return profile_data(db,nest_id,account)
 
 @router.get("/api/tasks")

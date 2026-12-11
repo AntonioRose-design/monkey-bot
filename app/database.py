@@ -65,6 +65,16 @@ CREATE TABLE IF NOT EXISTS nest_routine_profiles (
  last_run_at TEXT, last_status TEXT, updated_at TEXT NOT NULL,
  PRIMARY KEY(nest_id,routine_key)
 );
+CREATE TABLE IF NOT EXISTS nest_execution_rules (
+ nest_id TEXT PRIMARY KEY,
+ execution_rules_json TEXT NOT NULL DEFAULT '{}',
+ updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS nest_execution_rules (
+ nest_id TEXT PRIMARY KEY,
+ execution_rules_json TEXT NOT NULL DEFAULT '{}',
+ updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS automation_tasks (
  id TEXT PRIMARY KEY, nest_id TEXT NOT NULL, routine_key TEXT NOT NULL,
  instance_id TEXT REFERENCES android_instances(id) ON DELETE SET NULL,

@@ -48,6 +48,49 @@ class AutomationTests(unittest.TestCase):
         self.assertEqual(by_key["pheromone"]["group"],"Ants & Troops")
         self.assertEqual(by_key["dark_cavern"]["group"],"World Map & Combat")
         self.assertTrue(by_key["in_game_quiz"]["sub_options"]["verified_answer_lookup_only"])
+    def test_execution_rules_are_returned_with_safe_defaults(self):
+        result=self.client.get("/api/nests/nest-1/routines",headers=self.headers)
+        self.assertEqual(result.status_code,200)
+        rules=result.json()["execution_rules"]
+        self.assertTrue(rules["always_wake_for_shield"])
+        self.assertTrue(rules["block_all_diamond_confirmation_prompts"])
+        self.assertTrue(rules["strict_occupied_tile_guard"])
+        self.assertEqual(rules["action_pacing"],{"min_seconds":0.5,"max_seconds":1.5})
+
+    def test_execution_rules_save_and_round_trip_through_routines_endpoint(self):
+        rules={
+            "daily_sleep_window":{"enabled":True,"start_time":"22:30","end_time":"07:15"},
+            "periodic_rest_break":{"enabled":True,"rest_minutes":20,"every_hours":3},
+            "always_wake_for_shield":True,
+            "action_pacing":{"min_seconds":0.8,"max_seconds":2.4},
+            "auto_dismiss_popups_and_reconnect":True,
+            "block_all_diamond_confirmation_prompts":True,
+            "strict_occupied_tile_guard":True
+        }
+        saved=self.client.put("/api/nests/nest-1/routines",headers=self.headers,json={"execution_rules":rules})
+        self.assertEqual(saved.status_code,200)
+        self.assertEqual(saved.json()["execution_rules"],rules)
+        fetched=self.client.get("/api/nests/nest-1/routines",headers=self.headers).json()
+        self.assertEqual(fetched["execution_rules"],rules)
+
+    def test_execution_rules_cannot_disable_hard_safety_locks(self):
+        for key in ("block_all_diamond_confirmation_prompts","strict_occupied_tile_guard"):
+            result=self.client.put("/api/nests/nest-1/routines",headers=self.headers,json={
+                "execution_rules":{key:False}
+            })
+            self.assertEqual(result.status_code,422,key)
+
+    def test_execution_rules_reject_invalid_sleep_times_and_pacing(self):
+        invalid=[
+            {"daily_sleep_window":{"start_time":"25:90"}},
+            {"action_pacing":{"min_seconds":3.0,"max_seconds":1.0}},
+            {"periodic_rest_break":{"rest_minutes":2}},
+            {"action_pacing":{"max_seconds":12.0}}
+        ]
+        for rules in invalid:
+            result=self.client.put("/api/nests/nest-1/routines",headers=self.headers,json={"execution_rules":rules})
+            self.assertEqual(result.status_code,422,rules)
+
     def test_new_routine_guardrails_cannot_be_disabled(self):
         for key,opts in (("snail",{"avoid_premium_purchases":False}),("peanut",{"block_paid_actions":False}),("pheromone",{"respect_daily_cap":False}),("dark_cavern",{"require_confirmation":False}),("in_game_quiz",{"require_human_confirmation":False})):
             result=self.set_rule(key,opts)
