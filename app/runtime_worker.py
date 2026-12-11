@@ -190,10 +190,10 @@ def has_diamond_purchase_prompt(screen_text: str) -> bool:
     # Require the currency and a payment/confirmation word in the same short
     # OCR phrase; a harmless "Buy box x1" Daily Quest row is not a prompt.
     text = str(screen_text or "").casefold()
-    text = re.sub(r"buy\\s+box\\s+x?1", "", text)
+    text = re.sub(r"buy\s+box\s+x?1", "", text)
     return bool(re.search(
-        r"(?:\\b(?:buy|purchase|spend|cost|pay|confirm|use)\\b.{0,44}\\b(?:diamonds?|gems?)\\b)"
-        r"|(?:\\b(?:diamonds?|gems?)\\b.{0,44}\\b(?:buy|purchase|spend|cost|pay|confirm|use)\\b)|💎.{0,28}(?:buy|purchase|spend|confirm)",
+        r"(?:\b(?:buy|purchase|spend|cost|pay|confirm|use)\b.{0,44}\b(?:diamonds?|gems?)\b)"
+        r"|(?:\b(?:diamonds?|gems?)\b.{0,44}\b(?:buy|purchase|spend|cost|pay|confirm|use)\b)|💎.{0,28}(?:buy|purchase|spend|confirm)",
         text,
     ))
 
@@ -469,7 +469,7 @@ class DirectADBExecutor:
     ) -> dict:
         routine_label = CATALOG["daily_quest"][0]
         if self._has_label(inspection, ("Daily Quest",)) or re.search(
-            r"daily\\s+quest", str(inspection.get("text") or ""), re.IGNORECASE,
+            r"daily\s+quest", str(inspection.get("text") or ""), re.IGNORECASE,
         ):
             return inspection
         quest_region = self._best_region(inspection, ("Quest",))
