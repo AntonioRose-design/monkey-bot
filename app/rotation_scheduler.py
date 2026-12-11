@@ -302,6 +302,11 @@ class RotationScheduler:
         return int(min(due)) if due else None
 
     def _close_ldplayer(self, instance_id: str, console_path: str, index: int) -> None:
+        try:
+            from .main import harvester
+            harvester.stop(instance_id)
+        except Exception:
+            pass
         stop_direct_runtime(instance_id)
         with connect() as db:
             db.execute("UPDATE android_instances SET bot_enabled=0,updated_at=? WHERE id=?",
@@ -394,6 +399,12 @@ class RotationScheduler:
             runtime = start_direct_runtime(instance_id)
             if not runtime.get("active"):
                 raise RuntimeError("Windows host-side direct ADB runtime could not start for this LDPlayer slot.")
+            try:
+                from .main import harvester
+                harvester.start(instance_id, console_path, index, adb_port, interval_seconds=2.0)
+            except Exception as exc:
+                record_execution_log(instance_id, "Auto-Capture & Learn", "WARN",
+                                     f"Automatic template harvesting could not start: {exc}")
             record_execution_log(instance_id, "Rotation Scheduler", "SUCCESS",
                                  f"Ant Legion launched ({game.get('package','package')}); {queued} routine task(s) queued for direct ADB execution.")
 
