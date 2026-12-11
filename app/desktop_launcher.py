@@ -1,18 +1,44 @@
 """Native Windows desktop launcher for MonkeyBot Desktop."""
 from __future__ import annotations
 
-import logging
+# pythonw.exe starts without console streams. Restore missing streams before
+# importing logging or Uvicorn so their default handlers can be initialized.
 import os
+import sys
+from pathlib import Path
+
+_LOG_DIR = Path(
+    os.environ.get("LOCALAPPDATA") or str(Path(__file__).resolve().parents[1])
+) / "MonkeyBot"
+_LOG_DIR.mkdir(parents=True, exist_ok=True)
+_LOG_PATH = _LOG_DIR / "desktop-launcher.log"
+_WINDOWLESS_STDIO_LOG = None
+
+
+def _redirect_windowless_stdio(log_path: Path = _LOG_PATH) -> None:
+    """Send any missing windowless stdio streams to the desktop log."""
+    global _WINDOWLESS_STDIO_LOG
+    if sys.stdout is None or sys.stderr is None:
+        _WINDOWLESS_STDIO_LOG = open(
+            log_path, "a", encoding="utf-8", buffering=1
+        )
+        if sys.stdout is None:
+            sys.stdout = _WINDOWLESS_STDIO_LOG
+        if sys.stderr is None:
+            sys.stderr = _WINDOWLESS_STDIO_LOG
+
+
+_redirect_windowless_stdio(_LOG_PATH)
+
+import logging
 import secrets
 import shutil
 import socket
 import subprocess
-import sys
 import threading
 import time
 import urllib.error
 import urllib.request
-from pathlib import Path
 from urllib.parse import quote
 
 HOST = "127.0.0.1"
@@ -157,9 +183,7 @@ def _launch_browser_fallback(url: str, root: Path) -> None:
 def run_desktop() -> int:
     root = repository_root()
     root.mkdir(parents=True, exist_ok=True)
-    log_dir = Path(os.environ.get("LOCALAPPDATA", str(root))) / "MonkeyBot"
-    log_dir.mkdir(parents=True, exist_ok=True)
-    log_path = log_dir / "desktop-launcher.log"
+    log_path = _LOG_PATH
     logging.basicConfig(
         filename=log_path,
         level=logging.INFO,
@@ -191,6 +215,7 @@ def run_desktop() -> int:
             log_level="warning",
             access_log=False,
             reload=False,
+            log_config=None,
         )
         server = uvicorn.Server(config)
         server_thread = threading.Thread(
