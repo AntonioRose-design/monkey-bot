@@ -226,7 +226,7 @@ def alliance_coin_spent_today(instance_id: str, now: datetime | None = None) -> 
         ).fetchall()
     total = 0
     for row in rows:
-        match = re.search(r"purchased for\\s+([0-9][0-9,]*)\\s+coins", str(row["message"] or ""), re.IGNORECASE)
+        match = re.search(r"purchased for\s+([0-9][0-9,]*)\s+coins", str(row["message"] or ""), re.IGNORECASE)
         if match:
             total += int(match.group(1).replace(",", ""))
     return total
