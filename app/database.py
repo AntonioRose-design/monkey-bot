@@ -176,6 +176,8 @@ def initialize_database(db_path: str | Path | None = None) -> None:
             ('adb_port', 'INTEGER'),
             ('emulator_state', 'TEXT'),
             ('console_path', 'TEXT'),
+            ('adb_status', 'TEXT'),
+            ('adb_message', 'TEXT'),
             ('bot_enabled', 'INTEGER NOT NULL DEFAULT 0'),
         ):
             if column not in columns:

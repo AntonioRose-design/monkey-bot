@@ -1,4 +1,3 @@
-import json
 import unittest
 import tempfile
 from io import BytesIO
@@ -9,10 +8,13 @@ from subprocess import CompletedProcess
 from PIL import Image
 
 from app.emulator_scanner import (
-    launch_ant_legion, parse_adb_devices, parse_ldconsole_list2,
-    capture_ldplayer_screen, _config_instance_index, _config_instance_name,
-    _ensure_ldplayer_configs, _ldplayer_installation_records, ensure_ldplayer_adb_debug,
-    ldplayer_expected_adb_serials, resolve_ldplayer_adb_serial,
+    launch_ant_legion, launch_ant_legion_for_emulator, launch_emulator_instance,
+    parse_adb_devices, parse_ldconsole_list2, parse_bluestacks_conf,
+    parse_memu_listvms, parse_nox_list, scan_host_emulators_with_status,
+    capture_ldplayer_screen,
+    _config_instance_index, _config_instance_name, _ldplayer_installation_records,
+    _read_bluestacks_conf, read_ldplayer_adb_status, ldplayer_expected_adb_serials,
+    resolve_ldplayer_adb_serial,
 )
 
 
@@ -49,11 +51,11 @@ class EmulatorScannerParserTests(unittest.TestCase):
                 config_dir = vm_root / "config"
                 config_dir.mkdir()
                 (config_dir / "leidian0.config").write_text(
-                    '{"basicSettings.adbDebug": 0, "vm_name": "Main Nest"}',
+                    '{"basicSettings.adbDebug": 1, "vm_name": "Main Nest"}',
                     encoding="utf-8",
                 )
                 (config_dir / "leidian1.config").write_text(
-                    '{"basicSettings.adbDebug": 0, "vm_name": "Second Nest"}',
+                    '{"basicSettings.adbDebug": 1, "vm_name": "Second Nest"}',
                     encoding="utf-8",
                 )
                 # A stale config file must never create an instance without a list2 row.
@@ -62,6 +64,11 @@ class EmulatorScannerParserTests(unittest.TestCase):
 
             def fake_list2(argv, **kwargs):
                 if "list2" in argv:
+                    if "CustomLDPlayer4" in argv[0]:
+                        return (
+                            "1,Main Nest,1,2,1,7000,8000,1080,1920,240",
+                            True,
+                        )
                     return (
                         "0,Main Nest,1,2,1,7000,8000,1080,1920,240\n"
                         "1,   ,3,4,0,0,0,1080,1920,240\n"
@@ -86,7 +93,7 @@ class EmulatorScannerParserTests(unittest.TestCase):
             self.assertEqual(len(rows), 2)
             self.assertEqual(
                 {row["discovery_key"] for row in rows},
-                {"ldplayer9-0", "ldplayer4-0"},
+                {"ldplayer9-0", "ldplayer4-1"},
             )
             self.assertTrue(all(row["name"].endswith("Main Nest") for row in rows))
             self.assertTrue(all(row["console_path"] for row in rows))
@@ -96,7 +103,10 @@ class EmulatorScannerParserTests(unittest.TestCase):
             self.assertEqual(ports, {5555, 5557})
             for root in (base / "C-LDPlayer9", base / "D-CustomLDPlayer4"):
                 config = root / "vms" / "config" / "leidian0.config"
-                self.assertEqual(json.loads(config.read_text(encoding="utf-8"))["basicSettings.adbDebug"], 1)
+                self.assertEqual(
+                    config.read_text(encoding="utf-8"),
+                    '{"basicSettings.adbDebug": 1, "vm_name": "Main Nest"}',
+                )
 
     def test_ldplayer_list2_discards_empty_titles(self):
         rows = parse_ldconsole_list2(
@@ -141,42 +151,233 @@ class EmulatorScannerParserTests(unittest.TestCase):
 
 
 
-    def test_ldplayer_adb_debug_is_enabled_for_existing_json_and_key_value_configs(self):
+    def test_unmanaged_adb_devices_are_normalized_and_deduplicated_by_serial(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            json_config = root / "leidian0.config"
-            json_config.write_text(
-                '{"basicSettings": {"adbDebug": 0}, "kept": "value"}',
-                encoding="utf-8",
-            )
-            self.assertTrue(ensure_ldplayer_adb_debug(json_config))
-            data = json.loads(json_config.read_text(encoding="utf-8"))
-            self.assertEqual(data["basicSettings"]["adbDebug"], 1)
-            self.assertEqual(data["basicSettings.adbDebug"], 1)
-            self.assertEqual(data["kept"], "value")
+            adb1 = root / "adb-one" / "adb.exe"
+            adb2 = root / "adb-two" / "adb.exe"
+            adb1.parent.mkdir()
+            adb2.parent.mkdir()
+            adb1.write_text("adb", encoding="utf-8")
+            adb2.write_text("adb", encoding="utf-8")
 
-            text_config = root / "leidian1.config"
-            text_config.write_text("vm_name=Farm\nbasicSettings.adbDebug=0\n", encoding="utf-8")
-            self.assertTrue(ensure_ldplayer_adb_debug(text_config))
-            self.assertIn("basicSettings.adbDebug=1", text_config.read_text(encoding="utf-8"))
+            def find_executables(names):
+                if "ldconsole.exe" in names:
+                    return []
+                return [adb1, adb2]
 
-    def test_scanning_enables_adb_debug_for_every_config_in_an_installation(self):
+            with patch("app.emulator_scanner.WINDOWS_ONLY", True), \
+                 patch("app.emulator_scanner._scan_ldplayer_filesystem", return_value=([], {})), \
+                 patch("app.emulator_scanner._find_executables", side_effect=find_executables), \
+                 patch("app.emulator_scanner._ldplayer_installation_records_with_status", return_value=([], set(), set())), \
+                 patch("app.emulator_scanner._provider_managed_records", return_value=([], set(), set())), \
+                 patch("app.emulator_scanner._run", return_value=(
+                     "List of devices attached\nemulator-5556 device model:Android_Test\n"
+                 )):
+                rows, _scanned = scan_host_emulators_with_status()
+
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["provider"], "ADB")
+        self.assertEqual(rows[0]["emulator_engine"], "ADB")
+        self.assertEqual(rows[0]["provider_badge"], "ADB")
+        self.assertEqual(rows[0]["name"], "[ADB] Android Test")
+        self.assertIsNone(rows[0]["console_path"])
+        self.assertIsNone(rows[0]["emulator_index"])
+        self.assertEqual(rows[0]["endpoint"], "emulator-5556")
+
+    def test_ldplayer_adb_config_is_strictly_read_only_and_reports_disabled_status(self):
+        with tempfile.TemporaryDirectory() as folder:
+            config = Path(folder) / "leidian0.config"
+            original = '{"basicSettings": {"adbDebug": 0}, "kept": "value"}\n'
+            config.write_text(original, encoding="utf-8")
+            before = config.stat().st_mtime_ns
+            status, message = read_ldplayer_adb_status(config)
+            self.assertEqual(status, "disabled")
+            self.assertIn("Open local connection", message)
+            self.assertEqual(config.read_text(encoding="utf-8"), original)
+            self.assertEqual(config.stat().st_mtime_ns, before)
+
+            enabled = Path(folder) / "leidian1.config"
+            enabled.write_text('{"basicSettings.adbDebug": 1}', encoding="utf-8")
+            self.assertEqual(read_ldplayer_adb_status(enabled)[0], "enabled")
+
+    def test_scanning_multiple_ldplayer_configs_never_rewrites_them(self):
         with tempfile.TemporaryDirectory() as folder:
             install = Path(folder) / "LDPlayer14"
             config_dir = install / "vms" / "config"
             config_dir.mkdir(parents=True)
+            originals = {}
             for index in range(4):
-                (config_dir / f"leidian{index}.config").write_text(
-                    '{"vm_index": %d, "basicSettings.adbDebug": 0}' % index,
-                    encoding="utf-8",
+                config = config_dir / f"leidian{index}.config"
+                originals[config] = '{"vm_index": %d, "basicSettings.adbDebug": 0}' % index
+                config.write_text(originals[config], encoding="utf-8")
+            from app.emulator_scanner import _scan_ldplayer_filesystem
+            # The scanner may not find an executable in this fixture, but it must not open files for writing.
+            _scan_ldplayer_filesystem()
+            for config, original in originals.items():
+                self.assertEqual(config.read_text(encoding="utf-8"), original)
+
+    def test_bluestacks_conf_parses_named_slots_and_reports_disabled_adb_read_only(self):
+        config = (
+            'bst.enable_adb_access="0"\n'
+            'bst.instance.Pie64.display_name="Main Blue Nest"\n'
+            'bst.instance.Pie64.adb_port="5555"\n'
+            'bst.instance.Nougat32.display_name="Farm Blue Nest"\n'
+            'bst.instance.Nougat32.adb_port="5557"\n'
+        )
+        rows = parse_bluestacks_conf(
+            config, r"C:\\Program Files\\BlueStacks_nxt\\HD-Player.exe",
+            r"C:\\Program Files\\BlueStacks_nxt\\HD-Adb.exe",
+        )
+        self.assertEqual([row["provider_instance_id"] for row in rows], ["Nougat32", "Pie64"])
+        self.assertEqual(rows[1]["name"], "[BS5] Main Blue Nest")
+        self.assertEqual(rows[1]["adb_port"], 5555)
+        self.assertEqual(rows[1]["adb_status"], "disabled")
+        self.assertIn("will not edit bluestacks.conf", rows[0]["adb_message"])
+
+    def test_bluestacks_tcp_adb_connects_then_verifies_the_serial_in_devices_list(self):
+        with tempfile.TemporaryDirectory() as folder:
+            adb = Path(folder) / "HD-Adb.exe"
+            adb.write_text("adb fixture", encoding="utf-8")
+            completed = CompletedProcess(
+                [str(adb), "connect", "127.0.0.1:5555"], 0,
+                stdout="connected", stderr="",
+            )
+            with patch("app.emulator_scanner.run_hidden", return_value=completed) as connect, \
+                 patch("app.emulator_scanner._run", return_value=(
+                     "List of devices attached\n127.0.0.1:5555 device product:bst model:BlueStacks\n"
+                 )):
+                serial = resolve_tcp_adb_serial(str(adb), 5555)
+            self.assertEqual(serial, "127.0.0.1:5555")
+            connect.assert_called_once()
+            self.assertEqual(connect.call_args.args[0], [
+                str(adb), "connect", "127.0.0.1:5555"
+            ])
+
+    def test_memu_listvms_parser_preserves_index_name_and_running_state(self):
+        rows = parse_memu_listvms(
+            "0,MEmu,1234,1,5678\n1,Farm Nest,0,0,0",
+            r"C:\\Program Files\\Microvirt\\MEmu\\memuc.exe",
+        )
+        self.assertEqual([row["emulator_index"] for row in rows], [0, 1])
+        self.assertEqual(rows[0]["name"], "[MEmu] MEmu")
+        self.assertEqual(rows[0]["emulator_state"], "running")
+        self.assertEqual(rows[1]["emulator_state"], "stopped")
+        self.assertEqual(rows[0]["provider_badge"], "MEmu")
+
+    def test_nox_list_parser_uses_internal_id_for_discovery_and_numeric_row_index_for_launch(self):
+        rows = parse_nox_list(
+            "nox,NoxPlayer,2032678,1704928,3567547,7456\n"
+            "Nox_2,NoxPlayer2,852422,590830,36566,0",
+            r"C:\\Program Files (x86)\\Nox\\bin\\NoxConsole.exe",
+        )
+        self.assertEqual(rows[0]["discovery_key"], "nox:nox")
+        self.assertEqual(rows[0]["emulator_index"], 0)
+        self.assertEqual(rows[0]["provider_instance_id"], "nox")
+        self.assertEqual(rows[0]["emulator_state"], "running")
+        self.assertEqual(rows[1]["emulator_index"], 1)
+        self.assertEqual(rows[1]["emulator_state"], "stopped")
+
+    def test_provider_launch_commands_use_the_native_manager_and_hidden_helpers(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            memuc = root / "memuc.exe"
+            nox = root / "NoxConsole.exe"
+            player = root / "HD-Player.exe"
+            for path in (memuc, nox, player):
+                path.write_text("fixture", encoding="utf-8")
+
+            completed = CompletedProcess([], 0, "", "")
+            with patch("app.emulator_scanner.run_hidden", return_value=completed) as run, \
+                 patch("app.emulator_scanner.popen_hidden") as popen:
+                launch_emulator_instance("MEmu", str(memuc), 2, "memu:2")
+                self.assertEqual(run.call_args.args[0], [str(memuc), "start", "-i", "2"])
+                launch_emulator_instance("Nox", str(nox), 1, "nox:Nox_2")
+                self.assertEqual(run.call_args.args[0], [str(nox), "launch", "-index:1"])
+                launch_emulator_instance("BlueStacks", str(player), 0, "bluestacks5:Pie64")
+                self.assertEqual(
+                    popen.call_args.args[0], [str(player), "--instance", "Pie64"]
                 )
-            _ensure_ldplayer_configs(install)
-            for index in range(4):
-                data = json.loads(
-                    (config_dir / f"leidian{index}.config").read_text(encoding="utf-8")
+
+    def test_ldplayer_native_ant_legion_launch_does_not_edit_disabled_adb_config(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            console = root / "ldconsole.exe"
+            config = root / "leidian0.config"
+            console.write_text("console", encoding="utf-8")
+            original = '{"basicSettings.adbDebug": 0}'
+            config.write_text(original, encoding="utf-8")
+            completed = CompletedProcess([], 0, "started", "")
+            with patch("app.emulator_scanner.run_hidden", return_value=completed) as run, \
+                 patch("app.emulator_scanner.time.sleep") as sleep:
+                result = launch_ant_legion_for_emulator(
+                    "LDPlayer", str(console), 0, "ldplayer9-0", adb_status="disabled"
                 )
-                self.assertEqual(data["basicSettings.adbDebug"], 1)
-                self.assertEqual(data["vm_index"], index)
+            self.assertTrue(result["launched"])
+            self.assertEqual(run.call_args.args[0], [
+                str(console), "runapp", "--index", "0", "--packagename", "com.global.antgame"
+            ])
+            sleep.assert_called_once_with(5)
+            self.assertEqual(config.read_text(encoding="utf-8"), original)
+
+    def test_ldplayer_missing_adb_falls_back_to_native_game_launcher_without_config_writes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            console = Path(folder) / "ldconsole.exe"
+            console.write_text("console", encoding="utf-8")
+            completed = CompletedProcess([], 0, "started", "")
+            with patch("app.emulator_scanner.find_adb_for_console", side_effect=FileNotFoundError("adb missing")), \
+                 patch("app.emulator_scanner.run_hidden", return_value=completed) as run, \
+                 patch("app.emulator_scanner.time.sleep") as sleep:
+                result = launch_ant_legion_for_emulator(
+                    "LDPlayer", str(console), 0, "ldplayer9-0", adb_status="unknown"
+                )
+            self.assertTrue(result["launched"])
+            self.assertEqual(result["adb_status"], "not_attached")
+            self.assertEqual(run.call_args.args[0], [
+                str(console), "runapp", "--index", "0", "--packagename", "com.global.antgame"
+            ])
+            sleep.assert_called_once_with(5)
+
+    def test_memu_and_nox_native_ant_legion_launches_wait_five_seconds(self):
+        with patch("app.emulator_scanner.run_hidden", return_value=CompletedProcess([], 0, "", "")) as run, \
+             patch("app.emulator_scanner.time.sleep") as sleep:
+            memu = launch_ant_legion_for_emulator(
+                "MEmu", "memuc.exe", 3, "memu:3"
+            )
+            self.assertTrue(memu["launched"])
+            self.assertEqual(
+                run.call_args.args[0],
+                ["memuc.exe", "-i", "3", "startapp", "com.global.antgame"],
+            )
+            sleep.assert_any_call(5)
+
+            nox = launch_ant_legion_for_emulator(
+                "Nox", "NoxConsole.exe", 1, "nox:Nox_2"
+            )
+            self.assertTrue(nox["launched"])
+            self.assertEqual(
+                run.call_args.args[0],
+                ["NoxConsole.exe", "runapp", "-index:1", "-packagename:com.global.antgame"],
+            )
+
+    def test_scanner_source_contains_no_emulator_config_write_paths(self):
+        source = (Path(__file__).parents[1] / "app" / "emulator_scanner.py").read_text(encoding="utf-8")
+        self.assertNotIn("write_text(", source)
+        self.assertNotIn("write_bytes(", source)
+        self.assertNotIn("ensure_ldplayer_adb_debug", source)
+        self.assertNotIn("_ensure_ldplayer_configs", source)
+
+    def test_bluestacks_config_reader_opens_in_read_only_mode(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "bluestacks.conf"
+            original = 'bst.enable_adb_access="0"\nbst.instance.Pie64.display_name="Main"\n'
+            path.write_text(original, encoding="utf-8")
+            before = path.stat().st_mtime_ns
+            values, error = _read_bluestacks_conf(path)
+            self.assertIsNone(error)
+            self.assertEqual(values["bst.enable_adb_access"], "0")
+            self.assertEqual(path.read_text(encoding="utf-8"), original)
+            self.assertEqual(path.stat().st_mtime_ns, before)
 
     def test_expected_ldplayer_serials_use_index_formula_and_require_live_devices(self):
         self.assertEqual(
@@ -243,9 +444,9 @@ class EmulatorScannerParserTests(unittest.TestCase):
             console.write_text("console", encoding="utf-8")
             config_dir = root / "vms" / "config"
             config_dir.mkdir(parents=True)
-            (config_dir / "leidian0.config").write_text(
-                '{"basicSettings.adbDebug": 0}', encoding="utf-8"
-            )
+            config_path = config_dir / "leidian0.config"
+            original_config = '{"basicSettings.adbDebug": 0}'
+            config_path.write_text(original_config, encoding="utf-8")
             calls = []
             def fake_run(argv, **kwargs):
                 calls.append(argv)
@@ -269,6 +470,7 @@ class EmulatorScannerParserTests(unittest.TestCase):
                 calls,
             )
             sleep.assert_any_call(5)
+            self.assertEqual(config_path.read_text(encoding="utf-8"), original_config)
 
     def test_ant_legion_detects_regional_package_variant(self):
         with tempfile.TemporaryDirectory() as folder:

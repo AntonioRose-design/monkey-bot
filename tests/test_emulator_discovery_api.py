@@ -35,6 +35,8 @@ class EmulatorDiscoveryApiTests(unittest.TestCase):
             "status": "offline",
             "endpoint": None,
             "console_path": str(console),
+            "adb_status": "enabled",
+            "adb_message": "LDPlayer local ADB connection is enabled.",
         }
 
     def test_discover_registers_idempotently_and_hides_console_path(self):
@@ -69,16 +71,20 @@ class EmulatorDiscoveryApiTests(unittest.TestCase):
         ):
             discovered = self.client.post("/api/instances/discover").json()
         instance_id = discovered["instances"][0]["id"]
-        with patch("app.main.launch_ldplayer_instance") as launch, \
-             patch("app.main.find_adb_for_console", return_value=str(self.root / "adb.exe")), \
-             patch("app.main.resolve_ldplayer_adb_serial", return_value="127.0.0.1:5555"), \
-             patch("app.main.launch_ant_legion", return_value={"serial":"127.0.0.1:5555","package":"com.global.antgame","launched":True}):
+        with patch("app.main.launch_emulator_instance") as launch, \
+             patch("app.main.launch_ant_legion_for_emulator", return_value={
+                 "serial": "127.0.0.1:5555", "package": "com.global.antgame", "launched": True,
+             }) as open_game:
             response = self.client.post(f"/api/instances/{instance_id}/launch")
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.json()["launch_requested"])
         self.assertTrue(response.json()["game_launch_requested"])
         self.assertEqual(response.json()["stabilization_seconds"], 5)
-        launch.assert_called_once_with(str(console), 0)
+        launch.assert_called_once_with(
+            provider="LDPlayer", launcher_path=str(console), emulator_index=0,
+            discovery_key="ldplayer:test:0",
+        )
+        open_game.assert_called_once()
         updated = self.client.get("/api/instances").json()[0]
         self.assertEqual(updated["status"], "online")
         self.assertEqual(updated["emulator_state"], "running")
@@ -140,13 +146,128 @@ class EmulatorDiscoveryApiTests(unittest.TestCase):
         instances = self.client.get("/api/instances").json()
         second = next(item for item in instances if item["name"] == "[LD9] Farm")
         self.assertEqual(second["ldconsole_path"], str(console9))
-        with patch("app.main.launch_ldplayer_instance") as launch, \
-             patch("app.main.find_adb_for_console", return_value=str(self.root / "adb.exe")), \
-             patch("app.main.resolve_ldplayer_adb_serial", return_value="127.0.0.1:5557"), \
-             patch("app.main.launch_ant_legion", return_value={"serial":"127.0.0.1:5557","package":"com.global.antgame","launched":True}):
+        with patch("app.main.launch_emulator_instance") as launch, \
+             patch("app.main.launch_ant_legion_for_emulator", return_value={
+                 "serial": "127.0.0.1:5557", "package": "com.global.antgame", "launched": True,
+             }):
             response = self.client.post(f"/api/instances/{second['id']}/launch")
         self.assertEqual(response.status_code, 200)
-        launch.assert_called_once_with(str(console9), 0)
+        launch.assert_called_once_with(
+            provider="LDPlayer", launcher_path=str(console9), emulator_index=0,
+            discovery_key="ldplayer9-0",
+        )
+
+    def test_universal_managed_emulator_rows_launch_through_their_matching_provider(self):
+        providers = [
+            ("BlueStacks", "bluestacks5:Pie64", "[BS5] Main Blue", "HD-Player.exe", 0, "waiting", 5555),
+            ("MEmu", "memu:2", "[MEmu] Main MEmu", "memuc.exe", 2, "native", None),
+            ("Nox", "nox:Nox_2", "[Nox] Main Nox", "NoxConsole.exe", 1, "native", None),
+        ]
+        records = []
+        for provider, key, name, exe, index, adb_status, port in providers:
+            launcher = self.root / provider / exe
+            launcher.parent.mkdir(parents=True, exist_ok=True)
+            launcher.write_text("fixture", encoding="utf-8")
+            records.append({
+                "discovery_key": key,
+                "name": name,
+                "provider": provider,
+                "emulator_engine": provider,
+                "emulator_index": index,
+                "adb_port": port,
+                "emulator_state": "stopped",
+                "status": "offline",
+                "endpoint": None,
+                "console_path": str(launcher),
+                "adb_status": adb_status,
+                "adb_message": "Provider-specific ADB status.",
+            })
+
+        with patch("app.main.WINDOWS_ONLY", True), patch(
+            "app.main.scan_host_emulators_with_status",
+            return_value=(records, {str(Path(row["console_path"]).resolve()).casefold() for row in records}),
+        ):
+            discovered = self.client.post("/api/instances/discover")
+        self.assertEqual(discovered.status_code, 200, discovered.text)
+        self.assertEqual(discovered.json()["discovered"], 3)
+
+        instances = self.client.get("/api/instances").json()
+        self.assertEqual({row["provider"] for row in instances}, {"BlueStacks", "MEmu", "Nox"})
+        for record in records:
+            row = next(item for item in instances if item["discovery_key"] == record["discovery_key"])
+            self.assertTrue(row["can_launch"])
+            self.assertEqual(row["adb_status"], record["adb_status"])
+            with patch("app.main.launch_emulator_instance") as launch, \
+                 patch("app.main.launch_ant_legion_for_emulator", return_value={
+                     "package": "com.global.antgame", "launched": True, "launcher": record["provider"],
+                 }) as open_game:
+                response = self.client.post(f"/api/instances/{row['id']}/launch")
+            self.assertEqual(response.status_code, 200, response.text)
+            launch.assert_called_once_with(
+                provider=record["provider"],
+                launcher_path=record["console_path"],
+                emulator_index=record["emulator_index"],
+                discovery_key=record["discovery_key"],
+            )
+            open_game.assert_called_once()
+
+    def test_non_ldplayer_managed_instances_cannot_enter_ldplayer_bot_automation(self):
+        launcher = self.root / "MEmu" / "memuc.exe"
+        launcher.parent.mkdir(parents=True)
+        launcher.write_text("fixture", encoding="utf-8")
+        record = {
+            "discovery_key": "memu:0",
+            "name": "[MEmu] Main",
+            "provider": "MEmu",
+            "emulator_engine": "MEmu",
+            "emulator_index": 0,
+            "adb_port": None,
+            "emulator_state": "running",
+            "status": "online",
+            "endpoint": None,
+            "console_path": str(launcher),
+            "adb_status": "native",
+            "adb_message": "Native MEmu launch is available.",
+        }
+        with patch("app.main.WINDOWS_ONLY", True), patch(
+            "app.main.scan_host_emulators_with_status", return_value=([record], set())
+        ):
+            discovered = self.client.post("/api/instances/discover").json()
+        instance_id = discovered["instances"][0]["id"]
+        with patch("app.runtime_worker.start_direct_runtime") as runtime:
+            response = self.client.post(f"/api/instances/{instance_id}/start-bot")
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("LDPlayer slots only", response.json()["detail"])
+        runtime.assert_not_called()
+
+    def test_bluestacks_launch_is_blocked_with_a_read_only_adb_setup_note(self):
+        launcher = self.root / "BlueStacks_nxt" / "HD-Player.exe"
+        launcher.parent.mkdir(parents=True)
+        launcher.write_text("fixture", encoding="utf-8")
+        record = {
+            "discovery_key": "bluestacks5:Pie64",
+            "name": "[BS5] Main Blue",
+            "provider": "BlueStacks",
+            "emulator_engine": "BlueStacks",
+            "emulator_index": 0,
+            "adb_port": 5555,
+            "emulator_state": "stopped",
+            "status": "offline",
+            "endpoint": None,
+            "console_path": str(launcher),
+            "adb_status": "disabled",
+            "adb_message": "Enable ADB in BlueStacks settings; config is read-only.",
+        }
+        with patch("app.main.WINDOWS_ONLY", True), patch(
+            "app.main.scan_host_emulators_with_status", return_value=([record], set())
+        ):
+            discovered = self.client.post("/api/instances/discover").json()
+        instance_id = discovered["instances"][0]["id"]
+        with patch("app.main.launch_emulator_instance") as launch:
+            response = self.client.post(f"/api/instances/{instance_id}/launch")
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("Enable ADB", response.json()["detail"])
+        launch.assert_not_called()
 
     def test_discovery_purges_saved_ldplayer_ghosts_missing_from_successful_list2_scan(self):
         console = self.root / "LDPlayer9" / "ldconsole.exe"

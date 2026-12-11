@@ -58,6 +58,7 @@ main{padding:13px;max-width:2100px;margin:0 auto}
 .fleet-list{display:grid;gap:7px;max-height:calc(100vh - 285px);overflow:auto;padding-right:2px}
 .fleet-card{border:1px solid #293344;background:#0b1018;border-radius:9px;padding:9px;display:grid;gap:7px;cursor:pointer}
 .fleet-card.selected{border-color:rgba(250,204,21,.8);box-shadow:inset 0 0 0 1px rgba(250,204,21,.12),0 0 20px rgba(250,204,21,.05)}
+.fleet-note{font-size:9px;line-height:1.45;color:#fed7aa;border:1px solid rgba(251,146,60,.25);background:rgba(251,146,60,.055);border-radius:7px;padding:6px 7px;overflow-wrap:anywhere}
 .fleet-top{display:flex;align-items:flex-start;gap:7px}
 .fleet-top input{margin:3px 1px 0 0}
 .fleet-title{font-weight:850;font-size:12px;flex:1;min-width:0;overflow-wrap:anywhere}
@@ -165,7 +166,7 @@ main{padding:13px;max-width:2100px;margin:0 auto}
  <div class="deck">
   <section class="column left">
    <article class="panel">
-    <div class="panel-head"><div><span class="upper">01 · Fleet Control</span><h2>Named LDPlayer Fleet</h2><p>LDPlayer14 + LDPlayer9 · validated list2 inventory</p></div><div class="panel-tools"><button id="scanFleet">Scan PC</button></div></div>
+    <div class="panel-head"><div><span class="upper">01 · Fleet Control</span><h2>Universal Emulator Fleet</h2><p>LDPlayer · BlueStacks 5 · MEmu · Nox · ADB devices</p></div><div class="panel-tools"><button id="scanFleet">Scan PC</button></div></div>
     <div class="kpis"><div class="kpi"><small>Named slots</small><strong id="fleetTotal">—</strong></div><div class="kpi"><small>Running</small><strong id="fleetRunning">—</strong></div><div class="kpi"><small>Bot active</small><strong id="fleetBots">—</strong></div></div>
     <div class="panel-body">
      <div class="selected-bar"><span class="small">Check slots to add them to the unattended queue</span><span class="tag goldtag">31 SLOTS SUPPORTED</span></div>
@@ -206,7 +207,7 @@ main{padding:13px;max-width:2100px;margin:0 auto}
 
   <section class="column right">
    <article class="panel">
-    <div class="panel-head"><div><span class="upper">03 · Jungle Vision Relay</span><h2>Live ADB Screen Mirror</h2><p>Automatic refresh from the selected running LDPlayer.</p></div><span class="tag goldtag">1.5 SEC</span></div>
+    <div class="panel-head"><div><span class="upper">03 · Jungle Vision Relay</span><h2>Live ADB Screen Mirror</h2><p>Automatic refresh from a selected running LDPlayer slot.</p></div><span class="tag goldtag">1.5 SEC</span></div>
     <div class="panel-body screen-panel">
      <select id="screenInstance" class="screen-select"><option value="">Select running instance</option></select>
      <div class="screen-frame" id="screenFrame"><div class="screen-placeholder">Launch a named emulator to stream its live ADB screen here.</div></div>
@@ -262,6 +263,7 @@ async function protectedImage(path){
  return URL.createObjectURL(await response.blob());
 }
 function isRunning(item){return String(item.emulator_state||'').toLowerCase()==='running'||String(item.status||'').toLowerCase()==='online'}
+function supportsDirectAutomation(item){return !!item&&item.emulator_engine==='LDPlayer'}
 function currentInstance(){return instances.find(function(item){return String(item.id)===String(selectedInstanceId)})||null}
 function currentAssignment(){return assignments.find(function(item){return item.instance_id===selectedInstanceId})||null}
 function assignedAccount(){const assignment=currentAssignment();return assignment?accounts.find(function(item){return item.id===assignment.account_id})||null:null}
@@ -287,7 +289,7 @@ async function refreshDesktopBuild(){
 async function refreshAll(){await refreshDesktopBuild();await refreshFleet();await refreshGallery();await refreshScreen();await refreshLogs()}
 async function refreshFleet(){
  const result=await Promise.all([api('/api/instances'),api('/api/accounts'),api('/api/assignments')]);
- instances=result[0].filter(function(item){return item.provider==='LDPlayer'&&String(item.name||'').trim()&&String(item.provider)!=='LDPlayer (retired)'&&!String(item.name).toLowerCase().includes('ldplayer-')});
+ instances=result[0].filter(function(item){return String(item.name||'').trim()&&!String(item.provider||'').toLowerCase().includes('(retired)')&&!String(item.name).toLowerCase().includes('ldplayer-')&&!!item.discovery_key});
  accounts=result[1].filter(function(item){return item.status!=='archived'});
  assignments=result[2];
  if(!selectedInstanceId||!instances.some(function(item){return item.id===selectedInstanceId})){selectedInstanceId=instances[0]?instances[0].id:''}
@@ -305,9 +307,12 @@ function formatDuration(seconds){
 function rotationSlot(id){return (rotationStatus.slots||[]).find(function(slot){return slot.instance_id===id})||null}
 function renderFleet(){
  const root=byId('fleetList');
- if(!instances.length){root.innerHTML='<div class="empty">No named LDPlayer instances found. Select Scan PC to run list2 discovery.</div>';return}
+ if(!instances.length){root.innerHTML='<div class="empty">No emulator instances found. Select Scan PC to discover supported emulator managers.</div>';return}
  root.innerHTML=instances.map(function(item){
-  const version=(String(item.name).match(/^\[LD(\d+)\]/)||[])[1]||'LD';
+  const engine=String(item.emulator_engine||item.provider||'ADB');
+  const ldplayer=engine==='LDPlayer';
+  const badge=item.provider_badge||(engine==='BlueStacks'?'BS5':engine==='MEmu'?'MEmu':engine==='Nox'?'Nox':engine==='LDPlayer'?'LD':'ADB');
+  const displayName=String(item.name||'').replace(/^\[[^\]]+\]\s*/,'');
   const slot=rotationSlot(item.id);let queueBadge='';
   if(slot){
    const state=slot.state||'queued';
@@ -316,11 +321,24 @@ function renderFleet(){
     state==='cooldown'?'COOLDOWN '+formatDuration(slot.cooldown_seconds):state.toUpperCase();
    queueBadge='<span class="rotation-badge '+(state==='queued'?'queued':state==='cooldown'?'cooldown':state==='error'?'error':'')+'">'+esc(label)+'</span>';
   }
+  const status=String(item.adb_status||'unknown');
+  const note=['disabled','not_attached','unknown','waiting'].includes(status)&&item.adb_message
+   ?'<div class="fleet-note">'+esc(item.adb_message)+'</div>':'';
+  const rotationControl=ldplayer
+   ?'<input type="checkbox" data-rotation="'+esc(item.id)+'" '+(rotationSelection.has(item.id)?'checked':'')+' title="Add this LDPlayer slot to the rotation queue">'
+   :'<span class="tag" title="Rotation currently supports LDPlayer slots only">—</span>';
+  const canLaunch=!!item.can_launch&&!(engine==='BlueStacks'&&status==='disabled');
+  const launchTitle=engine==='BlueStacks'&&status==='disabled'
+   ?'Enable ADB in BlueStacks settings before launching Ant Legion':'Launch emulator and open Ant Legion';
+  const stopControl=ldplayer
+   ?'<button class="stop" data-stop="'+esc(item.id)+'">Stop</button>'
+   :'<button class="stop" disabled title="Stop is currently supported for LDPlayer only">Stop</button>';
   return '<article class="fleet-card '+(item.id===selectedInstanceId?'selected':'')+'" data-select-instance="'+esc(item.id)+'">'+
-   '<div class="fleet-top"><input type="checkbox" data-rotation="'+esc(item.id)+'" '+(rotationSelection.has(item.id)?'checked':'')+' title="Add this instance to the rotation queue">'+
-   '<div class="fleet-title">'+esc(item.name)+'</div><span class="tag '+(isRunning(item)?'running':'')+'">'+(isRunning(item)?'RUNNING':'STOPPED')+'</span></div>'+
-   '<div class="fleet-meta"><span class="tag goldtag">LD'+esc(version)+'</span><span class="tag">'+esc(item.adb_port?'ADB '+item.adb_port:'ADB —')+'</span><span class="tag">'+(item.bot_enabled?'BOT ON':'BOT OFF')+'</span>'+queueBadge+'</div>'+
-   '<div class="fleet-actions"><button class="primary" data-launch="'+esc(item.id)+'">Launch & Run</button><button class="stop" data-stop="'+esc(item.id)+'">Stop</button></div></article>';
+   '<div class="fleet-top">'+rotationControl+
+   '<div class="fleet-title">'+esc(displayName)+'</div><span class="tag '+(isRunning(item)?'running':'')+'">'+(isRunning(item)?'RUNNING':'STOPPED')+'</span></div>'+
+   '<div class="fleet-meta"><span class="tag goldtag">['+esc(badge)+']</span><span class="tag">'+(item.adb_port?'ADB '+esc(item.adb_port):status==='native'?'NATIVE':'ADB —')+'</span><span class="tag">'+(item.bot_enabled?'BOT ON':'BOT OFF')+'</span>'+queueBadge+'</div>'+
+   note+
+   '<div class="fleet-actions"><button class="primary" data-launch="'+esc(item.id)+'" '+(!canLaunch?'disabled':'')+' title="'+esc(launchTitle)+'">Launch & Run</button>'+stopControl+'</div></article>';
  }).join('');
 }
 async function refreshRotationStatus(){
@@ -346,23 +364,26 @@ function renderNestControls(){
  byId('linkNest').disabled=!!assignment;
  byId('selectedSlotLabel').textContent=instance?instance.name:'No slot selected';
  byId('selectedSlotState').textContent=instance?(isRunning(instance)?'RUNNING':'STOPPED'):'STANDBY';
- if(assignment&&linked){
+ const supportsAutomation=!!instance&&instance.emulator_engine==='LDPlayer';
+ if(assignment&&linked&&supportsAutomation){
   profileScope='nest';selectedNestId=linked.account_reference||linked.id;
   byId('profileSubtitle').textContent='Routine configuration for linked nest '+linked.label+'.';
- }else if(instance){
+ }else if(supportsAutomation){
   profileScope='instance';selectedNestId=instance.id;
   byId('profileSubtitle').textContent='Standalone per-slot Matrix for '+instance.name+'. Link a nest later to use shared nest settings.';
  }else{
   selectedNestId='';profileScope='instance';
-  byId('profileSubtitle').textContent='Select an LDPlayer slot to configure its Matrix.';
+  byId('profileSubtitle').textContent=instance
+   ?'Discovery and Ant Legion launch are supported. Routine automation is currently limited to LDPlayer.'
+   :'Select an LDPlayer slot to configure its Matrix.';
  }
  const key=profileScope+'|'+selectedInstanceId+'|'+selectedNestId;
- if(instance&&selectedNestId){
+ if(supportsAutomation&&selectedNestId){
   if(key!==profileKey)loadProfile().catch(function(e){profileKey='';toast('Profile: '+e.message)});
  }else{
   profileKey='';profile=null;
-  byId('routineList').innerHTML='<div class="empty">Select an LDPlayer slot to load its 27 routine profiles.</div>';
-  byId('executionRules').innerHTML='<div class="empty">Select a slot to edit Script Rules & Sleep.</div>';
+  byId('routineList').innerHTML='<div class="empty">Select an LDPlayer slot to load its 27 routine profiles. Other emulator managers are supported for discovery and Ant Legion launch.</div>';
+  byId('executionRules').innerHTML='<div class="empty">Script Rules & Sleep are currently available for LDPlayer slots.</div>';
  }
 }
 function profileEndpoint(){
@@ -373,7 +394,7 @@ function profileEndpoint(){
 
 function renderScreenSelect(){
  const select=byId('screenInstance');const previous=select.value;
- const running=instances.filter(isRunning);
+ const running=instances.filter(function(item){return item.emulator_engine==='LDPlayer'&&isRunning(item)});
  select.innerHTML='<option value="">'+(running.length?'Choose a running emulator':'No running emulator')+'</option>'+running.map(function(item){return '<option value="'+esc(item.id)+'">'+esc(item.name)+'</option>'}).join('');
  select.value=running.some(function(item){return item.id===previous})?previous:(running.some(function(item){return item.id===selectedInstanceId})?selectedInstanceId:(running[0]?running[0].id:''));
 }
@@ -494,9 +515,17 @@ async function launchAndRun(id){
  if(!item)return;
  toast('Launching '+item.name+' and opening Ant Legion...');
  const result=await api('/api/instances/'+encodeURIComponent(id)+'/launch',{method:'POST'});
- toast(result.message||'Launch requested. Waiting for ADB readiness...');
+ toast(result.message||'Launch requested. Waiting for emulator readiness...');
  await pollForRunning(id,210000);
  await refreshFleet();await refreshScreen();
+ const current=instances.find(function(row){return row.id===id})||item;
+ if(current.emulator_engine!=='LDPlayer'||['disabled','not_attached','unknown'].includes(String(current.adb_status||''))){
+  const note=current.adb_message||'Direct routine automation remains available for LDPlayer slots only.';
+  byId('queueNotice').textContent=note;
+  byId('queueSummary').textContent='Emulator launched · routine automation not started for this provider.';
+  toast('Ant Legion is open. '+note);
+  return;
+ }
  try{
   const queue=await api('/api/instances/'+encodeURIComponent(id)+'/start-bot',{method:'POST'});
   byId('queueNotice').textContent=queue.message||('Queued '+queue.queued_count+' routine(s).');
@@ -513,11 +542,16 @@ async function stopInstance(id){
 }
 async function queueSelected(){
  if(!selectedInstanceId){toast('Select a fleet slot first.');return}
+ if(!supportsDirectAutomation(currentInstance())){toast('Routine automation is currently supported for LDPlayer slots only.');return}
  try{const result=await api('/api/instances/'+encodeURIComponent(selectedInstanceId)+'/start-bot',{method:'POST'});byId('queueSummary').textContent=result.queued_count+' routine(s) queued for '+result.instance_name+'. '+(result.execution_started?'Direct Windows ADB executor active.':'External agent mode.');byId('queueNotice').textContent=result.message;toast(result.message)}
  catch(error){byId('queueNotice').textContent='Queue blocked: '+error.message;toast(error.message)}
 }
 async function startRotation(){
- const ids=Array.from(rotationSelection),max=Number(byId('maxConcurrentSlots').value);
+ const ids=Array.from(rotationSelection).filter(function(id){
+  const item=instances.find(function(row){return row.id===id});
+  return item&&item.emulator_engine==='LDPlayer';
+ });
+ const max=Number(byId('maxConcurrentSlots').value);
  if(!ids.length){toast('Check one or more LDPlayer instances before starting rotation.');return}
  if(!Number.isInteger(max)||max<1||max>6){toast('Max Concurrent Slots must be a whole number from 1 to 6.');return}
  try{rotationStatus=await api('/api/rotation/start',{method:'POST',body:JSON.stringify({instance_ids:ids,max_concurrent_slots:max})});await refreshRotationStatus();toast('Rotation queue started for '+ids.length+' LDPlayer slot(s).')}
@@ -536,7 +570,13 @@ async function stopRotation(){
 async function refreshScreen(){
  if(document.hidden)return;
  const id=byId('screenInstance').value||selectedInstanceId;const item=instances.find(function(row){return row.id===id});
- if(!id||!item||!isRunning(item)||screenBusy){if(!item||!isRunning(item)){byId('screenState').textContent='SCREEN STANDBY';byId('screenFrame').innerHTML='<div class="screen-placeholder">Launch a named emulator to stream its live ADB screen here.</div>'}return}
+ if(!id||!item||!supportsDirectAutomation(item)||!isRunning(item)||screenBusy){
+  if(!item||!supportsDirectAutomation(item)||!isRunning(item)){
+   byId('screenState').textContent='SCREEN STANDBY';
+   byId('screenFrame').innerHTML='<div class="screen-placeholder">'+(!item?'Launch a named LDPlayer instance to stream its live ADB screen.':(!supportsDirectAutomation(item)?'Live screen preview is currently supported for LDPlayer only.':'Launch a running LDPlayer instance to view its screen.'))+'</div>';
+  }
+  return;
+ }
  screenBusy=true;
  try{
   const frame=await api('/api/instances/'+encodeURIComponent(id)+'/screen');
@@ -563,7 +603,14 @@ async function refreshLogs(){
  finally{logBusy=false}
 }
 async function updateHarvesterStatus(){
- const id=selectedInstanceId;if(!id||document.hidden)return;
+ const id=selectedInstanceId;if(document.hidden)return;
+ const item=currentInstance();
+ if(!id||!item||!supportsDirectAutomation(item)){
+  harvestActive=false;byId('harvestToggle').checked=false;byId('harvestToggle').disabled=true;
+  byId('harvestStatus').textContent='Auto-Capture & Learn is currently supported for LDPlayer slots only.';
+  return;
+ }
+ byId('harvestToggle').disabled=false;
  try{
   const status=await api('/api/harvester/status?instance_id='+encodeURIComponent(id));
   harvestActive=!!status.active;byId('harvestToggle').checked=harvestActive;
@@ -574,6 +621,7 @@ async function updateHarvesterStatus(){
 }
 async function toggleHarvest(enabled){
  if(!selectedInstanceId){byId('harvestToggle').checked=false;toast('Select an instance before enabling Auto-Harvest.');return}
+ if(!supportsDirectAutomation(currentInstance())){byId('harvestToggle').checked=false;toast('Auto-Capture & Learn is currently supported for LDPlayer slots only.');return}
  try{
   if(enabled){
    const status=await api('/api/harvester/start',{method:'POST',body:JSON.stringify({instance_id:selectedInstanceId,interval_seconds:2})});

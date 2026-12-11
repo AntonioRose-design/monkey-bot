@@ -42,7 +42,7 @@ The shortcut runs `MonkeyBot-Desktop.bat` with the repository as its working dir
 
 Every Windows Desktop launch silently runs `git pull --ff-only origin main` with a five-second timeout before starting the local API/UI. When GitHub or Git is unavailable, the cached checkout is used and the top bar reports the cached commit and update status rather than blocking startup. The top bar displays the short commit hash and reports **Up to Date** only after a successful fast-forward check.
 
-Windows ADB and LDPlayer child processes use `CREATE_NO_WINDOW` to avoid flashing console windows. Auto-Capture pauses quietly when no emulator is RUNNING and resumes after the slot returns online. Streaming Bot Logs only follows new entries when the viewer is already within 48 pixels of the bottom and Auto-Scroll is enabled.
+Windows emulator child processes use the shared hidden-process launcher (`CREATE_NO_WINDOW` plus `STARTF_USESHOWWINDOW` / `SW_HIDE`) to avoid console flashes. Auto-Capture pauses quietly when its selected LDPlayer ADB serial is not attached and resumes after the device returns online. Streaming Bot Logs only follows new entries when the viewer is already within 48 pixels of the bottom and Auto-Scroll is enabled.
 
 The Solar Banana Gold & Obsidian app icon is stored at `assets/monkeybot.ico` and `assets/monkeybot.png`; the dashboard favicon is `app/static/favicon.png`. Run `Create-MonkeyBot-Desktop-Shortcut.bat` to create or refresh the Windows Desktop shortcut with the custom ICO.
 
@@ -51,6 +51,14 @@ The Solar Banana Gold & Obsidian app icon is stored at `assets/monkeybot.ico` an
 The right-side capture panel records changed LDPlayer screens and OCR-detected button crops under `data\harvested_templates\screens` and `data\harvested_templates\buttons`. The Windows Desktop direct executor also starts harvesting automatically for a slot while its local runtime is active. Saved button crops are used as a visual cross-check alongside live Tesseract OCR.
 
 The Python OCR wrapper is installed with `requirements-desktop.txt`. The executable is detected from `TESSERACT_CMD`, the current PATH, and the standard `C:\Program Files\Tesseract-OCR\tesseract.exe` / `C:\Program Files (x86)\Tesseract-OCR\tesseract.exe` locations. The dashboard reports **TESSERACT READY** when the executable responds successfully. A separate Tesseract installation is still required; installing the Python wrapper alone does not install the OCR engine.
+
+### Universal emulator discovery and read-only settings
+
+The Windows fleet scanner discovers named **LDPlayer 9 / 14 / 4**, **BlueStacks 5**, **MEmu**, and **Nox** instances, plus otherwise-unmanaged connected ADB devices. Provider badges distinguish `LD9`, `LD14`, `LD4`, `BS5`, `MEmu`, `Nox`, and `ADB`. The launch action uses each manager's own CLI: LDPlayer `list2 / launch / runapp`, BlueStacks `HD-Player.exe --instance` plus `HD-Adb.exe`, MEmu `memuc listvms / start / startapp`, and Nox `NoxConsole.exe list / launch / runapp`.
+
+**Emulator configuration files are strictly read-only.** Discovery only reads LDPlayer `vms\config\leidian*.config` and BlueStacks `bluestacks.conf`. If local ADB access is disabled or cannot be verified, the fleet shows a setup note; MonkeyBot never changes a provider config file to enable it. BlueStacks needs ADB enabled to use the ADB-based Ant Legion launcher. LDPlayer, MEmu, and Nox can use their native game-launch commands when ADB is unavailable.
+
+Routine automation, screen mirroring, and rotation remain LDPlayer-only in this release. Other emulator providers are supported for inventory, native emulator launch, and Ant Legion auto-start; they are not silently passed into the LDPlayer-specific direct ADB automation pipeline.
 
 ### Direct Windows ADB runtime
 
