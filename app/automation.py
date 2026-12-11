@@ -212,12 +212,12 @@ def safe_options(key,supplied):
     enum_options.setdefault("alliance_shop", {})["coin_purchase_item"] = {
         "T1 Gear Upgrade Material", "5-min Speed ↑",
     }
+    if key == "alliance_shop" and not isinstance(merged["coin_purchase_item"], str):
+        raise HTTPException(422, "coin_purchase_item must be a supported Alliance Shop item")
     for option_name, allowed_values in enum_options.get(key, {}).items():
         if merged[option_name] not in allowed_values:
             raise HTTPException(422, option_name+" has an unsupported value")
     if key == "alliance_shop":
-        if not isinstance(merged["coin_purchase_item"], str):
-            raise HTTPException(422, "coin_purchase_item must be a supported Alliance Shop item")
         price = 1000 if merged["coin_purchase_item"] == "T1 Gear Upgrade Material" else 2400
         budget = merged["max_daily_coin_spend"]
         if not 0 <= budget <= 100000:
