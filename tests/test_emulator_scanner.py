@@ -80,6 +80,17 @@ class EmulatorScannerParserTests(unittest.TestCase):
         )
         self.assertTrue(result["package"] == "com.global.antgame")
 
+    def test_stopped_ldplayer_adb_port_is_resolved_after_boot(self):
+        from app.emulator_scanner import wait_for_ldplayer_adb_port
+
+        with patch("app.emulator_scanner._run", return_value="adb tcp port: 5555") as run:
+            port = wait_for_ldplayer_adb_port(
+                r"C:\\LDPlayer\\LDPlayer9\\ldconsole.exe", 3,
+                timeout_seconds=10,
+            )
+        self.assertEqual(port, 5555)
+        run.assert_called_once()
+
     def test_adb_engine_is_inferred_from_install_path(self):
         rows = parse_adb_devices(
             "List of devices attached\n127.0.0.1:5555 device",
