@@ -203,7 +203,7 @@ class DirectADBExecutor:
 
     def _dismiss_safety_popup(self, adb_path: str, port: int, instance_id: str, inspection: dict) -> bool:
         text = str(inspection.get("text") or "")
-        if not re.search(r"network error|connection lost|reconnect|notice|popup|announcement|confirm", text, re.IGNORECASE):
+        if not re.search(r"network error|connection lost|reconnect|notice|popup|announcement|confirm|purchase|diamond|gem|buy|spend", text, re.IGNORECASE):
             return False
         region = self._best_region(inspection, ("Close X", "Back"))
         if not region:
@@ -460,9 +460,9 @@ class DirectRuntimeManager:
                         record_execution_log(instance_id, CATALOG[context["task"]["routine_key"]][0],
                                              "WARN", f"Direct ADB routine blocked: {exc}")
                 else:
-                    # Queue producer and consumer share SQLite but remain separate
-                    # so existing cooldown and network checks stay authoritative.
-                    enqueue_due_tasks()
+                    else:
+                    # The app-level scheduler remains the sole queue producer.
+                    # This worker only consumes tasks already made due for this slot.
                     stop_event.wait(2.0)
             except Exception as exc:
                 log.exception("Direct ADB runtime worker failed for %s", instance_id)
