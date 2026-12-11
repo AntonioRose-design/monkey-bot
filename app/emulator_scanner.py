@@ -301,3 +301,30 @@ def launch_ant_legion(adb_path: str, adb_port: int, timeout: int = 120) -> dict[
     if "No activities found" in launched or "monkey aborted" in launched.lower():
         raise RuntimeError("Android did not find a launchable Ant Legion activity.")
     return {"serial": serial, "package": package, "launched": True}
+
+
+
+def find_adb_for_console(console_path: str) -> str:
+    """Find ADB shipped beside LDPlayer before considering PATH discoveries."""
+    console = Path(console_path)
+    candidates = [console.parent / "adb.exe", console.parent / "adb" / "adb.exe"]
+    for candidate in candidates:
+        if candidate.is_file():
+            return str(candidate)
+    path_adb = shutil.which("adb.exe") or shutil.which("adb")
+    if path_adb:
+        return str(Path(path_adb).resolve())
+    for candidate in _find_executables(("adb.exe",)):
+        if "ldplayer" in str(candidate).lower():
+            return str(candidate.resolve())
+    raise FileNotFoundError("ADB executable for this LDPlayer installation was not found.")
+
+
+def resolve_ldplayer_adb_port(console_path: str, index: int, known_port: int | None = None) -> int:
+    """Use the discovered port, or ask LDPlayer for this instance's ADB port."""
+    if known_port and 1 <= int(known_port) <= 65535:
+        return int(known_port)
+    port = _ldplayer_adb_port(Path(console_path), int(index))
+    if not port:
+        raise RuntimeError("LDPlayer did not report an ADB TCP port for this instance.")
+    return port
