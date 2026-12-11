@@ -20,7 +20,7 @@ from .maintenance import reconcile_stale_instances
 from .automation import router as automation_router
 from .emulator_scanner import (
     WINDOWS_ONLY, find_adb_executable, launch_ant_legion,
-    launch_ldplayer_instance, scan_host_emulators,
+    launch_ldplayer_instance, scan_host_emulators, wait_for_ldplayer_adb_port,
 )
 
 _STARTUP_DISCOVERY_ATTEMPTED = False
@@ -317,10 +317,14 @@ def launch_instance(instance_id: str):
             db.execute("""UPDATE android_instances SET status='provisioning',
                 emulator_state='starting',updated_at=? WHERE id=?""", (now(), instance_id))
     try:
-        if row['adb_port'] is None:
-            raise ValueError('No ADB port was discovered for this LDPlayer instance. Scan PC Emulators again.')
         adb_path = find_adb_executable(row['console_path'])
-        game = launch_ant_legion(adb_path, int(row['adb_port']), ready_timeout_seconds=120, stabilization_seconds=5)
+        adb_port = int(row['adb_port']) if row['adb_port'] is not None else wait_for_ldplayer_adb_port(
+            row['console_path'], int(row['emulator_index']), timeout_seconds=120
+        )
+        with connect() as db:
+            db.execute('UPDATE android_instances SET adb_port=?,updated_at=? WHERE id=?',
+                       (adb_port, now(), instance_id))
+        game = launch_ant_legion(adb_path, adb_port, ready_timeout_seconds=120, stabilization_seconds=5)
     except (FileNotFoundError, ValueError) as exc:
         raise HTTPException(409, str(exc)) from exc
     except TimeoutError as exc:
@@ -346,7 +350,7 @@ def launch_instance(instance_id: str):
         'id': instance_id, 'name': row['name'], 'launch_requested': started_now,
         'emulator_state': 'running', 'status': 'online',
         'ant_legion_started': True, 'game_package': game['package'],
-        'adb_serial': game['serial'], 'stabilization_seconds': 5,
+        'adb_serial': game['serial'], 'adb_port': adb_port, 'stabilization_seconds': 5,
     }
 
 
