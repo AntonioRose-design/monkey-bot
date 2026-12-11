@@ -46,6 +46,17 @@ def refresh_direct_pc_states(db) -> dict:
     """Probe the active host path and refresh only scanner-managed local slots."""
     allowed = direct_pc_allowed()
     proxy_url = os.getenv("MONKEY_BOT_STICKY_PROXY_URL", "").strip() or None
+    local_rows = db.execute(
+        "SELECT id FROM android_instances WHERE discovery_key IS NOT NULL"
+    ).fetchall()
+    if not local_rows:
+        return {
+            "enabled": bool(allowed or proxy_url),
+            "mode": "sticky_proxy" if proxy_url else ("direct_pc" if allowed else "guarded"),
+            "connected": False, "outbound_ip": None,
+            "sticky_proxy_configured": bool(proxy_url),
+            "details": "No scanner-managed local emulator slots are registered for host network probing.",
+        }
     if not allowed and not proxy_url:
         return {
             "enabled": False, "mode": "guarded", "connected": False,
@@ -68,9 +79,6 @@ def refresh_direct_pc_states(db) -> dict:
         ("Sticky proxy verified · " if proxy_url else "Direct PC verified · ") + outbound_ip
         if connected else error
     )
-    local_rows = db.execute(
-        "SELECT id FROM android_instances WHERE discovery_key IS NOT NULL"
-    ).fetchall()
     for row in local_rows:
         db.execute(
             """INSERT INTO network_guard_states(instance_id,connected,details,checked_at,updated_at)
