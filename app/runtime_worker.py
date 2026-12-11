@@ -773,6 +773,42 @@ class DirectADBExecutor:
             f"{mode}: no verifiable result or next free-attempt screen appeared; further Arena taps were blocked."
         )
 
+    def _arena_mode_list_visible(self, inspection: dict) -> bool:
+        labels = {
+            str(region.get("label") or "").casefold()
+            for region in inspection.get("regions", [])
+        }
+        mode_count = sum(mode.casefold() in labels for mode in ARENA_MODES)
+        return mode_count >= 2 or (
+            mode_count >= 1 and ARENA_EXCHANGE_SHOP.casefold() in labels
+        )
+
+    def _return_to_arena_mode_list(
+        self,
+        instance_id: str,
+        adb_path: str,
+        adb_serial: str,
+        inspection: dict,
+        taps: list[dict],
+        stop_event: threading.Event | None = None,
+    ) -> dict:
+        if self._arena_mode_list_visible(inspection):
+            return inspection
+        back = self._best_region(inspection, ("Back", "Close X"))
+        if back is None:
+            raise RuntimeError(
+                "Arena mode list is not visible and no OCR-confirmed Back / Close X control is available."
+            )
+        after = self._tap_verified_region(
+            instance_id, CATALOG["arena"][0], adb_path, adb_serial,
+            inspection, back, taps, stop_event,
+        )
+        if not self._arena_mode_list_visible(after):
+            raise RuntimeError(
+                "Back / Close X was tapped, but the Arena mode list could not be OCR-confirmed."
+            )
+        return after
+
     def _execute_arena(
         self,
         task: dict,
@@ -793,24 +829,20 @@ class DirectADBExecutor:
             instance_id, adb_path, adb_serial, inspection, taps, stop_event,
         )
 
+        inspection = self._return_to_arena_mode_list(
+            instance_id, adb_path, adb_serial, inspection, taps, stop_event,
+        )
         for mode in arena_modes_to_run(options):
             if stop_event is not None and stop_event.is_set():
                 raise RuntimeError("Arena execution stopped by operator.")
+            inspection = self._return_to_arena_mode_list(
+                instance_id, adb_path, adb_serial, inspection, taps, stop_event,
+            )
             mode_region = self._best_region(inspection, (mode,))
-            if mode_region is None:
-                # If a previous mode left an identified Back / Close control,
-                # return to the Arena mode list once before giving up.
-                return_region = self._best_region(inspection, ("Back", "Close X"))
-                if return_region is not None:
-                    inspection = self._tap_verified_region(
-                        instance_id, routine_label, adb_path, adb_serial,
-                        inspection, return_region, taps, stop_event,
-                    )
-                    mode_region = self._best_region(inspection, (mode,))
             if mode_region is None:
                 record_execution_log(
                     instance_id, routine_label, "WARN",
-                    f"Skipped {mode}: exact mode label was not OCR-confirmed.",
+                    f"Skipped {mode}: exact mode label was not OCR-confirmed on the Arena mode list.",
                 )
                 continue
             inspection = self._tap_verified_region(
@@ -818,44 +850,34 @@ class DirectADBExecutor:
                 inspection, mode_region, taps, stop_event,
             )
             completed = 0
-            for attempt in range(ARENA_FREE_ATTEMPTS_PER_MODE):
+            for _attempt in range(ARENA_FREE_ATTEMPTS_PER_MODE):
+                if stop_event is not None and stop_event.is_set():
+                    raise RuntimeError("Arena execution stopped by operator.")
+                if self._arena_mode_list_visible(inspection):
+                    raise RuntimeError(f"{mode}: Arena returned to the mode list before all free attempts were verified.")
                 if not self._has_label(inspection, (mode,)):
-                    # If the mode heading is absent, require the action layout to
-                    # remain recognizable through its same-row Free marker.
+                    # Some game variants hide the mode title in the attempt view.
+                    # A row-matched Free + action control is still required.
                     if arena_free_action_region(
                         inspection["image"].width, inspection["image"].height,
                         inspection.get("regions", []),
                     ) is None:
-                        break
-                try:
-                    inspection = self._complete_arena_free_attempt(
-                        instance_id, adb_path, adb_serial,
-                        inspection, mode, taps, stop_event,
-                    )
-                except RuntimeError:
-                    if completed == 0:
-                        raise
-                    break
+                        raise RuntimeError(f"{mode}: mode screen no longer has an OCR-confirmed free-attempt action.")
+                inspection = self._complete_arena_free_attempt(
+                    instance_id, adb_path, adb_serial,
+                    inspection, mode, taps, stop_event,
+                )
                 completed += 1
                 attempts[mode] = completed
             record_execution_log(
                 instance_id, routine_label, "INFO",
                 f"{mode}: completed {completed}/{ARENA_FREE_ATTEMPTS_PER_MODE} OCR-verified free attempt(s).",
             )
-            if attempt < ARENA_FREE_ATTEMPTS_PER_MODE - 1 and not self._has_label(
-                inspection, ARENA_MODES,
-            ):
-                return_region = self._best_region(inspection, ("Back", "Close X"))
-                if return_region is None:
-                    raise RuntimeError(f"{mode}: Arena mode list could not be restored through OCR.")
-                inspection = self._tap_verified_region(
-                    instance_id, routine_label, adb_path, adb_serial,
-                    inspection, return_region, taps, stop_event,
-                )
-            if not self._has_label(inspection, ARENA_MODES):
-                inspection = self._ensure_arena_view(
-                    instance_id, adb_path, adb_serial, inspection, taps, stop_event,
-                )
+            # A mode can end in a result screen or return directly to the mode list.
+            # Exit a nested mode only through a visible, OCR-confirmed control.
+            inspection = self._return_to_arena_mode_list(
+                instance_id, adb_path, adb_serial, inspection, taps, stop_event,
+            )
 
         if options.get("exchange_shop_enabled", False) is True:
             shop_region = self._best_region(inspection, (ARENA_EXCHANGE_SHOP,))
