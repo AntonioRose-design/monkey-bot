@@ -18,6 +18,9 @@ if (-not (Test-Path $python)) {
         Write-Host 'Installing Python 3.11 with winget...' -ForegroundColor Yellow
         & $wingetPython.Source install --id Python.Python.3.11 -e --accept-package-agreements --accept-source-agreements
         if ($LASTEXITCODE -ne 0) { throw "Python installation failed with exit code $LASTEXITCODE." }
+        $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+        $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+        $env:Path = @($machinePath, $userPath, $env:Path) -join ';'
         $pythonLauncher = Get-Command py -ErrorAction SilentlyContinue
         $pythonCommand = Get-Command python -ErrorAction SilentlyContinue
     }
@@ -31,9 +34,18 @@ if (-not (Test-Path $python)) {
     } else {
         $candidates = @(
             (Join-Path $env:LOCALAPPDATA 'Programs\Python\Python311\python.exe'),
+            (Join-Path $env:LOCALAPPDATA 'Python\pythoncore-3.11\python.exe'),
+            (Join-Path $env:LOCALAPPDATA 'Python\pythoncore-3.11-64\python.exe'),
             (Join-Path $env:ProgramFiles 'Python311\python.exe')
         )
         $installedPython = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+        if (-not $installedPython) {
+            $pythonRoot = Join-Path $env:LOCALAPPDATA 'Python'
+            if (Test-Path $pythonRoot) {
+                $installedPython = Get-ChildItem -Path $pythonRoot -Filter 'python.exe' -File -Recurse -ErrorAction SilentlyContinue |
+                    Select-Object -First 1 -ExpandProperty FullName
+            }
+        }
         if (-not $installedPython) { throw 'Python was installed but is not visible yet. Close this window, then double-click Launch-Monkey-Bot.bat again.' }
         & $installedPython -m venv (Join-Path $repoRoot '.venv')
         if ($LASTEXITCODE -ne 0) { throw "Python could not create .venv (exit code $LASTEXITCODE)." }
