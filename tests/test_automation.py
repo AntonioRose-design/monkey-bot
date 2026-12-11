@@ -31,6 +31,8 @@ class AutomationTests(unittest.TestCase):
         inst=self.client.post("/api/instances",headers=self.headers,json={"name":"emu"}).json()
         self.client.patch("/api/instances/"+inst["id"]+"/status",headers=self.headers,json={"status":"online"})
         self.client.post("/api/assignments",headers=self.headers,json={"account_id":self.account["id"],"instance_id":inst["id"]})
+        with connect() as db:
+            db.execute("UPDATE android_instances SET emulator_state='running',bot_state='running',game_package='com.global.antgame' WHERE id=?",(inst["id"],))
         token=self.client.post("/api/instances/"+inst["id"]+"/heartbeat-token",headers=self.headers).json()["heartbeat_token"]
         report=self.client.post("/api/instances/"+inst["id"]+"/network-health",headers={"Authorization":"Bearer "+token},json={"connected":True})
         self.assertEqual(report.status_code,200)
@@ -103,6 +105,18 @@ class AutomationTests(unittest.TestCase):
         self.assertEqual(enqueue_due_tasks(),1)
         tasks=self.client.get("/api/tasks",headers=self.headers).json()
         self.assertEqual(tasks[0]["instance_id"],inst["id"])
+    def test_scheduler_does_not_queue_until_bot_is_started(self):
+        inst=self.client.post("/api/instances",headers=self.headers,json={"name":"stopped-bot"}).json()
+        self.client.patch("/api/instances/"+inst["id"]+"/status",headers=self.headers,json={"status":"online"})
+        self.client.post("/api/assignments",headers=self.headers,json={"account_id":self.account["id"],"instance_id":inst["id"]})
+        token=self.client.post("/api/instances/"+inst["id"]+"/heartbeat-token",headers=self.headers).json()["heartbeat_token"]
+        self.client.post("/api/instances/"+inst["id"]+"/network-health",headers={"Authorization":"Bearer "+token},json={"connected":True})
+        with connect() as db:
+            db.execute("UPDATE android_instances SET emulator_state='running',game_package='com.global.antgame' WHERE id=?",(inst["id"],))
+        self.set_rule("daily_login_rewards")
+        self.assertEqual(enqueue_due_tasks(),0)
+        self.assertEqual(self.client.get("/api/tasks",headers=self.headers).json(),[])
+
     def test_occupied_tile_is_persistently_blocked(self):
         inst=self.online();self.set_rule("gather_resources");enqueue_due_tasks()
         task=self.client.get("/api/tasks",headers=self.headers).json()[0]
@@ -140,6 +154,26 @@ class AutomationTests(unittest.TestCase):
         self.assertTrue(result.json()["matched"])
         self.assertEqual(result.json()["answer"],"Leafcutter ant")
         self.assertTrue(result.json()["require_human_confirmation"])
+    def test_network_status_uses_effective_direct_pc_instance_state(self):
+        inst=self.online()
+        policy={
+            "direct_pc_allowed":True,
+            "direct_pc_active":True,
+            "sticky_proxy_configured":False,
+            "host_outbound_interface_ip":"192.168.1.25",
+            "network_mode":"direct_pc",
+        }
+        with patch("app.automation.direct_pc_policy",return_value=policy):
+            result=self.client.get("/api/network/status",headers=self.headers)
+        self.assertEqual(result.status_code,200)
+        payload=result.json()
+        self.assertTrue(payload["direct_pc_active"])
+        self.assertEqual(payload["summary"]["healthy"],1)
+        slot=next(row for row in payload["slots"] if row["id"]==inst["id"])
+        self.assertEqual(slot["guard_status"],"healthy")
+        self.assertEqual(slot["status_label"],"NETWORK READY (DIRECT PC)")
+        self.assertEqual(slot["instance_status"],"online")
+
     def test_network_guard_pauses_slot_and_scheduler(self):
         inst=self.online();self.set_rule("daily_login_rewards")
         token=inst["heartbeat_token"]

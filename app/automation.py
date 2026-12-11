@@ -15,6 +15,7 @@ from fastapi import APIRouter,HTTPException,Query,Request
 from pydantic import BaseModel,Field
 from .database import connect
 from .alerts_webhook import send_discord_alert
+from .network_guard import direct_pc_policy, evaluate_network_guard, network_kill_switch_triggered
 
 router=APIRouter(tags=["automation"])
 NETWORK_REPORT_MAX_AGE_SECONDS=90
@@ -157,6 +158,8 @@ class NetworkHealth(BaseModel):
     connected:bool
     details:str|None=Field(default=None,max_length=300)
     checked_at:str|None=Field(default=None,max_length=40)
+    proxy_connected:bool|None=None
+    proxy_exit_ip:str|None=Field(default=None,max_length=64)
 class HostAlert(BaseModel):
     event_type:Literal['shield_auto_bubble_failed','emulator_slot_crash']
     instance_id:str|None=Field(default=None,max_length=120)
@@ -341,13 +344,15 @@ def claim_task(task_id:str,payload:ClaimInput):
         due=parse_time(task["available_at"])
         if due and due>current: raise HTTPException(409,"Task is waiting for retry window")
         if task["instance_id"]!=payload.instance_id: raise HTTPException(409,"Task belongs to a different emulator instance")
-        assigned=db.execute("SELECT status FROM android_instances WHERE id=?",(payload.instance_id,)).fetchone()
-        if not assigned or assigned["status"]!="online": raise HTTPException(409,"Assigned emulator is not online")
-        network=db.execute("SELECT connected,checked_at FROM network_guard_states WHERE instance_id=?",(payload.instance_id,)).fetchone()
-        network_checked=parse_time(network["checked_at"]) if network else None
-        network_age=(current-network_checked).total_seconds() if network_checked else None
-        if not network or not network["connected"] or network_age is None or network_age < 0 or network_age > NETWORK_REPORT_MAX_AGE_SECONDS:
-            raise HTTPException(409,"Network guard is not freshly verified healthy; slot tasks remain paused.")
+        assigned=db.execute("SELECT id,status,emulator_state,bot_state FROM android_instances WHERE id=?",(payload.instance_id,)).fetchone()
+        if not assigned or assigned["status"]!="online" or assigned["emulator_state"]!="running":
+            raise HTTPException(409,"Assigned emulator is not fully running; queued tasks cannot be claimed.")
+        if assigned["bot_state"]!="running": raise HTTPException(409,"Start Bot is stopped for this emulator; queued tasks cannot be claimed.")
+        network=db.execute("SELECT connected,proxy_connected,details,checked_at FROM network_guard_states WHERE instance_id=?",(payload.instance_id,)).fetchone()
+        guard=evaluate_network_guard(dict(assigned),dict(network) if network else None,now=current,
+            policy=direct_pc_policy(),max_age_seconds=NETWORK_REPORT_MAX_AGE_SECONDS)
+        if guard["guard_status"]!="healthy":
+            raise HTTPException(409,"Network guard is not ready ("+guard["guard_status"]+"): "+guard["network_message"])
         rule=db.execute("SELECT * FROM nest_routine_profiles WHERE nest_id=? AND routine_key=?",(task["nest_id"],task["routine_key"])).fetchone()
         if not rule or not rule["enabled"]: raise HTTPException(409,"Routine is disabled or missing")
         last=parse_time(rule["last_run_at"])
@@ -384,13 +389,21 @@ def task_heartbeat(task_id:str,payload:AgentInput):
         if not task or task["status"] not in ("claimed","running") or task["claimed_by"]!=payload.agent_id:
             error="Task lease is missing or owned by another agent"
         else:
-            network=db.execute("SELECT connected,checked_at FROM network_guard_states WHERE instance_id=?",(task["instance_id"],)).fetchone()
-            checked=parse_time(network["checked_at"]) if network else None
-            age=(current-checked).total_seconds() if checked else None
-            if not network or not network["connected"] or age is None or age < 0 or age > NETWORK_REPORT_MAX_AGE_SECONDS:
-                db.execute("""UPDATE automation_tasks SET status='blocked',last_error='Network guard is disconnected or stale; task lease revoked.',
-                    claimed_by=NULL,claimed_at=NULL,lease_expires_at=NULL,updated_at=? WHERE id=?""",(current.isoformat(),task_id))
-                error="Network guard is disconnected or stale; the task lease was revoked."
+            instance=db.execute("SELECT id,status,emulator_state,bot_state FROM android_instances WHERE id=?",(task["instance_id"],)).fetchone()
+            network=db.execute("SELECT connected,proxy_connected,details,checked_at FROM network_guard_states WHERE instance_id=?",(task["instance_id"],)).fetchone()
+            guard=evaluate_network_guard(dict(instance) if instance else {},dict(network) if network else None,
+                now=current,policy=direct_pc_policy(),max_age_seconds=NETWORK_REPORT_MAX_AGE_SECONDS)
+            if (not instance or instance["status"]!="online" or instance["emulator_state"]!="running"
+                    or instance["bot_state"]!="running" or guard["guard_status"]!="healthy"):
+                if instance and (instance["status"]!="online" or instance["emulator_state"]!="running"):
+                    reason="Emulator stopped or went offline; task lease revoked."
+                elif instance and instance["bot_state"]!="running":
+                    reason="Bot stopped; task lease revoked."
+                else:
+                    reason="Network guard is disconnected or stale; task lease revoked."
+                db.execute("""UPDATE automation_tasks SET status='blocked',last_error=?,
+                    claimed_by=NULL,claimed_at=NULL,lease_expires_at=NULL,updated_at=? WHERE id=?""",(reason,current.isoformat(),task_id))
+                error=reason
             else:
                 db.execute("UPDATE automation_tasks SET lease_expires_at=?,updated_at=? WHERE id=?",
                     (lease,current.isoformat(),task_id))
@@ -427,47 +440,67 @@ def task_fail(task_id:str,payload:FailInput):
 def post_network_health(instance_id:str,payload:NetworkHealth,request:Request):
     auth=request.headers.get('authorization','')
     if not auth.startswith('Bearer '): raise HTTPException(401,'Instance bearer token required')
-    supplied=hashlib.sha256(auth[7:].encode()).hexdigest(); ts=now_dt()
-    checked=ts.isoformat()
+    supplied=hashlib.sha256(auth[7:].encode()).hexdigest()
+    checked=stamp()
     with connect() as db:
         instance=db.execute('SELECT name,heartbeat_token_hash FROM android_instances WHERE id=?',(instance_id,)).fetchone()
         if not instance: raise HTTPException(404,'Instance not found')
         if not instance['heartbeat_token_hash'] or not hmac.compare_digest(supplied,instance['heartbeat_token_hash']):
             raise HTTPException(401,'Invalid instance bearer token')
-        previous=db.execute('SELECT connected FROM network_guard_states WHERE instance_id=?',(instance_id,)).fetchone()
-        db.execute('''INSERT INTO network_guard_states(instance_id,connected,details,checked_at,updated_at)
-            VALUES(?,?,?,?,?) ON CONFLICT(instance_id) DO UPDATE SET connected=excluded.connected,
-            details=excluded.details,checked_at=excluded.checked_at,updated_at=excluded.updated_at''',
-            (instance_id,int(payload.connected),payload.details,checked,stamp()))
-        db.execute('UPDATE android_instances SET runtime_seen_at=?,updated_at=? WHERE id=?',(checked,stamp(),instance_id))
-        if not payload.connected:
-            db.execute("""UPDATE automation_tasks SET status='blocked',last_error='Network guard disconnected; task lease revoked.',
+        previous=db.execute('SELECT connected,proxy_connected FROM network_guard_states WHERE instance_id=?',(instance_id,)).fetchone()
+        db.execute('''INSERT INTO network_guard_states
+            (instance_id,connected,details,checked_at,updated_at,proxy_connected,proxy_exit_ip)
+            VALUES(?,?,?,?,?,?,?) ON CONFLICT(instance_id) DO UPDATE SET connected=excluded.connected,
+            details=excluded.details,checked_at=excluded.checked_at,updated_at=excluded.updated_at,
+            proxy_connected=excluded.proxy_connected,proxy_exit_ip=excluded.proxy_exit_ip''',
+            (instance_id,int(payload.connected),payload.details,checked,checked,
+             None if payload.proxy_connected is None else int(payload.proxy_connected),payload.proxy_exit_ip))
+        db.execute('UPDATE android_instances SET runtime_seen_at=?,updated_at=? WHERE id=?',(checked,checked,instance_id))
+        kill_switch=network_kill_switch_triggered(payload.dict())
+        if kill_switch:
+            db.execute("""UPDATE automation_tasks SET status='blocked',
+                last_error='Network or configured sticky proxy disconnected; task lease revoked.',
                 claimed_by=NULL,claimed_at=NULL,lease_expires_at=NULL,updated_at=?
                 WHERE instance_id=? AND status IN ('claimed','running')""",(checked,instance_id))
-    newly_paused=not payload.connected and (not previous or bool(previous['connected']))
+    sticky=direct_pc_policy()['sticky_proxy_configured']
+    was_healthy=bool(previous and previous['connected'] and (not sticky or previous['proxy_connected']))
     delivery=None
-    if newly_paused:
-        delivery=send_discord_alert('network_guard_paused',instance_name=instance['name'],details=payload.details or 'The slot reported that its network connection is down. Task claims are paused.')
-    return {"instance_id":instance_id,"connected":payload.connected,"status":"healthy" if payload.connected else "paused",
-        "task_execution_paused":not payload.connected,"task_execution":"eligible" if payload.connected else "paused",
+    if kill_switch and was_healthy:
+        detail=payload.details or ('Sticky proxy health was lost.' if payload.proxy_connected is False else 'The slot reported that its network connection is down.')
+        delivery=send_discord_alert('network_guard_paused',instance_name=instance['name'],details=detail)
+    return {"instance_id":instance_id,"connected":payload.connected,"proxy_connected":payload.proxy_connected,
+        "status":"paused" if kill_switch else "reported","task_execution_paused":kill_switch,
+        "task_execution":"paused" if kill_switch else "requires_effective_guard_check",
         "checked_at":checked,"alert":delivery}
+
 
 @router.get("/api/network/status")
 def network_status():
+    policy=direct_pc_policy()
     with connect() as db:
-        rows=db.execute('''SELECT i.id,i.name,i.host_id,i.status AS instance_status,n.connected,n.details,n.checked_at
+        rows=db.execute('''SELECT i.id,i.name,i.host_id,i.status AS status,
+            i.status AS instance_status,i.emulator_state,i.bot_state,i.adb_port,
+            n.connected,n.proxy_connected,n.proxy_exit_ip,n.details,n.checked_at
             FROM android_instances i LEFT JOIN network_guard_states n ON n.instance_id=i.id ORDER BY i.name''').fetchall()
     slots=[]
     for row in rows:
-        data=dict(row); connected=None if data['connected'] is None else bool(data['connected'])
-        checked=parse_time(data.get("checked_at")); age=(now_dt()-checked).total_seconds() if checked else None
-        stale=age is None or age < 0 or age > NETWORK_REPORT_MAX_AGE_SECONDS
-        effective="unknown" if connected is None or stale else ("healthy" if connected else "paused")
-        data.update({"connected":connected,"report_age_seconds":int(age) if age is not None and age >= 0 else None,
-            "report_stale":stale,"guard_status":effective,"task_execution_paused":effective != "healthy"})
+        data=dict(row)
+        report={"connected":None if data['connected'] is None else bool(data['connected']),
+            "proxy_connected":None if data['proxy_connected'] is None else bool(data['proxy_connected']),
+            "proxy_exit_ip":data.get("proxy_exit_ip"),"details":data.get("details"),"checked_at":data.get("checked_at")}
+        effective=evaluate_network_guard(data,report,now=now_dt(),policy=policy,
+            max_age_seconds=NETWORK_REPORT_MAX_AGE_SECONDS)
+        data.update(effective)
+        data["status_label"]="NETWORK READY (DIRECT PC)" if effective["network_mode"]=="direct_pc" and effective["guard_status"]=="healthy" else effective["guard_status"].upper()
         slots.append(data)
-    return {"slots":slots,"summary":{"total":len(slots),"healthy":sum(s["guard_status"]=="healthy" for s in slots),
-        "paused":sum(s["guard_status"]=="paused" for s in slots),"unverified":sum(s["guard_status"]=="unknown" for s in slots)}}
+    return {
+        **policy,
+        "slots":slots,
+        "summary":{"total":len(slots),"healthy":sum(s["guard_status"]=="healthy" for s in slots),
+            "paused":sum(s["guard_status"]=="paused" for s in slots),
+            "unverified":sum(s["guard_status"]=="unknown" for s in slots)},
+    }
+
 
 @router.post("/api/hosts/{host_id}/alerts")
 def host_alert(host_id:str,payload:HostAlert,request:Request):
