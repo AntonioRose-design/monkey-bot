@@ -90,7 +90,9 @@ $apiOut = Join-Path $logDir 'uvicorn.stdout.log'
 $apiErr = Join-Path $logDir 'uvicorn.stderr.log'
 $tunnelOut = Join-Path $logDir 'cloudflared.stdout.log'
 $tunnelErr = Join-Path $logDir 'cloudflared.stderr.log'
-Remove-Item $apiOut,$apiErr,$tunnelOut,$tunnelErr -Force -ErrorAction SilentlyContinue
+$localTunnelOut = Join-Path $logDir 'localtunnel.stdout.log'
+$localTunnelErr = Join-Path $logDir 'localtunnel.stderr.log'
+Remove-Item $apiOut,$apiErr,$tunnelOut,$tunnelErr,$localTunnelOut,$localTunnelErr -Force -ErrorAction SilentlyContinue
 
 $apiProcess = $null
 $tunnelProcess = $null
@@ -114,15 +116,20 @@ try {
     $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
     $env:Path = @($machinePath, $userPath, $env:Path) -join ';'
 
+    $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+    $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+    $env:Path = @($machinePath, $userPath, $env:Path) -join ';'
+
+    $programFilesX86 = [Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
+    $cloudflaredCandidates = @(
+        (Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links\cloudflared.exe'),
+        (Join-Path $programFilesX86 'cloudflared\cloudflared.exe'),
+        (Join-Path $env:ProgramFiles 'cloudflared\cloudflared.exe')
+    )
     $cloudflaredCommand = Get-Command cloudflared -ErrorAction SilentlyContinue
     $cloudflaredPath = if ($cloudflaredCommand) { $cloudflaredCommand.Source } else { $null }
     if (-not $cloudflaredPath) {
-        $candidates = @(
-            (Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links\cloudflared.exe'),
-            (Join-Path $env:ProgramFiles(x86) 'cloudflared\cloudflared.exe'),
-            (Join-Path $env:ProgramFiles 'cloudflared\cloudflared.exe')
-        )
-        $cloudflaredPath = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+        $cloudflaredPath = $cloudflaredCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
     }
 
     if (-not $cloudflaredPath) {
@@ -143,7 +150,7 @@ try {
         $cloudflaredCommand = Get-Command cloudflared -ErrorAction SilentlyContinue
         $cloudflaredPath = if ($cloudflaredCommand) { $cloudflaredCommand.Source } else { $null }
         if (-not $cloudflaredPath) {
-            $cloudflaredPath = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+            $cloudflaredPath = $cloudflaredCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
         }
     }
     if (-not $cloudflaredPath) {
@@ -153,17 +160,57 @@ try {
     $tunnelProcess = Start-Process -FilePath $cloudflaredPath -ArgumentList @('tunnel','--url','http://127.0.0.1:8000') -WorkingDirectory $repoRoot -PassThru -WindowStyle Hidden -RedirectStandardOutput $tunnelOut -RedirectStandardError $tunnelErr
 
     $tunnelUrl = $null
+    $cloudflareRateLimited = $false
+    $rateLimitPattern = '(?i)(HTTP(?:\s+status)?\s*[:=]?\s*429|status(?:\s+code)?\s*[:=]?\s*429|429\s+Too Many Requests|rate[- ]?limit)'
     for ($i = 0; $i -lt 60; $i++) {
-        if ($tunnelProcess.HasExited) { break }
         $logText = ''
         foreach ($log in @($tunnelOut,$tunnelErr)) {
             if (Test-Path $log) { $logText += [Environment]::NewLine + (Get-Content $log -Raw -ErrorAction SilentlyContinue) }
         }
+        if ($logText -match $rateLimitPattern) {
+            $cloudflareRateLimited = $true
+            Write-Warning 'Cloudflare Quick Tunnel returned HTTP 429/rate-limit. Switching to LocalTunnel.'
+            break
+        }
         $match = [regex]::Match($logText, 'https://[a-zA-Z0-9-]+\.trycloudflare\.com')
         if ($match.Success) { $tunnelUrl = $match.Value; break }
+        if ($tunnelProcess.HasExited) { break }
         Start-Sleep -Seconds 1
     }
-    if (-not $tunnelUrl) {
+
+    if ($cloudflareRateLimited) {
+        if ($tunnelProcess -and -not $tunnelProcess.HasExited) {
+            Stop-Process -Id $tunnelProcess.Id -Force -ErrorAction SilentlyContinue
+        }
+        $tunnelProcess = $null
+
+        $npxCommand = Get-Command npx.cmd -ErrorAction SilentlyContinue
+        if (-not $npxCommand) { $npxCommand = Get-Command npx -ErrorAction SilentlyContinue }
+        if (-not $npxCommand) {
+            throw 'Cloudflare is rate-limited and npx is unavailable. Install Node.js LTS (which includes npx), then run Launch-Monkey-Bot.bat again.'
+        }
+
+        Write-Host 'Starting LocalTunnel fallback with npx...' -ForegroundColor Yellow
+        $tunnelProcess = Start-Process -FilePath $npxCommand.Source -ArgumentList @('--yes','localtunnel','--port','8000') -WorkingDirectory $repoRoot -PassThru -WindowStyle Hidden -RedirectStandardOutput $localTunnelOut -RedirectStandardError $localTunnelErr
+        $tunnelUrl = $null
+        for ($i = 0; $i -lt 60; $i++) {
+            $logText = ''
+            foreach ($log in @($localTunnelOut,$localTunnelErr)) {
+                if (Test-Path $log) { $logText += [Environment]::NewLine + (Get-Content $log -Raw -ErrorAction SilentlyContinue) }
+            }
+            $match = [regex]::Match($logText, 'https://[a-zA-Z0-9-]+\.loca\.lt')
+            if ($match.Success) { $tunnelUrl = $match.Value; break }
+            if ($tunnelProcess.HasExited) { break }
+            Start-Sleep -Seconds 1
+        }
+        if (-not $tunnelUrl) {
+            $details = ''
+            foreach ($log in @($localTunnelOut,$localTunnelErr)) {
+                if (Test-Path $log) { $details += [Environment]::NewLine + (Get-Content $log -Raw -ErrorAction SilentlyContinue) }
+            }
+            throw "LocalTunnel fallback did not return a URL. $details"
+        }
+    } elseif (-not $tunnelUrl) {
         $details = ''
         foreach ($log in @($tunnelOut,$tunnelErr)) {
             if (Test-Path $log) { $details += [Environment]::NewLine + (Get-Content $log -Raw -ErrorAction SilentlyContinue) }
