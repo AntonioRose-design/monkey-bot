@@ -1,7 +1,6 @@
 """Monkey Bot API for account registry and activity logging."""
 from datetime import datetime, timezone, timedelta
 import asyncio
-import base64
 import hashlib
 import secrets
 from pathlib import Path
@@ -22,7 +21,7 @@ from .maintenance import reconcile_stale_instances
 from .automation import router as automation_router, CATALOG
 from .emulator_scanner import (WINDOWS_ONLY, launch_ldplayer_instance, scan_host_emulators,
     scan_host_emulators_with_status, find_adb_for_console, resolve_ldplayer_adb_port,
-    launch_ant_legion, capture_ldplayer_screen)
+    launch_ant_legion)
 from .network_guard import refresh_direct_pc_states
 from .execution_logs import record_execution_log
 
@@ -363,43 +362,6 @@ def list_instances():
             WHERE provider IS NULL OR provider!='LDPlayer (retired)'
             ORDER BY created_at,name''').fetchall()
     return [_instance_response(row) for row in rows]
-
-
-@app.get('/api/instances/{instance_id}/screen')
-def capture_instance_screen(instance_id: str):
-    """Return a fresh host-side ADB screenshot for one running LDPlayer instance."""
-    with connect() as db:
-        row = db.execute("""SELECT id,name,emulator_engine,emulator_index,adb_port,
-            console_path,emulator_state FROM android_instances WHERE id=?""",
-            (instance_id,)).fetchone()
-    if not row:
-        raise HTTPException(404, 'Android emulator instance not found')
-    if row['emulator_engine'] != 'LDPlayer' or row['emulator_index'] is None or not row['console_path']:
-        raise HTTPException(409, 'Live ADB screen capture is supported for discovered LDPlayer instances only.')
-    if row['emulator_state'] != 'running':
-        raise HTTPException(409, 'Launch this emulator and wait until it is running before requesting a screen frame.')
-    try:
-        adb_path = find_adb_for_console(row['console_path'])
-        adb_port = resolve_ldplayer_adb_port(
-            row['console_path'], int(row['emulator_index']), row['adb_port']
-        )
-        frame_bytes, width, height = capture_ldplayer_screen(adb_path, adb_port)
-    except FileNotFoundError as exc:
-        raise HTTPException(409, str(exc)) from exc
-    except TimeoutError as exc:
-        raise HTTPException(504, str(exc)) from exc
-    except (RuntimeError, ValueError) as exc:
-        raise HTTPException(502, str(exc)) from exc
-    return {
-        'id': instance_id,
-        'name': row['name'],
-        'screen_state': 'running',
-        'mime_type': 'image/jpeg',
-        'frame_base64': base64.b64encode(frame_bytes).decode('ascii'),
-        'width': width,
-        'height': height,
-        'captured_at': now(),
-    }
 
 
 def _finish_ldplayer_launch(instance_id: str, console_path: str, emulator_index: int, known_port: int | None):
