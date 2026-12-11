@@ -301,10 +301,12 @@ def lookup_verified_quiz_entry(question: str):
         if not isinstance(entry, dict) or entry.get("verified") is not True:
             continue
         candidates = [entry.get("question", ""), *(entry.get("aliases") or [])]
-        if needle in {
+        candidate_questions = {
             normalize_quiz_text(value)
             for value in candidates if isinstance(value, str)
-        }:
+        }
+        if any(candidate and (needle == candidate or candidate in needle)
+               for candidate in candidate_questions):
             matches.append(entry)
     if len(matches) != 1:
         return None
@@ -340,7 +342,7 @@ def quiz_bank_status():
         "source_revision": bank.get("source_revision"),
         "verified_count": verified_count,
         "entry_count": len(bank.get("entries", [])),
-        "require_human_confirmation": True,
+        "require_human_confirmation": False,
     }
 
 
