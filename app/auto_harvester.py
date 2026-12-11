@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from PIL import Image
+from PIL import Image, ImageFilter
 
 from .database import database_path
 from .emulator_scanner import (
@@ -98,11 +98,22 @@ UNSAFE_EXPLORATION_LABELS = frozenset({"Diamond", "Purchase", "Spend", "Confirm"
 MAX_SCREEN_LAYOUTS = 500
 MAX_BUTTON_TEMPLATES = 1500
 MAX_HARVEST_LIBRARY_BYTES = 256 * 1024 * 1024
+SCREEN_DEDUP_HAMMING_DISTANCE = 16
+SCREEN_DEDUP_OCR_WINDOW_SECONDS = 5.0
 
 
 def _fingerprint(image: Image.Image) -> str:
-    """Return a 64-bit difference hash (dHash) that tolerates small visual changes."""
-    sample = image.convert("L").resize((9, 8), Image.Resampling.LANCZOS)
+    """Return a dHash for the blurred center 70% of a game screen."""
+    width, height = image.size
+    left = int(width * 0.15)
+    top = int(height * 0.15)
+    right = max(left + 1, int(width * 0.85))
+    bottom = max(top + 1, int(height * 0.85))
+    center = image.crop((left, top, min(width, right), min(height, bottom))).convert("L")
+    blur_radius = max(1.0, min(center.size) * 0.01)
+    sample = center.filter(ImageFilter.GaussianBlur(radius=blur_radius)).resize(
+        (9, 8), Image.Resampling.LANCZOS,
+    )
     pixels = list(sample.getdata())
     bits = 0
     for y in range(8):
@@ -187,6 +198,7 @@ class AutoHarvester:
         self._workers: dict[str, _Worker] = {}
         self._explorers: dict[str, _ExplorationWorker] = {}
         self._known_screen_hashes: set[str] = set()
+        self._known_ocr_label_sets: dict[tuple[str, ...], float] = {}
         self._screen_buckets_by_file: dict[str, str] = {}
         self._button_keys: set[tuple[str, str]] = set()
         self._library_bytes = 0
@@ -228,6 +240,7 @@ class AutoHarvester:
 
         with self._lock:
             self._known_screen_hashes.clear()
+            self._known_ocr_label_sets.clear()
             self._screen_buckets_by_file.clear()
             self._button_keys.clear()
             all_files = list(self.screens_dir.glob("*")) + list(self.buttons_dir.glob("*"))
@@ -290,9 +303,42 @@ class AutoHarvester:
                     metadata.get("captured_at")
                     or datetime.fromtimestamp(file_mtime, timezone.utc).isoformat()
                 )
+                try:
+                    captured_dt = datetime.fromisoformat(
+                        metadata["captured_at"].replace("Z", "+00:00")
+                    )
+                    if captured_dt.tzinfo is None:
+                        captured_dt = captured_dt.replace(tzinfo=timezone.utc)
+                    captured_epoch = captured_dt.timestamp()
+                except (TypeError, ValueError, OverflowError):
+                    captured_epoch = file_mtime
+
+                raw_ocr_labels = metadata.get("ocr_label_set")
+                if not isinstance(raw_ocr_labels, list):
+                    raw_ocr_labels = [
+                        button.get("label", "")
+                        for button in metadata.get("buttons", [])
+                        if isinstance(button, dict)
+                    ]
+                ocr_label_set = tuple(sorted({
+                    normalized for normalized in (
+                        _normalized_button_label(label) for label in raw_ocr_labels
+                    ) if normalized
+                }))
+                metadata["ocr_label_set"] = list(ocr_label_set)
 
                 group = next(
-                    (item for item in groups if _hamming_distance(fingerprint, item["fingerprint"]) <= 10),
+                    (
+                        item for item in groups
+                        if _hamming_distance(fingerprint, item["fingerprint"])
+                        <= SCREEN_DEDUP_HAMMING_DISTANCE
+                        or (
+                            ocr_label_set
+                            and item["ocr_label_set"] == ocr_label_set
+                            and abs(captured_epoch - item["captured_epoch"])
+                            <= SCREEN_DEDUP_OCR_WINDOW_SECONDS
+                        )
+                    ),
                     None,
                 )
                 if group is None:
@@ -303,6 +349,8 @@ class AutoHarvester:
                         "width": width,
                         "height": height,
                         "mtime_ns": screen_path.stat().st_mtime_ns,
+                        "ocr_label_set": ocr_label_set,
+                        "captured_epoch": captured_epoch,
                         "buttons": {},
                     }
                     groups.append(group)
@@ -433,6 +481,8 @@ class AutoHarvester:
                 kept_groups.append(group)
                 used_bytes += screen_size + selected_button_bytes + safe_file_size(sidecar)
                 self._known_screen_hashes.add(group["fingerprint"])
+                if group["ocr_label_set"]:
+                    self._known_ocr_label_sets[group["ocr_label_set"]] = group["captured_epoch"]
                 self._screen_buckets_by_file[screen_file] = group["fingerprint"]
                 for button in selected_buttons:
                     normalized = _normalized_button_label(button.get("label", ""))
@@ -685,10 +735,46 @@ class AutoHarvester:
 
         fingerprint = _fingerprint(image)
         with self._lock:
-            if any(_hamming_distance(fingerprint, known) <= 10
-                   for known in self._known_screen_hashes):
+            if any(
+                _hamming_distance(fingerprint, known) <= SCREEN_DEDUP_HAMMING_DISTANCE
+                for known in self._known_screen_hashes
+            ):
+                return None
+
+        if regions_override is None:
+            regions, ocr_status = self._ocr_regions(image)
+        else:
+            regions = regions_override
+            ocr_status = ocr_status_override or "available"
+        ocr_label_set = tuple(sorted({
+            normalized for normalized in (
+                _normalized_button_label(region.get("label", ""))
+                for region in regions
+            ) if normalized
+        }))
+        captured_epoch = time.time()
+        with self._lock:
+            expired_labels = [
+                labels for labels, previous_epoch in self._known_ocr_label_sets.items()
+                if captured_epoch < previous_epoch
+                or captured_epoch - previous_epoch > SCREEN_DEDUP_OCR_WINDOW_SECONDS
+            ]
+            for labels in expired_labels:
+                self._known_ocr_label_sets.pop(labels, None)
+            if any(
+                _hamming_distance(fingerprint, known) <= SCREEN_DEDUP_HAMMING_DISTANCE
+                for known in self._known_screen_hashes
+            ):
+                return None
+            previous_epoch = self._known_ocr_label_sets.get(ocr_label_set) if ocr_label_set else None
+            if (
+                previous_epoch is not None
+                and 0 <= captured_epoch - previous_epoch <= SCREEN_DEDUP_OCR_WINDOW_SECONDS
+            ):
                 return None
             self._known_screen_hashes.add(fingerprint)
+            if ocr_label_set:
+                self._known_ocr_label_sets[ocr_label_set] = captured_epoch
 
         captured_at = datetime.now(timezone.utc).isoformat()
         stamp = _stamp()
@@ -701,13 +787,10 @@ class AutoHarvester:
         except Exception:
             with self._lock:
                 self._known_screen_hashes.discard(fingerprint)
+                if ocr_label_set and self._known_ocr_label_sets.get(ocr_label_set) == captured_epoch:
+                    self._known_ocr_label_sets.pop(ocr_label_set, None)
             raise
 
-        if regions_override is None:
-            regions, ocr_status = self._ocr_regions(image)
-        else:
-            regions = regions_override
-            ocr_status = ocr_status_override or "available"
         button_records: list[dict[str, Any]] = []
         button_bytes_added = 0
         for region in regions:
@@ -758,6 +841,7 @@ class AutoHarvester:
             "fingerprint": fingerprint,
             "screen_bucket": fingerprint,
             "screen_file": screen_name,
+            "ocr_label_set": list(ocr_label_set),
             "width": image.width,
             "height": image.height,
             "ocr_status": ocr_status,
