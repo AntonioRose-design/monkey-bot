@@ -315,7 +315,7 @@ def arena_daily_claim_regions(
 
 def parse_alliance_coin_balance(screen_text: str) -> int | None:
     match = re.search(
-        r"alliance\s+coin\s*[:：]?\s*([0-9][0-9,]*)",
+        r"alliance\s+coins?\s*[:：]?\s*([0-9][0-9,]*)",
         str(screen_text or ""), re.IGNORECASE,
     )
     if not match:
