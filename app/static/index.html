@@ -238,7 +238,7 @@ const esc=function(value){return String(value===null||value===undefined?'':value
 const sleep=function(ms){return new Promise(function(resolve){setTimeout(resolve,ms)})};
 let token=sessionStorage.getItem('monkeyBotApiToken')||'';
 let instances=[],accounts=[],assignments=[],selectedInstanceId='',selectedNestId='',profile=null;
-let profileKey='',centerTab='matrix',screenBusy=false,logBusy=false,galleryBusy=false,harvestActive=false,rotationBusy=false;
+let profileKey='',profileScope='instance',centerTab='matrix',screenBusy=false,logBusy=false,galleryBusy=false,harvestActive=false,rotationBusy=false;
 let screenTimer=null,logTimer=null,fleetTimer=null,galleryTimer=null,rotationTimer=null;
 let rotationStatus={active:false,paused:false,max_concurrent_slots:3,slots:[]};
 const rotationSelection=new Set();
@@ -326,24 +326,38 @@ async function refreshRotationStatus(){
 }
 function renderNestControls(){
  const select=byId('nestSelect'),assignment=currentAssignment();
- const linked=assignedAccount();
- select.innerHTML='<option value="">'+(linked?esc(linked.label)+' · linked':'Choose a nest account to link')+'</option>'+
+ const linked=assignedAccount(),instance=currentInstance();
+ select.innerHTML='<option value="">'+(linked?esc(linked.label)+' · linked':'Choose a nest account to link (optional)')+'</option>'+
  accounts.map(function(account){return '<option value="'+esc(account.id)+'">'+esc(account.label)+(account.game_server?' · '+esc(account.game_server):'')+'</option>'}).join('');
  byId('linkNest').textContent=assignment?'Nest Linked':'Link Nest';
  byId('linkNest').disabled=!!assignment;
- byId('selectedSlotLabel').textContent=currentInstance()?currentInstance().name:'No slot selected';
- byId('selectedSlotState').textContent=currentInstance()?(isRunning(currentInstance())?'RUNNING':'STOPPED'):'STANDBY';
- byId('profileSubtitle').textContent=linked?'Routine configuration for '+linked.label:'Assign a mirrored nest account to configure its routine profile.';
+ byId('selectedSlotLabel').textContent=instance?instance.name:'No slot selected';
+ byId('selectedSlotState').textContent=instance?(isRunning(instance)?'RUNNING':'STOPPED'):'STANDBY';
  if(assignment&&linked){
-  selectedNestId=linked.account_reference||linked.id;
-  const key=selectedInstanceId+'|'+selectedNestId;
+  profileScope='nest';selectedNestId=linked.account_reference||linked.id;
+  byId('profileSubtitle').textContent='Routine configuration for linked nest '+linked.label+'.';
+ }else if(instance){
+  profileScope='instance';selectedNestId=instance.id;
+  byId('profileSubtitle').textContent='Standalone per-slot Matrix for '+instance.name+'. Link a nest later to use shared nest settings.';
+ }else{
+  selectedNestId='';profileScope='instance';
+  byId('profileSubtitle').textContent='Select an LDPlayer slot to configure its Matrix.';
+ }
+ const key=profileScope+'|'+selectedInstanceId+'|'+selectedNestId;
+ if(instance&&selectedNestId){
   if(key!==profileKey)loadProfile().catch(function(e){profileKey='';toast('Profile: '+e.message)});
  }else{
-  selectedNestId='';
-  if(profileKey!==''){profileKey='';profile=null;}
-  if(!profile){byId('routineList').innerHTML='<div class="empty">No nest is linked to this emulator. Choose an account above and select Link Nest to load its 27 routine profiles.</div>';byId('executionRules').innerHTML='<div class="empty">Link a nest account to edit script rules and sleep windows.</div>'}
+  profileKey='';profile=null;
+  byId('routineList').innerHTML='<div class="empty">Select an LDPlayer slot to load its 27 routine profiles.</div>';
+  byId('executionRules').innerHTML='<div class="empty">Select a slot to edit Script Rules & Sleep.</div>';
  }
 }
+function profileEndpoint(){
+ return profileScope==='instance'
+  ? '/api/instances/'+encodeURIComponent(selectedNestId)+'/routines'
+  : '/api/nests/'+encodeURIComponent(selectedNestId)+'/routines';
+}
+
 function renderScreenSelect(){
  const select=byId('screenInstance');const previous=select.value;
  const running=instances.filter(isRunning);
@@ -357,12 +371,13 @@ async function selectInstance(id){
 }
 async function loadProfile(){
  if(!selectedNestId){return}
- const key=selectedInstanceId+'|'+selectedNestId;
+ const key=profileScope+'|'+selectedInstanceId+'|'+selectedNestId;
  if(profileKey===key)return;
  profileKey=key;
- try{profile=await api('/api/nests/'+encodeURIComponent(selectedNestId)+'/routines');renderRoutines();renderExecutionRules();}
+ try{profile=await api(profileEndpoint());renderRoutines();renderExecutionRules();}
  catch(error){profileKey='';throw error}
 }
+
 const selectOptions={
  troop_tier:Array.from({length:14},function(_v,index){return 'T'+(index+1)}),
  troop_type:['Melee','Ranged','Haste','Mover'],
@@ -441,9 +456,9 @@ function collectProfile(){
  return {routines:routines,execution_rules:rules};
 }
 async function saveProfile(){
- if(!selectedNestId||!profile){toast('Link a nest account before saving routine settings.');return}
+ if(!selectedNestId||!profile){toast('Select an LDPlayer slot before saving routine settings.');return}
  const payload=collectProfile();
- try{profile=await api('/api/nests/'+encodeURIComponent(selectedNestId)+'/routines',{method:'PUT',body:JSON.stringify(payload)});renderRoutines();renderExecutionRules();byId('profileStatus').textContent='Saved '+new Date().toLocaleTimeString();toast('Routine matrix and script rules saved for '+profile.nest_label+'.')}
+ try{profile=await api(profileEndpoint(),{method:'PUT',body:JSON.stringify(payload)});renderRoutines();renderExecutionRules();byId('profileStatus').textContent='Saved '+new Date().toLocaleTimeString();toast('Routine matrix and script rules saved for '+profile.nest_label+'.')}
  catch(error){toast('Save failed: '+error.message)}
 }
 async function linkNest(){
