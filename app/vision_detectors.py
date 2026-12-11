@@ -149,10 +149,10 @@ def detect_green_actions(image: Image.Image) -> list[dict[str, Any]]:
 
 
 def detect_close_x(image: Image.Image) -> list[dict[str, Any]]:
-    """Find white cross-shaped close glyphs in common modal close zones."""
+    """Find cross-shaped close glyphs in common modal close zones."""
     gray = _rgb_image(image).convert("L")
     original_width, original_height = gray.size
-    scale = min(1.0, 480.0 / max(1, original_width))
+    scale = min(1.0, 320.0 / max(1, original_width))
     if scale < 1.0:
         gray = gray.resize(
             (max(1, int(original_width * scale)), max(1, int(original_height * scale))),
@@ -161,41 +161,42 @@ def detect_close_x(image: Image.Image) -> list[dict[str, Any]]:
     width, height = gray.size
     pixels = gray.load()
     zones = [
-        (int(width * 0.72), 0, width, int(height * 0.43)),
-        (int(width * 0.25), int(height * 0.72), int(width * 0.75), height),
+        (int(width * .72), 0, width, int(height * .43)),
+        (int(width * .25), int(height * .72), int(width * .75), height),
     ]
     found: list[dict[str, Any]] = []
     for zone_left, zone_top, zone_right, zone_bottom in zones:
-        for cy in range(zone_top + 5, max(zone_top + 5, zone_bottom - 5)):
-            for cx in range(zone_left + 5, max(zone_left + 5, zone_right - 5)):
-                if pixels[cx, cy] < 150:
+        # Coarse center sampling bounds CPU cost even on high-resolution frames.
+        for cy in range(max(zone_top + 5, 5), max(zone_top + 5, zone_bottom - 5), 2):
+            for cx in range(max(zone_left + 5, 5), max(zone_left + 5, zone_right - 5), 2):
+                if pixels[cx, cy] < 190:
                     continue
-                for radius in (4, 5, 6, 7, 8, 9, 10, 12):
-                    diag_a = sum(
-                        pixels[cx + offset, cy + offset] >= 165
-                        for offset in range(-radius, radius + 1, 2)
-                    )
-                    diag_b = sum(
-                        pixels[cx + offset, cy - offset] >= 165
-                        for offset in range(-radius, radius + 1, 2)
-                    )
-                    if diag_a >= 5 and diag_b >= 5:
-                        box = {
-                            "left": round((cx - radius) / scale), "top": round((cy - radius) / scale),
-                            "width": max(1, round((radius * 2 + 1) / scale)),
-                            "height": max(1, round((radius * 2 + 1) / scale)),
-                            "kind": "close_x", "label": "Close X",
-                            "confidence": 0.78,
-                        }
-                        if not any(
-                            abs(item["left"] - box["left"]) < 18
-                            and abs(item["top"] - box["top"]) < 18
-                            for item in found
-                        ):
-                            found.append(box)
+                match_radius = None
+                for radius in (4, 6, 8):
+                    offsets = (-radius, -radius // 2, 0, radius // 2, radius)
+                    diag_a = sum(pixels[cx + off, cy + off] >= 185 for off in offsets)
+                    diag_b = sum(pixels[cx + off, cy - off] >= 185 for off in offsets)
+                    if diag_a >= 4 and diag_b >= 4:
+                        match_radius = radius
                         break
-    return found[:12]
-
+                if match_radius is None:
+                    continue
+                radius = match_radius
+                box = {
+                    "left": round((cx - radius) / scale), "top": round((cy - radius) / scale),
+                    "width": max(1, round((radius * 2 + 1) / scale)),
+                    "height": max(1, round((radius * 2 + 1) / scale)),
+                    "kind": "close_x", "label": "Close X", "confidence": 0.78,
+                }
+                if not any(
+                    abs(item["left"] - box["left"]) < 20
+                    and abs(item["top"] - box["top"]) < 20
+                    for item in found
+                ):
+                    found.append(box)
+                if len(found) >= 12:
+                    return found
+    return found
 
 def detect_occupied_tiles(image: Image.Image) -> list[dict[str, Any]]:
     """Detect colored player/alliance nameplate banners on the world map."""
