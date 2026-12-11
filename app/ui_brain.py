@@ -887,8 +887,17 @@ async def import_brain_pack(request: Request):
     except zipfile.BadZipFile as exc:
         raise HTTPException(422, "The uploaded Brain Pack is not a valid ZIP archive.") from exc
     root = brain.db_path.parent / "harvested_templates"
-    (root / "screens").mkdir(parents=True, exist_ok=True)
-    (root / "buttons").mkdir(parents=True, exist_ok=True)
+    if root.is_symlink():
+        raise HTTPException(422, "Harvest Library root cannot be a symlink.")
+    root.mkdir(parents=True, exist_ok=True)
+    safe_root = root.resolve()
+    for folder in ("screens", "buttons"):
+        directory = root / folder
+        if directory.is_symlink():
+            raise HTTPException(422, "Harvest Library folders cannot be symlinks.")
+        directory.mkdir(parents=True, exist_ok=True)
+        if directory.resolve().parent != safe_root:
+            raise HTTPException(422, "Harvest Library folder escaped its root.")
     graph_data = None
     assets: list[tuple[str, bytes]] = []
     total_uncompressed = 0
@@ -926,6 +935,11 @@ async def import_brain_pack(request: Request):
         digest = hashlib.sha256(data).hexdigest()
         destination_name = f"brain_{digest[:12]}_{filename}"
         destination = root / folder / destination_name
+        destination_dir = destination.parent
+        if destination_dir.is_symlink() or destination_dir.resolve().parent != root.resolve():
+            raise HTTPException(422, "Brain Pack destination is outside the Harvest Library.")
+        if destination.is_symlink():
+            raise HTTPException(422, "Brain Pack destination cannot overwrite a symlink.")
         if destination.exists():
             skipped += 1
         else:
