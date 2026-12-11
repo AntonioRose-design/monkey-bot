@@ -110,21 +110,44 @@ try {
         throw "FastAPI did not become healthy. $details"
     }
 
+    $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+    $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+    $env:Path = @($machinePath, $userPath, $env:Path) -join ';'
+
     $cloudflaredCommand = Get-Command cloudflared -ErrorAction SilentlyContinue
-    if (-not $cloudflaredCommand) {
+    $cloudflaredPath = if ($cloudflaredCommand) { $cloudflaredCommand.Source } else { $null }
+    if (-not $cloudflaredPath) {
+        $candidates = @(
+            (Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links\cloudflared.exe'),
+            (Join-Path $env:ProgramFiles(x86) 'cloudflared\cloudflared.exe'),
+            (Join-Path $env:ProgramFiles 'cloudflared\cloudflared.exe')
+        )
+        $cloudflaredPath = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+    }
+
+    if (-not $cloudflaredPath) {
         $winget = Get-Command winget -ErrorAction SilentlyContinue
         if (-not $winget) { throw 'cloudflared is missing and winget is unavailable. Install Cloudflare cloudflared, then rerun this script.' }
         Write-Host 'Installing Cloudflare cloudflared with winget...' -ForegroundColor Yellow
-        & winget install --id Cloudflare.cloudflared -e --accept-package-agreements --accept-source-agreements
-        if ($LASTEXITCODE -ne 0) { throw "winget installation failed with exit code $LASTEXITCODE." }
+        & $winget.Source install --id Cloudflare.cloudflared -e --accept-package-agreements --accept-source-agreements
+        $wingetExitCode = $LASTEXITCODE
+        if (($wingetExitCode -ne 0) -and ($wingetExitCode -ne -1978335189)) {
+            throw "winget installation failed with exit code $wingetExitCode."
+        }
+
+        # winget may have installed cloudflared or reported that no upgrade applies.
+        # Refresh PATH and check the known install locations again before failing.
+        $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+        $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+        $env:Path = @($machinePath, $userPath, $env:Path) -join ';'
         $cloudflaredCommand = Get-Command cloudflared -ErrorAction SilentlyContinue
+        $cloudflaredPath = if ($cloudflaredCommand) { $cloudflaredCommand.Source } else { $null }
+        if (-not $cloudflaredPath) {
+            $cloudflaredPath = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+        }
     }
-    if (-not $cloudflaredCommand) {
-        $candidates = @((Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links\cloudflared.exe'),(Join-Path $env:ProgramFiles 'cloudflared\cloudflared.exe'))
-        $cloudflaredPath = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
-        if (-not $cloudflaredPath) { throw 'cloudflared installed but could not be found in PATH. Close and reopen PowerShell, then rerun this script.' }
-    } else {
-        $cloudflaredPath = $cloudflaredCommand.Source
+    if (-not $cloudflaredPath) {
+        throw 'cloudflared installation or detection completed, but cloudflared.exe was not found. Verify the installation, then rerun this script.'
     }
 
     $tunnelProcess = Start-Process -FilePath $cloudflaredPath -ArgumentList @('tunnel','--url','http://127.0.0.1:8000') -WorkingDirectory $repoRoot -PassThru -WindowStyle Hidden -RedirectStandardOutput $tunnelOut -RedirectStandardError $tunnelErr
