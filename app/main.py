@@ -327,7 +327,7 @@ def launch_instance(instance_id: str, background_tasks: BackgroundTasks):
             raise HTTPException(500, 'LDPlayer could not be launched. Check the local host process logs.') from exc
     with connect() as db:
         db.execute("""UPDATE android_instances SET status='provisioning',
-            emulator_state=CASE WHEN emulator_state='running' THEN 'starting' ELSE 'starting' END,
+            emulator_state='starting',
             updated_at=? WHERE id=?""", (now(), instance_id))
     background_tasks.add_task(
         _finish_ldplayer_launch, instance_id, row['console_path'],
