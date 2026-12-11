@@ -126,8 +126,7 @@ EXPLORATION_PATHS = {
     "Event Center": ("More", "Event Center"),
     **{label: ("Arena", ARENA_MODES[0], "Rank Reward", label) for label in ARENA_RANK_TABS},
     **{label: ("More", "Event Center", tab) for tab in EVENT_CENTER_TABS},
-    **{label: ("More", "Event Center", tab, event)
-       for tab in EVENT_CENTER_TABS for event in EVENT_CENTER_NAMES},
+    **{event: ("More", "Event Center") for event in EVENT_CENTER_NAMES},
 }
 
 DAILY_QUEST_TASKS = (
