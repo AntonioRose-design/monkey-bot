@@ -1,0 +1,5 @@
+-r requirements-dev.txt
+# Optional desktop chrome. pywebview supplies a native window; Edge/Chrome app mode is the fallback.
+pywebview>=5.4,<6
+# Optional OCR wrapper. Install the Tesseract OCR Windows executable separately and set TESSERACT_CMD if needed.
+pytesseract>=0.3.13,<1

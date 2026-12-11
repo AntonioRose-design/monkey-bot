@@ -3,12 +3,13 @@ from datetime import datetime, timezone, timedelta
 import asyncio
 import hashlib
 import secrets
+import subprocess
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 import hmac
 import os
 import logging
@@ -24,8 +25,10 @@ from .emulator_scanner import (WINDOWS_ONLY, launch_ldplayer_instance, scan_host
     launch_ant_legion)
 from .network_guard import refresh_direct_pc_states
 from .execution_logs import record_execution_log
+from .auto_harvester import AutoHarvester
 
 _STARTUP_DISCOVERY_ATTEMPTED = False
+harvester = AutoHarvester()
 
 app = FastAPI(title='Monkey Bot API', version='0.6.0')
 app.include_router(automation_router)
@@ -82,10 +85,10 @@ def configured_cors_origins():
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=configured_cors_origins(),
+    allow_origins=[] if os.getenv('MONKEY_BOT_DESKTOP', '').strip() == '1' else configured_cors_origins(),
     # Quick Tunnels use a fresh, random subdomain on every launch. Restrict
     # this regex to Cloudflare Pages and trycloudflare HTTPS hostnames only.
-    allow_origin_regex=r'^https://([a-z0-9-]+\.)?(pages\.dev|trycloudflare\.com)\Z',
+    allow_origin_regex=None if os.getenv('MONKEY_BOT_DESKTOP', '').strip() == '1' else r'^https://([a-z0-9-]+\.)?(pages\.dev|trycloudflare\.com)\Z',
     allow_credentials=False,
     allow_methods=['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
     allow_headers=['Authorization', 'Content-Type', 'Bypass-Tunnel-Reminder'],
@@ -117,6 +120,7 @@ async def start_automation_scheduler():
 
 @app.on_event('shutdown')
 async def stop_automation_scheduler():
+    harvester.stop_all()
     task = getattr(app.state, 'automation_scheduler_task', None)
     if task is not None:
         task.cancel()
@@ -164,6 +168,10 @@ class ActivityCreate(BaseModel):
     amount: float | None = Field(default=None, ge=0, le=1_000_000_000_000)
     details: str | None = Field(default=None, max_length=1000)
     occurred_at: str | None = Field(default=None, max_length=40)
+
+class HarvesterStart(BaseModel):
+    instance_id: str = Field(min_length=1, max_length=120)
+    interval_seconds: float = Field(default=2.0, ge=1.0, le=15.0)
 
 @app.get('/health')
 def health():
@@ -509,6 +517,104 @@ def stop_instance_bot(instance_id: str):
     return {'instance_id': instance_id, 'cancelled_queued': pending,
             'revoked_active_leases': active, 'status': 'stopped', 'bot_enabled': False,
             'message': 'Queued work cancelled and active leases revoked. This does not terminate an external agent process.'}
+
+@app.post('/api/instances/{instance_id}/stop')
+def stop_emulator(instance_id: str):
+    """Stop the bot queue and close the exact owning LDPlayer VM."""
+    if not WINDOWS_ONLY:
+        raise HTTPException(501, 'Native LDPlayer stop is available only on Windows.')
+    with connect() as db:
+        row = db.execute('''SELECT id,name,emulator_engine,emulator_index,console_path
+            FROM android_instances WHERE id=?''', (instance_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, 'Android emulator instance not found')
+    if row['emulator_engine'] != 'LDPlayer' or row['emulator_index'] is None or not row['console_path']:
+        raise HTTPException(409, 'This instance is not a discovered LDPlayer VM.')
+    console = Path(row['console_path'])
+    if not console.is_file():
+        raise HTTPException(409, 'The owning LDPlayer console executable is missing.')
+    stop_instance_bot(instance_id)
+    harvester.stop(instance_id)
+    try:
+        result = subprocess.run(
+            [str(console), 'quit', '--index', str(int(row['emulator_index']))],
+            capture_output=True, text=True, encoding='utf-8', errors='replace',
+            timeout=25, check=False,
+            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+        )
+    except subprocess.TimeoutExpired as exc:
+        record_execution_log(instance_id, 'Emulator Stop', 'ERROR', 'LDPlayer quit command timed out.')
+        raise HTTPException(504, 'LDPlayer did not respond to its quit command.') from exc
+    except OSError as exc:
+        raise HTTPException(500, 'Could not run the owning LDPlayer console executable.') from exc
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or '').strip()[:300]
+        raise HTTPException(502, detail or 'LDPlayer refused the quit command.')
+    checked_at = now()
+    with connect() as db:
+        db.execute("""UPDATE android_instances SET status='offline',emulator_state='stopped',
+            bot_enabled=0,updated_at=? WHERE id=?""", (checked_at, instance_id))
+    record_execution_log(instance_id, 'Emulator Stop', 'SUCCESS',
+        f"Stopped {row['name']} using its owning LDPlayer installation.")
+    return {
+        'instance_id': instance_id,
+        'instance_name': row['name'],
+        'status': 'offline',
+        'emulator_state': 'stopped',
+        'bot_enabled': False,
+        'message': 'The automation queue is stopped and the native LDPlayer instance was asked to close.',
+    }
+
+
+@app.get('/api/harvester/status')
+def get_harvester_status(instance_id: str | None = None):
+    return harvester.status(instance_id)
+
+
+@app.post('/api/harvester/start')
+def start_harvester(payload: HarvesterStart):
+    with connect() as db:
+        row = db.execute('''SELECT id,name,emulator_engine,emulator_index,adb_port,
+            console_path,emulator_state FROM android_instances WHERE id=?''',
+            (payload.instance_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, 'Android emulator instance not found')
+    if row['emulator_engine'] != 'LDPlayer' or row['emulator_index'] is None or not row['console_path']:
+        raise HTTPException(409, 'Automatic ADB harvesting is supported for discovered LDPlayer instances only.')
+    if row['emulator_state'] != 'running':
+        raise HTTPException(409, 'Launch this emulator and wait until it is running before starting Auto-Capture & Learn.')
+    try:
+        return harvester.start(
+            row['id'], row['console_path'], int(row['emulator_index']),
+            row['adb_port'], payload.interval_seconds,
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except (RuntimeError, OSError) as exc:
+        raise HTTPException(502, str(exc)) from exc
+
+
+@app.post('/api/harvester/{instance_id}/stop')
+def stop_harvester(instance_id: str):
+    return harvester.stop(instance_id)
+
+
+@app.get('/api/harvester/gallery')
+def get_harvester_gallery(limit: int = 30):
+    if limit < 1 or limit > 100:
+        raise HTTPException(422, 'limit must be between 1 and 100')
+    return harvester.gallery(limit)
+
+
+@app.get('/api/harvester/media/{kind}/{filename}')
+def get_harvester_media(kind: str, filename: str):
+    path = harvester.media_path(kind, filename)
+    if path is None:
+        raise HTTPException(404, 'Harvested image was not found.')
+    return FileResponse(path, media_type='image/png', filename=path.name)
+
 
 class InstanceStatusUpdate(BaseModel):
     status: Literal['planned', 'provisioning', 'online', 'offline', 'error']

@@ -36,6 +36,41 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         self.assertIn(".loca\\.lt", script)
         self.assertIn("ExecutionPolicy Bypass", (ROOT / "Launch-Monkey-Bot.bat").read_text(encoding="utf-8"))
 
+    def test_native_desktop_launcher_opens_local_loopback_only_and_keeps_token_in_fragment(self):
+        from app.desktop_launcher import BASE_URL, HOST, PORT, desktop_url
+
+        self.assertEqual(HOST, "127.0.0.1")
+        self.assertEqual(PORT, 8000)
+        self.assertEqual(BASE_URL, "http://127.0.0.1:8000")
+        url = desktop_url("test-token+/")
+        self.assertTrue(url.startswith(BASE_URL + "/#monkey-bot-token="))
+        self.assertNotIn("test-token", url.split("#", 1)[0])
+        self.assertIn("test-token%2B%2F", url)
+
+    def test_desktop_installers_and_three_column_solar_banana_ui_are_present(self):
+        desktop = (ROOT / "MonkeyBot-Desktop.bat").read_text(encoding="utf-8")
+        shortcut = (ROOT / "Create-MonkeyBot-Desktop-Shortcut.bat").read_text(encoding="utf-8")
+        shortcut_script = (ROOT / "scripts" / "create_desktop_shortcut.ps1").read_text(encoding="utf-8")
+        requirements = (ROOT / "requirements-desktop.txt").read_text(encoding="utf-8")
+        html = (ROOT / "app" / "static" / "index.html").read_text(encoding="utf-8")
+        launcher = (ROOT / "app" / "desktop_launcher.py").read_text(encoding="utf-8")
+        self.assertIn("requirements-desktop.txt", desktop)
+        self.assertIn("pythonw.exe", desktop)
+        self.assertIn("create_desktop_shortcut.ps1", shortcut)
+        self.assertIn("MonkeyBot Desktop.lnk", shortcut_script)
+        self.assertIn("pywebview", requirements)
+        self.assertIn("pytesseract", requirements)
+        self.assertIn("frameless=True", launcher)
+        self.assertIn("--app=", launcher)
+        self.assertIn("grid-template-columns:minmax(260px,310px) minmax(490px,1fr) minmax(330px,410px)", html)
+        self.assertIn("#facc15", html)
+        self.assertIn("#07090e", html)
+        self.assertIn("Auto-Capture & Learn Screens", html)
+        self.assertIn("setInterval(function(){refreshScreen()},1500)", html)
+        self.assertIn("api('/api/logs'", html)
+        self.assertNotIn("#00ff00", html.lower())
+        self.assertNotIn("#008000", html.lower())
+
     def test_log_api_and_event_contract_are_documented(self):
         docs = (ROOT / "docs" / "execution-log-events.md").read_text(encoding="utf-8")
         self.assertIn("GET /api/logs", docs)

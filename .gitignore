@@ -221,3 +221,7 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+
+# MonkeyBot Desktop runtime data and harvested templates
+data/

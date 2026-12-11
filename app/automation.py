@@ -38,16 +38,16 @@ CATALOG={
 "alliance_tasks":("Alliance Tasks","Daily & Base",{"respect_daily_cap":True}),
 "building_upgrading":("Building Upgrading","Daily & Base",{"avoid_premium_speedups":True}),
 "research":("Research","Daily & Base",{"avoid_premium_speedups":True}),
-"talents":("Talents","Daily & Base",{"use_free_actions_only":True}),
+"talents":("Talents","Daily & Base",{"use_free_actions_only":True,"talent_path":"Economy"}),
 "shield":("Shield","Daily & Base",{"auto_shield":False,"auto_shield_below_minutes":30}),
-"hatch_special_ants":("Hatch Special Ants","Ants & Troops",{"free_hatchery_only":True,"block_diamond_spend":True}),
-"train_ants":("Train Ants","Ants & Troops",{"avoid_premium_speedups":True}),
+"hatch_special_ants":("Hatch Special Ants","Ants & Troops",{"free_hatchery_only":True,"block_diamond_spend":True,"hatch_tier":"Basic"}),
+"train_ants":("Train Ants","Ants & Troops",{"avoid_premium_speedups":True,"troop_tier":"T1","troop_type":"Melee"}),
 "heal_wounded":("Heal Wounded","Ants & Troops",{"healing_pool_only":True,"block_diamond_spend":True}),
-"daisy":("Daisy","Ants & Troops",{"claim_free_rewards_only":True}),
+"daisy":("Daisy","Ants & Troops",{"claim_free_rewards_only":True,"daisy_resource":"Food"}),
 "snail":("Snail","Ants & Troops",{"claim_available_only":True,"avoid_premium_purchases":True}),
 "peanut":("Peanut","Ants & Troops",{"claim_free_rewards_only":True,"block_paid_actions":True}),
 "pheromone":("Pheromone","Ants & Troops",{"claim_free_rewards_only":True,"respect_daily_cap":True}),
-"gather_resources":("Gather Resources","World Map & Combat",{"collection_tile_guard":True,"skip_occupied_tiles":True}),
+"gather_resources":("Gather Resources","World Map & Combat",{"collection_tile_guard":True,"skip_occupied_tiles":True,"preferred_tile_level":1}),
 "collect_resources":("Collect Resources","World Map & Combat",{"claim_available_only":True}),
 "mantis_gathering":("Mantis Gathering","World Map & Combat",{"prefer_empty_tiles":True}),
 "hunt_predator":("Hunt Predator","World Map & Combat",{"respect_stamina_budget":True}),
@@ -58,7 +58,7 @@ CATALOG={
 "rank_rewards":("Rank Rewards","World Map & Combat",{"claim_available_only":True}),
 "showdown_sweep":("Showdown Sweep","World Map & Combat",{"ocr_quest_preflight":True,"minimum_ocr_confidence":0.85}),
 "dark_cavern":("Dark Cavern","World Map & Combat",{"require_confirmation":True,"avoid_premium_purchases":True}),
-"in_game_quiz":("In-Game Quiz","World Map & Combat",{"verified_answer_lookup_only":True,"require_human_confirmation":True}),
+"in_game_quiz":("In-Game Quiz","World Map & Combat",{"verified_answer_lookup_only":True,"require_human_confirmation":True,"minimum_ocr_confidence":1.0}),
 }
 DEFAULT_EXECUTION_RULES={
     "daily_sleep_window":{"enabled":False,"start_time":"23:00","end_time":"07:00"},
@@ -194,6 +194,22 @@ def safe_options(key,supplied):
         if isinstance(default,float):
             if isinstance(value,bool) or not isinstance(value,(float,int)) or not .5<=float(value)<=1: raise HTTPException(422,name+" must be 0.5–1.0")
         merged[name]=value
+    enum_options={
+        "train_ants": {
+            "troop_tier": {f"T{level}" for level in range(1, 15)},
+            "troop_type": {"Melee", "Ranged", "Haste", "Mover"},
+        },
+        "hatch_special_ants": {"hatch_tier": {"Basic", "Regal", "Superior"}},
+        "daisy": {"daisy_resource": {"Food", "Leaf", "Water", "Fungi"}},
+        "talents": {"talent_path": {"Economy", "Combat", "Balance"}},
+    }
+    for option_name, allowed_values in enum_options.get(key, {}).items():
+        if merged[option_name] not in allowed_values:
+            raise HTTPException(422, option_name+" has an unsupported value")
+    if key=="gather_resources" and not 1<=merged["preferred_tile_level"]<=7:
+        raise HTTPException(422,"preferred_tile_level must be between 1 and 7")
+    if key=="in_game_quiz" and merged["minimum_ocr_confidence"] != 1.0:
+        raise HTTPException(422,"In-Game Quiz requires 100% OCR confidence.")
     if key=="gather_resources" and (merged["collection_tile_guard"] is not True or merged["skip_occupied_tiles"] is not True):
         raise HTTPException(422,"Gather Resources must keep the occupied-tile safety guard enabled.")
     if key=="hatch_special_ants" and not all(merged[x] for x in ("free_hatchery_only","block_diamond_spend")):
