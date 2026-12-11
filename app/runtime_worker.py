@@ -192,7 +192,7 @@ class DirectADBExecutor:
 
     @staticmethod
     def _quiet_flags() -> int:
-        return getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        return getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
 
     def _tap(self, adb_path: str, port: int, x: int, y: int) -> None:
         serial = f"127.0.0.1:{int(port)}"

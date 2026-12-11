@@ -190,6 +190,15 @@ class RotationPause(BaseModel):
 def health():
     return {'status': 'ok', 'service': 'monkey-bot-api', 'version': '0.6.0'}
 
+
+@app.get('/api/desktop/build')
+def desktop_build():
+    """Expose only non-secret desktop build/update metadata to the authenticated UI."""
+    return {
+        'commit_hash': os.getenv('MONKEY_BOT_DESKTOP_COMMIT', 'unknown'),
+        'update_status': os.getenv('MONKEY_BOT_DESKTOP_UPDATE_STATUS', 'Unknown'),
+    }
+
 @app.post('/api/accounts', status_code=status.HTTP_201_CREATED)
 def create_account(payload: AccountCreate):
     record = {'id': str(uuid4()), 'label': payload.label.strip(), 'game_server': payload.game_server,
