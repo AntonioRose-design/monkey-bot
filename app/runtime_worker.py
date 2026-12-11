@@ -460,7 +460,6 @@ class DirectRuntimeManager:
                         record_execution_log(instance_id, CATALOG[context["task"]["routine_key"]][0],
                                              "WARN", f"Direct ADB routine blocked: {exc}")
                 else:
-                    else:
                     # The app-level scheduler remains the sole queue producer.
                     # This worker only consumes tasks already made due for this slot.
                     stop_event.wait(2.0)
