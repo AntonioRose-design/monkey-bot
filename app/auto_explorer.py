@@ -59,6 +59,9 @@ ROUTINE_BUILDING_ROUTES = {
     "research": ("Research Lab",),
     "hatch_special_ants": ("Hatchery",),
     "heal_wounded": ("Healing Pool",),
+    "daisy": ("Daisy",),
+    "snail": ("Snail",),
+    "peanut": ("Peanut",),
     "arena": ("Arena",),
 }
 NEST_BUILDING_NAME_COUNT = len(BUILDING_CATALOG)
