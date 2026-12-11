@@ -359,7 +359,7 @@ def alliance_coin_purchase_region(
         region for region in regions
         if normalize_label(str(region.get("label") or "")) in {"purchase", "buy", "exchange"}
         and float(region.get("confidence") or 0) >= 70
-        and not _overlaps_hazard(region, regions)
+        and not _overlaps_hazard(region, [other for other in regions if other is not region])
     ]
     for name_region in name_regions:
         name_y = int(name_region.get("top", 0)) + int(name_region.get("height", 0)) / 2
@@ -434,6 +434,8 @@ def has_spend_hazard(text: str, regions: list[dict[str, Any]]) -> bool:
         text_without_buy_box = normalized_text
 
     if any(str(item.get("label") or "") == "Spend Block" for item in regions):
+        return True
+    if is_monetization_blocked(text_without_buy_box):
         return True
 
     spend_word = re.search(
