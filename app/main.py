@@ -307,7 +307,7 @@ def launch_instance(instance_id: str):
         game = launch_ant_legion(adb_path, adb_port)
     except (FileNotFoundError, ValueError, RuntimeError, TimeoutError) as exc:
         raise HTTPException(409, str(exc)) from exc
-    except (OSError, Exception) as exc:
+    except Exception as exc:
         logging.getLogger(__name__).exception("LDPlayer/Ant Legion launch failed")
         raise HTTPException(500, 'LDPlayer or Ant Legion could not be started. Check local host logs.') from exc
     with connect() as db:
