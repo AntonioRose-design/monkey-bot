@@ -617,8 +617,7 @@ async function refreshLogs(){
   const filter=selectedInstanceId||'';
   const suffix=filter?'?limit=100&instance_id='+encodeURIComponent(filter):'?limit=100';
   const entries=await api('/api/logs'+suffix),panel=byId('logs');
-  const nearBottom=panel.scrollHeight-panel.scrollTop-panel.clientHeight<=32;
-  const shouldAutoScroll=autoScrollEnabled&&nearBottom;
+  const shouldAutoScroll=autoScrollEnabled;
   if(logFilterInstanceId!==filter){
    logFilterInstanceId=filter;renderedLogKeys.clear();panel.replaceChildren();
    if(!entries.length){const empty=document.createElement('div');empty.className='empty';empty.textContent='No execution events yet.';panel.appendChild(empty)}
