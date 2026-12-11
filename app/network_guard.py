@@ -144,5 +144,5 @@ def evaluate_network_guard(
 def network_kill_switch_triggered(payload: dict[str, Any]) -> bool:
     """True for a physical/link disconnect or a configured sticky-proxy drop."""
     return payload.get("connected") is False or (
-        sticky_proxy_configured() and payload.get("proxy_connected") is False
+        sticky_proxy_configured() and payload.get("proxy_connected") is not True
     )
