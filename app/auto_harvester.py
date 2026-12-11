@@ -34,11 +34,43 @@ CLICKABLE_LABELS = {
     "close": "Close X",
     "x": "Close X",
     "closex": "Close X",
+    "back": "Back",
+    "daisy": "Daisy",
+    "food": "Food",
+    "leaf": "Leaf",
+    "water": "Water",
+    "fungi": "Fungi",
+    "snail": "Snail",
+    "peanut": "Peanut",
+    "pheromone": "Pheromone",
+    "darkcavern": "Dark Cavern",
+    "occupied": "Occupied",
+    "unoccupied": "Unoccupied",
+    "empty": "Empty",
+    "diamond": "Diamond",
+    "diamonds": "Diamond",
+    "gem": "Diamond",
+    "gems": "Diamond",
+    "purchase": "Purchase",
+    "buy": "Purchase",
+    "confirm": "Confirm",
+    "spend": "Spend",
+    "sweep": "Sweep",
+    "available": "Available",
+    "freehatch": "Free Hatch",
+    "level1": "Level 1", "lv1": "Level 1",
+    "level2": "Level 2", "lv2": "Level 2",
+    "level3": "Level 3", "lv3": "Level 3",
+    "level4": "Level 4", "lv4": "Level 4",
+    "level5": "Level 5", "lv5": "Level 5",
+    "level6": "Level 6", "lv6": "Level 6",
+    "level7": "Level 7", "lv7": "Level 7",
 }
+CLICKABLE_LABELS.update({f"t{level}": f"T{level}" for level in range(1, 15)})
 
 
 def canonical_button_label(value: str) -> str | None:
-    normalized = re.sub(r"[^a-z]", "", str(value or "").casefold())
+    normalized = re.sub(r"[^a-z0-9]", "", str(value or "").casefold())
     return CLICKABLE_LABELS.get(normalized)
 
 
@@ -116,22 +148,35 @@ class AutoHarvester:
             raise RuntimeError(detail[:300] or "ADB did not return a valid PNG screen.")
         return data
 
-    def _ocr_regions(self, image: Image.Image) -> tuple[list[dict[str, Any]], str]:
+    @staticmethod
+    def _tesseract_command() -> str | None:
+        configured = os.environ.get("TESSERACT_CMD", "").strip()
+        if configured and Path(configured).is_file():
+            return configured
+        discovered = shutil.which("tesseract.exe") or shutil.which("tesseract")
+        if discovered:
+            return discovered
+        roots = [
+            Path(os.environ.get("ProgramFiles", r"C:\\Program Files")),
+            Path(os.environ.get("ProgramFiles(x86)", r"C:\\Program Files (x86)")),
+            Path(r"C:\\Program Files"),
+            Path(r"C:\\Program Files (x86)"),
+        ]
+        candidates = [root / "Tesseract-OCR" / "tesseract.exe" for root in roots]
+        return next((str(path) for path in candidates if path.is_file()), None)
+
+    def _ocr_scan(self, image: Image.Image) -> tuple[list[dict[str, Any]], str, str]:
         try:
             import pytesseract
             from pytesseract import Output
         except ImportError:
-            return [], "pytesseract_not_installed"
+            return [], "", "pytesseract_not_installed"
 
-        configured = os.environ.get("TESSERACT_CMD", "").strip()
-        if configured:
-            pytesseract.pytesseract.tesseract_cmd = configured
-        elif not shutil.which("tesseract"):
-            common = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Tesseract-OCR/tesseract.exe"
-            if common.is_file():
-                pytesseract.pytesseract.tesseract_cmd = str(common)
-            else:
-                return [], "tesseract_executable_not_found"
+        command = self._tesseract_command()
+        if command:
+            pytesseract.pytesseract.tesseract_cmd = command
+        else:
+            return [], "", "tesseract_executable_not_found"
 
         try:
             data = pytesseract.image_to_data(
@@ -141,12 +186,13 @@ class AutoHarvester:
                 output_type=Output.DICT,
             )
         except Exception as exc:
-            return [], f"ocr_unavailable: {str(exc)[:180]}"
+            return [], "", f"ocr_unavailable: {str(exc)[:180]}"
 
-        matches: list[dict[str, Any]] = []
+        words: list[dict[str, Any]] = []
+        grouped: dict[tuple[int, int, int], list[dict[str, Any]]] = {}
         for index, raw_text in enumerate(data.get("text", [])):
-            label = canonical_button_label(raw_text)
-            if not label:
+            text = str(raw_text or "").strip()
+            if not text:
                 continue
             try:
                 confidence = float(data.get("conf", [])[index])
@@ -156,17 +202,113 @@ class AutoHarvester:
                 height = int(data.get("height", [])[index])
             except (ValueError, TypeError, IndexError):
                 continue
-            if confidence < 35 or width < 2 or height < 2:
+            if confidence < 0 or width < 2 or height < 2:
                 continue
-            matches.append({
-                "label": label,
-                "left": left,
-                "top": top,
-                "width": width,
-                "height": height,
+            item = {
+                "text": text, "left": left, "top": top,
+                "width": width, "height": height, "confidence": confidence,
+            }
+            words.append(item)
+            try:
+                key = (
+                    int(data.get("block_num", [0])[index]),
+                    int(data.get("par_num", [0])[index]),
+                    int(data.get("line_num", [0])[index]),
+                )
+            except (ValueError, TypeError, IndexError):
+                key = (0, 0, index)
+            grouped.setdefault(key, []).append(item)
+
+        detections: list[dict[str, Any]] = []
+        seen: set[tuple[str, int, int, int, int]] = set()
+
+        def add_detection(label: str | None, tokens: list[dict[str, Any]]) -> None:
+            if not label or not tokens:
+                return
+            left = min(item["left"] for item in tokens)
+            top = min(item["top"] for item in tokens)
+            right = max(item["left"] + item["width"] for item in tokens)
+            bottom = max(item["top"] + item["height"] for item in tokens)
+            confidence = sum(item["confidence"] for item in tokens) / len(tokens)
+            key = (label, left, top, right-left, bottom-top)
+            if key in seen or confidence < 35:
+                return
+            seen.add(key)
+            detections.append({
+                "label": label, "left": left, "top": top,
+                "width": right-left, "height": bottom-top,
                 "confidence": round(confidence, 1),
             })
-        return matches, "available"
+
+        for group in grouped.values():
+            group.sort(key=lambda item: item["left"])
+            # Individual words preserve compact controls such as T1, Lv1 and X.
+            for word in group:
+                add_detection(canonical_button_label(word["text"]), [word])
+            # Line phrases support labels split into several OCR words.
+            phrase = " ".join(item["text"] for item in group)
+            add_detection(canonical_button_label(phrase), group)
+
+        full_text = " ".join(item["text"] for item in words)
+        return detections, full_text, "available"
+
+    def _ocr_regions(self, image: Image.Image) -> tuple[list[dict[str, Any]], str]:
+        regions, _full_text, status = self._ocr_scan(image)
+        return regions, status
+
+    def inspect_live_frame(self, instance_id: str, png_bytes: bytes) -> dict[str, Any]:
+        """Decode a fresh screenshot and return OCR controls plus template confirmation scores."""
+        from io import BytesIO
+        from PIL import ImageChops, ImageOps, ImageStat
+
+        try:
+            with Image.open(BytesIO(png_bytes)) as opened:
+                opened.load()
+                image = opened.convert("RGB")
+        except Exception as exc:
+            raise RuntimeError("Captured screen image could not be decoded.") from exc
+
+        regions, full_text, ocr_status = self._ocr_scan(image)
+        for region in regions:
+            region["template_score"] = self._template_score(instance_id, image, region)
+        return {
+            "image": image,
+            "regions": regions,
+            "text": full_text,
+            "ocr_status": ocr_status,
+            "fingerprint": _fingerprint(image),
+        }
+
+    def _template_score(self, instance_id: str, image: Image.Image, region: dict[str, Any]) -> float | None:
+        from PIL import ImageChops, ImageOps, ImageStat
+
+        label = str(region.get("label") or "")
+        safe_instance = re.sub(r"[^a-zA-Z0-9_-]", "_", instance_id)[:48] or "instance"
+        label_slug = re.sub(r"[^a-z0-9]+", "_", label.casefold()).strip("_")
+        templates = sorted(self.buttons_dir.glob(f"{safe_instance}_{label_slug}_*.png"))
+        if not templates:
+            return None
+        pad_x = max(8, int(region["width"] * 0.22))
+        pad_y = max(8, int(region["height"] * 0.35))
+        left = max(0, int(region["left"]) - pad_x)
+        top = max(0, int(region["top"]) - pad_y)
+        right = min(image.width, int(region["left"]) + int(region["width"]) + pad_x)
+        bottom = min(image.height, int(region["top"]) + int(region["height"]) + pad_y)
+        if right <= left or bottom <= top:
+            return None
+        live = image.crop((left, top, right, bottom)).convert("L")
+        live = ImageOps.fit(live, (64, 64), method=Image.Resampling.LANCZOS)
+        best = 0.0
+        for path in templates[-20:]:
+            try:
+                with Image.open(path) as opened:
+                    template = ImageOps.fit(opened.convert("L"), (64, 64), method=Image.Resampling.LANCZOS)
+                difference = ImageChops.difference(live, template)
+                score = 1.0 - (sum(ImageStat.Stat(difference).mean) / (255.0 * len(ImageStat.Stat(difference).mean)))
+                best = max(best, score)
+            except (OSError, ValueError):
+                continue
+        return round(best, 3) if templates else None
 
     def _process_frame(self, instance_id: str, png_bytes: bytes) -> dict[str, Any] | None:
         from io import BytesIO
