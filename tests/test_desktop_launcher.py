@@ -79,7 +79,7 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
             commit_hash, update_status = launcher._auto_update_repository(Path("repo"))
 
         self.assertEqual(commit_hash, "abc1234")
-        self.assertEqual(update_status, "Offline · Cached")
+        self.assertEqual(update_status, "Offline • Cached")
         self.assertEqual(run.call_args_list[1].kwargs["timeout"], 5)
 
     def test_startup_repairs_desktop_shortcut_through_hidden_powershell(self):
