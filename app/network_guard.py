@@ -43,9 +43,9 @@ def _probe_public_ip(proxy_url: str | None = None) -> str | None:
     # An empty ProxyHandler explicitly bypasses ambient proxy environment
     # variables for Direct PC mode. Sticky proxy mode uses only its configured URL.
     proxies = {"http": proxy_url, "https": proxy_url} if proxy_url else {}
-    opener = build_opener(ProxyHandler(proxies))
     request = Request(_PROBE_URL, headers={"User-Agent": "MonkeyBot-NetworkGuard/1.0"})
     try:
+        opener = build_opener(ProxyHandler(proxies))
         with opener.open(request, timeout=_PROBE_TIMEOUT_SECONDS) as response:
             raw = response.read(80).decode("ascii", errors="ignore").strip()
         return str(ipaddress.ip_address(raw))
