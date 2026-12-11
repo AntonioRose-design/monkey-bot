@@ -22,7 +22,9 @@ def region(label, left, top, width=50, height=24, confidence=96):
 class AutoExplorerTests(unittest.TestCase):
     def test_exploration_catalog_includes_all_named_buildings(self):
         self.assertEqual(len(BUILDING_EXPLORATION_TARGETS), 32)
-        self.assertEqual(len(EXPLORE_TARGETS), 39)
+        self.assertEqual(len(EXPLORE_TARGETS), len(set(EXPLORE_TARGETS)))
+        self.assertTrue(set(COLONY_DRAWER_TARGETS).issubset(set(EXPLORE_TARGETS)))
+        self.assertTrue(set(ALLIANCE_HUB_TARGETS).issubset(set(EXPLORE_TARGETS)))
         self.assertEqual(BUILDING_INSTANCE_LIMITS["Healing Pool"], 4)
         self.assertEqual(BUILDING_INSTANCE_LIMITS["Nursery"], 5)
         self.assertEqual(BUILDING_INSTANCE_LIMITS["Food Depot"], 6)
