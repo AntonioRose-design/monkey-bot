@@ -546,6 +546,15 @@ def _execute_edge(
     label = str(edge.get("tap_label", ""))
     if is_blocked_action(label):
         raise RuntimeError("Blocked by the Zero-Diamond / Zero-Monetization action guard.")
+    is_dismissal = label.casefold() in SAFE_BACK_LABELS
+    visible_monetization = any(
+        is_blocked_action(str(region.get("label", "")))
+        for region in regions
+    )
+    if visible_monetization and not is_dismissal:
+        raise RuntimeError(
+            "Monetization content is visible on this screen; only a verified Close/Back action is allowed."
+        )
     if label.casefold() in {"android back", "keycode back"}:
         _adb_back(adb_path, serial)
         return
