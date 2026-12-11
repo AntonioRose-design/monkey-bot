@@ -189,7 +189,11 @@ class RotationScheduler:
                         if self._pause_event.is_set():
                             for instance_id, _slot in list(futures.values()):
                                 stop_direct_runtime(instance_id)
-                            done, _ = wait(list(futures), timeout=1, return_when=FIRST_COMPLETED)
+                            if futures:
+                                done, _ = wait(list(futures), timeout=1, return_when=FIRST_COMPLETED)
+                            else:
+                                self._stop_event.wait(0.5)
+                                done = set()
                         else:
                             while pending and len(futures) < self._max_slots:
                                 instance_id = pending.pop(0)
@@ -218,6 +222,8 @@ class RotationScheduler:
                                 self._set_state(instance_id, "error", str(exc))
                                 record_execution_log(instance_id, "Rotation Scheduler", "ERROR",
                                                      f"Rotation slot failed: {exc}")
+                            if self._pause_event.is_set() and not futures:
+                                break
                             if self._pause_event.is_set():
                                 break
                 if self._stop_event.is_set():
@@ -378,6 +384,11 @@ class RotationScheduler:
                 db.execute("UPDATE android_instances SET bot_enabled=1,updated_at=? WHERE id=?",
                            (datetime.now(timezone.utc).isoformat(), instance_id))
             queued = enqueue_due_tasks()
+            with connect() as db:
+                rotation_tasks = db.execute("""SELECT id FROM automation_tasks
+                    WHERE instance_id=? AND status IN ('queued','claimed','running')""",
+                    (instance_id,)).fetchall()
+            rotation_task_ids = [item["id"] for item in rotation_tasks]
             runtime = start_direct_runtime(instance_id)
             if not runtime.get("active"):
                 raise RuntimeError("Windows host-side direct ADB runtime could not start for this LDPlayer slot.")
@@ -391,11 +402,15 @@ class RotationScheduler:
             completed_initial = int(initial["total"] or 0)
             completed_delta = 0
             while not stop_event.is_set() and not pause_event.is_set():
-                with connect() as db:
-                    counts = db.execute("""SELECT
-                        SUM(CASE WHEN status IN ('queued','claimed','running') THEN 1 ELSE 0 END) AS active,
-                        SUM(CASE WHEN status='completed' THEN 1 ELSE 0 END) AS completed
-                        FROM automation_tasks WHERE instance_id=?""", (instance_id,)).fetchone()
+                if rotation_task_ids:
+                    placeholders = ",".join("?" for _ in rotation_task_ids)
+                    with connect() as db:
+                        counts = db.execute(f"""SELECT
+                            SUM(CASE WHEN status IN ('queued','claimed','running') THEN 1 ELSE 0 END) AS active,
+                            SUM(CASE WHEN status='completed' THEN 1 ELSE 0 END) AS completed
+                            FROM automation_tasks WHERE id IN ({placeholders})""", rotation_task_ids).fetchone()
+                else:
+                    counts = {"active": 0, "completed": 0}
                 active = int(counts["active"] or 0)
                 completed = int(counts["completed"] or 0)
                 if active:
