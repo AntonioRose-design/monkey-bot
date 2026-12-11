@@ -17,6 +17,8 @@ from .database import connect
 from .alerts_webhook import send_discord_alert
 from .network_guard import refresh_direct_pc_states
 from .execution_logs import record_execution_log, get_execution_logs, clear_execution_logs
+from .emulator_scanner import (find_adb_for_console, resolve_ldplayer_adb_port,
+    capture_ldplayer_screen)
 
 router=APIRouter(tags=["automation"])
 NETWORK_REPORT_MAX_AGE_SECONDS=90
@@ -615,10 +617,36 @@ def post_screen(instance_id:str,payload:ScreenFrame,request:Request):
 
 @router.get("/api/instances/{instance_id}/screen")
 def get_screen(instance_id:str):
+    """Return an Android-agent frame when available, otherwise capture LDPlayer on the host."""
     with connect() as db:
-        row=db.execute("""SELECT f.frame,f.mime_type,f.screen_state,f.width,f.height,f.captured_at,f.recognized_at,i.name
-            FROM instance_screen_frames f JOIN android_instances i ON i.id=f.instance_id WHERE f.instance_id=?""",(instance_id,)).fetchone()
-    if not row: raise HTTPException(404,"No screen frame has been reported by this agent")
-    return {"instance_id":instance_id,"instance_name":row["name"],"mime_type":row["mime_type"],"screen_state":row["screen_state"],
-        "width":row["width"],"height":row["height"],"captured_at":row["captured_at"],"recognized_at":row["recognized_at"],
-        "frame_base64":base64.b64encode(row["frame"]).decode("ascii")}
+        row=db.execute("""SELECT i.id,i.name,i.emulator_engine,i.emulator_index,i.adb_port,
+                i.console_path,i.emulator_state,f.frame,f.mime_type,f.screen_state,
+                f.width,f.height,f.captured_at,f.recognized_at
+            FROM android_instances i
+            LEFT JOIN instance_screen_frames f ON f.instance_id=i.id
+            WHERE i.id=?""",(instance_id,)).fetchone()
+    if not row:
+        raise HTTPException(404,"Android emulator instance not found")
+    if row["frame"] is not None:
+        return {"instance_id":instance_id,"instance_name":row["name"],"mime_type":row["mime_type"],
+            "screen_state":row["screen_state"],"width":row["width"],"height":row["height"],
+            "captured_at":row["captured_at"],"recognized_at":row["recognized_at"],
+            "frame_base64":base64.b64encode(row["frame"]).decode("ascii")}
+    if row["emulator_engine"]!="LDPlayer" or row["emulator_index"] is None or not row["console_path"]:
+        raise HTTPException(404,"No screen frame has been reported by this agent")
+    if row["emulator_state"]!="running":
+        raise HTTPException(409,"Launch this emulator and wait until it is running before requesting a screen frame.")
+    try:
+        adb_path=find_adb_for_console(row["console_path"])
+        adb_port=resolve_ldplayer_adb_port(row["console_path"],int(row["emulator_index"]),row["adb_port"])
+        frame,width,height=capture_ldplayer_screen(adb_path,adb_port)
+    except FileNotFoundError as exc:
+        raise HTTPException(409,str(exc)) from exc
+    except TimeoutError as exc:
+        raise HTTPException(504,str(exc)) from exc
+    except (RuntimeError,ValueError) as exc:
+        raise HTTPException(502,str(exc)) from exc
+    return {"instance_id":instance_id,"instance_name":row["name"],"name":row["name"],
+        "mime_type":"image/jpeg","screen_state":"running","width":width,"height":height,
+        "captured_at":stamp(),"recognized_at":None,
+        "frame_base64":base64.b64encode(frame).decode("ascii")}
