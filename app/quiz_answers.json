@@ -6,7 +6,7 @@
   "source_file": "app/src/main/assets/new-era-quiz-core.js",
   "source_schema": "beardai-knowledge-arena-v1",
   "source_note": "Imported only the 12 Ant Legion game-trivia entries (Q01–Q12) from the accessible Knowledge Arena source revision. Each entry has an explicit answer key and source URL. The accessible Ant-META main branch does not expose a later verified-trivia export; game-version-sensitive answers should be reviewed before production use.",
-  "verified_count": 12,
+  "verified_count": 13,
   "entries": [
     {
       "id": "Q01",
@@ -223,6 +223,25 @@
       "source": "https://play.google.com/store/apps/details?id=com.global.antgame",
       "verified": true,
       "verification_basis": "Knowledge Arena source revision includes an explicit correct answer index and a source URL; not independently revalidated against current live-game menus."
+    },
+    {
+      "id": "Q13",
+      "topic": "Ant relationships",
+      "question": "What is the relationship between the Ant and the Aphid?",
+      "aliases": [
+        "What is the relationship between the ant and the aphid?"
+      ],
+      "options": [
+        "Hostile",
+        "Irrelevant",
+        "Symbiotic"
+      ],
+      "answer": "Symbiotic",
+      "correct_index": 2,
+      "explanation": "Ants and aphids have a mutualistic relationship: ants protect aphids and receive honeydew.",
+      "source": "User-provided Ant Legion gameplay map",
+      "verified": true,
+      "verification_basis": "User supplied this exact in-game question and answer mapping. The screenshots themselves were not accessible in this chat."
     }
   ]
 }
