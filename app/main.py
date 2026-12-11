@@ -216,6 +216,7 @@ def create_instance(payload: InstanceCreate):
 def _instance_response(row):
     item = dict(row)
     console_path = item.pop('console_path', None)
+    item['ldconsole_path'] = console_path
     item['bot_enabled'] = bool(item.get('bot_enabled', 1))
     item['can_launch'] = bool(
         item.get('emulator_engine') == 'LDPlayer'
