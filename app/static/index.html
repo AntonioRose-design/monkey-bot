@@ -469,6 +469,7 @@ async function refreshLogs(){
    return '<div class="log-line '+esc(String(item.level||'INFO').toLowerCase())+'"><time>'+esc(new Date(item.timestamp).toLocaleTimeString())+'</time><b>'+esc(item.level)+'</b><span>'+esc(item.instance_name||'HOST')+' · '+esc(item.routine)+'</span><span class="msg">'+esc(item.message)+'</span></div>';
   }).join(''):'<div class="empty">No execution events yet.</div>';
   byId('logState').textContent='LIVE · '+entries.length;
+  const logPanel=byId('logs');logPanel.scrollTop=logPanel.scrollHeight;
  }catch(error){byId('logState').textContent='LOG OFFLINE'}
  finally{logBusy=false}
 }
