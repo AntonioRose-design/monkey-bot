@@ -230,7 +230,7 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         self.assertIn("screenGallery.scrollTop=screenScrollTop", html)
         self.assertIn("buttonGallery.scrollTop=buttonScrollTop", html)
         self.assertIn("pageScroller.scrollTop=pageScrollTop", html)
-        self.assertIn(" • "+ " +item.button_count", html)
+        self.assertIn("' • '+item.button_count", html)
         self.assertNotIn("Â·", html)
         self.assertIn("/api/desktop/build", html)
         self.assertIn("scrollHeight-logPanel.scrollTop-logPanel.clientHeight)<48", html)
