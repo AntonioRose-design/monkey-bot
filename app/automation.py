@@ -347,25 +347,57 @@ def quiz_bank_status():
 
 
 @router.post("/api/quiz/lookup")
-def quiz_lookup(payload:QuizLookupInput):
-    bank=load_quiz_bank(); needle=normalize_quiz_text(payload.question)
-    verified_count = sum(
-        1 for entry in bank.get('entries', [])
-        if isinstance(entry, dict) and entry.get('verified') is True
-    )
-    if not needle or not bank.get('entries'):
-        return {"matched":False,"status":"bank_empty" if not bank.get('entries') else "no_match","answer":None,
-            "bank_status":bank.get('bank_status','unknown'),"verified_count":verified_count,
-            "require_human_confirmation":True}
-    match = lookup_verified_quiz_entry(payload.question)
-    if match is None:
-        return {"matched":False,"status":"no_match_or_ambiguous","answer":None,
-            "bank_status":bank.get('bank_status','unknown'),"verified_count":verified_count,
-            "require_human_confirmation":False}
-    return {"matched":True,"status":"exact_match","question":match.get('question'),"answer":match.get('answer'),
-        "options":match.get("options"),"correct_index":match.get("correct_index"),
-        "verified":True,"source":match.get('source'),"bank_status":bank.get('bank_status','unknown'),
-        "require_human_confirmation":False}
+def quiz_lookup(payload: QuizLookupInput):
+    bank = load_quiz_bank()
+    needle = normalize_quiz_text(payload.question)
+    verified_entries = [
+        entry for entry in bank.get("entries", [])
+        if isinstance(entry, dict) and entry.get("verified") is True
+    ]
+    verified_count = len(verified_entries)
+    if not needle or not bank.get("entries"):
+        return {
+            "matched": False,
+            "status": "bank_empty" if not bank.get("entries") else "no_match",
+            "answer": None,
+            "bank_status": bank.get("bank_status", "unknown"),
+            "verified_count": verified_count,
+            "require_human_confirmation": False,
+        }
+    matches = []
+    for entry in verified_entries:
+        candidates = [entry.get("question", ""), *(entry.get("aliases") or [])]
+        if any(
+            normalize_quiz_text(value) == needle
+            for value in candidates if isinstance(value, str)
+        ):
+            matches.append(entry)
+    if len(matches) != 1:
+        return {
+            "matched": False,
+            "status": "ambiguous" if matches else "no_match",
+            "answer": None,
+            "bank_status": bank.get("bank_status", "unknown"),
+            "verified_count": verified_count,
+            "require_human_confirmation": False,
+        }
+    match = matches[0]
+    # The public lookup remains useful for older verified bank entries that
+    # only store question/answer. The Katydid executor uses the stricter
+    # lookup_verified_quiz_entry helper which requires the answer options/index.
+    return {
+        "matched": True,
+        "status": "exact_match",
+        "question": match.get("question"),
+        "answer": match.get("answer"),
+        "options": match.get("options") if isinstance(match.get("options"), list) else None,
+        "correct_index": match.get("correct_index"),
+        "verified": True,
+        "source": match.get("source"),
+        "bank_status": bank.get("bank_status", "unknown"),
+        "verified_count": verified_count,
+        "require_human_confirmation": False,
+    }
 
 @router.get("/api/nests/{nest_id}/routines")
 def get_routines(nest_id:str):
