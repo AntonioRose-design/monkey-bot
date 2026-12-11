@@ -1,6 +1,7 @@
 """Monkey Bot API for account registry and activity logging."""
 from datetime import datetime, timezone, timedelta
 import asyncio
+import base64
 import hashlib
 import secrets
 from pathlib import Path
@@ -19,7 +20,8 @@ from .database import connect, initialize_database
 from .maintenance import reconcile_stale_instances
 from .automation import router as automation_router, CATALOG
 from .emulator_scanner import (WINDOWS_ONLY, launch_ldplayer_instance, scan_host_emulators,
-    find_adb_for_console, resolve_ldplayer_adb_port, launch_ant_legion)
+    scan_host_emulators_with_status, find_adb_for_console, resolve_ldplayer_adb_port,
+    launch_ant_legion, capture_ldplayer_screen)
 from .network_guard import refresh_direct_pc_states
 from .execution_logs import record_execution_log
 
@@ -229,13 +231,16 @@ def _instance_response(row):
 
 
 def discover_and_register_instances():
-    """Scan the local Windows host and idempotently sync discovered emulators."""
+    """Sync validated host inventory and purge stale/unnamed scanner-managed LDPlayer rows."""
     if not WINDOWS_ONLY:
         return {'supported': False, 'discovered': 0, 'running': 0, 'stopped': 0, 'instances': []}
-    discovered = scan_host_emulators()
+    discovered, scanned_console_paths = scan_host_emulators_with_status()
     checked_at = now()
+    discovered_ldplayer_keys = {
+        record['discovery_key'] for record in discovered
+        if record.get('provider') == 'LDPlayer'
+    }
     with connect() as db:
-        # Only scanner-managed records are changed. Absent records remain registered as stopped.
         db.execute("""UPDATE android_instances
             SET emulator_state='stopped',status='offline',updated_at=?
             WHERE discovery_key IS NOT NULL""", (checked_at,))
@@ -244,8 +249,7 @@ def discover_and_register_instances():
                 'SELECT id FROM android_instances WHERE discovery_key=?',
                 (record['discovery_key'],)
             ).fetchone()
-            # Migrate the previous path-qualified LDPlayer key in place. This
-            # avoids leaving duplicate stale rows when moving to versioned IDs.
+            # Migrate the previous path-qualified LDPlayer key in place.
             if not existing and record['provider'] == 'LDPlayer':
                 existing = db.execute(
                     """SELECT id FROM android_instances
@@ -272,6 +276,40 @@ def discover_and_register_instances():
                      record['discovery_key'], record['emulator_engine'],
                      record.get('emulator_index'), record.get('adb_port'),
                      record['emulator_state'], record.get('console_path')))
+
+        # Remove legacy config-file ghosts and other scanner-managed LDPlayer rows
+        # that the corresponding successful list2 scan no longer reports. If a
+        # console is unavailable, missing executables/VM disks and generic names
+        # are still safe indicators that the saved row is no longer a real slot.
+        saved_ldplayer = db.execute("""SELECT id,name,console_path,emulator_index,discovery_key
+            FROM android_instances WHERE discovery_key IS NOT NULL AND provider='LDPlayer'""").fetchall()
+        for saved in saved_ldplayer:
+            if saved['discovery_key'] in discovered_ldplayer_keys:
+                continue
+            name = str(saved['name'] or '').strip()
+            generic_name = not name or name.lower().startswith('ldplayer-') or bool(
+                __import__('re').match(r'^\\[LD\\d+\\]\\s*LDPlayer-', name, flags=__import__('re').IGNORECASE)
+            )
+            console_path = str(saved['console_path'] or '')
+            console_key = ''
+            console_exists = False
+            vm_directory_exists = False
+            if console_path:
+                console = Path(console_path)
+                try:
+                    console_key = str(console.resolve()).lower()
+                except OSError:
+                    console_key = console_path.lower()
+                console_exists = console.is_file()
+                if saved['emulator_index'] is not None:
+                    vm_directory_exists = (
+                        console.parent / 'vms' / f"leidian{int(saved['emulator_index'])}"
+                    ).is_dir()
+            successful_scan_missed_row = console_key in scanned_console_paths
+            orphaned_disk_or_install = bool(console_path) and (not console_exists or not vm_directory_exists)
+            if generic_name or successful_scan_missed_row or orphaned_disk_or_install:
+                db.execute('DELETE FROM android_instances WHERE id=?', (saved['id'],))
+
         rows = db.execute('''SELECT id,name,provider,region,status,endpoint,host_id,created_at,
             updated_at,last_seen_at,emulator_engine,emulator_index,adb_port,emulator_state,
             console_path,bot_enabled FROM android_instances WHERE discovery_key IS NOT NULL
@@ -302,6 +340,43 @@ def list_instances():
             updated_at,last_seen_at,emulator_engine,emulator_index,adb_port,emulator_state,
             console_path,bot_enabled FROM android_instances ORDER BY created_at,name''').fetchall()
     return [_instance_response(row) for row in rows]
+
+
+@app.get('/api/instances/{instance_id}/screen')
+def capture_instance_screen(instance_id: str):
+    """Return a fresh host-side ADB screenshot for one running LDPlayer instance."""
+    with connect() as db:
+        row = db.execute("""SELECT id,name,emulator_engine,emulator_index,adb_port,
+            console_path,emulator_state FROM android_instances WHERE id=?""",
+            (instance_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, 'Android emulator instance not found')
+    if row['emulator_engine'] != 'LDPlayer' or row['emulator_index'] is None or not row['console_path']:
+        raise HTTPException(409, 'Live ADB screen capture is supported for discovered LDPlayer instances only.')
+    if row['emulator_state'] != 'running':
+        raise HTTPException(409, 'Launch this emulator and wait until it is running before requesting a screen frame.')
+    try:
+        adb_path = find_adb_for_console(row['console_path'])
+        adb_port = resolve_ldplayer_adb_port(
+            row['console_path'], int(row['emulator_index']), row['adb_port']
+        )
+        frame_bytes, width, height = capture_ldplayer_screen(adb_path, adb_port)
+    except FileNotFoundError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except TimeoutError as exc:
+        raise HTTPException(504, str(exc)) from exc
+    except (RuntimeError, ValueError) as exc:
+        raise HTTPException(502, str(exc)) from exc
+    return {
+        'id': instance_id,
+        'name': row['name'],
+        'screen_state': 'running',
+        'mime_type': 'image/jpeg',
+        'frame_base64': base64.b64encode(frame_bytes).decode('ascii'),
+        'width': width,
+        'height': height,
+        'captured_at': now(),
+    }
 
 
 def _finish_ldplayer_launch(instance_id: str, console_path: str, emulator_index: int, known_port: int | None):
