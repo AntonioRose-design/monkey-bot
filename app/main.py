@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 from sqlite3 import IntegrityError
 from .database import connect, initialize_database
 from .maintenance import reconcile_stale_instances
-from .automation import router as automation_router, CATALOG
+from .automation import router as automation_router, CATALOG, routine_order_for_profile
 from .emulator_scanner import (
     WINDOWS_ONLY, scan_host_emulators, scan_host_emulators_with_status,
     launch_emulator_instance, launch_ant_legion_for_emulator,
@@ -623,6 +623,9 @@ def start_instance_bot(instance_id: str):
             raise HTTPException(409, 'Network Guard is not freshly verified. Bot queue remains paused.')
         db.execute("UPDATE android_instances SET bot_enabled=1,updated_at=? WHERE id=?", (ts, instance_id))
         profiles = db.execute("SELECT * FROM nest_routine_profiles WHERE nest_id=? AND enabled=1", (profile_nest_id,)).fetchall()
+        routine_order = routine_order_for_profile(db, profile_nest_id)
+        order_index = {key:index for index,key in enumerate(routine_order)}
+        profiles = sorted(profiles, key=lambda row: order_index.get(row['routine_key'], len(order_index)))
         queued = []
         for profile in profiles:
             key = profile['routine_key']

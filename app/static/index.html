@@ -83,12 +83,22 @@ main{padding:13px;max-width:2100px;margin:0 auto}
 .tabs{display:flex;gap:5px;flex-wrap:wrap}
 .tab{padding:7px 10px;font-size:10px;background:#0a0e15;color:var(--muted)}
 .tab.active{background:var(--goldwash);border-color:rgba(250,204,21,.42);color:var(--gold)}
+.matrix-order-tools{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:0 0 8px;padding:7px 8px;border:1px solid #293344;border-radius:8px;background:#101722;color:var(--muted);font-size:9px}
+.matrix-order-tools>div{display:flex;gap:5px;flex-wrap:wrap}
+.matrix-order-tools button,.routine-order-tools button{padding:4px 7px;font-size:9px;background:#182231;border:1px solid #334155;color:#dbeafe}
 .routine-list{display:grid;gap:7px;max-height:calc(100vh - 300px);overflow:auto;padding-right:2px}
 .routine-group{display:flex;align-items:center;justify-content:space-between;padding:8px 2px 3px;color:var(--gold);font-weight:900;font-size:9px;text-transform:uppercase;letter-spacing:.13em}
 .routine-card{border:1px solid #293344;border-radius:9px;background:#0b1018;padding:8px 9px;display:grid;gap:7px}
 .routine-head{display:flex;align-items:center;gap:7px}
 .routine-head strong{font-size:11px;flex:1}
 .routine-head .toggle{display:flex;align-items:center;gap:5px;font-size:9px;color:var(--muted);white-space:nowrap}
+.routine-card.drag-over{border-color:#38bdf8;box-shadow:inset 0 0 0 1px #38bdf8}
+.drag-handle{display:inline-flex;align-items:center;justify-content:center;min-width:22px;cursor:grab;color:#94a3b8;font-size:13px;letter-spacing:-3px;user-select:none}
+.drag-handle:active{cursor:grabbing}
+.routine-title{display:grid;gap:2px;flex:1;min-width:0}
+.routine-title small{font-size:8px;font-weight:500;color:var(--muted)}
+.routine-order-tools{display:flex;align-items:center;gap:3px}
+.routine-order-tools button{min-width:25px;padding:4px 5px}
 .routine-options{display:flex;gap:6px 11px;flex-wrap:wrap;align-items:center;padding-left:22px}
 .option{display:flex;align-items:center;gap:4px;font-size:9px;color:#bac4d2}
 .option select{padding:4px 5px;font-size:9px;max-width:120px}
@@ -222,9 +232,11 @@ main{padding:13px;max-width:2100px;margin:0 auto}
      <div class="nest-row"><select id="nestSelect"><option value="">Select a nest account</option></select><button class="primary" id="linkNest">Link Nest</button></div>
      <div class="tabs"><button class="tab active" data-center-tab="matrix">MonkeyBot Matrix</button><button class="tab" data-center-tab="rules">Script Rules & Sleep</button></div>
      <div id="matrixPane" style="margin-top:9px">
+      <div class="matrix-order-tools"><span>Priority order • drag ⋮⋮ or use row controls</span><div><button type="button" id="sortEnabledTop">Sort Enabled to Top</button><button type="button" id="saveGlobalOrder">Save as Global Default</button></div></div>
       <div id="routineList" class="routine-list"><div class="empty">Select any fleet slot to load its 31 routine profiles.</div></div>
      </div>
      <div id="rulesPane" class="hidden" style="margin-top:9px">
+      <div class="matrix-order-tools"><span>Global rules apply to profiles without local overrides.</span><div><button type="button" id="saveGlobalRules">Save Rules as Global Defaults</button></div></div>
       <div id="executionRules" class="rules-grid"></div>
      </div>
      <div class="save-row"><span class="small" id="profileStatus">Settings are saved per nest account.</span><button class="primary" id="saveProfile">Save Matrix & Rules</button></div>
@@ -615,22 +627,61 @@ function optionControl(routine,key,value){
  }
  return '';
 }
+function moveRoutine(key,direction){
+ if(!profile)return;
+ const order=(profile.routine_order||profile.routines.map(function(item){return item.routine_key})).slice();
+ const from=order.indexOf(key);if(from<0)return;
+ const to=direction==='top'?0:Math.max(0,Math.min(order.length-1,from+direction));
+ if(from===to)return;
+ order.splice(from,1);order.splice(to,0,key);profile.routine_order=order;renderRoutines();
+}
+function sortEnabledRoutinesToTop(){
+ if(!profile)return;
+ const enabled={};profile.routines.forEach(function(item){enabled[item.routine_key]=!!item.enabled});
+ profile.routine_order=(profile.routine_order||profile.routines.map(function(item){return item.routine_key})).slice().sort(function(a,b){return Number(enabled[b])-Number(enabled[a])});
+ renderRoutines();
+}
 function renderRoutines(){
  const root=byId('routineList');if(!profile||!profile.routines){root.innerHTML='<div class="empty">Routine profile is not available.</div>';return}
- const groups={};profile.routines.forEach(function(item){(groups[item.group]||(groups[item.group]=[])).push(item)});
- root.innerHTML=Object.keys(groups).map(function(group){
-  return '<div class="routine-group"><span>'+esc(group)+'</span><span>'+groups[group].length+' ROUTINES</span></div>'+
-   groups[group].map(function(item){
-    const options=Object.keys(item.sub_options||{}).map(function(key){return optionControl(item,key,item.sub_options[key])}).join('');
-    return '<article class="routine-card" data-routine-card="'+esc(item.routine_key)+'"><div class="routine-head"><strong>'+esc(item.label)+'</strong><label class="toggle"><input type="checkbox" data-enabled '+(item.enabled?'checked':'')+'> '+(item.enabled?'ON':'OFF')+'</label></div>'+
-     '<div class="routine-options">'+options+'</div>'+
-     '<div class="cooldown"><span>Cooldown</span><input data-cooldown type="number" min="0" max="720" value="'+esc(item.cooldown_hours)+'"><span>hours</span><span class="tag">'+esc(item.cooldown_state||'Ready')+'</span></div></article>';
-   }).join('');
+ const byKey={};profile.routines.forEach(function(item){byKey[item.routine_key]=item});
+ const current=profile.routine_order||profile.routines.map(function(item){return item.routine_key});
+ const order=current.filter(function(key){return !!byKey[key]});
+ profile.routines.forEach(function(item){if(order.indexOf(item.routine_key)<0)order.push(item.routine_key)});
+ profile.routine_order=order;
+ root.innerHTML=order.map(function(key){
+  const item=byKey[key];const options=Object.keys(item.sub_options||{}).map(function(optionKey){return optionControl(item,optionKey,item.sub_options[optionKey])}).join('');
+  return '<article class="routine-card" data-routine-card="'+esc(item.routine_key)+'"><div class="routine-head"><span class="drag-handle" draggable="true" data-drag-handle title="Drag to reorder" aria-label="Drag to reorder">⋮⋮</span><div class="routine-title"><strong>'+esc(item.label)+'</strong><small>'+esc(item.group)+' • PRIORITY '+(order.indexOf(key)+1)+'</small></div><div class="routine-order-tools"><button type="button" data-order-top="'+esc(key)+'" title="Move to Top" aria-label="Move to Top">⤒</button><button type="button" data-order-up="'+esc(key)+'" title="Move Up" aria-label="Move Up">↑</button><button type="button" data-order-down="'+esc(key)+'" title="Move Down" aria-label="Move Down">↓</button></div><label class="toggle"><input type="checkbox" data-enabled '+(item.enabled?'checked':'')+'> '+(item.enabled?'ON':'OFF')+'</label></div><div class="routine-options">'+options+'</div><div class="cooldown"><span>Cooldown</span><input data-cooldown type="number" min="0" max="720" value="'+esc(item.cooldown_hours)+'"><span>hours</span><span class="tag">'+esc(item.cooldown_state||'Ready')+'</span></div></article>';
  }).join('');
+ root.onclick=function(event){
+  const top=event.target.closest('[data-order-top]'),up=event.target.closest('[data-order-up]'),down=event.target.closest('[data-order-down]');
+  if(top){moveRoutine(top.dataset.orderTop,'top');return}
+  if(up){moveRoutine(up.dataset.orderUp,-1);return}
+  if(down){moveRoutine(down.dataset.orderDown,1);return}
+  const toggle=event.target.closest('[data-enabled]');
+  if(toggle){const card=toggle.closest('[data-routine-card]'),item=profile.routines.find(function(r){return r.routine_key===card.dataset.routineCard});if(item)item.enabled=toggle.checked;}
+ };
+ root.ondragstart=function(event){
+  const handle=event.target.closest('[data-drag-handle]');if(!handle){event.preventDefault();return}
+  const card=handle.closest('[data-routine-card]');if(!card)return;
+  root.dataset.draggingKey=card.dataset.routineCard;
+  if(event.dataTransfer){event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('text/plain',card.dataset.routineCard)}
+ };
+ root.ondragover=function(event){
+  const card=event.target.closest('[data-routine-card]');if(!card)return;
+  event.preventDefault();root.querySelectorAll('.drag-over').forEach(function(node){node.classList.remove('drag-over')});card.classList.add('drag-over');
+ };
+ root.ondrop=function(event){
+  const target=event.target.closest('[data-routine-card]');if(!target)return;
+  event.preventDefault();const fromKey=root.dataset.draggingKey||event.dataTransfer&&event.dataTransfer.getData('text/plain');const toKey=target.dataset.routineCard;
+  const next=(profile.routine_order||[]).slice(),from=next.indexOf(fromKey),to=next.indexOf(toKey);
+  if(from>=0&&to>=0&&from!==to){next.splice(from,1);next.splice(to,0,fromKey);profile.routine_order=next;renderRoutines()}
+ };
+ root.ondragend=function(){delete root.dataset.draggingKey;root.querySelectorAll('.drag-over').forEach(function(node){node.classList.remove('drag-over')})};
 }
 function renderExecutionRules(){
  const rules=profile.execution_rules||{};
  const sleepRules=rules.daily_sleep_window||{},rest=rules.periodic_rest_break||{},pacing=rules.action_pacing||{};
+ const attack=rules.under_attack_override||{},reserve=rules.stamina_ap_reserve||{},fatigue=rules.fatigue_micro_breaks||{},rotation=rules.rotation_limits||{},bedtime=rules.pre_sleep_sweep||{};
  byId('executionRules').innerHTML=
  '<section class="rule-card"><h3>Daily Sleep Window</h3><label class="rule-line"><span>Enable sleep window</span><input type="checkbox" data-rule="daily_sleep_window.enabled" '+(sleepRules.enabled?'checked':'')+'></label>'+
  '<label class="rule-line"><span>Sleep starts</span><input type="time" data-rule="daily_sleep_window.start_time" value="'+esc(sleepRules.start_time||'23:00')+'"></label>'+
@@ -644,8 +695,25 @@ function renderExecutionRules(){
   ['strict_occupied_tile_guard','Strict occupied-tile guard'],
   ['auto_dismiss_popups_and_reconnect','Auto dismiss / reconnect']
  ].map(function(pair){return '<label class="rule-line"><span>'+pair[1]+'</span><input type="checkbox" data-rule="'+pair[0]+'" '+(rules[pair[0]]?'checked':'')+' '+(pair[0]==='block_all_diamond_confirmation_prompts'||pair[0]==='strict_occupied_tile_guard'?'disabled':'')+'></label>'}).join('')+
- '</section><section class="rule-card"><h3>Action Pacing</h3><label class="rule-line"><span>Minimum seconds</span><input type="number" min=".1" max="10" step=".1" data-rule="action_pacing.min_seconds" value="'+esc(pacing.min_seconds||.5)+'"></label>'+
+ '</section><section class="rule-card"><h3>Under-Attack / Shield Emergency</h3><label class="rule-line"><span>Enable emergency override</span><input type="checkbox" data-rule="under_attack_override.enabled" '+(attack.enabled!==false?'checked':'')+'></label>'+
+ '<label class="rule-line"><span>Shield floor (minutes)</span><input type="number" min="1" max="60" data-rule="under_attack_override.shield_threshold_minutes" value="'+esc(attack.shield_threshold_minutes||15)+'"></label>'+
+ '<label class="rule-line"><span>Try verified free inventory shield</span><input type="checkbox" data-rule="under_attack_override.auto_bubble" '+(attack.auto_bubble?'checked':'')+'></label>'+
+ '<label class="rule-line"><span>Pause outbound marches</span><input type="checkbox" data-rule="under_attack_override.pause_outbound_marches" checked disabled></label></section>'+
+ '<section class="rule-card"><h3>Stamina / AP Reserve Floors</h3><label class="rule-line"><span>Enable reserve checks</span><input type="checkbox" data-rule="stamina_ap_reserve.enabled" '+(reserve.enabled!==false?'checked':'')+'></label>'+
+ '<label class="rule-line"><span>Minimum Stamina Reserve</span><input type="range" min="0" max="200" step="1" data-rule="stamina_ap_reserve.min_stamina" value="'+esc(reserve.min_stamina===undefined?30:reserve.min_stamina)+'"><output data-rule-value="stamina_ap_reserve.min_stamina">'+esc(reserve.min_stamina===undefined?30:reserve.min_stamina)+'</output></label>'+
+ '<label class="rule-line"><span>Minimum AP Reserve</span><input type="range" min="0" max="200" step="1" data-rule="stamina_ap_reserve.min_ap" value="'+esc(reserve.min_ap===undefined?20:reserve.min_ap)+'"><output data-rule-value="stamina_ap_reserve.min_ap">'+esc(reserve.min_ap===undefined?20:reserve.min_ap)+'</output></label><small>Hunt and rally claims require verified stamina/AP values in agent preflight.</small></section>'+
+ '<section class="rule-card"><h3>Workload Rest Breaks</h3><label class="rule-line"><span>Enable micro-breaks</span><input type="checkbox" data-rule="fatigue_micro_breaks.enabled" '+(fatigue.enabled!==false?'checked':'')+'></label>'+
+ '<label class="rule-line"><span>Active work minimum (minutes)</span><input type="number" min="45" max="75" data-rule="fatigue_micro_breaks.min_active_minutes" value="'+esc(fatigue.min_active_minutes||45)+'"></label>'+
+ '<label class="rule-line"><span>Active work maximum (minutes)</span><input type="number" min="45" max="75" data-rule="fatigue_micro_breaks.max_active_minutes" value="'+esc(fatigue.max_active_minutes||75)+'"></label>'+
+ '<label class="rule-line"><span>Break minimum (minutes)</span><input type="number" min="3" max="8" data-rule="fatigue_micro_breaks.min_rest_minutes" value="'+esc(fatigue.min_rest_minutes||3)+'"></label>'+
+ '<label class="rule-line"><span>Break maximum (minutes)</span><input type="number" min="3" max="8" data-rule="fatigue_micro_breaks.max_rest_minutes" value="'+esc(fatigue.max_rest_minutes||8)+'"></label></section>'+
+ '<section class="rule-card"><h3>Per-Nest Rotation Cap</h3><label class="rule-line"><span>Maximum account minutes</span><input type="number" min="15" max="45" data-rule="rotation_limits.max_minutes" value="'+esc(rotation.max_minutes||30)+'"></label>'+
+ '<label class="rule-line"><span>Smart Fast-Rotate</span><input type="checkbox" data-rule="rotation_limits.smart_fast_rotate" '+(rotation.smart_fast_rotate!==false?'checked':'')+'></label></section>'+
+ '<section class="rule-card"><h3>Pre-Sleep Bedtime Sweep</h3><label class="rule-line"><span>Final Gatherers + Shield Check</span><input type="checkbox" data-rule="pre_sleep_sweep.enabled" '+(bedtime.enabled!==false?'checked':'')+'></label>'+
+ '<label class="rule-line"><span>Minutes before sleep</span><input type="number" min="1" max="30" data-rule="pre_sleep_sweep.lead_minutes" value="'+esc(bedtime.lead_minutes||5)+'"></label><small>Only enabled, due routines are queued; existing occupied-tile and no-spend guards still apply.</small></section>'+
+ '<section class="rule-card"><h3>Action Pacing</h3><label class="rule-line"><span>Minimum seconds</span><input type="number" min=".1" max="10" step=".1" data-rule="action_pacing.min_seconds" value="'+esc(pacing.min_seconds||.5)+'"></label>'+
  '<label class="rule-line"><span>Maximum seconds</span><input type="number" min=".1" max="20" step=".1" data-rule="action_pacing.max_seconds" value="'+esc(pacing.max_seconds||1.5)+'"></label></section>';
+ byId('executionRules').oninput=function(event){const control=event.target.closest('[data-rule][type="range"]');if(!control)return;const output=byId('executionRules').querySelector('[data-rule-value="'+control.dataset.rule+'"]');if(output)output.textContent=control.value;};
 }
 function collectProfile(){
  if(!profile)return null;
@@ -668,9 +736,20 @@ function collectProfile(){
   const path=control.dataset.rule.split('.');
   let target=rules;
   for(let i=0;i<path.length-1;i++){target[path[i]]=target[path[i]]||{};target=target[path[i]]}
-  target[path[path.length-1]]=control.type==='checkbox'?control.checked:(control.type==='number'?Number(control.value):control.value);
+  target[path[path.length-1]]=control.type==='checkbox'?control.checked:((control.type==='number'||control.type==='range')?Number(control.value):control.value);
  });
- return {routines:routines,execution_rules:rules};
+ return {routines:routines,routine_order:(profile.routine_order||[]).slice(),execution_rules:rules};
+}
+async function saveGlobalExecutionRules(){
+ if(!profile){toast('Load a routine profile before saving global rules.');return}
+ const payload=collectProfile();
+ try{const result=await api('/api/rules/execution-defaults',{method:'PUT',body:JSON.stringify({execution_rules:payload.execution_rules})});profile.execution_rules=result.execution_rules;byId('profileStatus').textContent='Global rules saved '+new Date().toLocaleTimeString();toast('Script Rules & Sleep saved as global defaults for profiles without local overrides.')}
+ catch(error){toast('Global rules save failed: '+error.message)}
+}
+async function saveGlobalRoutineOrder(){
+ if(!profile||!profile.routine_order){toast('Load a routine profile before setting global defaults.');return}
+ try{const result=await api('/api/routines/order-defaults',{method:'PUT',body:JSON.stringify({routine_order:profile.routine_order})});profile.routine_order=result.routine_order;byId('profileStatus').textContent='Global order saved '+new Date().toLocaleTimeString();toast('This priority order is now the default for profiles without a custom order.')}
+ catch(error){toast('Global default save failed: '+error.message)}
 }
 async function saveProfile(){
  if(!selectedNestId||!profile){toast('Select a fleet slot before saving routine settings.');return}
@@ -762,7 +841,7 @@ async function refreshScreen(){
  }
  screenBusy=true;
  try{
-  const frame=await api('/api/instances/'+encodeURIComponent(id)+'/screen');
+  const frame=await api('/api/instances/'+encodeURIComponent(id)+'/screen?mode=fast');
   byId('screenFrame').innerHTML='<img alt="Live LDPlayer ADB screen" src="data:'+esc(frame.mime_type)+';base64,'+frame.frame_base64+'">';
   byId('screenState').textContent='LIVE • '+esc(frame.screen_state||'running');
   byId('screenTime').textContent=frame.captured_at?new Date(frame.captured_at).toLocaleTimeString():'—';
@@ -942,7 +1021,7 @@ async function refreshGallery(){
 }
 function startPolling(){
  if(screenTimer)clearInterval(screenTimer);if(logTimer)clearInterval(logTimer);if(fleetTimer)clearInterval(fleetTimer);
- screenTimer=setInterval(function(){refreshScreen()},1500);
+ screenTimer=setInterval(function(){refreshScreen()},400);
  logTimer=setInterval(function(){refreshLogs();updateHarvesterStatus()},2000);
  fleetTimer=setInterval(function(){refreshFleet().catch(function(){});refreshRotationStatus()},6000);
  galleryTimer=setInterval(function(){refreshGallery()},6000);
@@ -967,6 +1046,9 @@ byId('fleetList').addEventListener('click',function(event){
 });
 byId('linkNest').addEventListener('click',linkNest);
 byId('saveProfile').addEventListener('click',saveProfile);
+byId('sortEnabledTop').addEventListener('click',sortEnabledRoutinesToTop);
+byId('saveGlobalOrder').addEventListener('click',saveGlobalRoutineOrder);
+byId('saveGlobalRules').addEventListener('click',saveGlobalExecutionRules);
 byId('queueSelected').addEventListener('click',queueSelected);
 byId('startRotation').addEventListener('click',startRotation);
 byId('pauseRotation').addEventListener('click',toggleRotationPause);

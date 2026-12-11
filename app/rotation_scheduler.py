@@ -21,6 +21,7 @@ from .process_utils import run_hidden
 from .execution_logs import record_execution_log
 from .network_guard import refresh_direct_pc_states
 from .runtime_worker import enqueue_due_tasks, start_direct_runtime, stop_direct_runtime
+from .automation import safe_execution_rules
 
 
 def _parse_time(value: str | None) -> datetime | None:
@@ -356,6 +357,11 @@ class RotationScheduler:
         with connect() as db:
             profiles = db.execute("""SELECT * FROM nest_routine_profiles
                 WHERE nest_id=? AND enabled=1""", (profile_key,)).fetchall()
+            rules_row=db.execute("SELECT execution_rules_json FROM nest_execution_rules WHERE nest_id=?",(profile_key,)).fetchone()
+            if not rules_row:rules_row=db.execute("SELECT execution_rules_json FROM nest_execution_rules WHERE nest_id='__global__'").fetchone()
+        try:rules=safe_execution_rules(json.loads(rules_row["execution_rules_json"] or "{}")) if rules_row else safe_execution_rules({})
+        except (ValueError,TypeError):rules=safe_execution_rules({})
+        rotation_limits=rules.get("rotation_limits",{})
         now = datetime.now(timezone.utc)
         due_profiles = []
         for profile in profiles:
@@ -422,12 +428,21 @@ class RotationScheduler:
                                  f"Ant Legion launched ({game.get('package','package')}); {queued} routine task(s) queued for direct ADB execution.")
 
             idle_since = time.monotonic()
+            slot_started = idle_since
+            max_slot_seconds = int(rotation_limits.get("max_minutes",30))*60
+            fast_rotate = bool(rotation_limits.get("smart_fast_rotate",True))
             with connect() as db:
                 initial = db.execute("""SELECT COUNT(*) AS total FROM automation_tasks
                     WHERE instance_id=? AND status='completed'""", (instance_id,)).fetchone()
             completed_initial = int(initial["total"] or 0)
             completed_delta = 0
+            rotation_limit_reached=False
             while not stop_event.is_set() and not pause_event.is_set():
+                if time.monotonic()-slot_started>=max_slot_seconds:
+                    rotation_limit_reached=True
+                    record_execution_log(instance_id,"Rotation Scheduler","WARN",
+                        f"Per-nest rotation cap reached ({max_slot_seconds//60} minutes); closing this slot before the next account.")
+                    break
                 if rotation_task_ids:
                     placeholders = ",".join("?" for _ in rotation_task_ids)
                     with connect() as db:
@@ -441,11 +456,12 @@ class RotationScheduler:
                 completed = int(counts["completed"] or 0)
                 if active:
                     idle_since = time.monotonic()
-                elif time.monotonic() - idle_since >= 10:
+                elif time.monotonic() - idle_since >= (1.5 if fast_rotate else 10):
                     completed_delta = max(0, completed-completed_initial)
                     break
                 stop_event.wait(1.0)
 
+            stop_direct_runtime(instance_id, timeout=5.0)
             self._close_ldplayer(instance_id, console_path, index)
             remaining = self._nest_cooldown_seconds(profile_key)
             record_execution_log(instance_id, "Rotation Scheduler", "SUCCESS",
@@ -454,8 +470,8 @@ class RotationScheduler:
                 return {"state": "paused", "message": "Slot closed after the current verified action; queue is paused."}
             if stop_event.is_set():
                 return {"state": "completed", "message": "Slot closed after rotation stop."}
-            return {"state": "cooldown", "message": f"All ready work finished for {nest_label}; next routine due in {remaining}s.",
-                    "cooldown_seconds": remaining}
+            return {"state": "cooldown", "message": (f"Per-nest {max_slot_seconds//60}-minute cap reached for {nest_label}; slot closed." if rotation_limit_reached else f"All ready work finished for {nest_label}; next routine due in {remaining}s."),
+                    "cooldown_seconds": remaining, "fast_rotated": bool(fast_rotate and not rotation_limit_reached)}
         except Exception:
             try:
                 self._close_ldplayer(instance_id, console_path, index)

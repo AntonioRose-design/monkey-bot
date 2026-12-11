@@ -8,7 +8,7 @@ from uuid import uuid4
 from .database import connect
 from .network_guard import refresh_direct_pc_states
 from .execution_logs import record_execution_log
-from .automation import CATALOG, lookup_verified_quiz_entry, normalize_quiz_text
+from .automation import CATALOG, safe_execution_rules, routine_order_for_profile, lookup_verified_quiz_entry, normalize_quiz_text
 from .auto_explorer import (
     ALLIANCE_COIN_ITEM_CATALOG,
     ALLIANCE_HUB_TARGETS,
@@ -50,6 +50,22 @@ def parse(value):
         dt=datetime.fromisoformat(value.replace("Z","+00:00"))
         return dt.astimezone(timezone.utc) if dt.tzinfo and dt.utcoffset() is not None else None
     except (TypeError,ValueError):return None
+def _execution_rules_for_nest(db,nest_id):
+    row=db.execute("SELECT execution_rules_json FROM nest_execution_rules WHERE nest_id=?",(nest_id,)).fetchone()
+    if not row:row=db.execute("SELECT execution_rules_json FROM nest_execution_rules WHERE nest_id='__global__'").fetchone()
+    if not row:return safe_execution_rules({})
+    try:return safe_execution_rules(json.loads(row["execution_rules_json"] or "{}"))
+    except (ValueError,TypeError):return safe_execution_rules({})
+
+def _sleep_window_active(rules,now_local=None):
+    sleep=rules.get("daily_sleep_window",{})
+    if not sleep.get("enabled"):return False
+    now_local=now_local or datetime.now().astimezone()
+    current=now_local.hour*60+now_local.minute
+    start_h,start_m=map(int,sleep["start_time"].split(":"));end_h,end_m=map(int,sleep["end_time"].split(":"))
+    start=start_h*60+start_m;end=end_h*60+end_m
+    return start<=current<end if start<end else current>=start or current<end
+
 def enqueue_due_tasks(current=None):
     current=(current or datetime.now(timezone.utc)).astimezone(timezone.utc); ts=current.isoformat(); count=0
     queued_events=[]
@@ -65,6 +81,13 @@ def enqueue_due_tasks(current=None):
             expired_events.append((task["instance_id"],task["routine_key"],terminal))
         fresh_after=(current-timedelta(seconds=90)).isoformat()
         profiles=db.execute("SELECT * FROM nest_routine_profiles WHERE enabled=1 ORDER BY updated_at").fetchall()
+        order_cache={}
+        def _profile_order_key(profile):
+            nest=profile["nest_id"]
+            if nest not in order_cache:
+                order_cache[nest]=routine_order_for_profile(db,nest)
+            return (nest,order_cache[nest].index(profile["routine_key"]) if profile["routine_key"] in order_cache[nest] else len(order_cache[nest]))
+        profiles=sorted(profiles,key=_profile_order_key)
         for profile in profiles:
             last=parse(profile["last_run_at"])
             if last and current<last+timedelta(hours=int(profile["cooldown_hours"])):continue
@@ -331,15 +354,13 @@ class DirectADBExecutor:
         )
 
     @staticmethod
-    def _guard_incoming_attack(instance_id: str, image) -> None:
+    def _guard_incoming_attack(instance_id: str, image, stop_event=None) -> None:
         from .vision_detectors import detect_incoming_attack_border
         alert = detect_incoming_attack_border(image)
         if alert.get("alert"):
-            record_execution_log(
-                instance_id, "World Map Color Guard", "ERROR",
-                f"Incoming red attack border detected (ratio {alert.get('red_ratio', 0):.3f}); movement stopped.",
-            )
-            raise RuntimeError("World Map Color Guard: incoming attack alert detected; no movement action was taken.")
+            _pause_outbound_for_emergency(instance_id,
+                f"Incoming red attack border detected (ratio {alert.get('red_ratio', 0):.3f}).",stop_event)
+            raise RuntimeError("World Map Color Guard: incoming attack alert detected; outbound tasks were paused.")
 
     @staticmethod
     def _guard_gather_tile(instance_id: str, image) -> None:
@@ -1526,7 +1547,7 @@ class DirectADBExecutor:
             "taps": taps,
         }
 
-    def execute(self, task: dict, instance: dict, options: dict, stop_event: threading.Event | None = None) -> dict:
+    def execute(self, task: dict, instance: dict, options: dict, stop_event: threading.Event | None = None, rules: dict | None = None) -> dict:
         instance_id = str(instance["id"])
         routine_key = str(task["routine_key"])
         adb_path = find_adb_for_console(str(instance["console_path"]))
@@ -1571,7 +1592,21 @@ class DirectADBExecutor:
                 png = self.harvester._capture_png(adb_path, adb_serial)
                 inspection = self.harvester.inspect_live_frame(instance_id, png)
             text = str(inspection.get("text") or "")
-            self._guard_incoming_attack(instance_id, inspection["image"])
+            self._guard_incoming_attack(instance_id, inspection["image"], stop_event)
+            override=(rules or {}).get("under_attack_override",{})
+            shield_seconds=shield_timer_seconds(text)
+            threshold=int(override.get("shield_threshold_minutes",15))*60
+            if override.get("enabled",True) and re.search(r"shield|peace protection",text,re.IGNORECASE) and shield_seconds is not None and shield_seconds<=threshold:
+                if override.get("auto_bubble") and re.search(r"free\s+(?:peace\s+)?shield|(?:peace\s+)?shield\s+(?:item\s+)?free",text,re.IGNORECASE) and not has_diamond_purchase_prompt(text):
+                    free_region=self._best_region(inspection,("Free",))
+                    if free_region:
+                        inspection=self._tap_verified_region(instance_id,"Emergency Free Inventory Shield",adb_path,adb_serial,inspection,free_region,taps,stop_event)
+                        text=str(inspection.get("text") or "")
+                        if has_diamond_purchase_prompt(text):
+                            raise RuntimeError("Emergency Auto-Bubble stopped at a monetization prompt; no purchase control was tapped.")
+                _pause_outbound_for_emergency(instance_id,
+                    f"Peace Shield timer reached {shield_seconds//60} minute(s), below the {threshold//60}-minute safety floor.",stop_event)
+                raise RuntimeError("Emergency override: shield timer is below the configured floor; outbound marches paused.")
             if routine_key == "gather_resources":
                 self._guard_gather_tile(instance_id, inspection["image"])
 
@@ -1631,7 +1666,9 @@ class DirectADBExecutor:
             record_execution_log(instance_id, CATALOG[routine_key][0], "INFO",
                 f"ADB tap {len(taps)}: {region['label']} at ({x},{y}); OCR {region['confidence']}%, "
                 f"template {region.get('template_score') if region.get('template_score') is not None else 'not yet harvested'}.")
-            self._sleep(self._random.uniform(0.8, 2.2))
+            pacing=(rules or {}).get("action_pacing",{})
+            pace_min=float(pacing.get("min_seconds",0.8));pace_max=float(pacing.get("max_seconds",2.2))
+            self._sleep(self._random.uniform(pace_min,pace_max))
 
             after_png = self.harvester._capture_png(adb_path, adb_serial)
             after = self.harvester.inspect_live_frame(instance_id, after_png)
@@ -1703,11 +1740,9 @@ def _claim_direct_task(task_id: str, agent_id: str) -> dict | None:
             supplied = {}
         options = safe_options(task["routine_key"], supplied)
         try:
-            rules_row = db.execute("SELECT execution_rules_json FROM nest_execution_rules WHERE nest_id=?",
-                                   (task["nest_id"],)).fetchone()
-            rules = json.loads(rules_row["execution_rules_json"] or "{}") if rules_row else {}
+            rules = _execution_rules_for_nest(db,task["nest_id"])
         except (ValueError, TypeError):
-            rules = {}
+            rules = safe_execution_rules({})
         lease = (current + timedelta(minutes=5)).isoformat()
         db.execute("""UPDATE automation_tasks SET status='claimed',claimed_by=?,claimed_at=?,
             lease_expires_at=?,attempt_count=attempt_count+1,updated_at=? WHERE id=?""",
@@ -1738,6 +1773,17 @@ def _block_direct_task(task_id: str, error: str, apply_cooldown: bool = True) ->
             db.execute("""UPDATE nest_routine_profiles SET last_run_at=?,last_status='blocked',updated_at=?
                 WHERE nest_id=? AND routine_key=?""",
                 (ts, ts, task["nest_id"], task["routine_key"]))
+
+
+def _pause_outbound_for_emergency(instance_id: str, reason: str, stop_event=None) -> None:
+    ts=datetime.now(timezone.utc).isoformat()
+    with connect() as db:
+        db.execute("UPDATE android_instances SET bot_enabled=0,updated_at=? WHERE id=?",(ts,instance_id))
+        db.execute("""UPDATE automation_tasks SET status='blocked',updated_at=?,last_error=?
+            WHERE instance_id=? AND status='queued'""",(ts,"Emergency stop: "+reason[:700],instance_id))
+    record_execution_log(instance_id,"CRITICAL EMERGENCY OVERRIDE","ERROR",
+        reason+" Outbound task queue paused; no Diamond spend was attempted.")
+    if stop_event is not None:stop_event.set()
 
 
 class DirectRuntimeManager:
@@ -1797,35 +1843,116 @@ class DirectRuntimeManager:
 
     def _run(self, instance_id: str, stop_event: threading.Event) -> None:
         agent_id = f"{DIRECT_EXECUTOR_AGENT}:{socket.gethostname()}"
+        active_runtime = 0.0
+        next_break_after = None
         record_execution_log(instance_id, "Direct ADB Runtime", "INFO",
                              "Windows host-side runtime worker started; no external Android agent is required.")
         while not stop_event.is_set():
             try:
+                bedtime_events = []
                 with connect() as db:
                     instance = db.execute("SELECT bot_enabled,status FROM android_instances WHERE id=?",
                                           (instance_id,)).fetchone()
-                    task = db.execute("""SELECT id FROM automation_tasks WHERE instance_id=?
-                        AND status='queued' AND available_at<=? ORDER BY created_at,id LIMIT 1""",
-                        (instance_id, datetime.now(timezone.utc).isoformat())).fetchone()
+                    assignment = db.execute("""SELECT COALESCE(NULLIF(a.account_reference,''),a.id) AS nest_id
+                        FROM assignments x JOIN accounts a ON a.id=x.account_id
+                        WHERE x.instance_id=? AND x.released_at IS NULL LIMIT 1""", (instance_id,)).fetchone()
+                    nest_id = assignment["nest_id"] if assignment else "instance:" + instance_id
+                    rules = _execution_rules_for_nest(db, nest_id)
+                    local_now = datetime.now().astimezone()
+                    sleep_active = _sleep_window_active(rules, local_now)
+                    sleep = rules.get("daily_sleep_window", {})
+                    bedtime = rules.get("pre_sleep_sweep", {})
+                    if bedtime.get("enabled") and sleep.get("enabled"):
+                        start_hour, start_minute = map(int, sleep["start_time"].split(":"))
+                        sleep_start = local_now.replace(hour=start_hour, minute=start_minute, second=0, microsecond=0)
+                        lead = int(bedtime.get("lead_minutes", 5))
+                        sweep_start = sleep_start - timedelta(minutes=lead)
+                        if sweep_start <= local_now < sleep_start:
+                            marker = local_now.strftime("%Y-%m-%d")
+                            seen = db.execute("""SELECT id FROM automation_tasks WHERE instance_id=?
+                                AND payload_json LIKE ? LIMIT 1""",
+                                (instance_id, "%pre_sleep_sweep_date%" + marker + "%")).fetchone()
+                            if not seen:
+                                for sweep_key in ("gather_resources", "shield"):
+                                    rule = db.execute("""SELECT enabled,last_run_at,cooldown_hours
+                                        FROM nest_routine_profiles WHERE nest_id=? AND routine_key=?""",
+                                        (nest_id, sweep_key)).fetchone()
+                                    if not rule or not rule["enabled"]:
+                                        continue
+                                    last = parse(rule["last_run_at"])
+                                    if last and datetime.now(timezone.utc) < last + timedelta(hours=int(rule["cooldown_hours"])):
+                                        continue
+                                    active = db.execute("""SELECT id FROM automation_tasks
+                                        WHERE instance_id=? AND routine_key=?
+                                        AND status IN ('queued','claimed','running') LIMIT 1""",
+                                        (instance_id, sweep_key)).fetchone()
+                                    if active:
+                                        continue
+                                    ts = datetime.now(timezone.utc).isoformat()
+                                    db.execute("""INSERT INTO automation_tasks
+                                        (id,nest_id,routine_key,instance_id,status,payload_json,attempt_count,max_attempts,created_at,updated_at,available_at)
+                                        VALUES(?,?,?,?,'queued',?,0,3,?,?,?)""",
+                                        (str(uuid4()), nest_id, sweep_key, instance_id,
+                                         json.dumps({"source":"pre_sleep_sweep","pre_sleep_sweep_date":marker}),
+                                         ts, ts, ts))
+                                    bedtime_events.append(sweep_key)
+                    if sleep_active:
+                        candidates = []
+                    else:
+                        candidates = db.execute("""SELECT id,routine_key,nest_id,created_at FROM automation_tasks
+                            WHERE instance_id=? AND status='queued' AND available_at<=?""",
+                            (instance_id, datetime.now(timezone.utc).isoformat())).fetchall()
+                    if candidates:
+                        order = routine_order_for_profile(db, nest_id)
+                        rank = {key: index for index, key in enumerate(order)}
+                        task = sorted(candidates, key=lambda item: (
+                            rank.get(item["routine_key"], len(rank)), item["created_at"], item["id"]
+                        ))[0]
+                    else:
+                        task = None
+                for sweep_key in bedtime_events:
+                    record_execution_log(instance_id, "Pre-Sleep Bedtime Sweep", "INFO",
+                        f"Queued the final {sweep_key} check before the configured sleep window.")
                 if not instance or not instance["bot_enabled"] or instance["status"] != "online":
                     break
+                if sleep_active:
+                    stop_event.wait(5.0)
+                    continue
                 if task:
                     context = _claim_direct_task(task["id"], agent_id)
                     if not context:
                         stop_event.wait(0.4)
                         continue
                     try:
+                        task_started = time.monotonic()
                         result = self.executor.execute(
-                            context["task"], context["instance"], context["options"], stop_event
+                            context["task"], context["instance"], context["options"],
+                            stop_event, context.get("rules"),
                         )
                         _finish_direct_task(task["id"], context, result)
+                        active_runtime += max(0.0, time.monotonic() - task_started)
+                        fatigue = context.get("rules", {}).get("fatigue_micro_breaks", {})
+                        if fatigue.get("enabled") and not stop_event.is_set():
+                            if next_break_after is None:
+                                next_break_after = self.executor._random.uniform(
+                                    float(fatigue.get("min_active_minutes", 45)),
+                                    float(fatigue.get("max_active_minutes", 75)),
+                                ) * 60
+                            if active_runtime >= next_break_after:
+                                rest_minutes = self.executor._random.uniform(
+                                    float(fatigue.get("min_rest_minutes", 3)),
+                                    float(fatigue.get("max_rest_minutes", 8)),
+                                )
+                                record_execution_log(instance_id, "Workload Rest", "INFO",
+                                    f"Routine work paused for a {rest_minutes:.1f}-minute scheduled rest break.")
+                                stop_event.wait(rest_minutes * 60)
+                                active_runtime = 0.0
+                                next_break_after = None
                     except Exception as exc:
                         _block_direct_task(task["id"], str(exc), apply_cooldown=not stop_event.is_set())
                         record_execution_log(instance_id, CATALOG[context["task"]["routine_key"]][0],
                                              "WARN", f"Direct ADB routine blocked: {exc}")
                 else:
-                    # The app-level scheduler remains the sole queue producer.
-                    # This worker only consumes tasks already made due for this slot.
                     stop_event.wait(2.0)
             except Exception as exc:
                 log.exception("Direct ADB runtime worker failed for %s", instance_id)

@@ -74,6 +74,11 @@ DEFAULT_EXECUTION_RULES={
     "auto_dismiss_popups_and_reconnect":False,
     "block_all_diamond_confirmation_prompts":True,
     "strict_occupied_tile_guard":True,
+    "under_attack_override":{"enabled":True,"shield_threshold_minutes":15,"auto_bubble":False,"pause_outbound_marches":True},
+    "stamina_ap_reserve":{"enabled":True,"min_stamina":30,"min_ap":20},
+    "fatigue_micro_breaks":{"enabled":True,"min_active_minutes":45,"max_active_minutes":75,"min_rest_minutes":3,"max_rest_minutes":8},
+    "rotation_limits":{"max_minutes":30,"smart_fast_rotate":True},
+    "pre_sleep_sweep":{"enabled":True,"lead_minutes":5},
 }
 
 def safe_execution_rules(supplied):
@@ -125,6 +130,29 @@ def safe_execution_rules(supplied):
         raise HTTPException(422,"Diamond confirmation prompts must remain blocked.")
     if merged["strict_occupied_tile_guard"] is not True:
         raise HTTPException(422,"Strict occupied-tile guard must remain enabled.")
+    attack=merged["under_attack_override"]
+    for field in ("enabled","auto_bubble","pause_outbound_marches"):
+        if not isinstance(attack[field],bool): raise HTTPException(422,"under_attack_override."+field+" must be boolean")
+    if attack["pause_outbound_marches"] is not True: raise HTTPException(422,"Under-attack override must keep outbound marches paused.")
+    if isinstance(attack["shield_threshold_minutes"],bool) or not isinstance(attack["shield_threshold_minutes"],int) or not 1<=attack["shield_threshold_minutes"]<=60:
+        raise HTTPException(422,"under_attack_override.shield_threshold_minutes must be between 1 and 60")
+    reserve=merged["stamina_ap_reserve"]
+    if not isinstance(reserve["enabled"],bool): raise HTTPException(422,"stamina_ap_reserve.enabled must be boolean")
+    for field in ("min_stamina","min_ap"):
+        value=reserve[field]
+        if isinstance(value,bool) or not isinstance(value,int) or not 0<=value<=200: raise HTTPException(422,"stamina_ap_reserve."+field+" must be between 0 and 200")
+    fatigue=merged["fatigue_micro_breaks"]
+    if not isinstance(fatigue["enabled"],bool): raise HTTPException(422,"fatigue_micro_breaks.enabled must be boolean")
+    for field,low,high in (("min_active_minutes",45,75),("max_active_minutes",45,75),("min_rest_minutes",3,8),("max_rest_minutes",3,8)):
+        value=fatigue[field]
+        if isinstance(value,bool) or not isinstance(value,int) or not low<=value<=high: raise HTTPException(422,"fatigue_micro_breaks."+field+" is outside its supported range")
+    if fatigue["min_active_minutes"]>fatigue["max_active_minutes"] or fatigue["min_rest_minutes"]>fatigue["max_rest_minutes"]: raise HTTPException(422,"Fatigue break minimums cannot exceed maximums")
+    rotation=merged["rotation_limits"]
+    if isinstance(rotation["max_minutes"],bool) or not isinstance(rotation["max_minutes"],int) or not 15<=rotation["max_minutes"]<=45: raise HTTPException(422,"rotation_limits.max_minutes must be between 15 and 45")
+    if not isinstance(rotation["smart_fast_rotate"],bool): raise HTTPException(422,"rotation_limits.smart_fast_rotate must be boolean")
+    bedtime=merged["pre_sleep_sweep"]
+    if not isinstance(bedtime["enabled"],bool): raise HTTPException(422,"pre_sleep_sweep.enabled must be boolean")
+    if isinstance(bedtime["lead_minutes"],bool) or not isinstance(bedtime["lead_minutes"],int) or not 1<=bedtime["lead_minutes"]<=30: raise HTTPException(422,"pre_sleep_sweep.lead_minutes must be between 1 and 30")
     return merged
 
 class RoutineRule(BaseModel):
@@ -135,6 +163,11 @@ class RoutineRule(BaseModel):
 class RoutineUpdate(BaseModel):
     routines:list[RoutineRule]=Field(default_factory=list,max_length=31)
     execution_rules:dict[str,Any]|None=None
+    routine_order:list[str]|None=Field(default=None,max_length=31)
+class RoutineOrderUpdate(BaseModel):
+    routine_order:list[str]=Field(min_length=1,max_length=31)
+class ExecutionRulesUpdate(BaseModel):
+    execution_rules:dict[str,Any]
 class ClaimInput(BaseModel):
     agent_id:str=Field(min_length=1,max_length=120)
     instance_id:str=Field(min_length=1,max_length=120)
@@ -252,6 +285,22 @@ def safe_options(key,supplied):
         raise HTTPException(422,"This routine's free-only and human-confirmation guardrails cannot be disabled.")
     return merged
 
+def safe_routine_order(supplied):
+    expected=list(CATALOG)
+    if not isinstance(supplied,list) or len(supplied)!=len(expected) or len(set(supplied))!=len(expected) or set(supplied)!=set(expected):
+        raise HTTPException(422,"routine_order must contain every known routine exactly once")
+    return [str(key) for key in supplied]
+
+def routine_order_for_profile(db,nest_id):
+    for key in (nest_id,"__global__"):
+        row=db.execute("SELECT routine_order_json FROM nest_routine_orders WHERE nest_id=?",(key,)).fetchone()
+        if row:
+            try:
+                saved=json.loads(row["routine_order_json"] or "[]")
+                if isinstance(saved,list) and len(saved)==len(CATALOG) and len(set(saved))==len(CATALOG) and set(saved)==set(CATALOG): return saved
+            except (ValueError,TypeError): pass
+    return list(CATALOG)
+
 def profile_data(db,nest_id,account):
     rows=db.execute("SELECT * FROM nest_routine_profiles WHERE nest_id=?",(nest_id,)).fetchall()
     stored={r["routine_key"]:r for r in rows}
@@ -269,7 +318,11 @@ def profile_data(db,nest_id,account):
         routines.append({"routine_key":key,"label":label,"group":group,"enabled":enabled,"sub_options":options,
             "cooldown_hours":cooldown,"last_run_at":last,"next_available_at":next_dt.isoformat() if next_dt else None,
             "remaining_seconds":remaining,"cooldown_state":"Cooldown" if remaining else "Ready","last_status":last_status})
+    routine_order=routine_order_for_profile(db,nest_id)
+    order_index={key:index for index,key in enumerate(routine_order)}
+    routines.sort(key=lambda item:order_index.get(item["routine_key"],len(order_index)))
     rules_row=db.execute("SELECT execution_rules_json FROM nest_execution_rules WHERE nest_id=?",(nest_id,)).fetchone()
+    if not rules_row:rules_row=db.execute("SELECT execution_rules_json FROM nest_execution_rules WHERE nest_id='__global__'").fetchone()
     execution_rules={key:(dict(value) if isinstance(value,dict) else value) for key,value in DEFAULT_EXECUTION_RULES.items()}
     if rules_row:
         try:
@@ -277,7 +330,7 @@ def profile_data(db,nest_id,account):
             execution_rules=safe_execution_rules(saved)
         except (ValueError,TypeError,HTTPException):
             pass
-    return {"nest_id":nest_id,"nest_label":account["label"],"routine_count":len(routines),"routines":routines,"execution_rules":execution_rules}
+    return {"nest_id":nest_id,"nest_label":account["label"],"routine_count":len(routines),"routines":routines,"routine_order":routine_order,"execution_rules":execution_rules}
 
 def normalize_quiz_text(value:str)->str:
     value=unicodedata.normalize('NFKC',str(value or '')).casefold()
@@ -399,6 +452,38 @@ def quiz_lookup(payload: QuizLookupInput):
         "require_human_confirmation": False,
     }
 
+@router.get("/api/routines/order-defaults")
+def get_routine_order_defaults():
+    with connect() as db: return {"routine_order":routine_order_for_profile(db,"__global__")}
+
+@router.put("/api/routines/order-defaults")
+def put_routine_order_defaults(payload:RoutineOrderUpdate):
+    order=safe_routine_order(payload.routine_order);ts=stamp()
+    with connect() as db:
+        db.execute("""INSERT INTO nest_routine_orders(nest_id,routine_order_json,updated_at)
+            VALUES('__global__',?,?) ON CONFLICT(nest_id) DO UPDATE SET
+            routine_order_json=excluded.routine_order_json,updated_at=excluded.updated_at""",
+            (json.dumps(order,separators=(",",":")),ts))
+    return {"routine_order":order,"updated_at":ts}
+
+@router.get("/api/rules/execution-defaults")
+def get_execution_rule_defaults():
+    with connect() as db:
+        row=db.execute("SELECT execution_rules_json FROM nest_execution_rules WHERE nest_id='__global__'").fetchone()
+        try:rules=safe_execution_rules(json.loads(row["execution_rules_json"] or "{}")) if row else safe_execution_rules({})
+        except (ValueError,TypeError,HTTPException):rules=safe_execution_rules({})
+        return {"execution_rules":rules}
+
+@router.put("/api/rules/execution-defaults")
+def put_execution_rule_defaults(payload:ExecutionRulesUpdate):
+    rules=safe_execution_rules(payload.execution_rules);ts=stamp()
+    with connect() as db:
+        db.execute("""INSERT INTO nest_execution_rules(nest_id,execution_rules_json,updated_at)
+            VALUES('__global__',?,?) ON CONFLICT(nest_id) DO UPDATE SET
+            execution_rules_json=excluded.execution_rules_json,updated_at=excluded.updated_at""",
+            (json.dumps(rules,separators=(",",":")),ts))
+    return {"execution_rules":rules,"updated_at":ts}
+
 @router.get("/api/nests/{nest_id}/routines")
 def get_routines(nest_id:str):
     with connect() as db: return profile_data(db,nest_id,find_nest(db,nest_id))
@@ -422,6 +507,12 @@ def _persist_routine_profile(db, nest_id: str, account: dict, payload: RoutineUp
             VALUES(?,?,?) ON CONFLICT(nest_id) DO UPDATE SET
             execution_rules_json=excluded.execution_rules_json,updated_at=excluded.updated_at""",
             (nest_id,json.dumps(execution_rules,separators=(",",":")),ts))
+    if payload.routine_order is not None:
+        routine_order=safe_routine_order(payload.routine_order)
+        db.execute("""INSERT INTO nest_routine_orders(nest_id,routine_order_json,updated_at)
+            VALUES(?,?,?) ON CONFLICT(nest_id) DO UPDATE SET
+            routine_order_json=excluded.routine_order_json,updated_at=excluded.updated_at""",
+            (nest_id,json.dumps(routine_order,separators=(",",":")),ts))
     return profile_data(db,nest_id,account)
 
 
@@ -440,9 +531,10 @@ def _ensure_instance_profile(db, instance_id: str, instance_name: str) -> str:
             (nest_id,routine_key,enabled,sub_options_json,cooldown_hours,updated_at)
             VALUES(?,?,0,?,24,?)""",
             (profile_key,routine_key,json.dumps(defaults,separators=(",",":")),ts))
+    global_rules=db.execute("SELECT execution_rules_json FROM nest_execution_rules WHERE nest_id='__global__'").fetchone()
+    initial_rules=global_rules["execution_rules_json"] if global_rules else json.dumps(DEFAULT_EXECUTION_RULES,separators=(",",":"))
     db.execute("""INSERT OR IGNORE INTO nest_execution_rules(nest_id,execution_rules_json,updated_at)
-        VALUES(?,?,?)""",
-        (profile_key,json.dumps(DEFAULT_EXECUTION_RULES,separators=(",",":")),ts))
+        VALUES(?,?,?)""",(profile_key,initial_rules,ts))
     return profile_key
 
 
@@ -547,17 +639,43 @@ def claim_task(task_id:str,payload:ClaimInput):
         opts=dict(CATALOG[task["routine_key"]][2])
         try: opts.update(json.loads(rule["sub_options_json"] or "{}"))
         except (ValueError,TypeError): pass
-        if task["routine_key"]=="gather_resources" and opts.get("collection_tile_guard",True):
+        rules_row=db.execute("SELECT execution_rules_json FROM nest_execution_rules WHERE nest_id=?",(task["nest_id"],)).fetchone()
+        try:execution_rules=safe_execution_rules(json.loads(rules_row["execution_rules_json"] or "{}")) if rules_row else safe_execution_rules({})
+        except (ValueError,TypeError):execution_rules=safe_execution_rules({})
+        reserve=execution_rules.get("stamina_ap_reserve",{})
+        if reserve.get("enabled") and task["routine_key"] in {"hunt_predator","host_rally","join_rally"}:
+            for field,minimum in (("stamina",int(reserve.get("min_stamina",30))),("ap",int(reserve.get("min_ap",20)))):
+                value=payload.preflight.get(field)
+                if isinstance(value,bool) or not isinstance(value,(int,float)):
+                    blocked=f"Reserve Floor: verified {field.upper()} preflight is required before this stamina/AP routine can start."
+                    break
+                if float(value)<minimum:
+                    blocked=f"Reserve Floor: {field.upper()} is {value}, below the configured minimum of {minimum}; routine paused."
+                    break
+        override=execution_rules.get("under_attack_override",{})
+        preflight=payload.preflight or {}
+        if override.get("enabled",True):
+            if preflight.get("incoming_attack_border") is True or preflight.get("under_attack") is True:
+                blocked="Emergency Override: incoming-attack preflight detected; outbound activity is paused."
+            else:
+                shield_minutes=preflight.get("peace_shield_minutes")
+                if isinstance(shield_minutes,(int,float)) and not isinstance(shield_minutes,bool) and shield_minutes<=int(override.get("shield_threshold_minutes",15)):
+                    blocked=f"Emergency Override: Peace Shield has {shield_minutes} minute(s) remaining; outbound activity is paused."
+        if not blocked and task["routine_key"]=="gather_resources" and opts.get("collection_tile_guard",True):
             if not payload.target_tile_id or payload.target_tile_occupied is None: raise HTTPException(409,"Tile preflight requires tile ID and verified occupancy")
             if payload.target_tile_occupied: blocked="Occupied tile blocked by collection tile guard."
-        if task["routine_key"]=="dark_cavern" and opts.get("require_confirmation",True) and payload.preflight.get("operator_confirmed") is not True:
+        if not blocked and task["routine_key"]=="dark_cavern" and opts.get("require_confirmation",True) and payload.preflight.get("operator_confirmed") is not True:
             blocked="Dark Cavern requires explicit operator confirmation before the task can be claimed."
-        if task["routine_key"]=="showdown_sweep" and opts.get("ocr_quest_preflight",True):
+        if not blocked and task["routine_key"]=="showdown_sweep" and opts.get("ocr_quest_preflight",True):
             p=payload.preflight; score=p.get("ocr_confidence")
             if p.get("quest_visible") is not True or p.get("sweep_available") is not True or isinstance(score,bool) or not isinstance(score,(int,float)) or float(score)<float(opts["minimum_ocr_confidence"]):
                 blocked="Showdown OCR preflight did not verify quest visibility, sweep availability, and confidence."
         ts=current.isoformat()
         if blocked:
+            if blocked.startswith("Emergency Override:"):
+                db.execute("UPDATE android_instances SET bot_enabled=0,updated_at=? WHERE id=?",(ts,payload.instance_id))
+                db.execute("""UPDATE automation_tasks SET status='blocked',last_error=?,updated_at=?
+                    WHERE instance_id=? AND status='queued' AND id<>?""",(blocked,ts,payload.instance_id,task_id))
             db.execute("UPDATE automation_tasks SET status='blocked',last_error=?,updated_at=? WHERE id=?",(blocked,ts,task_id))
         else:
             lease=(current+timedelta(minutes=5)).isoformat()
@@ -763,9 +881,21 @@ def post_screen(instance_id:str,payload:ScreenFrame,request:Request):
         db.execute("UPDATE android_instances SET runtime_seen_at=?,updated_at=? WHERE id=?",(ts,stamp(),instance_id))
     return {"instance_id":instance_id,"captured_at":ts,"screen_state":payload.screen_state}
 
+def _fast_screen_jpeg(frame:bytes)->tuple[bytes,int,int]:
+    from io import BytesIO
+    from PIL import Image
+    try:
+        with Image.open(BytesIO(frame)) as opened:
+            opened.load();image=opened.convert("RGB");width,height=image.size
+            if width>640:image=image.resize((640,max(1,round(height*640/width))),Image.Resampling.LANCZOS)
+            width,height=image.size;buffer=BytesIO();image.save(buffer,format="JPEG",quality=72,optimize=True)
+            return buffer.getvalue(),width,height
+    except Exception as exc:
+        raise HTTPException(502,"Live screen frame could not be converted to a fast JPEG preview") from exc
+
 @router.get("/api/instances/{instance_id}/screen")
-def get_screen(instance_id:str):
-    """Return an Android-agent frame when available, otherwise capture LDPlayer on the host."""
+def get_screen(instance_id:str,mode:Literal["fast","full"]=Query(default="full")):
+    """Return a low-bandwidth JPEG preview or the full stored/captured frame."""
     with connect() as db:
         row=db.execute("""SELECT i.id,i.name,i.emulator_engine,i.emulator_index,i.adb_port,
                 i.endpoint,i.console_path,i.emulator_state,f.frame,f.mime_type,f.screen_state,
@@ -776,10 +906,12 @@ def get_screen(instance_id:str):
     if not row:
         raise HTTPException(404,"Android emulator instance not found")
     if row["frame"] is not None:
-        return {"instance_id":instance_id,"instance_name":row["name"],"mime_type":row["mime_type"],
-            "screen_state":row["screen_state"],"width":row["width"],"height":row["height"],
+        frame=bytes(row["frame"]);mime_type=row["mime_type"];width=row["width"];height=row["height"]
+        if mode=="fast":frame,width,height=_fast_screen_jpeg(frame);mime_type="image/jpeg"
+        return {"instance_id":instance_id,"instance_name":row["name"],"mime_type":mime_type,
+            "screen_state":row["screen_state"],"width":width,"height":height,
             "captured_at":row["captured_at"],"recognized_at":row["recognized_at"],
-            "frame_base64":base64.b64encode(row["frame"]).decode("ascii")}
+            "frame_base64":base64.b64encode(frame).decode("ascii")}
     if row["emulator_engine"]!="LDPlayer" or row["emulator_index"] is None or not row["console_path"]:
         raise HTTPException(404,"No screen frame has been reported by this agent")
     if row["emulator_state"]!="running":
@@ -803,6 +935,7 @@ def get_screen(instance_id:str):
         raise HTTPException(504,str(exc)) from exc
     except (RuntimeError,ValueError) as exc:
         raise HTTPException(502,str(exc)) from exc
+    if mode=="fast":frame,width,height=_fast_screen_jpeg(frame)
     return {"instance_id":instance_id,"instance_name":row["name"],"name":row["name"],
         "mime_type":"image/jpeg","screen_state":"running","width":width,"height":height,
         "captured_at":stamp(),"recognized_at":None,

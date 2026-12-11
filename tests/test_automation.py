@@ -11,7 +11,9 @@ from fastapi.testclient import TestClient
 from app.main import app
 from app.runtime_worker import enqueue_due_tasks
 from app.database import connect
-from app.automation import CATALOG, safe_options
+from app.automation import CATALOG, safe_options, safe_execution_rules, _fast_screen_jpeg
+from io import BytesIO
+from PIL import Image
 
 class AutomationTests(unittest.TestCase):
     def setUp(self):
@@ -42,6 +44,56 @@ class AutomationTests(unittest.TestCase):
         return inst
     def set_rule(self,key,opts=None,cooldown=12):
         return self.client.put("/api/nests/nest-1/routines",headers=self.headers,json={"routines":[{"routine_key":key,"enabled":True,"cooldown_hours":cooldown,"sub_options":opts or {}}]})
+    def test_routine_order_persists_per_nest_and_uses_global_fallback(self):
+        original=self.client.get("/api/routines/order-defaults",headers=self.headers)
+        self.assertEqual(original.status_code,200)
+        default_order=original.json()["routine_order"]
+        custom_order=list(reversed(default_order))
+        saved_global=self.client.put("/api/routines/order-defaults",headers=self.headers,json={"routine_order":custom_order})
+        self.assertEqual(saved_global.status_code,200,saved_global.text)
+        created=self.client.post("/api/accounts",headers=self.headers,json={"label":"Global Defaults","account_reference":"nest-global-default"}).json()
+        inherited=self.client.get("/api/nests/nest-global-default/routines",headers=self.headers)
+        self.assertEqual(inherited.status_code,200,inherited.text)
+        self.assertEqual(inherited.json()["routine_order"],custom_order)
+        local_order=custom_order[1:]+custom_order[:1]
+        saved_local=self.client.put("/api/nests/nest-1/routines",headers=self.headers,json={"routines":[],"routine_order":local_order})
+        self.assertEqual(saved_local.status_code,200,saved_local.text)
+        loaded=self.client.get("/api/nests/nest-1/routines",headers=self.headers).json()
+        self.assertEqual(loaded["routine_order"],local_order)
+        with connect() as db:
+            rows=db.execute("SELECT nest_id,routine_order_json FROM nest_routine_orders WHERE nest_id IN ('__global__','nest-1')").fetchall()
+        self.assertEqual({row["nest_id"] for row in rows},{"__global__","nest-1"})
+
+    def test_execution_rule_defaults_persist_globally_with_validated_limits(self):
+        defaults=self.client.get("/api/rules/execution-defaults",headers=self.headers)
+        self.assertEqual(defaults.status_code,200)
+        rules=defaults.json()["execution_rules"]
+        self.assertEqual(rules["under_attack_override"]["shield_threshold_minutes"],15)
+        self.assertEqual(rules["stamina_ap_reserve"]["min_stamina"],30)
+        self.assertEqual(rules["rotation_limits"]["max_minutes"],30)
+        saved=self.client.put("/api/rules/execution-defaults",headers=self.headers,json={"execution_rules":{"rotation_limits":{"max_minutes":35}}})
+        self.assertEqual(saved.status_code,200,saved.text)
+        self.client.post("/api/accounts",headers=self.headers,json={"label":"Global Rule Defaults","account_reference":"nest-global-rules"})
+        inherited_response=self.client.get("/api/nests/nest-global-rules/routines",headers=self.headers)
+        self.assertEqual(inherited_response.status_code,200,inherited_response.text)
+        inherited=inherited_response.json()
+        self.assertEqual(inherited["execution_rules"]["rotation_limits"]["max_minutes"],35)
+        with self.assertRaises(Exception) as caught:
+            safe_execution_rules({"rotation_limits":{"max_minutes":46}})
+        self.assertEqual(getattr(caught.exception,"status_code",None),422)
+        with self.assertRaises(Exception):
+            safe_execution_rules({"fatigue_micro_breaks":{"min_active_minutes":76}})
+
+    def test_fast_screen_preview_resizes_to_640px_and_emits_jpeg(self):
+        source=Image.new("RGB",(1280,720),(22,33,44))
+        buffer=BytesIO();source.save(buffer,format="PNG")
+        jpeg,width,height=_fast_screen_jpeg(buffer.getvalue())
+        self.assertEqual((width,height),(640,360))
+        self.assertTrue(jpeg.startswith(bytes((255,216))))
+        with Image.open(BytesIO(jpeg)) as preview:
+            self.assertEqual(preview.format,"JPEG")
+            self.assertEqual(preview.size,(640,360))
+
     def test_catalog_contains_all_28_safe_defaults(self):
         result=self.client.get("/api/nests/nest-1/routines",headers=self.headers)
         self.assertEqual(result.status_code,200);self.assertEqual(result.json()["routine_count"],31)
