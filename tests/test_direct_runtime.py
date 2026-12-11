@@ -149,6 +149,16 @@ class DirectRuntimeSafetyTests(unittest.TestCase):
             ("Claim",),
         ))
 
+    def test_extended_spend_guard_blocks_topup_pass_rebate_price_and_gem_spend(self):
+        for screen in (
+            "First Top-up", "Timed Top-Up", "1st Top-up Rebate",
+            "Gene Weekly Pass $4.99", "Spend 100 Diamonds 💎",
+        ):
+            with self.subTest(screen=screen):
+                self.assertTrue(has_diamond_purchase_prompt(screen))
+        self.assertFalse(has_diamond_purchase_prompt("Alliance Coin 5,000"))
+        self.assertFalse(has_diamond_purchase_prompt("Buy box x1"))
+
     def test_arena_and_daily_quest_use_stateful_dedicated_executors(self):
         self.assertIsNone(routine_action_plan("arena", {}, "Arena"))
         self.assertIsNone(routine_action_plan("daily_quest", {}, "Daily Quest"))
