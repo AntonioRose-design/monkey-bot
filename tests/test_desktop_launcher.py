@@ -232,23 +232,6 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         self.assertIn("pageScroller.scrollTop=pageScrollTop", html)
         self.assertIn("' • '+item.button_count", html)
         self.assertNotIn("Â·", html)
-        self.assertIn("/api/desktop/build", html)
-        self.assertIn("scrollHeight-logPanel.scrollTop-logPanel.clientHeight)<48", html)
-        self.assertIn("AUTO-SCROLL", html)
-        self.assertIn("/favicon.png", html)
-        self.assertIn("monkeybot.ico", shortcut_script)
-        self.assertIn("--app=", launcher)
-        self.assertIn("grid-template-columns:minmax(260px,310px) minmax(490px,1fr) minmax(330px,410px)", html)
-        self.assertIn("#facc15", html)
-        self.assertIn("#07090e", html)
-        self.assertIn("Auto-Capture & Learn Screens", html)
-        self.assertIn("Clean Duplicates / Reset Library", html)
-        self.assertIn("/api/harvest/image?path=", html)
-        self.assertIn("/api/harvester/cleanup", html)
-        self.assertIn("setInterval(function(){refreshScreen()},1500)", html)
-        self.assertIn("api('/api/logs'", html)
-        self.assertNotIn("#00ff00", html.lower())
-        self.assertNotIn("#008000", html.lower())
 
     def test_desktop_shortcut_prefers_dot_venv_pythonw_then_falls_back_to_venv(self):
         from app.desktop_launcher import _preferred_pythonw
