@@ -10,12 +10,21 @@ from .network_guard import refresh_direct_pc_states
 from .execution_logs import record_execution_log
 from .automation import CATALOG
 from .auto_explorer import (
+    ALLIANCE_COIN_ITEM_CATALOG,
+    ALLIANCE_HUB_TARGETS,
+    ALLIANCE_SHOP_TABS,
+    ARENA_CHALLENGE_MULTIPLIERS,
     ARENA_EXCHANGE_SHOP,
     ARENA_FREE_ATTEMPTS_PER_MODE,
     ARENA_MODES,
+    ARENA_RANK_TABS,
     DAILY_QUEST_MAX_SCROLLS,
     DAILY_QUEST_MILESTONES,
+    EVENT_CENTER_NAMES,
+    EVENT_CENTER_TABS,
     anchor_to_pixel,
+    alliance_coin_purchase_region,
+    arena_daily_claim_regions,
     arena_free_action_region,
     arena_modes_to_run,
     building_drawer_visible,
@@ -23,9 +32,12 @@ from .auto_explorer import (
     daily_quest_go_region,
     daily_quest_tasks_to_run,
     free_token_claim_region,
+    has_red_notification_badge,
     has_spend_hazard,
+    is_monetization_blocked,
     milestone_claim_region,
     normalized_anchor,
+    parse_alliance_coin_balance,
     safe_content_swipe,
     safe_ocr_region,
 )
@@ -52,8 +64,6 @@ def enqueue_due_tasks(current=None):
         fresh_after=(current-timedelta(seconds=90)).isoformat()
         profiles=db.execute("SELECT * FROM nest_routine_profiles WHERE enabled=1 ORDER BY updated_at").fetchall()
         for profile in profiles:
-            # Quiz is a read-only answer lookup in this release, not an emulator task.
-            if profile["routine_key"]=="in_game_quiz":continue
             last=parse(profile["last_run_at"])
             if last and current<last+timedelta(hours=int(profile["cooldown_hours"])):continue
             active=db.execute("SELECT id FROM automation_tasks WHERE nest_id=? AND routine_key=? AND status IN ('queued','claimed','running') LIMIT 1",
@@ -187,10 +197,12 @@ def routine_action_plan(routine_key: str, options: dict, screen_text: str = "") 
 
 
 def has_diamond_purchase_prompt(screen_text: str) -> bool:
-    # Require the currency and a payment/confirmation word in the same short
-    # OCR phrase; a harmless "Buy box x1" Daily Quest row is not a prompt.
+    # The Buy Box Daily Quest row is excluded as an objective, but all top-up,
+    # pass, rebate, dollar and Diamond spend surfaces stop the entire workflow.
     text = str(screen_text or "").casefold()
     text = re.sub(r"buy\s+box\s+x?1", "", text)
+    if is_monetization_blocked(text):
+        return True
     return bool(re.search(
         r"(?:\b(?:buy|purchase|spend|cost|pay|confirm|use)\b.{0,44}\b(?:diamonds?|gems?)\b)"
         r"|(?:\b(?:diamonds?|gems?)\b.{0,44}\b(?:buy|purchase|spend|cost|pay|confirm|use)\b)|💎.{0,28}(?:buy|purchase|spend|confirm)|(?:buy|purchase|spend|cost|pay|confirm|use).{0,28}💎",
@@ -260,6 +272,10 @@ class DirectADBExecutor:
 
     def _dismiss_safety_popup(self, adb_path: str, adb_serial: str | int, instance_id: str, inspection: dict) -> bool:
         text = str(inspection.get("text") or "")
+        if has_diamond_purchase_prompt(text):
+            record_execution_log(instance_id, "Popup Safety", "WARN",
+                "Monetization screen detected; left it untouched.")
+            return False
         warning_visible = bool(re.search(
             r"network error|connection lost|reconnect|notice|popup|announcement|confirm|purchase|diamond|gem|buy|spend",
             text, re.IGNORECASE,
@@ -306,7 +322,10 @@ class DirectADBExecutor:
         if stop_event is not None and stop_event.is_set():
             raise RuntimeError("Direct execution stopped by operator.")
         if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
-            raise RuntimeError("HARD BLOCK: Diamond spend/confirmation prompt detected; no purchase action was tapped.")
+            raise RuntimeError("HARD BLOCK: monetization / Diamond spend surface detected; no action was tapped.")
+        region_label = str(region.get("label") or "")
+        if is_monetization_blocked(region_label):
+            raise RuntimeError(f"HARD BLOCK: monetization control '{region_label}' is never actionable.")
         image = inspection["image"]
         anchor = normalized_anchor(region, image.width, image.height)
         if anchor is None:
