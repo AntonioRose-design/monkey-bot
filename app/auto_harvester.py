@@ -482,7 +482,11 @@ class AutoHarvester:
                 used_bytes += screen_size + selected_button_bytes + safe_file_size(sidecar)
                 self._known_screen_hashes.add(group["fingerprint"])
                 if group["ocr_label_set"]:
-                    self._known_ocr_label_sets[group["ocr_label_set"]] = group["captured_epoch"]
+                    previous_epoch = self._known_ocr_label_sets.get(group["ocr_label_set"])
+                    self._known_ocr_label_sets[group["ocr_label_set"]] = max(
+                        group["captured_epoch"],
+                        previous_epoch if previous_epoch is not None else group["captured_epoch"],
+                    )
                 self._screen_buckets_by_file[screen_file] = group["fingerprint"]
                 for button in selected_buttons:
                     normalized = _normalized_button_label(button.get("label", ""))
