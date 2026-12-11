@@ -20,9 +20,12 @@ from sqlite3 import IntegrityError
 from .database import connect, initialize_database
 from .maintenance import reconcile_stale_instances
 from .automation import router as automation_router, CATALOG
-from .emulator_scanner import (WINDOWS_ONLY, launch_ldplayer_instance, scan_host_emulators,
-    scan_host_emulators_with_status, find_adb_for_console, resolve_ldplayer_adb_port,
-    launch_ant_legion)
+from .emulator_scanner import (
+    WINDOWS_ONLY, _adb_port_from_serial,
+    launch_ldplayer_instance, scan_host_emulators, scan_host_emulators_with_status,
+    find_adb_for_console, resolve_ldplayer_adb_serial, launch_ant_legion,
+)
+from .process_utils import run_hidden
 from .network_guard import refresh_direct_pc_states
 from .execution_logs import record_execution_log
 from .auto_harvester import AutoHarvester
@@ -394,20 +397,31 @@ def list_instances():
     return [_instance_response(row) for row in rows]
 
 
-def _finish_ldplayer_launch(instance_id: str, console_path: str, emulator_index: int, known_port: int | None):
-    """Run the bounded ADB boot wait and game launch outside the HTTP request."""
+def _finish_ldplayer_launch(
+    instance_id: str, console_path: str, emulator_index: int, known_serial: str | None
+):
+    """Resolve the live ADB serial, wait for Android, and open Ant Legion."""
     record_execution_log(instance_id, "Ant Legion Launch", "INFO", "Waiting for the LDPlayer ADB device to become ready.")
     try:
         adb_path = find_adb_for_console(console_path)
-        adb_port = resolve_ldplayer_adb_port(console_path, emulator_index, known_port)
+        adb_serial = resolve_ldplayer_adb_serial(
+            console_path, emulator_index, adb_path=adb_path,
+            known_serial=known_serial, timeout=120,
+        )
+        adb_port = _adb_port_from_serial(adb_serial)
+        if adb_port is None:
+            raise RuntimeError("Resolved LDPlayer ADB serial has no compatible host port.")
         def log_event(level, message):
             record_execution_log(instance_id, "Ant Legion Launch", level, message)
-        log_event("INFO", f"ADB transport resolved at 127.0.0.1:{adb_port}; checking Android boot readiness.")
-        game = launch_ant_legion(adb_path, adb_port, log_event=log_event)
+        log_event("INFO", f"ADB transport resolved to confirmed serial {adb_serial}; checking Android boot readiness.")
+        game = launch_ant_legion(
+            adb_path, adb_serial, log_event=log_event,
+            console_path=console_path, emulator_index=emulator_index,
+        )
         with connect() as db:
             db.execute("""UPDATE android_instances SET status='online',
-                emulator_state='running',adb_port=?,updated_at=? WHERE id=?""",
-                (adb_port, now(), instance_id))
+                emulator_state='running',adb_port=?,endpoint=?,updated_at=? WHERE id=?""",
+                (adb_port, adb_serial, now(), instance_id))
         record_execution_log(instance_id, "Ant Legion Launch", "SUCCESS",
             f"Ant Legion launcher opened ({game.get('package', 'package detected')}). Emulator is ready.")
     except Exception as exc:
@@ -422,7 +436,7 @@ def _finish_ldplayer_launch(instance_id: str, console_path: str, emulator_index:
 def launch_instance(instance_id: str, background_tasks: BackgroundTasks):
     with connect() as db:
         row = db.execute('''SELECT id,name,emulator_engine,emulator_index,adb_port,
-            console_path,emulator_state FROM android_instances WHERE id=?''',
+            endpoint,console_path,emulator_state FROM android_instances WHERE id=?''',
             (instance_id,)).fetchone()
     if not row:
         raise HTTPException(404, 'Android emulator instance not found')
@@ -448,7 +462,7 @@ def launch_instance(instance_id: str, background_tasks: BackgroundTasks):
             updated_at=? WHERE id=?""", (now(), instance_id))
     background_tasks.add_task(
         _finish_ldplayer_launch, instance_id, row['console_path'],
-        int(row['emulator_index']), row['adb_port']
+        int(row['emulator_index']), row['endpoint']
     )
     record_execution_log(instance_id, "Ant Legion Launch", "INFO",
         "Background boot monitor started; Ant Legion opens after ADB readiness and the 5-second cooldown.")
@@ -581,11 +595,10 @@ def stop_emulator(instance_id: str):
     stop_instance_bot(instance_id)
     harvester.stop(instance_id)
     try:
-        result = subprocess.run(
+        result = run_hidden(
             [str(console), 'quit', '--index', str(int(row['emulator_index']))],
             capture_output=True, text=True, encoding='utf-8', errors='replace',
             timeout=25, check=False,
-            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
         )
     except subprocess.TimeoutExpired as exc:
         record_execution_log(instance_id, 'Emulator Stop', 'ERROR', 'LDPlayer quit command timed out.')

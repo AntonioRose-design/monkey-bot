@@ -48,7 +48,7 @@ class DesktopApiTests(unittest.TestCase):
         with patch("app.main.WINDOWS_ONLY", True), \
              patch("app.main.stop_instance_bot", return_value={"status": "stopped"}) as stop_bot, \
              patch("app.main.harvester.stop", return_value={"active": False}) as stop_harvest, \
-             patch("app.main.subprocess.run", return_value=completed) as run:
+             patch("app.main.run_hidden", return_value=completed) as run:
             response = self.client.post("/api/instances/" + instance_id + "/stop")
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["emulator_state"], "stopped")
@@ -63,6 +63,29 @@ class DesktopApiTests(unittest.TestCase):
                              (instance_id,)).fetchone()
         self.assertEqual((row["status"], row["emulator_state"], row["bot_enabled"]),
                          ("offline", "stopped", 0))
+
+    def test_jungle_vision_screen_route_uses_confirmed_serial_and_returns_jpeg(self):
+        instance_id, console = self._running_ldplayer()
+        with patch("app.automation.find_adb_for_console", return_value=str(console.parent / "adb.exe")) as find_adb, \
+             patch("app.automation.resolve_ldplayer_adb_serial", return_value="emulator-5560") as resolve_serial, \
+             patch("app.automation.capture_ldplayer_screen", return_value=(b"jpeg-frame", 480, 270)) as capture:
+            response = self.client.get("/api/instances/" + instance_id + "/screen")
+        self.assertEqual(response.status_code, 200, response.text)
+        payload = response.json()
+        self.assertEqual(payload["mime_type"], "image/jpeg")
+        self.assertEqual(payload["frame_base64"], "anBlZy1mcmFtZQ==")
+        self.assertEqual((payload["width"], payload["height"]), (480, 270))
+        find_adb.assert_called_once_with(str(console))
+        resolve_serial.assert_called_once_with(
+            str(console), 3, adb_path=str(console.parent / "adb.exe"),
+            known_serial=None, timeout=2,
+        )
+        capture.assert_called_once_with(str(console.parent / "adb.exe"), "emulator-5560")
+        with connect() as db:
+            row = db.execute("SELECT endpoint,adb_port FROM android_instances WHERE id=?",
+                             (instance_id,)).fetchone()
+        self.assertEqual(row["endpoint"], "emulator-5560")
+        self.assertEqual(row["adb_port"], 5561)
 
     def test_auto_harvester_requires_running_discovered_ldplayer(self):
         instance_id, _console = self._running_ldplayer()

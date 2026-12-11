@@ -91,6 +91,9 @@ import time
 from pathlib import Path
 from typing import Callable
 
+from .emulator_scanner import resolve_ldplayer_adb_serial
+from .process_utils import run_hidden
+
 DIRECT_EXECUTOR_AGENT = "monkeybot-desktop-adb"
 LABEL_CONFIDENCE_MINIMUM = 78.0
 TEMPLATE_CONFIDENCE_MINIMUM = 0.52
@@ -194,12 +197,15 @@ class DirectADBExecutor:
     def _quiet_flags() -> int:
         return getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
 
-    def _tap(self, adb_path: str, port: int, x: int, y: int) -> None:
-        serial = f"127.0.0.1:{int(port)}"
-        result = subprocess.run(
+    def _tap(self, adb_path: str, adb_serial: str | int, x: int, y: int) -> None:
+        serial = (
+            str(adb_serial).strip() if isinstance(adb_serial, str)
+            else f"127.0.0.1:{int(adb_serial)}"
+        )
+        result = run_hidden(
             [adb_path, "-s", serial, "shell", "input", "tap", str(int(x)), str(int(y))],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
-            timeout=8, check=False, creationflags=self._quiet_flags(),
+            timeout=8, check=False,
         )
         if result.returncode != 0:
             raise RuntimeError((result.stderr or result.stdout or "ADB tap command failed.").strip()[:250])
@@ -226,7 +232,7 @@ class DirectADBExecutor:
             ),
         )
 
-    def _dismiss_safety_popup(self, adb_path: str, port: int, instance_id: str, inspection: dict) -> bool:
+    def _dismiss_safety_popup(self, adb_path: str, adb_serial: str | int, instance_id: str, inspection: dict) -> bool:
         text = str(inspection.get("text") or "")
         warning_visible = bool(re.search(
             r"network error|connection lost|reconnect|notice|popup|announcement|confirm|purchase|diamond|gem|buy|spend",
@@ -241,7 +247,7 @@ class DirectADBExecutor:
         y = int(region["top"]) + int(region["height"]) // 2
         x += self._random.randint(-4, 4)
         y += self._random.randint(-4, 4)
-        self._tap(adb_path, port, x, y)
+        self._tap(adb_path, adb_serial, x, y)
         record_execution_log(instance_id, "Popup Safety", "WARN",
             f"Dismissed a detected safety popup using {region['label']} at ({x},{y}).")
         self._sleep(self._random.uniform(0.8, 2.2))
@@ -251,11 +257,12 @@ class DirectADBExecutor:
         instance_id = str(instance["id"])
         routine_key = str(task["routine_key"])
         adb_path = find_adb_for_console(str(instance["console_path"]))
-        adb_port = resolve_ldplayer_adb_port(
-            str(instance["console_path"]), int(instance["emulator_index"]), instance.get("adb_port")
+        adb_serial = resolve_ldplayer_adb_serial(
+            str(instance["console_path"]), int(instance["emulator_index"]),
+            adb_path=adb_path, known_serial=instance.get("endpoint"),
         )
         record_execution_log(instance_id, CATALOG[routine_key][0], "INFO",
-            f"Direct Windows ADB execution started on 127.0.0.1:{adb_port}.")
+            f"Direct Windows ADB execution started on confirmed serial {adb_serial}.")
         plan = None
         taps = []
         previous_fingerprint = None
@@ -263,15 +270,15 @@ class DirectADBExecutor:
         for step_index in range(5):
             if stop_event is not None and stop_event.is_set():
                 raise RuntimeError("Direct execution stopped by operator.")
-            png = self.harvester._capture_png(adb_path, adb_port)
+            png = self.harvester._capture_png(adb_path, adb_serial)
             inspection = self.harvester.inspect_live_frame(instance_id, png)
             text = str(inspection.get("text") or "")
 
             if has_diamond_purchase_prompt(text):
-                if self._dismiss_safety_popup(adb_path, adb_port, instance_id, inspection):
+                if self._dismiss_safety_popup(adb_path, adb_serial, instance_id, inspection):
                     continue
                 raise RuntimeError("HARD BLOCK: diamond/gem purchase confirmation detected; no purchase control was tapped.")
-            if self._dismiss_safety_popup(adb_path, adb_port, instance_id, inspection):
+            if self._dismiss_safety_popup(adb_path, adb_serial, instance_id, inspection):
                 continue
 
             # Gather is the only tile-moving routine. It requires a visible,
@@ -310,7 +317,7 @@ class DirectADBExecutor:
             y = int(region["top"]) + int(region["height"]) // 2
             x = max(0, x + self._random.randint(-4, 4))
             y = max(0, y + self._random.randint(-4, 4))
-            self._tap(adb_path, adb_port, x, y)
+            self._tap(adb_path, adb_serial, x, y)
             taps.append({"label": region["label"], "x": x, "y": y, "confidence": region["confidence"],
                          "template_score": region.get("template_score")})
             record_execution_log(instance_id, CATALOG[routine_key][0], "INFO",
@@ -318,7 +325,7 @@ class DirectADBExecutor:
                 f"template {region.get('template_score') if region.get('template_score') is not None else 'not yet harvested'}.")
             self._sleep(self._random.uniform(0.8, 2.2))
 
-            after_png = self.harvester._capture_png(adb_path, adb_port)
+            after_png = self.harvester._capture_png(adb_path, adb_serial)
             after = self.harvester.inspect_live_frame(instance_id, after_png)
             if after["fingerprint"] == inspection["fingerprint"]:
                 raise RuntimeError(f"Screen did not change after tapping {region['label']}; stopping without marking routine complete.")

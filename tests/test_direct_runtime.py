@@ -111,7 +111,7 @@ class DirectRuntimeSafetyTests(unittest.TestCase):
         completed = CompletedProcess(
             ["adb.exe"], 0, stdout="", stderr=""
         )
-        with patch("app.runtime_worker.subprocess.run", return_value=completed) as run:
+        with patch("app.runtime_worker.run_hidden", return_value=completed) as run:
             executor._tap("C:/LDPlayer/adb.exe", 5555, 410, 286)
         self.assertEqual(
             run.call_args.args[0],

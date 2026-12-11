@@ -11,11 +11,13 @@ from typing import Any, Callable
 
 from .database import connect
 from .emulator_scanner import (
+    _adb_port_from_serial,
     find_adb_for_console,
     launch_ant_legion,
     launch_ldplayer_instance,
-    resolve_ldplayer_adb_port,
+    resolve_ldplayer_adb_serial,
 )
+from .process_utils import run_hidden
 from .execution_logs import record_execution_log
 from .network_guard import refresh_direct_pc_states
 from .runtime_worker import enqueue_due_tasks, start_direct_runtime, stop_direct_runtime
@@ -323,11 +325,10 @@ class RotationScheduler:
         if not console_path or not os.path.isfile(console_path):
             raise RuntimeError("The owning LDPlayer console executable is missing; slot state was not changed.")
         if console_path:
-            quit_result = subprocess.run(
+            quit_result = run_hidden(
                 [console_path, "quit", "--index", str(int(index))],
                 capture_output=True, text=True, encoding="utf-8", errors="replace",
                 timeout=25, check=False,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             if quit_result.returncode != 0:
                 raise RuntimeError((quit_result.stderr or quit_result.stdout or
@@ -382,13 +383,20 @@ class RotationScheduler:
                 launch_ldplayer_instance(console_path, index)
 
             adb_path = find_adb_for_console(console_path)
-            adb_port = resolve_ldplayer_adb_port(console_path, index, row["adb_port"])
-            game = launch_ant_legion(adb_path, adb_port, timeout=180,
-                log_event=lambda level, message: record_execution_log(instance_id, "Ant Legion Launch", level, message))
+            adb_serial = resolve_ldplayer_adb_serial(
+                console_path, index, adb_path=adb_path, known_serial=row["endpoint"],
+                timeout=45,
+            )
+            adb_port = _adb_port_from_serial(adb_serial)
+            if adb_port is None:
+                raise RuntimeError("Resolved LDPlayer ADB serial has no compatible host port.")
+            game = launch_ant_legion(adb_path, adb_serial, timeout=180,
+                log_event=lambda level, message: record_execution_log(instance_id, "Ant Legion Launch", level, message),
+                console_path=console_path, emulator_index=index)
             with connect() as db:
                 db.execute("""UPDATE android_instances SET status='online',emulator_state='running',
-                    adb_port=?,updated_at=? WHERE id=?""",
-                    (adb_port, datetime.now(timezone.utc).isoformat(), instance_id))
+                    adb_port=?,endpoint=?,updated_at=? WHERE id=?""",
+                    (adb_port, adb_serial, datetime.now(timezone.utc).isoformat(), instance_id))
                 guard = refresh_direct_pc_states(db)
             if not guard.get("connected"):
                 raise RuntimeError("Network Guard failed; no in-game ADB input was sent.")

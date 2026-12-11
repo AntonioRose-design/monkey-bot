@@ -17,8 +17,10 @@ from .database import connect
 from .alerts_webhook import send_discord_alert
 from .network_guard import refresh_direct_pc_states
 from .execution_logs import record_execution_log, get_execution_logs, clear_execution_logs
-from .emulator_scanner import (find_adb_for_console, resolve_ldplayer_adb_port,
-    capture_ldplayer_screen)
+from .emulator_scanner import (
+    _adb_port_from_serial, find_adb_for_console,
+    resolve_ldplayer_adb_serial, capture_ldplayer_screen,
+)
 
 router=APIRouter(tags=["automation"])
 NETWORK_REPORT_MAX_AGE_SECONDS=90
@@ -678,7 +680,7 @@ def get_screen(instance_id:str):
     """Return an Android-agent frame when available, otherwise capture LDPlayer on the host."""
     with connect() as db:
         row=db.execute("""SELECT i.id,i.name,i.emulator_engine,i.emulator_index,i.adb_port,
-                i.console_path,i.emulator_state,f.frame,f.mime_type,f.screen_state,
+                i.endpoint,i.console_path,i.emulator_state,f.frame,f.mime_type,f.screen_state,
                 f.width,f.height,f.captured_at,f.recognized_at
             FROM android_instances i
             LEFT JOIN instance_screen_frames f ON f.instance_id=i.id
@@ -696,8 +698,17 @@ def get_screen(instance_id:str):
         raise HTTPException(409,"Launch this emulator and wait until it is running before requesting a screen frame.")
     try:
         adb_path=find_adb_for_console(row["console_path"])
-        adb_port=resolve_ldplayer_adb_port(row["console_path"],int(row["emulator_index"]),row["adb_port"])
-        frame,width,height=capture_ldplayer_screen(adb_path,adb_port)
+        adb_serial=resolve_ldplayer_adb_serial(
+            row["console_path"],int(row["emulator_index"]),adb_path=adb_path,
+            known_serial=row["endpoint"],timeout=2,
+        )
+        frame,width,height=capture_ldplayer_screen(adb_path,adb_serial)
+        adb_port=_adb_port_from_serial(adb_serial)
+        with connect() as db:
+            db.execute(
+                "UPDATE android_instances SET endpoint=?,adb_port=?,updated_at=? WHERE id=?",
+                (adb_serial,adb_port,stamp(),instance_id),
+            )
     except FileNotFoundError as exc:
         raise HTTPException(409,str(exc)) from exc
     except TimeoutError as exc:

@@ -5,6 +5,7 @@ launching is an explicit API action and is currently supported for LDPlayer only
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -12,6 +13,8 @@ import subprocess
 import time
 from pathlib import Path
 from typing import Any, Callable
+
+from .process_utils import popen_hidden, run_hidden
 
 WINDOWS_ONLY = os.name == "nt"
 _VALID_PORT = re.compile(r"^\d{1,5}$")
@@ -24,10 +27,9 @@ def _quiet_flags() -> int:
 def _run_with_status(argv: list[str], timeout: int = 12) -> tuple[str, bool]:
     """Run a host command and preserve whether it completed successfully."""
     try:
-        result = subprocess.run(
+        result = run_hidden(
             argv, capture_output=True, text=True, encoding="utf-8",
             errors="replace", timeout=timeout, check=False,
-            creationflags=_quiet_flags(),
         )
     except (OSError, subprocess.TimeoutExpired):
         return "", False
@@ -109,6 +111,8 @@ def parse_adb_devices(output: str, adb_path: str) -> list[dict[str, Any]]:
             "emulator_state": "running" if running else "stopped",
             "status": "online" if running else "offline",
             "endpoint": serial,
+            "adb_serial": serial,
+            "adb_state": adb_state,
             "console_path": None,
         })
     return records
@@ -238,6 +242,7 @@ def _scan_ldplayer_filesystem() -> tuple[list[Path], dict[str, list[Path]]]:
             continue
 
     for root in search_roots.values():
+        _ensure_ldplayer_configs(root)
         try:
             children = list(root.iterdir())
         except OSError:
@@ -291,6 +296,193 @@ def _config_instance_index(path: Path) -> int | None:
     return int(match.group(1)) if match else None
 
 
+def ldplayer_config_path(console_path: str | Path, index: int) -> Path:
+    """Return the per-instance config path shared by LDPlayer 9 and 14."""
+    return Path(console_path).parent / "vms" / "config" / f"leidian{int(index)}.config"
+
+
+def ensure_ldplayer_adb_debug(
+    config_path: str | Path, *, require_existing: bool = False
+) -> bool:
+    """Set basicSettings.adbDebug to 1 (Open local connection), preserving other settings."""
+    path = Path(config_path)
+    if not path.is_file():
+        if require_existing:
+            raise FileNotFoundError(f"LDPlayer instance config was not found: {path}")
+        return False
+
+    original = path.read_text(encoding="utf-8", errors="replace")
+    try:
+        parsed = json.loads(original)
+    except (TypeError, ValueError):
+        parsed = None
+
+    updated = original
+    if isinstance(parsed, dict):
+        # LDPlayer builds have used both a literal dotted key and a nested section.
+        parsed["basicSettings.adbDebug"] = 1
+        section = parsed.get("basicSettings")
+        if isinstance(section, dict):
+            section["adbDebug"] = 1
+        updated = json.dumps(parsed, ensure_ascii=False, indent=2) + (
+            "\n" if original.endswith("\n") else ""
+        )
+    else:
+        dotted = re.compile(
+            r'(?P<prefix>["\']?basicSettings\.adbDebug["\']?\s*[:=]\s*)'
+            r'(?P<value>["\']?\d+["\']?)',
+            flags=re.IGNORECASE,
+        )
+        nested = re.compile(
+            r'(?P<prefix>["\']?basicSettings["\']?\s*:\s*\{[^}]*?'
+            r'["\']?adbDebug["\']?\s*:\s*)(?P<value>["\']?\d+["\']?)',
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+        match = dotted.search(original) or nested.search(original)
+        if match:
+            if match.group("value").strip('"\'') == "1":
+                return True
+            updated = (
+                original[:match.start("value")] + "1"
+                + original[match.end("value"):]
+            )
+        else:
+            stripped = original.rstrip()
+            if stripped.endswith("}"):
+                before = stripped[:-1].rstrip()
+                separator = "" if before.endswith("{") else ","
+                updated = before + separator + '\n  "basicSettings.adbDebug": 1\n}'
+                if original.endswith("\n"):
+                    updated += "\n"
+            elif stripped:
+                updated = stripped + '\nbasicSettings.adbDebug=1\n'
+            else:
+                updated = '"basicSettings.adbDebug": 1\n'
+
+    if updated != original:
+        path.write_text(updated, encoding="utf-8", newline="")
+    return True
+
+
+def ensure_ldplayer_instance_adb_debug(
+    console_path: str | Path, index: int, *, require_existing: bool = False
+) -> bool:
+    return ensure_ldplayer_adb_debug(
+        ldplayer_config_path(console_path, index), require_existing=require_existing
+    )
+
+
+def _ensure_ldplayer_configs(install_root: Path) -> None:
+    """Enable ADB on every existing per-instance config in one LDPlayer installation."""
+    candidates = [install_root]
+    try:
+        candidates.extend(child for child in install_root.iterdir() if child.is_dir())
+    except OSError:
+        pass
+    for candidate in candidates:
+        config_dir = candidate / "vms" / "config"
+        try:
+            config_files = list(config_dir.glob("leidian*.config"))
+        except OSError:
+            continue
+        for config_file in config_files:
+            try:
+                ensure_ldplayer_adb_debug(config_file)
+            except OSError:
+                # Discovery stays available on read-only installs; launch reports failures.
+                continue
+
+
+def _adb_port_from_serial(serial: str | None) -> int | None:
+    """Extract the host-side port represented by a confirmed ADB serial."""
+    if not serial:
+        return None
+    tcp = re.fullmatch(r"127\.0\.0\.1:(\d{1,5})", str(serial))
+    emulator = re.fullmatch(r"emulator-(\d{1,5})", str(serial))
+    raw = tcp.group(1) if tcp else (
+        str(int(emulator.group(1)) + 1) if emulator else None
+    )
+    if not raw:
+        return None
+    port = int(raw)
+    return port if 1 <= port <= 65535 else None
+
+
+def ldplayer_expected_adb_serials(index: int) -> tuple[str, str]:
+    """Return supported serial candidates; callers must verify one through adb devices."""
+    slot = int(index)
+    if slot < 0:
+        raise ValueError("LDPlayer index must be zero or greater.")
+    return (
+        f"emulator-{5554 + slot * 2}",
+        f"127.0.0.1:{5555 + slot * 2}",
+    )
+
+
+def _matching_ldplayer_adb_serial(
+    adb_records: list[dict[str, Any]], index: int, known_serial: str | None = None
+) -> str | None:
+    by_serial = {str(row.get("endpoint")): row for row in adb_records}
+    candidates = list(ldplayer_expected_adb_serials(index))
+    if known_serial in candidates:
+        candidates.remove(known_serial)
+        candidates.insert(0, known_serial)
+    for candidate in candidates:
+        row = by_serial.get(candidate)
+        if row and row.get("adb_state") == "device":
+            return candidate
+    return None
+
+
+def resolve_ldplayer_adb_serial(
+    console_path: str,
+    index: int,
+    adb_path: str | None = None,
+    known_serial: str | None = None,
+    timeout: int = 30,
+) -> str:
+    """Resolve a running slot to its real, attached serial using its bundled ADB."""
+    adb = Path(adb_path) if adb_path else Path(find_adb_for_console(console_path))
+    if adb.name.lower() not in {"adb.exe", "adb"} or not adb.is_file():
+        raise FileNotFoundError(
+            "A verified ADB executable is required for this LDPlayer installation."
+        )
+
+    candidates = ldplayer_expected_adb_serials(index)
+    deadline = time.monotonic() + max(0, min(int(timeout), 240))
+    connect_attempted = False
+    while True:
+        output = _run([str(adb), "devices", "-l"], timeout=5)
+        records = parse_adb_devices(output, str(adb))
+        serial = _matching_ldplayer_adb_serial(records, int(index), known_serial)
+        if serial:
+            return serial
+
+        # A TCP ADB listener may not appear until explicitly connected. The
+        # candidate is still accepted only after it reappears as "device".
+        tcp_candidate = candidates[1]
+        if not connect_attempted:
+            connect_attempted = True
+            try:
+                run_hidden(
+                    [str(adb), "connect", tcp_candidate],
+                    capture_output=True, text=True, encoding="utf-8",
+                    errors="replace", timeout=5, check=False,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+            continue
+
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(1)
+
+    raise RuntimeError(
+        f"LDPlayer index {int(index)} has no attached ADB device. "
+        f"Expected one of: {', '.join(candidates)}."
+    )
+
+
 def _ldplayer_installation_records_with_status(
     consoles: list[Path],
 ) -> tuple[list[dict[str, Any]], set[int], set[str]]:
@@ -314,20 +506,36 @@ def _ldplayer_installation_records_with_status(
         console = candidates[0] if candidates else None
         if console is None:
             continue
+        _ensure_ldplayer_configs(console.parent)
 
         output, command_succeeded = _run_with_status([str(console), "list2"])
         if command_succeeded:
             scanned_console_paths.add(str(console.resolve()).lower())
 
         listed: dict[int, dict[str, Any]] = {}
+        adb_path = console.parent / "adb.exe"
         for record in parse_ldconsole_list2(output, str(console)):
             index = int(record["emulator_index"])
             # A list2 row is real only while its matching VM disk directory exists.
             vm_directory = console.parent / "vms" / f"leidian{index}"
             if not vm_directory.is_dir():
                 continue
-            port = _ldplayer_adb_port(console, index)
+            try:
+                ensure_ldplayer_instance_adb_debug(console, index)
+            except OSError:
+                pass
+            serial = None
+            if record.get("emulator_state") == "running" and adb_path.is_file():
+                try:
+                    serial = resolve_ldplayer_adb_serial(
+                        str(console), index, adb_path=str(adb_path), timeout=0
+                    )
+                except (OSError, RuntimeError, subprocess.TimeoutExpired):
+                    serial = None
+            port = _adb_port_from_serial(serial)
             record["adb_port"] = port
+            record["adb_serial"] = serial
+            record["endpoint"] = serial
             record["console_path"] = str(console)
             listed[index] = record
             if port:
@@ -367,10 +575,14 @@ def scan_host_emulators_with_status() -> tuple[list[dict[str, Any]], set[str]]:
     )
     discovered: list[dict[str, Any]] = list(ldplayer_records)
 
+    ldplayer_serials = {
+        str(record.get("endpoint")) for record in ldplayer_records
+        if record.get("endpoint")
+    }
     adb_paths = _find_executables(("adb.exe", "HD-Adb.exe"))
     for adb in adb_paths:
         for record in parse_adb_devices(_run([str(adb), "devices", "-l"]), str(adb)):
-            if record["adb_port"] in ld_ports:
+            if record.get("endpoint") in ldplayer_serials or record["adb_port"] in ld_ports:
                 continue
             discovered.append(record)
 
@@ -392,21 +604,23 @@ def launch_ldplayer_instance(console_path: str, index: int) -> None:
         raise ValueError("The selected executable is not an LDPlayer console.")
     if not console.is_file():
         raise FileNotFoundError("The discovered LDPlayer console executable is no longer available.")
-    subprocess.Popen(
+    ensure_ldplayer_instance_adb_debug(console, int(index), require_existing=True)
+    popen_hidden(
         [str(console), "launch", "--index", str(int(index))],
         cwd=str(console.parent), shell=False, close_fds=True,
-        creationflags=_quiet_flags(),
     )
 
 
 
 def launch_ant_legion(
     adb_path: str,
-    adb_port: int,
+    adb_serial: str | int,
     timeout: int = 120,
     log_event: Callable[[str, str], None] | None = None,
+    console_path: str | None = None,
+    emulator_index: int | None = None,
 ) -> dict[str, Any]:
-    """Wait for ADB and Android boot, log the five-second cooldown, then open Ant Legion."""
+    """Wait for a confirmed ADB serial, stabilize Android, then open Ant Legion."""
     def emit(level: str, message: str) -> None:
         if log_event:
             try:
@@ -414,38 +628,43 @@ def launch_ant_legion(
             except Exception:
                 pass
 
-    if not 1 <= int(adb_port) <= 65535:
-        emit("ERROR", "Invalid ADB TCP port; Ant Legion startup was stopped.")
-        raise ValueError("A valid ADB port is required to launch Ant Legion.")
+    # Check the instance config even when the VM was already running before
+    # this app-launch request; the setting is required for the local ADB bridge.
+    if console_path and emulator_index is not None:
+        ensure_ldplayer_instance_adb_debug(
+            console_path, int(emulator_index), require_existing=True
+        )
+
+    # Integer input remains supported for older callers; new paths pass a
+    # serial that was explicitly verified in the owning install's adb devices.
+    if isinstance(adb_serial, int):
+        serial = f"127.0.0.1:{int(adb_serial)}"
+    else:
+        serial = str(adb_serial).strip()
+    if not (
+        re.fullmatch(r"emulator-\d{4,5}", serial)
+        or re.fullmatch(r"127\.0\.0\.1:\d{1,5}", serial)
+    ):
+        emit("ERROR", "Invalid or unverified ADB serial; Ant Legion startup was stopped.")
+        raise ValueError("A verified LDPlayer ADB serial is required.")
+
     adb = Path(adb_path)
     if adb.name.lower() not in {"adb.exe", "adb"} or not adb.is_file():
         emit("ERROR", "A verified ADB executable was not found for this LDPlayer installation.")
         raise FileNotFoundError("A verified ADB executable is required.")
-    serial = f"127.0.0.1:{int(adb_port)}"
-    emit("INFO", f"Connecting ADB to {serial}.")
-    try:
-        subprocess.run(
-            [str(adb), "connect", serial], capture_output=True, text=True,
-            encoding="utf-8", errors="replace", timeout=8, check=False,
-            creationflags=_quiet_flags(),
-        )
-        emit("INFO", f"ADB connect command sent to {serial}.")
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        emit("WARN", f"ADB connect command reported a transient issue: {exc}")
 
     def run(*args: str, command_timeout: int = 8) -> str:
-        result = subprocess.run(
+        result = run_hidden(
             [str(adb), "-s", serial, *args], capture_output=True, text=True,
-            encoding="utf-8", errors="replace", timeout=command_timeout,
-            check=False, creationflags=_quiet_flags(),
+            encoding="utf-8", errors="replace", timeout=command_timeout, check=False,
         )
-        return (result.stdout or "") + chr(10) + (result.stderr or "")
+        return (result.stdout or "") + "\n" + (result.stderr or "")
 
     deadline = time.monotonic() + max(15, min(int(timeout), 240))
     ready = False
     while time.monotonic() < deadline:
         try:
-            ready = "device" in run("get-state", command_timeout=4).split()
+            ready = run("get-state", command_timeout=4).strip().lower() == "device"
         except (OSError, subprocess.TimeoutExpired):
             ready = False
         if ready:
@@ -455,9 +674,8 @@ def launch_ant_legion(
     if not ready:
         emit("ERROR", "LDPlayer started, but its ADB device did not become ready before the timeout.")
         raise TimeoutError("LDPlayer started, but its ADB device did not become ready in time.")
-    emit("INFO", "ADB is ready; waiting for Android boot_completed.");
 
-    # Android can accept ADB commands before the launcher and package manager settle.
+    emit("INFO", "ADB is ready; waiting for Android boot_completed.")
     booted = False
     while time.monotonic() < deadline:
         try:
@@ -475,6 +693,34 @@ def launch_ant_legion(
     emit("INFO", "Android boot complete; starting the required 5-second stabilization cooldown.")
     time.sleep(5)
     emit("SUCCESS", "5-second Android stabilization cooldown complete.")
+
+    # Prefer LDPlayer's native runapp, then fall back to an ADB package launch.
+    if console_path and emulator_index is not None:
+        try:
+            native = run_hidden(
+                [str(Path(console_path)), "runapp", "--index", str(int(emulator_index)),
+                 "--packagename", "com.global.antgame"],
+                capture_output=True, text=True, encoding="utf-8",
+                errors="replace", timeout=20, check=False,
+            )
+            native_output = (native.stdout or "") + "\n" + (native.stderr or "")
+            failed = re.search(
+                r"\b(fail(?:ed|ure)?|error|not found)\b", native_output, re.IGNORECASE
+            )
+            if native.returncode == 0 and not failed:
+                emit("SUCCESS", "Ant Legion opened through LDPlayer's native runapp command.")
+                return {
+                    "serial": serial, "package": "com.global.antgame",
+                    "launched": True, "launcher": "ldconsole",
+                }
+            emit(
+                "WARN",
+                "LDPlayer native runapp did not succeed; using ADB fallback: "
+                + native_output.strip()[:250],
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            emit("WARN", f"LDPlayer native runapp unavailable; using ADB fallback: {exc}")
+
     emit("INFO", "Scanning installed Android packages for Ant Legion.")
     package_output = run("shell", "pm", "list", "packages", command_timeout=15)
     packages = sorted({
@@ -493,23 +739,28 @@ def launch_ant_legion(
         raise RuntimeError("Ant Legion package was not identified unambiguously on this emulator.")
     emit("SUCCESS", f"Ant Legion package identified: {package}.")
     emit("INFO", "Opening Ant Legion launcher activity through ADB.")
-    launched = run("shell", "monkey", "-p", package, "-c",
-                   "android.intent.category.LAUNCHER", "1", command_timeout=20)
+    launched = run(
+        "shell", "monkey", "-p", package, "-c",
+        "android.intent.category.LAUNCHER", "1", command_timeout=20,
+    )
     if "No activities found" in launched or "monkey aborted" in launched.lower():
         emit("ERROR", f"Android could not launch {package}: {launched.strip()[:400]}")
         raise RuntimeError("Android did not find a launchable Ant Legion activity.")
     emit("SUCCESS", f"Ant Legion launch command accepted for {package}.")
-    return {"serial": serial, "package": package, "launched": True}
-
+    return {"serial": serial, "package": package, "launched": True, "launcher": "adb"}
 
 
 def find_adb_for_console(console_path: str) -> str:
-    """Find ADB shipped beside LDPlayer before considering PATH discoveries."""
+    """Find ADB bundled with the owning LDPlayer install before considering PATH."""
     console = Path(console_path)
-    candidates = [console.parent / "adb.exe", console.parent / "adb" / "adb.exe"]
+    candidates = [
+        console.parent / "adb.exe",
+        console.parent / "adb" / "adb.exe",
+        console.parent.parent / "adb.exe",
+    ]
     for candidate in candidates:
         if candidate.is_file():
-            return str(candidate)
+            return str(candidate.resolve())
     path_adb = shutil.which("adb.exe") or shutil.which("adb")
     if path_adb:
         return str(Path(path_adb).resolve())
@@ -519,38 +770,39 @@ def find_adb_for_console(console_path: str) -> str:
     raise FileNotFoundError("ADB executable for this LDPlayer installation was not found.")
 
 
-def resolve_ldplayer_adb_port(console_path: str, index: int, known_port: int | None = None) -> int:
-    """Use the discovered port, or ask LDPlayer for this instance's ADB port."""
-    if known_port and 1 <= int(known_port) <= 65535:
-        return int(known_port)
-    port = _ldplayer_adb_port(Path(console_path), int(index))
+def resolve_ldplayer_adb_port(
+    console_path: str, index: int, known_port: int | None = None
+) -> int:
+    """Compatibility wrapper returning the TCP port represented by a confirmed ADB serial."""
+    serial = resolve_ldplayer_adb_serial(console_path, index)
+    port = _adb_port_from_serial(serial)
     if not port:
-        raise RuntimeError("LDPlayer did not report an ADB TCP port for this instance.")
+        raise RuntimeError("The resolved LDPlayer ADB serial did not contain a valid port.")
     return port
 
 
-
 def capture_ldplayer_screen(
-    adb_path: str, adb_port: int, max_width: int = 480, timeout: int = 15
+    adb_path: str, adb_serial: str | int, max_width: int = 480, timeout: int = 15
 ) -> tuple[bytes, int, int]:
-    """Capture one ADB PNG frame and return a width-limited JPEG for browser preview."""
-    if not 1 <= int(adb_port) <= 65535:
-        raise ValueError("A valid ADB TCP port is required for screen capture.")
+    """Capture a PNG frame with the exact serial and return a width-limited JPEG."""
+    if isinstance(adb_serial, int):
+        serial = f"127.0.0.1:{int(adb_serial)}"
+    else:
+        serial = str(adb_serial).strip()
+    if not (
+        re.fullmatch(r"emulator-\d{4,5}", serial)
+        or re.fullmatch(r"127\.0\.0\.1:\d{1,5}", serial)
+    ):
+        raise ValueError("A verified ADB serial is required for screen capture.")
+
     adb = Path(adb_path)
     if adb.name.lower() not in {"adb.exe", "adb"} or not adb.is_file():
         raise FileNotFoundError("A verified ADB executable is required for screen capture.")
-    serial = f"127.0.0.1:{int(adb_port)}"
 
     try:
-        subprocess.run(
-            [str(adb), "connect", serial], capture_output=True, text=True,
-            encoding="utf-8", errors="replace", timeout=5, check=False,
-            creationflags=_quiet_flags(),
-        )
-        result = subprocess.run(
+        result = run_hidden(
             [str(adb), "-s", serial, "exec-out", "screencap", "-p"],
             capture_output=True, timeout=timeout, check=False,
-            creationflags=_quiet_flags(),
         )
     except subprocess.TimeoutExpired as exc:
         raise TimeoutError("ADB screen capture timed out.") from exc
@@ -559,7 +811,11 @@ def capture_ldplayer_screen(
 
     png_bytes = result.stdout or b""
     if result.returncode != 0 or not png_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
-        detail = (result.stderr or b"").decode("utf-8", errors="replace").strip()
+        raw_error = result.stderr or b""
+        detail = (
+            raw_error.decode("utf-8", errors="replace")
+            if isinstance(raw_error, bytes) else str(raw_error)
+        ).strip()
         raise RuntimeError(detail[:300] or "ADB did not return a valid PNG screen frame.")
 
     try:
