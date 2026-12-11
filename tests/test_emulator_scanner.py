@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 from app.emulator_scanner import parse_adb_devices, parse_ldconsole_list2
 
