@@ -98,6 +98,20 @@ TEMPLATE_CONFIDENCE_MINIMUM = 0.52
 # Only routines with a deterministic visible-control path are enabled here.
 # The remaining catalog routines stay queued-but-blocked with an explicit reason
 # rather than guessing screen coordinates or spending premium currency.
+def shield_timer_seconds(screen_text: str) -> int | None:
+    text = str(screen_text or "").casefold()
+    hour_match = re.search(r"\\b(\\d+)\\s*h(?:ours?)?\\b", text)
+    minute_match = re.search(r"\\b(\\d+)\\s*m(?:in(?:ute)?s?)?\\b", text)
+    if hour_match or minute_match:
+        hours = int(hour_match.group(1)) if hour_match else 0
+        minutes = int(minute_match.group(1)) if minute_match else 0
+        return hours * 3600 + minutes * 60
+    clock_match = re.search(r"\\b(\\d{1,3}):(\\d{2})\\b", text)
+    if clock_match:
+        return int(clock_match.group(1)) * 60 + int(clock_match.group(2))
+    return None
+
+
 def routine_action_plan(routine_key: str, options: dict, screen_text: str = "") -> list[tuple[str, ...]] | None:
     if routine_key in {"daily_login_rewards", "base_rewards", "quest_rewards",
                        "alliance_tasks", "collect_resources", "rank_rewards"}:
@@ -116,7 +130,11 @@ def routine_action_plan(routine_key: str, options: dict, screen_text: str = "") 
             return None
         return [("Train",), (tier,), (troop_type,), ("Train",)]
     if routine_key == "shield":
-        return [("Shield",)] if options.get("auto_shield") is True else None
+        if options.get("auto_shield") is not True:
+            return None
+        threshold = int(options.get("auto_shield_below_minutes", 30)) * 60
+        timer_seconds = shield_timer_seconds(screen_text)
+        return [("Shield",)] if timer_seconds is not None and timer_seconds <= threshold else None
     if routine_key == "heal_wounded":
         if not options.get("healing_pool_only") or not options.get("block_diamond_spend"):
             return None
