@@ -41,9 +41,9 @@ class AutomationTests(unittest.TestCase):
         return inst
     def set_rule(self,key,opts=None,cooldown=12):
         return self.client.put("/api/nests/nest-1/routines",headers=self.headers,json={"routines":[{"routine_key":key,"enabled":True,"cooldown_hours":cooldown,"sub_options":opts or {}}]})
-    def test_catalog_contains_all_27_safe_defaults(self):
+    def test_catalog_contains_all_28_safe_defaults(self):
         result=self.client.get("/api/nests/nest-1/routines",headers=self.headers)
-        self.assertEqual(result.status_code,200);self.assertEqual(result.json()["routine_count"],27)
+        self.assertEqual(result.status_code,200);self.assertEqual(result.json()["routine_count"],28)
         by_key={x["routine_key"]:x for x in result.json()["routines"]}
         self.assertTrue(by_key["gather_resources"]["sub_options"]["collection_tile_guard"])
         self.assertEqual(by_key["snail"]["group"],"Ants & Troops")
@@ -51,8 +51,26 @@ class AutomationTests(unittest.TestCase):
         self.assertEqual(by_key["pheromone"]["group"],"Ants & Troops")
         self.assertEqual(by_key["dark_cavern"]["group"],"World Map & Combat")
         self.assertTrue(by_key["in_game_quiz"]["sub_options"]["verified_answer_lookup_only"])
+    def test_arena_and_daily_quest_defaults_and_locked_spend_guards(self):
+        self.assertEqual(len(CATALOG), 28)
+        arena = safe_options("arena", {})
+        self.assertTrue(arena["queen_legion_war_enabled"])
+        self.assertTrue(arena["specialized_duel_enabled"])
+        self.assertFalse(arena["queen_legion_combat_enabled"])
+        self.assertTrue(arena["exchange_shop_free_token_only"])
+        daily = safe_options("daily_quest", {})
+        self.assertTrue(daily["claim_milestone_chests"])
+        self.assertTrue(daily["block_diamond_spend"])
+        self.assertTrue(daily["skip_buy_box"])
+        with self.assertRaises(HTTPException):
+            safe_options("arena", {"exchange_shop_free_token_only": False})
+        with self.assertRaises(HTTPException):
+            safe_options("daily_quest", {"block_diamond_spend": False})
+        with self.assertRaises(HTTPException):
+            safe_options("daily_quest", {"skip_buy_box": False})
+
     def test_desktop_game_specific_options_are_validated_and_100_percent_quiz_is_locked(self):
-        self.assertEqual(len(CATALOG), 27)
+        self.assertEqual(len(CATALOG), 28)
         train = safe_options("train_ants", {"troop_tier": "T14", "troop_type": "Mover"})
         self.assertEqual((train["troop_tier"], train["troop_type"]), ("T14", "Mover"))
         hatch = safe_options("hatch_special_ants", {"hatch_tier": "Superior"})
@@ -81,7 +99,7 @@ class AutomationTests(unittest.TestCase):
                     safe_options(key, options)
                 self.assertEqual(getattr(caught.exception, "status_code", None), 422)
 
-    def test_unassigned_ldplayer_can_load_and_save_its_own_27_routine_profile(self):
+    def test_unassigned_ldplayer_can_load_and_save_its_own_28_routine_profile(self):
         instance=self.client.post("/api/instances",headers=self.headers,json={"name":"[LD9] Ants052026"}).json()
         with connect() as db:
             db.execute("""UPDATE android_instances SET emulator_engine='LDPlayer',
@@ -90,14 +108,14 @@ class AutomationTests(unittest.TestCase):
         url="/api/instances/"+instance["id"]+"/routines"
         initial=self.client.get(url,headers=self.headers)
         self.assertEqual(initial.status_code,200,initial.text)
-        self.assertEqual(initial.json()["routine_count"],27)
+        self.assertEqual(initial.json()["routine_count"],28)
         self.assertEqual(initial.json()["nest_id"],"instance:"+instance["id"])
         with connect() as db:
             persisted=db.execute("SELECT COUNT(*) AS total FROM nest_routine_profiles WHERE nest_id=?",
                                   ("instance:"+instance["id"],)).fetchone()["total"]
             rules=db.execute("SELECT COUNT(*) AS total FROM nest_execution_rules WHERE nest_id=?",
                              ("instance:"+instance["id"],)).fetchone()["total"]
-        self.assertEqual(persisted,27)
+        self.assertEqual(persisted,28)
         self.assertEqual(rules,1)
         saved=self.client.put(url,headers=self.headers,json={"routines":[{
             "routine_key":"daily_login_rewards","enabled":True,"cooldown_hours":6,"sub_options":{}
@@ -108,7 +126,7 @@ class AutomationTests(unittest.TestCase):
         self.assertTrue(routine["enabled"])
         self.assertEqual(routine["cooldown_hours"],6)
 
-    def test_non_ldplayer_instance_can_load_and_save_its_own_27_routine_profile(self):
+    def test_non_ldplayer_instance_can_load_and_save_its_own_28_routine_profile(self):
         instance = self.client.post(
             "/api/instances", headers=self.headers, json={"name": "SM-G973N"},
         ).json()
@@ -121,7 +139,7 @@ class AutomationTests(unittest.TestCase):
         url = "/api/instances/" + instance["id"] + "/routines"
         initial = self.client.get(url, headers=self.headers)
         self.assertEqual(initial.status_code, 200, initial.text)
-        self.assertEqual(initial.json()["routine_count"], 27)
+        self.assertEqual(initial.json()["routine_count"], 28)
         self.assertEqual(initial.json()["nest_id"], "instance:" + instance["id"])
 
         saved = self.client.put(url, headers=self.headers, json={"routines": [{
