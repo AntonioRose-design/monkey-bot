@@ -342,6 +342,20 @@ def put_routines(nest_id:str,payload:RoutineUpdate):
         return _persist_routine_profile(db,nest_id,account,payload)
 
 
+def _ensure_instance_profile(db, instance_id: str, instance_name: str) -> str:
+    profile_key = "instance:" + instance_id
+    ts = stamp()
+    for routine_key, (_label, _group, defaults) in CATALOG.items():
+        db.execute("""INSERT OR IGNORE INTO nest_routine_profiles
+            (nest_id,routine_key,enabled,sub_options_json,cooldown_hours,updated_at)
+            VALUES(?,?,0,?,24,?)""",
+            (profile_key,routine_key,json.dumps(defaults,separators=(",",":")),ts))
+    db.execute("""INSERT OR IGNORE INTO nest_execution_rules(nest_id,execution_rules_json,updated_at)
+        VALUES(?,?,?)""",
+        (profile_key,json.dumps(DEFAULT_EXECUTION_RULES,separators=(",",":")),ts))
+    return profile_key
+
+
 @router.get("/api/instances/{instance_id}/routines")
 def get_instance_routines(instance_id: str):
     with connect() as db:
@@ -349,7 +363,8 @@ def get_instance_routines(instance_id: str):
             WHERE id=? AND emulator_engine='LDPlayer' AND emulator_index IS NOT NULL""",(instance_id,)).fetchone()
         if not instance:
             raise HTTPException(404,"Discovered LDPlayer instance not found")
-        return profile_data(db,"instance:"+instance_id,{"label":instance["name"]})
+        profile_key=_ensure_instance_profile(db,instance_id,instance["name"])
+        return profile_data(db,profile_key,{"label":instance["name"]})
 
 
 @router.put("/api/instances/{instance_id}/routines")
@@ -359,7 +374,8 @@ def put_instance_routines(instance_id: str,payload: RoutineUpdate):
             WHERE id=? AND emulator_engine='LDPlayer' AND emulator_index IS NOT NULL""",(instance_id,)).fetchone()
         if not instance:
             raise HTTPException(404,"Discovered LDPlayer instance not found")
-        return _persist_routine_profile(db,"instance:"+instance_id,{"label":instance["name"]},payload)
+        profile_key=_ensure_instance_profile(db,instance_id,instance["name"])
+        return _persist_routine_profile(db,profile_key,{"label":instance["name"]},payload)
 
 
 @router.get("/api/logs")
