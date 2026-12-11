@@ -133,7 +133,7 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         self.assertIn("monkeybot.ico", launcher)
         self.assertIn("Up to Date", html)
         self.assertIn("/api/desktop/build", html)
-        self.assertIn("scrollHeight-logPanel.scrollTop-logPanel.clientHeight<48", html)
+        self.assertIn("scrollHeight-logPanel.scrollTop-logPanel.clientHeight)<48", html)
         self.assertIn("AUTO-SCROLL", html)
         self.assertIn("/favicon.png", html)
         self.assertIn("monkeybot.ico", shortcut_script)
