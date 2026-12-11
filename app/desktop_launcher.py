@@ -44,6 +44,79 @@ from urllib.parse import quote
 HOST = "127.0.0.1"
 PORT = 8000
 BASE_URL = f"http://{HOST}:{PORT}"
+_WINDOW_ICON_HANDLE = None
+
+
+def _quiet_flags() -> int:
+    return getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+
+
+def _git_command(root: Path, *args: str, timeout: float) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["git", *args], cwd=str(root), capture_output=True, text=True,
+        encoding="utf-8", errors="replace", timeout=timeout, check=False,
+        creationflags=_quiet_flags(),
+    )
+
+
+def _auto_update_repository(root: Path, timeout_seconds: float = 5.0) -> tuple[str, str]:
+    """Fast-forward from origin/main, falling back to the installed checkout offline."""
+    commit_hash = "unknown"
+    try:
+        current = _git_command(root, "rev-parse", "--short", "HEAD", timeout=0.75)
+        if current.returncode == 0 and current.stdout.strip():
+            commit_hash = current.stdout.strip()[:12]
+    except (OSError, subprocess.TimeoutExpired):
+        return commit_hash, "Offline · Cached"
+    try:
+        pull = _git_command(root, "pull", "--ff-only", "origin", "main", timeout=timeout_seconds)
+    except (OSError, subprocess.TimeoutExpired):
+        return commit_hash, "Offline · Cached"
+    if pull.returncode != 0:
+        return commit_hash, "Update Skipped · Cached"
+    try:
+        updated = _git_command(root, "rev-parse", "--short", "HEAD", timeout=0.75)
+        if updated.returncode == 0 and updated.stdout.strip():
+            commit_hash = updated.stdout.strip()[:12]
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return commit_hash, "Up to Date"
+
+
+def _apply_windows_window_icon(icon_path: Path) -> None:
+    """Apply the .ico to both Win32 window icon slots after pywebview shows."""
+    global _WINDOW_ICON_HANDLE
+    if os.name != "nt" or not icon_path.is_file():
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        user32.LoadImageW.argtypes = [
+            wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT,
+            ctypes.c_int, ctypes.c_int, wintypes.UINT,
+        ]
+        user32.LoadImageW.restype = wintypes.HANDLE
+        icon_handle = user32.LoadImageW(None, str(icon_path), 1, 0, 0, 0x00000010 | 0x00000040)
+        if not icon_handle:
+            return
+        _WINDOW_ICON_HANDLE = icon_handle
+        enum_proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        current_pid = os.getpid()
+        def apply_to_window(hwnd, _lparam):
+            process_id = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(process_id))
+            if process_id.value == current_pid:
+                user32.SendMessageW(hwnd, 0x0080, 1, icon_handle)
+                user32.SendMessageW(hwnd, 0x0080, 0, icon_handle)
+                return False
+            return True
+        callback = enum_proc(apply_to_window)
+        user32.EnumWindows(callback, 0)
+    except Exception:
+        logging.getLogger(__name__).exception("Could not apply the MonkeyBot Desktop window icon.")
 
 
 def repository_root() -> Path:
@@ -170,6 +243,7 @@ def _launch_browser_fallback(url: str, root: Path) -> None:
                 cwd=str(root),
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
+                creationflags=_quiet_flags(),
             )
             break
         except OSError:
@@ -204,6 +278,11 @@ def run_desktop() -> int:
         _show_error(message, log_path)
         return 3
 
+    commit_hash, update_status = _auto_update_repository(root, timeout_seconds=5.0)
+    os.environ["MONKEY_BOT_DESKTOP_COMMIT"] = commit_hash
+    os.environ["MONKEY_BOT_DESKTOP_UPDATE_STATUS"] = update_status
+    logging.info("Desktop startup update: %s · commit %s", update_status, commit_hash)
+
     token = _configure_environment(root)
     app_url = desktop_url(token)
 
@@ -235,7 +314,8 @@ def run_desktop() -> int:
         if webview is not None:
             try:
                 logging.info("Starting native pywebview desktop window.")
-                webview.create_window(
+                icon_path = root / "assets" / "monkeybot.ico"
+                window = webview.create_window(
                     "MonkeyBot Desktop",
                     app_url,
                     width=1660,
@@ -247,6 +327,8 @@ def run_desktop() -> int:
                     easy_drag=False,
                     js_api=DesktopWindowApi(),
                 )
+                if os.name == "nt":
+                    window.events.shown += lambda: _apply_windows_window_icon(icon_path)
                 webview.start(debug=False)
             except Exception:
                 logging.exception("pywebview failed; falling back to Edge/Chrome app mode.")
