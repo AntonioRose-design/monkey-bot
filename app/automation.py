@@ -383,17 +383,26 @@ def claim_task(task_id:str,payload:ClaimInput):
         if due and due>current: raise HTTPException(409,"Task is waiting for retry window")
         if task["instance_id"]!=payload.instance_id: raise HTTPException(409,"Task belongs to a different emulator instance")
         assigned=db.execute("SELECT status,bot_enabled FROM android_instances WHERE id=?",(payload.instance_id,)).fetchone()
-        if not assigned or assigned["status"]!="online": raise HTTPException(409,"Assigned emulator is not online")
-        if not assigned["bot_enabled"]: raise HTTPException(409,"Bot is stopped for this emulator slot.")
+        if not assigned or assigned["status"]!="online":
+            record_execution_log(task["instance_id"],CATALOG[task["routine_key"]][0],"WARN","Routine claim rejected: assigned emulator is offline.")
+            raise HTTPException(409,"Assigned emulator is not online")
+        if not assigned["bot_enabled"]:
+            record_execution_log(task["instance_id"],CATALOG[task["routine_key"]][0],"WARN","Routine claim rejected: Start Bot is off for this slot.")
+            raise HTTPException(409,"Bot is stopped for this emulator slot.")
         network=db.execute("SELECT connected,checked_at FROM network_guard_states WHERE instance_id=?",(payload.instance_id,)).fetchone()
         network_checked=parse_time(network["checked_at"]) if network else None
         network_age=(current-network_checked).total_seconds() if network_checked else None
         if not network or not network["connected"] or network_age is None or network_age < 0 or network_age > NETWORK_REPORT_MAX_AGE_SECONDS:
+            record_execution_log(task["instance_id"],"Network Guard","WARN","Routine claim blocked: network verification is missing, disconnected, or stale.")
             raise HTTPException(409,"Network guard is not freshly verified healthy; slot tasks remain paused.")
         rule=db.execute("SELECT * FROM nest_routine_profiles WHERE nest_id=? AND routine_key=?",(task["nest_id"],task["routine_key"])).fetchone()
-        if not rule or not rule["enabled"]: raise HTTPException(409,"Routine is disabled or missing")
+        if not rule or not rule["enabled"]:
+            record_execution_log(task["instance_id"],CATALOG[task["routine_key"]][0],"WARN","Routine claim rejected: routine is disabled or missing.")
+            raise HTTPException(409,"Routine is disabled or missing")
         last=parse_time(rule["last_run_at"])
-        if last and current<last+timedelta(hours=int(rule["cooldown_hours"])): raise HTTPException(409,"Routine cooldown has not elapsed")
+        if last and current<last+timedelta(hours=int(rule["cooldown_hours"])):
+            record_execution_log(task["instance_id"],CATALOG[task["routine_key"]][0],"INFO","Routine skipped because its cooldown has not elapsed.")
+            raise HTTPException(409,"Routine cooldown has not elapsed")
         opts=dict(CATALOG[task["routine_key"]][2])
         try: opts.update(json.loads(rule["sub_options_json"] or "{}"))
         except (ValueError,TypeError): pass
@@ -447,7 +456,10 @@ def task_heartbeat(task_id:str,payload:AgentInput):
                 else:
                     db.execute("UPDATE automation_tasks SET lease_expires_at=?,updated_at=? WHERE id=?",
                         (lease,current.isoformat(),task_id))
-    if error: raise HTTPException(409,error)
+    if error:
+        if task:
+            record_execution_log(task["instance_id"],"Task Heartbeat","WARN",error)
+        raise HTTPException(409,error)
     return {"task_id":task_id,"lease_expires_at":lease}
 
 @router.post("/api/tasks/{task_id}/complete")
