@@ -21,7 +21,7 @@ def anchor_to_pixel(anchor:dict[str,float],image_width:int,image_height:int)->tu
 def has_spend_hazard(text:str,regions:list[dict[str,Any]])->bool:
  content=str(text or "").casefold()
  if re.search(r"\b(diamond|diamonds|gem|gems)\b|💎",content) and re.search(r"\b(confirm|purchase|buy|spend|cost|pay|insufficient)\b",content):return True
- return any(str(x.get("label") or "") in UNSAFE_EXPLORATION_LABELS for x in regions)
+ return any(str(x.get("label") or "") in {"Purchase", "Spend", "Confirm"} for x in regions)
 def _overlaps_hazard(candidate:dict[str,Any],regions:list[dict[str,Any]],margin:int=8)->bool:
  l,t=int(candidate.get("left",0)),int(candidate.get("top",0));r=l+int(candidate.get("width",0));b=t+int(candidate.get("height",0))
  for h in regions:
@@ -32,6 +32,7 @@ def _overlaps_hazard(candidate:dict[str,Any],regions:list[dict[str,Any]],margin:
  return False
 def safe_ocr_region(image_width:int,image_height:int,regions:list[dict[str,Any]],labels:tuple[str,...],minimum_confidence:float=70.0)->dict[str,Any]|None:
  wanted={normalize_label(x) for x in labels}
+ if has_spend_hazard(" ".join(str(x.get("label") or "") for x in regions),regions):return None
  candidates=[x for x in regions if normalize_label(str(x.get("label") or "")) in wanted and float(x.get("confidence") or 0)>=minimum_confidence and 4<=int(x.get("width",0))<=image_width*.45 and 4<=int(x.get("height",0))<=image_height*.25 and not _overlaps_hazard(x,regions)]
  return max(candidates,key=lambda x:float(x.get("confidence") or 0),default=None)
 def building_go_region(image_width:int,image_height:int,regions:list[dict[str,Any]],building:str)->dict[str,Any]|None:
