@@ -16,6 +16,7 @@ from pydantic import BaseModel,Field
 from .database import connect
 from .alerts_webhook import send_discord_alert
 from .network_guard import refresh_direct_pc_states
+from .execution_logs import record_execution_log, get_execution_logs, clear_execution_logs
 
 router=APIRouter(tags=["automation"])
 NETWORK_REPORT_MAX_AGE_SECONDS=90
@@ -162,6 +163,11 @@ class HostAlert(BaseModel):
     event_type:Literal['shield_auto_bubble_failed','emulator_slot_crash']
     instance_id:str|None=Field(default=None,max_length=120)
     details:str|None=Field(default=None,max_length=300)
+class ExecutionLogInput(BaseModel):
+    instance_id:str=Field(min_length=1,max_length=120)
+    routine:str=Field(min_length=1,max_length=80)
+    level:Literal['INFO','SUCCESS','WARN','ERROR']
+    message:str=Field(min_length=1,max_length=1000)
 class QuizLookupInput(BaseModel):
     question:str=Field(min_length=3,max_length=500)
 
@@ -312,6 +318,39 @@ def put_routines(nest_id:str,payload:RoutineUpdate):
                 (nest_id,json.dumps(execution_rules,separators=(",",":")),ts))
         return profile_data(db,nest_id,account)
 
+@router.get("/api/logs")
+def get_logs(
+    instance_id:str|None=None,
+    level:Literal['INFO','SUCCESS','WARN','ERROR']|None=None,
+    limit:int=Query(default=100,ge=1,le=500),
+):
+    return get_execution_logs(instance_id=instance_id,level=level,limit=limit)
+
+
+@router.delete("/api/logs")
+def delete_logs():
+    deleted=clear_execution_logs()
+    return {"deleted":deleted,"remaining":0}
+
+
+@router.post("/api/logs",status_code=201)
+def post_instance_log(payload:ExecutionLogInput,request:Request):
+    """Accept event telemetry only from the instance whose one-time token is presented."""
+    auth=request.headers.get("authorization","")
+    if not auth.startswith("Bearer "):
+        raise HTTPException(401,"Instance bearer token required")
+    supplied=hashlib.sha256(auth[7:].encode()).hexdigest()
+    with connect() as db:
+        instance=db.execute("SELECT id,heartbeat_token_hash FROM android_instances WHERE id=?",(payload.instance_id,)).fetchone()
+    if not instance:
+        raise HTTPException(404,"Android emulator instance not found")
+    expected=instance["heartbeat_token_hash"]
+    if not expected or not hmac.compare_digest(supplied,expected):
+        raise HTTPException(401,"Missing or invalid instance bearer token")
+    entry=record_execution_log(payload.instance_id,payload.routine,payload.level,payload.message)
+    return entry
+
+
 @router.get("/api/tasks")
 def get_tasks(status:str|None=Query(default=None),nest_id:str|None=None,limit:int=Query(default=80,ge=1,le=200)):
     allowed={"queued","claimed","running","completed","failed","blocked","cancelled"}
@@ -376,7 +415,11 @@ def claim_task(task_id:str,payload:ClaimInput):
                 (payload.agent_id,ts,lease,ts,task_id))
             row=db.execute("SELECT * FROM automation_tasks WHERE id=?",(task_id,)).fetchone()
             result={**dict(row),"claim":payload.dict(),"payload":json.loads(row["payload_json"] or "{}")}
-    if blocked: raise HTTPException(409,blocked)
+    if blocked:
+        record_execution_log(task["instance_id"],CATALOG[task["routine_key"]][0],"WARN",blocked)
+        raise HTTPException(409,blocked)
+    record_execution_log(result["instance_id"],CATALOG[task["routine_key"]][0],"INFO",
+        f"Routine started; task claimed by agent {payload.agent_id}.")
     return result
 
 @router.post("/api/tasks/{task_id}/heartbeat")
@@ -404,7 +447,10 @@ def task_heartbeat(task_id:str,payload:AgentInput):
                 else:
                     db.execute("UPDATE automation_tasks SET lease_expires_at=?,updated_at=? WHERE id=?",
                         (lease,current.isoformat(),task_id))
-    if error: raise HTTPException(409,error)
+    if error:
+        if task:
+            record_execution_log(task["instance_id"],"Task Heartbeat","WARN",error)
+        raise HTTPException(409,error)
     return {"task_id":task_id,"lease_expires_at":lease}
 
 @router.post("/api/tasks/{task_id}/complete")
@@ -418,7 +464,10 @@ def task_complete(task_id:str,payload:CompleteInput):
             (ts,ts,json.dumps({"source":"routine_scheduler","result":payload.result}),task_id))
         db.execute("UPDATE nest_routine_profiles SET last_run_at=?,last_status='completed',updated_at=? WHERE nest_id=? AND routine_key=?",
             (ts,ts,task["nest_id"],task["routine_key"]))
-        return dict(db.execute("SELECT * FROM automation_tasks WHERE id=?",(task_id,)).fetchone())
+        updated=dict(db.execute("SELECT * FROM automation_tasks WHERE id=?",(task_id,)).fetchone())
+    record_execution_log(task["instance_id"],CATALOG[task["routine_key"]][0],"SUCCESS",
+        "Routine finished successfully and the task was marked completed.")
+    return updated
 
 @router.post("/api/tasks/{task_id}/fail")
 def task_fail(task_id:str,payload:FailInput):
@@ -431,7 +480,10 @@ def task_fail(task_id:str,payload:FailInput):
         retry=(ts+timedelta(seconds=min(900,30*2**max(0,int(task["attempt_count"])-1)))).isoformat()
         db.execute("UPDATE automation_tasks SET status=?,last_error=?,available_at=?,updated_at=?,claimed_by=NULL,claimed_at=NULL,lease_expires_at=NULL WHERE id=?",
             ("failed" if terminal else "queued",payload.error,retry,ts.isoformat(),task_id))
-        return dict(db.execute("SELECT * FROM automation_tasks WHERE id=?",(task_id,)).fetchone())
+        updated=dict(db.execute("SELECT * FROM automation_tasks WHERE id=?",(task_id,)).fetchone())
+    record_execution_log(task["instance_id"],CATALOG[task["routine_key"]][0],"ERROR",
+        f"Routine failed ({'terminal failure' if terminal else 'retry queued'}): {payload.error}")
+    return updated
 
 @router.post("/api/instances/{instance_id}/network-health")
 def post_network_health(instance_id:str,payload:NetworkHealth,request:Request):

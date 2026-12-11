@@ -203,6 +203,28 @@ class AutomationTests(unittest.TestCase):
         self.assertEqual(fetched.json()["frame_base64"],frame)
     def test_routine_routes_require_admin_token(self):
         self.assertEqual(self.client.get("/api/nests/nest-1/routines").status_code,401)
+    def test_start_claim_and_complete_routine_are_logged(self):
+        inst=self.online()
+        self.set_rule("daily_login_rewards")
+        started=self.client.post("/api/instances/"+inst["id"]+"/start-bot",headers=self.headers)
+        self.assertEqual(started.status_code,200,started.text)
+        task=self.client.get("/api/tasks?status=queued",headers=self.headers).json()[0]
+        claimed=self.client.post("/api/tasks/"+task["id"]+"/claim",headers=self.headers,json={
+            "agent_id":"test-agent","instance_id":inst["id"]
+        })
+        self.assertEqual(claimed.status_code,200,claimed.text)
+        completed=self.client.post("/api/tasks/"+task["id"]+"/complete",headers=self.headers,json={
+            "agent_id":"test-agent","result":{"steps":["rewards checked"]}
+        })
+        self.assertEqual(completed.status_code,200,completed.text)
+        logs_response=self.client.get("/api/logs?instance_id="+inst["id"],headers=self.headers)
+        self.assertEqual(logs_response.status_code,200,logs_response.text)
+        logs=logs_response.json()
+        self.assertIsInstance(logs,list,logs)
+        self.assertTrue(any(row["routine"]=="Bot Control" and row["level"]=="SUCCESS" for row in logs))
+        self.assertTrue(any(row["routine"]=="Daily Login Rewards" and row["level"]=="INFO" for row in logs))
+        self.assertTrue(any(row["routine"]=="Daily Login Rewards" and row["level"]=="SUCCESS" for row in logs))
+
     def test_start_bot_queues_enabled_routines_and_stop_cancels_them(self):
         inst=self.online()
         self.set_rule("daily_login_rewards")

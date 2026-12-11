@@ -11,7 +11,7 @@ import shutil
 import subprocess
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 WINDOWS_ONLY = os.name == "nt"
 _VALID_PORT = re.compile(r"^\d{1,5}$")
@@ -238,22 +238,38 @@ def launch_ldplayer_instance(console_path: str, index: int) -> None:
 
 
 
-def launch_ant_legion(adb_path: str, adb_port: int, timeout: int = 120) -> dict[str, Any]:
-    """Wait for one local ADB slot to finish booting, then launch Ant Legion."""
+def launch_ant_legion(
+    adb_path: str,
+    adb_port: int,
+    timeout: int = 120,
+    log_event: Callable[[str, str], None] | None = None,
+) -> dict[str, Any]:
+    """Wait for ADB and Android boot, log the five-second cooldown, then open Ant Legion."""
+    def emit(level: str, message: str) -> None:
+        if log_event:
+            try:
+                log_event(level, message)
+            except Exception:
+                pass
+
     if not 1 <= int(adb_port) <= 65535:
+        emit("ERROR", "Invalid ADB TCP port; Ant Legion startup was stopped.")
         raise ValueError("A valid ADB port is required to launch Ant Legion.")
     adb = Path(adb_path)
     if adb.name.lower() not in {"adb.exe", "adb"} or not adb.is_file():
+        emit("ERROR", "A verified ADB executable was not found for this LDPlayer installation.")
         raise FileNotFoundError("A verified ADB executable is required.")
     serial = f"127.0.0.1:{int(adb_port)}"
+    emit("INFO", f"Connecting ADB to {serial}.")
     try:
         subprocess.run(
             [str(adb), "connect", serial], capture_output=True, text=True,
             encoding="utf-8", errors="replace", timeout=8, check=False,
             creationflags=_quiet_flags(),
         )
-    except (OSError, subprocess.TimeoutExpired):
-        pass
+        emit("INFO", f"ADB connect command sent to {serial}.")
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        emit("WARN", f"ADB connect command reported a transient issue: {exc}")
 
     def run(*args: str, command_timeout: int = 8) -> str:
         result = subprocess.run(
@@ -271,10 +287,13 @@ def launch_ant_legion(adb_path: str, adb_port: int, timeout: int = 120) -> dict[
         except (OSError, subprocess.TimeoutExpired):
             ready = False
         if ready:
+            emit("SUCCESS", f"ADB device {serial} is online.")
             break
         time.sleep(1)
     if not ready:
+        emit("ERROR", "LDPlayer started, but its ADB device did not become ready before the timeout.")
         raise TimeoutError("LDPlayer started, but its ADB device did not become ready in time.")
+    emit("INFO", "ADB is ready; waiting for Android boot_completed.");
 
     # Android can accept ADB commands before the launcher and package manager settle.
     booted = False
@@ -284,12 +303,17 @@ def launch_ant_legion(adb_path: str, adb_port: int, timeout: int = 120) -> dict[
         except (OSError, subprocess.TimeoutExpired, IndexError):
             booted = False
         if booted:
+            emit("SUCCESS", "Android reports sys.boot_completed=1.")
             break
         time.sleep(1)
     if not booted:
+        emit("ERROR", "Android did not report boot completion before the timeout.")
         raise TimeoutError("ADB connected, but Android did not report boot completion.")
 
+    emit("INFO", "Android boot complete; starting the required 5-second stabilization cooldown.")
     time.sleep(5)
+    emit("SUCCESS", "5-second Android stabilization cooldown complete.")
+    emit("INFO", "Scanning installed Android packages for Ant Legion.")
     package_output = run("shell", "pm", "list", "packages", command_timeout=15)
     packages = sorted({
         line.strip().split(":", 1)[1]
@@ -303,11 +327,16 @@ def launch_ant_legion(adb_path: str, adb_port: int, timeout: int = 120) -> dict[
         candidates[0] if len(candidates) == 1 else None,
     )
     if not package:
+        emit("ERROR", "Ant Legion package was not identified unambiguously; no app was opened.")
         raise RuntimeError("Ant Legion package was not identified unambiguously on this emulator.")
+    emit("SUCCESS", f"Ant Legion package identified: {package}.")
+    emit("INFO", "Opening Ant Legion launcher activity through ADB.")
     launched = run("shell", "monkey", "-p", package, "-c",
                    "android.intent.category.LAUNCHER", "1", command_timeout=20)
     if "No activities found" in launched or "monkey aborted" in launched.lower():
+        emit("ERROR", f"Android could not launch {package}: {launched.strip()[:400]}")
         raise RuntimeError("Android did not find a launchable Ant Legion activity.")
+    emit("SUCCESS", f"Ant Legion launch command accepted for {package}.")
     return {"serial": serial, "package": package, "launched": True}
 
 

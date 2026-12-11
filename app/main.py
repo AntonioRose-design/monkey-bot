@@ -21,6 +21,7 @@ from .automation import router as automation_router, CATALOG
 from .emulator_scanner import (WINDOWS_ONLY, launch_ldplayer_instance, scan_host_emulators,
     find_adb_for_console, resolve_ldplayer_adb_port, launch_ant_legion)
 from .network_guard import refresh_direct_pc_states
+from .execution_logs import record_execution_log
 
 _STARTUP_DISCOVERY_ATTEMPTED = False
 
@@ -40,8 +41,11 @@ async def require_api_token(request: Request, call_next):
     host_heartbeat = (request.method == 'POST' and
         request.url.path.startswith('/api/hosts/') and
         request.url.path.endswith(('/heartbeat', '/metrics', '/alerts')))
+    # Per-instance event ingestion authenticates against the instance heartbeat
+    # credential inside the route; read/clear operations remain admin-token only.
+    instance_log_event = request.method == 'POST' and request.url.path == '/api/logs'
     protected = (request.url.path.startswith('/api/') and
-        not instance_heartbeat and not host_heartbeat) or request.url.path in {
+        not instance_heartbeat and not host_heartbeat and not instance_log_event) or request.url.path in {
         '/docs', '/redoc', '/openapi.json'
     }
     if protected:
@@ -81,7 +85,7 @@ app.add_middleware(
     # this regex to Cloudflare Pages and trycloudflare HTTPS hostnames only.
     allow_origin_regex=r'^https://([a-z0-9-]+\.)?(pages\.dev|trycloudflare\.com)\Z',
     allow_credentials=False,
-    allow_methods=['GET', 'POST', 'PATCH', 'PUT', 'OPTIONS'],
+    allow_methods=['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
     allow_headers=['Authorization', 'Content-Type'],
     max_age=600,
 )
@@ -292,15 +296,22 @@ def list_instances():
 
 def _finish_ldplayer_launch(instance_id: str, console_path: str, emulator_index: int, known_port: int | None):
     """Run the bounded ADB boot wait and game launch outside the HTTP request."""
+    record_execution_log(instance_id, "Ant Legion Launch", "INFO", "Waiting for the LDPlayer ADB device to become ready.")
     try:
         adb_path = find_adb_for_console(console_path)
         adb_port = resolve_ldplayer_adb_port(console_path, emulator_index, known_port)
-        launch_ant_legion(adb_path, adb_port)
+        def log_event(level, message):
+            record_execution_log(instance_id, "Ant Legion Launch", level, message)
+        log_event("INFO", f"ADB transport resolved at 127.0.0.1:{adb_port}; checking Android boot readiness.")
+        game = launch_ant_legion(adb_path, adb_port, log_event=log_event)
         with connect() as db:
             db.execute("""UPDATE android_instances SET status='online',
                 emulator_state='running',adb_port=?,updated_at=? WHERE id=?""",
                 (adb_port, now(), instance_id))
-    except Exception:
+        record_execution_log(instance_id, "Ant Legion Launch", "SUCCESS",
+            f"Ant Legion launcher opened ({game.get('package', 'package detected')}). Emulator is ready.")
+    except Exception as exc:
+        record_execution_log(instance_id, "Ant Legion Launch", "ERROR", f"Emulator/game startup failed: {exc}")
         logging.getLogger(__name__).exception("LDPlayer/Ant Legion background launch failed")
         with connect() as db:
             db.execute("""UPDATE android_instances SET status='error',
@@ -318,12 +329,18 @@ def launch_instance(instance_id: str, background_tasks: BackgroundTasks):
     if row['emulator_engine'] != 'LDPlayer' or row['emulator_index'] is None or not row['console_path']:
         raise HTTPException(409, 'Launch and app auto-start are currently supported for discovered LDPlayer instances only.')
     launch_requested = row['emulator_state'] != 'running'
+    record_execution_log(instance_id, "Emulator Launch", "INFO",
+        "Operator requested Launch & Open Ant Legion.")
     if launch_requested:
         try:
             launch_ldplayer_instance(row['console_path'], int(row['emulator_index']))
+            record_execution_log(instance_id, "Emulator Launch", "SUCCESS",
+                f"LDPlayer launch command accepted for index {row['emulator_index']}.")
         except (FileNotFoundError, ValueError) as exc:
+            record_execution_log(instance_id, "Emulator Launch", "ERROR", f"LDPlayer launch rejected: {exc}")
             raise HTTPException(409, str(exc)) from exc
         except OSError as exc:
+            record_execution_log(instance_id, "Emulator Launch", "ERROR", f"LDPlayer process launch failed: {exc}")
             raise HTTPException(500, 'LDPlayer could not be launched. Check the local host process logs.') from exc
     with connect() as db:
         db.execute("""UPDATE android_instances SET status='provisioning',
@@ -333,6 +350,8 @@ def launch_instance(instance_id: str, background_tasks: BackgroundTasks):
         _finish_ldplayer_launch, instance_id, row['console_path'],
         int(row['emulator_index']), row['adb_port']
     )
+    record_execution_log(instance_id, "Ant Legion Launch", "INFO",
+        "Background boot monitor started; Ant Legion opens after ADB readiness and the 5-second cooldown.")
     return {'id': instance_id, 'name': row['name'], 'launch_requested': launch_requested,
             'game_launch_requested': True, 'emulator_state': 'starting',
             'status': 'provisioning', 'stabilization_seconds': 5,
@@ -342,6 +361,7 @@ def launch_instance(instance_id: str, background_tasks: BackgroundTasks):
 @app.post('/api/instances/{instance_id}/start-bot')
 def start_instance_bot(instance_id: str):
     """Queue enabled nest routines for this slot; a separate Android agent executes claimed tasks."""
+    record_execution_log(instance_id, "Bot Control", "INFO", "Start Bot requested; validating nest, network guard, and due routines.")
     current = datetime.now(timezone.utc)
     ts = current.isoformat()
     with connect() as db:
@@ -388,6 +408,8 @@ def start_instance_bot(instance_id: str):
                 (task_id, assignment['nest_id'], key, instance_id,
                  '{"source":"start_bot_button","dispatch":"agent_required"}', ts, ts, ts))
             queued.append(key)
+    record_execution_log(instance_id, "Bot Control", "SUCCESS",
+        f"Start Bot enabled this slot and queued {len(queued)} due routine(s).")
     return {'instance_id': instance_id, 'instance_name': instance['name'],
             'nest_id': assignment['nest_id'], 'nest_label': assignment['nest_label'],
             'queued_count': len(queued), 'queued_routines': queued,
@@ -412,6 +434,8 @@ def stop_instance_bot(instance_id: str):
             claimed_by=NULL,claimed_at=NULL,lease_expires_at=NULL,
             last_error='Operator stop requested; task lease revoked.'
             WHERE instance_id=? AND status IN ('claimed','running')""", (ts, instance_id)).rowcount
+    record_execution_log(instance_id, "Bot Control", "WARN",
+        f"Stop Bot disabled this slot; cancelled {pending} queued task(s) and revoked {active} active lease(s).")
     return {'instance_id': instance_id, 'cancelled_queued': pending,
             'revoked_active_leases': active, 'status': 'stopped', 'bot_enabled': False,
             'message': 'Queued work cancelled and active leases revoked. This does not terminate an external agent process.'}

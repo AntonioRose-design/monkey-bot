@@ -75,6 +75,9 @@ class EmulatorDiscoveryApiTests(unittest.TestCase):
         updated = self.client.get("/api/instances").json()[0]
         self.assertEqual(updated["status"], "online")
         self.assertEqual(updated["emulator_state"], "running")
+        logs = self.client.get("/api/logs?instance_id="+instance_id).json()
+        self.assertTrue(any(entry["routine"]=="Emulator Launch" for entry in logs))
+        self.assertTrue(any(entry["routine"]=="Ant Legion Launch" for entry in logs))
 
     def test_startup_discovery_runs_once_per_process(self):
         with patch("app.main.WINDOWS_ONLY", True), \

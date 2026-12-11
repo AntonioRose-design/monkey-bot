@@ -64,14 +64,18 @@ class EmulatorScannerParserTests(unittest.TestCase):
             clock = [0.0]
             def advance(seconds):
                 clock[0] += seconds
+            events = []
             with patch("app.emulator_scanner.subprocess.run", side_effect=fake_run), \
                  patch("app.emulator_scanner.time.monotonic", side_effect=lambda: clock[0]), \
                  patch("app.emulator_scanner.time.sleep", side_effect=advance) as sleep:
-                result = launch_ant_legion(str(adb), 5555)
+                result = launch_ant_legion(str(adb), 5555, log_event=lambda level, message: events.append((level, message)))
             self.assertEqual(result["serial"], "127.0.0.1:5555")
             self.assertEqual(result["package"], "com.global.antgame")
             self.assertTrue(result["launched"])
             sleep.assert_any_call(5)
+            self.assertTrue(any("5-second" in message for _, message in events))
+            self.assertTrue(any("package identified" in message for _, message in events))
+            self.assertEqual(events[-1][0], "SUCCESS")
 
     def test_ant_legion_detects_regional_package_variant(self):
         with tempfile.TemporaryDirectory() as folder:
