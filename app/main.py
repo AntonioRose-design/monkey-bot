@@ -73,7 +73,12 @@ app.add_middleware(
     allow_origins=configured_cors_origins(),
     # Quick Tunnels use a fresh, random subdomain on every launch. Restrict
     # this regex to Cloudflare Pages and trycloudflare HTTPS hostnames only.
-    allow_origin_regex=r'^https://([a-z0-9-]+\\.)?(pages\\.dev|trycloudflare\\.com)
+    allow_origin_regex=r'^https://([a-z0-9-]+\.)?(pages\.dev|trycloudflare\.com)\Z',
+    allow_credentials=False,
+    allow_methods=['GET', 'POST', 'PATCH', 'PUT', 'OPTIONS'],
+    allow_headers=['Authorization', 'Content-Type'],
+    max_age=600,
+)
 
 @app.on_event('startup')
 def startup():
