@@ -26,14 +26,14 @@ def parse(value):
         return None
 
 
-def slot_network_ready(db, instance, current=None) -> bool:
+def slot_network_ready(db, instance, current=None, policy=None) -> bool:
     current = current or datetime.now(timezone.utc)
     row = db.execute(
         "SELECT connected,proxy_connected,details,checked_at FROM network_guard_states WHERE instance_id=?",
         (instance["id"],),
     ).fetchone()
     report = dict(row) if row else None
-    policy = direct_pc_policy()
+    policy = policy or direct_pc_policy()
     return evaluate_network_guard(dict(instance), report, now=current, policy=policy)["guard_status"] == "healthy"
 
 
@@ -142,8 +142,9 @@ def enqueue_due_tasks(current=None):
                  AND i.emulator_state='running' AND i.bot_state='running'
                ORDER BY a.assigned_at DESC"""
         ).fetchall()
+        policy = direct_pc_policy()
         for instance in instances:
-            if not slot_network_ready(db, instance, current):
+            if not slot_network_ready(db, instance, current, policy=policy):
                 continue
             nest_id = instance["account_reference"] or instance["account_row_id"]
             count += len(enqueue_enabled_routines_for_slot(db, instance["id"], nest_id, current))
