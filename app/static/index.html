@@ -166,7 +166,7 @@ main{padding:13px;max-width:2100px;margin:0 auto}
     <div class="panel-head"><div><span class="upper">01 · Fleet Control</span><h2>Named LDPlayer Fleet</h2><p>LDPlayer14 + LDPlayer9 · validated list2 inventory</p></div><div class="panel-tools"><button id="scanFleet">Scan PC</button></div></div>
     <div class="kpis"><div class="kpi"><small>Named slots</small><strong id="fleetTotal">—</strong></div><div class="kpi"><small>Running</small><strong id="fleetRunning">—</strong></div><div class="kpi"><small>Bot active</small><strong id="fleetBots">—</strong></div></div>
     <div class="panel-body">
-     <div class="selected-bar"><span class="small">Check slots to add them to the unattended queue</span><button class="ghost" id="runSelected">Launch selected sequentially</button></div>
+     <div class="selected-bar"><span class="small">Check slots to add them to the unattended queue</span><span class="tag goldtag">31 SLOTS SUPPORTED</span></div>
      <div class="rotation-controls">
       <label class="slot-stepper"><span>Max Concurrent Slots (1–6)</span><input id="maxConcurrentSlots" type="number" min="1" max="6" step="1" value="3"></label>
       <button class="primary" id="startRotation">Start Rotation Queue</button>
@@ -519,11 +519,7 @@ async function stopRotation(){
  try{rotationStatus=await api('/api/rotation/stop',{method:'POST'});await refreshRotationStatus();toast('Rotation stop requested; active slots are closing.')}
  catch(error){toast(error.message)}
 }
-async function runSelected(){
- const selected=Array.from(rotationSelection);
- if(!selected.length){toast('Check one or more fleet boxes to launch sequentially.');return}
- for(const id of selected){try{await launchAndRun(id)}catch(error){toast(error.message);break}}
-}
+
 async function refreshScreen(){
  if(document.hidden)return;
  const id=byId('screenInstance').value||selectedInstanceId;const item=instances.find(function(row){return row.id===id});
@@ -620,7 +616,6 @@ byId('fleetList').addEventListener('click',function(event){
  const stop=event.target.closest('[data-stop]');if(stop){event.stopPropagation();stopInstance(stop.dataset.stop);return}
  const card=event.target.closest('[data-select-instance]');if(card&&!event.target.closest('[data-rotation]'))selectInstance(card.dataset.selectInstance).catch(function(error){toast(error.message)});
 });
-byId('runSelected').addEventListener('click',runSelected);
 byId('linkNest').addEventListener('click',linkNest);
 byId('saveProfile').addEventListener('click',saveProfile);
 byId('queueSelected').addEventListener('click',queueSelected);
