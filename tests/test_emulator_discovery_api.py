@@ -62,14 +62,23 @@ class EmulatorDiscoveryApiTests(unittest.TestCase):
         with patch("app.main.WINDOWS_ONLY", True), patch("app.main.scan_host_emulators", return_value=[record]):
             discovered = self.client.post("/api/instances/discover").json()
         instance_id = discovered["instances"][0]["id"]
-        with patch("app.main.launch_ldplayer_instance") as launch:
+        with patch("app.main.launch_ldplayer_instance") as launch, \
+             patch("app.main.find_adb_executable", return_value=str(self.root / "adb.exe")), \
+             patch("app.main.launch_ant_legion", return_value={
+                 "serial": "127.0.0.1:5555",
+                 "package": "com.global.antgame",
+                 "launch_output": "ok",
+             }):
             response = self.client.post(f"/api/instances/{instance_id}/launch")
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.json()["launch_requested"])
+        self.assertTrue(response.json()["app_launch_requested"])
         launch.assert_called_once_with(str(console), 0)
         updated = self.client.get("/api/instances").json()[0]
-        self.assertEqual(updated["status"], "provisioning")
-        self.assertEqual(updated["emulator_state"], "starting")
+        self.assertEqual(updated["status"], "online")
+        self.assertEqual(updated["emulator_state"], "running")
+        self.assertEqual(updated["app_state"], "ready")
+        self.assertEqual(updated["app_package"], "com.global.antgame")
 
     def test_startup_discovery_runs_once_per_process(self):
         with patch("app.main.WINDOWS_ONLY", True), \
