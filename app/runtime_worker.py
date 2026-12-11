@@ -222,7 +222,7 @@ def alliance_coin_spent_today(instance_id: str, now: datetime | None = None) -> 
             """SELECT message FROM execution_logs
                WHERE instance_id=? AND routine='Alliance Shop' AND level='SUCCESS'
                  AND timestamp>=? AND timestamp<?
-                 AND message LIKE '%Alliance Coin item purchased for % coins.%'""",
+                 AND message LIKE 'Alliance Coin purchase settled: % coins for %'""",
             (instance_id, start.isoformat(), end.isoformat()),
         ).fetchall()
     total = 0
@@ -1124,7 +1124,12 @@ class DirectADBExecutor:
         coin_spent = 0
         daily_coin_spent_before = alliance_coin_spent_today(instance_id)
         daily_coin_budget = int(options.get("max_daily_coin_spend") or 0)
-        remaining_coin_budget = max(0, daily_coin_budget - daily_coin_spent_before)
+        # This optional action is for the single daily Alliance Shop quest.
+        # Never purchase more than once per UTC day, even with a larger cap.
+        remaining_coin_budget = (
+            max(0, daily_coin_budget - daily_coin_spent_before)
+            if daily_coin_spent_before == 0 else 0
+        )
         selected_item = str(options.get("coin_purchase_item") or "")
         allowed_item = ALLIANCE_COIN_ITEM_CATALOG.get(selected_item)
         purchase_category = allowed_item["category"] if allowed_item else None
@@ -1196,6 +1201,10 @@ class DirectADBExecutor:
                     )
                     coin_purchase = True
                     coin_spent = expected_price
+                    record_execution_log(
+                        instance_id, routine, "SUCCESS",
+                        f"Alliance Coin purchase settled: {expected_price} coins for {selected_item}.",
+                    )
 
         record_execution_log(
             instance_id, routine, "SUCCESS",
