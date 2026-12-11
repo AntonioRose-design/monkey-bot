@@ -95,17 +95,36 @@ def get_execution_logs(
     level: str | None = None,
     limit: int = 100,
 ) -> list[dict]:
-    """Read the newest matching ring entries in chronological display order."""
+    """Read SQLite's newest matching events and refresh this process's ring cache."""
+    global _loaded_path
     bounded_limit = max(1, min(int(limit), 500))
     with _lock:
         _ensure_loaded_locked()
-        entries = list(_ring)
+        clauses = []
+        values: list[object] = []
         if instance_id:
-            entries = [item for item in entries if item["instance_id"] == instance_id]
+            clauses.append("instance_id=?")
+            values.append(instance_id)
         if level:
-            requested = level.upper()
-            entries = [item for item in entries if item["level"] == requested]
-        return [dict(item) for item in entries[-bounded_limit:]]
+            clauses.append("level=?")
+            values.append(level.upper())
+        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        with connect() as db:
+            rows = db.execute(
+                """SELECT id,timestamp,instance_id,instance_name,routine,level,message
+                   FROM execution_logs""" + where + " ORDER BY id DESC LIMIT ?",
+                (*values, bounded_limit),
+            ).fetchall()
+            recent = db.execute(
+                """SELECT id,timestamp,instance_id,instance_name,routine,level,message
+                   FROM execution_logs ORDER BY id DESC LIMIT ?""",
+                (RING_LIMIT,),
+            ).fetchall()
+        _ring.clear()
+        for row in reversed(recent):
+            _ring.append(dict(row))
+        _loaded_path = str(database_path().expanduser().resolve())
+        return [dict(row) for row in reversed(rows)]
 
 
 def clear_execution_logs() -> int:
