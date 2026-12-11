@@ -125,6 +125,37 @@ main{padding:13px;max-width:2100px;margin:0 auto}
 .button-template{width:84px;flex:0 0 84px;border:1px solid #364052;border-radius:7px;overflow:hidden;background:#0a0e15}
 .button-template img{width:100%;height:50px;object-fit:contain;background:#020408}
 .button-template span{display:block;padding:4px;font-size:8px;text-align:center;color:var(--gold)}
+.brain-card-actions{display:flex;gap:5px;flex-wrap:wrap;padding:0 6px 7px}
+.brain-card-actions button{font-size:8px;padding:5px 6px;flex:1;min-width:0}
+.brain-direction-grid{display:grid;grid-template-columns:repeat(3,32px);gap:4px;justify-content:center}
+.brain-direction-grid button{padding:6px 0;font-size:10px}
+.brain-nav-row{display:flex;gap:7px;align-items:center;flex-wrap:wrap}
+.brain-nav-row input{flex:1;min-width:110px}
+.brain-inspector{position:fixed;inset:0;z-index:90;background:rgba(1,4,9,.86);backdrop-filter:blur(8px);display:none;align-items:center;justify-content:center;padding:14px}
+.brain-inspector.open{display:flex}
+.brain-modal{width:min(1040px,100%);max-height:92vh;overflow:auto;background:#101722;border:1px solid #424d5f;border-radius:13px;box-shadow:0 24px 80px #000b}
+.brain-modal-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:13px 15px;border-bottom:1px solid #293344}
+.brain-modal-head h3{font-size:14px;margin:3px 0}
+.brain-modal-body{padding:13px;display:grid;grid-template-columns:minmax(0,1.6fr) minmax(220px,.8fr);gap:12px}
+.brain-preview{position:relative;background:#020408;border:1px solid #394457;border-radius:8px;overflow:hidden;align-self:start}
+.brain-preview img{display:block;width:100%;height:auto}
+.brain-preview svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.brain-meta{display:grid;align-content:start;gap:8px}
+.brain-meta-card{background:#0a0f17;border:1px solid #2b3545;border-radius:8px;padding:9px;font-size:10px}
+.brain-meta-card strong{display:block;color:var(--gold);font-size:11px;margin-bottom:4px}
+.brain-meta-card p{margin:3px 0;color:#cbd5e1;overflow-wrap:anywhere}
+.brain-box-safe{fill:rgba(250,204,21,.09);stroke:#facc15;stroke-width:2;vector-effect:non-scaling-stroke}
+.brain-box-blocked{fill:rgba(239,68,68,.13);stroke:#ef4444;stroke-width:2;vector-effect:non-scaling-stroke}
+.brain-legend{display:flex;gap:10px;flex-wrap:wrap;color:var(--muted);font-size:9px}
+.brain-legend span{display:inline-flex;gap:5px;align-items:center}
+.brain-legend i{width:9px;height:9px;border:1px solid currentColor;display:inline-block}
+.brain-legend .safe{color:#facc15}.brain-legend .blocked{color:#ef4444}
+.brain-modal-actions{display:flex;gap:6px;flex-wrap:wrap}
+.brain-modal-actions button{font-size:10px}
+.brain-outbound{display:grid;gap:4px;max-height:180px;overflow:auto}
+.brain-outbound span{padding:5px 6px;background:#151e2b;border:1px solid #2a3546;border-radius:6px}
+@media(max-width:760px){.brain-modal-body{grid-template-columns:1fr}.brain-modal{max-height:96vh}.brain-inspector{padding:6px}}
+
 .logs{display:grid;gap:4px;max-height:min(44vh,440px);min-height:180px;overflow:auto;overscroll-behavior:contain;scroll-behavior:smooth;scrollbar-width:thin;font:9px/1.4 Consolas,"SFMono-Regular",monospace}
 .log-line{display:grid;grid-template-columns:65px 48px minmax(0,1fr);gap:6px;padding:5px 6px;border-radius:5px;background:#0a0e15;border-left:2px solid #64748b}
 .log-line time{color:var(--dim)}
@@ -213,11 +244,24 @@ main{padding:13px;max-width:2100px;margin:0 auto}
      <div class="screen-caption"><span id="screenState">SCREEN STANDBY</span><span id="screenTime">—</span></div>
      <div class="harvest-row"><div><strong>Auto-Capture & Learn Screens</strong><small id="harvestStatus">Screens are saved only when a unique layout is detected.</small></div><div class="harvest-controls"><button type="button" id="exploreMenus">Auto-Explore Menus & Buildings</button><label class="switch"><input type="checkbox" id="harvestToggle"> ON</label></div></div>
      <div class="explore-status" id="exploreStatus">Select a running LDPlayer slot to explore menu tabs and colony buildings.</div>
+     <div class="brain-meta-card">
+      <strong>Smart UI Brain • Navigation</strong>
+      <div class="brain-nav-row"><button type="button" id="tracebackNest" class="ghost">Traceback to Nest</button><button type="button" id="identifyLiveScreen" class="ghost">Identify Screen</button><button type="button" id="spiralMapSearch" class="ghost">8-Way Spiral Search</button></div>
+      <div class="brain-nav-row" style="margin-top:7px">
+       <div class="brain-direction-grid" aria-label="Eight-direction world map pan">
+        <button data-pan-direction="NW" title="Pan Northwest">↖</button><button data-pan-direction="N" title="Pan North">↑</button><button data-pan-direction="NE" title="Pan Northeast">↗</button>
+        <button data-pan-direction="W" title="Pan West">←</button><button disabled aria-label="Map center">•</button><button data-pan-direction="E" title="Pan East">→</button>
+        <button data-pan-direction="SW" title="Pan Southwest">↙</button><button data-pan-direction="S" title="Pan South">↓</button><button data-pan-direction="SE" title="Pan Southeast">↘</button>
+       </div>
+       <div style="flex:1;min-width:150px"><div class="small" style="margin-bottom:4px">Scroll current menu to exact visible label</div><div class="brain-nav-row"><input id="brainScrollTarget" placeholder="e.g. Alliance Shop"><button id="brainScrollButton" class="ghost">Find in List</button></div></div>
+      </div>
+      <div class="explore-status" id="brainStatus" aria-live="polite">Brain ready • map scan never launches marches.</div>
+     </div>
      <div class="screen-caption"><span id="harvestCounts">0 screens • 0 button templates</span><span id="ocrState">OCR CHECK</span></div>
     </div>
    </article>
    <article class="panel">
-    <div class="panel-head"><div><span class="upper">Harvest Library</span><h2>Harvested Screens & Auto-Detected Buttons</h2></div><div class="panel-tools"><button id="refreshGallery">Refresh</button><button id="cleanHarvestLibrary" class="ghost">Clean Duplicates / Reset Library</button></div></div>
+    <div class="panel-head"><div><span class="upper">Harvest Library</span><h2>Harvested Screens & Auto-Detected Buttons</h2></div><div class="panel-tools"><button id="refreshGallery">Refresh</button><button id="exportBrainPack" class="ghost">Export Brain Pack (.zip)</button><button id="importBrainPack" class="ghost">Import Brain Pack (.zip)</button><input type="file" id="brainPackFile" accept=".zip,application/zip" hidden><button id="cleanHarvestLibrary" class="ghost">Clean Duplicates / Reset Library</button></div></div>
     <div class="panel-body">
      <div id="screenGallery" class="gallery-grid"><div class="empty">No changed screens harvested yet.</div></div>
      <div class="upper" style="margin:10px 0 5px">Detected button templates</div>
@@ -234,6 +278,21 @@ main{padding:13px;max-width:2100px;margin:0 auto}
  <div class="footer-note">Local-only desktop session • API bound to 127.0.0.1 • Gold & Obsidian operations console</div>
 </main>
 <div id="toast" role="status"></div>
+<div id="brainInspector" class="brain-inspector" role="dialog" aria-modal="true" aria-labelledby="brainInspectorTitle">
+ <div class="brain-modal">
+  <div class="brain-modal-head"><div><span class="upper">Harvest Library • Screen Intelligence</span><h3 id="brainInspectorTitle">Screen State Inspector</h3><div class="brain-legend"><span><i class="safe"></i>Safe OCR / icon cue</span><span><i class="blocked"></i>BLOCKED • monetization</span></div></div><button type="button" id="closeBrainInspector" class="ghost">Close ✕</button></div>
+  <div class="brain-modal-body">
+   <div class="brain-preview" id="brainPreview"><img id="brainInspectorImage" alt="Selected harvested screen"><svg id="brainBoxes" aria-hidden="true"></svg></div>
+   <div class="brain-meta">
+    <div class="brain-meta-card"><strong id="brainNodeName">Unknown</strong><p id="brainConfidence">Confidence —</p><p id="brainFingerprint">Fingerprint —</p></div>
+    <div class="brain-meta-card"><strong>Connected Outbound Screens</strong><div id="brainOutbound" class="brain-outbound"><span>None learned yet.</span></div></div>
+    <div class="brain-meta-card"><strong>Detected Labels & Cues</strong><div id="brainLabels"></div></div>
+    <div class="brain-modal-actions"><button type="button" id="testNavigateHere" class="primary">Test Navigate Here</button><button type="button" id="tracebackFromInspector" class="ghost">Traceback to Nest</button></div>
+    <p class="small" id="brainInspectorStatus">OCR and icon detections are visual hints. Only verified graph actions can be executed.</p>
+   </div>
+  </div>
+ </div>
+</div>
 
 <script>
 const byId=function(id){return document.getElementById(id)};
@@ -244,6 +303,7 @@ let instances=[],accounts=[],assignments=[],selectedInstanceId='',selectedNestId
 let profileKey='',profileScope='instance',centerTab='matrix',screenBusy=false,logBusy=false,galleryBusy=false,harvestActive=false,exploreBusy=false,rotationBusy=false,autoScrollEnabled=true;
 let screenTimer=null,logTimer=null,fleetTimer=null,galleryTimer=null,rotationTimer=null;
 let lastGalleryRenderSignature='';
+let inspectedScreenFile=null,inspectedInstanceId=null,inspectedNode=null;
 
 function buildGallerySignature(gallery,screens,buttons){
  const screenCount=gallery.screen_count===undefined||gallery.screen_count===null?screens.length:Number(gallery.screen_count);
@@ -275,6 +335,79 @@ async function protectedImage(path){
  const blob=await response.blob();
  if(!blob.type.startsWith('image/'))throw new Error('Harvest endpoint returned a non-image response.');
  return URL.createObjectURL(blob);
+}
+
+async function inspectScreen(screenFile,updateInspector){
+ const response=await api('/api/ui-brain/classify?screen_file='+encodeURIComponent(screenFile));
+ if(updateInspector)await openBrainInspector(screenFile,response);
+ return response;
+}
+async function openBrainInspector(screenFile,knownInfo){
+ try{
+  inspectedScreenFile=screenFile;
+  const card=byId('screenGallery').querySelector('[data-screen-file="'+CSS.escape(screenFile)+'"]');
+  inspectedInstanceId=card?card.dataset.instanceId:selectedInstanceId;
+  const info=knownInfo||await inspectScreen(screenFile,false);
+  const graph=await api('/api/ui-brain/graph');
+  inspectedNode=info.node_id;
+  byId('brainNodeName').textContent=String(info.node_id||'unknown').replaceAll('_',' ').toUpperCase();
+  byId('brainConfidence').textContent='Confidence '+Number(info.confidence||0).toFixed(1)+'% • '+String(info.ocr_status||'OCR').replaceAll('_',' ');
+  byId('brainFingerprint').textContent='dHash '+String(info.fingerprint||'—')+' • Hamming '+String(info.hamming_distance===undefined?'—':info.hamming_distance);
+  const outbound=(graph.edges||[]).filter(function(edge){return edge.from_node===info.node_id});
+  byId('brainOutbound').innerHTML=outbound.length?outbound.map(function(edge){return '<span>'+esc(edge.to_node.replaceAll('_',' '))+' • '+esc(edge.tap_label)+' • '+Number(edge.confidence||0).toFixed(0)+'%</span>'}).join(''):'<span>None learned yet.</span>';
+  const labels=(info.ocr_regions||[]).slice(0,70);
+  const visuals=info.visual_cues||{};
+  const detections=[...(visuals.red_dots||[]).map(function(item){return {...item,label:'Notification dot !'}}),...(visuals.green_actions||[]),...(visuals.close_x||[]),...(visuals.occupied_tiles||[])];
+  const combined=labels.map(function(item){return {...item,kind:'ocr'}}).concat(detections);
+  byId('brainLabels').innerHTML=combined.length?combined.slice(0,80).map(function(item){const blocked=/\$|💎|diamond|gem|top.?up|purchase|buy|spend|premium|bundle/i.test(String(item.label||''));return '<p style="color:'+(blocked?'#f87171':'#facc15')+'">'+(blocked?'BLOCKED • ':'SAFE CUE • ')+esc(item.label||item.kind)+' ('+Math.round(Number(item.confidence||0))+'%)</p>'}).join(''):'<p>No text or visual cues.</p>';
+  const imageUrl=await protectedImage('screens/'+screenFile),image=byId('brainInspectorImage');
+  if(image.dataset.objectUrl)URL.revokeObjectURL(image.dataset.objectUrl);
+  image.dataset.objectUrl=imageUrl;image.onload=function(){
+   const svg=byId('brainBoxes');svg.setAttribute('viewBox','0 0 '+image.naturalWidth+' '+image.naturalHeight);
+   const boxes=[];
+   labels.forEach(function(item){const blocked=/\$|💎|diamond|gem|top.?up|purchase|buy|spend|premium|bundle/i.test(String(item.label||''));boxes.push('<rect class="'+(blocked?'brain-box-blocked':'brain-box-safe')+'" x="'+Number(item.left||0)+'" y="'+Number(item.top||0)+'" width="'+Number(item.width||1)+'" height="'+Number(item.height||1)+'"><title>'+esc(item.label)+'</title></rect>')});
+   detections.forEach(function(item){boxes.push('<rect class="'+(item.kind==='occupied_tile_banner'?'brain-box-blocked':'brain-box-safe')+'" x="'+Number(item.left||0)+'" y="'+Number(item.top||0)+'" width="'+Number(item.width||1)+'" height="'+Number(item.height||1)+'"><title>'+esc(item.label)+'</title></rect>')});
+   svg.innerHTML=boxes.join('');
+  };
+  image.src=imageUrl;
+  byId('brainInspectorStatus').textContent='Connected edges '+outbound.length+' • VLM advice is not action-authoritative • paid controls are blocked.';
+  byId('brainInspector').classList.add('open');
+ }catch(error){toast('Brain inspector: '+error.message)}
+}
+function closeBrainInspector(){byId('brainInspector').classList.remove('open')}
+async function runBrainAction(label,path,payload){
+ if(!payload.instance_id){toast('Select a running LDPlayer slot first.');return}
+ byId('brainStatus').textContent=label+' • running…';
+ try{
+  const result=await api(path,{method:'POST',body:JSON.stringify(payload)});
+  byId('brainStatus').textContent=label+' • '+JSON.stringify(result).slice(0,360);
+  if(result.success===false||result.recovered===false)toast(label+' did not complete: '+(result.reason||result.node_id||'see Brain status'));
+  else toast(label+' • completed');
+  if(inspectedScreenFile&&byId('brainInspector').classList.contains('open'))await openBrainInspector(inspectedScreenFile);
+  return result;
+ }catch(error){byId('brainStatus').textContent=label+' • '+error.message;toast(error.message)}
+}
+async function exportBrainPack(){
+ try{
+  const response=await fetch('/api/ui-brain/brain-pack/export',{headers:{'Authorization':'Bearer '+token},cache:'no-store'});
+  if(!response.ok)throw new Error('Brain Pack export failed ('+response.status+').');
+  const blob=await response.blob(),url=URL.createObjectURL(blob),link=document.createElement('a');
+  link.href=url;link.download='monkeybot-brain-pack.zip';document.body.appendChild(link);link.click();link.remove();
+  setTimeout(function(){URL.revokeObjectURL(url)},1000);toast('Brain Pack exported.');
+ }catch(error){toast(error.message)}
+}
+async function importBrainPack(event){
+ const file=event.target.files&&event.target.files[0];event.target.value='';
+ if(!file)return;
+ if(!file.name.toLowerCase().endsWith('.zip')){toast('Choose a .zip Brain Pack.');return}
+ if(file.size>120*1024*1024){toast('Brain Pack exceeds the 120 MiB limit.');return}
+ try{
+  const response=await fetch('/api/ui-brain/brain-pack/import',{method:'POST',headers:{'Authorization':'Bearer '+token,'Content-Type':'application/zip'},body:await file.arrayBuffer()});
+  const result=await response.json().catch(function(){return {}});
+  if(!response.ok)throw new Error(result.detail||'Brain Pack import failed.');
+  lastGalleryRenderSignature='';
+  await refreshGallery();toast('Brain Pack imported • '+result.assets_imported+' assets • '+result.nodes+' nodes • '+result.edges+' edges.');
+ }catch(error){toast(error.message)}
 }
 function isRunning(item){return String(item.emulator_state||'').toLowerCase()==='running'||String(item.status||'').toLowerCase()==='online'}
 function supportsDirectAutomation(item){return !!item&&item.emulator_engine==='LDPlayer'}
@@ -790,7 +923,9 @@ async function refreshGallery(){
    const pageScrollTop=pageScroller?pageScroller.scrollTop:window.scrollY;
    if(!screens.length)screenGallery.innerHTML='<div class="empty">No changed screens harvested yet.</div>';
    else screenGallery.innerHTML=screens.map(function(item){
-    return '<div class="gallery-item"><img alt="Harvested screen" data-protected-image="'+esc('screens/'+item.screen_file)+'"><div><strong>'+esc(item.instance_id)+'</strong><small>'+esc(new Date(item.captured_at).toLocaleTimeString())+' • '+item.button_count+' button(s)</small></div></div>';
+    const file=String(item.screen_file||'');
+    const instance=String(item.instance_id||'');
+    return '<div class="gallery-item" data-screen-file="'+esc(file)+'" data-instance-id="'+esc(instance)+'"><img alt="Harvested screen • click to inspect" data-inspect-screen="'+esc(file)+'" data-protected-image="'+esc('screens/'+file)+'"><div><strong>'+esc(instance)+'</strong><small>'+esc(new Date(item.captured_at).toLocaleTimeString())+' • '+item.button_count+' button(s)</small></div><div class="brain-card-actions"><button type="button" data-inspect-screen="'+esc(file)+'" class="ghost">Inspect Brain</button><button type="button" data-test-navigate="'+esc(file)+'" class="primary">Test Navigate Here</button></div></div>';
    }).join('');
    if(!buttons.length)buttonGallery.innerHTML='<span class="small">No OCR buttons saved yet. Ensure Tesseract OCR is installed.</span>';
    else buttonGallery.innerHTML=buttons.map(function(item){return '<div class="button-template"><img alt="'+esc(item.label)+'" data-protected-image="'+esc('buttons/'+item.file)+'"><span>'+esc(item.label)+'</span></div>'}).join('');
@@ -840,6 +975,24 @@ byId('harvestToggle').addEventListener('change',function(event){toggleHarvest(ev
 byId('exploreMenus').addEventListener('click',startAutoExplore);
 byId('refreshGallery').addEventListener('click',refreshGallery);
 byId('cleanHarvestLibrary').addEventListener('click',cleanHarvestLibrary);
+byId('tracebackNest').addEventListener('click',function(){runBrainAction('Traceback to Nest','/api/ui-brain/traceback',{instance_id:selectedInstanceId})});
+byId('tracebackFromInspector').addEventListener('click',function(){runBrainAction('Traceback to Nest','/api/ui-brain/traceback',{instance_id:inspectedInstanceId})});
+byId('identifyLiveScreen').addEventListener('click',function(){runBrainAction('Identify Screen','/api/ui-brain/identify',{instance_id:selectedInstanceId})});
+byId('spiralMapSearch').addEventListener('click',function(){runBrainAction('8-Way Spiral Search','/api/ui-brain/spiral',{instance_id:selectedInstanceId,max_rings:3})});
+byId('brainScrollButton').addEventListener('click',function(){const target=byId('brainScrollTarget').value.trim();if(!target){toast('Enter an exact visible menu label.');return}runBrainAction('Find in List','/api/ui-brain/scroll',{instance_id:selectedInstanceId,target_labels:[target],direction:'down',max_swipes:6})});
+document.querySelectorAll('[data-pan-direction]').forEach(function(button){button.addEventListener('click',function(){runBrainAction('Pan '+button.dataset.panDirection,'/api/ui-brain/pan',{instance_id:selectedInstanceId,direction:button.dataset.panDirection})})});
+byId('screenGallery').addEventListener('click',function(event){
+ const navigate=event.target.closest('[data-test-navigate]');
+ if(navigate){const card=navigate.closest('[data-instance-id]');inspectScreen(navigate.dataset.testNavigate,false).then(function(info){if(!info||!info.node_id||info.node_id==='unknown'){toast('This screen is not confidently classified.');return}runBrainAction('Test Navigate Here','/api/ui-brain/navigate',{instance_id:card?card.dataset.instanceId:selectedInstanceId,target_node:info.node_id})});return}
+ const inspect=event.target.closest('[data-inspect-screen]');
+ if(inspect)openBrainInspector(inspect.dataset.inspectScreen);
+});
+byId('closeBrainInspector').addEventListener('click',closeBrainInspector);
+byId('brainInspector').addEventListener('click',function(event){if(event.target===byId('brainInspector'))closeBrainInspector()});
+byId('testNavigateHere').addEventListener('click',function(){if(!inspectedScreenFile)return;const node=inspectedNode;if(!node||node==='unknown'){toast('This screen is not confidently classified.');return}runBrainAction('Test Navigate Here','/api/ui-brain/navigate',{instance_id:inspectedInstanceId||selectedInstanceId,target_node:node})});
+byId('exportBrainPack').addEventListener('click',exportBrainPack);
+byId('importBrainPack').addEventListener('click',function(){byId('brainPackFile').click()});
+byId('brainPackFile').addEventListener('change',importBrainPack);
 byId('logAutoScrollToggle').addEventListener('click',function(){
  autoScrollEnabled=!autoScrollEnabled;updateAutoScrollButton();
 });
