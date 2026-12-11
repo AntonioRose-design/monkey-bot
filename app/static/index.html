@@ -184,13 +184,13 @@ main{padding:13px;max-width:2100px;margin:0 auto}
 
   <section class="column center">
    <article class="panel">
-    <div class="panel-head"><div><span class="upper">02 • MonkeyBot Matrix</span><h2>Script Rules & Automation Profile</h2><p id="profileSubtitle">Select a running fleet slot and linked nest account.</p></div><div class="panel-tools"><span class="tag goldtag" id="routineCount">28 ROUTINES</span></div></div>
+    <div class="panel-head"><div><span class="upper">02 • MonkeyBot Matrix</span><h2>Script Rules & Automation Profile</h2><p id="profileSubtitle">Select a running fleet slot and linked nest account.</p></div><div class="panel-tools"><span class="tag goldtag" id="routineCount">31 ROUTINES</span></div></div>
     <div class="panel-body">
      <div class="selected-bar"><strong id="selectedSlotLabel">No slot selected</strong><span class="tag" id="selectedSlotState">STANDBY</span></div>
      <div class="nest-row"><select id="nestSelect"><option value="">Select a nest account</option></select><button class="primary" id="linkNest">Link Nest</button></div>
      <div class="tabs"><button class="tab active" data-center-tab="matrix">MonkeyBot Matrix</button><button class="tab" data-center-tab="rules">Script Rules & Sleep</button></div>
      <div id="matrixPane" style="margin-top:9px">
-      <div id="routineList" class="routine-list"><div class="empty">Select any fleet slot to load its 28 routine profiles.</div></div>
+      <div id="routineList" class="routine-list"><div class="empty">Select any fleet slot to load its 31 routine profiles.</div></div>
      </div>
      <div id="rulesPane" class="hidden" style="margin-top:9px">
       <div id="executionRules" class="rules-grid"></div>
@@ -306,7 +306,7 @@ async function refreshFleet(){
  byId('fleetTotal').textContent=instances.length;
  byId('fleetRunning').textContent=instances.filter(isRunning).length;
  byId('fleetBots').textContent=instances.filter(function(item){return item.bot_enabled}).length;
- byId('routineCount').textContent='28 ROUTINES';
+ byId('routineCount').textContent='31 ROUTINES';
 }
 function formatDuration(seconds){
  if(seconds===null||seconds===undefined||!Number.isFinite(Number(seconds)))return '—';
@@ -388,7 +388,7 @@ function renderNestControls(){
   if(key!==profileKey)loadProfile().catch(function(e){profileKey='';toast('Profile: '+e.message)});
  }else{
   profileKey='';profile=null;
-  byId('routineList').innerHTML='<div class="empty">Select a fleet slot to load its 28 routine profiles.</div>';
+  byId('routineList').innerHTML='<div class="empty">Select a fleet slot to load its 31 routine profiles.</div>';
   byId('executionRules').innerHTML='<div class="empty">Select a fleet slot to load its Script Rules & Sleep settings.</div>';
  }
 }
@@ -423,7 +423,8 @@ const selectOptions={
  troop_type:['Melee','Ranged','Haste','Mover'],
  hatch_tier:['Basic','Regal','Superior'],
  daisy_resource:['Food','Leaf','Water','Fungi'],
- talent_path:['Economy','Combat','Balance']
+ talent_path:['Economy','Combat','Balance'],
+ coin_purchase_item:['T1 Gear Upgrade Material','5-min Speed ↑']
 };
 const optionLabels={
  queen_legion_war_enabled:'Queen·Legion War • 3 free daily attempts',
@@ -447,7 +448,17 @@ const optionLabels={
  dark_cavern_shop_free_token_items:'Dark Cavern Shop • free/token items',
  claim_milestone_chests:'Claim unlocked 30/60/90/120/150 pt chests • LOCKED',
  block_diamond_spend:'Block Diamond spend • LOCKED',
- skip_buy_box:'Skip Buy box x1 • LOCKED'
+ skip_buy_box:'Skip Buy box x1 • LOCKED',
+ help_all_allies:'Help all available alliance members',
+ claim_gift_level_red_dot_only:'Claim Gift Level only with red dot',
+ free_claims_enabled:'Claim free Alliance Shop items',
+ coin_purchase_enabled:'Allow one configured Alliance Coin purchase',
+ coin_purchase_item:'Alliance Coin item (allowlist only)',
+ max_daily_coin_spend:'Maximum daily Alliance Coin spend',
+ regular_events_enabled:'Sweep Regular Events tab when red dot appears',
+ holiday_events_enabled:'Sweep Holiday Events tab when red dot appears',
+ upcoming_events_enabled:'Sweep Upcoming Events tab when red dot appears',
+ collect_free_checkins_only:'Collect free daily check-ins only • LOCKED'
 };
 function optionControl(routine,key,value){
  const label=optionLabels[key]||key.replaceAll('_',' ');
@@ -456,7 +467,7 @@ function optionControl(routine,key,value){
  if(selectOptions[key])return '<label class="option">'+esc(label)+' <select data-option="'+esc(key)+'">'+selectOptions[key].map(function(choice){return '<option '+(choice===value?'selected':'')+'>'+esc(choice)+'</option>'}).join('')+'</select></label>';
  if(typeof value==='number'){
   const min=key==='preferred_tile_level'?1:(key==='minimum_ocr_confidence'?1:1);
-  const max=key==='preferred_tile_level'?7:(key==='minimum_ocr_confidence'?1:(key==='auto_shield_below_minutes'?1440:100));
+  const max=key==='preferred_tile_level'?7:(key==='minimum_ocr_confidence'?1:(key==='auto_shield_below_minutes'?1440:(key==='max_daily_coin_spend'?100000:100)));
   const step=key==='minimum_ocr_confidence'?.05:1;
   return '<label class="option">'+esc(label)+' <input type="number" data-option="'+esc(key)+'" min="'+min+'" max="'+max+'" step="'+step+'" value="'+esc(value)+'" '+(locked?'disabled':'')+'></label>';
  }
