@@ -176,6 +176,44 @@ class EmulatorDiscoveryApiTests(unittest.TestCase):
         self.assertEqual(len(instances), 1)
         self.assertEqual(instances[0]["name"], "[LD9] Main Nest")
 
+    def test_retiring_assigned_ghost_preserves_assignment_history_and_hides_it(self):
+        console = self.root / "LDPlayer9" / "ldconsole.exe"
+        console.parent.mkdir()
+        console.write_text("placeholder", encoding="utf-8")
+        vm_root = console.parent / "vms"
+        (vm_root / "leidian0").mkdir(parents=True)
+        (vm_root / "leidian1").mkdir()
+        real = self._ld_record(console)
+        real.update({"discovery_key": "ldplayer9-0", "name": "[LD9] Main Nest"})
+        ghost = {**self._ld_record(console), "discovery_key": "ldplayer9-1",
+                 "name": "[LD9] LDPlayer-1", "emulator_index": 1,
+                 "emulator_state": "running", "status": "online"}
+        scanned = {str(console.resolve()).lower()}
+        with patch("app.main.WINDOWS_ONLY", True), patch(
+            "app.main.scan_host_emulators_with_status", return_value=([real, ghost], scanned)
+        ):
+            discovered = self.client.post("/api/instances/discover").json()
+        ghost_id = next(row["id"] for row in discovered["instances"] if row["name"] == "[LD9] LDPlayer-1")
+        account = self.client.post("/api/accounts", json={"label": "History Test"}).json()
+        assigned = self.client.post("/api/assignments", json={
+            "account_id": account["id"], "instance_id": ghost_id
+        })
+        self.assertEqual(assigned.status_code, 201)
+
+        with patch("app.main.WINDOWS_ONLY", True), patch(
+            "app.main.scan_host_emulators_with_status", return_value=([real], scanned)
+        ):
+            result = self.client.post("/api/instances/discover")
+        self.assertEqual(result.status_code, 200)
+        visible = self.client.get("/api/instances").json()
+        self.assertEqual([row["name"] for row in visible], ["[LD9] Main Nest"])
+        self.assertEqual(self.client.get("/api/assignments").json(), [])
+        history = self.client.get("/api/assignments/history").json()
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0]["instance_id"], ghost_id)
+        self.assertTrue(history[0]["instance_name"].startswith("[Retired]"))
+        self.assertIsNotNone(history[0]["released_at"])
+
     def test_screen_endpoint_captures_running_ldplayer_as_jpeg(self):
         console = self.root / "LDPlayer9" / "ldconsole.exe"
         console.parent.mkdir()
