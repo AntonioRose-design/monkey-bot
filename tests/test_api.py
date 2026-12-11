@@ -33,6 +33,18 @@ class RegistryTests(unittest.TestCase):
         response = TestClient(app, headers={'Authorization': 'Bearer wrong'}).get('/api/accounts')
         self.assertEqual(response.status_code, 401)
 
+    def test_localtunnel_cors_preflight_allows_bypass_reminder_header(self):
+        response = TestClient(app).options('/health', headers={
+            'Origin': 'https://accountmaster.pages.dev',
+            'Access-Control-Request-Method': 'GET',
+            'Access-Control-Request-Headers': 'authorization,bypass-tunnel-reminder',
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers.get('access-control-allow-origin'),
+                         'https://accountmaster.pages.dev')
+        allowed_headers = response.headers.get('access-control-allow-headers', '').lower()
+        self.assertIn('bypass-tunnel-reminder', allowed_headers)
+
     def test_health(self):
         response = self.client.get('/health')
         self.assertEqual(response.status_code, 200)

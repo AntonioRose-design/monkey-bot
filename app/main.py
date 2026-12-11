@@ -86,7 +86,7 @@ app.add_middleware(
     allow_origin_regex=r'^https://([a-z0-9-]+\.)?(pages\.dev|trycloudflare\.com)\Z',
     allow_credentials=False,
     allow_methods=['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
-    allow_headers=['Authorization', 'Content-Type'],
+    allow_headers=['Authorization', 'Content-Type', 'Bypass-Tunnel-Reminder'],
     max_age=600,
 )
 
