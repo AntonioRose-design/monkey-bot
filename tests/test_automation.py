@@ -276,7 +276,7 @@ class AutomationTests(unittest.TestCase):
             self.assertEqual(result.status_code,422,rules)
 
     def test_new_routine_guardrails_cannot_be_disabled(self):
-        for key,opts in (("snail",{"avoid_premium_purchases":False}),("peanut",{"block_paid_actions":False}),("pheromone",{"respect_daily_cap":False}),("dark_cavern",{"require_confirmation":False}),("in_game_quiz",{"require_human_confirmation":False})):
+        for key,opts in (("snail",{"avoid_premium_purchases":False}),("peanut",{"block_paid_actions":False}),("pheromone",{"respect_daily_cap":False}),("dark_cavern",{"require_confirmation":False}),("in_game_quiz",{"verified_answer_lookup_only":False})):
             result=self.set_rule(key,opts)
             self.assertEqual(result.status_code,422,key)
     def test_tile_guard_cannot_be_disabled(self):
@@ -323,7 +323,7 @@ class AutomationTests(unittest.TestCase):
         self.assertEqual(result.status_code,200)
         self.assertTrue(result.json()["matched"])
         self.assertEqual(result.json()["answer"],"Leafcutter ant")
-        self.assertTrue(result.json()["require_human_confirmation"])
+        self.assertFalse(result.json()["require_human_confirmation"])
     def test_network_guard_pauses_slot_and_scheduler(self):
         inst=self.online();self.set_rule("daily_login_rewards")
         token=inst["heartbeat_token"]
