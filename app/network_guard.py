@@ -104,6 +104,12 @@ def evaluate_network_guard(
     fresh = age is not None and 0 <= age <= max_age_seconds
     connected = (report or {}).get("connected")
     proxy_connected = (report or {}).get("proxy_connected")
+    # SQLite returns INTEGER 0/1; normalize these to real booleans before
+    # identity comparisons so a stored 1 is accepted as a positive report.
+    if connected is not None:
+        connected = bool(connected) if connected in (0, 1, False, True) else None
+    if proxy_connected is not None:
+        proxy_connected = bool(proxy_connected) if proxy_connected in (0, 1, False, True) else None
 
     if policy["sticky_proxy_configured"]:
         if fresh and connected is True and proxy_connected is True:
