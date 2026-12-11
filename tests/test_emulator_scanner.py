@@ -64,7 +64,7 @@ class EmulatorScannerParserTests(unittest.TestCase):
                     return "5555" if "LDPlayer9" in argv[0] else "5557"
                 return ""
 
-            with patch("app.emulator_scanner._run_with_status", side_effect=fake_list2), \\
+            with patch("app.emulator_scanner._run_with_status", side_effect=fake_list2), \
                  patch("app.emulator_scanner._run", side_effect=fake_run):
                 rows, ports = _ldplayer_installation_records(consoles, configs)
 
