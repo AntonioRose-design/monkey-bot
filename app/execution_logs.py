@@ -11,7 +11,7 @@ from .database import connect, database_path
 
 LogLevel = Literal["INFO", "SUCCESS", "WARN", "ERROR"]
 RING_LIMIT = 2000
-_SECRET_PATTERN = re.compile(r"(?i)(bearer\\s+)[A-Za-z0-9._~+/-]+=*")
+_SECRET_PATTERN = re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._~+/-]+=*")
 
 
 def _safe_message(value: str) -> str:
