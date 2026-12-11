@@ -9,6 +9,26 @@ from .database import connect
 from .network_guard import refresh_direct_pc_states
 from .execution_logs import record_execution_log
 from .automation import CATALOG
+from .auto_explorer import (
+    ARENA_EXCHANGE_SHOP,
+    ARENA_FREE_ATTEMPTS_PER_MODE,
+    ARENA_MODES,
+    DAILY_QUEST_MAX_SCROLLS,
+    DAILY_QUEST_MILESTONES,
+    anchor_to_pixel,
+    arena_free_action_region,
+    arena_modes_to_run,
+    building_drawer_visible,
+    building_go_region,
+    daily_quest_go_region,
+    daily_quest_tasks_to_run,
+    free_token_claim_region,
+    has_spend_hazard,
+    milestone_claim_region,
+    normalized_anchor,
+    safe_content_swipe,
+    safe_ocr_region,
+)
 log=logging.getLogger("monkey_bot.runtime_worker")
 def parse(value):
     if not value:return None
@@ -116,6 +136,9 @@ def shield_timer_seconds(screen_text: str) -> int | None:
 
 
 def routine_action_plan(routine_key: str, options: dict, screen_text: str = "") -> list[tuple[str, ...]] | None:
+    # Stateful navigation routines use their dedicated OCR-first executors below.
+    if routine_key in {"arena", "daily_quest"}:
+        return None
     if routine_key in {"daily_login_rewards", "base_rewards", "quest_rewards",
                        "alliance_tasks", "collect_resources", "rank_rewards"}:
         return [("Free", "Claim")]
@@ -164,12 +187,15 @@ def routine_action_plan(routine_key: str, options: dict, screen_text: str = "") 
 
 
 def has_diamond_purchase_prompt(screen_text: str) -> bool:
+    # Require the currency and a payment/confirmation word in the same short
+    # OCR phrase; a harmless "Buy box x1" Daily Quest row is not a prompt.
     text = str(screen_text or "").casefold()
-    has_currency = bool(re.search(r"\bdiamonds?\b|\bgems?\b|💎", text))
-    has_purchase_context = bool(re.search(
-        r"\b(confirm|purchase|buy|spend|cost|use|pay|insufficient)\b", text
+    text = re.sub(r"buy\s+box\s+x?1", "", text)
+    return bool(re.search(
+        r"(?:\b(?:buy|purchase|spend|cost|pay|confirm|use)\b.{0,44}\b(?:diamonds?|gems?)\b)"
+        r"|(?:\b(?:diamonds?|gems?)\b.{0,44}\b(?:buy|purchase|spend|cost|pay|confirm|use)\b)|💎.{0,28}(?:buy|purchase|spend|confirm)|(?:buy|purchase|spend|cost|pay|confirm|use).{0,28}💎",
+        text,
     ))
-    return has_currency and has_purchase_context
 
 
 def tile_is_verified_empty(screen_text: str) -> bool:
@@ -253,6 +279,656 @@ class DirectADBExecutor:
         self._sleep(self._random.uniform(0.8, 2.2))
         return True
 
+    def _capture_inspection(self, instance_id: str, adb_path: str, adb_serial: str) -> dict:
+        png = self.harvester._capture_png(adb_path, adb_serial)
+        return self.harvester.inspect_live_frame(instance_id, png)
+
+    @staticmethod
+    def _has_label(inspection: dict, labels: tuple[str, ...]) -> bool:
+        wanted = {str(label).casefold() for label in labels}
+        return any(
+            str(region.get("label") or "").casefold() in wanted
+            for region in inspection.get("regions", [])
+        )
+
+    def _tap_verified_region(
+        self,
+        instance_id: str,
+        routine_label: str,
+        adb_path: str,
+        adb_serial: str,
+        inspection: dict,
+        region: dict,
+        taps: list[dict],
+        stop_event: threading.Event | None = None,
+        require_transition: bool = True,
+    ) -> dict:
+        if stop_event is not None and stop_event.is_set():
+            raise RuntimeError("Direct execution stopped by operator.")
+        if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+            raise RuntimeError("HARD BLOCK: Diamond spend/confirmation prompt detected; no purchase action was tapped.")
+        image = inspection["image"]
+        anchor = normalized_anchor(region, image.width, image.height)
+        if anchor is None:
+            raise RuntimeError("OCR target had no valid normalized tap anchor.")
+        x, y = anchor_to_pixel(anchor, image.width, image.height)
+        x = max(0, min(image.width - 1, x + self._random.randint(-3, 3)))
+        y = max(0, min(image.height - 1, y + self._random.randint(-3, 3)))
+        self._tap(adb_path, adb_serial, x, y)
+        taps.append({
+            "label": str(region.get("label") or ""),
+            "x": x,
+            "y": y,
+            "x_pct": anchor["x_pct"],
+            "y_pct": anchor["y_pct"],
+            "confidence": float(region.get("confidence") or 0),
+        })
+        record_execution_log(
+            instance_id, routine_label, "INFO",
+            f"OCR-confirmed tap: {region.get('label')} at normalized "
+            f"({anchor['x_pct']:.4f}, {anchor['y_pct']:.4f}).",
+        )
+        self._sleep(self._random.uniform(0.7, 1.2))
+        after = self._capture_inspection(instance_id, adb_path, adb_serial)
+        if require_transition and after["fingerprint"] == inspection["fingerprint"]:
+            raise RuntimeError(
+                f"Screen did not change after tapping {region.get('label')}; stopping without repeating the action."
+            )
+        return after
+
+    def _tap_named(
+        self,
+        instance_id: str,
+        routine_label: str,
+        adb_path: str,
+        adb_serial: str,
+        inspection: dict,
+        labels: tuple[str, ...],
+        taps: list[dict],
+        stop_event: threading.Event | None = None,
+    ) -> dict | None:
+        region = self._best_region(inspection, labels)
+        if region is None:
+            return None
+        return self._tap_verified_region(
+            instance_id, routine_label, adb_path, adb_serial,
+            inspection, region, taps, stop_event,
+        )
+
+    def _safe_swipe_page(
+        self,
+        instance_id: str,
+        routine_label: str,
+        adb_path: str,
+        adb_serial: str,
+        inspection: dict,
+        stop_event: threading.Event | None = None,
+    ) -> dict | None:
+        if stop_event is not None and stop_event.is_set():
+            raise RuntimeError("Direct execution stopped by operator.")
+        image = inspection["image"]
+        points = safe_content_swipe(image.width, image.height, inspection.get("regions", []))
+        if points is None:
+            return None
+        x1, y1, x2, y2 = points
+        serial = str(adb_serial).strip()
+        result = run_hidden(
+            [adb_path, "-s", serial, "shell", "input", "swipe",
+             str(x1), str(y1), str(x2), str(y2), "450"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=8, check=False,
+        )
+        if result.returncode != 0:
+            raise RuntimeError((result.stderr or result.stdout or "ADB scroll gesture failed.").strip()[:250])
+        self._sleep(0.55)
+        after = self._capture_inspection(instance_id, adb_path, adb_serial)
+        if after["fingerprint"] == inspection["fingerprint"]:
+            return None
+        record_execution_log(instance_id, routine_label, "INFO",
+                             "Scrolled the OCR-verified content lane to reveal more entries.")
+        return after
+
+    def _open_building_drawer(
+        self,
+        instance_id: str,
+        routine_label: str,
+        adb_path: str,
+        adb_serial: str,
+        inspection: dict,
+        taps: list[dict],
+        stop_event: threading.Event | None = None,
+    ) -> dict:
+        image = inspection["image"]
+        if building_drawer_visible(image.width, image.height, inspection.get("regions", [])):
+            return inspection
+        opener = self._best_region(inspection, ("Building", "Construction", "Queue"))
+        if opener is None:
+            opener = building_go_region(image.width, image.height, inspection.get("regions", []), "Queen")
+        if opener is None:
+            raise RuntimeError("No OCR-confirmed Building / Construction / Queue drawer opener was visible.")
+        after = self._tap_verified_region(
+            instance_id, routine_label, adb_path, adb_serial,
+            inspection, opener, taps, stop_event,
+        )
+        if not building_drawer_visible(after["image"].width, after["image"].height, after.get("regions", [])):
+            raise RuntimeError("Building drawer did not expose an OCR-confirmed building name and Go row.")
+        return after
+
+    def _navigate_to_building(
+        self,
+        instance_id: str,
+        routine_label: str,
+        adb_path: str,
+        adb_serial: str,
+        building: str,
+        taps: list[dict],
+        stop_event: threading.Event | None = None,
+    ) -> dict:
+        inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
+        inspection = self._open_building_drawer(
+            instance_id, routine_label, adb_path, adb_serial,
+            inspection, taps, stop_event,
+        )
+        region = building_go_region(
+            inspection["image"].width, inspection["image"].height,
+            inspection.get("regions", []), building,
+        )
+        if region is None:
+            raise RuntimeError(f"No exact '{building}' name + same-row Go pair was verified.")
+        return self._tap_verified_region(
+            instance_id, routine_label, adb_path, adb_serial,
+            inspection, region, taps, stop_event,
+        )
+
+    def _return_via_ocr(
+        self,
+        instance_id: str,
+        routine_label: str,
+        adb_path: str,
+        adb_serial: str,
+        inspection: dict,
+        taps: list[dict],
+        stop_event: threading.Event | None = None,
+    ) -> dict:
+        after = self._tap_named(
+            instance_id, routine_label, adb_path, adb_serial,
+            inspection, ("Back", "Close X"), taps, stop_event,
+        )
+        if after is None:
+            raise RuntimeError("No OCR-confirmed Back / Close X was visible; refusing an unverified return action.")
+        return after
+
+    def _daily_quest_page_visible(self, inspection: dict) -> bool:
+        if (
+            self._has_label(inspection, ("Daily Quest",))
+            or re.search(r"daily\s+quest", str(inspection.get("text") or ""), re.IGNORECASE)
+        ):
+            return True
+        image = inspection["image"]
+        regions = inspection.get("regions", [])
+        if any(
+            daily_quest_go_region(image.width, image.height, regions, item) is not None
+            for item in daily_quest_tasks_to_run({})
+        ):
+            return True
+        return any(
+            milestone_claim_region(image.width, image.height, regions, threshold) is not None
+            for threshold in DAILY_QUEST_MILESTONES
+        )
+
+    def _ensure_daily_quest_page(
+        self,
+        instance_id: str,
+        adb_path: str,
+        adb_serial: str,
+        inspection: dict,
+        taps: list[dict],
+        stop_event: threading.Event | None = None,
+    ) -> dict:
+        routine_label = CATALOG["daily_quest"][0]
+        if self._daily_quest_page_visible(inspection):
+            return inspection
+        quest_region = self._best_region(inspection, ("Quest",))
+        if quest_region is None:
+            raise RuntimeError("Quest HUD control was not OCR-confirmed.")
+        inspection = self._tap_verified_region(
+            instance_id, routine_label, adb_path, adb_serial,
+            inspection, quest_region, taps, stop_event,
+        )
+        daily_region = self._best_region(inspection, ("Daily Quest",))
+        if daily_region is None:
+            raise RuntimeError("Quest opened, but the Daily Quest tab was not OCR-confirmed.")
+        inspection = self._tap_verified_region(
+            instance_id, routine_label, adb_path, adb_serial,
+            inspection, daily_region, taps, stop_event,
+        )
+        if not self._daily_quest_page_visible(inspection):
+            raise RuntimeError("Daily Quest navigation completed without a verifiable Daily Quest screen.")
+        return inspection
+
+    def _claim_daily_milestones(
+        self,
+        instance_id: str,
+        adb_path: str,
+        adb_serial: str,
+        inspection: dict,
+        taps: list[dict],
+        claimed: list[int],
+        stop_event: threading.Event | None = None,
+    ) -> dict:
+        routine_label = CATALOG["daily_quest"][0]
+        for points in DAILY_QUEST_MILESTONES:
+            if points in claimed:
+                continue
+            region = milestone_claim_region(
+                inspection["image"].width, inspection["image"].height,
+                inspection.get("regions", []), points,
+            )
+            if region is None:
+                continue
+            inspection = self._tap_verified_region(
+                instance_id, routine_label, adb_path, adb_serial,
+                inspection, region, taps, stop_event,
+            )
+            claimed.append(points)
+            record_execution_log(
+                instance_id, routine_label, "SUCCESS",
+                f"Claimed the unlocked {points}-point Daily Quest milestone chest.",
+            )
+            # A reward toast can temporarily hide the Daily Quest header. Keep
+            # going only when either the active page or its objective rows are visible.
+            page_visible = self._daily_quest_page_visible(inspection)
+            if not page_visible:
+                close_region = self._best_region(inspection, ("Back", "Close X"))
+                if close_region is None:
+                    raise RuntimeError(
+                        f"Claimed {points}-point chest, but no OCR-confirmed return control or Daily Quest page was visible."
+                    )
+                inspection = self._tap_verified_region(
+                    instance_id, routine_label, adb_path, adb_serial,
+                    inspection, close_region, taps, stop_event,
+                )
+                if not self._daily_quest_page_visible(inspection):
+                    raise RuntimeError("Daily Quest page could not be re-confirmed after closing the milestone reward.")
+        return inspection
+
+    def _claim_free_token_shop_items(
+        self,
+        instance_id: str,
+        routine_label: str,
+        adb_path: str,
+        adb_serial: str,
+        inspection: dict,
+        taps: list[dict],
+        stop_event: threading.Event | None = None,
+        max_items: int = 8,
+    ) -> tuple[dict, int]:
+        claimed = 0
+        for _ in range(max_items):
+            if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+                raise RuntimeError("HARD BLOCK: Diamond spend prompt detected in a shop; no shop item was purchased.")
+            region = free_token_claim_region(
+                inspection["image"].width, inspection["image"].height,
+                inspection.get("regions", []),
+            )
+            if region is None:
+                break
+            inspection = self._tap_verified_region(
+                instance_id, routine_label, adb_path, adb_serial,
+                inspection, region, taps, stop_event,
+            )
+            claimed += 1
+        return inspection, claimed
+
+    def _execute_daily_quest(
+        self,
+        task: dict,
+        instance: dict,
+        options: dict,
+        stop_event: threading.Event | None,
+        adb_path: str,
+        adb_serial: str,
+    ) -> dict:
+        instance_id = str(instance["id"])
+        routine_label = CATALOG["daily_quest"][0]
+        taps: list[dict] = []
+        visited: list[str] = []
+        skipped: list[str] = []
+        claimed_milestones: list[int] = []
+        shop_items_claimed = 0
+        pending = list(daily_quest_tasks_to_run(options))
+        inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
+        if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+            raise RuntimeError("HARD BLOCK: Diamond spend prompt detected before Daily Quest navigation.")
+        inspection = self._ensure_daily_quest_page(
+            instance_id, adb_path, adb_serial, inspection, taps, stop_event,
+        )
+
+        for _page in range(DAILY_QUEST_MAX_SCROLLS + 1):
+            if stop_event is not None and stop_event.is_set():
+                raise RuntimeError("Daily Quest execution stopped by operator.")
+            if options.get("claim_milestone_chests", True) is True:
+                inspection = self._claim_daily_milestones(
+                    instance_id, adb_path, adb_serial, inspection,
+                    taps, claimed_milestones, stop_event,
+                )
+            found_on_page = False
+            for quest_task in list(pending):
+                if stop_event is not None and stop_event.is_set():
+                    raise RuntimeError("Daily Quest execution stopped by operator.")
+                region = daily_quest_go_region(
+                    inspection["image"].width, inspection["image"].height,
+                    inspection.get("regions", []), quest_task,
+                )
+                if region is None:
+                    continue
+                # Buy Box is never on the enabled task catalog. Diamond prompts
+                # are checked again immediately before the Go tap.
+                if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+                    raise RuntimeError("HARD BLOCK: Diamond spend prompt detected; no Go control was tapped.")
+                inspection = self._tap_verified_region(
+                    instance_id, routine_label, adb_path, adb_serial,
+                    inspection, region, taps, stop_event,
+                )
+                found_on_page = True
+                if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+                    raise RuntimeError("HARD BLOCK: Go opened a Diamond spend prompt; automation stopped safely.")
+                claimed_shop = 0
+                if quest_task.get("shop"):
+                    inspection, claimed_shop = self._claim_free_token_shop_items(
+                        instance_id, routine_label, adb_path, adb_serial,
+                        inspection, taps, stop_event,
+                    )
+                    shop_items_claimed += claimed_shop
+                # The Go jump is intentionally navigation-only. Quiz answers,
+                # combat confirmations and other task completions remain untouched.
+                inspection = self._return_via_ocr(
+                    instance_id, routine_label, adb_path, adb_serial,
+                    inspection, taps, stop_event,
+                )
+                inspection = self._ensure_daily_quest_page(
+                    instance_id, adb_path, adb_serial, inspection, taps, stop_event,
+                )
+                pending.remove(quest_task)
+                visited.append(quest_task["key"])
+                record_execution_log(
+                    instance_id, routine_label, "SUCCESS",
+                    f"Visited Daily Quest Go target: {quest_task['label']}."
+                    + (f" Claimed {claimed_shop} free/token shop item(s)." if quest_task.get("shop") else ""),
+                )
+            if not pending:
+                if options.get("claim_milestone_chests", True) is True:
+                    inspection = self._claim_daily_milestones(
+                        instance_id, adb_path, adb_serial, inspection,
+                        taps, claimed_milestones, stop_event,
+                    )
+                break
+            if found_on_page:
+                # Process all visible targets before scrolling, preserving the
+                # current Daily Quest list position.
+                continue
+            inspection = self._claim_daily_milestones(
+                instance_id, adb_path, adb_serial, inspection,
+                taps, claimed_milestones, stop_event,
+            )
+            scrolled = self._safe_swipe_page(
+                instance_id, routine_label, adb_path, adb_serial,
+                inspection, stop_event,
+            )
+            if scrolled is None:
+                break
+            inspection = scrolled
+
+        for quest_task in pending:
+            skipped.append(quest_task["key"])
+        record_execution_log(
+            instance_id, routine_label, "SUCCESS",
+            f"Daily Quest pass finished: {len(visited)} Go target(s), "
+            f"{len(claimed_milestones)} milestone chest(s), "
+            f"{shop_items_claimed} free/token shop item(s), "
+            f"{len(skipped)} enabled task(s) not visible or not safely actionable.",
+        )
+        return {
+            "executor": "windows_adb_daily_quest",
+            "verified": True,
+            "visited_tasks": visited,
+            "skipped_tasks": skipped,
+            "milestones_claimed": claimed_milestones,
+            "shop_items_claimed": shop_items_claimed,
+            "tap_count": len(taps),
+            "taps": taps,
+        }
+
+    def _ensure_arena_view(
+        self,
+        instance_id: str,
+        adb_path: str,
+        adb_serial: str,
+        inspection: dict,
+        taps: list[dict],
+        stop_event: threading.Event | None = None,
+    ) -> dict:
+        routine_label = CATALOG["arena"][0]
+        arena_labels = (*ARENA_MODES, ARENA_EXCHANGE_SHOP)
+        if self._has_label(inspection, arena_labels):
+            return inspection
+        return self._navigate_to_building(
+            instance_id, routine_label, adb_path, adb_serial,
+            ROUTINE_BUILDING_ROUTES["arena"][0], taps, stop_event,
+        )
+
+    def _complete_arena_free_attempt(
+        self,
+        instance_id: str,
+        adb_path: str,
+        adb_serial: str,
+        inspection: dict,
+        mode: str,
+        taps: list[dict],
+        stop_event: threading.Event | None = None,
+    ) -> dict:
+        routine_label = CATALOG["arena"][0]
+        if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+            raise RuntimeError("HARD BLOCK: Diamond spend prompt detected inside Arena.")
+        action_region = arena_free_action_region(
+            inspection["image"].width, inspection["image"].height,
+            inspection.get("regions", []),
+        )
+        if action_region is None:
+            raise RuntimeError(
+                f"{mode}: no same-row Free + Challenge/Fight/Start control was OCR-confirmed."
+            )
+        after = self._tap_verified_region(
+            instance_id, routine_label, adb_path, adb_serial,
+            inspection, action_region, taps, stop_event,
+        )
+        # Arena may show an automatic battle/result screen. Only a result page
+        # with an OCR-confirmed Claim control is claimed; otherwise stop if the
+        # UI cannot be identified. Never repeat a Challenge on an unknown page.
+        for _ in range(20):
+            if stop_event is not None and stop_event.is_set():
+                raise RuntimeError("Arena execution stopped by operator.")
+            if has_diamond_purchase_prompt(str(after.get("text") or "")):
+                raise RuntimeError("HARD BLOCK: Diamond spend prompt detected after an Arena attempt.")
+            result_visible = bool(re.search(
+                r"victory|defeat|battle result|combat result|reward",
+                str(after.get("text") or ""), re.IGNORECASE,
+            ))
+            if result_visible:
+                claim = self._best_region(after, ("Claim",))
+                if claim is not None:
+                    after = self._tap_verified_region(
+                        instance_id, routine_label, adb_path, adb_serial,
+                        after, claim, taps, stop_event,
+                    )
+                return after
+            # Some Arena modes return directly to the mode screen after the
+            # free attempt; the same-row Free action is proof it is actionable.
+            if self._has_label(after, (mode,)) and arena_free_action_region(
+                after["image"].width, after["image"].height,
+                after.get("regions", []),
+            ) is not None:
+                return after
+            if self._has_label(after, ("Back", "Close X")):
+                after = self._return_via_ocr(
+                    instance_id, routine_label, adb_path, adb_serial,
+                    after, taps, stop_event,
+                )
+                return after
+            self._sleep(1.0)
+            after = self._capture_inspection(instance_id, adb_path, adb_serial)
+        raise RuntimeError(
+            f"{mode}: no verifiable result or next free-attempt screen appeared; further Arena taps were blocked."
+        )
+
+    def _arena_mode_list_visible(self, inspection: dict) -> bool:
+        labels = {
+            str(region.get("label") or "").casefold()
+            for region in inspection.get("regions", [])
+        }
+        mode_count = sum(mode.casefold() in labels for mode in ARENA_MODES)
+        return mode_count >= 2 or (
+            mode_count >= 1 and ARENA_EXCHANGE_SHOP.casefold() in labels
+        )
+
+    def _return_to_arena_mode_list(
+        self,
+        instance_id: str,
+        adb_path: str,
+        adb_serial: str,
+        inspection: dict,
+        taps: list[dict],
+        stop_event: threading.Event | None = None,
+    ) -> dict:
+        if self._arena_mode_list_visible(inspection):
+            return inspection
+        back = self._best_region(inspection, ("Back", "Close X"))
+        if back is None:
+            raise RuntimeError(
+                "Arena mode list is not visible and no OCR-confirmed Back / Close X control is available."
+            )
+        after = self._tap_verified_region(
+            instance_id, CATALOG["arena"][0], adb_path, adb_serial,
+            inspection, back, taps, stop_event,
+        )
+        if not self._arena_mode_list_visible(after):
+            raise RuntimeError(
+                "Back / Close X was tapped, but the Arena mode list could not be OCR-confirmed."
+            )
+        return after
+
+    def _execute_arena(
+        self,
+        task: dict,
+        instance: dict,
+        options: dict,
+        stop_event: threading.Event | None,
+        adb_path: str,
+        adb_serial: str,
+    ) -> dict:
+        instance_id = str(instance["id"])
+        routine_label = CATALOG["arena"][0]
+        taps: list[dict] = []
+        attempts: dict[str, int] = {}
+        inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
+        if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+            raise RuntimeError("HARD BLOCK: Diamond spend prompt detected before Arena navigation.")
+        inspection = self._ensure_arena_view(
+            instance_id, adb_path, adb_serial, inspection, taps, stop_event,
+        )
+
+        inspection = self._return_to_arena_mode_list(
+            instance_id, adb_path, adb_serial, inspection, taps, stop_event,
+        )
+        for mode in arena_modes_to_run(options):
+            if stop_event is not None and stop_event.is_set():
+                raise RuntimeError("Arena execution stopped by operator.")
+            inspection = self._return_to_arena_mode_list(
+                instance_id, adb_path, adb_serial, inspection, taps, stop_event,
+            )
+            mode_region = self._best_region(inspection, (mode,))
+            if mode_region is None:
+                record_execution_log(
+                    instance_id, routine_label, "WARN",
+                    f"Skipped {mode}: exact mode label was not OCR-confirmed on the Arena mode list.",
+                )
+                continue
+            inspection = self._tap_verified_region(
+                instance_id, routine_label, adb_path, adb_serial,
+                inspection, mode_region, taps, stop_event,
+            )
+            completed = 0
+            for _attempt in range(ARENA_FREE_ATTEMPTS_PER_MODE):
+                if stop_event is not None and stop_event.is_set():
+                    raise RuntimeError("Arena execution stopped by operator.")
+                if self._arena_mode_list_visible(inspection):
+                    raise RuntimeError(f"{mode}: Arena returned to the mode list before all free attempts were verified.")
+                if not self._has_label(inspection, (mode,)):
+                    # Some game variants hide the mode title in the attempt view.
+                    # A row-matched Free + action control is still required.
+                    if arena_free_action_region(
+                        inspection["image"].width, inspection["image"].height,
+                        inspection.get("regions", []),
+                    ) is None:
+                        raise RuntimeError(f"{mode}: mode screen no longer has an OCR-confirmed free-attempt action.")
+                inspection = self._complete_arena_free_attempt(
+                    instance_id, adb_path, adb_serial,
+                    inspection, mode, taps, stop_event,
+                )
+                completed += 1
+                attempts[mode] = completed
+            record_execution_log(
+                instance_id, routine_label, "INFO",
+                f"{mode}: completed {completed}/{ARENA_FREE_ATTEMPTS_PER_MODE} OCR-verified free attempt(s).",
+            )
+            # A mode can end in a result screen or return directly to the mode list.
+            # Exit a nested mode only through a visible, OCR-confirmed control.
+            inspection = self._return_to_arena_mode_list(
+                instance_id, adb_path, adb_serial, inspection, taps, stop_event,
+            )
+
+        if options.get("exchange_shop_enabled", False) is True:
+            shop_region = self._best_region(inspection, (ARENA_EXCHANGE_SHOP,))
+            if shop_region is not None:
+                inspection = self._tap_verified_region(
+                    instance_id, routine_label, adb_path, adb_serial,
+                    inspection, shop_region, taps, stop_event,
+                )
+                if options.get("exchange_shop_free_token_only") is True:
+                    inspection, shop_claims = self._claim_free_token_shop_items(
+                        instance_id, routine_label, adb_path, adb_serial,
+                        inspection, taps, stop_event,
+                    )
+                else:
+                    shop_claims = 0
+                return_region = self._best_region(inspection, ("Back", "Close X"))
+                if return_region is not None:
+                    inspection = self._tap_verified_region(
+                        instance_id, routine_label, adb_path, adb_serial,
+                        inspection, return_region, taps, stop_event,
+                    )
+            else:
+                shop_claims = 0
+                record_execution_log(instance_id, routine_label, "INFO",
+                                     "Exchange Shop skipped: exact OCR label was not visible.")
+        else:
+            shop_claims = 0
+
+        record_execution_log(
+            instance_id, routine_label, "SUCCESS",
+            "Arena pass finished: "
+            + ", ".join(f"{mode} {attempts.get(mode, 0)}/3 free attempts" for mode in arena_modes_to_run(options))
+            + f"; {shop_claims} free/token Exchange Shop item(s) claimed.",
+        )
+        return {
+            "executor": "windows_adb_arena",
+            "verified": True,
+            "attempts": attempts,
+            "shop_items_claimed": shop_claims,
+            "tap_count": len(taps),
+            "taps": taps,
+        }
+
     def execute(self, task: dict, instance: dict, options: dict, stop_event: threading.Event | None = None) -> dict:
         instance_id = str(instance["id"])
         routine_key = str(task["routine_key"])
@@ -263,15 +939,31 @@ class DirectADBExecutor:
         )
         record_execution_log(instance_id, CATALOG[routine_key][0], "INFO",
             f"Direct Windows ADB execution started on confirmed serial {adb_serial}.")
+        if routine_key == "daily_quest":
+            return self._execute_daily_quest(task, instance, options, stop_event, adb_path, adb_serial)
+        if routine_key == "arena":
+            return self._execute_arena(task, instance, options, stop_event, adb_path, adb_serial)
         plan = None
         taps = []
         previous_fingerprint = None
+        routed_inspection = None
+        building_route = ROUTINE_BUILDING_ROUTES.get(routine_key, ())
+        if building_route:
+            if len(building_route) != 1:
+                raise RuntimeError(f"{routine_key} building route requires a dedicated multi-building executor.")
+            routed_inspection = self._navigate_to_building(
+                instance_id, CATALOG[routine_key][0], adb_path, adb_serial,
+                building_route[0], taps, stop_event,
+            )
 
         for step_index in range(5):
             if stop_event is not None and stop_event.is_set():
                 raise RuntimeError("Direct execution stopped by operator.")
-            png = self.harvester._capture_png(adb_path, adb_serial)
-            inspection = self.harvester.inspect_live_frame(instance_id, png)
+            if step_index == 0 and routed_inspection is not None:
+                inspection = routed_inspection
+            else:
+                png = self.harvester._capture_png(adb_path, adb_serial)
+                inspection = self.harvester.inspect_live_frame(instance_id, png)
             text = str(inspection.get("text") or "")
 
             if has_diamond_purchase_prompt(text):
@@ -288,6 +980,13 @@ class DirectADBExecutor:
 
             if plan is None:
                 plan = routine_action_plan(routine_key, options, text)
+                if routed_inspection is not None and routine_key == "daisy":
+                    resource = str(options.get("daisy_resource", "Food"))
+                    if resource not in {"Food", "Leaf", "Water", "Fungi"}:
+                        raise RuntimeError("Daisy route has an unsupported resource choice.")
+                    plan = [(resource,), ("Free", "Claim")]
+                elif routed_inspection is not None and routine_key in {"snail", "peanut"}:
+                    plan = [("Free", "Claim")]
             if not plan:
                 raise RuntimeError(
                     f"{routine_key} has no safe direct action plan (human confirmation or unsupported screen flow)."

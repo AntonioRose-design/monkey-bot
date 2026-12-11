@@ -74,10 +74,28 @@ class DirectRuntimeSafetyTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(canonical_button_label(text), label)
 
+    def test_exact_nest_building_arena_and_daily_quest_labels_are_canonical(self):
+        from app.auto_explorer import BUILDING_EXPLORATION_TARGETS, DAILY_QUEST_TASKS, ARENA_MODES
+
+        for label in BUILDING_EXPLORATION_TARGETS:
+            with self.subTest(building=label):
+                self.assertEqual(canonical_button_label(label), label)
+        for label in (*ARENA_MODES, "Exchange Shop", "Daily Quest"):
+            with self.subTest(label=label):
+                self.assertEqual(canonical_button_label(label), label)
+        for task in DAILY_QUEST_TASKS:
+            for alias in task["aliases"]:
+                with self.subTest(task=alias):
+                    self.assertEqual(canonical_button_label(alias), task["label"])
+        self.assertEqual(canonical_button_label("120 pts"), "Milestone 120")
+        self.assertEqual(canonical_button_label("Buy box x1"), "Buy Box")
+
     def test_diamond_prompt_is_hard_blocked_and_empty_tile_proof_is_required(self):
         self.assertTrue(has_diamond_purchase_prompt("Confirm spend 500 Diamonds"))
         self.assertTrue(has_diamond_purchase_prompt("Buy pack with 💎"))
         self.assertFalse(has_diamond_purchase_prompt("Diamonds: 500"))
+        self.assertFalse(has_diamond_purchase_prompt("Buy box x1"))
+        self.assertFalse(has_diamond_purchase_prompt("Buy box x1 • Diamonds: 500"))
         self.assertTrue(tile_is_verified_empty("Tile is Unoccupied"))
         self.assertTrue(tile_is_verified_empty("Empty tile"))
         self.assertFalse(tile_is_verified_empty("Tile Occupied"))
@@ -130,6 +148,10 @@ class DirectRuntimeSafetyTests(unittest.TestCase):
             {"regions": [{"label": "Claim", "confidence": 40, "template_score": 0.2}]},
             ("Claim",),
         ))
+
+    def test_arena_and_daily_quest_use_stateful_dedicated_executors(self):
+        self.assertIsNone(routine_action_plan("arena", {}, "Arena"))
+        self.assertIsNone(routine_action_plan("daily_quest", {}, "Daily Quest"))
 
     def test_rotation_rejects_concurrency_outside_one_to_six(self):
         scheduler = RotationScheduler(slot_runner=lambda *_args: {"state": "completed"})

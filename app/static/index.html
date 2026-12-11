@@ -184,13 +184,13 @@ main{padding:13px;max-width:2100px;margin:0 auto}
 
   <section class="column center">
    <article class="panel">
-    <div class="panel-head"><div><span class="upper">02 • MonkeyBot Matrix</span><h2>Script Rules & Automation Profile</h2><p id="profileSubtitle">Select a running fleet slot and linked nest account.</p></div><div class="panel-tools"><span class="tag goldtag" id="routineCount">27 ROUTINES</span></div></div>
+    <div class="panel-head"><div><span class="upper">02 • MonkeyBot Matrix</span><h2>Script Rules & Automation Profile</h2><p id="profileSubtitle">Select a running fleet slot and linked nest account.</p></div><div class="panel-tools"><span class="tag goldtag" id="routineCount">28 ROUTINES</span></div></div>
     <div class="panel-body">
      <div class="selected-bar"><strong id="selectedSlotLabel">No slot selected</strong><span class="tag" id="selectedSlotState">STANDBY</span></div>
      <div class="nest-row"><select id="nestSelect"><option value="">Select a nest account</option></select><button class="primary" id="linkNest">Link Nest</button></div>
      <div class="tabs"><button class="tab active" data-center-tab="matrix">MonkeyBot Matrix</button><button class="tab" data-center-tab="rules">Script Rules & Sleep</button></div>
      <div id="matrixPane" style="margin-top:9px">
-      <div id="routineList" class="routine-list"><div class="empty">Select any fleet slot to load its 27 routine profiles.</div></div>
+      <div id="routineList" class="routine-list"><div class="empty">Select any fleet slot to load its 28 routine profiles.</div></div>
      </div>
      <div id="rulesPane" class="hidden" style="margin-top:9px">
       <div id="executionRules" class="rules-grid"></div>
@@ -248,7 +248,7 @@ let logFilterInstanceId=null,lastRenderedLogId=0;
 const renderedLogKeys=new Set();
 let rotationStatus={active:false,paused:false,max_concurrent_slots:3,slots:[]};
 const rotationSelection=new Set();
-const lockedOptions=new Set(['free_hatchery_only','block_diamond_spend','healing_pool_only','claim_available_only','claim_free_rewards_only','respect_daily_cap','block_paid_actions','avoid_premium_purchases','verified_answer_lookup_only','require_human_confirmation','collection_tile_guard','skip_occupied_tiles','minimum_ocr_confidence']);
+const lockedOptions=new Set(['free_hatchery_only','block_diamond_spend','healing_pool_only','claim_available_only','claim_free_rewards_only','respect_daily_cap','block_paid_actions','avoid_premium_purchases','verified_answer_lookup_only','require_human_confirmation','collection_tile_guard','skip_occupied_tiles','minimum_ocr_confidence','exchange_shop_free_token_only','claim_milestone_chests','skip_buy_box']);
 
 function toast(message){const box=byId('toast');box.textContent=message;box.style.display='block';clearTimeout(toast.timer);toast.timer=setTimeout(function(){box.style.display='none'},5000)}
 async function api(path,options){
@@ -306,7 +306,7 @@ async function refreshFleet(){
  byId('fleetTotal').textContent=instances.length;
  byId('fleetRunning').textContent=instances.filter(isRunning).length;
  byId('fleetBots').textContent=instances.filter(function(item){return item.bot_enabled}).length;
- byId('routineCount').textContent='27 ROUTINES';
+ byId('routineCount').textContent='28 ROUTINES';
 }
 function formatDuration(seconds){
  if(seconds===null||seconds===undefined||!Number.isFinite(Number(seconds)))return '—';
@@ -388,7 +388,7 @@ function renderNestControls(){
   if(key!==profileKey)loadProfile().catch(function(e){profileKey='';toast('Profile: '+e.message)});
  }else{
   profileKey='';profile=null;
-  byId('routineList').innerHTML='<div class="empty">Select a fleet slot to load its 27 routine profiles.</div>';
+  byId('routineList').innerHTML='<div class="empty">Select a fleet slot to load its 28 routine profiles.</div>';
   byId('executionRules').innerHTML='<div class="empty">Select a fleet slot to load its Script Rules & Sleep settings.</div>';
  }
 }
@@ -425,8 +425,32 @@ const selectOptions={
  daisy_resource:['Food','Leaf','Water','Fungi'],
  talent_path:['Economy','Combat','Balance']
 };
+const optionLabels={
+ queen_legion_war_enabled:'Queen·Legion War • 3 free daily attempts',
+ specialized_duel_enabled:'Specialized Duel • 3 free daily attempts',
+ queen_legion_combat_enabled:'Queen·Legion Combat (optional)',
+ exchange_shop_enabled:'Exchange Shop • scan free/token items',
+ exchange_shop_free_token_only:'Exchange Shop: free/token items only • LOCKED',
+ worship_personal_cp_rank:'Worship 1x in Personal CP Rank',
+ boost_resource_output:"Boost resource building output 1x",
+ get_supplies:'Get supplies 5x',
+ odyssey:'Odyssey x10',
+ challenge_dark_cavern:'Challenge Dark Cavern 1x',
+ challenge_adventure:'Challenge Adventure 1x',
+ answer_quiz:'Answer quiz correctly x1 (Go navigation only)',
+ harvest_peanut:'Harvest peanut 1x',
+ donate_alliance_tech:'Donate for alliance tech 10x',
+ help_ally:'Help Ally 10x',
+ upgrade_gear_gene_cell:'Upgrade Gear/Gene/Cell 1x',
+ mantis_shop_free_token_items:'Mantis Shop • free/token items',
+ alliance_shop_free_token_items:'Alliance Shop • free/token items',
+ dark_cavern_shop_free_token_items:'Dark Cavern Shop • free/token items',
+ claim_milestone_chests:'Claim unlocked 30/60/90/120/150 pt chests • LOCKED',
+ block_diamond_spend:'Block Diamond spend • LOCKED',
+ skip_buy_box:'Skip Buy box x1 • LOCKED'
+};
 function optionControl(routine,key,value){
- const label=key.replaceAll('_',' ');
+ const label=optionLabels[key]||key.replaceAll('_',' ');
  const locked=lockedOptions.has(key);
  if(typeof value==='boolean')return '<label class="option"><input type="checkbox" data-option="'+esc(key)+'" '+(value?'checked':'')+(locked?' disabled':'')+'> '+esc(label)+(locked?' • LOCKED':'')+'</label>';
  if(selectOptions[key])return '<label class="option">'+esc(label)+' <select data-option="'+esc(key)+'">'+selectOptions[key].map(function(choice){return '<option '+(choice===value?'selected':'')+'>'+esc(choice)+'</option>'}).join('')+'</select></label>';
@@ -678,7 +702,7 @@ async function updateExploreStatus(){
  }
  try{
   const status=await api('/api/harvester/explore-status?instance_id='+encodeURIComponent(id));
-  const progress=(status.targets_visited||0)+'/'+(status.targets_total||14)+' visited • '+(status.targets_skipped||0)+' safely skipped';
+  const progress=(status.targets_visited||0)+'/'+(status.targets_total||39)+' visited • '+(status.targets_skipped||0)+' safely skipped';
   if(status.active){
    button.disabled=true;
    byId('exploreStatus').textContent='Exploring '+(status.current_target||'Ant Legion')+' • '+progress;
