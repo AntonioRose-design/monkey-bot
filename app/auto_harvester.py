@@ -200,12 +200,17 @@ for _milestone in DAILY_QUEST_MILESTONES:
 
 
 def canonical_button_label(value: str) -> str | None:
-    raw = str(value or "")
+    raw = str(value or "").strip()
     normalized = re.sub(r"[^a-z0-9]", "", raw.casefold())
     if normalized in {"buybox", "buyboxx1"}:
         return "Buy Box"
     if is_monetization_blocked(raw):
         return "Spend Block"
+    # Preserve exact UI names even when a Daily Quest alias shares the same
+    # normalized spelling (for example "Alliance Shop").
+    for exact_label in EXACT_UI_LABELS:
+        if raw.casefold() == exact_label.casefold():
+            return exact_label
     return CLICKABLE_LABELS.get(normalized)
 
 
