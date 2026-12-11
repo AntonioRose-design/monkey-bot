@@ -1,5 +1,8 @@
 from pathlib import Path
+import sys
+import tempfile
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -46,6 +49,39 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         self.assertTrue(url.startswith(BASE_URL + "/#monkey-bot-token="))
         self.assertNotIn("test-token", url.split("#", 1)[0])
         self.assertIn("test-token%2B%2F", url)
+
+    def test_pythonw_missing_stdio_redirects_to_line_buffered_log_before_logging(self):
+        import app.desktop_launcher as launcher
+
+        source = (ROOT / "app" / "desktop_launcher.py").read_text(encoding="utf-8")
+        self.assertLess(
+            source.index("_redirect_windowless_stdio(_LOG_PATH)"),
+            source.index("import logging"),
+        )
+        self.assertIn("log_config=None", source)
+
+        original_log_stream = launcher._WINDOWLESS_STDIO_LOG
+        with tempfile.TemporaryDirectory() as temp_dir:
+            log_path = Path(temp_dir) / "desktop-launcher.log"
+            redirected_stream = None
+            try:
+                with patch.object(sys, "stdout", None), patch.object(sys, "stderr", None):
+                    launcher._WINDOWLESS_STDIO_LOG = None
+                    launcher._redirect_windowless_stdio(log_path)
+                    redirected_stream = launcher._WINDOWLESS_STDIO_LOG
+                    self.assertIs(sys.stdout, redirected_stream)
+                    self.assertIs(sys.stderr, redirected_stream)
+                    self.assertTrue(redirected_stream.line_buffering)
+                    sys.stdout.write("pythonw-safe startup\\n")
+
+                self.assertEqual(
+                    log_path.read_text(encoding="utf-8"),
+                    "pythonw-safe startup\\n",
+                )
+            finally:
+                if redirected_stream is not None:
+                    redirected_stream.close()
+                launcher._WINDOWLESS_STDIO_LOG = original_log_stream
 
     def test_desktop_installers_and_three_column_solar_banana_ui_are_present(self):
         desktop = (ROOT / "MonkeyBot-Desktop.bat").read_text(encoding="utf-8")
