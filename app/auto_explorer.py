@@ -174,7 +174,7 @@ DAILY_QUEST_TASKS = (
 DAILY_QUEST_TASK_BY_KEY = {item["key"]: item for item in DAILY_QUEST_TASKS}
 DAILY_QUEST_MILESTONES = (30, 60, 90, 120, 150)
 DAILY_QUEST_MAX_SCROLLS = 12
-DAILY_QUEST_SHOP_ACTIONS = ("Claim", "Exchange")
+DAILY_QUEST_SHOP_ACTIONS = ("Claim", "Exchange", "Redeem", "Get")
 
 MILESTONE_LABELS = {
     points: (
