@@ -15,8 +15,8 @@ _SECRET_PATTERN = re.compile(r"(?i)(bearer\\s+)[A-Za-z0-9._~+/-]+=*")
 
 
 def _safe_message(value: str) -> str:
-    text = str(value or "").replace("\\x00", "").strip()
-    text = _SECRET_PATTERN.sub(r"\\1[REDACTED]", text)
+    text = str(value or "").replace("\x00", "").strip()
+    text = _SECRET_PATTERN.sub(r"\1[REDACTED]", text)
     return text[:1000] or "Execution event"
 
 
