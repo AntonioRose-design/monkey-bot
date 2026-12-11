@@ -558,7 +558,7 @@ def capture_ldplayer_screen(
         raise RuntimeError("ADB could not execute the screen capture command.") from exc
 
     png_bytes = result.stdout or b""
-    if result.returncode != 0 or not png_bytes.startswith(b"\\x89PNG\\r\\n\\x1a\\n"):
+    if result.returncode != 0 or not png_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
         detail = (result.stderr or b"").decode("utf-8", errors="replace").strip()
         raise RuntimeError(detail[:300] or "ADB did not return a valid PNG screen frame.")
 
