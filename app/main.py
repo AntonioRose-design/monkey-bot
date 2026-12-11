@@ -6,7 +6,7 @@ import secrets
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
-from fastapi import FastAPI, HTTPException, Request, status
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 import hmac
@@ -290,8 +290,25 @@ def list_instances():
     return [_instance_response(row) for row in rows]
 
 
+def _finish_ldplayer_launch(instance_id: str, console_path: str, emulator_index: int, known_port: int | None):
+    """Run the bounded ADB boot wait and game launch outside the HTTP request."""
+    try:
+        adb_path = find_adb_for_console(console_path)
+        adb_port = resolve_ldplayer_adb_port(console_path, emulator_index, known_port)
+        launch_ant_legion(adb_path, adb_port)
+        with connect() as db:
+            db.execute("""UPDATE android_instances SET status='online',
+                emulator_state='running',adb_port=?,updated_at=? WHERE id=?""",
+                (adb_port, now(), instance_id))
+    except Exception:
+        logging.getLogger(__name__).exception("LDPlayer/Ant Legion background launch failed")
+        with connect() as db:
+            db.execute("""UPDATE android_instances SET status='error',
+                emulator_state='error',updated_at=? WHERE id=?""", (now(), instance_id))
+
+
 @app.post('/api/instances/{instance_id}/launch')
-def launch_instance(instance_id: str):
+def launch_instance(instance_id: str, background_tasks: BackgroundTasks):
     with connect() as db:
         row = db.execute('''SELECT id,name,emulator_engine,emulator_index,adb_port,
             console_path,emulator_state FROM android_instances WHERE id=?''',
@@ -300,27 +317,26 @@ def launch_instance(instance_id: str):
         raise HTTPException(404, 'Android emulator instance not found')
     if row['emulator_engine'] != 'LDPlayer' or row['emulator_index'] is None or not row['console_path']:
         raise HTTPException(409, 'Launch and app auto-start are currently supported for discovered LDPlayer instances only.')
-    try:
-        if row['emulator_state'] != 'running':
+    launch_requested = row['emulator_state'] != 'running'
+    if launch_requested:
+        try:
             launch_ldplayer_instance(row['console_path'], int(row['emulator_index']))
-            with connect() as db:
-                db.execute("""UPDATE android_instances SET status='provisioning',
-                    emulator_state='starting',updated_at=? WHERE id=?""", (now(), instance_id))
-        adb_path = find_adb_for_console(row['console_path'])
-        adb_port = resolve_ldplayer_adb_port(row['console_path'], int(row['emulator_index']), row['adb_port'])
-        game = launch_ant_legion(adb_path, adb_port)
-    except (FileNotFoundError, ValueError, RuntimeError, TimeoutError) as exc:
-        raise HTTPException(409, str(exc)) from exc
-    except Exception as exc:
-        logging.getLogger(__name__).exception("LDPlayer/Ant Legion launch failed")
-        raise HTTPException(500, 'LDPlayer or Ant Legion could not be started. Check local host logs.') from exc
+        except (FileNotFoundError, ValueError) as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except OSError as exc:
+            raise HTTPException(500, 'LDPlayer could not be launched. Check the local host process logs.') from exc
     with connect() as db:
-        db.execute("""UPDATE android_instances SET status='online',
-            emulator_state='running',adb_port=?,updated_at=? WHERE id=?""",
-            (adb_port, now(), instance_id))
-    return {'id': instance_id, 'name': row['name'], 'launch_requested': row['emulator_state'] != 'running',
-            'emulator_state': 'running', 'status': 'online', 'game': game,
-            'stabilization_seconds': 5}
+        db.execute("""UPDATE android_instances SET status='provisioning',
+            emulator_state=CASE WHEN emulator_state='running' THEN 'starting' ELSE 'starting' END,
+            updated_at=? WHERE id=?""", (now(), instance_id))
+    background_tasks.add_task(
+        _finish_ldplayer_launch, instance_id, row['console_path'],
+        int(row['emulator_index']), row['adb_port']
+    )
+    return {'id': instance_id, 'name': row['name'], 'launch_requested': launch_requested,
+            'game_launch_requested': True, 'emulator_state': 'starting',
+            'status': 'provisioning', 'stabilization_seconds': 5,
+            'message': 'Emulator boot requested. The host will wait for ADB and Android readiness, pause 5 seconds, then open Ant Legion.'}
 
 
 @app.post('/api/instances/{instance_id}/start-bot')
