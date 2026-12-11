@@ -1,6 +1,9 @@
 import unittest
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
 
-from app.emulator_scanner import parse_adb_devices, parse_ldconsole_list2
+from app.emulator_scanner import launch_ant_legion, parse_adb_devices, parse_ldconsole_list2
 
 
 class EmulatorScannerParserTests(unittest.TestCase):
@@ -42,6 +45,56 @@ class EmulatorScannerParserTests(unittest.TestCase):
         self.assertEqual(rows[0]["provider"], "BlueStacks")
         self.assertEqual(rows[0]["emulator_engine"], "BlueStacks")
 
+
+
+    def test_ant_legion_launch_waits_for_boot_and_five_second_cooldown(self):
+        with tempfile.TemporaryDirectory() as folder:
+            adb = Path(folder) / "adb.exe"
+            adb.write_text("test adb placeholder", encoding="utf-8")
+            def fake_run(argv, **kwargs):
+                if "get-state" in argv:
+                    stdout = "device"
+                elif "sys.boot_completed" in argv:
+                    stdout = "1"
+                elif "packages" in argv:
+                    stdout = "package:com.global.antgame\n"
+                else:
+                    stdout = "Events injected: 1"
+                return type("Completed", (), {"stdout": stdout, "stderr": ""})()
+            clock = [0.0]
+            def advance(seconds):
+                clock[0] += seconds
+            with patch("app.emulator_scanner.subprocess.run", side_effect=fake_run), \
+                 patch("app.emulator_scanner.time.monotonic", side_effect=lambda: clock[0]), \
+                 patch("app.emulator_scanner.time.sleep", side_effect=advance) as sleep:
+                result = launch_ant_legion(str(adb), 5555)
+            self.assertEqual(result["serial"], "127.0.0.1:5555")
+            self.assertEqual(result["package"], "com.global.antgame")
+            self.assertTrue(result["launched"])
+            sleep.assert_any_call(5)
+
+    def test_ant_legion_detects_regional_package_variant(self):
+        with tempfile.TemporaryDirectory() as folder:
+            adb = Path(folder) / "adb.exe"
+            adb.write_text("test adb placeholder", encoding="utf-8")
+            def fake_run(argv, **kwargs):
+                if "get-state" in argv:
+                    stdout = "device"
+                elif "sys.boot_completed" in argv:
+                    stdout = "1"
+                elif "packages" in argv:
+                    stdout = "package:com.region.antlegion.game"
+                else:
+                    stdout = "Events injected: 1"
+                return type("Completed", (), {"stdout": stdout, "stderr": ""})()
+            clock = [0.0]
+            def advance(seconds):
+                clock[0] += seconds
+            with patch("app.emulator_scanner.subprocess.run", side_effect=fake_run), \
+                 patch("app.emulator_scanner.time.monotonic", side_effect=lambda: clock[0]), \
+                 patch("app.emulator_scanner.time.sleep", side_effect=advance):
+                result = launch_ant_legion(str(adb), 5557)
+            self.assertEqual(result["package"], "com.region.antlegion.game")
 
 if __name__ == "__main__":
     unittest.main()

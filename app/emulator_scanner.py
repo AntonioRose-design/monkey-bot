@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from pathlib import Path
 from typing import Any
 
@@ -234,3 +235,104 @@ def launch_ldplayer_instance(console_path: str, index: int) -> None:
         cwd=str(console.parent), shell=False, close_fds=True,
         creationflags=_quiet_flags(),
     )
+
+
+
+def launch_ant_legion(adb_path: str, adb_port: int, timeout: int = 120) -> dict[str, Any]:
+    """Wait for one local ADB slot to finish booting, then launch Ant Legion."""
+    if not 1 <= int(adb_port) <= 65535:
+        raise ValueError("A valid ADB port is required to launch Ant Legion.")
+    adb = Path(adb_path)
+    if adb.name.lower() not in {"adb.exe", "adb"} or not adb.is_file():
+        raise FileNotFoundError("A verified ADB executable is required.")
+    serial = f"127.0.0.1:{int(adb_port)}"
+    try:
+        subprocess.run(
+            [str(adb), "connect", serial], capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=8, check=False,
+            creationflags=_quiet_flags(),
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+    def run(*args: str, command_timeout: int = 8) -> str:
+        result = subprocess.run(
+            [str(adb), "-s", serial, *args], capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=command_timeout,
+            check=False, creationflags=_quiet_flags(),
+        )
+        return (result.stdout or "") + chr(10) + (result.stderr or "")
+
+    deadline = time.monotonic() + max(15, min(int(timeout), 240))
+    ready = False
+    while time.monotonic() < deadline:
+        try:
+            ready = "device" in run("get-state", command_timeout=4).split()
+        except (OSError, subprocess.TimeoutExpired):
+            ready = False
+        if ready:
+            break
+        time.sleep(1)
+    if not ready:
+        raise TimeoutError("LDPlayer started, but its ADB device did not become ready in time.")
+
+    # Android can accept ADB commands before the launcher and package manager settle.
+    booted = False
+    while time.monotonic() < deadline:
+        try:
+            booted = run("shell", "getprop", "sys.boot_completed").strip().splitlines()[0:1] == ["1"]
+        except (OSError, subprocess.TimeoutExpired, IndexError):
+            booted = False
+        if booted:
+            break
+        time.sleep(1)
+    if not booted:
+        raise TimeoutError("ADB connected, but Android did not report boot completion.")
+
+    time.sleep(5)
+    package_output = run("shell", "pm", "list", "packages", command_timeout=15)
+    packages = sorted({
+        line.strip().split(":", 1)[1]
+        for line in package_output.splitlines()
+        if line.strip().startswith("package:") and ":" in line
+    })
+    candidates = [name for name in packages if "ant" in name.lower()]
+    preferred = "com.global.antgame"
+    package = preferred if preferred in packages else next(
+        (name for name in candidates if "game" in name.lower() or "antlegion" in name.lower()),
+        candidates[0] if len(candidates) == 1 else None,
+    )
+    if not package:
+        raise RuntimeError("Ant Legion package was not identified unambiguously on this emulator.")
+    launched = run("shell", "monkey", "-p", package, "-c",
+                   "android.intent.category.LAUNCHER", "1", command_timeout=20)
+    if "No activities found" in launched or "monkey aborted" in launched.lower():
+        raise RuntimeError("Android did not find a launchable Ant Legion activity.")
+    return {"serial": serial, "package": package, "launched": True}
+
+
+
+def find_adb_for_console(console_path: str) -> str:
+    """Find ADB shipped beside LDPlayer before considering PATH discoveries."""
+    console = Path(console_path)
+    candidates = [console.parent / "adb.exe", console.parent / "adb" / "adb.exe"]
+    for candidate in candidates:
+        if candidate.is_file():
+            return str(candidate)
+    path_adb = shutil.which("adb.exe") or shutil.which("adb")
+    if path_adb:
+        return str(Path(path_adb).resolve())
+    for candidate in _find_executables(("adb.exe",)):
+        if "ldplayer" in str(candidate).lower():
+            return str(candidate.resolve())
+    raise FileNotFoundError("ADB executable for this LDPlayer installation was not found.")
+
+
+def resolve_ldplayer_adb_port(console_path: str, index: int, known_port: int | None = None) -> int:
+    """Use the discovered port, or ask LDPlayer for this instance's ADB port."""
+    if known_port and 1 <= int(known_port) <= 65535:
+        return int(known_port)
+    port = _ldplayer_adb_port(Path(console_path), int(index))
+    if not port:
+        raise RuntimeError("LDPlayer did not report an ADB TCP port for this instance.")
+    return port

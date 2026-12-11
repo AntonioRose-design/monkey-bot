@@ -15,6 +15,7 @@ from fastapi import APIRouter,HTTPException,Query,Request
 from pydantic import BaseModel,Field
 from .database import connect
 from .alerts_webhook import send_discord_alert
+from .network_guard import refresh_direct_pc_states
 
 router=APIRouter(tags=["automation"])
 NETWORK_REPORT_MAX_AGE_SECONDS=90
@@ -335,14 +336,16 @@ def get_tasks(status:str|None=Query(default=None),nest_id:str|None=None,limit:in
 def claim_task(task_id:str,payload:ClaimInput):
     current=now_dt(); blocked=None; result=None
     with connect() as db:
+        refresh_direct_pc_states(db)
         task=db.execute("SELECT * FROM automation_tasks WHERE id=?",(task_id,)).fetchone()
         if not task: raise HTTPException(404,"Task not found")
         if task["status"]!="queued": raise HTTPException(409,"Task is not queued")
         due=parse_time(task["available_at"])
         if due and due>current: raise HTTPException(409,"Task is waiting for retry window")
         if task["instance_id"]!=payload.instance_id: raise HTTPException(409,"Task belongs to a different emulator instance")
-        assigned=db.execute("SELECT status FROM android_instances WHERE id=?",(payload.instance_id,)).fetchone()
+        assigned=db.execute("SELECT status,bot_enabled FROM android_instances WHERE id=?",(payload.instance_id,)).fetchone()
         if not assigned or assigned["status"]!="online": raise HTTPException(409,"Assigned emulator is not online")
+        if not assigned["bot_enabled"]: raise HTTPException(409,"Bot is stopped for this emulator slot.")
         network=db.execute("SELECT connected,checked_at FROM network_guard_states WHERE instance_id=?",(payload.instance_id,)).fetchone()
         network_checked=parse_time(network["checked_at"]) if network else None
         network_age=(current-network_checked).total_seconds() if network_checked else None
@@ -380,20 +383,27 @@ def claim_task(task_id:str,payload:ClaimInput):
 def task_heartbeat(task_id:str,payload:AgentInput):
     current=now_dt(); lease=(current+timedelta(minutes=5)).isoformat(); error=None
     with connect() as db:
+        refresh_direct_pc_states(db)
         task=db.execute("SELECT instance_id,status,claimed_by FROM automation_tasks WHERE id=?",(task_id,)).fetchone()
         if not task or task["status"] not in ("claimed","running") or task["claimed_by"]!=payload.agent_id:
             error="Task lease is missing or owned by another agent"
         else:
-            network=db.execute("SELECT connected,checked_at FROM network_guard_states WHERE instance_id=?",(task["instance_id"],)).fetchone()
-            checked=parse_time(network["checked_at"]) if network else None
-            age=(current-checked).total_seconds() if checked else None
-            if not network or not network["connected"] or age is None or age < 0 or age > NETWORK_REPORT_MAX_AGE_SECONDS:
-                db.execute("""UPDATE automation_tasks SET status='blocked',last_error='Network guard is disconnected or stale; task lease revoked.',
+            bot=db.execute("SELECT bot_enabled FROM android_instances WHERE id=?",(task["instance_id"],)).fetchone()
+            if not bot or not bot["bot_enabled"]:
+                db.execute("""UPDATE automation_tasks SET status='blocked',last_error='Bot stopped by operator; task lease revoked.',
                     claimed_by=NULL,claimed_at=NULL,lease_expires_at=NULL,updated_at=? WHERE id=?""",(current.isoformat(),task_id))
-                error="Network guard is disconnected or stale; the task lease was revoked."
+                error="Bot stopped by operator; the task lease was revoked."
             else:
-                db.execute("UPDATE automation_tasks SET lease_expires_at=?,updated_at=? WHERE id=?",
-                    (lease,current.isoformat(),task_id))
+                network=db.execute("SELECT connected,checked_at FROM network_guard_states WHERE instance_id=?",(task["instance_id"],)).fetchone()
+                checked=parse_time(network["checked_at"]) if network else None
+                age=(current-checked).total_seconds() if checked else None
+                if not network or not network["connected"] or age is None or age < 0 or age > NETWORK_REPORT_MAX_AGE_SECONDS:
+                    db.execute("""UPDATE automation_tasks SET status='blocked',last_error='Network guard is disconnected or stale; task lease revoked.',
+                        claimed_by=NULL,claimed_at=NULL,lease_expires_at=NULL,updated_at=? WHERE id=?""",(current.isoformat(),task_id))
+                    error="Network guard is disconnected or stale; the task lease was revoked."
+                else:
+                    db.execute("UPDATE automation_tasks SET lease_expires_at=?,updated_at=? WHERE id=?",
+                        (lease,current.isoformat(),task_id))
     if error: raise HTTPException(409,error)
     return {"task_id":task_id,"lease_expires_at":lease}
 
@@ -455,6 +465,7 @@ def post_network_health(instance_id:str,payload:NetworkHealth,request:Request):
 @router.get("/api/network/status")
 def network_status():
     with connect() as db:
+        host_network=refresh_direct_pc_states(db)
         rows=db.execute('''SELECT i.id,i.name,i.host_id,i.status AS instance_status,n.connected,n.details,n.checked_at
             FROM android_instances i LEFT JOIN network_guard_states n ON n.instance_id=i.id ORDER BY i.name''').fetchall()
     slots=[]
@@ -466,7 +477,7 @@ def network_status():
         data.update({"connected":connected,"report_age_seconds":int(age) if age is not None and age >= 0 else None,
             "report_stale":stale,"guard_status":effective,"task_execution_paused":effective != "healthy"})
         slots.append(data)
-    return {"slots":slots,"summary":{"total":len(slots),"healthy":sum(s["guard_status"]=="healthy" for s in slots),
+    return {"slots":slots,"host_network":host_network,"summary":{"total":len(slots),"healthy":sum(s["guard_status"]=="healthy" for s in slots),
         "paused":sum(s["guard_status"]=="paused" for s in slots),"unverified":sum(s["guard_status"]=="unknown" for s in slots)}}
 
 @router.post("/api/hosts/{host_id}/alerts")

@@ -31,6 +31,7 @@ class AutomationTests(unittest.TestCase):
         inst=self.client.post("/api/instances",headers=self.headers,json={"name":"emu"}).json()
         self.client.patch("/api/instances/"+inst["id"]+"/status",headers=self.headers,json={"status":"online"})
         self.client.post("/api/assignments",headers=self.headers,json={"account_id":self.account["id"],"instance_id":inst["id"]})
+        with connect() as db: db.execute("UPDATE android_instances SET bot_enabled=1 WHERE id=?",(inst["id"],))
         token=self.client.post("/api/instances/"+inst["id"]+"/heartbeat-token",headers=self.headers).json()["heartbeat_token"]
         report=self.client.post("/api/instances/"+inst["id"]+"/network-health",headers={"Authorization":"Bearer "+token},json={"connected":True})
         self.assertEqual(report.status_code,200)
@@ -202,4 +203,32 @@ class AutomationTests(unittest.TestCase):
         self.assertEqual(fetched.json()["frame_base64"],frame)
     def test_routine_routes_require_admin_token(self):
         self.assertEqual(self.client.get("/api/nests/nest-1/routines").status_code,401)
+    def test_start_bot_queues_enabled_routines_and_stop_cancels_them(self):
+        inst=self.online()
+        self.set_rule("daily_login_rewards")
+        started=self.client.post("/api/instances/"+inst["id"]+"/start-bot",headers=self.headers)
+        self.assertEqual(started.status_code,200,started.text)
+        self.assertEqual(started.json()["queued_count"],1)
+        self.assertFalse(started.json()["execution_started"])
+        slot=self.client.get("/api/instances",headers=self.headers).json()[0]
+        self.assertTrue(slot["bot_enabled"])
+        task=self.client.get("/api/tasks",headers=self.headers).json()[0]
+        self.assertEqual(task["status"],"queued")
+        stopped=self.client.post("/api/instances/"+inst["id"]+"/stop-bot",headers=self.headers)
+        self.assertEqual(stopped.status_code,200,stopped.text)
+        self.assertEqual(stopped.json()["cancelled_queued"],1)
+        slot=self.client.get("/api/instances",headers=self.headers).json()[0]
+        self.assertFalse(slot["bot_enabled"])
+        task=self.client.get("/api/tasks?status=cancelled",headers=self.headers).json()[0]
+        self.assertEqual(task["status"],"cancelled")
+        self.assertEqual(enqueue_due_tasks(),0)
+        self.assertEqual(self.client.get("/api/tasks?status=queued",headers=self.headers).json(),[])
+
+    def test_new_emulator_bot_defaults_to_stopped(self):
+        inst=self.client.post("/api/instances",headers=self.headers,json={"name":"Fresh slot"}).json()
+        listed=self.client.get("/api/instances",headers=self.headers).json()
+        slot=next(row for row in listed if row["id"]==inst["id"])
+        self.assertFalse(slot["bot_enabled"])
+
+
 if __name__=="__main__":unittest.main()

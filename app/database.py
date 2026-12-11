@@ -25,7 +25,8 @@ CREATE TABLE IF NOT EXISTS android_instances (
  endpoint TEXT, host_id TEXT REFERENCES compute_hosts(id), created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
  last_seen_at TEXT, heartbeat_token_hash TEXT, runtime_seen_at TEXT,
  discovery_key TEXT, emulator_engine TEXT, emulator_index INTEGER,
- adb_port INTEGER, emulator_state TEXT, console_path TEXT
+ adb_port INTEGER, emulator_state TEXT, console_path TEXT,
+ bot_enabled INTEGER NOT NULL DEFAULT 0 CHECK(bot_enabled IN (0,1))
 );
 CREATE TABLE IF NOT EXISTS compute_hosts (
  id TEXT PRIMARY KEY, name TEXT NOT NULL, platform TEXT, architecture TEXT,
@@ -164,6 +165,7 @@ def initialize_database(db_path: str | Path | None = None) -> None:
             ('adb_port', 'INTEGER'),
             ('emulator_state', 'TEXT'),
             ('console_path', 'TEXT'),
+            ('bot_enabled', 'INTEGER NOT NULL DEFAULT 0'),
         ):
             if column not in columns:
                 connection.execute(f'ALTER TABLE android_instances ADD COLUMN {column} {sql_type}')
