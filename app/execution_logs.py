@@ -1,0 +1,120 @@
+"""Bounded SQLite-backed execution log ring buffer for live operations telemetry."""
+from __future__ import annotations
+
+import re
+import threading
+from collections import deque
+from datetime import datetime, timezone
+from typing import Literal
+
+from .database import connect, database_path
+
+LogLevel = Literal["INFO", "SUCCESS", "WARN", "ERROR"]
+RING_LIMIT = 2000
+_SECRET_PATTERN = re.compile(r"(?i)(bearer\\s+)[A-Za-z0-9._~+/-]+=*")
+
+
+def _safe_message(value: str) -> str:
+    text = str(value or "").replace("\\x00", "").strip()
+    text = _SECRET_PATTERN.sub(r"\\1[REDACTED]", text)
+    return text[:1000] or "Execution event"
+
+
+_lock = threading.RLock()
+_ring: deque[dict] = deque(maxlen=RING_LIMIT)
+_loaded_path: str | None = None
+
+
+def _ensure_loaded_locked() -> None:
+    global _loaded_path
+    key = str(database_path().expanduser().resolve())
+    if _loaded_path == key:
+        return
+    _ring.clear()
+    with connect() as db:
+        rows = db.execute(
+            """SELECT id,timestamp,instance_id,instance_name,routine,level,message
+               FROM execution_logs ORDER BY id DESC LIMIT ?""",
+            (RING_LIMIT,),
+        ).fetchall()
+    for row in reversed(rows):
+        _ring.append(dict(row))
+    _loaded_path = key
+
+
+def record_execution_log(
+    instance_id: str | None,
+    routine: str,
+    level: LogLevel,
+    message: str,
+    instance_name: str | None = None,
+) -> dict:
+    """Persist an event and update the process-local ring in one serialized write."""
+    routine_value = str(routine or "Host").strip()[:80] or "Host"
+    message_value = _safe_message(message)
+    level_value = str(level).upper()
+    if level_value not in {"INFO", "SUCCESS", "WARN", "ERROR"}:
+        raise ValueError("Execution log level must be INFO, SUCCESS, WARN, or ERROR.")
+    timestamp = datetime.now(timezone.utc).isoformat()
+    with _lock:
+        _ensure_loaded_locked()
+        with connect() as db:
+            if instance_id and not instance_name:
+                row = db.execute("SELECT name FROM android_instances WHERE id=?", (instance_id,)).fetchone()
+                instance_name = row["name"] if row else None
+            cursor = db.execute(
+                """INSERT INTO execution_logs
+                   (timestamp,instance_id,instance_name,routine,level,message)
+                   VALUES(?,?,?,?,?,?)""",
+                (timestamp, instance_id, str(instance_name or "")[:80] or None,
+                 routine_value, level_value, message_value),
+            )
+            entry_id = cursor.lastrowid
+            db.execute(
+                """DELETE FROM execution_logs
+                   WHERE id NOT IN (
+                     SELECT id FROM execution_logs ORDER BY id DESC LIMIT ?
+                   )""",
+                (RING_LIMIT,),
+            )
+        entry = {
+            "id": entry_id,
+            "timestamp": timestamp,
+            "instance_id": instance_id,
+            "instance_name": str(instance_name or "")[:80] or None,
+            "routine": routine_value,
+            "level": level_value,
+            "message": message_value,
+        }
+        _ring.append(entry)
+        return dict(entry)
+
+
+def get_execution_logs(
+    instance_id: str | None = None,
+    level: str | None = None,
+    limit: int = 100,
+) -> list[dict]:
+    """Read the newest matching ring entries in chronological display order."""
+    bounded_limit = max(1, min(int(limit), 500))
+    with _lock:
+        _ensure_loaded_locked()
+        entries = list(_ring)
+        if instance_id:
+            entries = [item for item in entries if item["instance_id"] == instance_id]
+        if level:
+            requested = level.upper()
+            entries = [item for item in entries if item["level"] == requested]
+        return [dict(item) for item in entries[-bounded_limit:]]
+
+
+def clear_execution_logs() -> int:
+    """Clear both persistent storage and the current process's in-memory ring."""
+    global _loaded_path
+    with _lock:
+        with connect() as db:
+            count = db.execute("SELECT COUNT(*) FROM execution_logs").fetchone()[0]
+            db.execute("DELETE FROM execution_logs")
+        _ring.clear()
+        _loaded_path = str(database_path().expanduser().resolve())
+        return int(count)
