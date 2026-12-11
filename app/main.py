@@ -18,7 +18,10 @@ from sqlite3 import IntegrityError
 from .database import connect, initialize_database
 from .maintenance import reconcile_stale_instances
 from .automation import router as automation_router, CATALOG
-from .emulator_scanner import (WINDOWS_ONLY, launch_ldplayer_instance, scan_host_emulators,\n    find_adb_for_console, resolve_ldplayer_adb_port, launch_ant_legion)\nfrom .network_guard import refresh_direct_pc_states\n
+from .emulator_scanner import (WINDOWS_ONLY, launch_ldplayer_instance, scan_host_emulators,
+    find_adb_for_console, resolve_ldplayer_adb_port, launch_ant_legion)
+from .network_guard import refresh_direct_pc_states
+
 _STARTUP_DISCOVERY_ATTEMPTED = False
 
 app = FastAPI(title='Monkey Bot API', version='0.6.0')
