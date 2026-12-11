@@ -82,6 +82,68 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         self.assertEqual(update_status, "Offline · Cached")
         self.assertEqual(run.call_args_list[1].kwargs["timeout"], 5)
 
+    def test_startup_repairs_desktop_shortcut_through_hidden_powershell(self):
+        import app.desktop_launcher as launcher
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            pythonw = root / ".venv" / "Scripts" / "pythonw.exe"
+            pythonw.parent.mkdir(parents=True)
+            pythonw.touch()
+            script = root / "scripts" / "create_desktop_shortcut.ps1"
+            script.parent.mkdir(parents=True)
+            script.write_text("$shortcut.TargetPath = $PythonwPath", encoding="utf-8")
+            icon = root / "assets" / "monkeybot.ico"
+            icon.parent.mkdir(parents=True)
+            icon.touch()
+
+            completed = CompletedProcess(["powershell.exe"], 0, "", "")
+            with patch("app.desktop_launcher.run_hidden", return_value=completed) as run:
+                self.assertTrue(launcher._ensure_desktop_shortcut(root))
+
+            command = run.call_args.args[0]
+            self.assertEqual(command[0], "powershell.exe")
+            self.assertIn("-WindowStyle", command)
+            self.assertEqual(command[command.index("-WindowStyle") + 1], "Hidden")
+            self.assertEqual(command[command.index("-PythonwPath") + 1], str(pythonw))
+            self.assertEqual(command[command.index("-File") + 1], str(script))
+            self.assertEqual(run.call_args.kwargs["cwd"], str(root))
+
+    def test_browser_fallback_uses_fresh_resizable_window_profile(self):
+        import os
+        import app.desktop_launcher as launcher
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            edge = root / "Microsoft" / "Edge" / "Application" / "msedge.exe"
+            edge.parent.mkdir(parents=True)
+            edge.touch()
+            env = {
+                "LOCALAPPDATA": str(root),
+                "ProgramFiles": str(root / "ProgramFiles"),
+                "ProgramFiles(x86)": str(root / "ProgramFilesX86"),
+            }
+            with patch.dict(os.environ, env, clear=False), patch(
+                "app.desktop_launcher.shutil.which", return_value=None,
+            ):
+                commands = launcher._browser_commands("http://127.0.0.1:8000/")
+
+            self.assertEqual(len(commands), 1)
+            command = commands[0]
+            self.assertIn("--window-size=1360,840", command)
+            self.assertIn("--window-position=100,60", command)
+            profile_arg = next(value for value in command if value.startswith("--user-data-dir="))
+            self.assertEqual(
+                Path(profile_arg.split("=", 1)[1]),
+                root / "monkeybot" / "app_profile",
+            )
+
+    def test_launcher_repairs_shortcut_after_generating_desktop_icons(self):
+        source = (ROOT / "app" / "desktop_launcher.py").read_text(encoding="utf-8")
+        self.assertIn("_ensure_desktop_shortcut(root)", source)
+        self.assertLess(source.index("ensure_desktop_icons(root)"),
+                        source.index("_ensure_desktop_shortcut(root)"))
+
     def test_pythonw_missing_stdio_redirects_to_line_buffered_log_before_logging(self):
         import app.desktop_launcher as launcher
 
@@ -125,10 +187,20 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         self.assertIn("requirements-desktop.txt", desktop)
         self.assertIn("pythonw.exe", desktop)
         self.assertIn("create_desktop_shortcut.ps1", shortcut)
+        self.assertIn("-WindowStyle Hidden", shortcut)
         self.assertIn("MonkeyBot Desktop.lnk", shortcut_script)
         self.assertIn("pywebview", requirements)
         self.assertIn("pytesseract", requirements)
         self.assertIn("frameless=True", launcher)
+        self.assertIn("maximized=False", launcher)
+        self.assertIn('if(selectedNestId){', html)
+        self.assertIn(r"const preferred=instances.find(function(item){return /^\[(?:LD9|LD14)\]/i.test(String(item.name||''))})", html)
+        self.assertIn("Routine profiles can be edited for every discovered slot.", html)
+        self.assertNotIn("if(supportsAutomation&&selectedNestId)", html)
+        self.assertNotIn("Select an LDPlayer slot to load its 27 routine profiles.", html)
+        self.assertIn(' / "monkeybot" / "app_profile"', launcher)
+        self.assertIn("--window-size=1360,840", launcher)
+        self.assertIn("--window-position=100,60", launcher)
         self.assertIn("resizable=True", launcher)
         self.assertIn("fullscreen=False", launcher)
         self.assertIn("width=1360", launcher)

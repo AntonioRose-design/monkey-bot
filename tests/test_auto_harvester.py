@@ -132,6 +132,100 @@ class AutoHarvesterTests(unittest.TestCase):
             self.assertIsNone(duplicate)
             self.assertEqual(len(list(restarted_harvester.screens_dir.glob("*.png"))), 1)
 
+    def test_fingerprint_ignores_animated_particles_and_event_timer_borders(self):
+        base = Image.new("RGB", (960, 540), (25, 32, 40))
+        ImageDraw.Draw(base).rectangle((260, 170, 700, 380), fill=(130, 145, 155))
+        changed = base.copy()
+        draw = ImageDraw.Draw(changed)
+        draw.rectangle((0, 0, 140, 90), fill=(250, 210, 30))
+        draw.rectangle((820, 0, 959, 110), fill=(240, 50, 50))
+        draw.ellipse((420, 240, 454, 274), fill=(255, 255, 255))
+        self.assertLessEqual(
+            _hamming_distance(_fingerprint(base), _fingerprint(changed)), 16,
+        )
+
+    def test_runtime_dedup_uses_sixteen_bit_hamming_tolerance(self):
+        with tempfile.TemporaryDirectory() as folder:
+            harvester = AutoHarvester(Path(folder))
+            with patch("app.auto_harvester._fingerprint", side_effect=[
+                "0000000000000000", "0000000000000fff",
+            ]), patch.object(harvester, "_ocr_regions", return_value=([], "available")):
+                first = harvester._process_frame("slot", png_bytes())
+                second = harvester._process_frame("slot", png_bytes(color=(40, 50, 60)))
+            self.assertIsNotNone(first)
+            self.assertIsNone(second)
+            self.assertEqual(harvester.gallery()["screen_count"], 1)
+
+    def test_identical_ocr_label_sets_deduplicate_frames_within_five_seconds(self):
+        region = {
+            "label": "Food", "left": 100, "top": 80,
+            "width": 48, "height": 24, "confidence": 95.0,
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            harvester = AutoHarvester(Path(folder))
+            with patch("app.auto_harvester._fingerprint", side_effect=[
+                "0000000000000000", "ffffffffffffffff",
+            ]), patch.object(harvester, "_ocr_regions",
+                             return_value=([region], "available")), patch(
+                "app.auto_harvester.time.time", side_effect=[100.0, 104.9],
+            ):
+                first = harvester._process_frame("slot", png_bytes())
+                second = harvester._process_frame("slot", png_bytes(color=(70, 80, 90)))
+            self.assertIsNotNone(first)
+            self.assertIsNone(second)
+            self.assertEqual(harvester.gallery()["screen_count"], 1)
+
+    def test_identical_ocr_label_sets_are_allowed_after_five_seconds(self):
+        region = {
+            "label": "Food", "left": 100, "top": 80,
+            "width": 48, "height": 24, "confidence": 95.0,
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            harvester = AutoHarvester(Path(folder))
+            with patch("app.auto_harvester._fingerprint", side_effect=[
+                "0000000000000000", "ffffffffffffffff",
+            ]), patch.object(harvester, "_ocr_regions",
+                             return_value=([region], "available")), patch(
+                "app.auto_harvester.time.time", side_effect=[100.0, 105.1],
+            ):
+                first = harvester._process_frame("slot", png_bytes())
+                second = harvester._process_frame("slot", png_bytes(color=(70, 80, 90)))
+            self.assertIsNotNone(first)
+            self.assertIsNotNone(second)
+            self.assertEqual(harvester.gallery()["screen_count"], 2)
+
+    def test_startup_cleanup_deduplicates_same_ocr_labels_within_five_seconds(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            screens = root / "screens"
+            buttons = root / "buttons"
+            screens.mkdir(parents=True)
+            buttons.mkdir(parents=True)
+            first_bytes = patterned_png()
+            second_bytes = patterned_png(reverse=True)
+            with Image.open(BytesIO(first_bytes)) as image:
+                first_hash = _fingerprint(image)
+            with Image.open(BytesIO(second_bytes)) as image:
+                second_hash = _fingerprint(image)
+            self.assertGreater(_hamming_distance(first_hash, second_hash), 16)
+
+            for name, data, captured in (
+                ("older", first_bytes, "2026-12-11T10:00:00+00:00"),
+                ("newer", second_bytes, "2026-12-11T10:00:04+00:00"),
+            ):
+                (screens / (name + ".png")).write_bytes(data)
+                (screens / (name + ".json")).write_text(json.dumps({
+                    "instance_id": name,
+                    "captured_at": captured,
+                    "screen_file": name + ".png",
+                    "ocr_label_set": ["food", "help"],
+                    "buttons": [],
+                }), encoding="utf-8")
+
+            harvester = AutoHarvester(root)
+            self.assertEqual([path.name for path in screens.glob("*.png")], ["newer.png"])
+            self.assertEqual(harvester.gallery()["screen_count"], 1)
+
     def test_button_templates_are_unique_by_normalized_label_and_screen_bucket(self):
         with tempfile.TemporaryDirectory() as folder:
             harvester = AutoHarvester(Path(folder))
