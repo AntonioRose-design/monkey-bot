@@ -144,7 +144,7 @@ def _registry_install_roots() -> list[Path]:
 def _known_roots() -> list[Path]:
     env_names = ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA", "ProgramData", "USERPROFILE")
     roots = [Path(os.environ[name]) for name in env_names if os.environ.get(name)]
-    roots.extend([Path(os.environ.get("SystemDrive", "C:\\\\")) / "\\\\", Path("C:\\\\")])
+    roots.append(Path(os.environ.get("SystemDrive", "C:") + "\\"))
     roots += [Path(os.environ[name]) for name in ("LDPLAYER_HOME", "LDPLAYER9_HOME", "LDPLAYER4_HOME", "MEMU_HOME", "BLUESTACKS_HOME") if os.environ.get(name)]
     roots += _registry_install_roots()
     bases = list(roots)
