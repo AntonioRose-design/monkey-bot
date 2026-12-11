@@ -38,6 +38,7 @@ from .auto_explorer import (
     milestone_claim_region,
     normalized_anchor,
     parse_alliance_coin_balance,
+    quiz_option_checkbox_region,
     safe_content_swipe,
     safe_ocr_region,
     _same_row_candidates,
@@ -987,9 +988,14 @@ class DirectADBExecutor:
             raise RuntimeError("Katydid quiz stopped: all three answer options were not OCR-confirmed.")
         if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
             raise RuntimeError("HARD BLOCK: monetization screen detected in Katydid quiz.")
-        answer_region = self._best_region(inspection, (options_list[answer_index],))
+        answer_region = quiz_option_checkbox_region(
+            inspection["image"].width, inspection["image"].height,
+            inspection.get("regions", []), options_list[answer_index],
+        )
         if answer_region is None:
-            raise RuntimeError("Katydid quiz stopped: correct option checkbox was not OCR-confirmed.")
+            raise RuntimeError(
+                "Katydid quiz stopped: no OCR/template checkbox was verified immediately to the left of the correct answer row."
+            )
         inspection = self._tap_verified_region(
             instance_id, routine, adb_path, adb_serial,
             inspection, answer_region, taps, stop_event,
