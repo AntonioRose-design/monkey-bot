@@ -42,7 +42,7 @@ NODE_ANCHORS: dict[str, tuple[str, ...]] = {
     "event_center": ("event center", "regular events", "holiday events", "upcoming events", "event rewards"),
     "hatchery": ("hatchery", "hatch", "egg", "incubate", "ant egg"),
     "world_map": ("world map", "coordinates", "gather", "food", "leaf", "water", "fungus"),
-    "unknown_popup": ("reconnect", "connection lost", "network error", "close", "tap to continue", "try again"),
+    "unknown_popup": ("reconnect", "connection lost", "network error", "tap to continue", "try again"),
 }
 NODE_NAMES = tuple(NODE_ANCHORS)
 SAFE_BACK_LABELS = {"close x", "close", "back", "x", "android back", "keycode back"}
@@ -320,6 +320,26 @@ class UIBrain:
             self._persist()
             return dict(edge)
 
+    def recalibrate_transition(
+        self, from_node: str, to_node: str, tap_label: str,
+        normalized_x: float, normalized_y: float,
+    ) -> bool:
+        """Update the learned tap anchor in place after live OCR relocates it."""
+        if not (0 <= float(normalized_x) <= 1 and 0 <= float(normalized_y) <= 1):
+            return False
+        with self._lock:
+            edge = next((item for item in self._edges if (
+                item.get("from_node") == from_node and item.get("to_node") == to_node
+                and item.get("tap_label") == tap_label
+            )), None)
+            if edge is None:
+                return False
+            edge["normalized_x"] = round(float(normalized_x), 6)
+            edge["normalized_y"] = round(float(normalized_y), 6)
+            edge["updated_at"] = _utc_now()
+            self._persist()
+            return True
+
     def classify(self, image: Image.Image, regions: list[dict[str, Any]]) -> dict[str, Any]:
         fingerprint = dhash(image)
         labels = [str(item.get("label", "")).casefold() for item in regions]
@@ -337,7 +357,7 @@ class UIBrain:
             if keyword_score and hash_score:
                 score = min(99.0, keyword_score * .62 + hash_score * .38)
             else:
-                score = max(keyword_score, hash_score * .72)
+                score = max(keyword_score, hash_score)
             if score:
                 candidates.append((score, node_id, hits, best_distance))
         candidates.sort(reverse=True)
@@ -508,6 +528,10 @@ def _execute_edge(
         y = int(region["top"] + region["height"] / 2)
         edge["normalized_x"] = x / max(1, image.width)
         edge["normalized_y"] = y / max(1, image.height)
+        brain.recalibrate_transition(
+            str(edge.get("from_node")), str(edge.get("to_node")), label,
+            edge["normalized_x"], edge["normalized_y"],
+        )
     elif label.casefold() in {"close x", "x"}:
         cues = detect_visual_cues(image).get("close_x", [])
         if not cues:
