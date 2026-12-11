@@ -59,7 +59,8 @@ class AutoHarvesterTests(unittest.TestCase):
         for raw, label in expected.items():
             with self.subTest(raw=raw):
                 self.assertEqual(canonical_button_label(raw), label)
-        self.assertIsNone(canonical_button_label("Building"))
+        self.assertEqual(canonical_button_label("Building"), "Building")
+        self.assertEqual(canonical_button_label("Go"), "Go")
 
     def test_changed_screen_is_saved_and_ocr_button_is_cropped_once(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -290,6 +291,7 @@ class AutoHarvesterTests(unittest.TestCase):
             image = Image.new("RGB", (960, 540), (20, 20, 20))
             regions = [
                 {"label": "Snail", "left": 400, "top": 220, "width": 60, "height": 30, "confidence": 95.0},
+                {"label": "Go", "left": 700, "top": 220, "width": 60, "height": 30, "confidence": 95.0},
                 {"label": "Diamond", "left": 820, "top": 20, "width": 60, "height": 24, "confidence": 98.0},
             ]
             completed = CompletedProcess(["adb"], 0, stdout="", stderr="")
@@ -307,7 +309,7 @@ class AutoHarvesterTests(unittest.TestCase):
             self.assertEqual(run.call_count, 1)
             self.assertEqual(
                 run.call_args.args[0],
-                ["adb.exe", "-s", "127.0.0.1:5555", "shell", "input", "tap", "434", "239"],
+                ["adb.exe", "-s", "127.0.0.1:5555", "shell", "input", "tap", "734", "239"],
             )
 
     def test_exploration_swipe_refuses_a_paid_action_corridor(self):
