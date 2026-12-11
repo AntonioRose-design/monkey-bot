@@ -284,6 +284,8 @@ class _ExplorationWorker:
     last_error: str | None = None
     started_at: str | None = None
     finished_at: str | None = None
+    last_node: str | None = None
+    last_action: str | None = None
 
 
 @dataclass
@@ -1326,6 +1328,30 @@ class AutoHarvester:
             worker.instance_id, png, regions_override=regions,
             ocr_status_override=ocr_status,
         )
+        # Import lazily: ui_brain uses AutoHarvester's OCR command resolver.
+        from .ui_brain import brain, NODE_NAMES
+        identified = brain.classify(image, regions)
+        current_node = identified["node_id"]
+        if (
+            worker.last_node in NODE_NAMES
+            and current_node in NODE_NAMES
+            and worker.last_action
+            and worker.last_node != current_node
+        ):
+            matching = next(
+                (item for item in regions
+                 if str(item.get("label", "")).strip().casefold() == worker.last_action.casefold()),
+                None,
+            )
+            nx = ny = None
+            if matching:
+                nx = (matching["left"] + matching["width"] / 2) / max(1, image.width)
+                ny = (matching["top"] + matching["height"] / 2) / max(1, image.height)
+            brain.record_transition(
+                worker.last_node, current_node, worker.last_action, nx, ny, success=True,
+            )
+        worker.last_node = current_node if current_node in NODE_NAMES else worker.last_node
+        worker.last_action = None
         if saved:
             worker.screens_saved += 1
             worker.buttons_saved += int(saved.get("button_count", 0))
@@ -1354,6 +1380,7 @@ class AutoHarvester:
                         )
                         break
                     if target in BUILDING_EXPLORATION_TARGETS:
+                        worker.last_action = target
                         if not building_drawer_visible(image.width, image.height, regions):
                             if not self._open_building_drawer(worker):
                                 break
@@ -1363,11 +1390,13 @@ class AutoHarvester:
                         ):
                             visited = True
                     else:
+                        worker.last_action = target
                         visited = self._navigate_exploration_path(worker, target)
                     if visited:
                         worker.targets_visited += 1
                         time.sleep(.5)
                         self._capture_exploration_frame(worker)
+                        worker.last_action = "Back"
                         if not self._return_to_colony(worker):
                             record_execution_log(
                                 worker.instance_id, "Auto-Explore Menus & Buildings", "WARN",

@@ -29,6 +29,7 @@ from .network_guard import refresh_direct_pc_states
 from .execution_logs import record_execution_log
 from .auto_harvester import AutoHarvester
 from .rotation_scheduler import rotation_scheduler
+from .ui_brain import router as ui_brain_router
 
 _STARTUP_DISCOVERY_ATTEMPTED = False
 harvester = AutoHarvester()
@@ -51,6 +52,7 @@ class UTF8StaticFiles(StaticFiles):
 
 app = FastAPI(title='Monkey Bot API', version='0.6.0')
 app.include_router(automation_router)
+app.include_router(ui_brain_router)
 
 @app.middleware('http')
 async def require_api_token(request: Request, call_next):

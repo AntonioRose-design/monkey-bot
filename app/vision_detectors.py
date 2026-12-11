@@ -1,0 +1,275 @@
+"""Fast, non-text visual cues for the MonkeyBot screen brain.
+
+OpenCV is used when available; Pillow is the dependency-free fallback. All
+coordinates returned by this module are in source-image pixels.
+"""
+from __future__ import annotations
+
+from collections import deque
+from typing import Any
+
+from PIL import Image
+
+
+def _rgb_image(image: Image.Image) -> Image.Image:
+    if not isinstance(image, Image.Image):
+        raise TypeError("image must be a PIL Image")
+    return image.convert("RGB")
+
+
+def _components(
+    image: Image.Image,
+    predicate,
+    *,
+    min_area: int,
+    max_area: int,
+    min_width: int = 2,
+    min_height: int = 2,
+    max_width: int | None = None,
+    max_height: int | None = None,
+) -> list[dict[str, Any]]:
+    """Find connected color regions on a bounded 360px-wide working copy."""
+    source = _rgb_image(image)
+    original_width, original_height = source.size
+    scale = min(1.0, 360.0 / max(1, original_width))
+    width = max(1, int(original_width * scale))
+    height = max(1, int(original_height * scale))
+    work = source.resize((width, height), Image.Resampling.NEAREST)
+    regions: list[dict[str, Any]] = []
+    # OpenCV's connected-components pass is substantially faster on large frames.
+    # It remains optional so stock installations need only Pillow.
+    try:
+        import cv2
+        import numpy as np
+
+        rgb = np.asarray(work, dtype=np.uint8)
+        if predicate is _red:
+            selected = (rgb[:, :, 0] >= 150) & (rgb[:, :, 1] <= 112) & (rgb[:, :, 2] <= 125) & (rgb[:, :, 0] >= rgb[:, :, 1] * 1.35) & (rgb[:, :, 0] >= rgb[:, :, 2] * 1.15)
+        elif predicate is _green:
+            selected = (rgb[:, :, 1] >= 105) & (rgb[:, :, 1] >= rgb[:, :, 0] * 1.22) & (rgb[:, :, 1] >= rgb[:, :, 2] * 1.15) & ((rgb[:, :, 1].astype(np.int16) - rgb[:, :, 0]) >= 28)
+        elif predicate is _blue:
+            selected = (rgb[:, :, 2] > 115) & (rgb[:, :, 2] > rgb[:, :, 0] * 1.22) & (rgb[:, :, 2] >= rgb[:, :, 1] * .92)
+        else:
+            selected = np.zeros((height, width), dtype=bool)
+        count, _labels, stats, _centroids = cv2.connectedComponentsWithStats(
+            selected.astype(np.uint8), connectivity=8,
+        )
+        for index in range(1, count):
+            left, top, box_width, box_height, area = (int(v) for v in stats[index])
+            if not (min_area <= area <= max_area):
+                continue
+            if box_width < min_width or box_height < min_height:
+                continue
+            if max_width is not None and box_width > max_width:
+                continue
+            if max_height is not None and box_height > max_height:
+                continue
+            regions.append({
+                "left": round(left / scale), "top": round(top / scale),
+                "width": max(1, round(box_width / scale)),
+                "height": max(1, round(box_height / scale)), "area": area,
+            })
+        regions.sort(key=lambda item: item["area"], reverse=True)
+        return regions
+    except ImportError:
+        pass
+
+    pixels = list(work.getdata())
+    mask = bytearray(1 if predicate(*pixel) else 0 for pixel in pixels)
+    seen = bytearray(width * height)
+    for seed, value in enumerate(mask):
+        if not value or seen[seed]:
+            continue
+        seen[seed] = 1
+        queue = deque([seed])
+        left = right = seed % width
+        top = bottom = seed // width
+        area = 0
+        while queue:
+            current = queue.popleft()
+            x, y = current % width, current // width
+            area += 1
+            left, right = min(left, x), max(right, x)
+            top, bottom = min(top, y), max(bottom, y)
+            for ny in range(max(0, y - 1), min(height, y + 2)):
+                row = ny * width
+                for nx in range(max(0, x - 1), min(width, x + 2)):
+                    index = row + nx
+                    if mask[index] and not seen[index]:
+                        seen[index] = 1
+                        queue.append(index)
+        box_width, box_height = right - left + 1, bottom - top + 1
+        if not (min_area <= area <= max_area):
+            continue
+        if box_width < min_width or box_height < min_height:
+            continue
+        if max_width is not None and box_width > max_width:
+            continue
+        if max_height is not None and box_height > max_height:
+            continue
+        regions.append({
+            "left": round(left / scale),
+            "top": round(top / scale),
+            "width": max(1, round(box_width / scale)),
+            "height": max(1, round(box_height / scale)),
+            "area": area,
+        })
+    regions.sort(key=lambda item: item["area"], reverse=True)
+    return regions
+
+
+def _red(r: int, g: int, b: int) -> bool:
+    return r >= 150 and g <= 112 and b <= 125 and r >= g * 1.35 and r >= b * 1.15
+
+
+def _green(r: int, g: int, b: int) -> bool:
+    return g >= 105 and g >= r * 1.22 and g >= b * 1.15 and (g - r) >= 28
+
+
+def _blue(r: int, g: int, b: int) -> bool:
+    return b > 115 and b > r * 1.22 and b >= g * .92
+
+
+def detect_red_dots(image: Image.Image) -> list[dict[str, Any]]:
+    """Detect small crimson notification dots even when no text is present."""
+    regions = _components(
+        image, _red, min_area=5, max_area=500,
+        min_width=3, min_height=3, max_width=48, max_height=48,
+    )
+    return [{**item, "kind": "red_notification_dot", "label": "!"} for item in regions[:80]]
+
+
+def detect_green_actions(image: Image.Image) -> list[dict[str, Any]]:
+    """Locate green Go/Claim/Free-style action surfaces without OCR text."""
+    regions = _components(
+        image, _green, min_area=22, max_area=24000,
+        min_width=10, min_height=6,
+    )
+    return [{**item, "kind": "green_action_button", "label": "green action"} for item in regions[:60]]
+
+
+def detect_close_x(image: Image.Image) -> list[dict[str, Any]]:
+    """Find cross-shaped close glyphs in common modal close zones."""
+    gray = _rgb_image(image).convert("L")
+    original_width, original_height = gray.size
+    scale = min(1.0, 320.0 / max(1, original_width))
+    if scale < 1.0:
+        gray = gray.resize(
+            (max(1, int(original_width * scale)), max(1, int(original_height * scale))),
+            Image.Resampling.NEAREST,
+        )
+    width, height = gray.size
+    pixels = gray.load()
+    zones = [
+        (int(width * .72), 0, width, int(height * .43)),
+        (int(width * .25), int(height * .72), int(width * .75), height),
+    ]
+    found: list[dict[str, Any]] = []
+    for zone_left, zone_top, zone_right, zone_bottom in zones:
+        # Coarse center sampling bounds CPU cost even on high-resolution frames.
+        for cy in range(max(zone_top + 5, 5), max(zone_top + 5, zone_bottom - 5), 2):
+            for cx in range(max(zone_left + 5, 5), max(zone_left + 5, zone_right - 5), 2):
+                if pixels[cx, cy] < 190:
+                    continue
+                match_radius = None
+                for radius in (4, 6, 8):
+                    offsets = (-radius, -radius // 2, 0, radius // 2, radius)
+                    diag_a = sum(pixels[cx + off, cy + off] >= 185 for off in offsets)
+                    diag_b = sum(pixels[cx + off, cy - off] >= 185 for off in offsets)
+                    if diag_a >= 4 and diag_b >= 4:
+                        match_radius = radius
+                        break
+                if match_radius is None:
+                    continue
+                radius = match_radius
+                box = {
+                    "left": round((cx - radius) / scale), "top": round((cy - radius) / scale),
+                    "width": max(1, round((radius * 2 + 1) / scale)),
+                    "height": max(1, round((radius * 2 + 1) / scale)),
+                    "kind": "close_x", "label": "Close X", "confidence": 0.78,
+                }
+                if not any(
+                    abs(item["left"] - box["left"]) < 20
+                    and abs(item["top"] - box["top"]) < 20
+                    for item in found
+                ):
+                    found.append(box)
+                if len(found) >= 12:
+                    return found
+    return found
+
+def detect_occupied_tiles(image: Image.Image) -> list[dict[str, Any]]:
+    """Detect colored player/alliance nameplate banners on the world map."""
+    color_tests = (
+        ("blue", _blue),
+        ("red", _red),
+        ("green", _green),
+    )
+    found: list[dict[str, Any]] = []
+    for color_name, predicate in color_tests:
+        for item in _components(
+            image, predicate, min_area=18, max_area=20000,
+            min_width=14, min_height=5,
+        )[:100]:
+            if item["width"] < item["height"] * 1.35:
+                continue
+            found.append({
+                **item, "kind": "occupied_tile_banner",
+                "owner_color": color_name, "label": f"{color_name} player banner",
+            })
+    return found
+
+
+def detect_incoming_attack_border(image: Image.Image) -> dict[str, Any]:
+    """Detect a red alert border using only the outer image bands."""
+    source = _rgb_image(image)
+    original_width, original_height = source.size
+    scale = min(1.0, 480.0 / max(1, original_width))
+    if scale < 1.0:
+        source = source.resize(
+            (max(1, int(original_width * scale)), max(1, int(original_height * scale))),
+            Image.Resampling.NEAREST,
+        )
+    width, height = source.size
+    pixels = source.load()
+    band_x = max(2, int(width * 0.025))
+    band_y = max(2, int(height * 0.025))
+    red_count = total = 0
+    for y in range(height):
+        for x in range(width):
+            if x < band_x or x >= width - band_x or y < band_y or y >= height - band_y:
+                total += 1
+                red_count += int(_red(*pixels[x, y]))
+    ratio = red_count / max(1, total)
+    return {
+        "kind": "incoming_attack_border",
+        "alert": ratio >= 0.16,
+        "red_ratio": round(ratio, 4),
+        "confidence": min(1.0, ratio / 0.28),
+    }
+
+
+def detect_visual_cues(image: Image.Image) -> dict[str, Any]:
+    """Return all non-text visual detections in one pass-friendly structure."""
+    return {
+        "red_dots": detect_red_dots(image),
+        "green_actions": detect_green_actions(image),
+        "close_x": detect_close_x(image),
+        "occupied_tiles": detect_occupied_tiles(image),
+        "incoming_attack": detect_incoming_attack_border(image),
+    }
+
+
+def tile_is_unoccupied(image: Image.Image, tile_box: dict[str, int] | None = None) -> bool:
+    """Fail closed: only a region with no detected nameplate is considered clear."""
+    detections = detect_occupied_tiles(image)
+    if tile_box:
+        left, top = int(tile_box.get("left", 0)), int(tile_box.get("top", 0))
+        right = left + int(tile_box.get("width", 0))
+        bottom = top + int(tile_box.get("height", 0))
+        detections = [
+            item for item in detections
+            if item["left"] < right and item["left"] + item["width"] > left
+            and item["top"] < bottom and item["top"] + item["height"] > top
+        ]
+    return not detections

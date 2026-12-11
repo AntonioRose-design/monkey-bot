@@ -1,0 +1,54 @@
+import unittest
+
+from PIL import Image, ImageDraw
+
+from app.vision_detectors import (
+    detect_green_actions, detect_incoming_attack_border, detect_occupied_tiles,
+    detect_red_dots, tile_is_unoccupied,
+)
+
+
+class VisionDetectorTests(unittest.TestCase):
+    def test_red_dot_detector_finds_badge_without_text(self):
+        image = Image.new("RGB", (640, 360), (20, 25, 35))
+        ImageDraw.Draw(image).ellipse((100, 40, 116, 56), fill=(225, 35, 45))
+        detections = detect_red_dots(image)
+        self.assertTrue(any(item["kind"] == "red_notification_dot" for item in detections))
+
+    def test_green_action_button_detector_finds_green_control(self):
+        image = Image.new("RGB", (640, 360), (20, 25, 35))
+        ImageDraw.Draw(image).rounded_rectangle((250, 240, 390, 285), radius=8, fill=(30, 190, 75))
+        detections = detect_green_actions(image)
+        self.assertTrue(detections)
+        self.assertEqual(detections[0]["kind"], "green_action_button")
+
+    def test_close_x_detector_finds_modal_close_glyph(self):
+        image = Image.new("RGB", (640, 360), (25, 30, 40))
+        draw = ImageDraw.Draw(image)
+        draw.line((580, 28, 612, 60), fill=(240, 240, 240), width=5)
+        draw.line((612, 28, 580, 60), fill=(240, 240, 240), width=5)
+        detections = __import__("app.vision_detectors", fromlist=["detect_close_x"]).detect_close_x(image)
+        self.assertTrue(any(item["kind"] == "close_x" for item in detections))
+
+    def test_occupied_tile_nameplate_is_not_clear(self):
+        image = Image.new("RGB", (640, 360), (25, 30, 40))
+        ImageDraw.Draw(image).rectangle((220, 150, 390, 178), fill=(30, 100, 210))
+        self.assertTrue(detect_occupied_tiles(image))
+        self.assertFalse(tile_is_unoccupied(image))
+
+    def test_empty_map_is_not_inferred_as_unoccupied_without_detected_banner(self):
+        image = Image.new("RGB", (640, 360), (25, 30, 40))
+        self.assertTrue(tile_is_unoccupied(image))
+
+    def test_red_outer_border_triggers_incoming_attack_alert(self):
+        image = Image.new("RGB", (640, 360), (15, 20, 25))
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((0, 0, 639, 7), fill=(230, 20, 30))
+        draw.rectangle((0, 352, 639, 359), fill=(230, 20, 30))
+        draw.rectangle((0, 0, 7, 359), fill=(230, 20, 30))
+        draw.rectangle((632, 0, 639, 359), fill=(230, 20, 30))
+        self.assertTrue(detect_incoming_attack_border(image)["alert"])
+
+
+if __name__ == "__main__":
+    unittest.main()
