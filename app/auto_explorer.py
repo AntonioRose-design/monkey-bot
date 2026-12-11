@@ -593,6 +593,40 @@ def building_drawer_visible(
     )
 
 
+def quiz_option_checkbox_region(
+    image_width: int,
+    image_height: int,
+    regions: list[dict[str, Any]],
+    option_label: str,
+) -> dict[str, Any] | None:
+    """Locate the OCR/template checkbox immediately to the left of one answer row."""
+    options = [
+        item for item in regions
+        if normalize_label(str(item.get("label") or "")) == normalize_label(option_label)
+        and float(item.get("confidence") or 0) >= 70.0
+    ]
+    checkboxes = [
+        item for item in regions
+        if normalize_label(str(item.get("label") or "")) in {"checkbox", "check"}
+        and float(item.get("confidence") or 0) >= 60.0
+        and not _overlaps_hazard(item, regions)
+    ]
+    pairs = []
+    for option in options:
+        ox = int(option.get("left", 0)) + int(option.get("width", 0)) / 2
+        oy = int(option.get("top", 0)) + int(option.get("height", 0)) / 2
+        for checkbox in checkboxes:
+            cx = int(checkbox.get("left", 0)) + int(checkbox.get("width", 0)) / 2
+            cy = int(checkbox.get("top", 0)) + int(checkbox.get("height", 0)) / 2
+            if cx >= ox or abs(cy - oy) > max(18, int(option.get("height", 0))):
+                continue
+            if ox - cx > image_width * 0.18:
+                continue
+            score = abs(cy - oy) + (ox - cx) * 0.01
+            pairs.append((score, checkbox))
+    return min(pairs, key=lambda item: item[0])[1] if pairs else None
+
+
 def daily_quest_go_region(
     image_width: int,
     image_height: int,
