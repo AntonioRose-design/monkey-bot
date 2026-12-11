@@ -405,6 +405,11 @@ class DirectRuntimeManager:
     def start(self, instance_id: str) -> dict:
         if not self.enabled():
             return {"instance_id": instance_id, "active": False, "mode": "agent_queue"}
+        with connect() as db:
+            slot = db.execute("""SELECT emulator_engine,emulator_index,console_path
+                FROM android_instances WHERE id=?""", (instance_id,)).fetchone()
+        if not slot or slot["emulator_engine"] != "LDPlayer" or slot["emulator_index"] is None or not slot["console_path"]:
+            return {"instance_id": instance_id, "active": False, "mode": "agent_queue"}
         with self._lock:
             current = self._workers.get(instance_id)
             if current and current[1].is_alive():
