@@ -8,15 +8,33 @@ from __future__ import annotations
 import re
 from typing import Any
 
-HUD_EXPLORATION_TARGETS = (
-    "World Map",
-    "Alliance",
-    "Ants",
-    "Bag",
-    "Mail",
-    "Quest",
-    "Events",
+SAFE_NEST_HUD_TARGETS = (
+    "Specialized Ant", "Quests", "Bag", "Mail", "Alliance", "More",
 )
+COLONY_DRAWER_TARGETS = (
+    "Build (0/1)", "Research (0/1)", "Mantis Cave", "Repel Invaders",
+)
+ALLIANCE_HUB_TARGETS = (
+    "Alliance Territory", "Gift Level", "Alliance War", "Alliance Tech",
+    "Alliance Treasury", "Rank", "Alliance Event", "Alliance Member",
+    "Alliance Shop", "Alliance Mail", "Alliance Help",
+)
+ALLIANCE_SHOP_TABS = (
+    "Weekly Discount", "Shop", "Resource", "Speed ↑", "War",
+    "Treasure", "Misc", "Stock",
+)
+ARENA_RANK_TABS = ("Rank Reward", "Daily Challenge", "Daily Reward")
+ARENA_CHALLENGE_MULTIPLIERS = (1, 2, 4, 6, 8)
+EVENT_CENTER_TABS = ("Regular Events", "Holiday Events", "Upcoming Events")
+EVENT_CENTER_NAMES = (
+    "Specialized Ant Operation", "Global Ace Ant", "Elite Tournament",
+    "Break Through", "Garden Mayhem", "Jester's Showtime",
+    "Advent Calendar Gift Box", "Lucky Carnival", "Aggression", "Gala Shop",
+)
+HUD_EXPLORATION_TARGETS = (
+    "World Map", *SAFE_NEST_HUD_TARGETS, "Events", "Event Center",
+)
+
 
 # (exact in-game name, maximum number of copies in a nest)
 BUILDING_CATALOG = (
@@ -71,7 +89,8 @@ DRAWER_OPENERS = ("Building", "Construction", "Queue")
 RETURN_LABELS = ("Back", "Close X")
 
 UNSAFE_EXPLORATION_LABELS = frozenset({
-    "Diamond", "Purchase", "Spend", "Confirm",
+    "Diamond", "Purchase", "Spend", "Confirm", "Spend Block",
+    "Top-up", "Rebate", "Pass", "Dollar Price", "Buy Box",
 })
 UNSAFE_DAILY_QUEST_ROWS = ("Buy box x1", "Buy box")
 
@@ -84,6 +103,33 @@ ARENA_EXCHANGE_SHOP = "Exchange Shop"
 ARENA_DEFAULT_MODE_ORDER = ARENA_MODES[:2]
 ARENA_FREE_ATTEMPTS_PER_MODE = 3
 ARENA_FREE_ACTION_LABELS = ("Challenge", "Fight", "Battle", "Start", "Join")
+
+EXPLORATION_PATHS = {
+    **{label: (label,) for label in SAFE_NEST_HUD_TARGETS},
+    **{label: ("Alliance", label) for label in ALLIANCE_HUB_TARGETS},
+    **{label: ("Alliance", "Alliance Shop", label) for label in ALLIANCE_SHOP_TABS},
+    **{label: ("Arena", mode, "Rank Reward", label) for mode in ARENA_MODES
+       for label in ARENA_RANK_TABS},
+    **{mode: ("Arena", mode) for mode in ARENA_MODES},
+    "Arena": ("Arena",),
+    "Event Center": ("More", "Event Center"),
+    **{label: ("Arena", ARENA_MODES[0], "Rank Reward", label) for label in ARENA_RANK_TABS},
+    **{tab: ("More", "Event Center", tab) for tab in EVENT_CENTER_TABS},
+    **{event: ("More", "Event Center") for event in EVENT_CENTER_NAMES},
+}
+
+EXPLORE_TARGETS = tuple(dict.fromkeys((
+    *HUD_EXPLORATION_TARGETS,
+    *COLONY_DRAWER_TARGETS,
+    *BUILDING_EXPLORATION_TARGETS,
+    *ALLIANCE_HUB_TARGETS,
+    *ALLIANCE_SHOP_TABS,
+    *ARENA_MODES,
+    ARENA_EXCHANGE_SHOP,
+    *ARENA_RANK_TABS,
+    *EVENT_CENTER_TABS,
+    *EVENT_CENTER_NAMES,
+)))
 
 DAILY_QUEST_TASKS = (
     {
@@ -190,6 +236,147 @@ MILESTONE_LABELS = {
 }
 
 
+
+# Any button or offer carrying these markers is never actionable by ordinary
+# exploration/routine code. Alliance Coin purchases use a separate gated helper.
+MONETIZATION_BLOCK_TERMS = (
+    "topup", "rebate", "pass", "$", "buybox", "diamondspend",
+    "spenddiamonds", "usegems", "spendgems",
+)
+ALLIANCE_COIN_ITEM_CATALOG = {
+    "T1 Gear Upgrade Material": {"price": 1000, "category": "Resource"},
+    "5-min Speed ↑": {"price": 2400, "category": "Speed ↑"},
+}
+
+
+def is_monetization_blocked(value: str) -> bool:
+    normalized = normalize_label(value)
+    raw = str(value or "").casefold()
+    return (
+        any(term in normalized for term in MONETIZATION_BLOCK_TERMS if term != "$")
+        or "$" in raw
+        or "💎" in raw and bool(re.search(r"buy|purchase|spend|use|cost|confirm", raw))
+        or "diamond" in normalized and bool(re.search(r"buy|purchase|spend|use|cost|confirm", raw))
+    )
+
+
+def has_red_notification_badge(image: Any, region: dict[str, Any]) -> bool:
+    """Detect a small red notification dot at the top-right edge of an OCR label."""
+    width, height = image.size
+    left = max(0, min(width - 1, int(region.get("left", 0))))
+    top = max(0, min(height - 1, int(region.get("top", 0))))
+    right = max(left + 1, min(width, left + int(region.get("width", 0)) + 18))
+    bottom = max(top + 1, min(height, top + min(24, int(region.get("height", 0)) + 12)))
+    red_pixels = 0
+    for y in range(top, bottom):
+        for x in range(left, right):
+            red, green, blue = image.convert("RGB").getpixel((x, y))
+            if red >= 165 and green <= 105 and blue <= 110 and red >= green * 1.45:
+                red_pixels += 1
+                if red_pixels >= 4:
+                    return True
+    return False
+
+
+def arena_daily_claim_regions(
+    image_width: int,
+    image_height: int,
+    regions: list[dict[str, Any]],
+    tab_label: str,
+) -> list[dict[str, Any]]:
+    """Return Claim boxes tied to an enabled Arena row, never an unrelated button."""
+    tab = normalize_label(tab_label)
+    pairs: list[tuple[int, dict[str, Any]]] = []
+    if tab == "dailychallenge":
+        row_labels = tuple(f"Challenge {count}x" for count in ARENA_CHALLENGE_MULTIPLIERS)
+    elif tab == "dailyreward":
+        row_labels = ("Daily Reward", "Reward", "Participant Reward", "Winner Reward")
+    else:
+        return []
+    for label in row_labels:
+        matches = _same_row_candidates(
+            image_width, image_height, regions, (label,), ("Claim",),
+            row_tolerance=30, max_label_width_ratio=0.7,
+        )
+        for score, row, claim in matches:
+            if _overlaps_hazard(claim, regions):
+                continue
+            row_y = int(row.get("top", 0)) + int(row.get("height", 0)) // 2
+            pairs.append((row_y, claim))
+    unique: dict[tuple[int, int, int, int], dict[str, Any]] = {}
+    for _y, claim in sorted(pairs, key=lambda item: item[0]):
+        key = (
+            int(claim.get("left", 0)), int(claim.get("top", 0)),
+            int(claim.get("width", 0)), int(claim.get("height", 0)),
+        )
+        unique[key] = claim
+    return list(unique.values())
+
+
+def parse_alliance_coin_balance(screen_text: str) -> int | None:
+    match = re.search(
+        r"alliance\s+coins?\s*[:：]?\s*([0-9][0-9,]*)",
+        str(screen_text or ""), re.IGNORECASE,
+    )
+    if not match:
+        return None
+    try:
+        return int(match.group(1).replace(",", ""))
+    except ValueError:
+        return None
+
+
+def alliance_coin_purchase_region(
+    image_width: int,
+    image_height: int,
+    regions: list[dict[str, Any]],
+    item_name: str,
+    screen_text: str,
+    *,
+    max_daily_coin_spend: int,
+    enabled: bool,
+) -> dict[str, Any] | None:
+    """Find one exact allowlisted Alliance Coin purchase after explicit opt-in."""
+    item = ALLIANCE_COIN_ITEM_CATALOG.get(item_name)
+    if not enabled or item is None or max_daily_coin_spend < item["price"]:
+        return None
+    if is_monetization_blocked(screen_text) or has_spend_hazard(screen_text, regions):
+        return None
+    balance = parse_alliance_coin_balance(screen_text)
+    if balance is None or balance < item["price"]:
+        return None
+    price_label = str(item["price"])
+    name_regions = [
+        region for region in regions
+        if normalize_label(str(region.get("label") or "")) == normalize_label(item_name)
+        and float(region.get("confidence") or 0) >= 70
+    ]
+    price_regions = [
+        region for region in regions
+        if normalize_label(str(region.get("label") or "")).replace(",", "") == price_label
+        and float(region.get("confidence") or 0) >= 70
+    ]
+    purchase_regions = [
+        region for region in regions
+        if normalize_label(str(region.get("label") or "")) in {"purchase", "buy", "exchange"}
+        and float(region.get("confidence") or 0) >= 70
+        and not _overlaps_hazard(region, [other for other in regions if other is not region])
+    ]
+    for name_region in name_regions:
+        name_y = int(name_region.get("top", 0)) + int(name_region.get("height", 0)) / 2
+        for price_region in price_regions:
+            price_y = int(price_region.get("top", 0)) + int(price_region.get("height", 0)) / 2
+            if abs(name_y - price_y) > 30:
+                continue
+            for purchase in purchase_regions:
+                purchase_x = int(purchase.get("left", 0)) + int(purchase.get("width", 0)) / 2
+                purchase_y = int(purchase.get("top", 0)) + int(purchase.get("height", 0)) / 2
+                name_x = int(name_region.get("left", 0)) + int(name_region.get("width", 0)) / 2
+                if purchase_x > name_x and abs(purchase_y - name_y) <= 32:
+                    return purchase
+    return None
+
+
 def normalize_label(value: str) -> str:
     """Normalize OCR text while treating middle dots and punctuation as separators."""
     return re.sub(r"[^a-z0-9]", "", str(value or "").casefold())
@@ -247,10 +434,9 @@ def has_spend_hazard(text: str, regions: list[dict[str, Any]]) -> bool:
     else:
         text_without_buy_box = normalized_text
 
-    if any(
-        str(item.get("label") or "") in {"Purchase", "Spend", "Confirm"}
-        for item in regions
-    ):
+    if any(str(item.get("label") or "") == "Spend Block" for item in regions):
+        return True
+    if is_monetization_blocked(text_without_buy_box):
         return True
 
     spend_word = re.search(
@@ -405,6 +591,40 @@ def building_drawer_visible(
         building_go_region(image_width, image_height, regions, name) is not None
         for name in BUILDING_EXPLORATION_TARGETS
     )
+
+
+def quiz_option_checkbox_region(
+    image_width: int,
+    image_height: int,
+    regions: list[dict[str, Any]],
+    option_label: str,
+) -> dict[str, Any] | None:
+    """Locate the OCR/template checkbox immediately to the left of one answer row."""
+    options = [
+        item for item in regions
+        if normalize_label(str(item.get("label") or "")) == normalize_label(option_label)
+        and float(item.get("confidence") or 0) >= 70.0
+    ]
+    checkboxes = [
+        item for item in regions
+        if normalize_label(str(item.get("label") or "")) in {"checkbox", "check"}
+        and float(item.get("confidence") or 0) >= 60.0
+        and not _overlaps_hazard(item, regions)
+    ]
+    pairs = []
+    for option in options:
+        ox = int(option.get("left", 0)) + int(option.get("width", 0)) / 2
+        oy = int(option.get("top", 0)) + int(option.get("height", 0)) / 2
+        for checkbox in checkboxes:
+            cx = int(checkbox.get("left", 0)) + int(checkbox.get("width", 0)) / 2
+            cy = int(checkbox.get("top", 0)) + int(checkbox.get("height", 0)) / 2
+            if cx >= ox or abs(cy - oy) > max(18, int(option.get("height", 0))):
+                continue
+            if ox - cx > image_width * 0.18:
+                continue
+            score = abs(cy - oy) + (ox - cx) * 0.01
+            pairs.append((score, checkbox))
+    return min(pairs, key=lambda item: item[0])[1] if pairs else None
 
 
 def daily_quest_go_region(

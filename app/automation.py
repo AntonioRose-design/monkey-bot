@@ -60,8 +60,11 @@ CATALOG={
 "rank_rewards":("Rank Rewards","World Map & Combat",{"claim_available_only":True}),
 "showdown_sweep":("Showdown Sweep","World Map & Combat",{"ocr_quest_preflight":True,"minimum_ocr_confidence":0.85}),
 "dark_cavern":("Dark Cavern","World Map & Combat",{"require_confirmation":True,"avoid_premium_purchases":True}),
-"in_game_quiz":("In-Game Quiz","World Map & Combat",{"verified_answer_lookup_only":True,"require_human_confirmation":True,"minimum_ocr_confidence":1.0}),
+"in_game_quiz":("In-Game Quiz","Ants & Troops",{"verified_answer_lookup_only":True,"require_human_confirmation":False,"minimum_ocr_confidence":1.0}),
 "daily_quest":("Daily Quest (Go & Milestone Claim)","Daily & Base",{"worship_personal_cp_rank":True,"boost_resource_output":True,"get_supplies":True,"odyssey":True,"challenge_dark_cavern":True,"challenge_adventure":True,"answer_quiz":True,"harvest_peanut":True,"donate_alliance_tech":True,"help_ally":True,"upgrade_gear_gene_cell":True,"mantis_shop_free_token_items":True,"alliance_shop_free_token_items":True,"dark_cavern_shop_free_token_items":True,"claim_milestone_chests":True,"block_diamond_spend":True,"skip_buy_box":True}),
+"alliance_hub":("Alliance Hub","World Map & Combat",{"help_all_allies":True,"claim_gift_level_red_dot_only":True}),
+"alliance_shop":("Alliance Shop","World Map & Combat",{"free_claims_enabled":True,"coin_purchase_enabled":False,"coin_purchase_item":"T1 Gear Upgrade Material","max_daily_coin_spend":0}),
+"event_center_sweep":("Event Center Red-Dot Sweep","World Map & Combat",{"regular_events_enabled":True,"holiday_events_enabled":True,"upcoming_events_enabled":True,"collect_free_checkins_only":True,"block_diamond_spend":True}),
 }
 DEFAULT_EXECUTION_RULES={
     "daily_sleep_window":{"enabled":False,"start_time":"23:00","end_time":"07:00"},
@@ -130,7 +133,7 @@ class RoutineRule(BaseModel):
     cooldown_hours:int=Field(default=24,ge=0,le=720)
     sub_options:dict[str,Any]=Field(default_factory=dict)
 class RoutineUpdate(BaseModel):
-    routines:list[RoutineRule]=Field(default_factory=list,max_length=28)
+    routines:list[RoutineRule]=Field(default_factory=list,max_length=31)
     execution_rules:dict[str,Any]|None=None
 class ClaimInput(BaseModel):
     agent_id:str=Field(min_length=1,max_length=120)
@@ -206,9 +209,25 @@ def safe_options(key,supplied):
         "daisy": {"daisy_resource": {"Food", "Leaf", "Water", "Fungi"}},
         "talents": {"talent_path": {"Economy", "Combat", "Balance"}},
     }
+    enum_options.setdefault("alliance_shop", {})["coin_purchase_item"] = {
+        "T1 Gear Upgrade Material", "5-min Speed ↑",
+    }
+    if key == "alliance_shop" and not isinstance(merged["coin_purchase_item"], str):
+        raise HTTPException(422, "coin_purchase_item must be a supported Alliance Shop item")
     for option_name, allowed_values in enum_options.get(key, {}).items():
         if merged[option_name] not in allowed_values:
             raise HTTPException(422, option_name+" has an unsupported value")
+    if key == "alliance_shop":
+        price = 1000 if merged["coin_purchase_item"] == "T1 Gear Upgrade Material" else 2400
+        budget = merged["max_daily_coin_spend"]
+        if not 0 <= budget <= 100000:
+            raise HTTPException(422, "max_daily_coin_spend must be between 0 and 100000")
+        if merged["coin_purchase_enabled"] and budget < price:
+            raise HTTPException(422, "Daily Alliance Coin budget is below the selected item's coin price")
+        if merged["coin_purchase_enabled"] and merged["free_claims_enabled"] is not True:
+            raise HTTPException(422, "Free Alliance Shop claims must remain enabled")
+    if key == "in_game_quiz" and merged["require_human_confirmation"] is not False:
+        raise HTTPException(422, "Verified exact-match quiz automation must not be downgraded to an unverified answer path")
     if key=="gather_resources" and not 1<=merged["preferred_tile_level"]<=7:
         raise HTTPException(422,"preferred_tile_level must be between 1 and 7")
     if key=="in_game_quiz" and merged["minimum_ocr_confidence"] != 1.0:
@@ -224,7 +243,8 @@ def safe_options(key,supplied):
         "peanut":("claim_free_rewards_only","block_paid_actions"),
         "pheromone":("claim_free_rewards_only","respect_daily_cap"),
         "dark_cavern":("require_confirmation","avoid_premium_purchases"),
-        "in_game_quiz":("verified_answer_lookup_only","require_human_confirmation"),
+        "in_game_quiz":("verified_answer_lookup_only",),
+        "event_center_sweep":("collect_free_checkins_only","block_diamond_spend"),
         "arena":("exchange_shop_free_token_only",),
         "daily_quest":("claim_milestone_chests","block_diamond_spend","skip_buy_box"),
     }
@@ -271,6 +291,43 @@ def load_quiz_bank():
     except (OSError,ValueError,TypeError):
         return {"bank_status":"unavailable","entries":[]}
 
+def lookup_verified_quiz_entry(question: str):
+    """Return a unique exact verified quiz entry, including its options and answer index."""
+    needle = normalize_quiz_text(question)
+    if not needle:
+        return None
+    matches = []
+    for entry in load_quiz_bank().get("entries", []):
+        if not isinstance(entry, dict) or entry.get("verified") is not True:
+            continue
+        candidates = [entry.get("question", ""), *(entry.get("aliases") or [])]
+        candidate_questions = {
+            normalize_quiz_text(value)
+            for value in candidates if isinstance(value, str)
+        }
+        if any(candidate and (needle == candidate or candidate in needle)
+               for candidate in candidate_questions):
+            matches.append(entry)
+    if len(matches) != 1:
+        return None
+    entry = matches[0]
+    options = entry.get("options")
+    correct_index = entry.get("correct_index")
+    if (
+        not isinstance(options, list)
+        or not options
+        or isinstance(correct_index, bool)
+        or not isinstance(correct_index, int)
+        or not 0 <= correct_index < len(options)
+        or options[correct_index] != entry.get("answer")
+    ):
+        return None
+    return {
+        **entry,
+        "options": [str(option) for option in options],
+        "correct_index": correct_index,
+    }
+
 @router.get("/api/quiz/status")
 def quiz_bank_status():
     """Return bank coverage metadata without exposing question content."""
@@ -285,34 +342,62 @@ def quiz_bank_status():
         "source_revision": bank.get("source_revision"),
         "verified_count": verified_count,
         "entry_count": len(bank.get("entries", [])),
-        "require_human_confirmation": True,
+        "require_human_confirmation": False,
     }
 
 
 @router.post("/api/quiz/lookup")
-def quiz_lookup(payload:QuizLookupInput):
-    bank=load_quiz_bank(); needle=normalize_quiz_text(payload.question)
-    verified_count = sum(
-        1 for entry in bank.get('entries', [])
-        if isinstance(entry, dict) and entry.get('verified') is True
-    )
-    if not needle or not bank.get('entries'):
-        return {"matched":False,"status":"bank_empty" if not bank.get('entries') else "no_match","answer":None,
-            "bank_status":bank.get('bank_status','unknown'),"verified_count":verified_count,
-            "require_human_confirmation":True}
-    matches=[]
-    for entry in bank.get('entries',[]):
-        if not isinstance(entry,dict) or entry.get('verified') is not True: continue
-        candidates=[entry.get('question',''),*(entry.get('aliases') or [])]
-        if needle in [normalize_quiz_text(value) for value in candidates if isinstance(value,str)]: matches.append(entry)
-    if len(matches)!=1:
-        return {"matched":False,"status":"ambiguous" if matches else "no_match","answer":None,
-            "bank_status":bank.get('bank_status','unknown'),"verified_count":verified_count,
-            "require_human_confirmation":True}
-    match=matches[0]
-    return {"matched":True,"status":"exact_match","question":match.get('question'),"answer":match.get('answer'),
-        "verified":True,"source":match.get('source'),"bank_status":bank.get('bank_status','unknown'),
-        "require_human_confirmation":True}
+def quiz_lookup(payload: QuizLookupInput):
+    bank = load_quiz_bank()
+    needle = normalize_quiz_text(payload.question)
+    verified_entries = [
+        entry for entry in bank.get("entries", [])
+        if isinstance(entry, dict) and entry.get("verified") is True
+    ]
+    verified_count = len(verified_entries)
+    if not needle or not bank.get("entries"):
+        return {
+            "matched": False,
+            "status": "bank_empty" if not bank.get("entries") else "no_match",
+            "answer": None,
+            "bank_status": bank.get("bank_status", "unknown"),
+            "verified_count": verified_count,
+            "require_human_confirmation": False,
+        }
+    matches = []
+    for entry in verified_entries:
+        candidates = [entry.get("question", ""), *(entry.get("aliases") or [])]
+        if any(
+            normalize_quiz_text(value) == needle
+            for value in candidates if isinstance(value, str)
+        ):
+            matches.append(entry)
+    if len(matches) != 1:
+        return {
+            "matched": False,
+            "status": "ambiguous" if matches else "no_match",
+            "answer": None,
+            "bank_status": bank.get("bank_status", "unknown"),
+            "verified_count": verified_count,
+            "require_human_confirmation": False,
+        }
+    match = matches[0]
+    # The public lookup remains useful for older verified bank entries that
+    # only store question/answer. The Katydid executor uses the stricter
+    # lookup_verified_quiz_entry helper which requires the answer options/index.
+    return {
+        "matched": True,
+        "status": "exact_match",
+        "question": match.get("question"),
+        "answer": match.get("answer"),
+        "options": match.get("options") if isinstance(match.get("options"), list) else None,
+        "correct_index": match.get("correct_index"),
+        "verified": True,
+        "source": match.get("source"),
+        "bank_status": bank.get("bank_status", "unknown"),
+        "verified_count": verified_count,
+        "require_human_confirmation": False,
+    }
 
 @router.get("/api/nests/{nest_id}/routines")
 def get_routines(nest_id:str):

@@ -44,7 +44,7 @@ class AutomationTests(unittest.TestCase):
         return self.client.put("/api/nests/nest-1/routines",headers=self.headers,json={"routines":[{"routine_key":key,"enabled":True,"cooldown_hours":cooldown,"sub_options":opts or {}}]})
     def test_catalog_contains_all_28_safe_defaults(self):
         result=self.client.get("/api/nests/nest-1/routines",headers=self.headers)
-        self.assertEqual(result.status_code,200);self.assertEqual(result.json()["routine_count"],28)
+        self.assertEqual(result.status_code,200);self.assertEqual(result.json()["routine_count"],31)
         by_key={x["routine_key"]:x for x in result.json()["routines"]}
         self.assertTrue(by_key["gather_resources"]["sub_options"]["collection_tile_guard"])
         self.assertEqual(by_key["snail"]["group"],"Ants & Troops")
@@ -52,8 +52,29 @@ class AutomationTests(unittest.TestCase):
         self.assertEqual(by_key["pheromone"]["group"],"Ants & Troops")
         self.assertEqual(by_key["dark_cavern"]["group"],"World Map & Combat")
         self.assertTrue(by_key["in_game_quiz"]["sub_options"]["verified_answer_lookup_only"])
+    def test_alliance_hub_event_sweep_and_shop_defaults_are_safe_and_optional(self):
+        self.assertEqual(len(CATALOG), 31)
+        self.assertIn("alliance_hub", CATALOG)
+        self.assertIn("alliance_shop", CATALOG)
+        self.assertIn("event_center_sweep", CATALOG)
+        shop = safe_options("alliance_shop", {})
+        self.assertFalse(shop["coin_purchase_enabled"])
+        self.assertEqual(shop["max_daily_coin_spend"], 0)
+        self.assertTrue(shop["free_claims_enabled"])
+        selected = safe_options("alliance_shop", {
+            "coin_purchase_enabled": True,
+            "coin_purchase_item": "T1 Gear Upgrade Material",
+            "max_daily_coin_spend": 1000,
+        })
+        self.assertTrue(selected["coin_purchase_enabled"])
+        self.assertEqual(selected["max_daily_coin_spend"], 1000)
+        with self.assertRaises(HTTPException):
+            safe_options("alliance_shop", {"coin_purchase_item": "Diamond Bundle"})
+        with self.assertRaises(HTTPException):
+            safe_options("alliance_shop", {"max_daily_coin_spend": -1})
+
     def test_arena_and_daily_quest_defaults_and_locked_spend_guards(self):
-        self.assertEqual(len(CATALOG), 28)
+        self.assertEqual(len(CATALOG), 31)
         arena = safe_options("arena", {})
         self.assertTrue(arena["queen_legion_war_enabled"])
         self.assertTrue(arena["specialized_duel_enabled"])
@@ -71,7 +92,7 @@ class AutomationTests(unittest.TestCase):
             safe_options("daily_quest", {"skip_buy_box": False})
 
     def test_desktop_game_specific_options_are_validated_and_100_percent_quiz_is_locked(self):
-        self.assertEqual(len(CATALOG), 28)
+        self.assertEqual(len(CATALOG), 31)
         train = safe_options("train_ants", {"troop_tier": "T14", "troop_type": "Mover"})
         self.assertEqual((train["troop_tier"], train["troop_type"]), ("T14", "Mover"))
         hatch = safe_options("hatch_special_ants", {"hatch_tier": "Superior"})
@@ -109,14 +130,14 @@ class AutomationTests(unittest.TestCase):
         url="/api/instances/"+instance["id"]+"/routines"
         initial=self.client.get(url,headers=self.headers)
         self.assertEqual(initial.status_code,200,initial.text)
-        self.assertEqual(initial.json()["routine_count"],28)
+        self.assertEqual(initial.json()["routine_count"],31)
         self.assertEqual(initial.json()["nest_id"],"instance:"+instance["id"])
         with connect() as db:
             persisted=db.execute("SELECT COUNT(*) AS total FROM nest_routine_profiles WHERE nest_id=?",
                                   ("instance:"+instance["id"],)).fetchone()["total"]
             rules=db.execute("SELECT COUNT(*) AS total FROM nest_execution_rules WHERE nest_id=?",
                              ("instance:"+instance["id"],)).fetchone()["total"]
-        self.assertEqual(persisted,28)
+        self.assertEqual(persisted,31)
         self.assertEqual(rules,1)
         saved=self.client.put(url,headers=self.headers,json={"routines":[{
             "routine_key":"daily_login_rewards","enabled":True,"cooldown_hours":6,"sub_options":{}
@@ -140,7 +161,7 @@ class AutomationTests(unittest.TestCase):
         url = "/api/instances/" + instance["id"] + "/routines"
         initial = self.client.get(url, headers=self.headers)
         self.assertEqual(initial.status_code, 200, initial.text)
-        self.assertEqual(initial.json()["routine_count"], 28)
+        self.assertEqual(initial.json()["routine_count"], 31)
         self.assertEqual(initial.json()["nest_id"], "instance:" + instance["id"])
 
         saved = self.client.put(url, headers=self.headers, json={"routines": [{
@@ -255,7 +276,7 @@ class AutomationTests(unittest.TestCase):
             self.assertEqual(result.status_code,422,rules)
 
     def test_new_routine_guardrails_cannot_be_disabled(self):
-        for key,opts in (("snail",{"avoid_premium_purchases":False}),("peanut",{"block_paid_actions":False}),("pheromone",{"respect_daily_cap":False}),("dark_cavern",{"require_confirmation":False}),("in_game_quiz",{"require_human_confirmation":False})):
+        for key,opts in (("snail",{"avoid_premium_purchases":False}),("peanut",{"block_paid_actions":False}),("pheromone",{"respect_daily_cap":False}),("dark_cavern",{"require_confirmation":False}),("in_game_quiz",{"verified_answer_lookup_only":False})):
             result=self.set_rule(key,opts)
             self.assertEqual(result.status_code,422,key)
     def test_tile_guard_cannot_be_disabled(self):
@@ -302,7 +323,7 @@ class AutomationTests(unittest.TestCase):
         self.assertEqual(result.status_code,200)
         self.assertTrue(result.json()["matched"])
         self.assertEqual(result.json()["answer"],"Leafcutter ant")
-        self.assertTrue(result.json()["require_human_confirmation"])
+        self.assertFalse(result.json()["require_human_confirmation"])
     def test_network_guard_pauses_slot_and_scheduler(self):
         inst=self.online();self.set_rule("daily_login_rewards")
         token=inst["heartbeat_token"]

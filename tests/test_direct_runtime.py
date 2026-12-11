@@ -86,7 +86,8 @@ class DirectRuntimeSafetyTests(unittest.TestCase):
         for task in DAILY_QUEST_TASKS:
             for alias in task["aliases"]:
                 with self.subTest(task=alias):
-                    self.assertEqual(canonical_button_label(alias), task["label"])
+                    expected = alias if alias == "Alliance Shop" else task["label"]
+                    self.assertEqual(canonical_button_label(alias), expected)
         self.assertEqual(canonical_button_label("120 pts"), "Milestone 120")
         self.assertEqual(canonical_button_label("Buy box x1"), "Buy Box")
 
@@ -148,6 +149,16 @@ class DirectRuntimeSafetyTests(unittest.TestCase):
             {"regions": [{"label": "Claim", "confidence": 40, "template_score": 0.2}]},
             ("Claim",),
         ))
+
+    def test_extended_spend_guard_blocks_topup_pass_rebate_price_and_gem_spend(self):
+        for screen in (
+            "First Top-up", "Timed Top-Up", "1st Top-up Rebate",
+            "Gene Weekly Pass $4.99", "Spend 100 Diamonds 💎",
+        ):
+            with self.subTest(screen=screen):
+                self.assertTrue(has_diamond_purchase_prompt(screen))
+        self.assertFalse(has_diamond_purchase_prompt("Alliance Coin 5,000"))
+        self.assertFalse(has_diamond_purchase_prompt("Buy box x1"))
 
     def test_arena_and_daily_quest_use_stateful_dedicated_executors(self):
         self.assertIsNone(routine_action_plan("arena", {}, "Arena"))

@@ -25,19 +25,29 @@ from .emulator_scanner import (
 )
 from .execution_logs import record_execution_log
 from .auto_explorer import (
+    ALLIANCE_HUB_TARGETS,
+    ALLIANCE_SHOP_TABS,
     ARENA_EXCHANGE_SHOP,
     ARENA_MODES,
+    ARENA_RANK_TABS,
     BUILDING_EXPLORATION_TARGETS,
+    COLONY_DRAWER_TARGETS,
     DAILY_QUEST_MILESTONES,
     DAILY_QUEST_TASKS,
     DRAWER_OPENERS,
+    EVENT_CENTER_NAMES,
+    EVENT_CENTER_TABS,
     EXPLORE_TARGETS,
+    EXPLORATION_PATHS,
     RETURN_LABELS,
+    SAFE_NEST_HUD_TARGETS,
     UNSAFE_EXPLORATION_LABELS,
     anchor_to_pixel,
     building_drawer_visible,
     building_go_region,
+    has_red_notification_badge,
     has_spend_hazard,
+    is_monetization_blocked,
     normalize_label,
     normalized_anchor,
     safe_ocr_region,
@@ -107,6 +117,42 @@ CLICKABLE_LABELS = {
 }
 CLICKABLE_LABELS.update({f"t{level}": f"T{level}" for level in range(1, 15)})
 
+# Exact controls from the user-supplied live-game map.
+EXACT_UI_LABELS = (
+    *SAFE_NEST_HUD_TARGETS,
+    *COLONY_DRAWER_TARGETS,
+    *ALLIANCE_HUB_TARGETS,
+    *ALLIANCE_SHOP_TABS,
+    *ARENA_RANK_TABS,
+    *EVENT_CENTER_TABS,
+    *EVENT_CENTER_NAMES,
+    "Event Center", "Quiz", "Hostile", "Irrelevant", "Symbiotic",
+    "OK", "Checkbox", "Daily Reward", "Daily Challenge",
+    "T1 Gear Upgrade Material", "5-min Speed ↑",
+)
+for _label in EXACT_UI_LABELS:
+    CLICKABLE_LABELS[normalize_label(_label)] = _label
+CLICKABLE_LABELS.update({
+    "specializedant": "Specialized Ant",
+    "quests": "Quests",
+    "build01": "Build (0/1)",
+    "research01": "Research (0/1)",
+    "speed": "Speed ↑",
+    "speedup": "Speed ↑",
+    "rankreward": "Rank Reward",
+    "dailychallenge": "Daily Challenge",
+    "dailyreward": "Daily Reward",
+    "firsttopup": "Spend Block",
+    "timedtopup": "Spend Block",
+    "1sttopuprebate": "Spend Block",
+    "genepass": "Spend Block",
+    "buyboxx1": "Spend Block",
+    "499": "Spend Block",
+    "1000": "1,000",
+    "2400": "2,400",
+})
+
+
 # Canonical OCR names are sourced from the shared game-structure catalog.
 for _building_name in BUILDING_EXPLORATION_TARGETS:
     CLICKABLE_LABELS[normalize_label(_building_name)] = _building_name
@@ -123,6 +169,20 @@ CLICKABLE_LABELS.update({
     "buybox": "Buy Box",
     "buyboxx1": "Buy Box",
     "challenge": "Challenge",
+    "challenge1x": "Challenge 1x",
+    "challenge2x": "Challenge 2x",
+    "challenge4x": "Challenge 4x",
+    "challenge6x": "Challenge 6x",
+    "challenge8x": "Challenge 8x",
+    "ok": "OK",
+    "checkbox": "Checkbox",
+    "participantreward": "Participant Reward",
+    "winnerreward": "Winner Reward",
+    "dailycheckin": "Daily Check-In",
+    "checkin": "Check-In",
+    "signindaily": "Daily Sign-In",
+    "signin": "Sign-In",
+    "helpall": "Help All",
     "fight": "Fight",
     "battle": "Battle",
     "start": "Start",
@@ -143,7 +203,17 @@ for _milestone in DAILY_QUEST_MILESTONES:
 
 
 def canonical_button_label(value: str) -> str | None:
-    normalized = re.sub(r"[^a-z0-9]", "", str(value or "").casefold())
+    raw = str(value or "").strip()
+    normalized = re.sub(r"[^a-z0-9]", "", raw.casefold())
+    if normalized in {"buybox", "buyboxx1"}:
+        return "Buy Box"
+    if is_monetization_blocked(raw):
+        return "Spend Block"
+    # Preserve exact UI names even when a Daily Quest alias shares the same
+    # normalized spelling (for example "Alliance Shop").
+    for exact_label in EXACT_UI_LABELS:
+        if raw.casefold() == exact_label.casefold():
+            return exact_label
     return CLICKABLE_LABELS.get(normalized)
 
 
@@ -1064,7 +1134,7 @@ class AutoHarvester:
 
     @staticmethod
     def _safe_target_region(image: Image.Image, regions: list[dict[str, Any]], target: str) -> dict[str, Any] | None:
-        if target not in EXPLORE_TARGETS:return None
+        if target not in EXPLORE_TARGETS and target not in COLONY_DRAWER_TARGETS:return None
         return safe_ocr_region(image.width,image.height,regions,(target,))
 
     def _tap_explore_target(self,adb_path:str,serial:str,image:Image.Image,regions:list[dict[str,Any]],target:str)->bool:
@@ -1076,6 +1146,101 @@ class AutoHarvester:
         x=max(0,min(image.width-1,x+random.randint(-4,4)))
         y=max(0,min(image.height-1,y+random.randint(-4,4)))
         self._send_adb_input(adb_path,serial,"tap",str(x),str(y));return True
+
+    def _tap_exploration_region(
+        self,
+        worker: _ExplorationWorker,
+        image: Image.Image,
+        regions: list[dict[str, Any]],
+        label: str,
+        *,
+        require_red_dot: bool = False,
+        require_transition: bool = True,
+    ) -> bool:
+        if is_monetization_blocked(label):
+            return False
+        text = " ".join(str(item.get("label") or "") for item in regions)
+        if has_spend_hazard(text, regions):
+            return False
+        if label in BUILDING_EXPLORATION_TARGETS:
+            region = building_go_region(image.width, image.height, regions, label)
+        else:
+            region = self._safe_target_region(image, regions, label)
+        if region is None:
+            return False
+        if require_red_dot and not has_red_notification_badge(image, region):
+            return False
+        anchor = normalized_anchor(region, image.width, image.height)
+        if anchor is None:
+            return False
+        before = _fingerprint(image)
+        x, y = anchor_to_pixel(anchor, image.width, image.height)
+        self._send_adb_input(
+            worker.adb_path, worker.adb_serial, "tap", str(x), str(y),
+        )
+        time.sleep(.7)
+        after_image, after_regions, _saved = self._capture_exploration_frame(worker)
+        changed = _fingerprint(after_image) != before
+        return (changed or not require_transition) and not has_spend_hazard(
+            " ".join(str(item.get("label") or "") for item in after_regions),
+            after_regions,
+        )
+
+    def _navigate_exploration_path(
+        self,
+        worker: _ExplorationWorker,
+        target: str,
+    ) -> bool:
+        path = EXPLORATION_PATHS.get(target, (target,))
+        if target in EVENT_CENTER_NAMES:
+            for label in ("More", "Event Center"):
+                image, regions, _saved = self._capture_exploration_frame(worker)
+                if not self._tap_exploration_region(worker, image, regions, label):
+                    return False
+            for tab in EVENT_CENTER_TABS:
+                image, regions, _saved = self._capture_exploration_frame(worker)
+                tab_region = self._safe_target_region(image, regions, tab)
+                if tab_region is None or not has_red_notification_badge(image, tab_region):
+                    continue
+                if not self._tap_exploration_region(
+                    worker, image, regions, tab, require_red_dot=True,
+                    require_transition=False,
+                ):
+                    continue
+                image, regions, _saved = self._capture_exploration_frame(worker)
+                event_region = self._safe_target_region(image, regions, target)
+                if event_region is not None and self._tap_exploration_region(
+                    worker, image, regions, target,
+                ):
+                    self._capture_exploration_frame(worker)
+                    return True
+            return False
+        if not path:
+            return False
+        for label in path:
+            image, regions, _saved = self._capture_exploration_frame(worker)
+            text = " ".join(str(item.get("label") or "") for item in regions)
+            if has_spend_hazard(text, regions):
+                return False
+            if label in BUILDING_EXPLORATION_TARGETS:
+                if not building_drawer_visible(image.width, image.height, regions):
+                    if not self._open_building_drawer(worker):
+                        return False
+                    image, regions, _saved = self._capture_exploration_frame(worker)
+                if not self._tap_exploration_region(worker, image, regions, label):
+                    return False
+                continue
+            gated = (
+                label in EVENT_CENTER_TABS
+                or label in EVENT_CENTER_NAMES
+                or label == "Gift Level"
+            )
+            if not self._tap_exploration_region(
+                worker, image, regions, label, require_red_dot=gated,
+            ):
+                return False
+        self._capture_exploration_frame(worker)
+        return True
 
     def _open_building_drawer(self,worker:_ExplorationWorker)->bool:
         image,regions,_saved=self._capture_exploration_frame(worker)
@@ -1090,17 +1255,31 @@ class AutoHarvester:
         image,regions,_saved=self._capture_exploration_frame(worker)
         return building_drawer_visible(image.width,image.height,regions)
 
-    def _return_to_colony(self,worker:_ExplorationWorker)->bool:
-        image,regions,_saved=self._capture_exploration_frame(worker)
-        text=" ".join(str(x.get("label") or "") for x in regions)
-        if has_spend_hazard(text,regions):return False
-        region=safe_ocr_region(image.width,image.height,regions,RETURN_LABELS)
-        if region is None:return False
-        anchor=normalized_anchor(region,image.width,image.height)
-        if anchor is None:return False
-        x,y=anchor_to_pixel(anchor,image.width,image.height)
-        self._send_adb_input(worker.adb_path,worker.adb_serial,"tap",str(x),str(y));time.sleep(.5)
-        self._capture_exploration_frame(worker);return True
+    def _return_to_colony(self, worker: _ExplorationWorker) -> bool:
+        for _ in range(5):
+            image, regions, _saved = self._capture_exploration_frame(worker)
+            text = " ".join(str(item.get("label") or "") for item in regions)
+            if has_spend_hazard(text, regions):
+                return False
+            if (
+                any(str(item.get("label") or "") in {"Specialized Ant", "Quests", "More"}
+                    for item in regions)
+                and not any(str(item.get("label") or "") in ALLIANCE_HUB_TARGETS
+                            for item in regions)
+                and not any(str(item.get("label") or "") in EVENT_CENTER_TABS
+                            for item in regions)
+            ):
+                return True
+            region = safe_ocr_region(image.width, image.height, regions, RETURN_LABELS)
+            if region is None:
+                return False
+            anchor = normalized_anchor(region, image.width, image.height)
+            if anchor is None:
+                return False
+            x, y = anchor_to_pixel(anchor, image.width, image.height)
+            self._send_adb_input(worker.adb_path, worker.adb_serial, "tap", str(x), str(y))
+            time.sleep(.45)
+        return False
 
     def _safe_exploration_swipe(
         self,
@@ -1152,45 +1331,76 @@ class AutoHarvester:
             worker.buttons_saved += int(saved.get("button_count", 0))
         return image, regions, saved
 
-    def _run_exploration(self,worker:_ExplorationWorker)->None:
-        worker.state="running";worker.started_at=datetime.now(timezone.utc).isoformat()
-        record_execution_log(worker.instance_id,"Auto-Explore Menus & Buildings","INFO","OCR-guided exploration started. Buildings require exact name + same-row Go pairs; diamond/purchase controls remain blocked.")
+    def _run_exploration(self, worker: _ExplorationWorker) -> None:
+        worker.state = "running"
+        worker.started_at = datetime.now(timezone.utc).isoformat()
+        record_execution_log(
+            worker.instance_id, "Auto-Explore Menus & Buildings", "INFO",
+            "OCR-guided exploration started. Nest, Alliance, Arena and Event Center destinations require exact visible labels; event destinations additionally require a red notification dot.",
+        )
         try:
-            self._capture_exploration_frame(worker);drawer_ready=False
+            self._capture_exploration_frame(worker)
             for target in EXPLORE_TARGETS:
-                worker.current_target=target;visited=False;attempts=3 if target in BUILDING_EXPLORATION_TARGETS else 1
+                worker.current_target = target
+                visited = False
+                attempts = 3 if target in BUILDING_EXPLORATION_TARGETS else 1
                 for attempt in range(attempts):
-                    image,regions,_saved=self._capture_exploration_frame(worker)
-                    text=" ".join(str(x.get("label") or "") for x in regions)
-                    if has_spend_hazard(text,regions):
-                        worker.targets_skipped+=1
-                        record_execution_log(worker.instance_id,"Auto-Explore Menus & Buildings","WARN","Diamond/purchase/confirmation screen detected; no control was tapped.")
+                    image, regions, _saved = self._capture_exploration_frame(worker)
+                    screen_text = " ".join(str(item.get("label") or "") for item in regions)
+                    if has_spend_hazard(screen_text, regions):
+                        record_execution_log(
+                            worker.instance_id, "Auto-Explore Menus & Buildings", "WARN",
+                            f"Skipped {target}: monetization or Diamond spend surface detected; no control was tapped.",
+                        )
                         break
                     if target in BUILDING_EXPLORATION_TARGETS:
-                        if not drawer_ready or not building_drawer_visible(image.width,image.height,regions):
-                            drawer_ready=self._open_building_drawer(worker)
-                            if not drawer_ready:break
-                            image,regions,_saved=self._capture_exploration_frame(worker)
-                    if self._tap_explore_target(worker.adb_path,worker.adb_serial,image,regions,target):
-                        worker.targets_visited+=1;visited=True;time.sleep(.9);self._capture_exploration_frame(worker)
+                        if not building_drawer_visible(image.width, image.height, regions):
+                            if not self._open_building_drawer(worker):
+                                break
+                            image, regions, _saved = self._capture_exploration_frame(worker)
+                        if self._tap_explore_target(
+                            worker.adb_path, worker.adb_serial, image, regions, target,
+                        ):
+                            visited = True
+                    else:
+                        visited = self._navigate_exploration_path(worker, target)
+                    if visited:
+                        worker.targets_visited += 1
+                        time.sleep(.5)
+                        self._capture_exploration_frame(worker)
                         if not self._return_to_colony(worker):
-                            record_execution_log(worker.instance_id,"Auto-Explore Menus & Buildings","WARN",f"Visited {target}, but no OCR-confirmed Back / Close X was available; no guessed return action was issued.")
-                            drawer_ready=False
-                        elif target in BUILDING_EXPLORATION_TARGETS:drawer_ready=False
+                            record_execution_log(
+                                worker.instance_id, "Auto-Explore Menus & Buildings", "WARN",
+                                f"Visited {target}, but an OCR-confirmed Back / Close X chain did not return to the nest.",
+                            )
                         break
-                    if attempt<attempts-1:
-                        if not self._safe_exploration_swipe(worker.adb_path,worker.adb_serial,image,regions):break
+                    if attempt < attempts - 1:
+                        if not self._safe_exploration_swipe(
+                            worker.adb_path, worker.adb_serial, image, regions,
+                        ):
+                            break
                         time.sleep(.45)
                 if not visited:
-                    worker.targets_skipped+=1
-                    record_execution_log(worker.instance_id,"Auto-Explore Menus & Buildings","INFO",f"Skipped {target}: no safe OCR-confirmed target was visible; no guessed coordinate was tapped.")
-            worker.state="completed"
-            record_execution_log(worker.instance_id,"Auto-Explore Menus & Buildings","SUCCESS",f"Exploration completed: {worker.targets_visited} target(s) visited, {worker.targets_skipped} safely skipped, {worker.screens_saved} unique screen(s) and {worker.buttons_saved} unique button template(s) saved.")
+                    worker.targets_skipped += 1
+                    record_execution_log(
+                        worker.instance_id, "Auto-Explore Menus & Buildings", "INFO",
+                        f"Skipped {target}: the exact OCR label/path or required red-dot evidence was not safely visible.",
+                    )
+            worker.state = "completed"
+            record_execution_log(
+                worker.instance_id, "Auto-Explore Menus & Buildings", "SUCCESS",
+                f"Exploration completed: {worker.targets_visited} target(s) visited, {worker.targets_skipped} safely skipped, {worker.screens_saved} unique screen(s) and {worker.buttons_saved} unique button template(s) saved.",
+            )
         except Exception as exc:
-            worker.last_error=str(exc)[:300];worker.state="error"
-            record_execution_log(worker.instance_id,"Auto-Explore Menus & Buildings","ERROR",f"Exploration stopped safely: {worker.last_error}")
+            worker.last_error = str(exc)[:300]
+            worker.state = "error"
+            record_execution_log(
+                worker.instance_id, "Auto-Explore Menus & Buildings", "ERROR",
+                f"Exploration stopped safely: {worker.last_error}",
+            )
         finally:
-            worker.current_target=None;worker.finished_at=datetime.now(timezone.utc).isoformat()
+            worker.current_target = None
+            worker.finished_at = datetime.now(timezone.utc).isoformat()
 
     def start_exploration(
         self,

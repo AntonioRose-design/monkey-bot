@@ -62,6 +62,33 @@ class AutoHarvesterTests(unittest.TestCase):
         self.assertEqual(canonical_button_label("Building"), "Building")
         self.assertEqual(canonical_button_label("Go"), "Go")
 
+    def test_ocr_allowlist_contains_exact_hud_monetization_alliance_and_event_labels(self):
+        expected = (
+            "Specialized Ant", "Quests", "More", "Build (0/1)", "Research (0/1)",
+            "Mantis Cave", "Repel Invaders", "Alliance Territory",
+            "Gift Level", "Alliance War", "Alliance Tech", "Alliance Treasury",
+            "Alliance Member", "Alliance Shop", "Alliance Mail", "Alliance Help",
+            "Weekly Discount", "Speed ↑", "Stock", "Rank Reward",
+            "Daily Challenge", "Daily Reward", "Regular Events", "Holiday Events",
+            "Upcoming Events", "Event Center", "Specialized Ant Operation",
+            "Global Ace Ant", "Elite Tournament", "Break Through", "Garden Mayhem",
+            "Jester's Showtime", "Advent Calendar Gift Box", "Lucky Carnival",
+            "Aggression", "Gala Shop", "Hostile", "Irrelevant", "Symbiotic", "OK",
+        )
+        for label in expected:
+            with self.subTest(label=label):
+                self.assertEqual(canonical_button_label(label), label)
+        for label in ("First Top-up", "Timed Top-Up", "1st Top-up Rebate", "Gene Weekly Pass", "$4.99"):
+            with self.subTest(blocked=label):
+                self.assertEqual(canonical_button_label(label), "Spend Block")
+        self.assertEqual(canonical_button_label("Buy box x1"), "Buy Box")
+
+    def test_ocr_allowlist_contains_exact_alliance_coin_items_and_prices(self):
+        self.assertEqual(canonical_button_label("T1 Gear Upgrade Material"), "T1 Gear Upgrade Material")
+        self.assertEqual(canonical_button_label("5-min Speed ↑"), "5-min Speed ↑")
+        self.assertEqual(canonical_button_label("1,000"), "1,000")
+        self.assertEqual(canonical_button_label("2,400"), "2,400")
+
     def test_ocr_allowlist_contains_all_nest_buildings_arena_modes_and_daily_quest_rows(self):
         from app.auto_explorer import BUILDING_EXPLORATION_TARGETS, DAILY_QUEST_TASKS, ARENA_MODES
 

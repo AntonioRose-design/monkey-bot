@@ -40,6 +40,17 @@ class QuizBankStatusTests(unittest.TestCase):
         self.assertEqual(status.json()["verified_count"], 1)
         self.assertEqual(status.json()["entry_count"], 2)
 
+    def test_katydid_ant_aphid_question_matches_the_verified_bank_answer(self):
+        import app.automation as automation
+        lookup = getattr(automation, 'lookup_verified_quiz_entry', None)
+        self.assertTrue(callable(lookup))
+        result = lookup("What is the relationship between the Ant and the Aphid?")
+        self.assertIsNotNone(result)
+        self.assertTrue(result["verified"])
+        self.assertEqual(result["answer"], "Symbiotic")
+        self.assertEqual(result["options"], ["Hostile", "Irrelevant", "Symbiotic"])
+        self.assertEqual(result["correct_index"], 2)
+
     def test_lookup_returns_only_the_exact_verified_answer(self):
         self.bank_path.write_text(json.dumps({
             "bank_status": "test-bank",
@@ -56,6 +67,7 @@ class QuizBankStatusTests(unittest.TestCase):
         self.assertTrue(response.json()["matched"])
         self.assertEqual(response.json()["answer"], "The alliance leader")
         self.assertEqual(response.json()["verified"], True)
+        self.assertFalse(response.json()["require_human_confirmation"])
 
 
 if __name__ == "__main__":
