@@ -34,16 +34,6 @@ EVENT_CENTER_NAMES = (
 HUD_EXPLORATION_TARGETS = (
     "World Map", *SAFE_NEST_HUD_TARGETS, "Events", "Event Center",
 )
-EXPLORATION_PATHS = {
-    **{label: (label,) for label in SAFE_NEST_HUD_TARGETS},
-    **{label: ("Alliance", label) for label in ALLIANCE_HUB_TARGETS},
-    **{label: ("Alliance", "Alliance Shop", label) for label in ALLIANCE_SHOP_TABS},
-    **{label: ("Arena", mode, "Rank Reward", label) for mode in ARENA_MODES
-       for label in ARENA_RANK_TABS},
-    **{label: ("More", "Event Center", tab) for tab in EVENT_CENTER_TABS},
-    **{label: ("More", "Event Center", tab, event)
-       for tab in EVENT_CENTER_TABS for event in EVENT_CENTER_NAMES},
-}
 
 
 # (exact in-game name, maximum number of copies in a nest)
@@ -113,6 +103,17 @@ ARENA_EXCHANGE_SHOP = "Exchange Shop"
 ARENA_DEFAULT_MODE_ORDER = ARENA_MODES[:2]
 ARENA_FREE_ATTEMPTS_PER_MODE = 3
 ARENA_FREE_ACTION_LABELS = ("Challenge", "Fight", "Battle", "Start", "Join")
+
+EXPLORATION_PATHS = {
+    **{label: (label,) for label in SAFE_NEST_HUD_TARGETS},
+    **{label: ("Alliance", label) for label in ALLIANCE_HUB_TARGETS},
+    **{label: ("Alliance", "Alliance Shop", label) for label in ALLIANCE_SHOP_TABS},
+    **{label: ("Arena", mode, "Rank Reward", label) for mode in ARENA_MODES
+       for label in ARENA_RANK_TABS},
+    **{label: ("More", "Event Center", tab) for tab in EVENT_CENTER_TABS},
+    **{label: ("More", "Event Center", tab, event)
+       for tab in EVENT_CENTER_TABS for event in EVENT_CENTER_NAMES},
+}
 
 DAILY_QUEST_TASKS = (
     {
