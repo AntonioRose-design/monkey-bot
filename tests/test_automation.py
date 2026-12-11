@@ -92,6 +92,13 @@ class AutomationTests(unittest.TestCase):
         self.assertEqual(initial.status_code,200,initial.text)
         self.assertEqual(initial.json()["routine_count"],27)
         self.assertEqual(initial.json()["nest_id"],"instance:"+instance["id"])
+        with connect() as db:
+            persisted=db.execute("SELECT COUNT(*) AS total FROM nest_routine_profiles WHERE nest_id=?",
+                                  ("instance:"+instance["id"],)).fetchone()["total"]
+            rules=db.execute("SELECT COUNT(*) AS total FROM nest_execution_rules WHERE nest_id=?",
+                             ("instance:"+instance["id"],)).fetchone()["total"]
+        self.assertEqual(persisted,27)
+        self.assertEqual(rules,1)
         saved=self.client.put(url,headers=self.headers,json={"routines":[{
             "routine_key":"daily_login_rewards","enabled":True,"cooldown_hours":6,"sub_options":{}
         }]})
