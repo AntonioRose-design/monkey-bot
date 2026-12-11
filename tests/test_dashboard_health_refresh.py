@@ -21,7 +21,7 @@ class DashboardHealthRefreshTests(unittest.TestCase):
         self.assertIn("fleet-note", html)
         self.assertIn("item.adb_message", html)
         self.assertIn("emulator_engine==='LDPlayer'", html)
-        self.assertIn("Routine automation is currently limited to LDPlayer", html)
+        self.assertIn("Routine automation and Auto-Capture are currently supported for LDPlayer slots only", html)
 
     def test_desktop_polling_requires_session_token_and_visible_window(self):
         html = (Path(__file__).parents[1] / "app" / "static" / "index.html").read_text(encoding="utf-8")
