@@ -221,7 +221,7 @@ main{padding:13px;max-width:2100px;margin:0 auto}
     </div>
    </article>
    <article class="panel">
-    <div class="panel-head"><div><span class="upper">Harvest Library</span><h2>Harvested Screens & Auto-Detected Buttons</h2></div><button id="refreshGallery">Refresh</button></div>
+    <div class="panel-head"><div><span class="upper">Harvest Library</span><h2>Harvested Screens & Auto-Detected Buttons</h2></div><div class="panel-tools"><button id="refreshGallery">Refresh</button><button id="cleanHarvestLibrary" class="ghost">Clean Duplicates / Reset Library</button></div></div>
     <div class="panel-body">
      <div id="screenGallery" class="gallery-grid"><div class="empty">No changed screens harvested yet.</div></div>
      <div class="upper" style="margin:10px 0 5px">Detected button templates</div>
@@ -262,9 +262,12 @@ async function api(path,options){
  return data;
 }
 async function protectedImage(path){
- const response=await fetch(path,{headers:{'Authorization':'Bearer '+token}});
- if(!response.ok)throw new Error('Could not load harvested image.');
- return URL.createObjectURL(await response.blob());
+ const endpoint='/api/harvest/image?path='+encodeURIComponent(path);
+ const response=await fetch(endpoint,{headers:{'Authorization':'Bearer '+token},cache:'no-store'});
+ if(!response.ok)throw new Error('Could not load harvested image ('+response.status+').');
+ const blob=await response.blob();
+ if(!blob.type.startsWith('image/'))throw new Error('Harvest endpoint returned a non-image response.');
+ return URL.createObjectURL(blob);
 }
 function isRunning(item){return String(item.emulator_state||'').toLowerCase()==='running'||String(item.status||'').toLowerCase()==='online'}
 function supportsDirectAutomation(item){return !!item&&item.emulator_engine==='LDPlayer'}
@@ -683,6 +686,18 @@ async function startAutoExplore(){
   exploreBusy=false;await updateExploreStatus();
  }
 }
+async function cleanHarvestLibrary(){
+ const button=byId('cleanHarvestLibrary');
+ if(!window.confirm('Clean duplicate screenshots, duplicate button crops, orphaned files, and enforce Harvest Library storage limits? Unique learned layouts are kept.'))return;
+ button.disabled=true;button.textContent='Cleaning…';
+ try{
+  const result=await api('/api/harvester/cleanup',{method:'POST'});
+  await refreshGallery();
+  toast('Harvest Library cleaned · '+result.duplicate_screens_removed+' duplicate screens · '+result.duplicate_buttons_removed+' duplicate buttons · '+result.orphan_files_removed+' orphaned files removed · '+result.screens_kept+' screens / '+result.buttons_kept+' buttons retained.');
+  byId('harvestDirectory').textContent='Local library: '+result.screens_kept+' unique screens · '+result.buttons_kept+' unique buttons · '+Math.round(result.bytes_after/1024/1024)+' MB';
+ }catch(error){toast(error.message)}
+ finally{button.disabled=false;button.textContent='Clean Duplicates / Reset Library'}
+}
 async function refreshGallery(){
  if(galleryBusy||document.hidden)return;galleryBusy=true;
  try{
@@ -692,13 +707,13 @@ async function refreshGallery(){
   if(!gallery.screens.length)byId('screenGallery').innerHTML='<div class="empty">No changed screens harvested yet.</div>';
   else{
    byId('screenGallery').innerHTML=gallery.screens.map(function(item,index){
-    return '<div class="gallery-item"><img alt="Harvested screen" data-protected-image="/api/harvester/media/screens/'+encodeURIComponent(item.screen_file)+'"><div><strong>'+esc(item.instance_id)+'</strong><small>'+esc(new Date(item.captured_at).toLocaleTimeString())+' · '+item.button_count+' button(s)</small></div></div>';
+    return '<div class="gallery-item"><img alt="Harvested screen" data-protected-image="'+esc('screens/'+item.screen_file)+'"><div><strong>'+esc(item.instance_id)+'</strong><small>'+esc(new Date(item.captured_at).toLocaleTimeString())+' · '+item.button_count+' button(s)</small></div></div>';
    }).join('');
   }
   if(!gallery.buttons.length)byId('buttonGallery').innerHTML='<span class="small">No OCR buttons saved yet. Ensure Tesseract OCR is installed.</span>';
-  else byId('buttonGallery').innerHTML=gallery.buttons.map(function(item){return '<div class="button-template"><img alt="'+esc(item.label)+'" data-protected-image="/api/harvester/media/buttons/'+encodeURIComponent(item.file)+'"><span>'+esc(item.label)+'</span></div>'}).join('');
+  else byId('buttonGallery').innerHTML=gallery.buttons.map(function(item){return '<div class="button-template"><img alt="'+esc(item.label)+'" data-protected-image="'+esc('buttons/'+item.file)+'"><span>'+esc(item.label)+'</span></div>'}).join('');
   const images=Array.from(document.querySelectorAll('[data-protected-image]'));
-  for(const image of images){if(image.dataset.loaded==='1')continue;image.dataset.loaded='1';try{image.src=await protectedImage(image.dataset.protectedImage)}catch(error){image.alt='Image unavailable'}}
+  for(const image of images){if(image.dataset.loaded==='1')continue;image.dataset.loaded='1';try{image.src=await protectedImage(image.dataset.protectedImage)}catch(error){image.alt='Image unavailable';delete image.dataset.loaded}}
  }catch(error){byId('screenGallery').innerHTML='<div class="empty">'+esc(error.message)+'</div>'}
  finally{galleryBusy=false}
 }
@@ -741,6 +756,7 @@ byId('screenInstance').addEventListener('change',function(event){if(event.target
 byId('harvestToggle').addEventListener('change',function(event){toggleHarvest(event.target.checked)});
 byId('exploreMenus').addEventListener('click',startAutoExplore);
 byId('refreshGallery').addEventListener('click',refreshGallery);
+byId('cleanHarvestLibrary').addEventListener('click',cleanHarvestLibrary);
 byId('logAutoScrollToggle').addEventListener('click',function(){
  autoScrollEnabled=!autoScrollEnabled;
  const button=byId('logAutoScrollToggle');

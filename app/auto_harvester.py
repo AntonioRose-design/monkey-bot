@@ -94,6 +94,11 @@ BUILDING_EXPLORATION_TARGETS = ("Queen", "Hatchery", "Daisy", "Snail", "Peanut",
 EXPLORE_TARGETS = HUD_EXPLORATION_TARGETS + BUILDING_EXPLORATION_TARGETS
 UNSAFE_EXPLORATION_LABELS = frozenset({"Diamond", "Purchase", "Spend", "Confirm"})
 
+# Hard limits keep the local Harvest Library bounded across long-running sessions.
+MAX_SCREEN_LAYOUTS = 500
+MAX_BUTTON_TEMPLATES = 1500
+MAX_HARVEST_LIBRARY_BYTES = 256 * 1024 * 1024
+
 
 def _fingerprint(image: Image.Image) -> str:
     """Return a 64-bit difference hash (dHash) that tolerates small visual changes."""
@@ -115,6 +120,13 @@ def _hamming_distance(left: str, right: str) -> int:
 
 def _normalized_button_label(value: str) -> str:
     return re.sub(r"[^a-z0-9]", "", str(value or "").casefold())
+
+
+def safe_file_size(path: Path) -> int:
+    try:
+        return path.stat().st_size if path.is_file() and not path.is_symlink() else 0
+    except OSError:
+        return 0
 
 
 def _stamp() -> str:
@@ -162,47 +174,280 @@ class AutoHarvester:
 
     def __init__(self, root: Path | None = None) -> None:
         data_root = root or (database_path().expanduser().resolve().parent / "harvested_templates")
-        self.root = Path(data_root)
+        self.root = Path(data_root).expanduser().resolve()
+        self.root.mkdir(parents=True, exist_ok=True)
         self.screens_dir = self.root / "screens"
         self.buttons_dir = self.root / "buttons"
-        self.screens_dir.mkdir(parents=True, exist_ok=True)
-        self.buttons_dir.mkdir(parents=True, exist_ok=True)
+        for directory in (self.screens_dir, self.buttons_dir):
+            if directory.is_symlink():
+                raise RuntimeError("Harvest Library directories cannot be symlinks.")
+            directory.mkdir(parents=True, exist_ok=True)
+            if directory.resolve().parent != self.root:
+                raise RuntimeError("Harvest Library directory escaped its configured root.")
         self._workers: dict[str, _Worker] = {}
         self._explorers: dict[str, _ExplorationWorker] = {}
         self._known_screen_hashes: set[str] = set()
         self._screen_buckets_by_file: dict[str, str] = {}
         self._button_keys: set[tuple[str, str]] = set()
+        self._library_bytes = 0
         self._lock = threading.RLock()
         self._load_existing_catalog()
 
     def _load_existing_catalog(self) -> None:
-        """Index older and current library files so deduplication survives restarts."""
-        canonical_buckets: list[str] = []
-        for screen_path in sorted(self.screens_dir.glob("*.png"), key=lambda item: item.name):
+        """Deduplicate old files and rebuild the in-memory fingerprint catalog."""
+        self.cleanup_library()
+
+    def cleanup_library(self) -> dict[str, int]:
+        """Keep one screen per dHash layout and one crop per normalized label/layout.
+
+        The newest valid screen is retained for each layout. Duplicate/orphan files
+        are removed, then the oldest layouts are pruned until all hard storage caps
+        are satisfied. All filesystem access is constrained to the library folders.
+        """
+        stats = {
+            "duplicate_screens_removed": 0,
+            "duplicate_buttons_removed": 0,
+            "orphan_files_removed": 0,
+            "capped_screens_removed": 0,
+            "capped_buttons_removed": 0,
+            "cleanup_errors": 0,
+            "screens_kept": 0,
+            "buttons_kept": 0,
+            "bytes_before": 0,
+            "bytes_after": 0,
+        }
+
+        def safe_unlink(path: Path) -> bool:
             try:
-                with Image.open(screen_path) as opened:
-                    opened.load()
-                    bucket_hash = _fingerprint(opened)
-            except (OSError, ValueError):
-                continue
-            self._known_screen_hashes.add(bucket_hash)
-            canonical = next(
-                (item for item in canonical_buckets if _hamming_distance(bucket_hash, item) <= 10),
-                None,
+                if path.is_symlink() or path.is_file():
+                    path.unlink()
+                    return True
+            except OSError:
+                stats["cleanup_errors"] += 1
+            return False
+
+        with self._lock:
+            self._known_screen_hashes.clear()
+            self._screen_buckets_by_file.clear()
+            self._button_keys.clear()
+            all_files = list(self.screens_dir.glob("*")) + list(self.buttons_dir.glob("*"))
+            stats["bytes_before"] = sum(safe_file_size(path) for path in all_files)
+
+            screens_root = self.screens_dir.resolve()
+            buttons_root = self.buttons_dir.resolve()
+            if (
+                self.screens_dir.is_symlink()
+                or self.buttons_dir.is_symlink()
+                or screens_root.parent != self.root.resolve()
+                or buttons_root.parent != self.root.resolve()
+            ):
+                raise RuntimeError("Harvest Library directory escaped its configured root.")
+
+            screen_paths: list[Path] = []
+            for path in self.screens_dir.glob("*.png"):
+                try:
+                    if path.is_symlink() or path.resolve().parent != screens_root:
+                        stats["orphan_files_removed"] += int(safe_unlink(path))
+                        continue
+                    screen_paths.append(path)
+                except OSError:
+                    stats["cleanup_errors"] += 1
+
+            screen_paths.sort(
+                key=lambda path: path.stat().st_mtime_ns if path.exists() else 0,
+                reverse=True,
             )
-            if canonical is None:
-                canonical = bucket_hash
-                canonical_buckets.append(canonical)
-            self._screen_buckets_by_file[screen_path.name] = canonical
-            sidecar = screen_path.with_suffix(".json")
-            try:
-                data = json.loads(sidecar.read_text(encoding="utf-8"))
-            except (OSError, ValueError, TypeError):
-                continue
-            for button in data.get("buttons", []):
-                normalized = _normalized_button_label(button.get("label", ""))
-                if normalized:
-                    self._button_keys.add((normalized, canonical))
+            groups: list[dict[str, Any]] = []
+            duplicate_screen_paths: set[Path] = set()
+            duplicate_sidecars: set[Path] = set()
+
+            for screen_path in screen_paths:
+                try:
+                    with Image.open(screen_path) as opened:
+                        opened.load()
+                        screen_image = opened.convert("RGB")
+                        fingerprint = _fingerprint(screen_image)
+                        width, height = screen_image.size
+                except (OSError, ValueError):
+                    stats["orphan_files_removed"] += int(safe_unlink(screen_path))
+                    stats["orphan_files_removed"] += int(safe_unlink(screen_path.with_suffix(".json")))
+                    continue
+
+                sidecar = screen_path.with_suffix(".json")
+                try:
+                    if sidecar.is_symlink() or sidecar.resolve().parent != screens_root:
+                        stats["orphan_files_removed"] += int(safe_unlink(sidecar))
+                        metadata = {}
+                    else:
+                        metadata = json.loads(sidecar.read_text(encoding="utf-8"))
+                        if not isinstance(metadata, dict):
+                            metadata = {}
+                except (OSError, ValueError, TypeError, RuntimeError):
+                    metadata = {}
+
+                group = next(
+                    (item for item in groups if _hamming_distance(fingerprint, item["fingerprint"]) <= 10),
+                    None,
+                )
+                if group is None:
+                    group = {
+                        "path": screen_path,
+                        "fingerprint": fingerprint,
+                        "metadata": metadata,
+                        "width": width,
+                        "height": height,
+                        "mtime_ns": screen_path.stat().st_mtime_ns,
+                        "buttons": {},
+                    }
+                    groups.append(group)
+                else:
+                    duplicate_screen_paths.add(screen_path)
+                    duplicate_sidecars.add(sidecar)
+                    stats["duplicate_screens_removed"] += 1
+
+                existing_buttons = metadata.get("buttons", [])
+                if not isinstance(existing_buttons, list):
+                    existing_buttons = []
+                for button in existing_buttons:
+                    if not isinstance(button, dict):
+                        continue
+                    label = str(button.get("label") or "").strip()
+                    normalized = _normalized_button_label(label)
+                    filename = str(button.get("file") or "")
+                    if not normalized or not filename or Path(filename).name != filename:
+                        continue
+                    button_path = self.buttons_dir / filename
+                    try:
+                        if button_path.is_symlink() or button_path.resolve().parent != buttons_root:
+                            stats["orphan_files_removed"] += int(safe_unlink(button_path))
+                            continue
+                    except OSError:
+                        stats["cleanup_errors"] += 1
+                        continue
+                    if not button_path.is_file():
+                        continue
+                    if normalized in group["buttons"]:
+                        stats["duplicate_buttons_removed"] += 1
+                        continue
+                    cleaned_button = dict(button)
+                    cleaned_button["label"] = label
+                    cleaned_button["screen_bucket"] = group["fingerprint"]
+                    group["buttons"][normalized] = cleaned_button
+
+            # Merge button metadata first, then remove duplicate screen assets.
+            for path in duplicate_screen_paths:
+                safe_unlink(path)
+            for path in duplicate_sidecars:
+                safe_unlink(path)
+
+            kept_groups: list[dict[str, Any]] = []
+            kept_button_files: set[str] = set()
+            used_bytes = 0
+            button_count = 0
+            groups.sort(key=lambda item: item["mtime_ns"], reverse=True)
+
+            for group in groups:
+                screen_path = group["path"]
+                screen_file = screen_path.name
+                screen_size = safe_file_size(screen_path)
+                metadata = dict(group["metadata"])
+                metadata.update({
+                    "fingerprint": group["fingerprint"],
+                    "screen_bucket": group["fingerprint"],
+                    "screen_file": screen_file,
+                    "width": group["width"],
+                    "height": group["height"],
+                    "button_count": 0,
+                    "buttons": [],
+                })
+                base_sidecar_bytes = len(
+                    json.dumps(metadata, ensure_ascii=False, indent=2).encode("utf-8")
+                )
+                candidate_buttons = sorted(
+                    group["buttons"].items(),
+                    key=lambda pair: (
+                        float(pair[1].get("confidence", 0) or 0),
+                        str(pair[1].get("file", "")),
+                    ),
+                    reverse=True,
+                )
+                if (
+                    len(kept_groups) >= MAX_SCREEN_LAYOUTS
+                    or used_bytes + screen_size + base_sidecar_bytes > MAX_HARVEST_LIBRARY_BYTES
+                ):
+                    stats["capped_screens_removed"] += 1
+                    safe_unlink(screen_path)
+                    safe_unlink(screen_path.with_suffix(".json"))
+                    # Crops may be referenced by another retained layout; the
+                    # final orphan sweep removes only files with no kept reference.
+                    continue
+
+                selected_buttons: list[dict[str, Any]] = []
+                selected_button_bytes = 0
+                for _normalized, button in candidate_buttons:
+                    filename = str(button["file"])
+                    button_path = self.buttons_dir / filename
+                    crop_size = safe_file_size(button_path)
+                    projected = dict(metadata)
+                    projected["buttons"] = selected_buttons + [button]
+                    projected["button_count"] = len(selected_buttons) + 1
+                    projected_sidecar_bytes = len(
+                        json.dumps(projected, ensure_ascii=False, indent=2).encode("utf-8")
+                    )
+                    if (
+                        button_count >= MAX_BUTTON_TEMPLATES
+                        or used_bytes + screen_size + selected_button_bytes + crop_size + projected_sidecar_bytes > MAX_HARVEST_LIBRARY_BYTES
+                    ):
+                        stats["capped_buttons_removed"] += 1
+                        continue
+                    selected_buttons.append(button)
+                    kept_button_files.add(filename)
+                    selected_button_bytes += crop_size
+                    button_count += 1
+
+                metadata.update({
+                    "button_count": len(selected_buttons),
+                    "buttons": selected_buttons,
+                })
+                sidecar = screen_path.with_suffix(".json")
+                try:
+                    sidecar.write_text(
+                        json.dumps(metadata, ensure_ascii=False, indent=2),
+                        encoding="utf-8",
+                    )
+                except OSError:
+                    stats["cleanup_errors"] += 1
+
+                kept_groups.append(group)
+                used_bytes += screen_size + selected_button_bytes + safe_file_size(sidecar)
+                self._known_screen_hashes.add(group["fingerprint"])
+                self._screen_buckets_by_file[screen_file] = group["fingerprint"]
+                for button in selected_buttons:
+                    normalized = _normalized_button_label(button.get("label", ""))
+                    if normalized:
+                        self._button_keys.add((normalized, group["fingerprint"]))
+
+            kept_screen_files = {group["path"].name for group in kept_groups}
+            for path in self.screens_dir.glob("*.png"):
+                if path.name not in kept_screen_files:
+                    stats["orphan_files_removed"] += int(safe_unlink(path))
+                    stats["orphan_files_removed"] += int(safe_unlink(path.with_suffix(".json")))
+            for path in self.screens_dir.glob("*.json"):
+                if path.stem + ".png" not in kept_screen_files:
+                    stats["orphan_files_removed"] += int(safe_unlink(path))
+
+            for path in self.buttons_dir.glob("*.png"):
+                if path.name not in kept_button_files:
+                    if safe_unlink(path):
+                        stats["orphan_files_removed"] += 1
+
+            stats["screens_kept"] = len(kept_groups)
+            stats["buttons_kept"] = len(kept_button_files)
+            remaining = list(self.screens_dir.glob("*")) + list(self.buttons_dir.glob("*"))
+            stats["bytes_after"] = sum(safe_file_size(path) for path in remaining)
+            self._library_bytes = stats["bytes_after"]
+
+        return stats
 
     @staticmethod
     def _quiet_flags() -> int:
@@ -439,7 +684,8 @@ class AutoHarvester:
         screen_name = f"{safe_instance}_{stamp}_{fingerprint[:12]}.png"
         screen_path = self.screens_dir / screen_name
         try:
-            image.save(screen_path, format="PNG", optimize=True)
+            with screen_path.open("xb") as image_file:
+                image.save(image_file, format="PNG", optimize=True)
         except Exception:
             with self._lock:
                 self._known_screen_hashes.discard(fingerprint)
@@ -451,6 +697,7 @@ class AutoHarvester:
             regions = regions_override
             ocr_status = ocr_status_override or "available"
         button_records: list[dict[str, Any]] = []
+        button_bytes_added = 0
         for region in regions:
             pad_x = max(8, int(region["width"] * 0.22))
             pad_y = max(8, int(region["height"] * 0.35))
@@ -479,6 +726,7 @@ class AutoHarvester:
             try:
                 if not button_path.exists():
                     button_path.write_bytes(crop_bytes)
+                    button_bytes_added += len(crop_bytes)
             except Exception:
                 with self._lock:
                     self._button_keys.discard(button_key)
@@ -508,6 +756,7 @@ class AutoHarvester:
         sidecar.write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
         with self._lock:
             self._screen_buckets_by_file[screen_name] = fingerprint
+            self._library_bytes += safe_file_size(screen_path) + safe_file_size(sidecar) + button_bytes_added
             worker = self._workers.get(instance_id)
             if worker is not None:
                 worker.last_fingerprint = fingerprint
@@ -515,6 +764,13 @@ class AutoHarvester:
                 worker.buttons_harvested += len(button_records)
                 worker.last_capture_at = captured_at
                 worker.ocr_status = ocr_status
+            enforce_caps = (
+                len(self._known_screen_hashes) > MAX_SCREEN_LAYOUTS
+                or len(self._button_keys) > MAX_BUTTON_TEMPLATES
+                or self._library_bytes > MAX_HARVEST_LIBRARY_BYTES
+            )
+        if enforce_caps:
+            self.cleanup_library()
         return metadata
 
     def _run(self, worker: _Worker) -> None:
@@ -959,14 +1215,38 @@ class AutoHarvester:
         except Exception:
             return "tesseract_executable_not_found"
 
-    def media_path(self, kind: str, filename: str) -> Path | None:
-        if kind not in {"screens", "buttons"} or Path(filename).name != filename:
+    def image_path(self, relative_path: str) -> Path | None:
+        """Resolve screens/<file>.png or buttons/<file>.png without traversal."""
+        raw = str(relative_path or "").strip()
+        normalized = raw.replace("\\", "/")
+        parts = normalized.split("/")
+        if (
+            len(parts) != 2
+            or parts[0] not in {"screens", "buttons"}
+            or not parts[1]
+            or parts[1] in {".", ".."}
+            or ":" in parts[1]
+            or "\x00" in parts[1]
+            or Path(parts[1]).name != parts[1]
+            or Path(parts[1]).suffix.lower() != ".png"
+        ):
             return None
-        directory = self.screens_dir if kind == "screens" else self.buttons_dir
-        candidate = directory / filename
+        directory = self.screens_dir if parts[0] == "screens" else self.buttons_dir
         try:
-            if candidate.resolve().parent != directory.resolve() or not candidate.is_file():
+            if directory.is_symlink() or directory.resolve().parent != self.root.resolve():
                 return None
         except OSError:
             return None
-        return candidate
+        candidate = directory / parts[1]
+        try:
+            resolved = candidate.resolve(strict=True)
+            if resolved.parent != directory.resolve() or not resolved.is_file():
+                return None
+        except (OSError, RuntimeError, ValueError):
+            return None
+        return resolved
+
+    def media_path(self, kind: str, filename: str) -> Path | None:
+        if kind not in {"screens", "buttons"} or Path(filename).name != filename:
+            return None
+        return self.image_path(f"{kind}/{filename}")

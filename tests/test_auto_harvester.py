@@ -221,6 +221,124 @@ class AutoHarvesterTests(unittest.TestCase):
             self.assertFalse(allowed)
             run.assert_not_called()
 
+    def test_startup_cleanup_purges_duplicate_layouts_buttons_and_orphan_files(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            screens = root / "screens"
+            buttons = root / "buttons"
+            screens.mkdir(parents=True)
+            buttons.mkdir(parents=True)
+            screen_data = png_bytes()
+            crop_data = png_bytes(size=(80, 40), color=(80, 90, 100))
+            with Image.open(BytesIO(screen_data)) as image:
+                bucket = _fingerprint(image)
+
+            (screens / "older.png").write_bytes(screen_data)
+            (buttons / "older-food.png").write_bytes(crop_data)
+            (screens / "older.json").write_text(json.dumps({
+                "instance_id": "old-slot",
+                "captured_at": "2026-12-10T10:00:00+00:00",
+                "screen_file": "older.png",
+                "buttons": [{
+                    "label": "Food", "file": "older-food.png",
+                    "confidence": 80, "screen_bucket": bucket,
+                }],
+            }), encoding="utf-8")
+
+            (screens / "newer.png").write_bytes(screen_data)
+            (buttons / "newer-food.png").write_bytes(crop_data)
+            (screens / "newer.json").write_text(json.dumps({
+                "instance_id": "new-slot",
+                "captured_at": "2026-12-11T10:00:00+00:00",
+                "screen_file": "newer.png",
+                "buttons": [{
+                    "label": "FOOD", "file": "newer-food.png",
+                    "confidence": 95, "screen_bucket": bucket,
+                }],
+            }), encoding="utf-8")
+            (buttons / "orphan.png").write_bytes(crop_data)
+
+            harvester = AutoHarvester(root)
+
+            self.assertEqual([path.name for path in screens.glob("*.png")], ["newer.png"])
+            self.assertEqual([path.name for path in buttons.glob("*.png")], ["newer-food.png"])
+            retained = json.loads((screens / "newer.json").read_text(encoding="utf-8"))
+            self.assertEqual(retained["button_count"], 1)
+            self.assertEqual(retained["buttons"][0]["label"], "FOOD")
+            self.assertEqual(harvester.gallery()["screen_count"], 1)
+            self.assertEqual(harvester.gallery()["button_count"], 1)
+            self.assertEqual(len(harvester._known_screen_hashes), 1)
+            self.assertEqual(len(harvester._button_keys), 1)
+
+    def test_cleanup_enforces_screen_and_button_count_caps(self):
+        with tempfile.TemporaryDirectory() as folder, \
+             patch("app.auto_harvester.MAX_SCREEN_LAYOUTS", 1), \
+             patch("app.auto_harvester.MAX_BUTTON_TEMPLATES", 1):
+            root = Path(folder)
+            screens = root / "screens"
+            buttons = root / "buttons"
+            screens.mkdir(parents=True)
+            buttons.mkdir(parents=True)
+
+            first_bytes = patterned_png()
+            second_bytes = patterned_png(reverse=True)
+            (screens / "first.png").write_bytes(first_bytes)
+            (screens / "first.json").write_text(json.dumps({
+                "instance_id": "first", "captured_at": "2026-12-10T10:00:00+00:00",
+                "screen_file": "first.png", "buttons": [],
+            }), encoding="utf-8")
+
+            (screens / "second.png").write_bytes(second_bytes)
+            (buttons / "food.png").write_bytes(png_bytes(size=(40, 20)))
+            (buttons / "snail.png").write_bytes(png_bytes(size=(40, 20), color=(90, 80, 70)))
+            (screens / "second.json").write_text(json.dumps({
+                "instance_id": "second", "captured_at": "2026-12-11T10:00:00+00:00",
+                "screen_file": "second.png",
+                "buttons": [
+                    {"label": "Food", "file": "food.png", "confidence": 99},
+                    {"label": "Snail", "file": "snail.png", "confidence": 70},
+                ],
+            }), encoding="utf-8")
+
+            harvester = AutoHarvester(root)
+            self.assertEqual(len(list(screens.glob("*.png"))), 1)
+            self.assertEqual(len(list(buttons.glob("*.png"))), 1)
+            self.assertEqual(harvester.gallery()["screen_count"], 1)
+            self.assertEqual(harvester.gallery()["button_count"], 1)
+
+    def test_verified_image_path_accepts_only_confined_pngs(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            harvester = AutoHarvester(root)
+            screen = harvester.screens_dir / "screen.png"
+            button = harvester.buttons_dir / "button.png"
+            screen.write_bytes(png_bytes())
+            button.write_bytes(png_bytes(size=(80, 40)))
+            outside = root.parent / (Path(folder).name + "-outside.png")
+            outside.write_bytes(png_bytes())
+            try:
+                self.assertEqual(harvester.image_path("screens/screen.png"), screen.resolve())
+                self.assertEqual(harvester.image_path("buttons/button.png"), button.resolve())
+                for value in (
+                    "../outside.png",
+                    "screens/../../outside.png",
+                    "screens\\..\\outside.png",
+                    str(outside),
+                    "screens/not-an-image.txt",
+                    "other/screen.png",
+                ):
+                    with self.subTest(path=value):
+                        self.assertIsNone(harvester.image_path(value))
+
+                link = harvester.buttons_dir / "outside-link.png"
+                try:
+                    link.symlink_to(outside)
+                except (OSError, NotImplementedError):
+                    return
+                self.assertIsNone(harvester.image_path("buttons/outside-link.png"))
+            finally:
+                outside.unlink(missing_ok=True)
+
     def test_worker_pauses_without_emulator_and_does_not_spam_adb_offline_warnings(self):
         class StopAfterOneWait:
             def __init__(self):

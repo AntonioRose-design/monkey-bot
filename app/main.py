@@ -837,6 +837,21 @@ def get_harvester_gallery(limit: int = 30):
     return harvester.gallery(limit)
 
 
+@app.get('/api/harvest/image')
+def get_harvest_image(path: str):
+    """Serve one verified Harvest Library PNG from the screens/buttons folders."""
+    image_path = harvester.image_path(path)
+    if image_path is None:
+        raise HTTPException(404, 'Harvested image was not found.')
+    return FileResponse(image_path, media_type='image/png', filename=image_path.name)
+
+
+@app.post('/api/harvester/cleanup')
+def cleanup_harvester_library():
+    """Remove duplicate/orphaned harvest assets and enforce library size limits."""
+    return harvester.cleanup_library()
+
+
 @app.get('/api/harvester/media/{kind}/{filename}')
 def get_harvester_media(kind: str, filename: str):
     path = harvester.media_path(kind, filename)
