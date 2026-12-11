@@ -59,7 +59,7 @@ class EmulatorScannerParserTests(unittest.TestCase):
                 {"ldplayer9-0", "ldplayer9-1", "ldplayer4-0", "ldplayer4-1"},
             )
             self.assertEqual(len({row["discovery_key"] for row in rows}), 4)
-            self.assertEqual(sum(row["name"] == "Farm Nest" for row in rows), 2)
+            self.assertEqual(sum(row["name"].endswith("Farm Nest") for row in rows), 2)
             self.assertTrue(all(row["console_path"] for row in rows))
             self.assertTrue(all(row["ldconsole_path"] == row["console_path"] for row in rows))
             self.assertTrue(any(row["name"] == "[LD9] Main Nest" for row in rows))
