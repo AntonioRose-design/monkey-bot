@@ -20,6 +20,8 @@ from .maintenance import reconcile_stale_instances
 from .automation import router as automation_router
 from .emulator_scanner import WINDOWS_ONLY, launch_ldplayer_instance, scan_host_emulators
 
+_STARTUP_DISCOVERY_ATTEMPTED = False
+
 app = FastAPI(title='Monkey Bot API', version='0.6.0')
 app.include_router(automation_router)
 
@@ -84,9 +86,13 @@ app.add_middleware(
 
 @app.on_event('startup')
 def startup():
+    global _STARTUP_DISCOVERY_ATTEMPTED
     initialize_database()
-    # Discovery is best-effort: missing emulator software must not stop the API.
-    if WINDOWS_ONLY:
+    # Discovery is best-effort and runs once per server process. TestClient can
+    # start the same app repeatedly inside one test process; rescanning Windows
+    # install roots on every client startup would be wasteful.
+    if WINDOWS_ONLY and not _STARTUP_DISCOVERY_ATTEMPTED:
+        _STARTUP_DISCOVERY_ATTEMPTED = True
         try:
             discover_and_register_instances()
         except Exception:
