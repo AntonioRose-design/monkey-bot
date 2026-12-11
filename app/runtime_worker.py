@@ -1003,6 +1003,13 @@ class DirectADBExecutor:
 
             if plan is None:
                 plan = routine_action_plan(routine_key, options, text)
+                if routed_inspection is not None and routine_key == "daisy":
+                    resource = str(options.get("daisy_resource", "Food"))
+                    if resource not in {"Food", "Leaf", "Water", "Fungi"}:
+                        raise RuntimeError("Daisy route has an unsupported resource choice.")
+                    plan = [(resource,), ("Free", "Claim")]
+                elif routed_inspection is not None and routine_key in {"snail", "peanut"}:
+                    plan = [("Free", "Claim")]
             if not plan:
                 raise RuntimeError(
                     f"{routine_key} has no safe direct action plan (human confirmation or unsupported screen flow)."
