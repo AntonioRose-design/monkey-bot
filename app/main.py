@@ -309,7 +309,27 @@ def discover_and_register_instances():
             successful_scan_missed_row = console_key in scanned_console_paths
             orphaned_disk_or_install = bool(console_path) and (not console_exists or not vm_directory_exists)
             if generic_name or successful_scan_missed_row or orphaned_disk_or_install:
-                db.execute('DELETE FROM android_instances WHERE id=?', (saved['id'],))
+                # Keep the referenced instance row as a hidden tombstone when
+                # assignment history points to it: assignments use ON DELETE
+                # CASCADE, so a hard delete would silently erase audit history.
+                references = db.execute(
+                    'SELECT COUNT(*) AS total FROM assignments WHERE instance_id=?',
+                    (saved['id'],)
+                ).fetchone()['total']
+                if references:
+                    db.execute(
+                        """UPDATE assignments SET released_at=COALESCE(released_at,?)
+                           WHERE instance_id=? AND released_at IS NULL""",
+                        (checked_at, saved['id'])
+                    )
+                    db.execute(
+                        """UPDATE android_instances SET name=?,provider='LDPlayer (retired)',
+                           status='offline',emulator_state='stopped',discovery_key=NULL,
+                           bot_enabled=0,updated_at=? WHERE id=?""",
+                        ('[Retired] ' + name, checked_at, saved['id'])
+                    )
+                else:
+                    db.execute('DELETE FROM android_instances WHERE id=?', (saved['id'],))
 
         rows = db.execute('''SELECT id,name,provider,region,status,endpoint,host_id,created_at,
             updated_at,last_seen_at,emulator_engine,emulator_index,adb_port,emulator_state,
@@ -339,7 +359,9 @@ def list_instances():
     with connect() as db:
         rows = db.execute('''SELECT id,name,provider,region,status,endpoint,host_id,created_at,
             updated_at,last_seen_at,emulator_engine,emulator_index,adb_port,emulator_state,
-            console_path,bot_enabled FROM android_instances ORDER BY created_at,name''').fetchall()
+            console_path,bot_enabled FROM android_instances
+            WHERE provider IS NULL OR provider!='LDPlayer (retired)'
+            ORDER BY created_at,name''').fetchall()
     return [_instance_response(row) for row in rows]
 
 
@@ -621,7 +643,9 @@ def instance_health(stale_after_seconds: int = 300):
         rows = db.execute('''SELECT id,name,provider,region,status,last_seen_at,runtime_seen_at,
             CASE WHEN heartbeat_token_hash IS NULL OR heartbeat_token_hash='' THEN 0 ELSE 1 END
             AS heartbeat_configured
-            FROM android_instances ORDER BY created_at,name''').fetchall()
+            FROM android_instances
+            WHERE provider IS NULL OR provider!='LDPlayer (retired)'
+            ORDER BY created_at,name''').fetchall()
     instances = []
     for row in rows:
         item = dict(row)
@@ -815,7 +839,9 @@ def list_host_instances(host_id: str):
         if not db.execute('SELECT id FROM compute_hosts WHERE id=?', (host_id,)).fetchone():
             raise HTTPException(404, 'Compute host not found')
         rows = db.execute('''SELECT id,name,provider,region,status,host_id,last_seen_at,runtime_seen_at
-            FROM android_instances WHERE host_id=? ORDER BY created_at,name''', (host_id,)).fetchall()
+            FROM android_instances WHERE host_id=?
+              AND (provider IS NULL OR provider!='LDPlayer (retired)')
+            ORDER BY created_at,name''', (host_id,)).fetchall()
     return [dict(row) for row in rows]
 
 
