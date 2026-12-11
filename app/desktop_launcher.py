@@ -258,6 +258,8 @@ def _launch_browser_fallback(url: str, root: Path) -> None:
 def run_desktop() -> int:
     root = repository_root()
     root.mkdir(parents=True, exist_ok=True)
+    from .desktop_icon import ensure_desktop_icons
+    ensure_desktop_icons(root)
     log_path = _LOG_PATH
     logging.basicConfig(
         filename=log_path,
