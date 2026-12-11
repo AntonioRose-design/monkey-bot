@@ -7,7 +7,7 @@ from app.auto_explorer import (
     arena_modes_to_run, building_drawer_visible, building_go_region,
     daily_quest_go_region, daily_quest_tasks_to_run, has_buy_box,
     has_spend_hazard, milestone_claim_region, normalized_anchor,
-    safe_ocr_region,
+    ROUTINE_BUILDING_ROUTES, safe_ocr_region,
 )
 
 
@@ -77,6 +77,15 @@ class AutoExplorerTests(unittest.TestCase):
         self.assertFalse(has_spend_hazard("Buy box x1", regions))
         self.assertIsNotNone(safe_ocr_region(960, 540, regions, ("Quest",)))
         self.assertIsNotNone(safe_content_swipe(960, 540, regions))
+
+    def test_routine_building_routes_use_exact_catalog_names(self):
+        self.assertEqual(ROUTINE_BUILDING_ROUTES["research"], ("Research Lab",))
+        self.assertEqual(ROUTINE_BUILDING_ROUTES["hatch_special_ants"], ("Hatchery",))
+        self.assertEqual(ROUTINE_BUILDING_ROUTES["heal_wounded"], ("Healing Pool",))
+        self.assertEqual(ROUTINE_BUILDING_ROUTES["arena"], ("Arena",))
+        for route in ROUTINE_BUILDING_ROUTES.values():
+            for name in route:
+                self.assertIn(name, BUILDING_EXPLORATION_TARGETS)
 
     def test_daily_quest_go_requires_task_and_same_row_go(self):
         task = next(item for item in DAILY_QUEST_TASKS if item["key"] == "get_supplies")
