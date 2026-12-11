@@ -1,6 +1,8 @@
 """Automatic ADB screen harvesting and optional OCR button-template extraction."""
 from __future__ import annotations
 
+import app.process_utils  # noqa: F401  # Install the Windows-wide silent Popen hook before Tesseract imports.
+
 import hashlib
 import json
 import os
@@ -98,8 +100,8 @@ UNSAFE_EXPLORATION_LABELS = frozenset({"Diamond", "Purchase", "Spend", "Confirm"
 MAX_SCREEN_LAYOUTS = 500
 MAX_BUTTON_TEMPLATES = 1500
 MAX_HARVEST_LIBRARY_BYTES = 256 * 1024 * 1024
-SCREEN_DEDUP_HAMMING_DISTANCE = 16
-SCREEN_DEDUP_OCR_WINDOW_SECONDS = 5.0
+SCREEN_DEDUP_HAMMING_DISTANCE = 24
+SCREEN_DEDUP_OCR_WINDOW_SECONDS = 20.0
 
 
 def _fingerprint(image: Image.Image) -> str:
