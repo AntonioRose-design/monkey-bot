@@ -58,7 +58,7 @@ class EmulatorScannerParserTests(unittest.TestCase):
                 elif command[:3] == ["shell", "getprop", "sys.boot_completed"]:
                     stdout = "1"
                 elif command[:3] == ["shell", "pm", "list"]:
-                    stdout = "package:com.global.antgame\\n"
+                    stdout = "package:com.global.antgame\n"
                 else:
                     stdout = "Events injected: 1"
                 return type("Completed", (), {"stdout": stdout, "stderr": ""})()
