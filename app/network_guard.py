@@ -35,8 +35,9 @@ def detect_outbound_interface_ip() -> str | None:
     """Return the local source IP selected by the OS route table (not public IP)."""
     probes = (("1.1.1.1", 53), ("8.8.8.8", 53))
     for destination in probes:
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock = None
         try:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             sock.connect(destination)
             address = sock.getsockname()[0]
             if address and not address.startswith("0."):
@@ -44,7 +45,8 @@ def detect_outbound_interface_ip() -> str | None:
         except OSError:
             continue
         finally:
-            sock.close()
+            if sock is not None:
+                sock.close()
     return None
 
 
