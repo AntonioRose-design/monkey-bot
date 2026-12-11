@@ -145,13 +145,13 @@ def _auto_update_repository(root: Path, timeout_seconds: float = 5.0) -> tuple[s
         if current.returncode == 0 and current.stdout.strip():
             commit_hash = current.stdout.strip()[:12]
     except (OSError, subprocess.TimeoutExpired):
-        return commit_hash, "Offline · Cached"
+        return commit_hash, "Offline • Cached"
     try:
         pull = _git_command(root, "pull", "--ff-only", "origin", "main", timeout=timeout_seconds)
     except (OSError, subprocess.TimeoutExpired):
-        return commit_hash, "Offline · Cached"
+        return commit_hash, "Offline • Cached"
     if pull.returncode != 0:
-        return commit_hash, "Update Skipped · Cached"
+        return commit_hash, "Update Skipped • Cached"
     try:
         updated = _git_command(root, "rev-parse", "--short", "HEAD", timeout=0.75)
         if updated.returncode == 0 and updated.stdout.strip():
@@ -335,7 +335,7 @@ def run_desktop() -> int:
     commit_hash, update_status = _auto_update_repository(root, timeout_seconds=5.0)
     os.environ["MONKEY_BOT_DESKTOP_COMMIT"] = commit_hash
     os.environ["MONKEY_BOT_DESKTOP_UPDATE_STATUS"] = update_status
-    logging.info("Desktop startup update: %s · commit %s", update_status, commit_hash)
+    logging.info("Desktop startup update: %s • commit %s", update_status, commit_hash)
 
     from app.desktop_icon import ensure_desktop_icons
     ensure_desktop_icons(root)

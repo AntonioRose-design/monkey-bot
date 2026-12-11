@@ -244,6 +244,14 @@ let instances=[],accounts=[],assignments=[],selectedInstanceId='',selectedNestId
 let profileKey='',profileScope='instance',centerTab='matrix',screenBusy=false,logBusy=false,galleryBusy=false,harvestActive=false,exploreBusy=false,rotationBusy=false,autoScrollEnabled=true;
 let screenTimer=null,logTimer=null,fleetTimer=null,galleryTimer=null,rotationTimer=null;
 let lastGalleryRenderSignature='';
+
+function buildGallerySignature(gallery,screens,buttons){
+ const screenCount=gallery.screen_count===undefined||gallery.screen_count===null?screens.length:Number(gallery.screen_count);
+ const buttonCount=gallery.button_count===undefined||gallery.button_count===null?buttons.length:Number(gallery.button_count);
+ const screenFiles=screens.map(function(item){return String(item.screen_file||item.id||'')});
+ const buttonFiles=buttons.map(function(item){return String(item.file||item.id||'')});
+ return JSON.stringify({screen_count:screenCount,button_count:buttonCount,screens:screenFiles,buttons:buttonFiles});
+}
 let logFilterInstanceId=null,lastRenderedLogId=0;
 const renderedLogKeys=new Set();
 let rotationStatus={active:false,paused:false,max_concurrent_slots:3,slots:[]};
@@ -767,11 +775,10 @@ async function refreshGallery(){
   const buttons=Array.isArray(gallery.buttons)?gallery.buttons:[];
   byId('harvestDirectory').textContent='Local library: '+gallery.directory;
   byId('ocrState').textContent=String(gallery.ocr_engine||'unknown').toLowerCase()==='ready'?'TESSERACT READY':String(gallery.ocr_engine||'unknown').replaceAll('_',' ').toUpperCase();
-  const screenCount=Number(gallery.screen_count||screens.length||0);
-  const buttonCount=Number(gallery.button_count||buttons.length||0);
-  const latestScreenId=screens.length?String(screens[0].screen_file||screens[0].id||''):'';
-  const latestButtonId=buttons.length?String(buttons[0].file||buttons[0].id||''):'';
-  const gallerySignature=JSON.stringify([screenCount,latestScreenId,buttonCount,latestButtonId]);
+  const screenCount=Number(gallery.screen_count===undefined||gallery.screen_count===null?screens.length:gallery.screen_count);
+  const buttonCount=Number(gallery.button_count===undefined||gallery.button_count===null?buttons.length:gallery.button_count);
+  byId('harvestCounts').textContent=screenCount+' screens • '+buttonCount+' button templates';
+  const gallerySignature=buildGallerySignature(gallery,screens,buttons);
   if(gallerySignature!==lastGalleryRenderSignature){
    const screenGallery=byId('screenGallery');
    const buttonGallery=byId('buttonGallery');

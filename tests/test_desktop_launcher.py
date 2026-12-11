@@ -79,7 +79,7 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
             commit_hash, update_status = launcher._auto_update_repository(Path("repo"))
 
         self.assertEqual(commit_hash, "abc1234")
-        self.assertEqual(update_status, "Offline · Cached")
+        self.assertEqual(update_status, "Offline • Cached")
         self.assertEqual(run.call_args_list[1].kwargs["timeout"], 5)
 
     def test_startup_repairs_desktop_shortcut_through_hidden_powershell(self):
@@ -224,14 +224,19 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         self.assertIn("monkeybot.ico", shortcut)
         self.assertIn("Up to Date", html)
 
-    def test_harvest_gallery_renders_only_on_count_or_latest_id_change_and_restores_scroll(self):
+    def test_harvest_gallery_renders_only_when_full_screen_or_template_signature_changes(self):
         html = (ROOT / "app" / "static" / "index.html").read_text(encoding="utf-8")
+        launcher = (ROOT / "app" / "desktop_launcher.py").read_text(encoding="utf-8")
+        self.assertIn("function buildGallerySignature(gallery,screens,buttons)", html)
         self.assertIn("gallerySignature!==lastGalleryRenderSignature", html)
         self.assertIn("screenGallery.scrollTop=screenScrollTop", html)
         self.assertIn("buttonGallery.scrollTop=buttonScrollTop", html)
         self.assertIn("pageScroller.scrollTop=pageScrollTop", html)
-        self.assertIn("' • '+item.button_count", html)
+        self.assertIn("0 screens • 0 button templates", html)
+        self.assertIn("LIVE • ", html)
+        self.assertIn("Update Skipped • Cached", launcher)
         self.assertNotIn("Â·", html)
+        self.assertNotIn("Â·", launcher)
 
     def test_desktop_shortcut_prefers_dot_venv_pythonw_then_falls_back_to_venv(self):
         from app.desktop_launcher import _preferred_pythonw
