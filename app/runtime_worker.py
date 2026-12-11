@@ -1088,62 +1088,95 @@ class DirectADBExecutor:
                 instance_id, routine, adb_path, adb_serial,
                 inspection, ("Alliance", "Alliance Shop"), taps, stop_event,
             )
+
         free_claims = 0
-        if options.get("free_claims_enabled", True):
-            for _ in range(20):
-                region = free_token_claim_region(
-                    inspection["image"].width, inspection["image"].height,
-                    inspection.get("regions", []),
-                )
-                if region is None:
-                    break
-                inspection = self._tap_verified_region(
-                    instance_id, routine, adb_path, adb_serial,
-                    inspection, region, taps, stop_event,
-                )
-                free_claims += 1
         coin_purchase = False
-        if options.get("coin_purchase_enabled", False):
-            item = str(options.get("coin_purchase_item") or "")
-            region = alliance_coin_purchase_region(
-                inspection["image"].width, inspection["image"].height,
-                inspection.get("regions", []), item,
-                str(inspection.get("text") or ""),
-                max_daily_coin_spend=int(options.get("max_daily_coin_spend") or 0),
-                enabled=True,
+        coin_spent = 0
+        selected_item = str(options.get("coin_purchase_item") or "")
+        allowed_item = ALLIANCE_COIN_ITEM_CATALOG.get(selected_item)
+        purchase_category = allowed_item["category"] if allowed_item else None
+
+        for tab in ALLIANCE_SHOP_TABS:
+            if stop_event is not None and stop_event.is_set():
+                raise RuntimeError("Alliance Shop routine stopped by operator.")
+            tab_region = self._best_region(inspection, (tab,))
+            if tab_region is None:
+                continue
+            # A tab may already be selected; in that case the screen may not
+            # fingerprint-change, but tapping the OCR-confirmed tab is harmless.
+            inspection = self._tap_verified_region(
+                instance_id, routine, adb_path, adb_serial,
+                inspection, tab_region, taps, stop_event,
+                require_transition=False,
             )
-            if region is not None:
-                expected_price = ALLIANCE_COIN_ITEM_CATALOG[item]["price"]
-                inspection = self._tap_verified_region(
-                    instance_id, routine, adb_path, adb_serial,
-                    inspection, region, taps, stop_event,
+            if options.get("free_claims_enabled", True):
+                for _ in range(20):
+                    if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+                        raise RuntimeError("HARD BLOCK: monetization screen detected in Alliance Shop.")
+                    free_region = free_token_claim_region(
+                        inspection["image"].width, inspection["image"].height,
+                        inspection.get("regions", []),
+                    )
+                    if free_region is None:
+                        break
+                    inspection = self._tap_verified_region(
+                        instance_id, routine, adb_path, adb_serial,
+                        inspection, free_region, taps, stop_event,
+                    )
+                    free_claims += 1
+
+            if (
+                options.get("coin_purchase_enabled", False) is True
+                and not coin_purchase
+                and tab == purchase_category
+                and allowed_item is not None
+            ):
+                purchase_region = alliance_coin_purchase_region(
+                    inspection["image"].width, inspection["image"].height,
+                    inspection.get("regions", []), selected_item,
+                    str(inspection.get("text") or ""),
+                    max_daily_coin_spend=int(options.get("max_daily_coin_spend") or 0),
+                    enabled=True,
                 )
-                modal_text = str(inspection.get("text") or "")
-                if (
-                    item not in modal_text
-                    or "alliance coin" not in modal_text.casefold()
-                    or str(expected_price) not in modal_text.replace(",", "")
-                    or is_monetization_blocked(modal_text)
-                ):
-                    raise RuntimeError("Alliance Coin purchase stopped: exact item, currency, price and safe confirmation were not all verified.")
-                confirm = self._best_region(inspection, ("Confirm",))
-                if confirm is None:
-                    raise RuntimeError("Alliance Coin purchase stopped: confirmation button was not OCR-confirmed.")
-                inspection = self._tap_verified_region(
-                    instance_id, routine, adb_path, adb_serial,
-                    inspection, confirm, taps, stop_event,
-                )
-                coin_purchase = True
+                if purchase_region is not None:
+                    expected_price = int(allowed_item["price"])
+                    inspection = self._tap_verified_region(
+                        instance_id, routine, adb_path, adb_serial,
+                        inspection, purchase_region, taps, stop_event,
+                    )
+                    modal_text = str(inspection.get("text") or "")
+                    if (
+                        selected_item.casefold() not in modal_text.casefold()
+                        or "alliance coin" not in modal_text.casefold()
+                        or str(expected_price) not in modal_text.replace(",", "")
+                        or is_monetization_blocked(modal_text)
+                    ):
+                        raise RuntimeError(
+                            "Alliance Coin purchase stopped: exact item, coin currency, price and safe confirmation were not all verified."
+                        )
+                    confirm = self._best_region(inspection, ("Confirm",))
+                    if confirm is None:
+                        raise RuntimeError("Alliance Coin purchase stopped: exact confirmation button was not OCR-confirmed.")
+                    inspection = self._tap_verified_region(
+                        instance_id, routine, adb_path, adb_serial,
+                        inspection, confirm, taps, stop_event,
+                    )
+                    coin_purchase = True
+                    coin_spent = expected_price
+
         record_execution_log(
             instance_id, routine, "SUCCESS",
-            f"Alliance Shop pass: {free_claims} free/token claim(s); Alliance Coin purchase {'completed' if coin_purchase else 'not enabled or no exact eligible item was available'}.",
+            f"Alliance Shop pass: {free_claims} free/token claim(s); "
+            + (f"one allowlisted Alliance Coin item purchased for {coin_spent} coins."
+               if coin_purchase else "no Alliance Coin purchase was enabled and verified."),
         )
         return {
             "executor": "windows_adb_alliance_shop",
             "verified": True,
             "free_claims": free_claims,
             "coin_purchase": coin_purchase,
-            "coin_purchase_item": options.get("coin_purchase_item") if coin_purchase else None,
+            "coin_purchase_item": selected_item if coin_purchase else None,
+            "coin_spent": coin_spent,
             "coin_spend_limit": options.get("max_daily_coin_spend", 0),
             "tap_count": len(taps),
             "taps": taps,
