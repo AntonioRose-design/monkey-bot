@@ -30,7 +30,7 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         self.assertLess(script.index("$env:Path = @($machinePath, $userPath, $env:Path) -join ';'"),
                         script.index("$cloudflaredCommand = Get-Command cloudflared"))
         self.assertIn("-1978335189", script)
-        self.assertIn("HTTP(?:\\s+status)?", script)
+        self.assertIn(r"\\b429\\b", script)
         self.assertIn("npx.cmd", script)
         self.assertIn("'localtunnel','--port','8000'", script)
         self.assertIn(".loca\\.lt", script)
