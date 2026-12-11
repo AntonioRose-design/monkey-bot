@@ -445,14 +445,15 @@ class DirectRuntimeManager:
             thread.start()
         return {"instance_id": instance_id, "active": True, "mode": "windows_adb"}
 
-    def stop(self, instance_id: str, timeout: float = 4.0) -> None:
+    def stop(self, instance_id: str, timeout: float = 25.0) -> bool:
         with self._lock:
             worker = self._workers.get(instance_id)
             if not worker:
-                return
+                return True
             worker[0].set()
         if worker[1] is not threading.current_thread():
             worker[1].join(timeout=timeout)
+        return not worker[1].is_alive()
 
     def stop_all(self) -> None:
         with self._lock:
@@ -461,7 +462,7 @@ class DirectRuntimeManager:
                 stop_event.set()
         for _stop_event, thread in workers:
             if thread is not threading.current_thread():
-                thread.join(timeout=2.0)
+                thread.join(timeout=25.0)
 
     def active_instances(self) -> list[str]:
         with self._lock:
@@ -513,6 +514,6 @@ def start_direct_runtime(instance_id: str) -> dict:
     return direct_runtime_manager.start(instance_id)
 
 
-def stop_direct_runtime(instance_id: str) -> None:
-    direct_runtime_manager.stop(instance_id)
+def stop_direct_runtime(instance_id: str, timeout: float = 25.0) -> bool:
+    return direct_runtime_manager.stop(instance_id, timeout=timeout)
 
