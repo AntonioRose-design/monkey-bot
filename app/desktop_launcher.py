@@ -87,7 +87,12 @@ def _browser_commands(url: str) -> list[list[str]]:
         if normalized in seen:
             continue
         seen.add(normalized)
-        commands.append([str(path), f"--app={url}", "--no-first-run"])
+        profile_dir = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "MonkeyBot" / "DesktopBrowserProfile"
+        profile_dir.mkdir(parents=True, exist_ok=True)
+        commands.append([
+            str(path), f"--app={url}", "--no-first-run",
+            f"--user-data-dir={profile_dir}",
+        ])
     return commands
 
 
