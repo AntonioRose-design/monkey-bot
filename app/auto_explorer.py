@@ -114,7 +114,7 @@ EXPLORATION_PATHS = {
     "Arena": ("Arena",),
     "Event Center": ("More", "Event Center"),
     **{label: ("Arena", ARENA_MODES[0], "Rank Reward", label) for label in ARENA_RANK_TABS},
-    **{label: ("More", "Event Center", tab) for tab in EVENT_CENTER_TABS},
+    **{tab: ("More", "Event Center", tab) for tab in EVENT_CENTER_TABS},
     **{event: ("More", "Event Center") for event in EVENT_CENTER_NAMES},
 }
 
