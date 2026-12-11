@@ -368,23 +368,19 @@ def start_instance_bot(instance_id: str):
         refresh_direct_pc_states(db)
         instance = db.execute("SELECT id,name,status,bot_enabled FROM android_instances WHERE id=?", (instance_id,)).fetchone()
         if not instance:
-            record_execution_log(instance_id, "Bot Control", "WARN", "Start Bot rejected: emulator instance was not found.")
             raise HTTPException(404, 'Android emulator instance not found')
         if instance['status'] != 'online':
-            record_execution_log(instance_id, "Bot Control", "WARN", "Start Bot rejected: emulator is not online; launch Ant Legion first.")
             raise HTTPException(409, 'Launch the emulator and Ant Legion before starting its bot queue.')
         assignment = db.execute("""SELECT a.id AS assignment_id,ac.id AS account_id,
             COALESCE(NULLIF(ac.account_reference,''),ac.id) AS nest_id,ac.label AS nest_label
             FROM assignments a JOIN accounts ac ON ac.id=a.account_id
             WHERE a.instance_id=? AND a.released_at IS NULL""", (instance_id,)).fetchone()
         if not assignment:
-            record_execution_log(instance_id, "Bot Control", "WARN", "Start Bot rejected: no active AccountMaster nest is assigned.")
             raise HTTPException(409, 'Assign an AccountMaster nest to this emulator before starting its bot queue.')
         guard = db.execute("SELECT connected,checked_at FROM network_guard_states WHERE instance_id=?", (instance_id,)).fetchone()
         checked = datetime.fromisoformat(guard['checked_at'].replace('Z', '+00:00')) if guard else None
         age = (current-checked).total_seconds() if checked else None
         if not guard or not guard['connected'] or age is None or age < 0 or age > 90:
-            record_execution_log(instance_id, "Network Guard", "WARN", "Start Bot rejected: network verification is missing, disconnected, or stale.")
             raise HTTPException(409, 'Network Guard is not freshly verified. Bot queue remains paused.')
         db.execute("UPDATE android_instances SET bot_enabled=1,updated_at=? WHERE id=?", (ts, instance_id))
         profiles = db.execute("SELECT * FROM nest_routine_profiles WHERE nest_id=? AND enabled=1", (assignment['nest_id'],)).fetchall()
