@@ -116,7 +116,25 @@ class AutoHarvester:
 
     @staticmethod
     def _quiet_flags() -> int:
-        return getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        return getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+
+    def _device_is_running(self, adb_path: str, adb_port: int) -> bool:
+        """Probe get-state before capture so stopped LDPlayer slots stay quietly paused."""
+        serial = f"127.0.0.1:{int(adb_port)}"
+        try:
+            subprocess.run(
+                [adb_path, "connect", serial], capture_output=True, text=True,
+                encoding="utf-8", errors="replace", timeout=3, check=False,
+                creationflags=self._quiet_flags(),
+            )
+            result = subprocess.run(
+                [adb_path, "-s", serial, "get-state"], capture_output=True,
+                text=True, encoding="utf-8", errors="replace", timeout=3,
+                check=False, creationflags=self._quiet_flags(),
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        return result.returncode == 0 and (result.stdout or "").strip().lower() == "device"
 
     def _capture_png(self, adb_path: str, adb_port: int) -> bytes:
         serial = f"127.0.0.1:{int(adb_port)}"
@@ -395,6 +413,23 @@ class AutoHarvester:
         )
         try:
             while not worker.stop_event.is_set():
+                if not self._device_is_running(worker.adb_path, worker.adb_port):
+                    if worker.state != "paused":
+                        worker.state = "paused"
+                        worker.last_error = "Waiting for a RUNNING LDPlayer emulator."
+                        record_execution_log(
+                            worker.instance_id, "Auto-Capture & Learn", "INFO",
+                            "Capture paused because no emulator is RUNNING; it will resume automatically.",
+                        )
+                    worker.stop_event.wait(worker.interval_seconds)
+                    continue
+                if worker.state == "paused":
+                    worker.state = "running"
+                    worker.last_error = None
+                    record_execution_log(
+                        worker.instance_id, "Auto-Capture & Learn", "INFO",
+                        "Capture resumed because the LDPlayer emulator is RUNNING.",
+                    )
                 try:
                     png = self._capture_png(worker.adb_path, worker.adb_port)
                     result = self._process_frame(worker.instance_id, png)

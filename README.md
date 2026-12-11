@@ -38,6 +38,14 @@ To create the **MonkeyBot Desktop** icon on the Windows Desktop, run this single
 
 The shortcut runs `MonkeyBot-Desktop.bat` with the repository as its working directory. The older `Launch-Monkey-Bot.bat` remains available for the legacy tunnel-based Swarm Command workflow, but is not used by MonkeyBot Desktop.
 
+### Desktop launch refresh, logs and branding
+
+Every Windows Desktop launch silently runs `git pull --ff-only origin main` with a five-second timeout before starting the local API/UI. When GitHub or Git is unavailable, the cached checkout is used and the top bar reports the cached commit and update status rather than blocking startup. The top bar displays the short commit hash and reports **Up to Date** only after a successful fast-forward check.
+
+Windows ADB and LDPlayer child processes use `CREATE_NO_WINDOW` to avoid flashing console windows. Auto-Capture pauses quietly when no emulator is RUNNING and resumes after the slot returns online. Streaming Bot Logs only follows new entries when the viewer is already within 48 pixels of the bottom and Auto-Scroll is enabled.
+
+The Solar Banana Gold & Obsidian app icon is stored at `assets/monkeybot.ico` and `assets/monkeybot.png`; the dashboard favicon is `app/static/favicon.png`. Run `Create-MonkeyBot-Desktop-Shortcut.bat` to create or refresh the Windows Desktop shortcut with the custom ICO.
+
 ### Auto-Capture & Learn Screens
 
 The right-side capture panel records changed LDPlayer screens and OCR-detected button crops under `data\harvested_templates\screens` and `data\harvested_templates\buttons`. The Windows Desktop direct executor also starts harvesting automatically for a slot while its local runtime is active. Saved button crops are used as a visual cross-check alongside live Tesseract OCR.

@@ -18,7 +18,7 @@ _VALID_PORT = re.compile(r"^\d{1,5}$")
 
 
 def _quiet_flags() -> int:
-    return getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    return getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
 
 
 def _run_with_status(argv: list[str], timeout: int = 12) -> tuple[str, bool]:

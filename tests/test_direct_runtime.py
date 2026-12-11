@@ -20,6 +20,18 @@ from app.rotation_scheduler import RotationScheduler
 
 
 class DirectRuntimeSafetyTests(unittest.TestCase):
+
+    def test_windows_subprocess_helpers_return_create_no_window_flag(self):
+        import subprocess
+        import app.auto_harvester as auto_harvester
+        import app.emulator_scanner as emulator_scanner
+        from app.runtime_worker import DirectADBExecutor
+
+        with patch.object(os, "name", "nt"), patch.object(subprocess, "CREATE_NO_WINDOW", 0x08000000, create=True):
+            self.assertEqual(auto_harvester.AutoHarvester._quiet_flags(), 0x08000000)
+            self.assertEqual(emulator_scanner._quiet_flags(), 0x08000000)
+            self.assertEqual(DirectADBExecutor._quiet_flags(), 0x08000000)
+
     def test_tesseract_is_discovered_under_program_files_without_path(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

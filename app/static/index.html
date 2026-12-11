@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#07090e">
+<link rel="icon" type="image/png" href="/favicon.png">
 <title>MonkeyBot Desktop</title>
 <style>
 :root{color-scheme:dark;--bg:#07090e;--panel:#10141d;--panel2:#151b26;--panel3:#1b2330;--line:#2a3342;--text:#f8fafc;--muted:#9ba6b6;--dim:#667286;--gold:#facc15;--gold2:#eab308;--goldwash:rgba(250,204,21,.11);--cyan:#67d5ed;--red:#fb7185;--orange:#fb923c;--shadow:0 18px 60px rgba(0,0,0,.34)}
@@ -63,6 +64,7 @@ main{padding:13px;max-width:2100px;margin:0 auto}
 .fleet-meta{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 .tag{font-size:9px;padding:3px 6px;border-radius:5px;background:#202938;color:#cbd5e1;border:1px solid #2d394a}
 .tag.goldtag{background:var(--goldwash);border-color:rgba(250,204,21,.26);color:var(--gold)}
+.log-autoscroll{cursor:pointer;padding:4px 7px;font:inherit}
 .tag.running{color:#fde68a;border-color:rgba(250,204,21,.35)}
 .fleet-actions{display:grid;grid-template-columns:1fr 62px;gap:6px}
 .fleet-actions button{font-size:10px;padding:7px 6px}
@@ -151,7 +153,7 @@ main{padding:13px;max-width:2100px;margin:0 auto}
 <body>
 <header class="topbar">
  <div class="brand drag-region pywebview-drag-region" id="dragRegion"><div class="brandmark">M</div><div><h1>MonkeyBot Desktop</h1><p>Local Ant Legion control deck · PrimeBot operations</p></div></div>
- <div class="top-actions"><span class="status-pill"><i class="status-dot"></i><span id="connectionState">LOCAL API STARTING</span></span><button class="ghost" id="refreshAll">Refresh</button><div id="windowControls" class="window-controls hidden"><button data-window="minimize">—</button><button data-window="maximize">□</button><button data-window="close">×</button></div></div>
+ <div class="top-actions"><span class="status-pill"><i class="status-dot"></i><span id="connectionState">LOCAL API STARTING</span></span><span class="tag goldtag" id="buildStatus">CHECKING UPDATE</span><span class="tag" id="buildHash">COMMIT —</span><button class="ghost" id="refreshAll">Refresh</button><div id="windowControls" class="window-controls hidden"><button data-window="minimize">—</button><button data-window="maximize">□</button><button data-window="close">×</button></div></div>
 </header>
 <div id="loginGate" class="hidden">
  <span class="upper">Desktop session</span><h2>Unlock local control</h2>
@@ -223,7 +225,7 @@ main{padding:13px;max-width:2100px;margin:0 auto}
     </div>
    </article>
    <article class="panel">
-    <div class="panel-head"><div><span class="upper">Live Execution Console</span><h2>Streaming Bot Logs</h2></div><span class="tag goldtag" id="logState">POLLING</span></div>
+    <div class="panel-head"><div><span class="upper">Live Execution Console</span><h2>Streaming Bot Logs</h2></div><div class="panel-tools"><button type="button" class="tag goldtag log-autoscroll" id="logAutoScrollToggle" aria-pressed="true">AUTO-SCROLL ON</button><span class="tag goldtag" id="logState">POLLING</span></div></div>
     <div class="panel-body"><div id="logs" class="logs"><div class="empty">Waiting for local execution events.</div></div></div>
    </article>
   </section>
@@ -238,7 +240,7 @@ const esc=function(value){return String(value===null||value===undefined?'':value
 const sleep=function(ms){return new Promise(function(resolve){setTimeout(resolve,ms)})};
 let token=sessionStorage.getItem('monkeyBotApiToken')||'';
 let instances=[],accounts=[],assignments=[],selectedInstanceId='',selectedNestId='',profile=null;
-let profileKey='',profileScope='instance',centerTab='matrix',screenBusy=false,logBusy=false,galleryBusy=false,harvestActive=false,rotationBusy=false;
+let profileKey='',profileScope='instance',centerTab='matrix',screenBusy=false,logBusy=false,galleryBusy=false,harvestActive=false,rotationBusy=false,autoScrollEnabled=true;
 let screenTimer=null,logTimer=null,fleetTimer=null,galleryTimer=null,rotationTimer=null;
 let rotationStatus={active:false,paused:false,max_concurrent_slots:3,slots:[]};
 const rotationSelection=new Set();
@@ -271,7 +273,18 @@ function showLogin(){byId('loginGate').classList.remove('hidden');byId('appShell
 async function unlock(value){token=value;try{await api('/health');sessionStorage.setItem('monkeyBotApiToken',token);showApp();await refreshAll();startPolling()}catch(error){token='';sessionStorage.removeItem('monkeyBotApiToken');showLogin();toast(error.message)}}
 function bootstrapToken(){const hash=location.hash||'';const params=new URLSearchParams(hash.replace(/^#/,'').replaceAll('&','&'));const fragmentToken=params.get('monkey-bot-token');if(fragmentToken){history.replaceState(null,'',location.pathname+location.search);return fragmentToken}return token}
 
-async function refreshAll(){await refreshFleet();await refreshGallery();await refreshScreen();await refreshLogs()}
+async function refreshDesktopBuild(){
+ try{
+  const build=await api('/api/desktop/build');
+  byId('buildHash').textContent='COMMIT '+(build.commit_hash||'unknown');
+  byId('buildStatus').textContent=build.update_status||'Unknown';
+  byId('buildStatus').classList.toggle('goldtag',build.update_status==='Up to Date');
+ }catch(error){
+  byId('buildStatus').textContent='UPDATE STATUS UNAVAILABLE';
+  byId('buildHash').textContent='COMMIT —';
+ }
+}
+async function refreshAll(){await refreshDesktopBuild();await refreshFleet();await refreshGallery();await refreshScreen();await refreshLogs()}
 async function refreshFleet(){
  const result=await Promise.all([api('/api/instances'),api('/api/accounts'),api('/api/assignments')]);
  instances=result[0].filter(function(item){return item.provider==='LDPlayer'&&String(item.name||'').trim()&&String(item.provider)!=='LDPlayer (retired)'&&!String(item.name).toLowerCase().includes('ldplayer-')});
@@ -538,11 +551,14 @@ async function refreshLogs(){
  try{
   const suffix=selectedInstanceId?'?limit=100&instance_id='+encodeURIComponent(selectedInstanceId):'?limit=100';
   const entries=await api('/api/logs'+suffix);
+  const logPanel=byId('logs');
+  const nearBottom=(logPanel.scrollHeight-logPanel.scrollTop-logPanel.clientHeight)<48;
+  const shouldAutoScroll=autoScrollEnabled&&nearBottom;
   byId('logs').innerHTML=entries.length?entries.slice().reverse().map(function(item){
    return '<div class="log-line '+esc(String(item.level||'INFO').toLowerCase())+'"><time>'+esc(new Date(item.timestamp).toLocaleTimeString())+'</time><b>'+esc(item.level)+'</b><span>'+esc(item.instance_name||'HOST')+' · '+esc(item.routine)+'</span><span class="msg">'+esc(item.message)+'</span></div>';
   }).join(''):'<div class="empty">No execution events yet.</div>';
   byId('logState').textContent='LIVE · '+entries.length;
-  const logPanel=byId('logs');logPanel.scrollTop=logPanel.scrollHeight;
+  if(shouldAutoScroll)logPanel.scrollTop=logPanel.scrollHeight;
  }catch(error){byId('logState').textContent='LOG OFFLINE'}
  finally{logBusy=false}
 }
@@ -552,7 +568,7 @@ async function updateHarvesterStatus(){
   const status=await api('/api/harvester/status?instance_id='+encodeURIComponent(id));
   harvestActive=!!status.active;byId('harvestToggle').checked=harvestActive;
   byId('harvestCounts').textContent=(status.screens_harvested||0)+' screens · '+(status.buttons_harvested||0)+' button templates';
-  byId('harvestStatus').textContent=harvestActive?'Capturing changed screens every '+status.interval_seconds+' seconds.':(status.last_error||'Screens are harvested only when the image changes.');
+  byId('harvestStatus').textContent=status.state==='paused'?'Paused · waiting for a RUNNING LDPlayer emulator.':(harvestActive?'Capturing changed screens every '+status.interval_seconds+' seconds.':(status.last_error||'Screens are harvested only when the image changes.'));
   byId('ocrState').textContent=['available','ready'].includes(String(status.ocr_status||'').toLowerCase())?'TESSERACT READY':String(status.ocr_status||'OCR CHECK').replaceAll('_',' ').toUpperCase();
  }catch(error){byId('harvestStatus').textContent=error.message}
 }
@@ -625,6 +641,13 @@ byId('stopRotation').addEventListener('click',stopRotation);
 byId('screenInstance').addEventListener('change',function(event){if(event.target.value)selectInstance(event.target.value).catch(function(error){toast(error.message)})});
 byId('harvestToggle').addEventListener('change',function(event){toggleHarvest(event.target.checked)});
 byId('refreshGallery').addEventListener('click',refreshGallery);
+byId('logAutoScrollToggle').addEventListener('click',function(){
+ autoScrollEnabled=!autoScrollEnabled;
+ const button=byId('logAutoScrollToggle');
+ button.textContent=autoScrollEnabled?'AUTO-SCROLL ON':'AUTO-SCROLL OFF';
+ button.classList.toggle('goldtag',autoScrollEnabled);
+ button.setAttribute('aria-pressed',String(autoScrollEnabled));
+});
 document.addEventListener('visibilitychange',function(){if(!document.hidden){refreshScreen();refreshLogs()}});
 const initialToken=bootstrapToken();
 if(initialToken){token=initialToken;unlock(token)}
