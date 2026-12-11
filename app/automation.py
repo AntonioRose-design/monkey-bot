@@ -15,6 +15,7 @@ from fastapi import APIRouter,HTTPException,Query,Request
 from pydantic import BaseModel,Field
 from .database import connect
 from .alerts_webhook import send_discord_alert
+from .network_guard import refresh_direct_pc_states
 
 router=APIRouter(tags=["automation"])
 NETWORK_REPORT_MAX_AGE_SECONDS=90
@@ -335,6 +336,7 @@ def get_tasks(status:str|None=Query(default=None),nest_id:str|None=None,limit:in
 def claim_task(task_id:str,payload:ClaimInput):
     current=now_dt(); blocked=None; result=None
     with connect() as db:
+        refresh_direct_pc_states(db)
         task=db.execute("SELECT * FROM automation_tasks WHERE id=?",(task_id,)).fetchone()
         if not task: raise HTTPException(404,"Task not found")
         if task["status"]!="queued": raise HTTPException(409,"Task is not queued")
@@ -380,6 +382,7 @@ def claim_task(task_id:str,payload:ClaimInput):
 def task_heartbeat(task_id:str,payload:AgentInput):
     current=now_dt(); lease=(current+timedelta(minutes=5)).isoformat(); error=None
     with connect() as db:
+        refresh_direct_pc_states(db)
         task=db.execute("SELECT instance_id,status,claimed_by FROM automation_tasks WHERE id=?",(task_id,)).fetchone()
         if not task or task["status"] not in ("claimed","running") or task["claimed_by"]!=payload.agent_id:
             error="Task lease is missing or owned by another agent"
@@ -455,6 +458,7 @@ def post_network_health(instance_id:str,payload:NetworkHealth,request:Request):
 @router.get("/api/network/status")
 def network_status():
     with connect() as db:
+        host_network=refresh_direct_pc_states(db)
         rows=db.execute('''SELECT i.id,i.name,i.host_id,i.status AS instance_status,n.connected,n.details,n.checked_at
             FROM android_instances i LEFT JOIN network_guard_states n ON n.instance_id=i.id ORDER BY i.name''').fetchall()
     slots=[]
@@ -466,7 +470,7 @@ def network_status():
         data.update({"connected":connected,"report_age_seconds":int(age) if age is not None and age >= 0 else None,
             "report_stale":stale,"guard_status":effective,"task_execution_paused":effective != "healthy"})
         slots.append(data)
-    return {"slots":slots,"summary":{"total":len(slots),"healthy":sum(s["guard_status"]=="healthy" for s in slots),
+    return {"slots":slots,"host_network":host_network,"summary":{"total":len(slots),"healthy":sum(s["guard_status"]=="healthy" for s in slots),
         "paused":sum(s["guard_status"]=="paused" for s in slots),"unverified":sum(s["guard_status"]=="unknown" for s in slots)}}
 
 @router.post("/api/hosts/{host_id}/alerts")
