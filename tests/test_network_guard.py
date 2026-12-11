@@ -125,6 +125,12 @@ class DirectPcNetworkGuardTests(unittest.TestCase):
         )
         self.assertEqual(missing["guard_status"], "unknown")
         self.assertEqual(good["guard_status"], "healthy")
+        sqlite_good = evaluate_network_guard(
+            instance,
+            {"connected": 1, "proxy_connected": 1, "checked_at": current.isoformat()},
+            now=current, policy=policy,
+        )
+        self.assertEqual(sqlite_good["guard_status"], "healthy")
         self.assertEqual(dropped["guard_status"], "paused")
         self.assertTrue(network_kill_switch_triggered({"connected": True, "proxy_connected": False}))
         self.assertTrue(network_kill_switch_triggered({"connected": True, "proxy_connected": None}))
