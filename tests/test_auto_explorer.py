@@ -202,6 +202,28 @@ class AutoExplorerTests(unittest.TestCase):
         draw.ellipse((151, 35, 161, 45), fill=(235, 35, 45))
         self.assertTrue(getattr(explorer, 'has_red_notification_badge', lambda *_args: False)(image, region_data))
 
+    def test_katydid_quiz_selects_checkbox_left_of_exact_answer_row(self):
+        from app.auto_explorer import quiz_option_checkbox_region
+
+        regions = [
+            region("Hostile", 160, 150, 150, 26),
+            region("Checkbox", 110, 151, 22, 22),
+            region("Irrelevant", 160, 195, 150, 26),
+            region("Checkbox", 110, 196, 22, 22),
+            region("Symbiotic", 160, 240, 150, 26),
+            region("Checkbox", 110, 241, 22, 22),
+            region("Checkbox", 710, 330, 22, 22),
+        ]
+        self.assertEqual(
+            quiz_option_checkbox_region(960, 540, regions, "Symbiotic"),
+            regions[5],
+        )
+        self.assertIsNone(quiz_option_checkbox_region(
+            960, 540,
+            [regions[0], regions[2], regions[4], regions[6]],
+            "Symbiotic",
+        ))
+
     def test_arena_daily_challenge_claims_require_matching_challenge_row(self):
         regions = [
             region("Challenge 1x", 30, 120, 190, 26),
