@@ -210,9 +210,13 @@ class DirectADBExecutor:
 
     def _dismiss_safety_popup(self, adb_path: str, port: int, instance_id: str, inspection: dict) -> bool:
         text = str(inspection.get("text") or "")
-        if not re.search(r"network error|connection lost|reconnect|notice|popup|announcement|confirm|purchase|diamond|gem|buy|spend", text, re.IGNORECASE):
-            return False
-        region = self._best_region(inspection, ("Close X", "Back"))
+        warning_visible = bool(re.search(
+            r"network error|connection lost|reconnect|notice|popup|announcement|confirm|purchase|diamond|gem|buy|spend",
+            text, re.IGNORECASE,
+        ))
+        close_region = self._best_region(inspection, ("Close X",))
+        back_region = self._best_region(inspection, ("Back",)) if warning_visible else None
+        region = close_region or back_region
         if not region:
             return False
         x = int(region["left"]) + int(region["width"]) // 2
@@ -299,6 +303,8 @@ class DirectADBExecutor:
             if after["fingerprint"] == inspection["fingerprint"]:
                 raise RuntimeError(f"Screen did not change after tapping {region['label']}; stopping without marking routine complete.")
             previous_fingerprint = after["fingerprint"]
+            record_execution_log(instance_id, CATALOG[routine_key][0], "INFO",
+                f"Screen transition verified after {region['label']}: {previous_fingerprint[:12]}.")
 
             if routine_key == "gather_resources" and step_index == 0:
                 # A level selector is navigation, not a gather. Continue and
