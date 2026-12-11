@@ -53,7 +53,11 @@ def detect_outbound_interface_ip() -> str | None:
 def direct_pc_policy(outbound_ip: str | None = None) -> dict[str, Any]:
     allowed = os.name == "nt" and _enabled(os.getenv("MONKEY_BOT_DIRECT_PC_ALLOWED"), True)
     sticky = sticky_proxy_configured()
-    interface_ip = outbound_ip if outbound_ip is not None else detect_outbound_interface_ip() if allowed else None
+    # When a sticky proxy is configured, do not present the local direct route
+    # as though it were the proxy exit address.
+    interface_ip = (
+        outbound_ip if outbound_ip is not None else detect_outbound_interface_ip()
+    ) if allowed and not sticky else None
     active = bool(allowed and not sticky and interface_ip)
     if sticky:
         mode = "sticky_proxy"
