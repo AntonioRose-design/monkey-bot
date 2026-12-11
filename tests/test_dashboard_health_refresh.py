@@ -13,6 +13,15 @@ class DashboardHealthRefreshTests(unittest.TestCase):
         self.assertIn("rotationTimer=setInterval(function(){refreshRotationStatus()},2000)", html)
         self.assertIn("document.addEventListener('visibilitychange'", html)
 
+    def test_universal_emulator_fleet_shows_provider_badges_and_read_only_adb_notes(self):
+        html = (Path(__file__).parents[1] / "app" / "static" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("Universal Emulator Fleet", html)
+        self.assertIn("item.provider_badge", html)
+        self.assertIn("fleet-note", html)
+        self.assertIn("item.adb_message", html)
+        self.assertIn("emulator_engine==='LDPlayer'", html)
+        self.assertIn("Routine automation is currently limited to LDPlayer", html)
+
     def test_desktop_polling_requires_session_token_and_visible_window(self):
         html = (Path(__file__).parents[1] / "app" / "static" / "index.html").read_text(encoding="utf-8")
         self.assertIn("async function unlock(value)", html)
