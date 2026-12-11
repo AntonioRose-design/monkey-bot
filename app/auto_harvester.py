@@ -24,7 +24,24 @@ from .emulator_scanner import (
     _adb_port_from_serial, find_adb_for_console, resolve_ldplayer_adb_serial,
 )
 from .execution_logs import record_execution_log
-from .auto_explorer import (BUILDING_EXPLORATION_TARGETS,DRAWER_OPENERS,EXPLORE_TARGETS,RETURN_LABELS,UNSAFE_EXPLORATION_LABELS,anchor_to_pixel,building_drawer_visible,building_go_region,has_spend_hazard,normalized_anchor,safe_ocr_region)
+from .auto_explorer import (
+    ARENA_EXCHANGE_SHOP,
+    ARENA_MODES,
+    BUILDING_EXPLORATION_TARGETS,
+    DAILY_QUEST_MILESTONES,
+    DAILY_QUEST_TASKS,
+    DRAWER_OPENERS,
+    EXPLORE_TARGETS,
+    RETURN_LABELS,
+    UNSAFE_EXPLORATION_LABELS,
+    anchor_to_pixel,
+    building_drawer_visible,
+    building_go_region,
+    has_spend_hazard,
+    normalize_label,
+    normalized_anchor,
+    safe_ocr_region,
+)
 from .process_utils import run_hidden
 
 CLICKABLE_LABELS = {
@@ -96,6 +113,38 @@ CLICKABLE_LABELS = {
     "level7": "Level 7", "lv7": "Level 7",
 }
 CLICKABLE_LABELS.update({f"t{level}": f"T{level}" for level in range(1, 15)})
+
+# Canonical OCR names are sourced from the shared game-structure catalog.
+for _building_name in BUILDING_EXPLORATION_TARGETS:
+    CLICKABLE_LABELS[normalize_label(_building_name)] = _building_name
+
+for _arena_label in (*ARENA_MODES, ARENA_EXCHANGE_SHOP):
+    CLICKABLE_LABELS[normalize_label(_arena_label)] = _arena_label
+
+for _task in DAILY_QUEST_TASKS:
+    for _task_alias in _task["aliases"]:
+        CLICKABLE_LABELS[normalize_label(_task_alias)] = _task["label"]
+
+CLICKABLE_LABELS.update({
+    "dailyquest": "Daily Quest",
+    "buybox": "Buy Box",
+    "buyboxx1": "Buy Box",
+    "challenge": "Challenge",
+    "fight": "Fight",
+    "battle": "Battle",
+    "start": "Start",
+    "exchange": "Exchange",
+    "token": "Token",
+    "tokens": "Tokens",
+    "coin": "Coin",
+    "coins": "Coins",
+})
+for _milestone in DAILY_QUEST_MILESTONES:
+    CLICKABLE_LABELS[str(_milestone)] = f"Milestone {_milestone}"
+    CLICKABLE_LABELS[f"{_milestone}pts"] = f"Milestone {_milestone}"
+    CLICKABLE_LABELS[f"{_milestone}points"] = f"Milestone {_milestone}"
+
+
 
 
 def canonical_button_label(value: str) -> str | None:
