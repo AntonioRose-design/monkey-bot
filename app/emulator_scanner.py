@@ -193,6 +193,32 @@ def _ldplayer_adb_port(console: Path, index: int) -> int | None:
             return port
     return None
 
+def wait_for_ldplayer_adb_port(
+    console_path: str,
+    index: int,
+    *,
+    timeout_seconds: int = 120,
+    poll_seconds: float = 2.0,
+) -> int:
+    """Resolve a stopped LDPlayer instance's ADB port after its console starts."""
+    console = Path(console_path)
+    if console.name.lower() not in {"ldconsole.exe", "dnconsole.exe"}:
+        raise ValueError("The selected executable is not an LDPlayer console.")
+    deadline = time.monotonic() + max(1, int(timeout_seconds))
+    while time.monotonic() < deadline:
+        output = _run([
+            str(console), "adb", "--index", str(int(index)),
+            "--command", "shell getprop service.adb.tcp.port",
+        ], timeout=10)
+        candidates = re.findall(r"(?<!\d)(\d{1,5})(?!\d)", output)
+        for raw in reversed(candidates):
+            port = int(raw)
+            # Exclude the ADB server's default TCP port; return the instance port.
+            if 1024 <= port <= 65535 and port != 5037:
+                return port
+        time.sleep(max(0.25, float(poll_seconds)))
+    raise TimeoutError(f"LDPlayer instance {int(index)} did not expose its ADB port within {int(timeout_seconds)} seconds.")
+
 
 def scan_host_emulators() -> list[dict[str, Any]]:
     """Scan supported Windows installs. Returns [] on non-Windows hosts."""
