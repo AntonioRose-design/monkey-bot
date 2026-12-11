@@ -47,7 +47,7 @@ class AutoExplorerTests(unittest.TestCase):
     def test_diamond_purchase_hazard_blocks_exploration(self):
         regions = [region("Diamond", 400, 200), region("Purchase", 500, 200)]
         self.assertTrue(has_spend_hazard("Diamond Purchase", regions))
-        self.assertIsNotNone(safe_ocr_region(960, 540, [region("Quest", 100, 100), *regions], ("Quest",)))
+        self.assertIsNone(safe_ocr_region(960, 540, [region("Quest", 100, 100), *regions], ("Quest",)))
 
     def test_go_control_overlapping_hazard_is_rejected(self):
         regions = [
@@ -66,6 +66,17 @@ class AutoExplorerTests(unittest.TestCase):
         self.assertIsNone(normalized_anchor(region("Bag", 0, 0, 0, 0), 100, 100))
         self.assertIsNone(normalized_anchor(region("Bag", 0, 0), 0, 100))
 
+
+    def test_buy_box_row_does_not_block_safe_quest_navigation_or_scroll(self):
+        from app.auto_explorer import safe_content_swipe
+
+        regions = [
+            region("Buy Box", 80, 100, 150, 25),
+            region("Quest", 100, 300, 65, 24),
+        ]
+        self.assertFalse(has_spend_hazard("Buy box x1", regions))
+        self.assertIsNotNone(safe_ocr_region(960, 540, regions, ("Quest",)))
+        self.assertIsNotNone(safe_content_swipe(960, 540, regions))
 
     def test_daily_quest_go_requires_task_and_same_row_go(self):
         task = next(item for item in DAILY_QUEST_TASKS if item["key"] == "get_supplies")
