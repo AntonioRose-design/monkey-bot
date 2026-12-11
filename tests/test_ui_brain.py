@@ -8,7 +8,7 @@ from PIL import Image, ImageDraw
 
 from app.ui_brain import (
     UIBrain, NODE_NAMES, dhash, hamming_distance, is_blocked_action,
-    identify_current_screen, _find_ocr_target,
+    identify_current_screen, _find_ocr_target, _execute_edge,
 )
 
 
@@ -109,6 +109,20 @@ class UIBrainTests(unittest.TestCase):
         reloaded = UIBrain(self.graph.graph_path, self.graph.db_path)
         self.assertIn("nest_hud", reloaded.graph()["nodes"])
         self.assertEqual(reloaded.shortest_path("nest_hud", "daily_quest")[0]["tap_label"], "Quests")
+
+    def test_visible_monetization_ocr_blocks_other_graph_actions(self):
+        image = Image.new("RGB", (320, 180), "black")
+        regions = [
+            {"label": "Go", "left": 200, "top": 100, "width": 30, "height": 20, "confidence": 95},
+            {"label": "First Top-Up $4.99", "left": 20, "top": 10, "width": 100, "height": 20, "confidence": 95},
+        ]
+        with patch("app.ui_brain._adb_tap") as tap:
+            with self.assertRaisesRegex(RuntimeError, "Monetization content is visible"):
+                _execute_edge("adb", "serial", image, {
+                    "from_node": "event_center", "to_node": "daily_quest",
+                    "tap_label": "Go", "normalized_x": .7, "normalized_y": .6,
+                }, regions)
+        tap.assert_not_called()
 
     def test_ocr_relocation_prefers_highest_confidence_label(self):
         found = _find_ocr_target([
