@@ -296,7 +296,7 @@ def launch_instance(instance_id: str):
         raise HTTPException(409, 'Launch is currently supported for discovered LDPlayer instances only.')
     try:
         launch_ldplayer_instance(row['console_path'], int(row['emulator_index']))
-    except FileNotFoundError as exc:
+    except (FileNotFoundError, ValueError) as exc:
         raise HTTPException(409, str(exc)) from exc
     except OSError as exc:
         raise HTTPException(500, 'LDPlayer could not be launched. Check the local host process logs.') from exc
