@@ -217,7 +217,10 @@ class AutomationTests(unittest.TestCase):
             "agent_id":"test-agent","result":{"steps":["rewards checked"]}
         })
         self.assertEqual(completed.status_code,200,completed.text)
-        logs=self.client.get("/api/logs?instance_id="+inst["id"]).json()
+        logs_response=self.client.get("/api/logs?instance_id="+inst["id"])
+        self.assertEqual(logs_response.status_code,200,logs_response.text)
+        logs=logs_response.json()
+        self.assertIsInstance(logs,list,logs)
         self.assertTrue(any(row["routine"]=="Bot Control" and row["level"]=="SUCCESS" for row in logs))
         self.assertTrue(any(row["routine"]=="Daily Login Rewards" and row["level"]=="INFO" for row in logs))
         self.assertTrue(any(row["routine"]=="Daily Login Rewards" and row["level"]=="SUCCESS" for row in logs))
