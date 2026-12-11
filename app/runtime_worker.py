@@ -38,7 +38,7 @@ def enqueue_due_tasks(current=None):
             if not account:continue
             instance=db.execute("""SELECT i.id FROM assignments a JOIN android_instances i ON i.id=a.instance_id
                 JOIN network_guard_states ng ON ng.instance_id=i.id AND ng.connected=1 AND ng.checked_at>=?
-                WHERE a.account_id=? AND a.released_at IS NULL AND i.status='online' ORDER BY a.assigned_at DESC LIMIT 1""",(fresh_after,account["id"],)).fetchone()
+                WHERE a.account_id=? AND a.released_at IS NULL AND i.status='online' AND i.bot_enabled=1 ORDER BY a.assigned_at DESC LIMIT 1""",(fresh_after,account["id"],)).fetchone()
             if not instance:continue
             db.execute("""INSERT INTO automation_tasks(id,nest_id,routine_key,instance_id,status,payload_json,attempt_count,max_attempts,created_at,updated_at,available_at)
                 VALUES(?,?,?,?, 'queued',?,0,3,?,?,?)""",
