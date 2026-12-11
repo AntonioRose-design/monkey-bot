@@ -25,7 +25,10 @@ CREATE TABLE IF NOT EXISTS android_instances (
  endpoint TEXT, host_id TEXT REFERENCES compute_hosts(id), created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
  last_seen_at TEXT, heartbeat_token_hash TEXT, runtime_seen_at TEXT,
  discovery_key TEXT, emulator_engine TEXT, emulator_index INTEGER,
- adb_port INTEGER, emulator_state TEXT, console_path TEXT
+ adb_port INTEGER, emulator_state TEXT, console_path TEXT,
+ bot_state TEXT NOT NULL DEFAULT 'stopped',
+ bot_started_at TEXT, bot_stopped_at TEXT,
+ game_package TEXT, game_started_at TEXT
 );
 CREATE TABLE IF NOT EXISTS compute_hosts (
  id TEXT PRIMARY KEY, name TEXT NOT NULL, platform TEXT, architecture TEXT,
@@ -113,7 +116,9 @@ CREATE TABLE IF NOT EXISTS network_guard_states (
  connected INTEGER NOT NULL CHECK(connected IN (0,1)),
  details TEXT,
  checked_at TEXT NOT NULL,
- updated_at TEXT NOT NULL
+ updated_at TEXT NOT NULL,
+ proxy_connected INTEGER CHECK(proxy_connected IS NULL OR proxy_connected IN (0,1)),
+ proxy_exit_ip TEXT
 );
 CREATE INDEX IF NOT EXISTS network_guard_recent ON network_guard_states(connected,checked_at DESC);
 """
@@ -167,5 +172,21 @@ def initialize_database(db_path: str | Path | None = None) -> None:
         ):
             if column not in columns:
                 connection.execute(f'ALTER TABLE android_instances ADD COLUMN {column} {sql_type}')
+        for column, sql_type in (
+            ('bot_state', "TEXT NOT NULL DEFAULT 'stopped'"),
+            ('bot_started_at', 'TEXT'),
+            ('bot_stopped_at', 'TEXT'),
+            ('game_package', 'TEXT'),
+            ('game_started_at', 'TEXT'),
+        ):
+            if column not in columns:
+                connection.execute(f'ALTER TABLE android_instances ADD COLUMN {column} {sql_type}')
+        network_columns = {row['name'] for row in connection.execute('PRAGMA table_info(network_guard_states)')}
+        for column, sql_type in (
+            ('proxy_connected', 'INTEGER'),
+            ('proxy_exit_ip', 'TEXT'),
+        ):
+            if column not in network_columns:
+                connection.execute(f'ALTER TABLE network_guard_states ADD COLUMN {column} {sql_type}')
         connection.execute('''CREATE UNIQUE INDEX IF NOT EXISTS ix_android_instances_discovery_key
             ON android_instances(discovery_key) WHERE discovery_key IS NOT NULL''')
