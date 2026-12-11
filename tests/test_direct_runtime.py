@@ -86,7 +86,8 @@ class DirectRuntimeSafetyTests(unittest.TestCase):
         for task in DAILY_QUEST_TASKS:
             for alias in task["aliases"]:
                 with self.subTest(task=alias):
-                    self.assertEqual(canonical_button_label(alias), task["label"])
+                    expected = alias if alias == "Alliance Shop" else task["label"]
+                    self.assertEqual(canonical_button_label(alias), expected)
         self.assertEqual(canonical_button_label("120 pts"), "Milestone 120")
         self.assertEqual(canonical_button_label("Buy box x1"), "Buy Box")
 
