@@ -56,11 +56,12 @@ CATALOG={
 "host_rally":("Host Rally","World Map & Combat",{"require_confirmation":True,"respect_stamina_budget":True}),
 "join_rally":("Join Rally","World Map & Combat",{"require_confirmation":True,"respect_stamina_budget":True}),
 "adventure":("Adventure","World Map & Combat",{"avoid_premium_purchases":True}),
-"arena":("Arena","World Map & Combat",{"require_confirmation":True}),
+"arena":("Arena","World Map & Combat",{"queen_legion_war_enabled":True,"specialized_duel_enabled":True,"queen_legion_combat_enabled":False,"exchange_shop_enabled":True,"exchange_shop_free_token_only":True}),
 "rank_rewards":("Rank Rewards","World Map & Combat",{"claim_available_only":True}),
 "showdown_sweep":("Showdown Sweep","World Map & Combat",{"ocr_quest_preflight":True,"minimum_ocr_confidence":0.85}),
 "dark_cavern":("Dark Cavern","World Map & Combat",{"require_confirmation":True,"avoid_premium_purchases":True}),
 "in_game_quiz":("In-Game Quiz","World Map & Combat",{"verified_answer_lookup_only":True,"require_human_confirmation":True,"minimum_ocr_confidence":1.0}),
+"daily_quest":("Daily Quest (Go & Milestone Claim)","Daily & Base",{"worship_personal_cp_rank":True,"boost_resource_output":True,"get_supplies":True,"odyssey":True,"challenge_dark_cavern":True,"challenge_adventure":True,"answer_quiz":True,"harvest_peanut":True,"donate_alliance_tech":True,"help_ally":True,"upgrade_gear_gene_cell":True,"mantis_shop_free_token_items":True,"alliance_shop_free_token_items":True,"dark_cavern_shop_free_token_items":True,"claim_milestone_chests":True,"block_diamond_spend":True,"skip_buy_box":True}),
 }
 DEFAULT_EXECUTION_RULES={
     "daily_sleep_window":{"enabled":False,"start_time":"23:00","end_time":"07:00"},
@@ -129,7 +130,7 @@ class RoutineRule(BaseModel):
     cooldown_hours:int=Field(default=24,ge=0,le=720)
     sub_options:dict[str,Any]=Field(default_factory=dict)
 class RoutineUpdate(BaseModel):
-    routines:list[RoutineRule]=Field(default_factory=list,max_length=27)
+    routines:list[RoutineRule]=Field(default_factory=list,max_length=28)
     execution_rules:dict[str,Any]|None=None
 class ClaimInput(BaseModel):
     agent_id:str=Field(min_length=1,max_length=120)
@@ -224,6 +225,8 @@ def safe_options(key,supplied):
         "pheromone":("claim_free_rewards_only","respect_daily_cap"),
         "dark_cavern":("require_confirmation","avoid_premium_purchases"),
         "in_game_quiz":("verified_answer_lookup_only","require_human_confirmation"),
+        "arena":("exchange_shop_free_token_only",),
+        "daily_quest":("claim_milestone_chests","block_diamond_spend","skip_buy_box"),
     }
     if key in locked_options and not all(merged[name] is True for name in locked_options[key]):
         raise HTTPException(422,"This routine's free-only and human-confirmation guardrails cannot be disabled.")
