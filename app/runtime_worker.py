@@ -895,7 +895,7 @@ class DirectADBExecutor:
             return inspection, 0
         inspection = self._tap_verified_region(
             instance_id, routine, adb_path, adb_serial,
-            inspection, region, taps, stop_event,
+            inspection, region, taps, stop_event, require_transition=False,
         )
         claimed = 0
         for _ in range(10):
@@ -1002,6 +1002,9 @@ class DirectADBExecutor:
             claimed.append(reward)
         if not claimed:
             raise RuntimeError("Katydid quiz accepted, but no OCR-paired Participant Reward or Winner Reward Claim was visible.")
+        inspection = self._tap_back_once(
+            instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event,
+        ) or inspection
         record_execution_log(
             instance_id, routine, "SUCCESS",
             f"Verified Katydid answer '{entry['answer']}' and claimed {', '.join(claimed)}.",
@@ -1056,12 +1059,12 @@ class DirectADBExecutor:
                 inspection, help_region, taps, stop_event,
             )
             help_all = self._best_region(inspection, ("Help All", "Help"))
+            helped = True
             if help_all is not None:
                 inspection = self._tap_verified_region(
                     instance_id, routine, adb_path, adb_serial,
                     inspection, help_all, taps, stop_event,
                 )
-                helped = True
         record_execution_log(
             instance_id, routine, "SUCCESS",
             f"Alliance hub pass: {gift_claims} red-dot Gift Level claim(s); help all allies {'sent' if helped else 'not available'}.",
