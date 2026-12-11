@@ -19,14 +19,16 @@ def parse(value):
 def enqueue_due_tasks(current=None):
     current=(current or datetime.now(timezone.utc)).astimezone(timezone.utc); ts=current.isoformat(); count=0
     queued_events=[]
+    expired_events=[]
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         refresh_direct_pc_states(db)
-        expired=db.execute("SELECT id,attempt_count,max_attempts FROM automation_tasks WHERE status='claimed' AND lease_expires_at<=?",(ts,)).fetchall()
+        expired=db.execute("SELECT id,instance_id,routine_key,attempt_count,max_attempts FROM automation_tasks WHERE status='claimed' AND lease_expires_at<=?",(ts,)).fetchall()
         for task in expired:
             terminal=int(task["attempt_count"])>=int(task["max_attempts"])
             db.execute("UPDATE automation_tasks SET status=?,claimed_by=NULL,claimed_at=NULL,lease_expires_at=NULL,available_at=?,last_error=?,updated_at=? WHERE id=?",
                 ("failed" if terminal else "queued",(current+timedelta(seconds=30)).isoformat(),"Agent lease expired before completion.",ts,task["id"]))
+            expired_events.append((task["instance_id"],task["routine_key"],terminal))
         fresh_after=(current-timedelta(seconds=90)).isoformat()
         profiles=db.execute("SELECT * FROM nest_routine_profiles WHERE enabled=1 ORDER BY updated_at").fetchall()
         for profile in profiles:
@@ -48,6 +50,11 @@ def enqueue_due_tasks(current=None):
                 (str(uuid4()),profile["nest_id"],profile["routine_key"],instance["id"],json.dumps({"source":"routine_scheduler"}),ts,ts,ts))
             queued_events.append((instance["id"],profile["routine_key"]))
             count+=1
+    for instance_id,routine_key,terminal in expired_events:
+        label=CATALOG.get(routine_key,(routine_key,))[0]
+        record_execution_log(instance_id,label,"ERROR" if terminal else "WARN",
+            "Agent lease expired; task reached its attempt limit." if terminal else
+            "Agent lease expired before completion; task was returned to the retry queue.")
     for instance_id,routine_key in queued_events:
         label=CATALOG.get(routine_key,(routine_key,))[0]
         record_execution_log(instance_id,label,"INFO","Routine queued by the scheduler; awaiting an execution agent.")
@@ -58,5 +65,10 @@ async def scheduler_loop():
     while True:
         try:await asyncio.to_thread(enqueue_due_tasks)
         except asyncio.CancelledError:raise
-        except Exception:log.exception("Routine scheduler cycle failed")
+        except Exception as exc:
+            log.exception("Routine scheduler cycle failed")
+            try:
+                record_execution_log(None,"Routine Scheduler","ERROR",f"Scheduler cycle failed: {exc}")
+            except Exception:
+                log.exception("Could not persist routine scheduler failure event")
         await asyncio.sleep(interval)
