@@ -6,7 +6,7 @@ import secrets
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
-from fastapi import FastAPI, HTTPException, Request, status
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 import hmac
@@ -18,7 +18,11 @@ from sqlite3 import IntegrityError
 from .database import connect, initialize_database
 from .maintenance import reconcile_stale_instances
 from .automation import router as automation_router
-from .emulator_scanner import WINDOWS_ONLY, launch_ldplayer_instance, scan_host_emulators
+from .emulator_scanner import (
+    WINDOWS_ONLY, find_adb_executable, launch_ant_legion,
+    launch_ldplayer_instance, scan_host_emulators,
+)
+from .network_guard import persist_host_network_state
 
 _STARTUP_DISCOVERY_ATTEMPTED = False
 
@@ -215,8 +219,9 @@ def _instance_response(row):
         and item.get('emulator_index') is not None
         and console_path
         and Path(console_path).is_file()
-        and item.get('emulator_state') == 'stopped'
     )
+    item['app_state'] = item.get('app_state') or 'unknown'
+    item['bot_state'] = item.get('bot_state') or 'stopped'
     return item
 
 
@@ -257,6 +262,7 @@ def discover_and_register_instances():
                      record['emulator_state'], record.get('console_path')))
         rows = db.execute('''SELECT id,name,provider,region,status,endpoint,host_id,created_at,
             updated_at,last_seen_at,emulator_engine,emulator_index,adb_port,emulator_state,
+            app_state,app_package,app_started_at,last_app_error,bot_state,bot_started_at,
             console_path FROM android_instances WHERE discovery_key IS NOT NULL
             ORDER BY provider,name,emulator_index''').fetchall()
     instances = [_instance_response(row) for row in rows]
@@ -283,34 +289,125 @@ def list_instances():
     with connect() as db:
         rows = db.execute('''SELECT id,name,provider,region,status,endpoint,host_id,created_at,
             updated_at,last_seen_at,emulator_engine,emulator_index,adb_port,emulator_state,
+            app_state,app_package,app_started_at,last_app_error,bot_state,bot_started_at,
             console_path FROM android_instances ORDER BY created_at,name''').fetchall()
     return [_instance_response(row) for row in rows]
 
 
+def _open_ant_legion_background(instance_id: str, console_path: str, adb_port: int | None):
+    """Wait for Android boot, stabilize for five seconds, then open Ant Legion."""
+    try:
+        if not adb_port:
+            raise RuntimeError('No ADB TCP port was discovered for this LDPlayer instance.')
+        adb_path = find_adb_executable(console_path)
+        result = launch_ant_legion(adb_path, int(adb_port))
+        with connect() as db:
+            db.execute("""UPDATE android_instances
+                SET app_state='ready',app_package=?,app_started_at=?,last_app_error=NULL,
+                    emulator_state='running',status='online',updated_at=?
+                WHERE id=?""",
+                (result['package'], now(), now(), instance_id))
+    except Exception as exc:
+        logging.getLogger(__name__).exception('Ant Legion auto-launch failed for instance %s', instance_id)
+        with connect() as db:
+            db.execute("""UPDATE android_instances SET app_state='error',last_app_error=?,
+                emulator_state=CASE WHEN emulator_state='starting' THEN 'running' ELSE emulator_state END,
+                status=CASE WHEN status='provisioning' THEN 'online' ELSE status END,updated_at=?
+                WHERE id=?""", (str(exc)[:500], now(), instance_id))
+
+
 @app.post('/api/instances/{instance_id}/launch')
-def launch_instance(instance_id: str):
+def launch_instance(instance_id: str, background_tasks: BackgroundTasks):
     with connect() as db:
         row = db.execute('''SELECT id,name,emulator_engine,emulator_index,
-            console_path,emulator_state FROM android_instances WHERE id=?''',
+            console_path,emulator_state,adb_port,status FROM android_instances WHERE id=?''',
             (instance_id,)).fetchone()
     if not row:
         raise HTTPException(404, 'Android emulator instance not found')
-    if row['emulator_state'] == 'running':
-        return {'id': instance_id, 'name': row['name'], 'launch_requested': False,
-                'emulator_state': 'running', 'status': 'online'}
     if row['emulator_engine'] != 'LDPlayer' or row['emulator_index'] is None or not row['console_path']:
         raise HTTPException(409, 'Launch is currently supported for discovered LDPlayer instances only.')
-    try:
-        launch_ldplayer_instance(row['console_path'], int(row['emulator_index']))
-    except (FileNotFoundError, ValueError) as exc:
-        raise HTTPException(409, str(exc)) from exc
-    except OSError as exc:
-        raise HTTPException(500, 'LDPlayer could not be launched. Check the local host process logs.') from exc
+    already_running = row['emulator_state'] == 'running'
+    if not already_running:
+        try:
+            launch_ldplayer_instance(row['console_path'], int(row['emulator_index']))
+        except (FileNotFoundError, ValueError) as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except OSError as exc:
+            raise HTTPException(500, 'LDPlayer could not be launched. Check the local host process logs.') from exc
     with connect() as db:
-        db.execute("""UPDATE android_instances SET status='provisioning',
-            emulator_state='starting',updated_at=? WHERE id=?""", (now(), instance_id))
-    return {'id': instance_id, 'name': row['name'], 'launch_requested': True,
-            'emulator_state': 'starting', 'status': 'provisioning'}
+        db.execute("""UPDATE android_instances SET status=?,emulator_state=?,app_state='starting',
+            app_package=NULL,last_app_error=NULL,updated_at=? WHERE id=?""",
+            ('online' if already_running else 'provisioning',
+             'running' if already_running else 'starting', now(), instance_id))
+    background_tasks.add_task(
+        _open_ant_legion_background, instance_id, row['console_path'], row['adb_port']
+    )
+    return {
+        'id': instance_id,
+        'name': row['name'],
+        'launch_requested': not already_running,
+        'emulator_state': 'starting' if not already_running else 'running',
+        'app_launch_requested': True,
+        'app_state': 'starting',
+        'status': 'provisioning' if not already_running else 'online',
+        'message': 'Android readiness, five-second stabilization and Ant Legion launch are running on the host.',
+    }
+
+
+@app.post('/api/instances/{instance_id}/start-bot')
+def start_bot(instance_id: str):
+    with connect() as db:
+        row = db.execute('''SELECT id,name,status,emulator_state,app_state,bot_state
+            FROM android_instances WHERE id=?''', (instance_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, 'Android emulator instance not found')
+    if row['status'] != 'online' or row['emulator_state'] != 'running':
+        raise HTTPException(409, 'Launch the emulator and wait until it is online before starting the bot.')
+    if row['app_state'] != 'ready':
+        raise HTTPException(409, 'Ant Legion is not confirmed open. Use Launch & Open Ant Legion first.')
+    with connect() as db:
+        db.execute("""UPDATE android_instances SET bot_state='armed',bot_started_at=?,updated_at=?
+            WHERE id=?""", (now(), now(), instance_id))
+    from .runtime_worker import enqueue_due_tasks
+    queued_now = enqueue_due_tasks(instance_id=instance_id)
+    with connect() as db:
+        queue = db.execute("""SELECT COUNT(*) AS count FROM automation_tasks
+            WHERE instance_id=? AND status='queued'""", (instance_id,)).fetchone()
+    network = persist_host_network_state()
+    return {
+        'id': instance_id,
+        'name': row['name'],
+        'bot_state': 'armed',
+        'queued_now': queued_now,
+        'queued_total': int(queue['count']),
+        'network_mode': network.get('mode'),
+        'network_connected': network.get('connected'),
+        'execution': 'queued_for_host_agent',
+        'game_input_agent_installed': False,
+        'message': 'Bot session armed. Due enabled routines are queued; an installed game-input host agent is required to execute them in Ant Legion.',
+    }
+
+
+@app.post('/api/instances/{instance_id}/stop-bot')
+def stop_bot(instance_id: str):
+    with connect() as db:
+        row = db.execute('SELECT id,name FROM android_instances WHERE id=?', (instance_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, 'Android emulator instance not found')
+        ts = now()
+        db.execute("UPDATE android_instances SET bot_state='stopped',updated_at=? WHERE id=?", (ts, instance_id))
+        cancelled = db.execute("""UPDATE automation_tasks
+            SET status='cancelled',last_error='Bot stopped by operator.',
+                claimed_by=NULL,claimed_at=NULL,lease_expires_at=NULL,updated_at=?
+            WHERE instance_id=? AND status IN ('queued','claimed','running')""",
+            (ts, instance_id)).rowcount
+    return {
+        'id': instance_id,
+        'name': row['name'],
+        'bot_state': 'stopped',
+        'cancelled_tasks': int(cancelled),
+        'message': 'Bot queue stopped. The Ant Legion app and emulator remain open.',
+    }
 
 class InstanceStatusUpdate(BaseModel):
     status: Literal['planned', 'provisioning', 'online', 'offline', 'error']
