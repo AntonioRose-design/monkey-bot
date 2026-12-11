@@ -313,28 +313,54 @@ def quiz_lookup(payload:QuizLookupInput):
 def get_routines(nest_id:str):
     with connect() as db: return profile_data(db,nest_id,find_nest(db,nest_id))
 
+def _persist_routine_profile(db, nest_id: str, account: dict, payload: RoutineUpdate):
+    seen=set()
+    ts=stamp()
+    for rule in payload.routines:
+        key=rule.routine_key
+        if key not in CATALOG: raise HTTPException(422,"Unknown routine: "+key)
+        if key in seen: raise HTTPException(422,"Duplicate routine: "+key)
+        seen.add(key); options=safe_options(key,rule.sub_options)
+        db.execute("""INSERT INTO nest_routine_profiles
+            (nest_id,routine_key,enabled,sub_options_json,cooldown_hours,updated_at) VALUES(?,?,?,?,?,?)
+            ON CONFLICT(nest_id,routine_key) DO UPDATE SET enabled=excluded.enabled,
+            sub_options_json=excluded.sub_options_json,cooldown_hours=excluded.cooldown_hours,updated_at=excluded.updated_at""",
+            (nest_id,key,int(rule.enabled),json.dumps(options,separators=(",",":")),rule.cooldown_hours,ts))
+    if payload.execution_rules is not None:
+        execution_rules=safe_execution_rules(payload.execution_rules)
+        db.execute("""INSERT INTO nest_execution_rules(nest_id,execution_rules_json,updated_at)
+            VALUES(?,?,?) ON CONFLICT(nest_id) DO UPDATE SET
+            execution_rules_json=excluded.execution_rules_json,updated_at=excluded.updated_at""",
+            (nest_id,json.dumps(execution_rules,separators=(",",":")),ts))
+    return profile_data(db,nest_id,account)
+
+
 @router.put("/api/nests/{nest_id}/routines")
 def put_routines(nest_id:str,payload:RoutineUpdate):
-    seen=set()
     with connect() as db:
-        account=find_nest(db,nest_id); ts=stamp()
-        for rule in payload.routines:
-            key=rule.routine_key
-            if key not in CATALOG: raise HTTPException(422,"Unknown routine: "+key)
-            if key in seen: raise HTTPException(422,"Duplicate routine: "+key)
-            seen.add(key); options=safe_options(key,rule.sub_options)
-            db.execute("""INSERT INTO nest_routine_profiles
-                (nest_id,routine_key,enabled,sub_options_json,cooldown_hours,updated_at) VALUES(?,?,?,?,?,?)
-                ON CONFLICT(nest_id,routine_key) DO UPDATE SET enabled=excluded.enabled,
-                sub_options_json=excluded.sub_options_json,cooldown_hours=excluded.cooldown_hours,updated_at=excluded.updated_at""",
-                (nest_id,key,int(rule.enabled),json.dumps(options,separators=(",",":")),rule.cooldown_hours,ts))
-        if payload.execution_rules is not None:
-            execution_rules=safe_execution_rules(payload.execution_rules)
-            db.execute("""INSERT INTO nest_execution_rules(nest_id,execution_rules_json,updated_at)
-                VALUES(?,?,?) ON CONFLICT(nest_id) DO UPDATE SET
-                execution_rules_json=excluded.execution_rules_json,updated_at=excluded.updated_at""",
-                (nest_id,json.dumps(execution_rules,separators=(",",":")),ts))
-        return profile_data(db,nest_id,account)
+        account=find_nest(db,nest_id)
+        return _persist_routine_profile(db,nest_id,account,payload)
+
+
+@router.get("/api/instances/{instance_id}/routines")
+def get_instance_routines(instance_id: str):
+    with connect() as db:
+        instance=db.execute("""SELECT id,name FROM android_instances
+            WHERE id=? AND emulator_engine='LDPlayer' AND emulator_index IS NOT NULL""",(instance_id,)).fetchone()
+        if not instance:
+            raise HTTPException(404,"Discovered LDPlayer instance not found")
+        return profile_data(db,"instance:"+instance_id,{"label":instance["name"]})
+
+
+@router.put("/api/instances/{instance_id}/routines")
+def put_instance_routines(instance_id: str,payload: RoutineUpdate):
+    with connect() as db:
+        instance=db.execute("""SELECT id,name FROM android_instances
+            WHERE id=? AND emulator_engine='LDPlayer' AND emulator_index IS NOT NULL""",(instance_id,)).fetchone()
+        if not instance:
+            raise HTTPException(404,"Discovered LDPlayer instance not found")
+        return _persist_routine_profile(db,"instance:"+instance_id,{"label":instance["name"]},payload)
+
 
 @router.get("/api/logs")
 def get_logs(
