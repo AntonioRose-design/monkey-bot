@@ -82,6 +82,9 @@ class AutoExplorerTests(unittest.TestCase):
         self.assertEqual(ROUTINE_BUILDING_ROUTES["research"], ("Research Lab",))
         self.assertEqual(ROUTINE_BUILDING_ROUTES["hatch_special_ants"], ("Hatchery",))
         self.assertEqual(ROUTINE_BUILDING_ROUTES["heal_wounded"], ("Healing Pool",))
+        self.assertEqual(ROUTINE_BUILDING_ROUTES["daisy"], ("Daisy",))
+        self.assertEqual(ROUTINE_BUILDING_ROUTES["snail"], ("Snail",))
+        self.assertEqual(ROUTINE_BUILDING_ROUTES["peanut"], ("Peanut",))
         self.assertEqual(ROUTINE_BUILDING_ROUTES["arena"], ("Arena",))
         for route in ROUTINE_BUILDING_ROUTES.values():
             for name in route:
