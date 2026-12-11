@@ -310,7 +310,7 @@ def arena_daily_claim_regions(
 
 def parse_alliance_coin_balance(screen_text: str) -> int | None:
     match = re.search(
-        r"alliance\\s+coin\\s*[:：]?\\s*([0-9][0-9,]*)",
+        r"alliance\s+coin\s*[:：]?\s*([0-9][0-9,]*)",
         str(screen_text or ""), re.IGNORECASE,
     )
     if not match:
@@ -429,10 +429,7 @@ def has_spend_hazard(text: str, regions: list[dict[str, Any]]) -> bool:
     else:
         text_without_buy_box = normalized_text
 
-    if any(
-        str(item.get("label") or "") in {"Purchase", "Spend", "Confirm"}
-        for item in regions
-    ):
+    if any(str(item.get("label") or "") == "Spend Block" for item in regions):
         return True
 
     spend_word = re.search(
