@@ -255,7 +255,7 @@ def has_spend_hazard(text: str, regions: list[dict[str, Any]]) -> bool:
         r"|(?:diamond|diamonds|gem|gems).{0,44}(?:buy|purchase|spend|cost|pay|confirm|use)",
         text_without_buy_box,
     )
-    if currency_present and spend_word:
+    if spend_word:
         return True
 
     # A detected Diamond label is a local hazard. Only controls which overlap it
