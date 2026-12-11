@@ -140,6 +140,60 @@ class AutomationTests(unittest.TestCase):
         self.assertTrue(result.json()["matched"])
         self.assertEqual(result.json()["answer"],"Leafcutter ant")
         self.assertTrue(result.json()["require_human_confirmation"])
+    def test_start_bot_queues_enabled_routines_for_assigned_slot(self):
+        inst=self.online();self.set_rule("daily_login_rewards")
+        result=self.client.post("/api/instances/"+inst["id"]+"/start-bot")
+        self.assertEqual(result.status_code,200)
+        self.assertEqual(result.json()["execution_mode"],"queue_only")
+        self.assertEqual(result.json()["queued_tasks"],1)
+        listed=self.client.get("/api/instances",headers=self.headers).json()
+        self.assertTrue(next(row for row in listed if row["id"]==inst["id"])["bot_enabled"])
+        tasks=self.client.get("/api/tasks?status=queued",headers=self.headers).json()
+        self.assertEqual(tasks[0]["instance_id"],inst["id"])
+
+    def test_start_bot_requires_an_active_nest_assignment(self):
+        inst=self.client.post("/api/instances",headers=self.headers,json={"name":"unassigned"}).json()
+        self.client.patch("/api/instances/"+inst["id"]+"/status",headers=self.headers,json={"status":"online"})
+        token=self.client.post("/api/instances/"+inst["id"]+"/heartbeat-token",headers=self.headers).json()["heartbeat_token"]
+        self.client.post("/api/instances/"+inst["id"]+"/network-health",headers={"Authorization":"Bearer "+token},json={"connected":True})
+        result=self.client.post("/api/instances/"+inst["id"]+"/start-bot")
+        self.assertEqual(result.status_code,409)
+
+    def test_stop_bot_cancels_queued_tasks_and_disables_the_slot(self):
+        inst=self.online();self.set_rule("daily_login_rewards")
+        self.assertEqual(enqueue_due_tasks(),1)
+        result=self.client.post("/api/instances/"+inst["id"]+"/stop-bot")
+        self.assertEqual(result.status_code,200)
+        self.assertFalse(result.json()["bot_enabled"])
+        self.assertEqual(result.json()["cancelled_tasks"],1)
+        self.assertEqual(self.client.get("/api/tasks?status=cancelled",headers=self.headers).json()[0]["instance_id"],inst["id"])
+        self.assertEqual(enqueue_due_tasks(),0)
+
+    def test_direct_pc_mode_marks_slots_ready_from_verified_host_egress(self):
+        inst=self.online()
+        with patch("app.automation.host_network_mode",return_value="direct_pc"), \
+             patch("app.automation.probe_host_exit_ip",return_value={"status":"healthy","exit_ip":"203.0.113.10","details":"Direct PC host egress verified"}):
+            result=self.client.get("/api/network/status",headers=self.headers)
+        self.assertEqual(result.status_code,200)
+        self.assertEqual(result.json()["mode"],"direct_pc")
+        self.assertTrue(result.json()["direct_pc_allowed"])
+        slot=next(item for item in result.json()["slots"] if item["id"]==inst["id"])
+        self.assertEqual(slot["guard_status"],"healthy")
+        self.assertFalse(slot["task_execution_paused"])
+        self.assertEqual(result.json()["host_exit_ip"],"203.0.113.10")
+
+    def test_sticky_proxy_failure_trips_global_task_kill_switch(self):
+        inst=self.online();self.set_rule("daily_login_rewards");enqueue_due_tasks()
+        task=self.client.get("/api/tasks?status=queued",headers=self.headers).json()[0]
+        claim=self.client.post("/api/tasks/"+task["id"]+"/claim",headers=self.headers,json={"agent_id":"agent-1","instance_id":inst["id"]})
+        self.assertEqual(claim.status_code,200)
+        with patch("app.automation.host_network_mode",return_value="sticky_proxy"), \
+             patch("app.automation.probe_host_exit_ip",return_value={"status":"paused","exit_ip":None,"details":"Sticky proxy host egress probe failed"}):
+            result=self.client.get("/api/network/status",headers=self.headers)
+        self.assertEqual(result.json()["host_network_status"],"paused")
+        self.assertEqual(result.json()["summary"]["paused"],1)
+        self.assertEqual(self.client.get("/api/tasks?status=blocked",headers=self.headers).json()[0]["id"],task["id"])
+
     def test_network_guard_pauses_slot_and_scheduler(self):
         inst=self.online();self.set_rule("daily_login_rewards")
         token=inst["heartbeat_token"]

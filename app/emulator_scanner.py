@@ -291,9 +291,8 @@ def open_ant_legion_for_instance(
         raise ValueError("The discovered Android bridge is not a supported ADB executable.")
     serial = f"127.0.0.1:{int(adb_port)}"
     connect = _adb_result(adb, ["connect", serial], timeout=10)
-    connect_output = (connect.stdout or "") + (connect.stderr or "")
-    if connect.returncode != 0 and "already connected" not in connect_output.lower():
-        raise RuntimeError("ADB could not connect to the selected LDPlayer slot.")
+    # The local ADB listener may appear only after LDPlayer has booted further;
+    # keep retrying below rather than failing on the first connect response.
     deadline = time.monotonic() + max(5, int(timeout_seconds))
     booted = False
     while time.monotonic() < deadline:
@@ -303,6 +302,7 @@ def open_ant_legion_for_instance(
             if boot.returncode == 0 and (boot.stdout or "").strip() == "1":
                 booted = True
                 break
+        _adb_result(adb, ["connect", serial], timeout=8)
         time.sleep(2)
     if not booted:
         raise TimeoutError("LDPlayer did not report Android boot-complete within the readiness window.")

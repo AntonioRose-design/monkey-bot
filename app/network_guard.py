@@ -3,8 +3,12 @@ from __future__ import annotations
 import ipaddress
 import json
 import os
+import time
 from datetime import datetime, timezone
 from urllib.request import ProxyHandler, Request, build_opener, urlopen
+
+_CACHE: dict[str, tuple[float, dict]] = {}
+_CACHE_TTL_SECONDS = 30
 
 def _truthy(value: str | None) -> bool:
     return str(value or "").strip().lower() in {"1", "true", "yes", "on"}
@@ -26,8 +30,13 @@ def probe_host_exit_ip(mode: str | None = None) -> dict:
     if selected == "manual":
         return {"status":"unverified","exit_ip":None,"checked_at":None,
                 "details":"Host direct mode is disabled; waiting for a per-slot network report."}
-    checked_at = datetime.now(timezone.utc).isoformat()
     endpoint = os.getenv("MONKEY_BOT_HOST_IP_CHECK_URL", "https://api.ipify.org?format=json").strip()
+    proxy_key = os.getenv("MONKEY_BOT_STICKY_PROXY_URL", "").strip() if selected == "sticky_proxy" else ""
+    cache_key = selected + "|" + endpoint + "|" + proxy_key
+    cached = _CACHE.get(cache_key)
+    if cached and time.monotonic() - cached[0] < _CACHE_TTL_SECONDS:
+        return dict(cached[1])
+    checked_at = datetime.now(timezone.utc).isoformat()
     if not endpoint.startswith(("https://", "http://")):
         return {"status":"paused","exit_ip":None,"checked_at":checked_at,
                 "details":"The configured host IP-check endpoint is not an HTTP(S) URL."}
@@ -47,9 +56,13 @@ def probe_host_exit_ip(mode: str | None = None) -> dict:
             candidate = raw
         exit_ip = str(ipaddress.ip_address(str(candidate).strip()))
         label = "Sticky proxy" if selected == "sticky_proxy" else "Direct PC"
-        return {"status":"healthy","exit_ip":exit_ip,"checked_at":checked_at,
-                "details":f"{label} host egress verified · {exit_ip}"}
+        result = {"status":"healthy","exit_ip":exit_ip,"checked_at":checked_at,
+                  "details":f"{label} host egress verified · {exit_ip}"}
+        _CACHE[cache_key] = (time.monotonic(), result)
+        return dict(result)
     except Exception as exc:
         label = "Sticky proxy" if selected == "sticky_proxy" else "Direct PC"
-        return {"status":"paused","exit_ip":None,"checked_at":checked_at,
-                "details":f"{label} host egress probe failed · task kill-switch active ({type(exc).__name__})."}
+        result = {"status":"paused","exit_ip":None,"checked_at":checked_at,
+                  "details":f"{label} host egress probe failed · task kill-switch active ({type(exc).__name__})."}
+        _CACHE[cache_key] = (time.monotonic(), result)
+        return dict(result)
