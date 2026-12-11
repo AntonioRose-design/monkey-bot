@@ -542,7 +542,7 @@ class DirectADBExecutor:
             # going only when either the active page or its objective rows are visible.
             page_visible = (
                 self._has_label(inspection, ("Daily Quest",))
-                or bool(re.search(r"daily\\s+quest", str(inspection.get("text") or ""), re.IGNORECASE))
+                or bool(re.search(r"daily\s+quest", str(inspection.get("text") or ""), re.IGNORECASE))
                 or any(
                     daily_quest_go_region(
                         inspection["image"].width, inspection["image"].height,
@@ -570,7 +570,7 @@ class DirectADBExecutor:
                 )
                 if not (
                     self._has_label(inspection, ("Daily Quest",))
-                    or re.search(r"daily\\s+quest", str(inspection.get("text") or ""), re.IGNORECASE)
+                    or re.search(r"daily\s+quest", str(inspection.get("text") or ""), re.IGNORECASE)
                 ):
                     raise RuntimeError("Daily Quest page could not be re-confirmed after closing the milestone reward.")
         return inspection
