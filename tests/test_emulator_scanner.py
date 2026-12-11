@@ -75,7 +75,7 @@ class EmulatorScannerParserTests(unittest.TestCase):
             adb = Path(folder) / "adb.exe"
             adb.write_text("test adb placeholder", encoding="utf-8")
             def fake_run(argv, **kwargs):
-                command = argv[2:]
+                command = argv[3:]
                 if command == ["get-state"]:
                     stdout = "device"
                 elif command[:3] == ["shell", "getprop", "sys.boot_completed"]:
