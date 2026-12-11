@@ -248,7 +248,7 @@ let logFilterInstanceId=null,lastRenderedLogId=0;
 const renderedLogKeys=new Set();
 let rotationStatus={active:false,paused:false,max_concurrent_slots:3,slots:[]};
 const rotationSelection=new Set();
-const lockedOptions=new Set(['free_hatchery_only','block_diamond_spend','healing_pool_only','claim_available_only','claim_free_rewards_only','respect_daily_cap','block_paid_actions','avoid_premium_purchases','verified_answer_lookup_only','require_human_confirmation','collection_tile_guard','skip_occupied_tiles','minimum_ocr_confidence','exchange_shop_free_token_only','claim_milestone_chests','skip_buy_box']);
+const lockedOptions=new Set(['free_hatchery_only','block_diamond_spend','healing_pool_only','claim_available_only','claim_free_rewards_only','respect_daily_cap','block_paid_actions','avoid_premium_purchases','verified_answer_lookup_only','require_human_confirmation','collection_tile_guard','skip_occupied_tiles','minimum_ocr_confidence','exchange_shop_free_token_only','claim_milestone_chests','skip_buy_box','collect_free_checkins_only']);
 
 function toast(message){const box=byId('toast');box.textContent=message;box.style.display='block';clearTimeout(toast.timer);toast.timer=setTimeout(function(){box.style.display='none'},5000)}
 async function api(path,options){
@@ -466,7 +466,7 @@ function optionControl(routine,key,value){
  if(typeof value==='boolean')return '<label class="option"><input type="checkbox" data-option="'+esc(key)+'" '+(value?'checked':'')+(locked?' disabled':'')+'> '+esc(label)+(locked?' • LOCKED':'')+'</label>';
  if(selectOptions[key])return '<label class="option">'+esc(label)+' <select data-option="'+esc(key)+'">'+selectOptions[key].map(function(choice){return '<option '+(choice===value?'selected':'')+'>'+esc(choice)+'</option>'}).join('')+'</select></label>';
  if(typeof value==='number'){
-  const min=key==='preferred_tile_level'?1:(key==='minimum_ocr_confidence'?1:1);
+  const min=key==='preferred_tile_level'?1:(key==='minimum_ocr_confidence'?1:(key==='max_daily_coin_spend'?0:1));
   const max=key==='preferred_tile_level'?7:(key==='minimum_ocr_confidence'?1:(key==='auto_shield_below_minutes'?1440:(key==='max_daily_coin_spend'?100000:100)));
   const step=key==='minimum_ocr_confidence'?.05:1;
   return '<label class="option">'+esc(label)+' <input type="number" data-option="'+esc(key)+'" min="'+min+'" max="'+max+'" step="'+step+'" value="'+esc(value)+'" '+(locked?'disabled':'')+'></label>';
