@@ -6,6 +6,7 @@ import os
 from datetime import datetime,timedelta,timezone
 from uuid import uuid4
 from .database import connect
+from .network_guard import persist_host_network_state
 log=logging.getLogger("monkey_bot.runtime_worker")
 def parse(value):
     if not value:return None
@@ -13,8 +14,11 @@ def parse(value):
         dt=datetime.fromisoformat(value.replace("Z","+00:00"))
         return dt.astimezone(timezone.utc) if dt.tzinfo and dt.utcoffset() is not None else None
     except (TypeError,ValueError):return None
-def enqueue_due_tasks(current=None):
+def enqueue_due_tasks(current=None, instance_id=None):
     current=(current or datetime.now(timezone.utc)).astimezone(timezone.utc); ts=current.isoformat(); count=0
+    # Host-level Direct PC / sticky-proxy health is refreshed before selecting
+    # eligible slots. A failed configured proxy remains a hard kill-switch.
+    persist_host_network_state()
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         expired=db.execute("SELECT id,attempt_count,max_attempts FROM automation_tasks WHERE status='claimed' AND lease_expires_at<=?",(ts,)).fetchall()
@@ -34,9 +38,16 @@ def enqueue_due_tasks(current=None):
             if active:continue
             account=db.execute("SELECT id FROM accounts WHERE account_reference=? OR id=? LIMIT 1",(profile["nest_id"],profile["nest_id"])).fetchone()
             if not account:continue
-            instance=db.execute("""SELECT i.id FROM assignments a JOIN android_instances i ON i.id=a.instance_id
+            instance_query="""SELECT i.id FROM assignments a JOIN android_instances i ON i.id=a.instance_id
                 JOIN network_guard_states ng ON ng.instance_id=i.id AND ng.connected=1 AND ng.checked_at>=?
-                WHERE a.account_id=? AND a.released_at IS NULL AND i.status='online' ORDER BY a.assigned_at DESC LIMIT 1""",(fresh_after,account["id"],)).fetchone()
+                WHERE a.account_id=? AND a.released_at IS NULL AND i.status='online'
+                  AND i.bot_state='armed'"""
+            instance_values=[fresh_after,account["id"]]
+            if instance_id:
+                instance_query+=" AND i.id=?"
+                instance_values.append(instance_id)
+            instance_query+=" ORDER BY a.assigned_at DESC LIMIT 1"
+            instance=db.execute(instance_query,instance_values).fetchone()
             if not instance:continue
             db.execute("""INSERT INTO automation_tasks(id,nest_id,routine_key,instance_id,status,payload_json,attempt_count,max_attempts,created_at,updated_at,available_at)
                 VALUES(?,?,?,?, 'queued',?,0,3,?,?,?)""",
