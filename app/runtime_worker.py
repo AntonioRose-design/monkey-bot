@@ -37,7 +37,7 @@ def slot_network_ready(db, instance, current=None) -> bool:
     return evaluate_network_guard(dict(instance), report, now=current, policy=policy)["guard_status"] == "healthy"
 
 
-def enqueue_enabled_routines_for_slot(db, instance_id: str, nest_id: str, current: datetime) -> list[str]:
+def enqueue_enabled_routines_for_slot(db, instance_id: str, nest_id: str, current: datetime, source: str = "routine_scheduler") -> list[str]:
     """Queue due enabled routines for one running instance/nest; never duplicate active tasks."""
     ts = current.astimezone(timezone.utc).isoformat()
     profiles = db.execute(
@@ -69,7 +69,7 @@ def enqueue_enabled_routines_for_slot(db, instance_id: str, nest_id: str, curren
                VALUES(?,?,?,?, 'queued',?,0,3,?,?,?)""",
             (
                 task_id, nest_id, routine_key, instance_id,
-                json.dumps({"source": "start_bot" if current else "routine_scheduler"}),
+                json.dumps({"source": source}),
                 ts, ts, ts,
             ),
         )
@@ -77,7 +77,7 @@ def enqueue_enabled_routines_for_slot(db, instance_id: str, nest_id: str, curren
     return queued_ids
 
 
-def enqueue_instance_tasks(instance_id: str, nest_id: str, current=None) -> dict:
+def enqueue_instance_tasks(instance_id: str, nest_id: str, current=None, source: str = "start_bot") -> dict:
     """Immediately queue all due enabled routines for an assigned running slot."""
     current = (current or datetime.now(timezone.utc)).astimezone(timezone.utc)
     with connect() as db:
@@ -105,7 +105,7 @@ def enqueue_instance_tasks(instance_id: str, nest_id: str, current=None) -> dict
             raise ValueError("The selected nest is not assigned to this emulator.")
         if not slot_network_ready(db, instance):
             raise ValueError("Network guard is not ready. Tasks remain paused.")
-        queued_ids = enqueue_enabled_routines_for_slot(db, instance_id, nest_id, current)
+        queued_ids = enqueue_enabled_routines_for_slot(db, instance_id, nest_id, current, source=source)
     return {"queued": len(queued_ids), "task_ids": queued_ids, "nest_id": nest_id, "instance_id": instance_id}
 
 
