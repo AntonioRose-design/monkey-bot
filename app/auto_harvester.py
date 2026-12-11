@@ -1029,6 +1029,8 @@ class AutoHarvester:
         anchor=normalized_anchor(region,image.width,image.height)
         if anchor is None:return False
         x,y=anchor_to_pixel(anchor,image.width,image.height)
+        x=max(0,min(image.width-1,x+random.randint(-4,4)))
+        y=max(0,min(image.height-1,y+random.randint(-4,4)))
         self._send_adb_input(adb_path,serial,"tap",str(x),str(y));return True
 
     def _open_building_drawer(self,worker:_ExplorationWorker)->bool:
