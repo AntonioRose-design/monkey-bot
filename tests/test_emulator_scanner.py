@@ -52,8 +52,8 @@ class EmulatorScannerParserTests(unittest.TestCase):
             def fake_list2(argv, **kwargs):
                 if "list2" in argv:
                     return (
-                        "0,Main Nest,1,2,1,7000,8000,1080,1920,240\\n"
-                        "1,   ,3,4,0,0,0,1080,1920,240\\n"
+                        "0,Main Nest,1,2,1,7000,8000,1080,1920,240\n"
+                        "1,   ,3,4,0,0,0,1080,1920,240\n"
                         "2,Deleted Farm,5,6,0,0,0,1080,1920,240",
                         True,
                     )
@@ -82,7 +82,7 @@ class EmulatorScannerParserTests(unittest.TestCase):
 
     def test_ldplayer_list2_discards_empty_titles(self):
         rows = parse_ldconsole_list2(
-            "0,   ,1,2,1,7000,8000,1080,1920,240\\n"
+            "0,   ,1,2,1,7000,8000,1080,1920,240\n"
             "1,Named Nest,3,4,0,0,0,1080,1920,240",
             r"C:\\LDPlayer\\LDPlayer9\\ldconsole.exe",
         )
