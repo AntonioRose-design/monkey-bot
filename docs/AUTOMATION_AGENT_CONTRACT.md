@@ -18,7 +18,11 @@ The routine catalog now includes Snail, Peanut, Pheromone and Dark Cavern with f
 
 ## Network guard
 
-Every emulator agent must report POST /api/instances/{instance_id}/network-health with its dedicated instance heartbeat token and {"connected": true|false}. Task scheduling and claims require a fresh healthy report (90-second maximum age, timestamped by the server). Missing, stale or disconnected reports fail closed. A reported disconnect blocks already-claimed queue rows and task lease heartbeats are refused when the report is stale or unhealthy; no task is queued for an unverified slot. GET /api/network/status is admin-authenticated and reports health / paused / unverified states. It does not configure proxies, read exit IPs or route game traffic. Network guard alerts are emitted only on a healthy-to-disconnected transition.
+On Windows local-host runs, Direct PC mode is enabled by default (override with MONKEY_BOT_DIRECT_PC_ALLOWED=0|1). The host checks its active outbound IP through a small HTTPS probe and shares that host-level result with local emulator slots. GET /api/network/status reports the mode, outbound IP, freshness and per-slot eligibility. If Direct PC mode is disabled and no sticky proxy is configured, slots still require their normal instance-agent network-health reports.
+
+Set MONKEY_BOT_STICKY_PROXY_URL to configure a sticky proxy. A configured proxy always takes precedence over Direct PC mode; the host probes through that proxy and never falls back to direct egress. Optionally pin MONKEY_BOT_STICKY_PROXY_EXPECTED_IP. A proxy connection failure or expected-IP mismatch marks slots paused and revokes claimed/running task leases. Proxy URL credentials are never returned by the API.
+
+The network state must be fresh (90-second maximum age, timestamped by the server). Missing, stale or disconnected reports fail closed. A reported disconnect blocks already-claimed queue rows and task lease heartbeats are refused when the report is stale or unhealthy; no task is queued for an unverified slot.
 
 ## Critical alerts
 
@@ -29,3 +33,10 @@ Set DISCORD_WEBHOOK_URL only in the local host environment. Host agents may POST
 GET and PUT /api/nests/{nest_id}/routines also read/write an additive `execution_rules` object. It persists a daily sleep window, periodic rest-break preferences, the always-wake-for-shield override, bounded action pacing, popup/reconnect preferences, and two enforced safety locks (diamond prompts blocked; strict occupied-tile guard enabled). Invalid times, out-of-range durations, reversed pacing ranges, unknown keys, or attempts to disable either safety lock are rejected.
 
 These values are profile preferences only in this release. The current queue worker / host agent does not consume sleep windows, rest breaks, popup dismissal, or reconnect preferences. Action pacing is a future host-agent pacing contract, not a human-mimicry or anti-detection feature. No randomized tap offsets or anti-detection input variation are part of this API. An agent implementation must be separately reviewed before these settings control execution.
+
+
+## LDPlayer launch and bot sessions
+
+POST /api/instances/{instance_id}/launch starts a discovered LDPlayer instance when needed, waits until ADB reports Android boot completion, waits a five-second stabilization cooldown, detects the installed Ant Legion package (preferring com.global.antgame), and requests its launcher activity. The API returns while the host-side launch sequence continues; inspect app_state and last_app_error in GET /api/instances.
+
+POST /api/instances/{instance_id}/start-bot arms queue scheduling for that emulator and immediately enqueues currently due enabled routines assigned to it. POST /api/instances/{instance_id}/stop-bot disarms scheduling and cancels queued or leased tasks for the slot. Stop Bot does not close Ant Legion. Queue rows are not game actions: this repository still does not include a game-input adapter, so a separately installed and reviewed host agent is required to claim and execute routine tasks inside Android. The API reports this explicitly.
