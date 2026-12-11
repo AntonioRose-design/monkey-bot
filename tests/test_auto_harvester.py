@@ -306,6 +306,27 @@ class AutoHarvesterTests(unittest.TestCase):
             self.assertEqual(harvester.gallery()["screen_count"], 1)
             self.assertEqual(harvester.gallery()["button_count"], 1)
 
+    def test_cleanup_enforces_total_byte_cap(self):
+        with tempfile.TemporaryDirectory() as folder, \
+             patch("app.auto_harvester.MAX_HARVEST_LIBRARY_BYTES", 1):
+            root = Path(folder)
+            screens = root / "screens"
+            buttons = root / "buttons"
+            screens.mkdir(parents=True)
+            buttons.mkdir(parents=True)
+            (screens / "oversized.png").write_bytes(png_bytes())
+            (screens / "oversized.json").write_text(json.dumps({
+                "instance_id": "oversized",
+                "captured_at": "2026-12-11T10:00:00+00:00",
+                "screen_file": "oversized.png",
+                "buttons": [],
+            }), encoding="utf-8")
+
+            harvester = AutoHarvester(root)
+            self.assertEqual(list(screens.glob("*.png")), [])
+            self.assertEqual(harvester.gallery()["screen_count"], 0)
+            self.assertLessEqual(harvester._library_bytes, 1)
+
     def test_verified_image_path_accepts_only_confined_pngs(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

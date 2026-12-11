@@ -284,6 +284,12 @@ class AutoHarvester:
                             metadata = {}
                 except (OSError, ValueError, TypeError, RuntimeError):
                     metadata = {}
+                file_mtime = screen_path.stat().st_mtime
+                metadata["instance_id"] = str(metadata.get("instance_id") or screen_path.stem)
+                metadata["captured_at"] = str(
+                    metadata.get("captured_at")
+                    or datetime.fromtimestamp(file_mtime, timezone.utc).isoformat()
+                )
 
                 group = next(
                     (item for item in groups if _hamming_distance(fingerprint, item["fingerprint"]) <= 10),
@@ -321,7 +327,7 @@ class AutoHarvester:
                         if button_path.is_symlink() or button_path.resolve().parent != buttons_root:
                             stats["orphan_files_removed"] += int(safe_unlink(button_path))
                             continue
-                    except OSError:
+                    except (OSError, ValueError, RuntimeError):
                         stats["cleanup_errors"] += 1
                         continue
                     if not button_path.is_file():
@@ -363,10 +369,16 @@ class AutoHarvester:
                 base_sidecar_bytes = len(
                     json.dumps(metadata, ensure_ascii=False, indent=2).encode("utf-8")
                 )
+                def button_confidence(pair: tuple[str, dict[str, Any]]) -> float:
+                    try:
+                        return float(pair[1].get("confidence", 0) or 0)
+                    except (TypeError, ValueError):
+                        return 0.0
+
                 candidate_buttons = sorted(
                     group["buttons"].items(),
                     key=lambda pair: (
-                        float(pair[1].get("confidence", 0) or 0),
+                        button_confidence(pair),
                         str(pair[1].get("file", "")),
                     ),
                     reverse=True,
