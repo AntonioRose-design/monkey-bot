@@ -119,10 +119,11 @@ try {
     Write-Host 'MONKEY BOT IS ONLINE' -ForegroundColor Green
     Write-Host "Server URL: $tunnelUrl" -ForegroundColor Cyan
     if ($autoConnectOpened) {
-        Write-Host 'Swarm Command auto-connect page opened. The API token is kept out of console output.' -ForegroundColor Green
+        Write-Host 'Swarm Command auto-connect page opened.' -ForegroundColor Green
     } else {
         Write-Host 'Open Swarm Command > Monkey Bot and paste the Server URL and clipboard token.'
     }
+    Write-Host "One-click auto-connect URL (contains your Bearer token): $autoConnectUrl" -ForegroundColor Cyan
     Write-Host 'The Bearer API token is on your clipboard as a manual fallback; keep it private.'
     Write-Host 'Keep this PowerShell window open. Closing it stops the tunnel and API.'
     Write-Host "Logs: $logDir"
