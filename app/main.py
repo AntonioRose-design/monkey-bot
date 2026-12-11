@@ -451,13 +451,14 @@ def launch_instance(instance_id: str, background_tasks: BackgroundTasks):
 
 @app.post('/api/instances/{instance_id}/start-bot')
 def start_instance_bot(instance_id: str):
-    """Queue enabled nest routines and start the local Windows ADB executor in Desktop mode."""
-    record_execution_log(instance_id, "Bot Control", "INFO", "Start Bot requested; validating nest, network guard, and due routines.")
+    """Start enabled routines for the linked nest or the slot's standalone profile."""
+    record_execution_log(instance_id, "Bot Control", "INFO", "Start Bot requested; validating profile, network guard, and due routines.")
     current = datetime.now(timezone.utc)
     ts = current.isoformat()
     with connect() as db:
         refresh_direct_pc_states(db)
-        instance = db.execute("SELECT id,name,status,bot_enabled FROM android_instances WHERE id=?", (instance_id,)).fetchone()
+        instance = db.execute("""SELECT id,name,status,bot_enabled,emulator_engine,emulator_index
+            FROM android_instances WHERE id=?""", (instance_id,)).fetchone()
         if not instance:
             raise HTTPException(404, 'Android emulator instance not found')
         if instance['status'] != 'online':
@@ -466,15 +467,21 @@ def start_instance_bot(instance_id: str):
             COALESCE(NULLIF(ac.account_reference,''),ac.id) AS nest_id,ac.label AS nest_label
             FROM assignments a JOIN accounts ac ON ac.id=a.account_id
             WHERE a.instance_id=? AND a.released_at IS NULL""", (instance_id,)).fetchone()
-        if not assignment:
-            raise HTTPException(409, 'Assign an AccountMaster nest to this emulator before starting its bot queue.')
+        if assignment:
+            profile_nest_id = assignment['nest_id']
+            nest_label = assignment['nest_label']
+        else:
+            if instance['emulator_engine'] != 'LDPlayer' or instance['emulator_index'] is None:
+                raise HTTPException(409, 'Standalone Matrix profiles are available only for discovered LDPlayer slots.')
+            profile_nest_id = 'instance:' + instance_id
+            nest_label = instance['name']
         guard = db.execute("SELECT connected,checked_at FROM network_guard_states WHERE instance_id=?", (instance_id,)).fetchone()
         checked = datetime.fromisoformat(guard['checked_at'].replace('Z', '+00:00')) if guard else None
         age = (current-checked).total_seconds() if checked else None
         if not guard or not guard['connected'] or age is None or age < 0 or age > 90:
             raise HTTPException(409, 'Network Guard is not freshly verified. Bot queue remains paused.')
         db.execute("UPDATE android_instances SET bot_enabled=1,updated_at=? WHERE id=?", (ts, instance_id))
-        profiles = db.execute("SELECT * FROM nest_routine_profiles WHERE nest_id=? AND enabled=1", (assignment['nest_id'],)).fetchall()
+        profiles = db.execute("SELECT * FROM nest_routine_profiles WHERE nest_id=? AND enabled=1", (profile_nest_id,)).fetchall()
         queued = []
         for profile in profiles:
             key = profile['routine_key']
@@ -489,31 +496,31 @@ def start_instance_bot(instance_id: str):
                 except (TypeError, ValueError):
                     pass
             active = db.execute("""SELECT id FROM automation_tasks WHERE nest_id=? AND routine_key=?
-                AND status IN ('queued','claimed','running') LIMIT 1""", (assignment['nest_id'], key)).fetchone()
+                AND status IN ('queued','claimed','running') LIMIT 1""", (profile_nest_id, key)).fetchone()
             if active:
                 continue
             task_id = str(uuid4())
             db.execute("""INSERT INTO automation_tasks
                 (id,nest_id,routine_key,instance_id,status,payload_json,attempt_count,max_attempts,created_at,updated_at,available_at)
                 VALUES(?,?,?,?,'queued',?,0,3,?,?,?)""",
-                (task_id, assignment['nest_id'], key, instance_id,
-                 '{"source":"start_bot_button","dispatch":"agent_required"}', ts, ts, ts))
+                (task_id, profile_nest_id, key, instance_id,
+                 '{"source":"start_bot_button","dispatch":"desktop_or_agent"}', ts, ts, ts))
             queued.append(key)
     from .runtime_worker import start_direct_runtime
     runtime = start_direct_runtime(instance_id)
     execution_started = bool(runtime.get("active"))
     record_execution_log(instance_id, "Bot Control", "SUCCESS",
         f"Start Bot enabled this slot and queued {len(queued)} due routine(s); "
-        + ("direct Windows ADB runtime started." if execution_started else "tasks remain available for an external runtime agent."))
+        + ("direct Windows ADB runtime started." if execution_started else "tasks remain available for a compatible runtime agent."))
     return {'instance_id': instance_id, 'instance_name': instance['name'],
-            'nest_id': assignment['nest_id'], 'nest_label': assignment['nest_label'],
+            'nest_id': profile_nest_id, 'nest_label': nest_label,
+            'profile_scope': 'nest' if assignment else 'instance',
             'queued_count': len(queued), 'queued_routines': queued,
             'status': 'running' if execution_started else ('queued' if queued else 'idle'),
             'bot_enabled': True, 'execution_started': execution_started,
             'execution_mode': runtime.get("mode"),
             'message': ('Direct Windows ADB execution is active for this LDPlayer slot.' if execution_started else
-                        'Routines are queued for a compatible external Android runtime agent.')}
-
+                        'Routines are queued for a compatible runtime agent.')}
 
 @app.post('/api/instances/{instance_id}/stop-bot')
 def stop_instance_bot(instance_id: str):
