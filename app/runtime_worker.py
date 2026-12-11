@@ -6,6 +6,7 @@ import os
 from datetime import datetime,timedelta,timezone
 from uuid import uuid4
 from .database import connect
+from .network_guard import refresh_direct_pc_states
 log=logging.getLogger("monkey_bot.runtime_worker")
 def parse(value):
     if not value:return None
@@ -17,6 +18,7 @@ def enqueue_due_tasks(current=None):
     current=(current or datetime.now(timezone.utc)).astimezone(timezone.utc); ts=current.isoformat(); count=0
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
+        refresh_direct_pc_states(db)
         expired=db.execute("SELECT id,attempt_count,max_attempts FROM automation_tasks WHERE status='claimed' AND lease_expires_at<=?",(ts,)).fetchall()
         for task in expired:
             terminal=int(task["attempt_count"])>=int(task["max_attempts"])
