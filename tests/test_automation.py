@@ -125,11 +125,11 @@ class AutomationTests(unittest.TestCase):
         profile=self.client.get("/api/nests/nest-1/routines",headers=self.headers).json()
         item=next(x for x in profile["routines"] if x["routine_key"]=="daily_login_rewards")
         self.assertEqual(item["cooldown_state"],"Cooldown")
-    def test_quiz_lookup_returns_empty_bank_until_verified_export_exists(self):
+    def test_quiz_lookup_does_not_guess_when_question_is_not_in_verified_bank(self):
         result=self.client.post("/api/quiz/lookup",headers=self.headers,json={"question":"Which ant species is known for cutting leaves?"})
         self.assertEqual(result.status_code,200)
         self.assertFalse(result.json()["matched"])
-        self.assertEqual(result.json()["status"],"bank_empty")
+        self.assertEqual(result.json()["status"],"no_match")
         self.assertIsNone(result.json()["answer"])
     def test_quiz_lookup_only_returns_exact_verified_entry(self):
         bank=Path(self.tmp.name)/"quiz_answers.json"

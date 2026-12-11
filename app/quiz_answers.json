@@ -1,8 +1,228 @@
 {
   "schema_version": 1,
-  "bank_status": "awaiting_verified_knowledge_arena_export",
+  "bank_status": "source_linked_knowledge_arena_export",
   "source": "Ant META Knowledge Arena",
-  "source_note": "The current Ant-META main branch contains a general knowledge catalog, not a verified quiz question-and-answer bank. No answers have been fabricated.",
-  "verified_count": 0,
-  "entries": []
+  "source_revision": "r24-cinematic-social-redesign",
+  "source_file": "app/src/main/assets/new-era-quiz-core.js",
+  "source_schema": "beardai-knowledge-arena-v1",
+  "source_note": "Imported only the 12 Ant Legion game-trivia entries (Q01–Q12) from the accessible Knowledge Arena source revision. Each entry has an explicit answer key and source URL. The accessible Ant-META main branch does not expose a later verified-trivia export; game-version-sensitive answers should be reviewed before production use.",
+  "verified_count": 12,
+  "entries": [
+    {
+      "id": "Q01",
+      "topic": "Alliance",
+      "question": "What lets Ant Legion players cooperate on common goals?",
+      "aliases": [],
+      "options": [
+        "Your alliance",
+        "A separate game login",
+        "An offline calculator",
+        "Random nest names"
+      ],
+      "answer": "Your alliance",
+      "correct_index": 0,
+      "explanation": "Alliances are an actual cooperative feature in Ant Legion.",
+      "source": "https://play.google.com/store/apps/details?id=com.global.antgame",
+      "verified": true,
+      "verification_basis": "Knowledge Arena source revision includes an explicit correct answer index and a source URL; not independently revalidated against current live-game menus."
+    },
+    {
+      "id": "Q02",
+      "topic": "Colony development",
+      "question": "Which activity is central to building a stronger ant colony?",
+      "aliases": [],
+      "options": [
+        "Ignoring buildings",
+        "Developing the nest and training ants",
+        "Uninstalling research",
+        "Avoiding resources"
+      ],
+      "answer": "Developing the nest and training ants",
+      "correct_index": 1,
+      "explanation": "The game describes building an underground empire and raising a fighting legion.",
+      "source": "https://play.google.com/store/apps/details?id=com.global.antgame",
+      "verified": true,
+      "verification_basis": "Knowledge Arena source revision includes an explicit correct answer index and a source URL; not independently revalidated against current live-game menus."
+    },
+    {
+      "id": "Q03",
+      "topic": "Troop types",
+      "question": "Which list matches the four soldier categories described by Ant Legion guides?",
+      "aliases": [],
+      "options": [
+        "Fire, Ice, Wind, Stone",
+        "Tank, Mage, Healer, Rogue",
+        "Melee, Haste, Ranged, Movers",
+        "Gold, Silver, Bronze, Wood"
+      ],
+      "answer": "Melee, Haste, Ranged, Movers",
+      "correct_index": 2,
+      "explanation": "The source guide lists Melee, Haste, Ranged and Movers as the four soldier categories.",
+      "source": "https://boostroom.com/blog/ant-legion-for-the-swarm-beginner-guide-everything-you-need-to-know",
+      "verified": true,
+      "verification_basis": "Knowledge Arena source revision includes an explicit correct answer index and a source URL; not independently revalidated against current live-game menus."
+    },
+    {
+      "id": "Q04",
+      "topic": "Alliance events",
+      "question": "Which of these is listed as an Ant Legion alliance event?",
+      "aliases": [],
+      "options": [
+        "Solar Derby",
+        "Conquest",
+        "Ocean Racing",
+        "Meteor Bingo"
+      ],
+      "answer": "Conquest",
+      "correct_index": 1,
+      "explanation": "The Knowledge Arena source links this answer to the community Ant Legion events reference.",
+      "source": "https://ant-legion-for-the-swarm.fandom.com/wiki/Events",
+      "verified": true,
+      "verification_basis": "Knowledge Arena source revision includes an explicit correct answer index and a source URL; not independently revalidated against current live-game menus."
+    },
+    {
+      "id": "Q05",
+      "topic": "Alliance events",
+      "question": "Which of these also appears in the documented alliance-event list?",
+      "aliases": [],
+      "options": [
+        "Global Stump Conquest",
+        "Galaxy Blitz",
+        "Castle Grand Prix",
+        "Rocket League"
+      ],
+      "answer": "Global Stump Conquest",
+      "correct_index": 0,
+      "explanation": "The Knowledge Arena source links this answer to the community Ant Legion events reference.",
+      "source": "https://ant-legion-for-the-swarm.fandom.com/wiki/Events",
+      "verified": true,
+      "verification_basis": "Knowledge Arena source revision includes an explicit correct answer index and a source URL; not independently revalidated against current live-game menus."
+    },
+    {
+      "id": "Q06",
+      "topic": "Queen progression",
+      "question": "What should you check before rushing a Queen upgrade?",
+      "aliases": [],
+      "options": [
+        "Only your cosmetic skin",
+        "Support buildings and resources",
+        "Your YouTube watch time",
+        "Another player’s username"
+      ],
+      "answer": "Support buildings and resources",
+      "correct_index": 1,
+      "explanation": "Queen growth can require supporting buildings and enough resources.",
+      "source": "https://boostroom.com/blog/ant-legion-for-the-swarm-beginner-guide-everything-you-need-to-know",
+      "verified": true,
+      "verification_basis": "Knowledge Arena source revision includes an explicit correct answer index and a source URL; not independently revalidated against current live-game menus."
+    },
+    {
+      "id": "Q07",
+      "topic": "Specialized Ants",
+      "question": "What is a commonly recommended way to use limited Specialized Ant investment materials?",
+      "aliases": [],
+      "options": [
+        "Evenly upgrade every ant",
+        "Focus on a useful core formation",
+        "Never use any Specialized Ants",
+        "Spend them randomly"
+      ],
+      "answer": "Focus on a useful core formation",
+      "correct_index": 1,
+      "explanation": "A core formation is generally more sustainable than splitting limited materials evenly.",
+      "source": "https://boostroom.com/blog/ant-legion-for-the-swarm-beginner-guide-everything-you-need-to-know",
+      "verified": true,
+      "verification_basis": "Knowledge Arena source revision includes an explicit correct answer index and a source URL; not independently revalidated against current live-game menus."
+    },
+    {
+      "id": "Q08",
+      "topic": "Research",
+      "question": "Besides construction, what long-term progression system deserves attention?",
+      "aliases": [],
+      "options": [
+        "Research",
+        "Only stickers",
+        "Daily screen brightness",
+        "Ant names"
+      ],
+      "answer": "Research",
+      "correct_index": 0,
+      "explanation": "Research provides durable improvements to important colony activities.",
+      "source": "https://boostroom.com/blog/ant-legion-for-the-swarm-beginner-guide-everything-you-need-to-know",
+      "verified": true,
+      "verification_basis": "Knowledge Arena source revision includes an explicit correct answer index and a source URL; not independently revalidated against current live-game menus."
+    },
+    {
+      "id": "Q09",
+      "topic": "Resources",
+      "question": "Why avoid unpacking all saved resource items at once?",
+      "aliases": [],
+      "options": [
+        "Unnecessary resources may be exposed to raids",
+        "It increases phone brightness",
+        "It changes your alliance tag",
+        "It removes a YouTube bookmark"
+      ],
+      "answer": "Unnecessary resources may be exposed to raids",
+      "correct_index": 0,
+      "explanation": "Keeping unnecessary resources in item form can reduce exposure to attacks.",
+      "source": "https://boostroom.com/blog/ant-legion-for-the-swarm-beginner-guide-everything-you-need-to-know",
+      "verified": true,
+      "verification_basis": "Knowledge Arena source revision includes an explicit correct answer index and a source URL; not independently revalidated against current live-game menus."
+    },
+    {
+      "id": "Q10",
+      "topic": "Game version awareness",
+      "question": "What should you do when a video guide is from a much older game version?",
+      "aliases": [],
+      "options": [
+        "Assume all mechanics remain unchanged",
+        "Check the current in-game rules",
+        "Copy every lineup without reviewing it",
+        "Ignore all new updates"
+      ],
+      "answer": "Check the current in-game rules",
+      "correct_index": 1,
+      "explanation": "Older footage may be useful for fundamentals, but cannot verify current balance or features.",
+      "source": "https://boostroom.com/blog/ant-legion-for-the-swarm-beginner-guide-everything-you-need-to-know",
+      "verified": true,
+      "verification_basis": "Knowledge Arena source revision includes an explicit correct answer index and a source URL; not independently revalidated against current live-game menus."
+    },
+    {
+      "id": "Q11",
+      "topic": "Alliance coordination",
+      "question": "Why is communication useful before a major alliance event?",
+      "aliases": [],
+      "options": [
+        "To coordinate roles and available members",
+        "To replace game permissions",
+        "To unlock secret passwords",
+        "To prevent all opponent attacks automatically"
+      ],
+      "answer": "To coordinate roles and available members",
+      "correct_index": 0,
+      "explanation": "Alliance gameplay is cooperative, so clear coordination helps teams act together.",
+      "source": "https://play.google.com/store/apps/details?id=com.global.antgame",
+      "verified": true,
+      "verification_basis": "Knowledge Arena source revision includes an explicit correct answer index and a source URL; not independently revalidated against current live-game menus."
+    },
+    {
+      "id": "Q12",
+      "topic": "Combat",
+      "question": "Which activity is explicitly part of Ant Legion gameplay?",
+      "aliases": [],
+      "options": [
+        "Building rockets",
+        "Predator battles",
+        "Sailing ships",
+        "Cooking challenges"
+      ],
+      "answer": "Predator battles",
+      "correct_index": 1,
+      "explanation": "The game describes defending its colony from predators and rival swarms.",
+      "source": "https://play.google.com/store/apps/details?id=com.global.antgame",
+      "verified": true,
+      "verification_basis": "Knowledge Arena source revision includes an explicit correct answer index and a source URL; not independently revalidated against current live-game menus."
+    }
+  ]
 }

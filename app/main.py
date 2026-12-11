@@ -11,12 +11,16 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 import hmac
 import os
+import logging
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlite3 import IntegrityError
 from .database import connect, initialize_database
 from .maintenance import reconcile_stale_instances
 from .automation import router as automation_router
+from .emulator_scanner import WINDOWS_ONLY, launch_ldplayer_instance, scan_host_emulators
+
+_STARTUP_DISCOVERY_ATTEMPTED = False
 
 app = FastAPI(title='Monkey Bot API', version='0.6.0')
 app.include_router(automation_router)
@@ -82,7 +86,17 @@ app.add_middleware(
 
 @app.on_event('startup')
 def startup():
+    global _STARTUP_DISCOVERY_ATTEMPTED
     initialize_database()
+    # Discovery is best-effort and runs once per server process. TestClient can
+    # start the same app repeatedly inside one test process; rescanning Windows
+    # install roots on every client startup would be wasteful.
+    if WINDOWS_ONLY and not _STARTUP_DISCOVERY_ATTEMPTED:
+        _STARTUP_DISCOVERY_ATTEMPTED = True
+        try:
+            discover_and_register_instances()
+        except Exception:
+            logging.getLogger(__name__).exception("Startup emulator discovery failed")
 
 
 @app.on_event('startup')
@@ -193,12 +207,110 @@ def create_instance(payload: InstanceCreate):
                       VALUES(:id,:name,:provider,:region,:status,:endpoint,:created_at,:updated_at)''', record)
     return record
 
+def _instance_response(row):
+    item = dict(row)
+    console_path = item.pop('console_path', None)
+    item['can_launch'] = bool(
+        item.get('emulator_engine') == 'LDPlayer'
+        and item.get('emulator_index') is not None
+        and console_path
+        and Path(console_path).is_file()
+        and item.get('emulator_state') == 'stopped'
+    )
+    return item
+
+
+def discover_and_register_instances():
+    """Scan the local Windows host and idempotently sync discovered emulators."""
+    if not WINDOWS_ONLY:
+        return {'supported': False, 'discovered': 0, 'running': 0, 'stopped': 0, 'instances': []}
+    discovered = scan_host_emulators()
+    checked_at = now()
+    with connect() as db:
+        # Only scanner-managed records are changed. Absent records remain registered as stopped.
+        db.execute("""UPDATE android_instances
+            SET emulator_state='stopped',status='offline',updated_at=?
+            WHERE discovery_key IS NOT NULL""", (checked_at,))
+        for record in discovered:
+            existing = db.execute(
+                'SELECT id FROM android_instances WHERE discovery_key=?',
+                (record['discovery_key'],)
+            ).fetchone()
+            if existing:
+                db.execute("""UPDATE android_instances SET name=?,provider=?,status=?,
+                    endpoint=?,updated_at=?,emulator_engine=?,emulator_index=?,adb_port=?,
+                    emulator_state=?,console_path=? WHERE discovery_key=?""",
+                    (record['name'], record['provider'], record['status'],
+                     record.get('endpoint'), checked_at, record['emulator_engine'],
+                     record.get('emulator_index'), record.get('adb_port'),
+                     record['emulator_state'], record.get('console_path'),
+                     record['discovery_key']))
+            else:
+                db.execute("""INSERT INTO android_instances
+                    (id,name,provider,region,status,endpoint,created_at,updated_at,
+                     discovery_key,emulator_engine,emulator_index,adb_port,emulator_state,console_path)
+                    VALUES(?,?,?,NULL,?,?,?, ?,?,?,?,?,?,?)""",
+                    (str(uuid4()), record['name'], record['provider'], record['status'],
+                     record.get('endpoint'), checked_at, checked_at,
+                     record['discovery_key'], record['emulator_engine'],
+                     record.get('emulator_index'), record.get('adb_port'),
+                     record['emulator_state'], record.get('console_path')))
+        rows = db.execute('''SELECT id,name,provider,region,status,endpoint,host_id,created_at,
+            updated_at,last_seen_at,emulator_engine,emulator_index,adb_port,emulator_state,
+            console_path FROM android_instances WHERE discovery_key IS NOT NULL
+            ORDER BY provider,name,emulator_index''').fetchall()
+    instances = [_instance_response(row) for row in rows]
+    return {
+        'supported': True,
+        'discovered': len(discovered),
+        'running': sum(1 for row in discovered if row['emulator_state'] == 'running'),
+        'stopped': sum(1 for row in discovered if row['emulator_state'] == 'stopped'),
+        'instances': instances,
+    }
+
+
+@app.post('/api/instances/discover')
+def discover_instances():
+    try:
+        return discover_and_register_instances()
+    except Exception as exc:
+        logging.getLogger(__name__).exception("Emulator discovery failed")
+        raise HTTPException(500, 'Emulator discovery failed. Check the Monkey Bot host logs.') from exc
+
+
 @app.get('/api/instances')
 def list_instances():
     with connect() as db:
         rows = db.execute('''SELECT id,name,provider,region,status,endpoint,host_id,created_at,
-            updated_at,last_seen_at FROM android_instances ORDER BY created_at,name''')
-        return [dict(row) for row in rows]
+            updated_at,last_seen_at,emulator_engine,emulator_index,adb_port,emulator_state,
+            console_path FROM android_instances ORDER BY created_at,name''').fetchall()
+    return [_instance_response(row) for row in rows]
+
+
+@app.post('/api/instances/{instance_id}/launch')
+def launch_instance(instance_id: str):
+    with connect() as db:
+        row = db.execute('''SELECT id,name,emulator_engine,emulator_index,
+            console_path,emulator_state FROM android_instances WHERE id=?''',
+            (instance_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, 'Android emulator instance not found')
+    if row['emulator_state'] == 'running':
+        return {'id': instance_id, 'name': row['name'], 'launch_requested': False,
+                'emulator_state': 'running', 'status': 'online'}
+    if row['emulator_engine'] != 'LDPlayer' or row['emulator_index'] is None or not row['console_path']:
+        raise HTTPException(409, 'Launch is currently supported for discovered LDPlayer instances only.')
+    try:
+        launch_ldplayer_instance(row['console_path'], int(row['emulator_index']))
+    except (FileNotFoundError, ValueError) as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(500, 'LDPlayer could not be launched. Check the local host process logs.') from exc
+    with connect() as db:
+        db.execute("""UPDATE android_instances SET status='provisioning',
+            emulator_state='starting',updated_at=? WHERE id=?""", (now(), instance_id))
+    return {'id': instance_id, 'name': row['name'], 'launch_requested': True,
+            'emulator_state': 'starting', 'status': 'provisioning'}
 
 class InstanceStatusUpdate(BaseModel):
     status: Literal['planned', 'provisioning', 'online', 'offline', 'error']

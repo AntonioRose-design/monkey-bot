@@ -101,11 +101,31 @@ try {
         throw "Cloudflare Quick Tunnel did not return a URL. $details"
     }
 
+    # Build an auto-connect deep link. The token is only ever placed in the
+    # launch URL so AccountMaster can capture it into sessionStorage and remove
+    # it from the address bar immediately. It is shown only in this interactive
+    # terminal for reuse; do not write it to persistent logs or public channels.
+    $autoConnectUrl = 'https://accountmaster.pages.dev/?monkey_url=' +
+        [Uri]::EscapeDataString($tunnelUrl) + '&monkey_token=' +
+        [Uri]::EscapeDataString($env:MONKEY_BOT_API_TOKEN) + '#monkeybot'
+    $autoConnectOpened = $false
+    try {
+        Start-Process -FilePath $autoConnectUrl
+        $autoConnectOpened = $true
+    } catch {
+        Write-Warning 'Could not open Swarm Command automatically. Open https://accountmaster.pages.dev/#monkeybot manually.'
+    }
+
     Write-Host ''
     Write-Host 'MONKEY BOT IS ONLINE' -ForegroundColor Green
     Write-Host "Server URL: $tunnelUrl" -ForegroundColor Cyan
-    Write-Host 'Paste this URL into Swarm Command > Monkey Bot > Server URL.'
-    Write-Host 'The Bearer API token is already on your clipboard; paste it into the API token field.'
+    if ($autoConnectOpened) {
+        Write-Host 'Swarm Command auto-connect page opened.' -ForegroundColor Green
+    } else {
+        Write-Host 'Open Swarm Command > Monkey Bot and paste the Server URL and clipboard token.'
+    }
+    Write-Host "One-click auto-connect URL (contains your Bearer token): $autoConnectUrl" -ForegroundColor Cyan
+    Write-Host 'The Bearer API token is on your clipboard as a manual fallback; keep it private.'
     Write-Host 'Keep this PowerShell window open. Closing it stops the tunnel and API.'
     Write-Host "Logs: $logDir"
     Write-Host ''
