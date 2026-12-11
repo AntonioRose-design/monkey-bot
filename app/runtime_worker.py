@@ -39,11 +39,18 @@ def enqueue_due_tasks(current=None):
             active=db.execute("SELECT id FROM automation_tasks WHERE nest_id=? AND routine_key=? AND status IN ('queued','claimed','running') LIMIT 1",
                 (profile["nest_id"],profile["routine_key"])).fetchone()
             if active:continue
-            account=db.execute("SELECT id FROM accounts WHERE account_reference=? OR id=? LIMIT 1",(profile["nest_id"],profile["nest_id"])).fetchone()
-            if not account:continue
-            instance=db.execute("""SELECT i.id FROM assignments a JOIN android_instances i ON i.id=a.instance_id
-                JOIN network_guard_states ng ON ng.instance_id=i.id AND ng.connected=1 AND ng.checked_at>=?
-                WHERE a.account_id=? AND a.released_at IS NULL AND i.status='online' AND i.bot_enabled=1 ORDER BY a.assigned_at DESC LIMIT 1""",(fresh_after,account["id"],)).fetchone()
+            if str(profile["nest_id"]).startswith("instance:"):
+                instance_id=str(profile["nest_id"])[len("instance:"):]
+                instance=db.execute("""SELECT i.id FROM android_instances i
+                    JOIN network_guard_states ng ON ng.instance_id=i.id AND ng.connected=1 AND ng.checked_at>=?
+                    WHERE i.id=? AND i.emulator_engine='LDPlayer' AND i.status='online'
+                      AND i.bot_enabled=1 LIMIT 1""",(fresh_after,instance_id)).fetchone()
+            else:
+                account=db.execute("SELECT id FROM accounts WHERE account_reference=? OR id=? LIMIT 1",(profile["nest_id"],profile["nest_id"])).fetchone()
+                if not account:continue
+                instance=db.execute("""SELECT i.id FROM assignments a JOIN android_instances i ON i.id=a.instance_id
+                    JOIN network_guard_states ng ON ng.instance_id=i.id AND ng.connected=1 AND ng.checked_at>=?
+                    WHERE a.account_id=? AND a.released_at IS NULL AND i.status='online' AND i.bot_enabled=1 ORDER BY a.assigned_at DESC LIMIT 1""",(fresh_after,account["id"],)).fetchone()
             if not instance:continue
             db.execute("""INSERT INTO automation_tasks(id,nest_id,routine_key,instance_id,status,payload_json,attempt_count,max_attempts,created_at,updated_at,available_at)
                 VALUES(?,?,?,?, 'queued',?,0,3,?,?,?)""",
