@@ -121,6 +121,10 @@ EXPLORATION_PATHS = {
     **{label: ("Alliance", "Alliance Shop", label) for label in ALLIANCE_SHOP_TABS},
     **{label: ("Arena", mode, "Rank Reward", label) for mode in ARENA_MODES
        for label in ARENA_RANK_TABS},
+    **{mode: ("Arena", mode) for mode in ARENA_MODES},
+    "Arena": ("Arena",),
+    "Event Center": ("More", "Event Center"),
+    **{label: ("Arena", ARENA_MODES[0], "Rank Reward", label) for label in ARENA_RANK_TABS},
     **{label: ("More", "Event Center", tab) for tab in EVENT_CENTER_TABS},
     **{label: ("More", "Event Center", tab, event)
        for tab in EVENT_CENTER_TABS for event in EVENT_CENTER_NAMES},
