@@ -97,6 +97,31 @@ class AutoHarvesterTests(unittest.TestCase):
             self.assertNotEqual(first["fingerprint"], second["fingerprint"])
             self.assertEqual(worker.screens_harvested, 2)
 
+
+    def test_worker_pauses_without_emulator_and_does_not_spam_adb_offline_warnings(self):
+        class StopAfterOneWait:
+            def __init__(self):
+                self.stopped = False
+            def is_set(self):
+                return self.stopped
+            def wait(self, _seconds):
+                self.stopped = True
+                return True
+
+        with tempfile.TemporaryDirectory() as folder:
+            harvester = AutoHarvester(Path(folder))
+            worker = _Worker("instance-offline", "adb.exe", 5620, 2.0)
+            worker.stop_event = StopAfterOneWait()
+            harvester._workers[worker.instance_id] = worker
+            with patch.object(harvester, "_device_is_running", return_value=False), patch.object(harvester, "_capture_png") as capture, patch("app.auto_harvester.record_execution_log") as log:
+                harvester._run(worker)
+
+        capture.assert_not_called()
+        self.assertEqual(worker.state, "stopped")
+        messages = [call.args[3] for call in log.call_args_list if len(call.args) > 3]
+        self.assertTrue(any("paused" in message.lower() for message in messages))
+        self.assertFalse(any(call.args[2] == "WARN" for call in log.call_args_list if len(call.args) > 2))
+
     def test_capture_uses_requested_loopback_adb_serial_and_png_screencap(self):
         with tempfile.TemporaryDirectory() as folder:
             harvester = AutoHarvester(Path(folder))

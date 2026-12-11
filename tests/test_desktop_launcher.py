@@ -2,6 +2,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from subprocess import CompletedProcess, TimeoutExpired
 from unittest.mock import patch
 
 
@@ -50,6 +51,37 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         self.assertNotIn("test-token", url.split("#", 1)[0])
         self.assertIn("test-token%2B%2F", url)
 
+
+    def test_startup_auto_update_reports_new_short_commit_and_runs_ff_only_pull(self):
+        import app.desktop_launcher as launcher
+
+        completed = [
+            CompletedProcess(["git", "rev-parse", "--short", "HEAD"], 0, "abc1234\\n", ""),
+            CompletedProcess(["git", "pull", "--ff-only", "origin", "main"], 0, "Already up to date.\\n", ""),
+            CompletedProcess(["git", "rev-parse", "--short", "HEAD"], 0, "def5678\\n", ""),
+        ]
+        with patch("app.desktop_launcher.subprocess.run", side_effect=completed) as run:
+            commit_hash, update_status = launcher._auto_update_repository(Path("repo"))
+
+        self.assertEqual(commit_hash, "def5678")
+        self.assertEqual(update_status, "Up to Date")
+        self.assertEqual(run.call_args_list[1].args[0], ["git", "pull", "--ff-only", "origin", "main"])
+        self.assertEqual(run.call_args_list[1].kwargs["timeout"], 5)
+        self.assertIn("creationflags", run.call_args_list[1].kwargs)
+
+    def test_startup_auto_update_falls_back_to_cached_commit_when_offline(self):
+        import app.desktop_launcher as launcher
+
+        with patch("app.desktop_launcher.subprocess.run", side_effect=[
+            CompletedProcess(["git", "rev-parse", "--short", "HEAD"], 0, "abc1234\\n", ""),
+            TimeoutExpired(["git", "pull"], 5),
+        ]) as run:
+            commit_hash, update_status = launcher._auto_update_repository(Path("repo"))
+
+        self.assertEqual(commit_hash, "abc1234")
+        self.assertEqual(update_status, "Offline · Cached")
+        self.assertEqual(run.call_args_list[1].kwargs["timeout"], 5)
+
     def test_pythonw_missing_stdio_redirects_to_line_buffered_log_before_logging(self):
         import app.desktop_launcher as launcher
 
@@ -97,6 +129,14 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         self.assertIn("pywebview", requirements)
         self.assertIn("pytesseract", requirements)
         self.assertIn("frameless=True", launcher)
+        self.assertIn("_apply_windows_window_icon", launcher)
+        self.assertIn("monkeybot.ico", launcher)
+        self.assertIn("Up to Date", html)
+        self.assertIn("/api/desktop/build", html)
+        self.assertIn("scrollHeight-logPanel.scrollTop-logPanel.clientHeight<48", html)
+        self.assertIn("AUTO-SCROLL", html)
+        self.assertIn("/favicon.png", html)
+        self.assertIn("assets\\\\monkeybot.ico", shortcut_script)
         self.assertIn("--app=", launcher)
         self.assertIn("grid-template-columns:minmax(260px,310px) minmax(490px,1fr) minmax(330px,410px)", html)
         self.assertIn("#facc15", html)
