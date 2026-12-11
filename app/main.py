@@ -533,7 +533,8 @@ def start_instance_bot(instance_id: str):
 def stop_instance_bot(instance_id: str):
     """Cancel pending work and stop the matching local ADB runtime worker."""
     from .runtime_worker import stop_direct_runtime
-    stop_direct_runtime(instance_id)
+    if not stop_direct_runtime(instance_id, timeout=25.0):
+        raise HTTPException(409, "The direct ADB worker did not finish its current action; the emulator was not closed.")
     ts = now()
     with connect() as db:
         exists = db.execute("SELECT id FROM android_instances WHERE id=?", (instance_id,)).fetchone()
