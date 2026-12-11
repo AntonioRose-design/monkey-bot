@@ -134,6 +134,8 @@ CLICKABLE_LABELS.update({
     "battle": "Battle",
     "start": "Start",
     "exchange": "Exchange",
+    "redeem": "Redeem",
+    "get": "Get",
     "token": "Token",
     "tokens": "Tokens",
     "coin": "Coin",
