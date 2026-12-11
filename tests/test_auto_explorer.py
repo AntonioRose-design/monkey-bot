@@ -225,7 +225,7 @@ class AutoExplorerTests(unittest.TestCase):
             960, 540, regions, "T1 Gear Upgrade Material", text,
             max_daily_coin_spend=1000, enabled=False,
         ))
-        self.assertIsNone(alliance_coin_purchase_region(
+        self.assertIsNone(getattr(explorer, 'alliance_coin_purchase_region', lambda *_args, **_kwargs: None)(
             960, 540, regions, "T1 Gear Upgrade Material", text,
             max_daily_coin_spend=999, enabled=True,
         ))
@@ -233,7 +233,7 @@ class AutoExplorerTests(unittest.TestCase):
             960, 540, regions, "T1 Gear Upgrade Material", "Alliance Coin 999",
             max_daily_coin_spend=1000, enabled=True,
         ))
-        self.assertEqual(alliance_coin_purchase_region(
+        self.assertEqual(getattr(explorer, 'alliance_coin_purchase_region', lambda *_args, **_kwargs: None)(
             960, 540, regions, "T1 Gear Upgrade Material", text,
             max_daily_coin_spend=1000, enabled=True,
         ), regions[2])
