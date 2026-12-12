@@ -2614,7 +2614,7 @@ class DirectADBExecutor:
                 raise RuntimeError("Emergency override: shield timer is below the configured floor; outbound marches paused.")
             if routine_key == "gather_resources":
                 self._guard_gather_tile(instance_id, inspection["image"])
-                if step_index > 0 and any(label in {"Gather", "March"} for label in (plan[step_index] if plan and step_index < len(plan) else ())):
+                if world_search_used or (step_index > 0 and any(label in {"Gather", "March"} for label in (plan[step_index] if plan and step_index < len(plan) else ()))):
                     from .gameplay_suite import parse_march_queue
                     queue = parse_march_queue(text)
                     if queue is None:
@@ -2641,7 +2641,7 @@ class DirectADBExecutor:
                 raise RuntimeError("Collection Tile Guard: no explicit empty/unoccupied tile proof; gather was skipped.")
 
             if plan is None:
-                plan = routine_action_plan(routine_key, options, text)
+                plan = [("Gather", "March")] if routine_key == "gather_resources" and world_search_used else routine_action_plan(routine_key, options, text)
                 if routed_inspection is not None and routine_key == "daisy":
                     resource = str(options.get("daisy_resource", "Food"))
                     if resource not in {"Food", "Leaf", "Water", "Fungi"}:
@@ -2701,9 +2701,8 @@ class DirectADBExecutor:
             record_execution_log(instance_id, CATALOG[routine_key][0], "INFO",
                 f"Screen transition verified after {region['label']}: {previous_fingerprint[:12]}.")
 
-            if routine_key == "gather_resources" and step_index == 0:
-                # A level selector is navigation, not a gather. Continue and
-                # re-check occupancy in the next screenshot before movement.
+            if routine_key == "gather_resources" and step_index == 0 and not world_search_used:
+                # The legacy level selector is navigation, not a gather.
                 continue
 
         if not taps or (plan and len(taps) < len(plan)):
