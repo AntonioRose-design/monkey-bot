@@ -33,8 +33,6 @@ BLOCKED_EVENT_LABELS = frozenset({
 })
 EVENT_PAID_SURFACE_PATTERNS = (
     r"\b(?:buy|purchase|spend)\b.{0,45}\b(?:diamonds?|gems?|hammer|attempt)\b",
-    r"\b(?:hammer|attempts?)\s*\+\s*\d*\b",
-    r"\+\s*(?:hammer|attempts?)\b",
 )
 
 

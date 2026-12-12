@@ -139,6 +139,7 @@ EXACT_UI_LABELS = (
     "Lucky Gold Egg", "Lucky Gold Egg Pass", "Wish Reward", "Hammers", "Hammer",
     "Egg", "Gold Egg", "Skip Animation", "Aggression", "Daily Quest",
     "Advanced Quest", "Quest", "Reward", "Keys", "Open", "Objective", "Rewards",
+    "Daily Quest", "Advanced Quest", "Quest", "Reward", "Rewards", "Daily Quests", "Objective", "Phase 1", "Phase 2", "Phase 3", "Phase 4", "Phase 5", "Phase 6", "Phase 7", "Phase 8", "Phase 9", "Phase 10", "Alliance Pts Reward", "Alliance Points Reward",
 
     "T1 Gear Upgrade Material", "5-min Speed ↑",
     "Legacy", "Odyssey", "Common", "Exclusively", "Make",

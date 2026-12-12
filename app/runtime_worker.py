@@ -1879,14 +1879,17 @@ class DirectADBExecutor:
     def _event_safe_tap(
         self, instance_id: str, routine: str, adb_path: str, adb_serial: str,
         inspection: dict, region: dict, taps: list[dict], stop_event=None,
-        *, allow_wish_plus: bool = False,
+        *, allow_wish_plus: bool = False, allow_intro_confirm: bool = False,
     ) -> dict:
         from .event_center_suite import (
             BLOCKED_EVENT_LABELS, event_paid_surface_reason, event_safe_context_text,
         )
         label = str(region.get("label") or "").strip()
-        is_wish_slot_plus = allow_wish_plus and label in {"+", "＋", "Plus"}
-        if (label in BLOCKED_EVENT_LABELS and not is_wish_slot_plus) or (label in {"+", "＋", "Plus"} and not is_wish_slot_plus):
+        raw_text = str(inspection.get("text") or "")
+        is_wish_slot_plus = allow_wish_plus and label in {"+", "＋", "Plus"} and "Wish Reward" in raw_text
+        is_intro_confirm = allow_intro_confirm and label == "Confirm" and re.search(r"\bIntro\b", raw_text, re.IGNORECASE)
+        if ((label in BLOCKED_EVENT_LABELS and not (is_wish_slot_plus or is_intro_confirm))
+                or (label in {"+", "＋", "Plus"} and not is_wish_slot_plus)):
             raise RuntimeError(f"Event Center hard block: paid or prohibited control '{label}' was not tapped.")
         safe_inspection = dict(inspection)
         safe_text = event_safe_context_text(str(inspection.get("text") or ""))
@@ -2238,6 +2241,7 @@ class DirectADBExecutor:
             if close is not None:
                 inspection = self._event_safe_tap(
                     instance_id, routine, adb_path, adb_serial, inspection, close, taps, stop_event,
+                    allow_intro_confirm=True,
                 )
                 dismissed += 1
         wish = self._best_region(inspection, ("Wish Reward",))
