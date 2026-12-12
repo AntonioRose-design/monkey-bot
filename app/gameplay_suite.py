@@ -274,9 +274,7 @@ def execute_shield_inventory(executor, instance, options, adb_path, adb_serial, 
     if use is None:
         raise RuntimeError(f"{selected} is owned, but its same-row Use button was not OCR-confirmed. No action taken.")
     if re.search(r"\bBuy\s*&\s*Use\b|\bBuy and Use\b", text, re.IGNORECASE):
-        # The button is never selected from a purchase row, even if inventory text is present.
-        if not re.search(re.escape(selected) + r".{0,20}\bUse\b", text, re.IGNORECASE):
-            raise RuntimeError("Buy & Use surface detected; inventory-only shield use blocked.")
+        raise RuntimeError("Buy & Use surface detected; inventory-only shield use blocked.")
     before = remaining
     after = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, use, taps, stop_event)
     renewed = shield_timer_seconds(_text(after))
@@ -287,6 +285,15 @@ def execute_shield_inventory(executor, instance, options, adb_path, adb_serial, 
     return {"executor": "windows_adb_inventory_shield", "verified": True,
             "shield_item_used": selected, "inventory": inventory,
             "shield_seconds_remaining": renewed, "diamond_spend": 0, "taps": taps}
+
+
+def _close_modal_if_present(executor, instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event=None):
+    close = executor._best_region(inspection, ("Close X",))
+    if close is None:
+        return inspection
+    return executor._tap_verified_region(
+        instance_id, routine, adb_path, adb_serial, inspection, close, taps, stop_event,
+    )
 
 
 def _wheat_balance(screen_text: str) -> int | None:
@@ -322,6 +329,7 @@ def execute_adventure(executor, instance, options, adb_path, adb_serial, stop_ev
             claim = executor._best_region(inspection, ("Claim",))
             if claim is not None and not diamond_guard(_text(inspection)):
                 inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, claim, taps, stop_event)
+                inspection = _close_modal_if_present(executor, instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event)
     if options.get("claim_exchange_free_speedup") is True or options.get("buy_regal_egg_with_wheat") is True or options.get("buy_superior_egg_with_wheat") is True:
         shop = executor._best_region(inspection, ("Adventure Exchange Shop", "Exchange Shop"))
         if shop is not None:
@@ -334,6 +342,7 @@ def execute_adventure(executor, instance, options, adb_path, adb_serial, stop_ev
                 )
                 if speed is not None and re.search(r"Remaining\s*:\s*1\b|1\s*remaining", _text(inspection), re.IGNORECASE):
                     inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, speed, taps, stop_event)
+                inspection = _close_modal_if_present(executor, instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event)
             # Optional egg purchases are wheat-only and require both a readable balance
             # and the exact item/price row. No premium-currency prompt is ever accepted.
             balance = _wheat_balance(_text(inspection))
@@ -411,6 +420,7 @@ def execute_hatchery(executor, instance, options, adb_path, adb_serial, stop_eve
         remaining = int(options.get(count_key, 0) or 0)
         if free is not None and remaining > 0:
             inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, free, taps, stop_event)
+            inspection = _close_modal_if_present(executor, instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event)
             completed.append(tab)
         elif options.get("hatch_owned_eggs") is True:
             owned = re.search(r"\bowned\s+eggs?\s*[:=]?\s*(\d+)\b", _text(inspection), re.IGNORECASE)
@@ -436,6 +446,7 @@ def execute_mechanical_workshop(executor, instance, options, adb_path, adb_seria
         idle = executor._find_same_row_action(inspection, ("Idle Rewards", "Idle Reward"), ("Claim",))
         if options.get("claim_test_facility_idle_rewards") is True and idle is not None:
             inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, idle, taps, stop_event)
+            inspection = _close_modal_if_present(executor, instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event)
             completed.append("Test Facility idle rewards")
         if options.get("use_free_test_facility_speedups") is True:
             for _ in range(3):
@@ -550,20 +561,21 @@ def execute_insect_farm(executor, instance, options, adb_path, adb_serial, stop_
     if options.get("hatch_eggs") is True and hatch_eggs is not None:
         inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, hatch_eggs, taps, stop_event)
         empty_plot = executor._find_same_row_action(inspection, ("Empty Plot", "Empty Nest", "Choose an Egg to Hatch"), ("+", "Add"))
-        if empty_plot is not None:
+        opened_empty_plot = empty_plot is not None
+        if opened_empty_plot:
             inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, empty_plot, taps, stop_event)
         quality = str(options.get("insect_quality", "All"))
         unit = str(options.get("insect_unit", "All"))
-        if quality != "All":
+        if quality != "All" and opened_empty_plot:
             choice = executor._best_region(inspection, (quality,))
             if choice is not None:
                 inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, choice, taps, stop_event)
-        if unit != "All":
+        if unit != "All" and opened_empty_plot:
             choice = executor._best_region(inspection, (unit,))
             if choice is not None:
                 inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, choice, taps, stop_event)
         duration = str(options.get("preferred_egg_duration", "2h"))
-        if explicit_owned_egg_count(_text(inspection), duration) > 0:
+        if opened_empty_plot and explicit_owned_egg_count(_text(inspection), duration) > 0:
             egg = executor._best_region(inspection, (duration, duration + " Egg"))
             if egg is not None:
                 inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, egg, taps, stop_event)
@@ -618,7 +630,7 @@ def execute_mantis_gathering(executor, instance, options, adb_path, adb_serial, 
         raise RuntimeError("Mantis Cave floor must be between Lv. 1 (Safe) and Lv. 10.")
     floor_region = None
     for _ in range(6):
-        floor_region = executor._best_region(inspection, (f"Lv. {floor}", f"Lv.{floor}", f"Floor {floor}"))
+        floor_region = executor._best_region(inspection, (f"Lv. {floor} (Safe)" if floor == 1 else f"Lv. {floor}", f"Lv.{floor}", f"Floor {floor}"))
         if floor_region is not None:
             break
         scrolled = executor._safe_swipe_page(instance_id, routine, adb_path, adb_serial, inspection, stop_event)
