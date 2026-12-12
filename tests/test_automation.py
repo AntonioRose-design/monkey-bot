@@ -108,7 +108,7 @@ class AutomationTests(unittest.TestCase):
             self.assertEqual(preview.format,"JPEG")
             self.assertEqual(preview.size,(640,360))
 
-    def test_catalog_contains_all_28_safe_defaults(self):
+    def test_catalog_contains_all_36_routine_defaults(self):
         result=self.client.get("/api/nests/nest-1/routines",headers=self.headers)
         self.assertEqual(result.status_code,200);self.assertEqual(result.json()["routine_count"],36)
         by_key={x["routine_key"]:x for x in result.json()["routines"]}
@@ -349,7 +349,7 @@ class AutomationTests(unittest.TestCase):
                     safe_options(key, options)
                 self.assertEqual(getattr(caught.exception, "status_code", None), 422)
 
-    def test_unassigned_ldplayer_can_load_and_save_its_own_28_routine_profile(self):
+    def test_unassigned_ldplayer_can_load_and_save_its_own_36_routine_profile(self):
         instance=self.client.post("/api/instances",headers=self.headers,json={"name":"[LD9] Ants052026"}).json()
         with connect() as db:
             db.execute("""UPDATE android_instances SET emulator_engine='LDPlayer',
@@ -376,7 +376,7 @@ class AutomationTests(unittest.TestCase):
         self.assertTrue(routine["enabled"])
         self.assertEqual(routine["cooldown_hours"],6)
 
-    def test_non_ldplayer_instance_can_load_and_save_its_own_28_routine_profile(self):
+    def test_non_ldplayer_instance_can_load_and_save_its_own_36_routine_profile(self):
         instance = self.client.post(
             "/api/instances", headers=self.headers, json={"name": "SM-G973N"},
         ).json()
