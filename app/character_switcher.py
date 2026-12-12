@@ -399,7 +399,7 @@ class CharacterSwitcher:
                 )
                 matches = [
                     card for card in parsed["cards"]
-                    if card["game_state"].casefold() == target_state.casefold()
+                    if card["game_state"] == target_state
                     and card["character_name"] == target_name
                 ]
                 if len(matches) > 1:
