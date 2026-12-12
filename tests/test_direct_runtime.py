@@ -17,6 +17,10 @@ from app.runtime_worker import (
     routine_action_plan,
     shield_timer_seconds,
     tile_is_verified_empty,
+    routine_talent_tree,
+    parse_compact_amount,
+    parse_upgrade_resource_requirements,
+    building_upgrade_precheck,
 )
 from app.rotation_scheduler import RotationScheduler
 
@@ -127,6 +131,72 @@ class DirectRuntimeSafetyTests(unittest.TestCase):
             routine_action_plan("gather_resources", {"preferred_tile_level": 7, "collection_tile_guard": True}),
             [("Level 7",), ("Gather", "March")],
         )
+
+    def test_talent_task_mapping_matches_economy_balance_and_combat_categories(self):
+        self.assertEqual(routine_talent_tree("building_upgrading"), "Economy")
+        self.assertEqual(routine_talent_tree("research"), "Economy")
+        self.assertEqual(routine_talent_tree("gather_resources"), "Economy")
+        self.assertEqual(routine_talent_tree("train_ants"), "Balance")
+        self.assertEqual(routine_talent_tree("heal_wounded"), "Balance")
+        for key in ("hunt_predator", "host_rally", "join_rally", "arena", "dark_cavern"):
+            with self.subTest(routine=key):
+                self.assertEqual(routine_talent_tree(key), "Combat")
+        self.assertIsNone(routine_talent_tree("daily_login_rewards"))
+
+    def test_compact_upgrade_amount_parser_handles_kmb_and_rejects_ambiguous_values(self):
+        self.assertEqual(parse_compact_amount("1.2K"), 1200)
+        self.assertEqual(parse_compact_amount("3.4M"), 3_400_000)
+        self.assertEqual(parse_compact_amount("2B"), 2_000_000_000)
+        self.assertEqual(parse_compact_amount("12,345"), 12345)
+        self.assertIsNone(parse_compact_amount("1.2M gold"))
+        self.assertIsNone(parse_compact_amount("—"))
+
+    def test_building_upgrade_precheck_requires_all_base_resources_and_visible_special_materials(self):
+        text = (
+            "Food: 1.2M/1M Leaf: 600K/500K Water: 400K/300K Fungus: 12K/10K "
+            "Queen Blueprint: 3/2 Battle Badge: 2/1 Mutant Spore: 5/3"
+        )
+        parsed = parse_upgrade_resource_requirements(text)
+        self.assertTrue(parsed["complete"])
+        self.assertEqual(parsed["requirements"]["Queen Blueprint"], {"have": 3, "need": 2})
+        self.assertEqual(parsed["requirements"]["Battle Badge"], {"have": 2, "need": 1})
+        self.assertEqual(parsed["requirements"]["Mutant Spore"], {"have": 5, "need": 3})
+        self.assertEqual(
+            parse_upgrade_resource_requirements(
+                "Food: 500K/1M Leaf: 600K/500K Water: 400K/300K Fungus: 12K/10K"
+            )["shortages"],
+            ["Food"],
+        )
+        self.assertIn(
+            "Queen Blueprint",
+            parse_upgrade_resource_requirements(
+                "Food: 1M/1M Leaf: 1M/1M Water: 1M/1M Fungus: 1M/1M Queen Blueprint"
+            )["missing"],
+        )
+
+    def test_building_upgrade_precheck_fails_closed_when_color_is_red_or_unverified(self):
+        from PIL import Image
+        resources = ("Food", "Leaf", "Water", "Fungus", "Queen Blueprint")
+        text = (
+            "Food: 1.2M/1M Leaf: 600K/500K Water: 400K/300K Fungus: 12K/10K "
+            "Queen Blueprint: 3/2"
+        )
+        regions = [
+            {"label": label, "left": 0, "top": index * 32, "width": 60, "height": 16, "confidence": 99}
+            for index, label in enumerate(resources)
+        ]
+        image = Image.new("RGB", (240, 180), "black")
+        clean = building_upgrade_precheck(text, image, regions)
+        self.assertTrue(clean["ok"], clean)
+        for x in range(8, 32):
+            for y in range(66, 70):
+                image.putpixel((x, y), (255, 0, 0))
+        red = building_upgrade_precheck(text, image, regions)
+        self.assertFalse(red["ok"])
+        self.assertIn("Water", red["red_shortages"])
+        unverified = building_upgrade_precheck(text, image, regions[:-1])
+        self.assertFalse(unverified["ok"])
+        self.assertIn("Queen Blueprint", unverified["unverified_color"])
 
     def test_train_ants_auto_tier_selects_highest_visible_unlocked_tier(self):
         executor=DirectADBExecutor(harvester=object())
