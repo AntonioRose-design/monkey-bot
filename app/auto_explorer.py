@@ -70,6 +70,7 @@ BUILDING_CATALOG = (
     ("Honey Jar", 1),
     ("Stash", 1),
     ("Merchant", 1),
+    ("Bazaar", 1),
     ("Dark Cavern", 1),
     ("Adventure", 1),
     ("Arena", 1),
