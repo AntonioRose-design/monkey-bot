@@ -166,6 +166,9 @@ class AutomationTests(unittest.TestCase):
         self.assertTrue(building["require_resource_precheck"])
         self.assertTrue(building["block_diamond_instant_upgrade"])
         self.assertFalse(building["upgrade_building_honor_level"])
+        self.assertIn("Bazaar", BUILDING_UPGRADE_TARGETS)
+        self.assertIn("Insect Farm", BUILDING_UPGRADE_TARGETS)
+        self.assertEqual(len(BUILDING_UPGRADE_TARGETS), 35)
         with self.assertRaises(HTTPException):
             safe_options("building_upgrading", {"building_priority": ["Queen", "Not a Nest Building"]})
         with self.assertRaises(HTTPException):
