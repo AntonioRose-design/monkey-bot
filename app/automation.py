@@ -7,6 +7,7 @@ import hmac
 import json
 import re
 import unicodedata
+from difflib import SequenceMatcher
 from pathlib import Path
 from datetime import datetime,timedelta,timezone
 from typing import Any,Literal
@@ -190,11 +191,11 @@ class RoutineRule(BaseModel):
     cooldown_hours:int=Field(default=24,ge=0,le=720)
     sub_options:dict[str,Any]=Field(default_factory=dict)
 class RoutineUpdate(BaseModel):
-    routines:list[RoutineRule]=Field(default_factory=list,max_length=31)
+    routines:list[RoutineRule]=Field(default_factory=list,max_length=32)
     execution_rules:dict[str,Any]|None=None
-    routine_order:list[str]|None=Field(default=None,max_length=31)
+    routine_order:list[str]|None=Field(default=None,max_length=32)
 class RoutineOrderUpdate(BaseModel):
-    routine_order:list[str]=Field(min_length=1,max_length=31)
+    routine_order:list[str]=Field(min_length=1,max_length=32)
 class ExecutionRulesUpdate(BaseModel):
     execution_rules:dict[str,Any]
 class RoutineCloneInput(BaseModel):
@@ -402,6 +403,41 @@ def normalize_quiz_text(value:str)->str:
     value=re.sub(r"[^\w\s]"," ",value,flags=re.UNICODE)
     return " ".join(value.split())
 
+def quiz_question_similarity(left: str, right: str) -> float:
+    """Conservative normalized OCR similarity in [0, 1]; callers enforce 0.80."""
+    a=normalize_quiz_text(left)
+    b=normalize_quiz_text(right)
+    if not a or not b:
+        return 0.0
+    if a==b:
+        return 1.0
+    sequence=SequenceMatcher(None,a,b,autojunk=False).ratio()
+    left_tokens=set(a.split())
+    right_tokens=set(b.split())
+    overlap=(2*len(left_tokens & right_tokens)/max(1,len(left_tokens)+len(right_tokens)))
+    return max(sequence,overlap)
+
+
+def _unique_verified_quiz_match(question: str, entries: list[dict], threshold: float=0.80):
+    """Pick one unambiguous best entry; never break close scores by file order."""
+    ranked=[]
+    for entry in entries:
+        candidates=[entry.get("question",""),*(entry.get("aliases") or [])]
+        score=max(
+            (quiz_question_similarity(question,value)
+             for value in candidates if isinstance(value,str)),
+            default=0.0,
+        )
+        if score>=threshold:
+            ranked.append((score,entry))
+    ranked.sort(key=lambda item:item[0],reverse=True)
+    if not ranked:
+        return None
+    if len(ranked)>1 and ranked[0][0]-ranked[1][0]<0.05:
+        return None
+    return ranked[0]
+
+
 def load_quiz_bank():
     try:
         data=json.loads(QUIZ_ANSWER_BANK.read_text(encoding='utf-8'))
@@ -410,25 +446,18 @@ def load_quiz_bank():
         return {"bank_status":"unavailable","entries":[]}
 
 def lookup_verified_quiz_entry(question: str):
-    """Return a unique exact verified quiz entry, including its options and answer index."""
-    needle = normalize_quiz_text(question)
+    """Return a unique >=80% verified quiz match with options and a valid answer index."""
+    needle=normalize_quiz_text(question)
     if not needle:
         return None
-    matches = []
-    for entry in load_quiz_bank().get("entries", []):
-        if not isinstance(entry, dict) or entry.get("verified") is not True:
-            continue
-        candidates = [entry.get("question", ""), *(entry.get("aliases") or [])]
-        candidate_questions = {
-            normalize_quiz_text(value)
-            for value in candidates if isinstance(value, str)
-        }
-        if any(candidate and (needle == candidate or candidate in needle)
-               for candidate in candidate_questions):
-            matches.append(entry)
-    if len(matches) != 1:
+    verified=[
+        entry for entry in load_quiz_bank().get("entries",[])
+        if isinstance(entry,dict) and entry.get("verified") is True
+    ]
+    match=_unique_verified_quiz_match(needle,verified,threshold=0.80)
+    if match is None:
         return None
-    entry = matches[0]
+    confidence,entry=match
     options = entry.get("options")
     correct_index = entry.get("correct_index")
     if (
@@ -444,6 +473,7 @@ def lookup_verified_quiz_entry(question: str):
         **entry,
         "options": [str(option) for option in options],
         "correct_index": correct_index,
+        "match_confidence": round(confidence,4),
     }
 
 @router.get("/api/quiz/status")
@@ -482,30 +512,25 @@ def quiz_lookup(payload: QuizLookupInput):
             "verified_count": verified_count,
             "require_human_confirmation": False,
         }
-    matches = []
-    for entry in verified_entries:
-        candidates = [entry.get("question", ""), *(entry.get("aliases") or [])]
-        if any(
-            normalize_quiz_text(value) == needle
-            for value in candidates if isinstance(value, str)
-        ):
-            matches.append(entry)
-    if len(matches) != 1:
+    best=_unique_verified_quiz_match(needle,verified_entries,threshold=0.80)
+    if best is None:
         return {
             "matched": False,
-            "status": "ambiguous" if matches else "no_match",
+            "status": "no_match" if not verified_entries else "ambiguous_or_below_threshold",
             "answer": None,
+            "confidence_threshold": 0.80,
             "bank_status": bank.get("bank_status", "unknown"),
             "verified_count": verified_count,
             "require_human_confirmation": False,
         }
-    match = matches[0]
+    confidence,match=best
     # The public lookup remains useful for older verified bank entries that
     # only store question/answer. The Katydid executor uses the stricter
     # lookup_verified_quiz_entry helper which requires the answer options/index.
     return {
         "matched": True,
-        "status": "exact_match",
+        "status": "exact_match" if confidence>=0.999 else "fuzzy_match",
+        "match_confidence": round(confidence,4),
         "question": match.get("question"),
         "answer": match.get("answer"),
         "options": match.get("options") if isinstance(match.get("options"), list) else None,
