@@ -626,6 +626,7 @@ const optionLabels={
  auto_switch_by_task:'Auto-Switch Talent Tree by Task',
  unlocked_preset_only:'Unlocked Talent Presets / free reset items only • LOCKED',
  water_back_visitors_daily:'Water Back Visitors Daily',
+ free_water_harvest_enabled:'Free Water / Harvest Peanut',
  feed_food:'Feed Food',
  give_water:'Give Water',
  sun_bask:'Sun / Bask',
@@ -682,6 +683,8 @@ const optionLabels={
  collect_free_checkins_only:'Collect free daily check-ins only • LOCKED'
 };
 function optionControl(routine,key,value){
+ if(routine.routine_key==='snail'&&['claim_available_only','avoid_premium_purchases'].includes(key))return '';
+ if(routine.routine_key==='peanut'&&['claim_free_rewards_only','block_paid_actions'].includes(key))return '';
  const label=optionLabels[key]||key.replaceAll('_',' ');
  const locked=lockedOptions.has(key);
  if(typeof value==='boolean')return '<label class="option"><input type="checkbox" data-option="'+esc(key)+'" '+(value?'checked':'')+(locked?' disabled':'')+'> '+esc(label)+(locked?' • LOCKED':'')+'</label>';
