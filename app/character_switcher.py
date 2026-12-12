@@ -326,6 +326,12 @@ class CharacterSwitcher:
                 inspection["image"].width, inspection["image"].height,
                 inspection["image"],
             )
+            if parsed["incomplete_states"]:
+                unresolved = ", ".join(parsed["incomplete_states"][:8])
+                raise RuntimeError(
+                    "Character discovery stopped: OCR could not verify complete State, Character Name, and Queen Level fields for "
+                    + unresolved + ". The previously saved roster was left untouched."
+                )
             for card in parsed["cards"]:
                 identity = (card["game_state"], card["character_name"])
                 if identity not in discovered:
