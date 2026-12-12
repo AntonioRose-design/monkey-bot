@@ -1162,6 +1162,12 @@ async function launchAndRun(id){
  try{
   const queue=await api('/api/instances/'+encodeURIComponent(id)+'/start-bot',{method:'POST'});
   byId('queueNotice').textContent=queue.message||('Queued '+queue.queued_count+' routine(s).');
+  if(queue.character_rotation){
+   byId('queueSummary').textContent='Ordered character rotation • '+queue.character_count+' selected character(s) • top-to-bottom execution.';
+   await refreshRotationStatus();
+   toast('Ant Legion is open. Ordered character rotation started for '+queue.character_count+' character(s).');
+   return;
+  }
   byId('queueSummary').textContent=queue.queued_count+' due routine(s) queued. '+(queue.execution_started?'Direct Windows ADB runtime is active.':'External-agent queue mode is active.');
   toast(queue.execution_started?'Ant Legion is open. Direct ADB runtime started.':'Ant Legion is open. '+queue.queued_count+' routine(s) queued.');
  }catch(error){
