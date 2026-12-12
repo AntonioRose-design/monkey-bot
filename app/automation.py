@@ -95,7 +95,7 @@ CATALOG={
     "superior_free_hatches":1,"hatch_owned_eggs":False,
 }),
 "train_ants":("Train Ants","Ants & Troops",{"avoid_premium_speedups":True,"melee_barracks_enabled":True,"melee_barracks_tier":"Highest Unlocked (Auto)","ranged_barracks_enabled":True,"ranged_barracks_tier":"Highest Unlocked (Auto)","haste_barracks_enabled":True,"haste_barracks_tier":"Highest Unlocked (Auto)","mover_barracks_enabled":True,"mover_barracks_tier":"Highest Unlocked (Auto)"}),
-"heal_wounded":("Heal Wounded","Ants & Troops",{"healing_pool_only":True,"block_diamond_spend":True,"help_alliance_after_heal":True}),
+"heal_wounded":("Heal Wounded","Ants & Troops",{"healing_pool_only":True,"block_diamond_spend":True,"help_alliance_after_heal":True,"auto_use_bag_resource_boxes":True,"queen_cavern_enabled":True}),
 "daisy":("Daisy","Ants & Troops",{"claim_free_rewards_only":True,"daisy_resource":"Food"}),
 "snail":("Snail","Ants & Troops",{
     "claim_available_only":True,"avoid_premium_purchases":True,
@@ -585,7 +585,7 @@ def safe_options(key,supplied):
         "insect_farm":("block_diamond_spend","skip_animation"),
         "mantis_gathering":("prefer_empty_tiles","block_occupied_limbs"),
         "snail":("claim_available_only","avoid_premium_purchases","claim_foster_milestones"),
-        "heal_wounded":("healing_pool_only","block_diamond_spend","help_alliance_after_heal"),
+        "heal_wounded":("healing_pool_only","block_diamond_spend","help_alliance_after_heal","auto_use_bag_resource_boxes"),
         "dark_cavern":("avoid_premium_purchases","skip_checkbox_required","npc_army_only","clear_completed_trials","repeat_victory_floors"),
         "honey_jar":("claim_matured_deposit","block_svip_card"),
         "merchant":("block_diamond_spend",),
