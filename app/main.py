@@ -76,7 +76,7 @@ def _load_runtime_dotenv() -> None:
             os.environ[key] = parsed_value
 
 
-DEFAULT_DISCORD_REDIRECT_URI = "http://127.0.0.1:8000/api/auth/discord/callback"
+DEFAULT_DISCORD_REDIRECT_URI = "http://localhost:8000/api/auth/discord/callback"
 
 
 def _configure_discord_redirect_uri() -> str:

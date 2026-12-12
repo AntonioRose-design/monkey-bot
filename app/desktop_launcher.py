@@ -122,10 +122,10 @@ from urllib.parse import quote, urlparse
 from .process_utils import popen_hidden, run_hidden
 from .beta_auth import DEFAULT_BETA_ACCESS_KEY
 
-HOST = "127.0.0.1"
+HOST = "localhost"
 PORT = 8000
 BASE_URL = f"http://{HOST}:{PORT}"
-DEFAULT_DISCORD_REDIRECT_URI = "http://127.0.0.1:8000/api/auth/discord/callback"
+DEFAULT_DISCORD_REDIRECT_URI = "http://localhost:8000/api/auth/discord/callback"
 DISCORD_CALLBACK_PATH = "/api/auth/discord/callback"
 _WINDOW_ICON_HANDLE = None
 
