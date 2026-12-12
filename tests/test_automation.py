@@ -153,9 +153,11 @@ class AutomationTests(unittest.TestCase):
             safe_options("heal_wounded", {"auto_use_bag_resource_boxes": False})
 
     def test_ant_legion_exact_building_catalog_and_zero_diamond_guards(self):
-        self.assertEqual(len(BUILDING_UPGRADE_TARGETS), 33)
-        self.assertEqual(len(set(BUILDING_UPGRADE_TARGETS)), 33)
+        self.assertEqual(len(BUILDING_UPGRADE_TARGETS), 35)
+        self.assertEqual(len(set(BUILDING_UPGRADE_TARGETS)), 35)
         self.assertIn("Vault", BUILDING_UPGRADE_TARGETS)
+        self.assertIn("Bazaar", BUILDING_UPGRADE_TARGETS)
+        self.assertIn("Insect Farm", BUILDING_UPGRADE_TARGETS)
         self.assertIn("Mechanical Scorpion", BUILDING_UPGRADE_TARGETS)
         self.assertIn("Beast Den", BUILDING_UPGRADE_TARGETS)
         building = safe_options("building_upgrading", {})
@@ -163,6 +165,7 @@ class AutomationTests(unittest.TestCase):
         self.assertTrue(building["auto_follow_queen_prerequisites"])
         self.assertTrue(building["require_resource_precheck"])
         self.assertTrue(building["block_diamond_instant_upgrade"])
+        self.assertFalse(building["upgrade_building_honor_level"])
         with self.assertRaises(HTTPException):
             safe_options("building_upgrading", {"building_priority": ["Queen", "Not a Nest Building"]})
         with self.assertRaises(HTTPException):
@@ -171,6 +174,11 @@ class AutomationTests(unittest.TestCase):
             safe_options("building_upgrading", {"block_diamond_instant_upgrade": False})
         with self.assertRaises(HTTPException):
             safe_options("building_upgrading", {"auto_follow_queen_prerequisites": False})
+
+    def test_optional_honor_level_toggle_is_available_but_disabled_by_default(self):
+        building = safe_options("building_upgrading", {})
+        self.assertFalse(building["upgrade_building_honor_level"])
+        self.assertTrue(safe_options("building_upgrading", {"upgrade_building_honor_level": True})["upgrade_building_honor_level"])
 
     def test_building_priority_grid_covers_all_canonical_buildings_and_keeps_guardrails_locked(self):
         html = (Path(__file__).resolve().parents[1] / "app" / "static" / "index.html").read_text(encoding="utf-8")
