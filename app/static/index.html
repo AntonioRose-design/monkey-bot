@@ -376,6 +376,7 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
 const byId=function(id){return document.getElementById(id)};
 const esc=function(value){return String(value===null||value===undefined?'':value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'","&#39;")};
 const sleep=function(ms){return new Promise(function(resolve){setTimeout(resolve,ms)})};
+let authOptions={beta_key_enabled:false,discord_enabled:false,guest_mode_enabled:false};
 let token=localStorage.getItem('monkeyBotSessionToken')||'';
 let tokenExpiresAt=Number(localStorage.getItem('monkeyBotSessionExpiresAt')||0);
 let instances=[],accounts=[],assignments=[],selectedInstanceId='',selectedNestId='',profile=null;

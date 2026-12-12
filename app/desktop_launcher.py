@@ -268,14 +268,15 @@ def _ensure_local_desktop_auth(root: Path) -> dict[str, str]:
         credentials[name] = value
 
     persisted = {"version": 1, **credentials}
+    temporary_path: Path | None = None
     try:
         with tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", newline="\\n", dir=data_dir,
+            mode="w", encoding="utf-8", newline="\n", dir=data_dir,
             prefix=".desktop-auth-", suffix=".tmp", delete=False,
         ) as handle:
             temporary_path = Path(handle.name)
             json.dump(persisted, handle, indent=2)
-            handle.write("\\n")
+            handle.write("\n")
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temporary_path, auth_path)
@@ -284,10 +285,11 @@ def _ensure_local_desktop_auth(root: Path) -> dict[str, str]:
         except OSError:
             pass
     except OSError as exc:
-        try:
-            temporary_path.unlink(missing_ok=True)
-        except (OSError, UnboundLocalError):
-            pass
+        if temporary_path is not None:
+            try:
+                temporary_path.unlink(missing_ok=True)
+            except OSError:
+                pass
         raise RuntimeError(f"Could not persist local desktop authentication in {auth_path}: {exc}") from exc
     return credentials
 
