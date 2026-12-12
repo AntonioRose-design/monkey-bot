@@ -1198,7 +1198,7 @@ async function updateExploreStatus(){
  }
  try{
   const status=await api('/api/harvester/explore-status?instance_id='+encodeURIComponent(id));
-  const progress=(status.targets_visited||0)+'/'+(status.targets_total||39)+' visited • '+(status.targets_skipped||0)+' safely skipped';
+  const progress=(status.targets_visited||0)+'/'+(status.targets_total||41)+' visited • '+(status.targets_skipped||0)+' safely skipped';
   if(status.active){
    button.disabled=true;
    byId('exploreStatus').textContent='Exploring '+(status.current_target||'Ant Legion')+' • '+progress;
