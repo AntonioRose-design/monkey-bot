@@ -31,6 +31,24 @@ class DesktopStreamingUiTests(unittest.TestCase):
         self.assertIn("Highest Unlocked (Auto)",source)
         self.assertIn("routine.routine_key==='in_game_quiz'?0.8:0.5",source)
 
+    def test_farm_command_suite_controls_and_drawer_are_present(self):
+        source=(Path(__file__).resolve().parents[1]/"app"/"static"/"index.html").read_text(encoding="utf-8")
+        for value in (
+            "Clone Settings to Selected Nests",
+            "farmPresetSelect",
+            "Standard Daily Farm",
+            "Ace Ant — Hatch & Evolution Day",
+            "Ace Ant — Troop Training Day",
+            "Kill Event (KE) — Lockdown & Shield Watch",
+            "Farm Ledger & Shield Watch",
+            "Export CSV",
+            "Sync to Swarm Hub",
+            "/api/routines/clone",
+            "/api/farm-ledger",
+            "target_main_nest_coords",
+        ):
+            self.assertIn(value,source)
+
     def test_manual_scroll_pauses_auto_scroll_and_bottom_reenables_it(self):
         source = (Path(__file__).resolve().parents[1] / "app" / "static" / "index.html").read_text(encoding="utf-8")
         self.assertIn("distance>32&&autoScrollEnabled", source)
