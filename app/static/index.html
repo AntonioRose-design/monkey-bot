@@ -587,7 +587,7 @@ async function loadProfile(){
 
 const troopTierChoices=['Highest Unlocked (Auto)'].concat(Array.from({length:14},function(_v,index){return 'T'+(index+1)}));
 const buildingUpgradeChoices=[
- 'Queen','Research Lab','Evolution Cave','Fortification','Scout Post','Entrance',
+ 'Queen','Research Lab','Evolution Cave','Fortification','Scout Post','Entrance','Vault',
  'Melee Soldier Habitat','Haste Soldier Habitat','Mover Habitat','Ranged Soldier Habitat',
  'Soldier Habitat','Healing Pool','Nursery','Rally Ground','Alliance Hall','Hatchery',
  'Daisy','Snail','Peanut','Katydid','Mechanical Scorpion','Beast Den','Food Depot',
@@ -609,6 +609,8 @@ const selectOptions={
  coin_purchase_item:['T1 Gear Upgrade Material','5-min Speed ↑']
 };
 const optionLabels={
+ preferred_tile_level:'Resource Tile Level (Lv. 1–7)',
+ talent_path:'Manual Talent Preset Override',
  melee_barracks_enabled:'Melee Barracks',
  melee_barracks_tier:'Melee Barracks Tier',
  ranged_barracks_enabled:'Ranged Barracks',
@@ -617,7 +619,7 @@ const optionLabels={
  haste_barracks_tier:'Haste Barracks Tier',
  mover_barracks_enabled:'Mover Barracks',
  mover_barracks_tier:'Mover Barracks Tier',
- building_priority:'Building Priority • Select from all 32 exact nest buildings',
+ building_priority:'Building Priority • Select from all 33 nest buildings',
  auto_follow_queen_prerequisites:'Auto-Follow Queen Prerequisites',
  require_resource_precheck:'Require OCR resource/material pre-check • LOCKED',
  block_diamond_instant_upgrade:'Never use Diamond instant-upgrade • LOCKED',
@@ -683,7 +685,7 @@ function optionControl(routine,key,value){
  const label=optionLabels[key]||key.replaceAll('_',' ');
  const locked=lockedOptions.has(key);
  if(typeof value==='boolean')return '<label class="option"><input type="checkbox" data-option="'+esc(key)+'" '+(value?'checked':'')+(locked?' disabled':'')+'> '+esc(label)+(locked?' • LOCKED':'')+'</label>';
- if(Array.isArray(value)&&selectOptions[key])return '<label class="option option-wide">'+esc(label)+' <select data-option="'+esc(key)+'" multiple size="7">'+selectOptions[key].map(function(choice){return '<option value="'+esc(choice)+'" '+(value.indexOf(choice)>=0?'selected':'')+'>'+esc(choice)+'</option>'}).join('')+'</select><small>Use Ctrl/Shift to select multiple buildings; selected values are saved in priority order.</small></label>';
+ if(Array.isArray(value)&&selectOptions[key])return '<label class="option option-wide">'+esc(label)+' <select data-option="'+esc(key)+'" multiple size="8">'+selectOptions[key].map(function(choice){return '<option value="'+esc(choice)+'" '+(value.indexOf(choice)>=0?'selected':'')+'>'+esc(choice)+'</option>'}).join('')+'</select><small>Use Ctrl/Shift to include buildings. The selected set is processed in the displayed catalog order.</small></label>';
  if(selectOptions[key])return '<label class="option">'+esc(label)+' <select data-option="'+esc(key)+'">'+selectOptions[key].map(function(choice){return '<option value="'+esc(choice)+'" '+(String(choice)===String(value)?'selected':'')+'>'+esc(choice)+'</option>'}).join('')+'</select></label>';
  if(typeof value==='string')return '<label class="option">'+esc(label)+' <input type="text" data-option="'+esc(key)+'" maxlength="120" value="'+esc(value)+'" placeholder="'+esc(key==='target_main_nest_coords'?'X,Y':'Enter main nest name')+'" '+(locked?'disabled':'')+'></label>';
  if(typeof value==='number'){
