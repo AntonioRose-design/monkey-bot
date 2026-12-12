@@ -137,13 +137,15 @@ class EmulatorWatchdog:
             timeout=8, check=False,
         )
         activity_text = (activity.stdout or "") + "\n" + (activity.stderr or "")
-        package_visible = ANT_LEGION_PACKAGE.casefold() in activity_text.casefold()
-        launcher_visible = any(name in activity_text.casefold() for name in LAUNCHER_PACKAGES)
-        foreground_known = bool(re.search(
-            r"(?:mResumedActivity|topResumedActivity|ResumedActivity)",
+        resumed = re.search(
+            r"(?:mResumedActivity|topResumedActivity|ResumedActivity)\\s*[:=]\\s*([^\\r\\n]+)",
             activity_text,
             re.IGNORECASE,
-        ))
+        )
+        foreground_text = resumed.group(1).casefold() if resumed else ""
+        package_visible = ANT_LEGION_PACKAGE.casefold() in foreground_text
+        launcher_visible = any(name in foreground_text for name in LAUNCHER_PACKAGES)
+        foreground_known = resumed is not None
         image_bytes, _width, _height = capture_ldplayer_screen(
             adb_path, adb_serial, max_width=480, timeout=10,
         )
@@ -232,6 +234,7 @@ class EmulatorWatchdog:
         last_fingerprint = None
         unchanged_since = None
         adb_failures = 0
+        recovery_limit_reported = False
         record_execution_log(
             instance_id, "Emulator Watchdog", "INFO",
             f"Watchdog active • {self.frozen_seconds:.0f}s freeze threshold • slot {index}.",
@@ -276,11 +279,15 @@ class EmulatorWatchdog:
                             reason = f"Frozen screen detected: dHash unchanged for {now-unchanged_since:.0f}s during active execution."
                 if reason:
                     if not self._allow_restart(instance_id):
-                        self._record_event(
-                            instance_id, "recovery_limit",
-                            reason + " Automatic relaunch limit reached; slot is left for operator review.",
-                            False,
-                        )
+                        if not recovery_limit_reported:
+                            self._record_event(
+                                instance_id, "recovery_limit",
+                                reason + " Automatic relaunch limit reached; slot is left for operator review.",
+                                False,
+                            )
+                            recovery_limit_reported=True
+                        stop_event.wait(max(15.0,self.interval_seconds))
+                        continue
                     else:
                         try:
                             # Re-resolve the serial before recovery; never reuse an unverified port.
