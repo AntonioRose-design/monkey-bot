@@ -1138,6 +1138,24 @@ def parse_merchant_resource_price(value: str) -> tuple[str, int] | None:
     return canonical, parsed
 
 
+def parse_honey_jar_diamonds(screen_text: str) -> int | None:
+    """Read a current Diamond balance from HUD or Honey Jar OCR text."""
+    text = str(screen_text or "")
+    patterns = (
+        r"\b(?:diamond|diamonds|gems?)\s*(?:balance|owned|available)?\s*[:：]?\s*([0-9][0-9,.]*(?:\s*[KMB])?)",
+        r"\b([0-9][0-9,.]*(?:\s*[KMB])?)\s*(?:diamonds?|gems?)\b",
+    )
+    for pattern in patterns:
+        match = re.search(pattern, text, re.IGNORECASE)
+        if match:
+            try:
+                from .farm_ledger import parse_compact_amount
+                return parse_compact_amount(match.group(1))
+            except Exception:
+                return None
+    return None
+
+
 def parse_honey_jar_amount(screen_text: str) -> int | None:
     text = str(screen_text or "")
     patterns = (
@@ -1200,6 +1218,11 @@ def _skip_checkbox_checked(inspection: dict, region: dict | None = None) -> bool
     if re.search(r"(?:✓|✔|☑)\s*Skip|\bSkip\s*(?:✓|✔|☑)|\bSkip\s+(?:checked|on)\b", text, re.IGNORECASE):
         return True
     if region is None:
+        region = quiz_option_checkbox_region(
+            inspection["image"].width, inspection["image"].height,
+            inspection.get("regions", []), "Skip",
+        )
+    if region is None:
         return False
     try:
         image = inspection["image"].convert("RGB")
@@ -1207,13 +1230,15 @@ def _skip_checkbox_checked(inspection: dict, region: dict | None = None) -> bool
         top = max(0, int(region.get("top", 0)) + int(region.get("height", 0)) // 4)
         right = min(image.width, int(region.get("left", 0)) + int(region.get("width", 0)) * 3 // 4)
         bottom = min(image.height, int(region.get("top", 0)) + int(region.get("height", 0)) * 3 // 4)
-        dark_or_tinted = 0
+        green_or_checked = 0
+        pixels = 0
         for y in range(top, max(top + 1, bottom)):
             for x in range(left, max(left + 1, right)):
                 red, green, blue = image.getpixel((x, y))
-                if max(red, green, blue) < 105 or blue > red * 1.45:
-                    dark_or_tinted += 1
-        return dark_or_tinted >= 3
+                pixels += 1
+                if (green >= 90 and green > red * 1.12 and green > blue * 1.05) or max(red, green, blue) < 105:
+                    green_or_checked += 1
+        return pixels > 0 and green_or_checked / pixels >= 0.12
     except Exception:
         return False
 
@@ -1257,14 +1282,14 @@ def execute_snail(executor, instance, options, adb_path, adb_serial, stop_event,
         free_available = bool(
             foster_button is not None
             and _green(foster_button, inspection["image"])
-            and re.search(r"\bfree\b", foster_row + " " + _text(inspection), re.IGNORECASE)
+            and re.search(r"\bfree\b", foster_row, re.IGNORECASE)
         )
         fruit_count = None
         for line in _text(inspection).splitlines():
             if re.search(r"foster\s+fruit", line, re.IGNORECASE):
-                match = re.search(r"(?:x|owned\s*[:：]?|qty\s*[:：]?)\s*(\d+)\b", line, re.IGNORECASE)
+                match = re.search(r"(?:x|owned\s*[:：]?|qty\s*[:：]?)\s*(\d+)\b|\b(\d+)\s*$", line, re.IGNORECASE)
                 if match:
-                    fruit_count = int(match.group(1))
+                    fruit_count = int(match.group(1) or match.group(2))
                     break
         fruit_available = (
             options.get("use_foster_fruit") is True
@@ -1533,7 +1558,7 @@ def execute_honey_jar(executor, instance, options, adb_path, adb_serial, stop_ev
     taps: list[dict] = []
     from .farm_ledger import parse_farm_ocr
     nest_screen = _capture(executor, instance_id, adb_path, adb_serial)
-    nest_diamonds = parse_farm_ocr(_text(nest_screen)).get("diamonds")
+    nest_diamonds = parse_honey_jar_diamonds(_text(nest_screen))
     inspection = executor._navigate_to_building(
         instance_id, routine, adb_path, adb_serial, "Honey Jar", taps, stop_event,
     )
@@ -1562,7 +1587,7 @@ def execute_honey_jar(executor, instance, options, adb_path, adb_serial, stop_ev
         return {"executor": "windows_adb_honey_jar", "verified": True,
                 "completed_actions": completed, "skipped": "an active deposit is still running",
                 "tap_count": len(taps), "taps": taps, "diamond_spend": 0}
-    balance = parse_farm_ocr(text).get("diamonds")
+    balance = parse_honey_jar_diamonds(text)
     if balance is None:
         balance = nest_diamonds
     amount = int(options.get("deposit_amount", 1000))
@@ -1661,7 +1686,7 @@ def execute_dark_cavern(executor, instance, options, adb_path, adb_serial, stop_
             item for item in inspection.get("regions", [])
             if str(item.get("label") or "") == "Clear Cave"
             and _gold_border_present(inspection["image"], item)
-            and re.search(r"\b100\s*/\s*100\b", _row_context(inspection, item, 0.85) + " " + _text(inspection), re.IGNORECASE)
+            and re.search(r"\b100\s*/\s*100\b", _row_context(inspection, item, 0.85), re.IGNORECASE)
         ] if options.get("clear_completed_trials") is True else []
         if active_clear:
             clear = max(active_clear, key=lambda item: float(item.get("confidence") or 0))
@@ -1684,18 +1709,20 @@ def execute_dark_cavern(executor, instance, options, adb_path, adb_serial, stop_
         floor_count = 0
         while floor_count < max_floors:
             _safe(executor, inspection, diamond_guard, routine)
-            skip_checked = _skip_checkbox_checked(inspection)
+            skip_checkbox = quiz_option_checkbox_region(
+                inspection["image"].width, inspection["image"].height,
+                inspection.get("regions", []), "Skip",
+            )
+            skip_checked = _skip_checkbox_checked(inspection, skip_checkbox)
             if not skip_checked and options.get("skip_checkbox_required") is True:
-                skip_checkbox = quiz_option_checkbox_region(
-                    inspection["image"].width, inspection["image"].height,
-                    inspection.get("regions", []), "Skip",
-                )
-                if skip_checkbox is None:
-                    skip_checkbox = executor._best_region(inspection, ("Checkbox",))
                 if skip_checkbox is None:
                     raise RuntimeError("Dark Cavern: Skip checkbox was not OCR-confirmed; Attack is blocked.")
                 inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, skip_checkbox, taps, stop_event)
-                if not _skip_checkbox_checked(inspection):
+                checked_region = quiz_option_checkbox_region(
+                    inspection["image"].width, inspection["image"].height,
+                    inspection.get("regions", []), "Skip",
+                )
+                if not _skip_checkbox_checked(inspection, checked_region):
                     raise RuntimeError("Dark Cavern: Skip checked state could not be verified after toggling; Attack is blocked.")
             attack = executor._best_region(inspection, ("Attack",))
             if attack is None:
