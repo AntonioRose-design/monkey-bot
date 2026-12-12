@@ -22,8 +22,57 @@ from app.runtime_worker import (
     parse_upgrade_resource_requirements,
     building_upgrade_precheck,
     routine_commander_gear_set,
+    parse_bazaar_transport_terms,
+    allocate_bazaar_transport,
+    honor_level_requirements_met,
 )
 from app.rotation_scheduler import RotationScheduler
+
+
+class BazaarAndHonorRequirementTests(unittest.TestCase):
+    def test_bazaar_transport_terms_require_explicit_cap_and_fee(self):
+        self.assertEqual(
+            parse_bazaar_transport_terms("Transport Cap: 2.5M\nTransport Fee: 5%"),
+            {"transport_cap": 2500000, "transport_fee_percent": 5.0},
+        )
+        self.assertIsNone(parse_bazaar_transport_terms("Cap 2.5M\nFee 5%"))
+        self.assertIsNone(parse_bazaar_transport_terms("Transport Cap: 0\nTransport Fee: 5%"))
+        self.assertIsNone(parse_bazaar_transport_terms("Transport Cap: 2M\nTransport Fee: 105%"))
+
+    def test_bazaar_allocation_obeys_total_cap_and_fee_adjusted_reserve_floors(self):
+        balances = {"food": 1000, "leaf": 900, "water": 800, "fungus": 700}
+        floors = {"food": 500, "leaf": 500, "water": 600, "fungus": 600}
+        allocations = allocate_bazaar_transport(balances, floors, 600, 10)
+        self.assertEqual(allocations, {"food": 454, "leaf": 90, "water": 0, "fungus": 0})
+        self.assertLessEqual(sum(allocations.values()), 600)
+        for resource, amount in allocations.items():
+            self.assertGreaterEqual(balances[resource] - amount - int((amount * 10 + 99) // 100), floors[resource])
+        with self.assertRaises(ValueError):
+            allocate_bazaar_transport({**balances, "water": None}, floors, 600, 10)
+
+    def test_honor_level_requires_both_green_met_building_and_mark_of_honor_rows(self):
+        from PIL import Image
+        image = Image.new("RGB", (120, 100), (0, 0, 0))
+        image.putpixel((20, 20), (30, 180, 40))
+        image.putpixel((80, 20), (30, 180, 40))
+        inspection = {
+            "text": "Building Level 20/20\nMark of Honor 200/200",
+            "image": image,
+            "regions": [
+                {"label": "20/20", "left": 10, "top": 10, "width": 20, "height": 20},
+                {"label": "200/200", "left": 70, "top": 10, "width": 20, "height": 20},
+            ],
+        }
+        # Match the OCR value labels while keeping separate positions for the two requirements.
+        inspection["regions"][0]["label"] = "20/20"
+        inspection["regions"][1]["label"] = "200/200"
+        self.assertTrue(honor_level_requirements_met(inspection))
+        self.assertFalse(honor_level_requirements_met({**inspection, "text": "Building Level 2/20\nMark of Honor 200/200"}))
+        self.assertFalse(honor_level_requirements_met({**inspection, "text": "Building Level 20/20 (Not reached)\nMark of Honor 200/200"}))
+        red_image = Image.new("RGB", (120, 100), (0, 0, 0))
+        red_image.putpixel((20, 20), (200, 20, 20))
+        red_image.putpixel((80, 20), (30, 180, 40))
+        self.assertFalse(honor_level_requirements_met({**inspection, "image": red_image}))
 
 
 class DirectRuntimeSafetyTests(unittest.TestCase):
