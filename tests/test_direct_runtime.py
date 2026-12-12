@@ -12,6 +12,7 @@ from app.auto_harvester import AutoHarvester, canonical_button_label
 from app.runtime_worker import (
     DirectADBExecutor,
     has_diamond_purchase_prompt,
+    quiz_question_confidence_ok,
     routine_action_plan,
     shield_timer_seconds,
     tile_is_verified_empty,
@@ -116,14 +117,49 @@ class DirectRuntimeSafetyTests(unittest.TestCase):
         self.assertIsNone(routine_action_plan("dark_cavern", {}, "Dark Cavern"))
         self.assertIsNone(routine_action_plan("in_game_quiz", {}, "Question"))
         self.assertIsNone(routine_action_plan("host_rally", {}, "Rally"))
-        self.assertEqual(
-            routine_action_plan("train_ants", {"troop_tier": "T14", "troop_type": "Mover"}),
-            [("Train",), ("T14",), ("Mover",), ("Train",)],
-        )
+        # Training is routed through the dedicated four-barracks OCR executor.
+        self.assertIsNone(routine_action_plan("train_ants", {
+            "melee_barracks_enabled": True,
+            "melee_barracks_tier": "Highest Unlocked (Auto)",
+        }))
         self.assertEqual(
             routine_action_plan("gather_resources", {"preferred_tile_level": 7, "collection_tile_guard": True}),
             [("Level 7",), ("Gather", "March")],
         )
+
+    def test_train_ants_auto_tier_selects_highest_visible_unlocked_tier(self):
+        executor=DirectADBExecutor(harvester=object())
+        inspection={"regions":[
+            {"label":"T14","left":100,"top":100,"width":50,"height":30,"confidence":99},
+            {"label":"T13","left":100,"top":160,"width":50,"height":30,"confidence":99},
+            {"label":"T12","left":100,"top":220,"width":50,"height":30,"confidence":99},
+        ]}
+        tier,region=executor._training_tier_region(inspection,"Highest Unlocked (Auto)")
+        self.assertEqual(tier,"T14")
+        self.assertEqual(region["label"],"T14")
+
+    def test_train_ants_auto_tier_skips_explicitly_locked_rows(self):
+        executor=DirectADBExecutor(harvester=object())
+        inspection={"regions":[
+            {"label":"T14","left":100,"top":100,"width":50,"height":30,"confidence":99},
+            {"label":"Locked","left":160,"top":108,"width":45,"height":20,"confidence":99},
+            {"label":"T13","left":100,"top":160,"width":50,"height":30,"confidence":99},
+        ]}
+        tier,region=executor._training_tier_region(inspection,"Highest Unlocked (Auto)")
+        self.assertEqual(tier,"T13")
+        self.assertEqual(region["label"],"T13")
+        self.assertIsNone(executor._training_tier_region(inspection,"T14"))
+
+    def test_quiz_question_ocr_confidence_uses_configured_floor(self):
+        question="Which ant produces water"
+        regions=[
+            {"label":"Which ant","confidence":91},
+            {"label":"produces","confidence":84},
+            {"label":"water","confidence":80},
+        ]
+        self.assertTrue(quiz_question_confidence_ok(regions,question,80))
+        self.assertFalse(quiz_question_confidence_ok(regions,question,81))
+        self.assertFalse(quiz_question_confidence_ok(regions[:2],question,80))
 
     def test_adb_tap_uses_the_selected_loopback_port_and_exact_coordinates(self):
         executor = DirectADBExecutor(harvester=object(), sleeper=lambda _seconds: None)
