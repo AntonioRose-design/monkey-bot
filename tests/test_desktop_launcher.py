@@ -126,7 +126,7 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
             "Snail",
             "Peanut",
             "Peace Shield Inventory Manager",
-            "Zero-Diamond Protection",
+            "ZERO-DIAMOND PROTECTION",
         ):
             self.assertIn(phrase, html)
 
