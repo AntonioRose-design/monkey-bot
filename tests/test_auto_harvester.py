@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 import tempfile
 import unittest
 from io import BytesIO
@@ -82,7 +83,7 @@ class AutoHarvesterTests(unittest.TestCase):
     def test_ocr_allowlist_contains_exact_hud_monetization_alliance_and_event_labels(self):
         expected = (
             "Specialized Ant", "Quests", "More", "Build (0/1)", "Research (0/1)",
-            "Mantis Cave", "Repel Invaders", "Alliance Territory",
+            "Mantis Cave", "Repel Invaders", "Daily Quest", "Alliance Territory",
             "Gift Level", "Alliance War", "Alliance Tech", "Alliance Treasury",
             "Alliance Member", "Alliance Shop", "Alliance Mail", "Alliance Help",
             "Weekly Discount", "Speed ↑", "Stock", "Rank Reward",
@@ -329,6 +330,62 @@ class AutoHarvesterTests(unittest.TestCase):
                 )
             self.assertFalse(tapped)
             run.assert_not_called()
+
+    def test_exploration_can_tap_safe_target_despite_remote_hud_diamond_and_event_badges(self):
+        with tempfile.TemporaryDirectory() as folder:
+            harvester = AutoHarvester(Path(folder))
+            image = Image.new("RGB", (960, 540), (20, 20, 20))
+            regions = [
+                {"label": "Snail", "left": 400, "top": 220, "width": 60, "height": 30, "confidence": 95.0},
+                {"label": "Diamond", "left": 820, "top": 12, "width": 62, "height": 22, "confidence": 98.0},
+                {"label": "Top-up", "left": 870, "top": 120, "width": 65, "height": 24, "confidence": 95.0},
+            ]
+            completed = CompletedProcess(["adb"], 0, stdout="", stderr="")
+            with patch("app.auto_harvester.random.randint", return_value=0), patch(
+                "app.auto_harvester.run_hidden", return_value=completed,
+            ) as run:
+                tapped = harvester._tap_explore_target(
+                    "adb.exe", "127.0.0.1:5555", image, regions, "Snail",
+                )
+            self.assertTrue(tapped)
+            run.assert_called_once()
+
+    def test_ocr_scan_upscales_grayscales_autocontrasts_sharpens_and_restores_coordinates(self):
+        with tempfile.TemporaryDirectory() as folder:
+            harvester = AutoHarvester(Path(folder))
+            image = Image.new("RGB", (200, 100), (90, 100, 110))
+            fake = type(sys)("pytesseract")
+            fake.pytesseract = type("TesseractConfig", (), {"tesseract_cmd": None})()
+            fake.Output = type("Output", (), {"DICT": "dict"})()
+            observed = {}
+
+            def image_to_data(processed, **kwargs):
+                observed["mode"] = processed.mode
+                observed["size"] = processed.size
+                observed["config"] = kwargs.get("config")
+                return {
+                    "text": ["Alliance"],
+                    "conf": ["96"],
+                    "left": [100], "top": [80], "width": [50], "height": [36],
+                    "block_num": [1], "par_num": [1], "line_num": [1],
+                }
+
+            fake.image_to_data = image_to_data
+            with patch.dict(sys.modules, {"pytesseract": fake}), patch.object(
+                harvester, "_tesseract_command", return_value="tesseract",
+            ):
+                regions, full_text, status = harvester._ocr_scan(image)
+
+            self.assertEqual(status, "available")
+            self.assertEqual(full_text, "Alliance")
+            self.assertEqual(observed, {
+                "mode": "L", "size": (400, 200), "config": "--psm 11",
+            })
+            self.assertEqual(
+                regions,
+                [{"label": "Alliance", "left": 50, "top": 40,
+                  "width": 25, "height": 18, "confidence": 96.0}],
+            )
 
     def test_exploration_skips_low_confidence_ocr_targets(self):
         with tempfile.TemporaryDirectory() as folder:
