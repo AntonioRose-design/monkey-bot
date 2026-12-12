@@ -485,7 +485,7 @@ let token=localStorage.getItem('monkeyBotSessionToken')||'';
 let tokenExpiresAt=Number(localStorage.getItem('monkeyBotSessionExpiresAt')||0);
 let instances=[],accounts=[],assignments=[],selectedInstanceId='',selectedNestId='',profile=null;
 let profileKey='',profileScope='instance',centerTab='matrix',screenBusy=false,logBusy=false,galleryBusy=false,harvestActive=false,exploreBusy=false,rotationBusy=false,autoScrollEnabled=true;
-let screenTimer=null,logTimer=null,fleetTimer=null,galleryTimer=null,rotationTimer=null,ledgerTimer=null;
+let screenTimer=null,logTimer=null,fleetTimer=null,galleryTimer=null,rotationTimer=null,ledgerTimer=null,routineStatusTimer=null;
 let ledgerBusy=false,farmPresetBusy=false;
 let lastGalleryRenderSignature='';
 let inspectedScreenFile=null,inspectedInstanceId=null,inspectedNode=null;
@@ -1829,9 +1829,10 @@ async function refreshGallery(){
  finally{galleryBusy=false}
 }
 function startPolling(){
- if(screenTimer)clearInterval(screenTimer);if(logTimer)clearInterval(logTimer);if(fleetTimer)clearInterval(fleetTimer);if(ledgerTimer)clearInterval(ledgerTimer);
+ if(screenTimer)clearInterval(screenTimer);if(logTimer)clearInterval(logTimer);if(fleetTimer)clearInterval(fleetTimer);if(ledgerTimer)clearInterval(ledgerTimer);if(routineStatusTimer)clearInterval(routineStatusTimer);
  screenTimer=setInterval(function(){refreshScreen()},400);
- logTimer=setInterval(function(){refreshLogs();updateHarvesterStatus();refreshRoutineStatuses()},2000);
+ logTimer=setInterval(function(){refreshLogs();updateHarvesterStatus()},2000);
+ routineStatusTimer=setInterval(function(){refreshRoutineStatuses()},2000);
  fleetTimer=setInterval(function(){refreshFleet().catch(function(){});refreshRotationStatus()},6000);
  galleryTimer=setInterval(function(){refreshGallery()},6000);
  rotationTimer=setInterval(function(){refreshRotationStatus()},2000);
