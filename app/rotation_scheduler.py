@@ -23,6 +23,7 @@ from .network_guard import refresh_direct_pc_states
 from .runtime_worker import enqueue_due_tasks, start_direct_runtime, stop_direct_runtime
 from .automation import safe_execution_rules
 from .watchdog import start_watchdog, stop_watchdog
+from .character_switcher import CharacterSwitcher
 
 
 def _parse_time(value: str | None) -> datetime | None:
@@ -339,6 +340,128 @@ class RotationScheduler:
             db.execute("""UPDATE android_instances SET status='offline',emulator_state='stopped',
                 bot_enabled=0,updated_at=? WHERE id=?""",
                 (datetime.now(timezone.utc).isoformat(), instance_id))
+
+    def _run_character_roster(
+        self, instance_id: str, row, characters: list[dict], adb_path: str,
+        adb_serial: str, stop_event: threading.Event, pause_event: threading.Event,
+    ) -> dict:
+        """Run each included character once, top-to-bottom, before advancing."""
+        from .main import harvester
+        switcher = CharacterSwitcher()
+        completed_in_cycle: set[str] = set()
+        completed_tasks = 0
+        watchdog_started = False
+        console_path = str(row["console_path"])
+        index = int(row["emulator_index"])
+        try:
+            try:
+                harvester.start(instance_id, console_path, index, _adb_port_from_serial(adb_serial), interval_seconds=2.0)
+            except Exception as exc:
+                record_execution_log(instance_id, "Auto-Capture & Learn", "WARN",
+                    f"Automatic template harvesting could not start: {exc}")
+            try:
+                watch = start_watchdog(instance_id, console_path, index, adb_path, adb_serial)
+                watchdog_started = bool(watch.get("active"))
+            except Exception as exc:
+                record_execution_log(instance_id, "Emulator Watchdog", "WARN",
+                    f"Watchdog could not start for this slot: {exc}")
+
+            for character in characters:
+                character_id = str(character["id"])
+                if character_id in completed_in_cycle:
+                    continue
+                if stop_event.is_set() or pause_event.is_set():
+                    break
+                label = f'{character["character_name"]} • {character["game_state"]}'
+                record_execution_log(instance_id, "Character Rotation", "INFO",
+                    f"Switching to roster item {len(completed_in_cycle)+1}/{len(characters)}: {label}.")
+                switched = switcher.switch_to(
+                    instance_id, adb_path, adb_serial,
+                    str(character["game_state"]), str(character["character_name"]),
+                )
+                if switched.get("verified") is not True:
+                    raise RuntimeError(f"Character switch did not verify for {label}; later accounts were not attempted.")
+                with connect() as db:
+                    db.execute("""UPDATE instance_characters SET is_active=CASE WHEN id=? THEN 1 ELSE 0 END,
+                        updated_at=? WHERE instance_id=?""",
+                        (character_id, datetime.now(timezone.utc).isoformat(), instance_id))
+                nest_id = "character:" + character_id
+                enqueue_due_tasks()
+                with connect() as db:
+                    task_rows = db.execute("""SELECT id FROM automation_tasks
+                        WHERE instance_id=? AND nest_id=?
+                          AND status IN ('queued','claimed','running')
+                        ORDER BY created_at,id""", (instance_id, nest_id)).fetchall()
+                    rules_row = db.execute("""SELECT execution_rules_json FROM nest_execution_rules
+                        WHERE nest_id=?""", (nest_id,)).fetchone()
+                    if not rules_row:
+                        rules_row = db.execute("""SELECT execution_rules_json FROM nest_execution_rules
+                            WHERE nest_id='__global__'""").fetchone()
+                try:
+                    import json
+                    char_rules = safe_execution_rules(
+                        json.loads(rules_row["execution_rules_json"] or "{}")
+                    ) if rules_row else safe_execution_rules({})
+                except (ValueError, TypeError):
+                    char_rules = safe_execution_rules({})
+                max_minutes = int(char_rules.get("rotation_limits", {}).get("max_minutes", 30))
+                max_seconds = max(60, min(180, max_minutes)) * 60
+                task_ids = [item["id"] for item in task_rows]
+                if task_ids:
+                    runtime = start_direct_runtime(instance_id)
+                    if not runtime.get("active"):
+                        raise RuntimeError("Windows host-side direct ADB runtime could not start for the active character.")
+                    started = time.monotonic()
+                    idle_since = started
+                    while not stop_event.is_set() and not pause_event.is_set():
+                        elapsed = time.monotonic() - started
+                        if elapsed >= max_seconds:
+                            with connect() as db:
+                                db.execute("""UPDATE automation_tasks SET status='cancelled',updated_at=?,
+                                    last_error='Per-character rotation cap reached before this task was dispatched.'
+                                    WHERE instance_id=? AND nest_id=? AND status='queued'""",
+                                    (datetime.now(timezone.utc).isoformat(), instance_id, nest_id))
+                            record_execution_log(instance_id, "Character Rotation", "WARN",
+                                f"Per-character time cap reached for {label}; unfinished queued work was cancelled.")
+                            break
+                        with connect() as db:
+                            counts = db.execute("""SELECT
+                                SUM(CASE WHEN status IN ('queued','claimed','running') THEN 1 ELSE 0 END) AS active,
+                                SUM(CASE WHEN status='completed' THEN 1 ELSE 0 END) AS completed
+                                FROM automation_tasks WHERE id IN (%s)""" %
+                                ",".join("?" for _ in task_ids), task_ids).fetchone()
+                        active = int(counts["active"] or 0)
+                        if active:
+                            idle_since = time.monotonic()
+                        elif time.monotonic() - idle_since >= 2.0:
+                            break
+                        stop_event.wait(0.5)
+                    if not stop_direct_runtime(instance_id, timeout=25.0):
+                        raise RuntimeError("The direct ADB runtime did not stop cleanly before the next character.")
+                    with connect() as db:
+                        completed_row = db.execute("""SELECT COUNT(*) AS total FROM automation_tasks
+                            WHERE id IN (%s) AND status='completed'""" %
+                            ",".join("?" for _ in task_ids), task_ids).fetchone()
+                    completed_tasks += int(completed_row["total"] or 0)
+                completed_in_cycle.add(character_id)
+                record_execution_log(instance_id, "Character Rotation", "SUCCESS",
+                    f"Finished character {label}; {len(completed_in_cycle)}/{len(characters)} selected character(s) completed in this cycle.")
+            if not stop_direct_runtime(instance_id, timeout=25.0):
+                raise RuntimeError("The direct ADB runtime did not stop cleanly at the end of character rotation.")
+            return {
+                "completed_in_cycle": list(completed_in_cycle),
+                "selected_count": len(characters),
+                "completed_count": len(completed_in_cycle),
+                "completed_tasks": completed_tasks,
+                "paused": pause_event.is_set(),
+                "stopped": stop_event.is_set(),
+            }
+        finally:
+            if watchdog_started:
+                try:
+                    stop_watchdog(instance_id, timeout=8.0)
+                except Exception:
+                    pass
 
     def _run_slot(self, instance_id: str, stop_event: threading.Event,
                   pause_event: threading.Event, running_slot: int,
