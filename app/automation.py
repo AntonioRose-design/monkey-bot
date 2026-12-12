@@ -1000,6 +1000,8 @@ def run_routine_now(routine_key: str, payload: RunNowInput):
             raise HTTPException(404,"Android emulator instance not found")
         if instance["status"]!="online":
             raise HTTPException(409,"Run Now requires an online, running LDPlayer slot.")
+        if (instance["emulator_state"]!="running"):
+            raise HTTPException(409,"Run Now requires an LDPlayer emulator whose live state is running.")
         if (instance["emulator_engine"]!="LDPlayer" or instance["emulator_index"] is None
                 or not instance["console_path"]):
             raise HTTPException(409,"Run Now requires a confirmed LDPlayer slot with local ADB metadata.")
