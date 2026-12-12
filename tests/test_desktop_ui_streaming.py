@@ -1,3 +1,4 @@
+import json
 import unittest
 from pathlib import Path
 
@@ -64,14 +65,23 @@ class DesktopStreamingUiTests(unittest.TestCase):
         self.assertIn("rawLabel.replace(/(?:\\s*•\\s*LOCKED)+\\s*$/i,'')+' • LOCKED'", source)
         self.assertIn("const locked=lockedOptions.has(key)", source)
 
-    def test_whats_new_lists_all_seven_rotating_event_modules(self):
-        source=(Path(__file__).resolve().parents[1]/"app"/"static"/"index.html").read_text(encoding="utf-8")
-        self.assertIn("ROTATING EVENT CENTER", source)
+    def test_whats_new_lists_all_seven_rotating_event_modules_from_release_feed(self):
+        root = Path(__file__).resolve().parents[1]
+        source = (root / "app" / "static" / "index.html").read_text(encoding="utf-8")
+        notes = json.loads((root / "data" / "release_notes.json").read_text(encoding="utf-8"))
+        event_card = next(
+            card for card in notes["cards"]
+            if card["title"] == "Regular & Holiday Event Center Suite"
+        )
+        self.assertIn('id="whatsNewGrid"', source)
+        self.assertIn("api('/api/release-notes'", source)
+        self.assertIn("function renderWhatsNew(feed)", source)
+        self.assertNotIn("ROTATING EVENT CENTER", source)
         for name in (
             "Bug Flipper", "Dream Manor", "Lucky Gold Egg", "Aggression",
             "Food Tussle", "Specialized Ant Operation", "Strike First",
         ):
-            self.assertIn(name, source)
+            self.assertIn(name, event_card["description"])
 
     def test_manual_scroll_pauses_auto_scroll_and_bottom_reenables_it(self):
         source = (Path(__file__).resolve().parents[1] / "app" / "static" / "index.html").read_text(encoding="utf-8")

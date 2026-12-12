@@ -279,6 +279,14 @@ main{padding:13px;max-width:2100px;margin:0 auto}
 .whats-new-item h3{margin:8px 0 4px;color:#f8fafc;font-size:12px}
 .whats-new-item p{margin:0;color:#aab5c5;font-size:10px;line-height:1.55}
 .whats-new-foot{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:11px 14px;border-top:1px solid rgba(148,163,184,.15);color:#768294;font-size:9px}
+.whats-new-commit-wrap{padding:0 13px 13px}
+.whats-new-commit-heading{margin:0 0 7px;color:#facc15;font-size:8px;font-weight:900;letter-spacing:.16em}
+.whats-new-commits{display:grid;gap:6px}
+.whats-new-commit{display:grid;grid-template-columns:68px 1fr auto;gap:9px;align-items:center;padding:8px 10px;border:1px solid #30394a;border-radius:8px;background:rgba(7,11,18,.72);min-width:0}
+.whats-new-commit code{color:#facc15;font-size:10px;font-weight:800}
+.whats-new-commit strong{display:block;color:#e2e8f0;font-size:10px;min-width:0;overflow-wrap:anywhere}
+.whats-new-commit time{color:#8491a4;font-size:9px;white-space:nowrap}
+
 .whats-new-foot button{padding:7px 12px}
 @media(max-width:600px){.login-gate{margin:18px 10px;padding:20px}.login-gate h2{font-size:22px}.login-foot{flex-direction:column}.whats-new-grid{grid-template-columns:1fr}.whats-new-overlay{padding:9px}.whats-new-dialog{max-height:calc(100vh - 18px)}.whats-new-foot{align-items:flex-start;flex-direction:column}}
 
@@ -445,18 +453,16 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
 <div id="whatsNewModal" class="whats-new-overlay hidden" aria-hidden="true">
  <section class="whats-new-dialog" role="dialog" aria-modal="true" aria-labelledby="whatsNewTitle">
   <header class="whats-new-head">
-   <div><small>MONKEYBOT DESKTOP • RELEASE NOTES</small><h2 id="whatsNewTitle">What’s New</h2><p>Recent upgrades across the Ant Legion gameplay control suite.</p></div>
+   <div><small>MONKEYBOT DESKTOP • RELEASE NOTES</small><h2 id="whatsNewTitle">What’s New</h2><p>Latest curated releases and the five newest commits in this checkout.</p></div>
    <button type="button" class="ghost" id="closeWhatsNew" aria-label="Close What’s New">✕</button>
   </header>
-  <div class="whats-new-grid">
-   <article class="whats-new-item"><span>BUILDING INTELLIGENCE</span><h3>33-Building Interactive Priority Grid</h3><p>Five grouped building categories, gold priority badges, an ordered upgrade queue, Select All, Clear and Core Essentials, with Queen prerequisite-following and RSS / blueprint / special-material pre-checks.</p></article>
-   <article class="whats-new-item"><span>TROOP TRAINING</span><h3>Four Barracks • T1–T14</h3><p>Configure Melee, Ranged, Haste and Mover barracks independently and train across the supported troop tiers.</p></article>
-   <article class="whats-new-item"><span>MULTI-NEST CONTROL</span><h3>Manage Char. Multi-Nest Switcher</h3><p>Scan a running LDPlayer through More → Settings → Manage Char., surface discovered nests in order and switch between characters under one emulator login.</p></article>
-   <article class="whats-new-item"><span>SCREEN & MAP INTELLIGENCE</span><h3>Smart UI Brain & 8-Way World Map Spiral</h3><p>Screen-state graph navigation, Traceback to Nest recovery and bounded spiral exploration across all eight directions.</p></article>
-   <article class="whats-new-item"><span>GAMEPLAY SUITE</span><h3>Mechanical Workshop • Insect Farm • Mantis Cave</h3><p>Dedicated routines for Mechanical Workshop, Insect Farm visits, Mantis Cave levels, Adventure, Hatchery, Katydid Quiz and three-mode Arena activity.</p></article>
-   <article class="whats-new-item"><span>ZERO-DIAMOND PROTECTION</span><h3>Peace Shield Inventory Manager</h3><p>Inventory-first Peace Shield selection and duration priority, with premium instant-upgrade and Diamond spending guarded by fail-closed checks.</p></article>
-   <article class="whats-new-item"><span>ROTATING EVENT CENTER</span><h3>Regular & Holiday Event Automation Suite</h3><p>Dynamic Event Center scanning for Bug Flipper, Dream Manor, Lucky Gold Egg, Aggression, Food Tussle, Specialized Ant Operation and Strike First, with visual match planning, free-attempt checks, red-dot milestone claims and zero-purchase guards.</p></article>
+  <div class="whats-new-grid" id="whatsNewGrid" aria-live="polite">
+   <article class="whats-new-item"><p>Loading release notes…</p></article>
   </div>
+  <section class="whats-new-commit-wrap" aria-label="Latest Git commits">
+   <div class="whats-new-commit-heading">LATEST 5 GIT COMMITS</div>
+   <div class="whats-new-commits" id="whatsNewCommits" aria-live="polite"><p class="small">Loading commit history…</p></div>
+  </section>
   <footer class="whats-new-foot"><span>Solar Banana Gold • Deep Obsidian</span><button type="button" class="primary" id="doneWhatsNew">Done</button></footer>
  </section>
 </div>
@@ -594,7 +600,7 @@ function setConnection(value){byId('connectionState').textContent=value;byId('co
 function showApp(){document.body.classList.remove('login-mode');byId('loginGate').classList.add('hidden');byId('appShell').classList.remove('hidden');setConnection('LOCAL API ONLINE')}
 function setAuthStatus(message,isError){byId('authStatus').textContent=message||'';byId('authStatus').classList.toggle('error',!!isError)}
 function showLogin(message){document.body.classList.add('login-mode');byId('loginGate').classList.remove('hidden');byId('appShell').classList.add('hidden');setConnection('LOCKED');if(message)setAuthStatus(message,true)}
-async function unlock(value,expiresAt){token=String(value||'');try{const verified=await api('/api/auth/verify');tokenExpiresAt=Number(expiresAt||verified.expires_at*1000);if(!Number.isFinite(tokenExpiresAt)||tokenExpiresAt<=Date.now())throw new Error('Your beta session has expired. Sign in again.');localStorage.setItem('monkeyBotSessionToken',token);localStorage.setItem('monkeyBotSessionExpiresAt',String(tokenExpiresAt));showApp();await refreshAll();startPolling()}catch(error){token='';tokenExpiresAt=0;localStorage.removeItem('monkeyBotSessionToken');localStorage.removeItem('monkeyBotSessionExpiresAt');showLogin(error.message)}}
+async function unlock(value,expiresAt){token=String(value||'');try{const verified=await api('/api/auth/verify');tokenExpiresAt=Number(expiresAt||verified.expires_at*1000);if(!Number.isFinite(tokenExpiresAt)||tokenExpiresAt<=Date.now())throw new Error('Your beta session has expired. Sign in again.');localStorage.setItem('monkeyBotSessionToken',token);localStorage.setItem('monkeyBotSessionExpiresAt',String(tokenExpiresAt));showApp();refreshWhatsNew();await refreshAll();startPolling()}catch(error){token='';tokenExpiresAt=0;localStorage.removeItem('monkeyBotSessionToken');localStorage.removeItem('monkeyBotSessionExpiresAt');showLogin(error.message)}}
 function bootstrapSession(){const params=new URLSearchParams((location.hash||'').replace(/^#/,''));
  const fragmentToken=params.get('monkey-bot-session'),fragmentExpiry=Number(params.get('expires')||0)*1000;
  if(fragmentToken){history.replaceState(null,'',location.pathname+location.search);return {token:fragmentToken,expiresAt:fragmentExpiry}}
@@ -619,11 +625,31 @@ function showDiscordAuthErrorFromUrl(){
  history.replaceState(null,'',location.pathname+(query?'?'+query:''));
  setAuthStatus(message,true);
 }
+function renderWhatsNew(feed){
+ const cards=Array.isArray(feed&&feed.cards)?feed.cards:[];
+ const commits=Array.isArray(feed&&feed.commits)?feed.commits.slice(0,5):[];
+ byId('whatsNewGrid').innerHTML=cards.length?cards.map(function(card){
+  return '<article class="whats-new-item"><span>'+esc(card.category||'RELEASE')+'</span><h3>'+esc(card.title||'Update')+'</h3><p>'+esc(card.description||'')+'</p></article>';
+ }).join(''):'<article class="whats-new-item"><p>No curated release notes are available in this checkout.</p></article>';
+ byId('whatsNewCommits').innerHTML=commits.length?commits.map(function(commit){
+  return '<div class="whats-new-commit"><code>'+esc(commit.hash||'')+'</code><strong>'+esc(commit.subject||'Commit')+'</strong><time>'+esc(commit.date||'')+'</time></div>';
+ }).join(''):'<p class="small">Git commit history is unavailable in this checkout.</p>';
+}
+async function refreshWhatsNew(){
+ try{
+  const feed=await api('/api/release-notes',{cache:'no-store'});
+  renderWhatsNew(feed);
+ }catch(error){
+  byId('whatsNewGrid').innerHTML='<article class="whats-new-item"><p>'+esc(error.message||'Could not load release notes.')+'</p></article>';
+  byId('whatsNewCommits').innerHTML='<p class="small">Commit history could not be loaded.</p>';
+ }
+}
 function openWhatsNew(){
  const modal=byId('whatsNewModal');
  modal.classList.remove('hidden');
  modal.setAttribute('aria-hidden','false');
  byId('closeWhatsNew').focus();
+ refreshWhatsNew();
 }
 function closeWhatsNew(){
  const modal=byId('whatsNewModal');

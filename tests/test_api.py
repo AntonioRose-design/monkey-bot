@@ -51,6 +51,55 @@ class RegistryTests(unittest.TestCase):
                         self.assertIn("•", response.text)
                         self.assertNotIn("Â·", response.text)
 
+    def test_release_notes_endpoint_returns_json_cards_and_latest_five_commits(self):
+        from app.main import RELEASE_NOTES_PATH
+        fixture = {
+            "version": 1,
+            "cards": [
+                {"category": "FEATURE", "title": "Release Card", "description": "Curated release details."},
+            ],
+        }
+        commits = [
+            {"hash": f"abc{i}", "date": "2026-12-12", "subject": f"Commit {i}"}
+            for i in range(5)
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "release_notes.json"
+            path.write_text(__import__("json").dumps(fixture), encoding="utf-8")
+            with patch("app.main.RELEASE_NOTES_PATH", path), patch(
+                "app.main._latest_git_commits", return_value=commits,
+            ) as git_log:
+                response = self.client.get("/api/release-notes")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["cards"], fixture["cards"])
+        self.assertEqual(response.json()["commits"], commits)
+        git_log.assert_called_once_with()
+
+    def test_release_notes_endpoint_remains_protected_by_session_auth(self):
+        response = TestClient(app).get("/api/release-notes")
+        self.assertEqual(response.status_code, 401)
+
+    def test_latest_git_commits_uses_five_short_hash_date_and_subject_rows(self):
+        from subprocess import CompletedProcess
+        from app.main import _latest_git_commits
+        output = "\n".join(
+            f"abc{i}|2026-12-12|feature {i}" for i in range(7)
+        )
+        with patch("app.main.subprocess.run", return_value=CompletedProcess(
+            ["git"], 0, output, "",
+        )) as run:
+            commits = _latest_git_commits()
+        self.assertEqual(len(commits), 5)
+        self.assertEqual(commits[0], {
+            "hash": "abc0", "date": "2026-12-12", "subject": "feature 0",
+        })
+        self.assertEqual(run.call_args.args[0], [
+            "git", "log", "-n", "5", "--date=short",
+            "--pretty=format:%h|%ad|%s",
+        ])
+        self.assertEqual(run.call_args.kwargs["timeout"], 1.5)
+
+
     def test_auto_explore_rejects_unsupported_emulator_provider(self):
         instance = self.client.post('/api/instances', json={'name': 'android-no-explore'}).json()
         response = self.client.post('/api/instances/' + instance['id'] + '/explore')

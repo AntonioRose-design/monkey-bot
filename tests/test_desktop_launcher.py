@@ -49,9 +49,24 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         self.assertEqual(HOST, "localhost")
         self.assertEqual(PORT, 8000)
         self.assertEqual(BASE_URL, "http://localhost:8000")
-        url = desktop_url("test-token+/")
-        self.assertEqual(url, BASE_URL + "/")
+        url = desktop_url("test-token+/", commit_hash="abc123def456")
+        self.assertEqual(url, BASE_URL + "/?v=abc123def456")
         self.assertNotIn("test-token", url)
+
+    def test_desktop_url_uses_post_pull_commit_hash_from_startup_environment(self):
+        import app.desktop_launcher as launcher
+        with patch.dict(os.environ, {"MONKEY_BOT_DESKTOP_COMMIT": "def5678"}, clear=False):
+            self.assertEqual(
+                launcher.desktop_url(),
+                launcher.BASE_URL + "/?v=def5678",
+            )
+
+    def test_desktop_url_encodes_commit_hash_as_a_query_value(self):
+        from app.desktop_launcher import BASE_URL, desktop_url
+        self.assertEqual(
+            desktop_url(commit_hash="abc 123"),
+            BASE_URL + "/?v=abc%20123",
+        )
 
 
     def test_launcher_port_binder_skips_occupied_ports_without_reusing_them(self):
@@ -134,29 +149,39 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         for mojibake in ("â€™", "â€¢", "â€”", "â†’", "âœ•", "Ã¢", "ï¿½"):
             self.assertNotIn(mojibake, html)
 
-    def test_topbar_whats_new_modal_lists_all_recent_gameplay_releases(self):
+    def test_whats_new_modal_loads_curated_cards_and_commits_from_dynamic_feed(self):
         html = (ROOT / "app" / "static" / "index.html").read_text(encoding="utf-8")
+        notes = json.loads((ROOT / "data" / "release_notes.json").read_text(encoding="utf-8"))
         self.assertIn('id="whatsNewButton"', html)
         self.assertIn('id="whatsNewModal"', html)
+        self.assertIn('id="whatsNewGrid"', html)
+        self.assertIn('id="whatsNewCommits"', html)
         self.assertIn("function openWhatsNew()", html)
         self.assertIn("function closeWhatsNew()", html)
-        for phrase in (
-            "33-Building Interactive Priority Grid",
+        self.assertIn("function renderWhatsNew(feed)", html)
+        self.assertIn("api('/api/release-notes'", html)
+        self.assertIn("refreshWhatsNew();", html)
+        self.assertNotIn("33-Building Interactive Priority Grid", html)
+        titles = {card["title"] for card in notes["cards"]}
+        expected = {
+            "35-Building Interactive Priority Grid",
+            "Regular & Holiday Event Center Suite",
+            "Bazaar Supply Caravan & Commander Gear Auto-Switcher",
             "Four Barracks • T1–T14",
             "Manage Char. Multi-Nest Switcher",
-            "More → Settings → Manage Char.",
-            "Smart UI Brain & 8-Way World Map Spiral",
-            "Traceback to Nest",
-            "Mechanical Workshop • Insect Farm • Mantis Cave",
-            "Mantis Cave levels",
-            "Katydid Quiz",
-            "three-mode Arena activity",
-            "Snail",
-            "Peanut",
-            "Peace Shield Inventory Manager",
-            "ZERO-DIAMOND PROTECTION",
+            "Smart UI Brain & Zero-Diamond Protection",
+        }
+        self.assertTrue(expected.issubset(titles))
+        event_card = next(card for card in notes["cards"] if card["title"] == "Regular & Holiday Event Center Suite")
+        for event in (
+            "Bug Flipper", "Dream Manor", "Lucky Gold Egg", "Aggression",
+            "Food Tussle", "Specialized Ant Operation", "Strike First",
         ):
-            self.assertIn(phrase, html)
+            self.assertIn(event, event_card["description"])
+        for card in notes["cards"]:
+            self.assertTrue(card["category"])
+            self.assertTrue(card["title"])
+            self.assertTrue(card["description"])
 
     def test_startup_auto_update_reports_new_short_commit_and_runs_ff_only_pull(self):
         import app.desktop_launcher as launcher

@@ -207,9 +207,12 @@ def repository_root() -> Path:
     return Path(__file__).resolve().parents[1]
 
 
-def desktop_url(token: str = "") -> str:
-    """Open the desktop at the beta sign-in gate; never disclose the API token to the page."""
-    return f"{BASE_URL}/"
+def desktop_url(token: str = "", commit_hash: str | None = None) -> str:
+    """Open beta sign-in with a commit-keyed URL; never disclose the API token."""
+    version = str(
+        commit_hash or os.environ.get("MONKEY_BOT_DESKTOP_COMMIT", "") or "unknown"
+    ).strip()[:16] or "unknown"
+    return f"{BASE_URL}/?v={quote(version, safe='')}"
 
 
 def _load_dotenv_environment(root: Path) -> None:
