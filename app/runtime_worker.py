@@ -2135,12 +2135,17 @@ class DirectADBExecutor:
         status = ("Active", "Equipped", "Selected", "Current")
         if self._find_same_row_action(inspection, (target,), status) is not None:
             return taps
-        if not re.search(r"commander\s*info|commander", str(inspection.get("text") or ""), re.IGNORECASE):
+        if not re.search(r"\bGear\b", str(inspection.get("text") or ""), re.IGNORECASE):
             menu = self._best_region(inspection, ("Commander Info", "Commander"))
             if menu is None:
-                more = self._best_region(inspection, ("More",))
-                if more is not None:
-                    inspection = self._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, more, taps, stop_event)
+                opener = self._best_region(inspection, ("More",))
+                if opener is not None:
+                    inspection = self._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, opener, taps, stop_event)
+                    menu = self._best_region(inspection, ("Commander Info", "Commander"))
+            if menu is None:
+                opener = self._best_region(inspection, ("Profile", "Avatar", "Commander Profile"))
+                if opener is not None:
+                    inspection = self._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, opener, taps, stop_event)
                     menu = self._best_region(inspection, ("Commander Info", "Commander"))
             if menu is None:
                 raise RuntimeError("Commander gear switch paused: Commander Info was not OCR-confirmed.")
