@@ -401,8 +401,9 @@ def execute_hatchery(executor, instance, options, adb_path, adb_serial, stop_eve
         instance_id, routine, adb_path, adb_serial, "Hatchery", taps, stop_event,
     )
     _safe(executor, inspection, diamond_guard, routine)
+    skip_enabled = True
     if options.get("skip_animation") is True:
-        inspection, _skip_enabled = _ensure_skip_animation(
+        inspection, skip_enabled = _ensure_skip_animation(
             executor, instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event,
         )
     completed = []
@@ -416,13 +417,13 @@ def execute_hatchery(executor, instance, options, adb_path, adb_serial, stop_eve
             continue
         inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, region, taps, stop_event)
         _safe(executor, inspection, diamond_guard, routine)
-        free = executor._best_region(inspection, ("Free Hatch",))
+        free = executor._best_region(inspection, ("Free Hatch",)) if skip_enabled else None
         remaining = int(options.get(count_key, 0) or 0)
         if free is not None and remaining > 0:
             inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, free, taps, stop_event)
             inspection = _close_modal_if_present(executor, instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event)
             completed.append(tab)
-        elif options.get("hatch_owned_eggs") is True:
+        elif skip_enabled and options.get("hatch_owned_eggs") is True:
             owned = re.search(r"\bowned\s+eggs?\s*[:=]?\s*(\d+)\b", _text(inspection), re.IGNORECASE)
             hatch_ten = executor._best_region(inspection, ("Hatch 10x", "Hatch 10"))
             if owned and int(owned.group(1)) >= 10 and hatch_ten is not None:
@@ -512,7 +513,7 @@ def execute_mechanical_workshop(executor, instance, options, adb_path, adb_seria
                     node = executor._best_region(inspection, (f"Lv.{level}", f"Lv. {level}"))
                     if node is not None:
                         break
-                if node is not None and re.search(r"\b(?:unoccupied|empty)\b", _text(inspection), re.IGNORECASE):
+                if node is not None:
                     inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, node, taps, stop_event)
                     text = _text(inspection)
                     requirements = text.split("Loot Requirements", 1)[1] if "Loot Requirements" in text else ""
@@ -672,7 +673,11 @@ def execute_mantis_gathering(executor, instance, options, adb_path, adb_serial, 
             inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, deploy, taps, stop_event)
             return {"executor": "windows_adb_mantis_gathering", "verified": True,
                     "floor": floor, "deployed": True, "tap_count": len(taps), "taps": taps}
-        switch = executor._best_region(inspection, ("Section >", ">", "Next Section"))
+        switch = executor._find_same_row_action(
+            inspection, ("Section", "Section < >"), (">", "Next Section"),
+        )
+        if switch is None:
+            switch = executor._best_region(inspection, ("Section >", "Next Section"))
         if switch is None:
             switch = executor._best_region(inspection, ("Search", "Magnifying Glass"))
         if switch is None:
