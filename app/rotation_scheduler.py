@@ -22,6 +22,7 @@ from .execution_logs import record_execution_log
 from .network_guard import refresh_direct_pc_states
 from .runtime_worker import enqueue_due_tasks, start_direct_runtime, stop_direct_runtime
 from .automation import safe_execution_rules
+from .watchdog import start_watchdog, stop_watchdog
 
 
 def _parse_time(value: str | None) -> datetime | None:
@@ -382,6 +383,7 @@ class RotationScheduler:
 
         console_path = str(row["console_path"])
         index = int(row["emulator_index"])
+        watchdog_started=False
         try:
             if str(row["emulator_state"] or "").lower() != "running":
                 record_execution_log(instance_id, "Rotation Scheduler", "INFO",
@@ -424,6 +426,12 @@ class RotationScheduler:
             except Exception as exc:
                 record_execution_log(instance_id, "Auto-Capture & Learn", "WARN",
                                      f"Automatic template harvesting could not start: {exc}")
+            try:
+                watch=start_watchdog(instance_id,console_path,index,adb_path,adb_serial)
+                watchdog_started=bool(watch.get("active"))
+            except Exception as exc:
+                record_execution_log(instance_id,"Emulator Watchdog","WARN",
+                    f"Watchdog could not start for this slot: {exc}")
             record_execution_log(instance_id, "Rotation Scheduler", "SUCCESS",
                                  f"Ant Legion launched ({game.get('package','package')}); {queued} routine task(s) queued for direct ADB execution.")
 
@@ -461,6 +469,9 @@ class RotationScheduler:
                     break
                 stop_event.wait(1.0)
 
+            if watchdog_started:
+                stop_watchdog(instance_id,timeout=8.0)
+                watchdog_started=False
             stop_direct_runtime(instance_id, timeout=5.0)
             self._close_ldplayer(instance_id, console_path, index)
             remaining = self._nest_cooldown_seconds(profile_key)
@@ -473,6 +484,9 @@ class RotationScheduler:
             return {"state": "cooldown", "message": (f"Per-nest {max_slot_seconds//60}-minute cap reached for {nest_label}; slot closed." if rotation_limit_reached else f"All ready work finished for {nest_label}; next routine due in {remaining}s."),
                     "cooldown_seconds": remaining, "fast_rotated": bool(fast_rotate and not rotation_limit_reached)}
         except Exception:
+            if watchdog_started:
+                try: stop_watchdog(instance_id,timeout=8.0)
+                except Exception: pass
             try:
                 self._close_ldplayer(instance_id, console_path, index)
             except Exception as close_error:

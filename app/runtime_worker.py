@@ -409,7 +409,15 @@ class DirectADBExecutor:
 
     def _capture_inspection(self, instance_id: str, adb_path: str, adb_serial: str) -> dict:
         png = self.harvester._capture_png(adb_path, adb_serial)
-        return self.harvester.inspect_live_frame(instance_id, png)
+        inspection = self.harvester.inspect_live_frame(instance_id, png)
+        # The same Tesseract pass powers the farm scorecard; never recapture
+        # or block a safe routine if ledger parsing/storage has a transient error.
+        try:
+            from .farm_ledger import record_nest_ledger
+            record_nest_ledger(instance_id, str(inspection.get("text") or ""))
+        except Exception as exc:
+            log.debug("Farm ledger OCR update skipped for %s: %s", instance_id, exc)
+        return inspection
 
     @staticmethod
     def _has_label(inspection: dict, labels: tuple[str, ...]) -> bool:
@@ -1639,33 +1647,136 @@ class DirectADBExecutor:
     def _execute_pre_sleep_shield_check(
         self, task: dict, instance: dict, options: dict,
         adb_path: str, adb_serial: str,
+        routine_label: str = "Pre-Sleep Shield Check",
+        rules: dict | None = None,
+        stop_event: threading.Event | None = None,
     ) -> dict:
-        """Read-only bedtime shield verification; never spends Diamonds or taps."""
+        """OCR shield watch; bedtime remains read-only, KE permits a verified free bubble."""
         instance_id=str(instance["id"])
         inspection=self._capture_inspection(instance_id,adb_path,adb_serial)
         text=str(inspection.get("text") or "")
         if has_diamond_purchase_prompt(text):
-            raise RuntimeError("Pre-sleep Shield Check stopped at a monetization prompt.")
+            raise RuntimeError(routine_label+" stopped at a monetization prompt.")
         if not re.search(r"shield|peace protection",text,re.IGNORECASE):
-            record_execution_log(instance_id,"Pre-Sleep Shield Check","ERROR",
-                "No shield status was visible on the current screen; bedtime shield state could not be verified.")
-            raise RuntimeError("Pre-sleep Shield Check could not verify a shield status from live OCR.")
+            record_execution_log(instance_id,routine_label,"ERROR",
+                "No shield status was visible on the current screen; timer state could not be verified.")
+            raise RuntimeError(routine_label+" could not verify visible shield status.")
         remaining=shield_timer_seconds(text)
         if remaining is None:
-            record_execution_log(instance_id,"Pre-Sleep Shield Check","ERROR",
+            record_execution_log(instance_id,routine_label,"ERROR",
                 "Shield wording was visible, but no readable expiration timer was found.")
-            raise RuntimeError("Pre-sleep Shield Check could not read the visible shield timer.")
-        minutes=remaining//60
-        level="WARN" if remaining<=15*60 else "SUCCESS"
-        record_execution_log(instance_id,"Pre-Sleep Shield Check",level,
-            f"Read-only shield check verified {minutes} minute(s) remaining. No control was tapped and no Diamonds were spent.")
+            raise RuntimeError(routine_label+" could not read the visible shield timer.")
+
+        override=(rules or {}).get("under_attack_override",{})
+        threshold=int(override.get("shield_threshold_minutes",15))*60
+        automatic=bool(override.get("enabled") and override.get("auto_bubble")
+                       and override.get("pause_outbound_marches"))
+        taps=[]
+        bubble_verified=False
+        if automatic and remaining<=threshold:
+            free_shield_visible=bool(re.search(
+                r"free\s+(?:peace\s+)?shield|(?:peace\s+)?shield\s+(?:item\s+)?free",
+                text,re.IGNORECASE,
+            ))
+            free_region=self._best_region(inspection,("Free",)) if free_shield_visible else None
+            if free_region is not None:
+                after=self._tap_verified_region(
+                    instance_id,"Kill Event Free Shield",adb_path,adb_serial,
+                    inspection,free_region,taps,stop_event,
+                )
+                after_text=str(after.get("text") or "")
+                if has_diamond_purchase_prompt(after_text):
+                    _pause_outbound_for_emergency(
+                        instance_id,"A monetization prompt appeared after the Free Shield tap.",stop_event,
+                    )
+                    raise RuntimeError("Kill Event Free Shield stopped at a monetization prompt; no purchase control was tapped.")
+                renewed=shield_timer_seconds(after_text)
+                bubble_verified=renewed is not None and renewed>remaining
+                if not bubble_verified:
+                    record_execution_log(instance_id,routine_label,"ERROR",
+                        "Free Shield control was tapped, but the OCR timer did not confirm a renewed shield.")
+            else:
+                record_execution_log(instance_id,routine_label,"WARN",
+                    "Shield fell below the lockdown threshold, but a clearly labeled Free Shield control was not visible.")
+            _pause_outbound_for_emergency(
+                instance_id,
+                f"Kill Event shield watch reached {remaining//60} minute(s), below the {threshold//60}-minute threshold.",
+                stop_event,
+            )
+            if not bubble_verified:
+                raise RuntimeError(
+                    "Kill Event lockdown paused outbound automation; a free Shield could not be confirmed. "
+                    "No Diamonds were spent."
+                )
+
+        current=shield_timer_seconds(str((after if taps else inspection).get("text") or ""))
+        level="WARN" if current is not None and current<=threshold else "SUCCESS"
+        record_execution_log(instance_id,routine_label,level,
+            f"Shield timer verified at {current//60 if current is not None else remaining//60} minute(s); "
+            +("a Free Shield renewal was OCR-confirmed and outbound automation was paused."
+              if bubble_verified else "read-only check completed; no control was tapped and no Diamonds were spent."))
         return {
-            "executor":"windows_adb_pre_sleep_shield_check",
+            "executor":"windows_adb_shield_watch",
             "verified":True,
-            "shield_seconds_remaining":remaining,
-            "tap_count":0,
-            "taps":[],
+            "shield_seconds_remaining":current if current is not None else remaining,
+            "free_bubble_verified":bubble_verified,
+            "tap_count":len(taps),
+            "taps":taps,
         }
+
+    def _execute_supply_caravan(
+        self, task: dict, instance: dict, options: dict,
+        adb_path: str, adb_serial: str,
+    ) -> dict:
+        """Validate surplus/idle-queue preconditions without guessing transport UI taps."""
+        instance_id=str(instance["id"])
+        if options.get("strict_zero_diamond_spend") is not True:
+            raise RuntimeError("Supply Caravan is hard-locked to zero Diamond spending.")
+        if options.get("require_idle_march_queue") is not True:
+            raise RuntimeError("Supply Caravan requires a verified idle march queue.")
+        target=str(options.get("target_main_nest_name") or "").strip()
+        coords=str(options.get("target_main_nest_coords") or "").strip()
+        if not target or not re.fullmatch(r"\d{1,3}\s*,\s*\d{1,3}",coords):
+            raise RuntimeError("Configure the Main Nest name and exact X,Y coordinates before enabling Supply Caravan.")
+        inspection=self._capture_inspection(instance_id,adb_path,adb_serial)
+        text=str(inspection.get("text") or "")
+        if has_diamond_purchase_prompt(text):
+            raise RuntimeError("HARD BLOCK: Diamond/premium surface detected; Supply Caravan stopped.")
+        from .farm_ledger import parse_farm_ocr
+        readings=parse_farm_ocr(text)
+        floors={
+            "food":int(options["keep_food"]),
+            "leaf":int(options["keep_leaf"]),
+            "water":int(options["keep_water"]),
+            "fungus":int(options["keep_fungus"]),
+        }
+        missing=[resource for resource in floors if readings.get(resource) is None]
+        if missing:
+            raise RuntimeError("Supply Caravan needs fresh OCR totals for: "+", ".join(missing)+".")
+        surplus={
+            resource:max(0,int(readings[resource])-floor)
+            for resource,floor in floors.items()
+        }
+        if not any(surplus.values()):
+            return {
+                "executor":"windows_adb_supply_caravan_guard",
+                "verified":True,
+                "dispatched":False,
+                "reason":"All resource balances are at or below their reserve floors.",
+                "surplus":surplus,
+                "tap_count":0,
+                "taps":[],
+            }
+        # The active game build's troop transport selection, resource amount
+        # fields, and destination confirmation have not been safely learned yet.
+        # Never infer their coordinates or reuse a Gather/March control.
+        record_execution_log(instance_id,"Supply Caravan","WARN",
+            f"Verified surplus for {target} at {coords}, but no validated Transport → destination → amount confirmation path is available. No march was sent and no Diamonds were spent.")
+        raise RuntimeError(
+            "Supply Caravan found surplus but blocked dispatch: the Transport destination, "
+            "resource amount fields, and final Send confirmation must be OCR-verified for this game build. "
+            "No tap or Diamond spend was attempted."
+        )
 
     def _execute_train_ants(
         self, task: dict, instance: dict, options: dict, stop_event,
@@ -1759,12 +1870,20 @@ class DirectADBExecutor:
             task_payload=json.loads(task.get("payload_json") or "{}")
         except (ValueError,TypeError):
             task_payload={}
-        if routine_key=="shield" and task_payload.get("source")=="pre_sleep_sweep":
-            return self._execute_pre_sleep_shield_check(task,instance,options,adb_path,adb_serial)
+        if routine_key=="shield":
+            pre_sleep=task_payload.get("source")=="pre_sleep_sweep"
+            label="Pre-Sleep Shield Check" if pre_sleep else "Shield Watch"
+            return self._execute_pre_sleep_shield_check(
+                task,instance,options,adb_path,adb_serial,routine_label=label,
+                rules=None if pre_sleep else (rules or {}),
+                stop_event=None if pre_sleep else stop_event,
+            )
         if routine_key == "daily_quest":
             return self._execute_daily_quest(task, instance, options, stop_event, adb_path, adb_serial)
         if routine_key == "train_ants":
             return self._execute_train_ants(task, instance, options, stop_event, adb_path, adb_serial)
+        if routine_key == "supply_caravan":
+            return self._execute_supply_caravan(task, instance, options, adb_path, adb_serial)
         if routine_key == "arena":
             return self._execute_arena(task, instance, options, stop_event, adb_path, adb_serial)
         if routine_key == "in_game_quiz":

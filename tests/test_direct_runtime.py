@@ -182,7 +182,60 @@ class DirectRuntimeSafetyTests(unittest.TestCase):
         self.assertEqual(result["tap_count"],0)
         self.assertEqual(result["shield_seconds_remaining"],7200)
         log.assert_called_once()
-        self.assertIn("No control was tapped",log.call_args.args[-1])
+        self.assertIn("no control was tapped",log.call_args.args[-1].lower())
+
+    def test_kill_event_shield_watch_only_taps_a_visible_free_bubble_and_verifies_timer(self):
+        from unittest.mock import patch
+        executor=DirectADBExecutor(harvester=object())
+        region={"label":"Free","left":10,"top":10,"width":60,"height":20,"confidence":99}
+        executor._capture_inspection=lambda *_args: {
+            "text":"Peace Shield expires in 10m • Free Peace Shield",
+            "regions":[region],
+        }
+        executor._best_region=lambda *_args: region
+        def tap_free(_instance_id,_routine,_adb_path,_adb_serial,_inspection,_region,taps,_stop_event):
+            taps.append({"label":"Free"})
+            return {"text":"Peace Shield expires in 8h","regions":[]}
+        executor._tap_verified_region=tap_free
+        stop_event=threading.Event()
+        rules={"under_attack_override":{
+            "enabled":True,"auto_bubble":True,"pause_outbound_marches":True,
+            "shield_threshold_minutes":15,
+        }}
+        with patch("app.runtime_worker._pause_outbound_for_emergency") as pause, \
+             patch("app.runtime_worker.record_execution_log") as log:
+            result=executor._execute_pre_sleep_shield_check(
+                {"routine_key":"shield"},{"id":"slot-1"},{},
+                "adb.exe","127.0.0.1:5555",routine_label="Shield Watch",
+                rules=rules,stop_event=stop_event,
+            )
+        self.assertTrue(result["verified"])
+        self.assertTrue(result["free_bubble_verified"])
+        self.assertEqual(result["tap_count"],1)
+        self.assertEqual(result["shield_seconds_remaining"],8*3600)
+        pause.assert_called_once()
+        log.assert_called_once()
+
+    def test_kill_event_shield_watch_pauses_when_no_verified_free_bubble_exists(self):
+        from unittest.mock import patch
+        executor=DirectADBExecutor(harvester=object())
+        executor._capture_inspection=lambda *_args: {
+            "text":"Peace Shield expires in 10m",
+            "regions":[],
+        }
+        rules={"under_attack_override":{
+            "enabled":True,"auto_bubble":True,"pause_outbound_marches":True,
+            "shield_threshold_minutes":15,
+        }}
+        with patch("app.runtime_worker._pause_outbound_for_emergency") as pause, \
+             patch("app.runtime_worker.record_execution_log") as log:
+            with self.assertRaisesRegex(RuntimeError,"No Diamonds were spent"):
+                executor._execute_pre_sleep_shield_check(
+                    {"routine_key":"shield"},{"id":"slot-1"},{},
+                    "adb.exe","127.0.0.1:5555",routine_label="Shield Watch",
+                    rules=rules,stop_event=threading.Event(),
+                )
+        pause.assert_called_once()
 
     def test_quiz_question_ocr_confidence_uses_configured_floor(self):
         question="Which ant produces water"

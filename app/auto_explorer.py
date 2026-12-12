@@ -82,6 +82,7 @@ BUILDING_INSTANCE_LIMITS = dict(BUILDING_CATALOG)
 ROUTINE_BUILDING_ROUTES = {
     "research": ("Research Lab",),
     "hatch_special_ants": ("Hatchery",),
+    "building_upgrading": ("Evolution Cave",),
     "heal_wounded": ("Healing Pool",),
     "daisy": ("Daisy",),
     "snail": ("Snail",),
