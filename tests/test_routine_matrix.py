@@ -1,0 +1,172 @@
+import json
+import os
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+
+from app.database import connect
+from app.main import app
+
+
+EXPECTED_ROUTINES = {
+    "daily_login_rewards", "base_rewards", "quest_rewards", "alliance_tasks",
+    "building_upgrading", "research", "talents", "shield", "hatch_special_ants",
+    "train_ants", "heal_wounded", "daisy", "snail", "peanut", "pheromone",
+    "gather_resources", "collect_resources", "mantis_gathering", "hunt_predator",
+    "host_rally", "join_rally", "adventure", "arena", "rank_rewards",
+    "showdown_sweep", "dark_cavern", "in_game_quiz", "daily_quest",
+    "mechanical_workshop", "insect_farm", "evolution_cave_legacy",
+    "evolution_cave_odyssey", "honey_jar", "merchant", "resource_output_boost",
+    "commander_info", "specialized_ant", "gift_center", "vip_points",
+    "alliance_hub", "alliance_shop", "event_center_sweep", "supply_caravan",
+    "beast_den",
+}
+
+
+class RoutineMatrixUpgradeTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.previous = {
+            key: os.environ.get(key)
+            for key in ("MONKEY_BOT_DB", "MONKEY_BOT_API_TOKEN", "MONKEY_BOT_AUTOMATION_SCHEDULER")
+        }
+        os.environ["MONKEY_BOT_DB"] = str(Path(self.temp.name) / "routine-matrix.sqlite3")
+        os.environ["MONKEY_BOT_API_TOKEN"] = "routine-matrix-test-token"
+        os.environ["MONKEY_BOT_AUTOMATION_SCHEDULER"] = "0"
+        self.context = TestClient(app, headers={
+            "Authorization": "Bearer routine-matrix-test-token",
+        })
+        self.client = self.context.__enter__()
+
+    def tearDown(self):
+        self.context.__exit__(None, None, None)
+        for key, value in self.previous.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        self.temp.cleanup()
+
+    def create_online_ldplayer(self, fresh_network=True):
+        response = self.client.post("/api/instances", json={"name": "Matrix Test LDPlayer"})
+        self.assertEqual(response.status_code, 201, response.text)
+        instance_id = response.json()["id"]
+        online = self.client.patch(
+            "/api/instances/" + instance_id + "/status",
+            json={"status": "online"},
+        )
+        self.assertEqual(online.status_code, 200, online.text)
+        checked_at = datetime.now(timezone.utc).isoformat()
+        with connect() as db:
+            db.execute("""UPDATE android_instances
+                SET emulator_engine='LDPlayer',emulator_index=7,
+                    console_path='C:/LDPlayer/ldconsole.exe',emulator_state='running'
+                WHERE id=?""", (instance_id,))
+            if fresh_network:
+                db.execute("""INSERT INTO network_guard_states
+                    (instance_id,connected,details,checked_at,updated_at)
+                    VALUES(?,1,'Unit test network check',?,?)
+                    ON CONFLICT(instance_id) DO UPDATE SET
+                      connected=1,details=excluded.details,
+                      checked_at=excluded.checked_at,updated_at=excluded.updated_at""",
+                    (instance_id, checked_at, checked_at))
+        return instance_id
+
+    def test_matrix_exposes_all_44_catalog_routines_and_bazaar_configuration(self):
+        instance_id = self.create_online_ldplayer()
+        response = self.client.get("/api/instances/" + instance_id + "/routines")
+        self.assertEqual(response.status_code, 200, response.text)
+        profile = response.json()
+        self.assertEqual(profile["routine_count"], 44)
+        self.assertEqual({item["routine_key"] for item in profile["routines"]}, EXPECTED_ROUTINES)
+
+        bazaar = next(item for item in profile["routines"] if item["routine_key"] == "supply_caravan")
+        self.assertEqual(bazaar["label"], "Bazaar — Resource Transport Caravan")
+        self.assertEqual(bazaar["sub_options"]["target_main_nest_name"], "")
+        self.assertEqual(bazaar["sub_options"]["target_main_nest_coords"], "")
+        self.assertTrue(bazaar["sub_options"]["auto_read_bazaar_transport_terms"])
+        self.assertTrue(bazaar["sub_options"]["require_idle_march_queue"])
+        self.assertTrue(bazaar["sub_options"]["strict_zero_diamond_spend"])
+        for resource in ("food", "leaf", "water", "fungus"):
+            self.assertIn("keep_" + resource, bazaar["sub_options"])
+
+        building = next(item for item in profile["routines"] if item["routine_key"] == "building_upgrading")
+        self.assertEqual(len(building["sub_options"]["building_priority"]), 35)
+
+    def test_run_now_queues_only_selected_routine_and_persists_execution_result(self):
+        instance_id = self.create_online_ldplayer()
+        with patch("app.runtime_worker.run_direct_routine_once", return_value={
+            "instance_id": instance_id, "active": False, "mode": "agent_queue", "queued": True,
+        }) as runner:
+            response = self.client.post(
+                "/api/routines/daisy/run-now",
+                json={"instance_id": instance_id},
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            body = response.json()
+            self.assertEqual(body["routine_key"], "daisy")
+            self.assertEqual(body["status"], "queued")
+            self.assertEqual(body["runtime_mode"], "agent_queue")
+            runner.assert_called_once_with(instance_id, body["task_id"])
+
+            duplicate = self.client.post(
+                "/api/routines/beast_den/run-now",
+                json={"instance_id": instance_id},
+            )
+            self.assertEqual(duplicate.status_code, 409, duplicate.text)
+
+        with connect() as db:
+            tasks = db.execute("""SELECT id,routine_key,status,payload_json
+                FROM automation_tasks WHERE instance_id=?""", (instance_id,)).fetchall()
+            self.assertEqual(len(tasks), 1)
+            self.assertEqual(tasks[0]["routine_key"], "daisy")
+            self.assertEqual(tasks[0]["status"], "queued")
+            self.assertEqual(json.loads(tasks[0]["payload_json"])["source"], "matrix_run_now")
+
+        # A manual test is allowed to claim its one task even when the ordinary
+        # routine toggle and Start Bot are off; live network checks still apply.
+        from app.runtime_worker import _claim_direct_task, _finish_direct_task
+
+        context = _claim_direct_task(body["task_id"], "routine-matrix-test-agent")
+        self.assertIsNotNone(context)
+        self.assertFalse(context["instance"]["bot_enabled"])
+        _finish_direct_task(body["task_id"], context, {"verified": True, "reason": "Test completed."})
+
+        status_response = self.client.get(
+            "/api/instances/" + instance_id + "/routine-status",
+        )
+        self.assertEqual(status_response.status_code, 200, status_response.text)
+        status = status_response.json()["statuses"]["daisy"]
+        self.assertEqual(status["status"], "completed")
+        self.assertEqual(status["message"], "Test completed.")
+        self.assertIsNotNone(status["finished_at"])
+        self.assertIsNotNone(status["cooldown_until"])
+
+    def test_run_now_requires_fresh_network_guard(self):
+        instance_id = self.create_online_ldplayer(fresh_network=False)
+        response = self.client.post(
+            "/api/routines/beast_den/run-now",
+            json={"instance_id": instance_id},
+        )
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertIn("Network Guard", response.json()["detail"])
+
+    def test_matrix_markup_has_search_run_now_and_live_status_controls(self):
+        html = (Path(__file__).resolve().parents[1] / "app" / "static" / "index.html").read_text(
+            encoding="utf-8",
+        )
+        self.assertIn('id="routineSearch"', html)
+        self.assertIn("Filter / Search Routines...", html)
+        self.assertIn("data-run-now", html)
+        self.assertIn("Run Now ▶", html)
+        self.assertIn("data-routine-status", html)
+        self.assertIn("refreshRoutineStatuses()", html)
+        self.assertIn("Button Not Found — Use Teach Mode", html)
+
+
+if __name__ == "__main__":
+    unittest.main()
