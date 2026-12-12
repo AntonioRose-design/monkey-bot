@@ -2428,9 +2428,9 @@ class DirectADBExecutor:
             if tab_region is None:
                 record_execution_log(instance_id, routine, "INFO", f"{tab}: tab label was not visible; skipped.")
                 continue
-            inspection = self._tap_verified_region(
+            inspection = self._event_safe_tap(
                 instance_id, routine, adb_path, adb_serial, inspection,
-                tab_region, taps, stop_event, require_transition=False,
+                tab_region, taps, stop_event,
             )
             inspected_tabs.append(tab)
             names = list(EVENT_MODULES_BY_TAB.get(tab, ()))
@@ -2445,7 +2445,7 @@ class DirectADBExecutor:
                     continue
                 # An exact known event title is sufficient to identify an active
                 # module. Individual rewards still require their own red-dot proof.
-                inspection = self._tap_verified_region(
+                inspection = self._event_safe_tap(
                     instance_id, routine, adb_path, adb_serial,
                     inspection, event_region, taps, stop_event,
                 )
@@ -2472,15 +2472,15 @@ class DirectADBExecutor:
                     f"{event_name}: {detail.get('status', 'scanned')}; "
                     f"{detail.get('reason', 'event module checked')}."
                 )
-                back = self._tap_back_once(
-                    instance_id, routine, adb_path, adb_serial,
-                    inspection, taps, stop_event,
-                )
-                if back is None:
+                back_region = self._best_region(inspection, ("Back", "Close X"))
+                if back_region is None:
                     raise RuntimeError(
                         f"{event_name}: no OCR-confirmed Back / Close X control was visible after its event pass."
                     )
-                inspection = back
+                inspection = self._event_safe_tap(
+                    instance_id, routine, adb_path, adb_serial,
+                    inspection, back_region, taps, stop_event,
+                )
                 if not self._has_label(inspection, (tab, "Regular Events", "Holiday Events")):
                     # A tab can re-render after returning. Reopen only via visible controls.
                     event_center = self._best_region(inspection, ("Event Center",))
@@ -2492,9 +2492,9 @@ class DirectADBExecutor:
                     tab_region = self._best_region(inspection, (tab,))
                     if tab_region is None:
                         raise RuntimeError(f"Event Center could not be restored to {tab} after {event_name}.")
-                    inspection = self._tap_verified_region(
+                    inspection = self._event_safe_tap(
                         instance_id, routine, adb_path, adb_serial,
-                        inspection, tab_region, taps, stop_event, require_transition=False,
+                        inspection, tab_region, taps, stop_event,
                     )
         record_execution_log(
             instance_id, routine, "SUCCESS",
