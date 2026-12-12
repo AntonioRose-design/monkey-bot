@@ -116,7 +116,7 @@ def parse_stage_number(screen_text: str) -> int | None:
 
 
 def parse_hammer_count(screen_text: str) -> int | None:
-    parsed = parse_owned_counter(screen_text, ("Hammers?", "Hammer"))
+    parsed = parse_owned_counter(screen_text, ("Hammers", "Hammer"))
     if parsed is not None:
         return parsed
     match = re.search(r"🔨\s*[>：:]\s*(\d{1,4})", str(screen_text or ""))
@@ -124,7 +124,7 @@ def parse_hammer_count(screen_text: str) -> int | None:
 
 
 def parse_key_count(screen_text: str) -> int | None:
-    parsed = parse_owned_counter(screen_text, ("Keys?", "Key"))
+    parsed = parse_owned_counter(screen_text, ("Keys", "Key"))
     if parsed is not None:
         return parsed
     match = re.search(r"🔑\s*[>：:]\s*(\d{1,4})", str(screen_text or ""))
