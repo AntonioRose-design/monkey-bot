@@ -42,7 +42,8 @@ def event_safe_context_text(screen_text: str) -> str:
     The corresponding targets remain blocked by label. Diamond purchase prompts
     are deliberately retained and still stop the action.
     """
-    text = str(screen_text or "").replace("Lucky Gold Egg Pass", "Lucky Gold Egg")
+    text = re.sub(r"Lucky Gold Egg Pass", "Lucky Gold Egg", str(screen_text or ""), flags=re.IGNORECASE)
+    text = re.sub(r"\bPass\s+Points?\b", "Points", text, flags=re.IGNORECASE)
     kept = []
     for line in text.splitlines():
         if re.search(r"\$\s*\d+(?:\.\d{2})?", line):

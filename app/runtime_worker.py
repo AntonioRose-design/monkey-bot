@@ -2020,13 +2020,16 @@ class DirectADBExecutor:
         from .vision_detectors import detect_event_card_grid
         stage = parse_stage_number(str(inspection.get("text") or ""))
         text = str(inspection.get("text") or "")
-        if stage is None or not re.search(r"\b4\s*[x×]\s*5\b|\b20\s*cards?\b", text, re.IGNORECASE):
-            return inspection, {"status": "blocked", "reason": "Stage 1–4 and a 4×5/20-card board were not confirmed."}
+        if stage is None:
+            return inspection, {"status": "blocked", "reason": "The current Bug Flipper stage (1–4) was not OCR-confirmed."}
         start = self._best_region(inspection, ("Start",))
         if start is not None:
             inspection = self._event_safe_tap(
                 instance_id, routine, adb_path, adb_serial, inspection, start, taps, stop_event,
             )
+        board_text = str(inspection.get("text") or "")
+        if not re.search(r"\b4\s*[x×]\s*5\b|\b20\s*cards?\b", board_text, re.IGNORECASE):
+            return inspection, {"status": "blocked", "reason": "The 4×5/20-card board label was not visible after Start."}
         cells = detect_event_card_grid(inspection["image"], rows=5, columns=4)
         if len(cells) != 20:
             return inspection, {"status": "blocked", "reason": "A unique 4×5 card grid could not be visually verified; no card was tapped."}
@@ -2113,6 +2116,8 @@ class DirectADBExecutor:
         dispatch = self._best_region(inspection, ("Dispatch",))
         if dispatch is None:
             raise RuntimeError("Food Tussle: Dispatch was not OCR-confirmed after troop formation selection.")
+        if not re.search(r"\b1\s*min(?:ute)?\b", str(inspection.get("text") or ""), re.IGNORECASE):
+            raise RuntimeError("Food Tussle: the expected fixed 1-minute dispatch time was not OCR-confirmed.")
         inspection = self._event_safe_tap(
             instance_id, routine, adb_path, adb_serial, inspection, dispatch, taps, stop_event,
         )
@@ -2154,6 +2159,14 @@ class DirectADBExecutor:
                 instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event,
             )
             claims += count
+            while True:
+                free_claim = self._best_region(inspection, ("Claim",))
+                if free_claim is None or not self._green_button_region(inspection, free_claim):
+                    break
+                inspection = self._event_safe_tap(
+                    instance_id, routine, adb_path, adb_serial, inspection, free_claim, taps, stop_event,
+                )
+                claims += 1
             back = self._best_region(inspection, ("Back", "Close X"))
             if back is not None and self._best_region(inspection, ("Phase 1", "Phase 2", "Phase 3", "Phase 4", "Phase 5", "Phase 6", "Phase 7", "Phase 8", "Phase 9", "Phase 10")) is None:
                 inspection = self._event_safe_tap(
@@ -2165,70 +2178,92 @@ class DirectADBExecutor:
         self, instance_id: str, routine: str, adb_path: str, adb_serial: str,
         inspection: dict, taps: list[dict], stop_event=None,
     ) -> tuple[dict, dict]:
-        from .event_center_suite import parse_free_attempts, parse_tray_count
+        from .event_center_suite import parse_free_attempts, parse_tray_count, choose_matching_triple, crop_card64, tile_signature64
+        from .vision_detectors import detect_event_tile_regions
         free = parse_free_attempts(str(inspection.get("text") or ""))
         if free is None or free["remaining"] <= 0:
             return inspection, {"status": "blocked", "reason": "Free attempt counter was missing or zero."}
-        start = self._best_region(inspection, ("Start",))
-        if start is None:
-            return inspection, {"status": "blocked", "reason": "Dream Manor Start control was not verified."}
-        inspection = self._event_safe_tap(
-            instance_id, routine, adb_path, adb_serial, inspection, start, taps, stop_event,
-        )
-        # Board image recognition is deliberately conservative: only move a
-        # visible matching triple, and only with an OCR-confirmed tray count.
-        from .event_center_suite import choose_matching_triple, crop_card64, dhash64
-        from .vision_detectors import detect_event_card_grid
-        from .event_center_suite import tile_signature64
-        from .vision_detectors import detect_event_tile_regions
-        cells = detect_event_tile_regions(inspection["image"])
-        tray_count = parse_tray_count(str(inspection.get("text") or ""))
-        if len(cells) < 3 or tray_count is None:
-            return inspection, {
-                "status": "blocked",
-                "reason": "A minimum of three consistent board tiles and an OCR-confirmed 0–7 tray count were not both verified.",
-            }
-        hashes = [tile_signature64(crop_card64(inspection["image"], cell)) for cell in cells]
-        triple = choose_matching_triple(hashes, tray_count)
-        if triple is None:
-            free_controls = []
-            if re.search(r"\bFree\b", str(inspection.get("text") or ""), re.IGNORECASE) and tray_count >= 5:
-                for label in ("Free Discard", "Free Withdraw", "Free Refresh"):
-                    region = self._best_region(inspection, (label,))
-                    if region is not None:
-                        free_controls.append(region)
-            if free_controls:
-                inspection = self._event_safe_tap(
-                    instance_id, routine, adb_path, adb_serial, inspection, free_controls[0], taps, stop_event,
-                )
-                return inspection, {"status": "free_recovery_used", "tray_count_before": tray_count}
-            return inspection, {"status": "blocked", "reason": "No exact visual triple was present; no unmatched tile was added to the tray."}
-        # Re-detect after every click because a cleared triple changes board geometry.
-        chosen_signature = hashes[triple[0]]
-        clicked = 0
-        for _ in range(3):
-            current_cells = detect_event_tile_regions(inspection["image"])
-            candidate = None
-            for cell in current_cells:
-                signature = tile_signature64(crop_card64(inspection["image"], cell))
-                if signature == chosen_signature:
-                    candidate = cell
-                    break
-            if candidate is None:
-                raise RuntimeError("Dream Manor: matching tile disappeared before its triple was completed.")
-            region = {
-                "label": "Dream Manor Matching Tile",
-                "left": candidate["left"], "top": candidate["top"],
-                "width": candidate["width"], "height": candidate["height"], "confidence": 100.0,
-            }
+        rounds = 0
+        triple_count = 0
+        recovered = 0
+        previous_free = free["remaining"]
+        while previous_free > 0 and rounds < 5:
+            start = self._best_region(inspection, ("Start",))
+            if start is None:
+                if rounds == 0:
+                    return inspection, {"status": "blocked", "reason": "Dream Manor Start control was not verified."}
+                break
             inspection = self._event_safe_tap(
-                instance_id, routine, adb_path, adb_serial, inspection, region, taps, stop_event,
+                instance_id, routine, adb_path, adb_serial, inspection, start, taps, stop_event,
             )
-            clicked += 1
-            current_tray = parse_tray_count(str(inspection.get("text") or ""))
-            if current_tray is None or current_tray > 7:
-                raise RuntimeError("Dream Manor: tray count became unreadable or exceeded seven slots.")
-        return inspection, {"status": "triple_selected", "tile_clicks": clicked, "tray_count_before": tray_count}
+            round_triples = 0
+            for _move in range(40):
+                if stop_event is not None and stop_event.is_set():
+                    raise RuntimeError("Dream Manor solver stopped by operator.")
+                board_text = str(inspection.get("text") or "")
+                if re.search(r"\b(?:victory|completed|manor complete)\b", board_text, re.IGNORECASE):
+                    break
+                cells = detect_event_tile_regions(inspection["image"])
+                tray_count = parse_tray_count(board_text)
+                if len(cells) < 3 or tray_count is None:
+                    break
+                hashes = [tile_signature64(crop_card64(inspection["image"], cell)) for cell in cells]
+                triple = choose_matching_triple(hashes, tray_count)
+                if triple is None:
+                    if tray_count >= 5 and re.search(r"\bFree\b", board_text, re.IGNORECASE):
+                        free_button = next((
+                            self._best_region(inspection, (label,))
+                            for label in ("Free Discard", "Free Withdraw", "Free Refresh")
+                            if self._best_region(inspection, (label,)) is not None
+                        ), None)
+                        if free_button is not None:
+                            inspection = self._event_safe_tap(
+                                instance_id, routine, adb_path, adb_serial, inspection, free_button, taps, stop_event,
+                            )
+                            recovered += 1
+                            continue
+                    break
+                chosen_signature = hashes[triple[0]]
+                selected = 0
+                for _ in range(3):
+                    current_cells = detect_event_tile_regions(inspection["image"])
+                    candidate = next((
+                        cell for cell in current_cells
+                        if tile_signature64(crop_card64(inspection["image"], cell)) == chosen_signature
+                    ), None)
+                    if candidate is None:
+                        raise RuntimeError("Dream Manor: matching tile disappeared before the triple was completed.")
+                    region = {
+                        "label": "Dream Manor Matching Tile",
+                        "left": candidate["left"], "top": candidate["top"],
+                        "width": candidate["width"], "height": candidate["height"], "confidence": 100.0,
+                    }
+                    inspection = self._event_safe_tap(
+                        instance_id, routine, adb_path, adb_serial, inspection, region, taps, stop_event,
+                    )
+                    selected += 1
+                    current_tray = parse_tray_count(str(inspection.get("text") or ""))
+                    if current_tray is None or current_tray > 7:
+                        raise RuntimeError("Dream Manor: tray count became unreadable or exceeded seven slots.")
+                if selected != 3:
+                    break
+                round_triples += 1
+                triple_count += 1
+            # The game must return to a free-attempt page before another Start.
+            current_free = parse_free_attempts(str(inspection.get("text") or ""))
+            if current_free is None:
+                break
+            if current_free["remaining"] >= previous_free:
+                break
+            previous_free = current_free["remaining"]
+            rounds += 1
+            if previous_free <= 0:
+                break
+        return inspection, {
+            "status": "completed" if previous_free == 0 else "partial",
+            "rounds_started": rounds, "triples_cleared": triple_count,
+            "free_discards_or_withdrawals": recovered, "free_remaining": previous_free,
+        }
 
     def _run_lucky_gold_egg(
         self, instance_id: str, routine: str, adb_path: str, adb_serial: str,
@@ -2259,6 +2294,13 @@ class DirectADBExecutor:
                     inspection = self._event_safe_tap(
                         instance_id, routine, adb_path, adb_serial, inspection, reward, taps, stop_event,
                     )
+        skip_text = str(inspection.get("text") or "")
+        if re.search(r"Skip Animation.{0,24}(?:unchecked|off|\[ \])", skip_text, re.IGNORECASE):
+            skip_label = self._best_region(inspection, ("Skip Animation",))
+            if skip_label is not None:
+                inspection = self._event_safe_tap(
+                    instance_id, routine, adb_path, adb_serial, inspection, skip_label, taps, stop_event,
+                )
         hammers = parse_hammer_count(str(inspection.get("text") or ""))
         cracked = 0
         if hammers is None:
@@ -2266,7 +2308,7 @@ class DirectADBExecutor:
         for _ in range(min(10, hammers)):
             if stop_event is not None and stop_event.is_set():
                 raise RuntimeError("Lucky Gold Egg sweep stopped by operator.")
-            egg = self._best_region(inspection, ("Gold Egg", "Egg"))
+            egg = self._best_region(inspection, ("Uncracked Egg", "Gold Egg"))
             if egg is None:
                 break
             inspection = self._event_safe_tap(
