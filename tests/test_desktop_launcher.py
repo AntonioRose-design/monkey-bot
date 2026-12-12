@@ -97,12 +97,12 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         hero_rule = html.split("body.login-mode::before{", 1)[1].split("}", 1)[0]
         topbar_rule = html.split("body.login-mode .topbar{", 1)[1].split("}", 1)[0]
         card_rule = html.split("body.login-mode .login-gate{", 1)[1].split("}", 1)[0]
-        self.assertIn("image-rendering:high-quality", hero_rule)
-        self.assertIn("filter:none", hero_rule)
+        self.assertIn("image-rendering: high-quality", hero_rule)
+        self.assertIn("filter: none", hero_rule)
         self.assertNotIn("blur(", hero_rule)
-        self.assertIn("backdrop-filter:none", topbar_rule)
-        self.assertIn("backdrop-filter:blur(10px)", card_rule)
-        self.assertNotIn("filter:blur(", card_rule)
+        self.assertIn("backdrop-filter: none", topbar_rule)
+        self.assertIn("backdrop-filter: blur(10px)", card_rule)
+        self.assertNotIn(";filter: blur(", ";" + card_rule)
 
     def test_startup_auto_update_reports_new_short_commit_and_runs_ff_only_pull(self):
         import app.desktop_launcher as launcher
