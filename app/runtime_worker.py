@@ -286,6 +286,20 @@ def routine_talent_tree(routine_key: str) -> str | None:
     return None
 
 
+def routine_commander_gear_set(routine_key: str) -> str | None:
+    """Map routine activity to the requested Commander Info gear preset."""
+    return {
+        "building_upgrading": "Builder",
+        "research": "Researcher",
+        "train_ants": "Trainer",
+        "hunt_predator": "Combat",
+        "host_rally": "Combat",
+        "join_rally": "Combat",
+        "arena": "Combat",
+        "dark_cavern": "Combat",
+    }.get(routine_key)
+
+
 def parse_compact_amount(value: str) -> int | None:
     """Parse OCR amounts such as 125, 1.2K, 3.4M, and 2B."""
     match = re.fullmatch(r"\s*([0-9][0-9,]*(?:\.\d+)?)\s*([KMB]?)\s*", str(value or ""), re.IGNORECASE)
@@ -2086,16 +2100,7 @@ class DirectADBExecutor:
     ) -> list[dict]:
         """Switch Commander Info gear to the activity-specific unlocked set."""
         from .automation import safe_options
-        target = {
-            "building_upgrading": "Builder",
-            "research": "Researcher",
-            "train_ants": "Trainer",
-            "hunt_predator": "Combat",
-            "host_rally": "Combat",
-            "join_rally": "Combat",
-            "arena": "Combat",
-            "dark_cavern": "Combat",
-        }.get(routine_key)
+        target = routine_commander_gear_set(routine_key)
         if not target:
             return []
         with connect() as db:
