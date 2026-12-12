@@ -15,6 +15,18 @@ def _screen(text, regions=(), pin=False):
 
 
 class PheromoneSweepTests(unittest.TestCase):
+    @staticmethod
+    def _options(**overrides):
+        return {
+            "claim_free_rewards_only": True,
+            "respect_daily_cap": True,
+            "sweep_purple_blue_event_pins": True,
+            "complete_combat_tent_flag_encounters": True,
+            "respect_stamina_reserve_floor": True,
+            "block_diamond_spend": True,
+            **overrides,
+        }
+
     def _executor(self, screens):
         executor = DirectADBExecutor(harvester=object(), sleeper=lambda _seconds: None)
         executor._navigate_to_building = lambda *_args: {
@@ -41,6 +53,8 @@ class PheromoneSweepTests(unittest.TestCase):
                 return screens["reward"]
             if label == "Claim":
                 return screens["cleared"]
+            if label in {"Back","Close X","X"}:
+                return screens["cleared"]
             raise AssertionError("Unexpected tap target: " + label)
 
         executor._tap_verified_region = tap
@@ -61,7 +75,7 @@ class PheromoneSweepTests(unittest.TestCase):
         with patch("app.runtime_worker.record_execution_log"):
             result = executor._execute_pheromone(
                 {"id": "task"}, {"id": "nest"},
-                {"claim_free_rewards_only": True, "respect_daily_cap": True},
+                self._options(),
                 None, "adb", "emulator-5554",
                 {"stamina_ap_reserve": {"min_stamina": 30}},
             )
@@ -86,7 +100,7 @@ class PheromoneSweepTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "reserve floor 30"):
                 executor._execute_pheromone(
                     {"id": "task"}, {"id": "nest"},
-                    {"claim_free_rewards_only": True, "respect_daily_cap": True},
+                    self._options(),
                     None, "adb", "emulator-5554",
                     {"stamina_ap_reserve": {"min_stamina": 30}},
                 )
@@ -114,11 +128,87 @@ class PheromoneSweepTests(unittest.TestCase):
                 with self.subTest(text=text), self.assertRaisesRegex(RuntimeError, expected):
                     executor._execute_pheromone(
                         {"id": "task"}, {"id": "nest"},
-                        {"claim_free_rewards_only": True, "respect_daily_cap": True},
+                        self._options(),
                         None, "adb", "emulator-5554",
                         {"stamina_ap_reserve": {"min_stamina": 30}},
                     )
             self.assertNotIn("Explore", actions)
+
+    def test_encounter_completion_toggle_exits_to_map_without_attacking(self):
+        screens = {
+            "map": _screen("Pheromone Lv.1", pin=True),
+            "detail": _screen("Pheromone Combat Encounter Stamina 80/120", [
+                {"label": "Attack", "left": 260, "top": 270, "width": 120, "height": 40, "confidence": 99},
+                {"label": "Back", "left": 20, "top": 20, "width": 60, "height": 30, "confidence": 99},
+            ]),
+            "reward": _screen("Pheromone Reward Claim", [
+                {"label": "Claim", "left": 260, "top": 270, "width": 120, "height": 40, "confidence": 99},
+            ]),
+            "cleared": _screen("Pheromone Lv.1"),
+        }
+        executor, actions = self._executor(screens)
+        options = self._options(complete_combat_tent_flag_encounters=False)
+        with patch("app.runtime_worker.record_execution_log"):
+            result = executor._execute_pheromone(
+                {"id": "task"}, {"id": "nest"}, options, None, "adb", "emulator-5554",
+                {"stamina_ap_reserve": {"min_stamina": 30}},
+            )
+        self.assertEqual(actions, ["Pheromone", "Pheromone Event Pin", "Back"])
+        self.assertNotIn("Attack", actions)
+        self.assertEqual(result["pins_completed"], 1)
+        self.assertEqual(result["diamond_spend"], 0)
+
+    def test_sweep_toggle_off_does_not_open_scout_post_or_pins(self):
+        screens = {
+            "map": _screen("Pheromone Lv.1"),
+            "detail": _screen("Pheromone Encounter Stamina 80/120"),
+            "reward": _screen("Pheromone Reward Claim"),
+            "cleared": _screen("Pheromone Lv.1"),
+        }
+        executor, actions = self._executor(screens)
+        with patch("app.runtime_worker.record_execution_log"):
+            result = executor._execute_pheromone(
+                {"id": "task"}, {"id": "nest"},
+                self._options(sweep_purple_blue_event_pins=False),
+                None, "adb", "emulator-5554",
+                {"stamina_ap_reserve": {"min_stamina": 30}},
+            )
+        self.assertEqual(actions, [])
+        self.assertEqual(result["pins_completed"], 0)
+        self.assertEqual(result["tap_count"], 0)
+
+    def test_diamond_spend_lock_is_mandatory(self):
+        executor, actions = self._executor({"map": _screen("Pheromone Lv.1")})
+        with self.assertRaisesRegex(RuntimeError, "zero-Diamond"):
+            executor._execute_pheromone(
+                {"id": "task"}, {"id": "nest"},
+                self._options(block_diamond_spend=False),
+                None, "adb", "emulator-5554",
+                {"stamina_ap_reserve": {"min_stamina": 30}},
+            )
+        self.assertEqual(actions, [])
+
+    def test_stamina_reserve_toggle_can_be_disabled_but_stamina_must_still_be_positive(self):
+        screens = {
+            "map": _screen("Pheromone Lv.1", pin=True),
+            "detail": _screen("Pheromone Encounter Stamina 20/120", [
+                {"label": "Attack", "left": 260, "top": 270, "width": 120, "height": 40, "confidence": 99},
+            ]),
+            "reward": _screen("Pheromone Reward Claim", [
+                {"label": "Claim", "left": 260, "top": 270, "width": 120, "height": 40, "confidence": 99},
+            ]),
+            "cleared": _screen("Pheromone Lv.1"),
+        }
+        executor, actions = self._executor(screens)
+        with patch("app.runtime_worker.record_execution_log"):
+            result = executor._execute_pheromone(
+                {"id": "task"}, {"id": "nest"},
+                self._options(respect_stamina_reserve_floor=False),
+                None, "adb", "emulator-5554",
+                {"stamina_ap_reserve": {"min_stamina": 30}},
+            )
+        self.assertIn("Attack", actions)
+        self.assertEqual(result["pins_completed"], 1)
 
     def test_commander_info_gear_switch_is_enabled_by_default(self):
         options = safe_options("commander_info", {})
