@@ -181,6 +181,8 @@ class AutomationTests(unittest.TestCase):
             safe_options("mantis_gathering", {"min_mantis_level": 9, "max_mantis_level": 8})
         with self.assertRaises(HTTPException):
             safe_options("mantis_gathering", {"max_marches": 0})
+        with self.assertRaises(HTTPException):
+            safe_options("mantis_gathering", {"prefer_empty_tiles": False})
         hunt = safe_options("hunt_predator", {"predator_level": 50, "max_marches": 5, "stamina_reserve_floor": 100})
         self.assertEqual((hunt["predator_level"], hunt["max_marches"], hunt["stamina_reserve_floor"]), (50, 5, 100))
         with self.assertRaises(HTTPException):
