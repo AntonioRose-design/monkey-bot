@@ -1569,6 +1569,34 @@ def execute_heal_wounded(executor, instance, options, adb_path, adb_serial, stop
     inspection = executor._tap_verified_region(
         instance_id, routine, adb_path, adb_serial, safe_heal, heal, taps, stop_event,
     )
+    # Heal can open an Auto Use modal before the healing queue starts.
+    if re.search(r"auto\s*use|resource\s+boxes\s+are\s+automatically\s+used", _text(inspection), re.IGNORECASE):
+        if options.get("auto_use_bag_resource_boxes") is True:
+            checked = bool(re.search(
+                r"(?:✓|✔|☑)\s*resource\s+boxes|resource\s+boxes[^\n]{0,24}(?:checked|on)",
+                _text(inspection), re.IGNORECASE,
+            ))
+            checkbox = executor._best_region(
+                inspection,
+                ("Resource Boxes are automatically used during Auto Use", "Resource Boxes", "Checkbox"),
+            )
+            if checkbox is None:
+                raise RuntimeError("Healing Pool Auto Use: Bag Resource Boxes checkbox was not OCR-confirmed.")
+            if not checked:
+                inspection = _safe_screen_tap(
+                    executor, instance_id, routine, adb_path, adb_serial, inspection, checkbox, taps, stop_event,
+                )
+                if not re.search(
+                    r"(?:✓|✔|☑)\s*resource\s+boxes|resource\s+boxes[^\n]{0,24}(?:checked|on)",
+                    _text(inspection), re.IGNORECASE,
+                ):
+                    raise RuntimeError("Healing Pool Auto Use: Resource Boxes checked state could not be verified.")
+        ok = executor._best_region(inspection, ("OK",))
+        if ok is None or not _green(ok, inspection["image"]):
+            raise RuntimeError("Healing Pool Auto Use: green OK was not confirmed; modal was not accepted.")
+        inspection = _safe_screen_tap(
+            executor, instance_id, routine, adb_path, adb_serial, inspection, ok, taps, stop_event,
+        )
     if not re.search(r"healing\s*\.\.\.|\bhealing\b", _text(inspection), re.IGNORECASE):
         raise RuntimeError("Healing Pool: Heal did not produce an OCR-confirmed Healing... state.")
     completed = ["start_healing"]
@@ -1586,6 +1614,36 @@ def execute_heal_wounded(executor, instance, options, adb_path, adb_serial, stop
             help_button = max(help_regions, key=lambda item: float(item.get("confidence") or 0))
             inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, help_button, taps, stop_event)
             completed.append("alliance_help")
+    # Queen's Cavern is a separate overflow pool; only enter when it has a red dot
+    # or its own screen explicitly reports wounded troops remaining.
+    if options.get("queen_cavern_enabled") is True:
+        cavern = executor._best_region(inspection, ("Queen's Cavern", "Queens Cavern"))
+        cavern_wounded = bool(re.search(
+            r"queen.?s\s+cavern[^\n]{0,90}(?:wounded\s*[:：]?\s*[1-9]|\b[1-9]\d*\s+wounded)",
+            _text(inspection), re.IGNORECASE,
+        ))
+        if cavern is not None and (has_red_notification_badge(inspection["image"], cavern) or cavern_wounded):
+            inspection = _safe_screen_tap(
+                executor, instance_id, routine, adb_path, adb_serial, inspection, cavern, taps, stop_event,
+            )
+            wounded = re.search(r"(?:wounded|troops)\s*[:：]?\s*([1-9][\d,]*)", _text(inspection), re.IGNORECASE)
+            if wounded:
+                select_all = executor._best_region(inspection, ("Select All",))
+                if select_all is not None:
+                    inspection = _safe_screen_tap(
+                        executor, instance_id, routine, adb_path, adb_serial, inspection, select_all, taps, stop_event,
+                    )
+                    heal_pool = [
+                        item for item in inspection.get("regions", [])
+                        if str(item.get("label") or "").strip() == "Heal"
+                        and _green(item, inspection["image"])
+                        and _bottom_right(item, inspection["image"], 0.55, 0.52)
+                    ]
+                    if heal_pool:
+                        inspection = _safe_screen_tap(
+                            executor, instance_id, routine, adb_path, adb_serial, inspection, heal_pool[0], taps, stop_event,
+                        )
+                        completed.append("queen_cavern_overflow_heal")
     return {
         "executor": "windows_adb_healing_pool_alliance_help",
         "verified": True,
