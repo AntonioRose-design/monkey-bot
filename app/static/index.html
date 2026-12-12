@@ -140,7 +140,16 @@ main{padding:13px;max-width:2100px;margin:0 auto}
 .tab{padding:7px 10px;font-size:10px;background:#0a0e15;color:var(--muted)}
 .tab.active{background:var(--goldwash);border-color:rgba(250,204,21,.42);color:var(--gold)}
 .matrix-order-tools{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:0 0 8px;padding:7px 8px;border:1px solid #293344;border-radius:8px;background:#101722;color:var(--muted);font-size:9px}
-.matrix-order-tools>div{display:flex;gap:5px;flex-wrap:wrap}
+.matrix-order-tools>div{display:flex;gap:5px;flex-wrap:wrap;align-items:center}
+.routine-search{width:min(250px,52vw);min-height:28px;padding:5px 8px;font-size:10px}
+.routine-order-tools .routine-run-now{min-width:auto;padding:4px 8px;font-size:8px;white-space:nowrap;border-color:#475569;color:#f8fafc}
+.routine-order-tools .routine-run-now:disabled{opacity:.55;cursor:wait}
+.routine-status-pill{display:inline-flex;align-items:center;width:max-content;max-width:100%;padding:2px 6px;border:1px solid #334155;border-radius:999px;background:#131c2a;color:#94a3b8;font-size:8px;line-height:1.3;white-space:nowrap}
+.routine-status-pill.ok{border-color:rgba(34,197,94,.35);background:rgba(34,197,94,.08);color:#86efac}
+.routine-status-pill.cooldown{border-color:rgba(148,163,184,.35);background:rgba(148,163,184,.08);color:#cbd5e1}
+.routine-status-pill.needs-teach,.routine-status-pill.blocked{border-color:rgba(251,191,36,.45);background:rgba(251,191,36,.08);color:#fcd34d}
+.routine-status-pill.running{border-color:rgba(56,189,248,.45);background:rgba(56,189,248,.08);color:#7dd3fc}
+@media(max-width:720px){.routine-search{width:100%;max-width:none}.matrix-order-tools>div{width:100%}.routine-order-tools{gap:2px}.routine-order-tools button{min-width:23px;padding:4px}.routine-order-tools .routine-run-now{min-width:auto;padding:4px 6px}}
 .matrix-order-tools button,.routine-order-tools button{padding:4px 7px;font-size:9px;background:#182231;border:1px solid #334155;color:#dbeafe}
 .routine-list{display:grid;gap:7px;max-height:calc(100vh - 300px);overflow:auto;padding-right:2px}
 .routine-group{display:flex;align-items:center;justify-content:space-between;padding:8px 2px 3px;color:var(--gold);font-weight:900;font-size:9px;text-transform:uppercase;letter-spacing:.13em}
@@ -375,8 +384,8 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
      <div class="tabs"><button class="tab active" data-center-tab="matrix">MonkeyBot Matrix</button><button class="tab" data-center-tab="rules">Script Rules & Sleep</button></div>
      <div id="matrixPane" style="margin-top:9px">
       <div class="preset-bar"><span class="upper">Farm Preset</span><select id="farmPresetSelect"><option value="">Select a Farm Command preset</option></select><button type="button" class="primary" id="applyFarmPreset">Apply Preset</button><button type="button" id="saveCustomFarmPreset">Save Custom Preset</button></div>
-      <div class="matrix-order-tools"><span>Priority order • drag ⋮⋮ or use row controls</span><div><button type="button" id="sortEnabledTop">Sort Enabled to Top</button><button type="button" id="saveGlobalOrder">Save as Global Default</button></div></div>
-      <div id="routineList" class="routine-list"><div class="empty">Select any fleet slot to load its 43 routine profiles.</div></div>
+      <div class="matrix-order-tools"><span>Priority order • drag ⋮⋮ or use row controls</span><div><input type="search" id="routineSearch" class="routine-search" placeholder="Filter / Search Routines..." aria-label="Filter or search routines"><button type="button" id="sortEnabledTop">Sort Enabled to Top</button><button type="button" id="saveGlobalOrder">Save as Global Default</button></div></div>
+      <div id="routineList" class="routine-list"><div class="empty">Select any fleet slot to load its 44 routine profiles.</div></div>
      </div>
      <div id="rulesPane" class="hidden" style="margin-top:9px">
       <div class="matrix-order-tools"><span>Global rules apply to profiles without local overrides.</span><div><button type="button" id="saveGlobalRules">Save Rules as Global Defaults</button></div></div>
@@ -496,7 +505,7 @@ let characterRosterByInstance={};
 let selectedCharacterId=null;
 const characterCloneSelection=new Set();
 const expandedCharacterRosters=new Set();
-const lockedOptions=new Set(['safe_red_dot_upgrades_only','block_paid_equipment_actions','bag_red_dot_only','aid_red_dot_only','owned_materials_only','block_paid_passes','auto_use_bag_resource_boxes','free_hatchery_only','block_diamond_spend','healing_pool_only','claim_available_only','claim_free_rewards_only','respect_daily_cap','block_paid_actions','avoid_premium_purchases','verified_answer_lookup_only','require_human_confirmation','collection_tile_guard','skip_occupied_tiles','exchange_shop_free_token_only','claim_milestone_chests','skip_buy_box','collect_free_checkins_only','require_resource_precheck','block_diamond_instant_upgrade','auto_follow_queen_prerequisites','unlocked_preset_only','use_free_actions_only','prefer_empty_tiles','block_occupied_limbs','inventory_shields_only','skip_if_outbound_combat_or_scout','avoid_diamond_spend','free_refresh_only','claim_foster_milestones','help_alliance_after_heal','skip_checkbox_required','npc_army_only','clear_completed_trials','repeat_victory_floors','block_svip_card','boost_item_only','require_loot_requirements','require_all_seven_map_shards','skip_animation','skip_treasure_animation','pets_blue_badge_only','pets_food_balance_required','skip_locked_pet_slot','contain_red_dot_only','skip_executing_quests','skip_insufficient_attempts','never_cancel_quest','never_tap_energy_plus']);
+const lockedOptions=new Set(['strict_zero_diamond_spend','require_idle_march_queue','safe_red_dot_upgrades_only','block_paid_equipment_actions','bag_red_dot_only','aid_red_dot_only','owned_materials_only','block_paid_passes','auto_use_bag_resource_boxes','free_hatchery_only','block_diamond_spend','healing_pool_only','claim_available_only','claim_free_rewards_only','respect_daily_cap','block_paid_actions','avoid_premium_purchases','verified_answer_lookup_only','require_human_confirmation','collection_tile_guard','skip_occupied_tiles','exchange_shop_free_token_only','claim_milestone_chests','skip_buy_box','collect_free_checkins_only','require_resource_precheck','block_diamond_instant_upgrade','auto_follow_queen_prerequisites','unlocked_preset_only','use_free_actions_only','prefer_empty_tiles','block_occupied_limbs','inventory_shields_only','skip_if_outbound_combat_or_scout','avoid_diamond_spend','free_refresh_only','claim_foster_milestones','help_alliance_after_heal','skip_checkbox_required','npc_army_only','clear_completed_trials','repeat_victory_floors','block_svip_card','boost_item_only','require_loot_requirements','require_all_seven_map_shards','skip_animation','skip_treasure_animation','pets_blue_badge_only','pets_food_balance_required','skip_locked_pet_slot','contain_red_dot_only','skip_executing_quests','skip_insufficient_attempts','never_cancel_quest','never_tap_energy_plus']);
 
 function toast(message){const box=byId('toast');box.textContent=message;box.style.display='block';clearTimeout(toast.timer);toast.timer=setTimeout(function(){box.style.display='none'},5000)}
 async function api(path,options){
@@ -927,6 +936,15 @@ const selectOptions={
  coin_purchase_item:['T1 Gear Upgrade Material','5-min Speed ↑']
 };
 const optionLabels={
+  target_main_nest_name:'Target Main Nest Name',
+  target_main_nest_coords:'Main Nest Coordinates (X,Y) • OPTIONAL',
+  keep_food:'Keep at least X Food',
+  keep_leaf:'Keep at least X Leaf',
+  keep_water:'Keep at least X Water',
+  keep_fungus:'Keep at least X Fungus',
+  auto_read_bazaar_transport_terms:'Auto-Read Bazaar Transport Cap & Tax %',
+  strict_zero_diamond_spend:'Zero Diamond spend • LOCKED',
+  require_idle_march_queue:'Require an idle march queue • LOCKED',
   auto_switch_commander_gear:'Auto-Switch Commander Gear Set by Task (Builder / Researcher / Trainer / Combat)',
   safe_red_dot_upgrades_only:'Upgrade only Commander tabs with a red dot • LOCKED',
   max_red_dot_upgrades_per_run:'Maximum Commander red-dot upgrades per run (1–5)',
@@ -1122,13 +1140,67 @@ function optionControl(routine,key,value){
  if(selectOptions[key])return '<label class="option">'+esc(label)+' <select data-option="'+esc(key)+'">'+selectOptions[key].map(function(choice){return '<option value="'+esc(choice)+'" '+(String(choice)===String(value)?'selected':'')+'>'+esc(choice)+'</option>'}).join('')+'</select></label>';
  if(typeof value==='string')return '<label class="option">'+esc(label)+' <input type="text" data-option="'+esc(key)+'" maxlength="120" value="'+esc(value)+'" placeholder="'+esc(key==='target_main_nest_coords'?'X,Y':'Enter main nest name')+'" '+(locked?'disabled':'')+'></label>';
  if(typeof value==='number'){
-  const min=key==='preferred_tile_level'||key==='min_mantis_level'||key==='max_mantis_level'||key==='predator_level'||key==='predator_nest_level'||key==='max_floors_per_trial'||key==='max_exchanges_per_run'||key==='min_owned_boost_items'?1:(key==='minimum_ocr_confidence'?(routine.routine_key==='in_game_quiz'?0.8:0.5):(key==='max_daily_coin_spend'||key==='stamina_reserve_floor'||key==='min_resource_reserve_floor'||key==='min_diamond_safety_reserve'?0:(key==='deposit_amount'?1000:1)));
-  const maxByKey={max_pet_feeds_per_run:12,max_beast_quests_per_run:10,max_society_generator_spawns:30,max_society_merges_per_run:50,max_red_dot_upgrades_per_run:5,max_owned_upgrades_per_run:3,preferred_tile_level:7,min_mantis_level:10,max_mantis_level:10,mantis_cave_floor:10,predator_level:50,predator_nest_level:60,minimum_ocr_confidence:1,auto_shield_below_minutes:1440,max_daily_coin_spend:100000,stamina_reserve_floor:200,max_ally_assists:5,max_loot_level:4,max_visit_helps:50,basic_free_hatches:5,regal_free_hatches:1,superior_free_hatches:1,max_floors_per_trial:50,max_exchanges_per_run:50,min_owned_boost_items:1,deposit_amount:1500,min_diamond_safety_reserve:1000000000,min_resource_reserve_floor:1000000000000};
+  const min=key==='preferred_tile_level'||key==='min_mantis_level'||key==='max_mantis_level'||key==='predator_level'||key==='predator_nest_level'||key==='max_floors_per_trial'||key==='max_exchanges_per_run'||key==='min_owned_boost_items'?1:(key==='minimum_ocr_confidence'?(routine.routine_key==='in_game_quiz'?0.8:0.5):(key==='max_daily_coin_spend'||key==='stamina_reserve_floor'||key==='min_resource_reserve_floor'||key==='min_diamond_safety_reserve'||key==='keep_food'||key==='keep_leaf'||key==='keep_water'||key==='keep_fungus'?0:(key==='deposit_amount'?1000:1)));
+  const maxByKey={keep_food:1000000000000,keep_leaf:1000000000000,keep_water:1000000000000,keep_fungus:1000000000000,max_pet_feeds_per_run:12,max_beast_quests_per_run:10,max_society_generator_spawns:30,max_society_merges_per_run:50,max_red_dot_upgrades_per_run:5,max_owned_upgrades_per_run:3,preferred_tile_level:7,min_mantis_level:10,max_mantis_level:10,mantis_cave_floor:10,predator_level:50,predator_nest_level:60,minimum_ocr_confidence:1,auto_shield_below_minutes:1440,max_daily_coin_spend:100000,stamina_reserve_floor:200,max_ally_assists:5,max_loot_level:4,max_visit_helps:50,basic_free_hatches:5,regal_free_hatches:1,superior_free_hatches:1,max_floors_per_trial:50,max_exchanges_per_run:50,min_owned_boost_items:1,deposit_amount:1500,min_diamond_safety_reserve:1000000000,min_resource_reserve_floor:1000000000000};
   const max=Object.prototype.hasOwnProperty.call(maxByKey,key)?maxByKey[key]:100;
   const step=key==='minimum_ocr_confidence'?.05:1;
   return '<label class="option">'+esc(label)+' <input type="number" data-option="'+esc(key)+'" min="'+min+'" max="'+max+'" step="'+step+'" value="'+esc(value)+'" '+(locked?'disabled':'')+'></label>';
  }
  return '';
+}
+
+function formatRoutineElapsed(value){
+ const date=value?new Date(value):null;if(!date||Number.isNaN(date.getTime()))return '';
+ const seconds=Math.max(0,Math.floor((Date.now()-date.getTime())/1000));
+ if(seconds<60)return 'just now';
+ if(seconds<3600)return Math.floor(seconds/60)+'m ago';
+ if(seconds<86400)return Math.floor(seconds/3600)+'h ago';
+ return Math.floor(seconds/86400)+'d ago';
+}
+function routineStatusView(item){
+ if(!item)return {label:'Not tested',state:'idle',title:'No execution result recorded for this LDPlayer slot.'};
+ const message=String(item.message||'');
+ const normalized=message.toLowerCase();
+ if(item.status==='queued')return {label:'◷ Queued',state:'running',title:message||'Routine test queued.'};
+ if(item.status==='running')return {label:'● Running',state:'running',title:message||'Routine is executing.'};
+ if(item.status==='completed'){
+  const cooldown=item.cooldown_until?new Date(item.cooldown_until).getTime():0;
+  if(cooldown>Date.now())return {label:'⏸ On Cooldown',state:'cooldown',title:message+' • cooldown until '+new Date(item.cooldown_until).toLocaleString()};
+  return {label:'✓ Completed '+formatRoutineElapsed(item.finished_at),state:'ok',title:message||'Last routine execution completed.'};
+ }
+ if(item.status==='blocked'||item.status==='failed'){
+  const needsTeach=/(button|control|template|region|label|target).{0,60}(not found|missing|not visible|not detected|unreadable|ambiguous)|(not found|missing|not visible|not detected).{0,60}(button|control|template|region|label)/.test(normalized);
+  return needsTeach
+   ? {label:'⚠ Needs Teach',state:'needs-teach',title:'Button Not Found — Use Teach Mode: '+message}
+   : {label:'⚠ Blocked',state:'blocked',title:message||'Routine test was blocked by a safety or readiness check.'};
+ }
+ return {label:'Not tested',state:'idle',title:message||'No execution result recorded for this LDPlayer slot.'};
+}
+async function refreshRoutineStatuses(){
+ if(!selectedInstanceId)return;
+ try{
+  const data=await api('/api/instances/'+encodeURIComponent(selectedInstanceId)+'/routine-status');
+  const statuses=data.statuses||{};
+  document.querySelectorAll('[data-routine-status]').forEach(function(pill){
+   const view=routineStatusView(statuses[pill.dataset.routineStatus]);
+   pill.textContent=view.label;p ill;
+   pill.title=view.title;p ill;
+   pill.className='routine-status-pill '+view.state;
+  });
+ }catch(error){}
+}
+async function runRoutineNow(routineKey,button){
+ if(!selectedInstanceId){toast('Select an online LDPlayer slot before running a single-routine test.');return}
+ const label=button?button.textContent:'Run Now ▶';
+ if(button){button.disabled=true;button.textContent='Queueing…'}
+ try{
+  const result=await api('/api/routines/'+encodeURIComponent(routineKey)+'/run-now',{
+   method:'POST',body:JSON.stringify({instance_id:selectedInstanceId})
+  });
+  toast(result.message||'Single-routine test queued.');
+  await refreshRoutineStatuses();refreshLogs();
+ }catch(error){toast('Run Now failed: '+error.message)}
+ finally{if(button){button.disabled=false;button.textContent=label}}
 }
 
 function moveRoutine(key,direction){
@@ -1152,11 +1224,19 @@ function renderRoutines(){
  const order=current.filter(function(key){return !!byKey[key]});
  profile.routines.forEach(function(item){if(order.indexOf(item.routine_key)<0)order.push(item.routine_key)});
  profile.routine_order=order;
- root.innerHTML=order.map(function(key){
+ const query=(byId('routineSearch').value||'').trim().toLowerCase();
+ const visibleOrder=order.filter(function(key){
+  const item=byKey[key];
+  const searchable=[item.label,item.group,key,JSON.stringify(item.sub_options||{})].join(' ').replaceAll('_',' ').toLowerCase();
+  return !query||searchable.includes(query);
+ });
+ root.innerHTML=visibleOrder.length?visibleOrder.map(function(key){
   const item=byKey[key];const options=Object.keys(item.sub_options||{}).map(function(optionKey){return optionControl(item,optionKey,item.sub_options[optionKey])}).join('');
-  return '<article class="routine-card" data-routine-card="'+esc(item.routine_key)+'"><div class="routine-head"><span class="drag-handle" draggable="true" data-drag-handle title="Drag to reorder" aria-label="Drag to reorder">⋮⋮</span><div class="routine-title"><strong>'+esc(item.label)+'</strong><small>'+esc(item.group)+' • PRIORITY '+(order.indexOf(key)+1)+'</small></div><div class="routine-order-tools"><button type="button" data-order-top="'+esc(key)+'" title="Move to Top" aria-label="Move to Top">⤒</button><button type="button" data-order-up="'+esc(key)+'" title="Move Up" aria-label="Move Up">↑</button><button type="button" data-order-down="'+esc(key)+'" title="Move Down" aria-label="Move Down">↓</button></div><label class="toggle"><input type="checkbox" data-enabled '+(item.enabled?'checked':'')+'> '+(item.enabled?'ON':'OFF')+'</label></div><div class="routine-options">'+options+'</div><div class="cooldown"><span>Cooldown</span><input data-cooldown type="number" min="0" max="720" value="'+esc(item.cooldown_hours)+'"><span>hours</span><span class="tag">'+esc(item.cooldown_state||'Ready')+'</span></div></article>';
- }).join('');
+  return '<article class="routine-card" data-routine-card="'+esc(item.routine_key)+'"><div class="routine-head"><span class="drag-handle" draggable="true" data-drag-handle title="Drag to reorder" aria-label="Drag to reorder">⋮⋮</span><div class="routine-title"><strong>'+esc(item.label)+'</strong><small>'+esc(item.group)+' • PRIORITY '+(order.indexOf(key)+1)+'</small><span class="routine-status-pill idle" data-routine-status="'+esc(item.routine_key)+'" title="No execution result recorded for this LDPlayer slot.">Not tested</span></div><div class="routine-order-tools"><button type="button" data-order-top="'+esc(key)+'" title="Move to Top" aria-label="Move to Top">⤒</button><button type="button" data-order-up="'+esc(key)+'" title="Move Up" aria-label="Move Up">↑</button><button type="button" data-order-down="'+esc(key)+'" title="Move Down" aria-label="Move Down">↓</button><button type="button" class="routine-run-now" data-run-now="'+esc(key)+'" title="Run only this routine on the selected LDPlayer slot">Run Now ▶</button></div><label class="toggle"><input type="checkbox" data-enabled '+(item.enabled?'checked':'')+'> '+(item.enabled?'ON':'OFF')+'</label></div><div class="routine-options">'+options+'</div><div class="cooldown"><span>Cooldown</span><input data-cooldown type="number" min="0" max="720" value="'+esc(item.cooldown_hours)+'"><span>hours</span><span class="tag">'+esc(item.cooldown_state||'Ready')+'</span></div></article>';
+ }).join(''):'<div class="empty">No routines match this search. Try a building name, activity, or keyword.</div>';
  root.onclick=function(event){
+     const runButton=event.target.closest('[data-run-now]');
+   if(runButton){runRoutineNow(runButton.dataset.runNow,runButton);return}
      const buildingButton=event.target.closest('[data-building-action]');
    if(buildingButton){
     const card=buildingButton.closest('[data-routine-card]');
@@ -1751,7 +1831,7 @@ async function refreshGallery(){
 function startPolling(){
  if(screenTimer)clearInterval(screenTimer);if(logTimer)clearInterval(logTimer);if(fleetTimer)clearInterval(fleetTimer);if(ledgerTimer)clearInterval(ledgerTimer);
  screenTimer=setInterval(function(){refreshScreen()},400);
- logTimer=setInterval(function(){refreshLogs();updateHarvesterStatus()},2000);
+ logTimer=setInterval(function(){refreshLogs();updateHarvesterStatus();refreshRoutineStatuses()},2000);
  fleetTimer=setInterval(function(){refreshFleet().catch(function(){});refreshRotationStatus()},6000);
  galleryTimer=setInterval(function(){refreshGallery()},6000);
  rotationTimer=setInterval(function(){refreshRotationStatus()},2000);
@@ -1822,6 +1902,7 @@ byId('fleetList').addEventListener('click',function(event){
 });
 byId('linkNest').addEventListener('click',linkNest);
 byId('saveProfile').addEventListener('click',saveProfile);
+byId('routineSearch').addEventListener('input',renderRoutines);
 byId('sortEnabledTop').addEventListener('click',sortEnabledRoutinesToTop);
 byId('saveGlobalOrder').addEventListener('click',saveGlobalRoutineOrder);
 byId('saveGlobalRules').addEventListener('click',saveGlobalExecutionRules);
