@@ -302,9 +302,9 @@ class BetaAuthTests(unittest.TestCase):
                 self.assertEqual(claims["provider"], "discord")
 
     def test_packaged_login_hero_is_served_from_the_static_asset_alias(self):
-        response = self.client.get("/static/login-hero.png")
+        response = self.client.get("/static/login-hero.avif")
         self.assertEqual(response.status_code, 200, response.text)
-        self.assertIn("image/png", response.headers.get("content-type", ""))
+        self.assertIn("image/avif", response.headers.get("content-type", ""))
 
     def test_guest_mode_works_on_loopback_for_uvicorn_without_desktop_flag(self):
         os.environ.pop("MONKEY_BOT_DESKTOP", None)
