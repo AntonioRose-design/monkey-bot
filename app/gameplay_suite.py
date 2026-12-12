@@ -327,6 +327,39 @@ def _open_colony_drawer(executor, instance_id, routine, adb_path, adb_serial, st
     return inspection
 
 
+def _navigate_to_hud_menu(
+    executor, instance_id: str, routine: str, target_labels: tuple[str, ...],
+    adb_path: str, adb_serial: str, taps: list[dict], stop_event,
+    on_page_pattern: str,
+) -> dict:
+    """Open a non-building HUD destination through exact OCR, More or Profile."""
+    inspection = _capture(executor, instance_id, adb_path, adb_serial)
+    if re.search(on_page_pattern, _text(inspection), re.IGNORECASE):
+        return inspection
+    target = executor._best_region(inspection, target_labels)
+    if target is None:
+        more = executor._best_region(inspection, ("More",))
+        if more is not None:
+            inspection = _safe_screen_tap(
+                executor, instance_id, routine, adb_path, adb_serial, inspection, more, taps, stop_event,
+            )
+            target = executor._best_region(inspection, target_labels)
+    if target is None:
+        profile = executor._best_region(inspection, ("Profile", "Avatar", "Commander Profile"))
+        if profile is not None:
+            inspection = _safe_screen_tap(
+                executor, instance_id, routine, adb_path, adb_serial, inspection, profile, taps, stop_event,
+            )
+            target = executor._best_region(inspection, target_labels)
+    if target is None:
+        raise RuntimeError(
+            f"{routine}: no OCR-confirmed HUD / More / Profile route to {', '.join(target_labels)} was visible."
+        )
+    return _safe_screen_tap(
+        executor, instance_id, routine, adb_path, adb_serial, inspection, target, taps, stop_event,
+    )
+
+
 def _navigate_to_colony_target(executor, instance_id, routine, target, adb_path, adb_serial, taps, stop_event):
     inspection = _open_colony_drawer(
         executor, instance_id, routine, adb_path, adb_serial, stop_event, taps,
@@ -1388,7 +1421,7 @@ def execute_commander_info(executor, instance, options, adb_path, adb_serial, st
     taps: list[dict] = []
     upgraded: list[str] = []
     skipped: list[dict] = []
-    inspection = executor._navigate_to_building(instance_id, routine, adb_path, adb_serial, "Commander Info", taps, stop_event)
+    inspection = _navigate_to_hud_menu(executor, instance_id, routine, ("Commander Info", "Commander"), adb_path, adb_serial, taps, stop_event, r"\b(?:gear|gene|cell|totem|organ)\b")
     if options.get("safe_red_dot_upgrades_only") is not True or options.get("block_paid_equipment_actions") is not True:
         raise RuntimeError("Commander equipment upgrades require the locked red-dot / destructive-action safeguards.")
     blocked = {"Reset", "Replace", "Unequip", "Get Materials"}
@@ -1430,7 +1463,7 @@ def execute_specialized_ant(executor, instance, options, adb_path, adb_serial, s
     taps: list[dict] = []
     opened: list[str] = []
     upgraded = 0
-    inspection = executor._navigate_to_building(instance_id, routine, adb_path, adb_serial, "Specialized Ant", taps, stop_event)
+    inspection = _navigate_to_hud_menu(executor, instance_id, routine, ("Specialized Ant",), adb_path, adb_serial, taps, stop_event, r"\bspecialized\s+ant\b.{0,80}\b(?:bag|aid|upgrade)\b")
     if not all(options.get(key) is True for key in ("bag_red_dot_only", "aid_red_dot_only", "owned_materials_only", "block_diamond_spend")):
         raise RuntimeError("Specialized Ant requires all red-dot-only and owned-material-only locks.")
     for tab in ("Bag", "Aid"):
@@ -1465,7 +1498,7 @@ def execute_gift_center(executor, instance, options, adb_path, adb_serial, stop_
     claimed: list[str] = []
     if options.get("block_paid_passes") is not True:
         raise RuntimeError("Gift Center paid-pass blocklist must remain enabled.")
-    inspection = executor._navigate_to_building(instance_id, routine, adb_path, adb_serial, "Gift Center", taps, stop_event)
+    inspection = _navigate_to_hud_menu(executor, instance_id, routine, ("Gift Center",), adb_path, adb_serial, taps, stop_event, r"\bgift\s+center\b.{0,100}\b(?:login\s+box|login\s+gift)\b")
     targets = (("Login Box", "claim_login_box"), ("Login Gift", "claim_login_gift"))
     for _ in range(10):
         if stop_event is not None and stop_event.is_set():
@@ -1517,7 +1550,7 @@ def execute_vip_points(executor, instance, options, adb_path, adb_serial, stop_e
     taps: list[dict] = []
     if options.get("claim_owned_vip_points") is not True or options.get("block_diamond_spend") is not True:
         raise RuntimeError("VIP Points must remain owned-inventory-only.")
-    inspection = executor._navigate_to_building(instance_id, routine, adb_path, adb_serial, "VIP", taps, stop_event)
+    inspection = _navigate_to_hud_menu(executor, instance_id, routine, ("VIP",), adb_path, adb_serial, taps, stop_event, r"\bVIP\b.{0,100}\b(?:obtain\s+points|points|level)\b")
     obtain = executor._best_region(inspection, ("Obtain Points",))
     if obtain is not None:
         inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, obtain, taps, stop_event)
