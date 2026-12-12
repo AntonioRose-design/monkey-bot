@@ -44,6 +44,16 @@ TRAIN_ANT_BARRACKS = (
 )
 
 
+BUILDING_UPGRADE_TARGETS = (
+    "Queen", "Research Lab", "Evolution Cave", "Fortification", "Scout Post",
+    "Entrance", "Melee Soldier Habitat", "Haste Soldier Habitat", "Mover Habitat",
+    "Ranged Soldier Habitat", "Soldier Habitat", "Healing Pool", "Nursery",
+    "Rally Ground", "Alliance Hall", "Hatchery", "Daisy", "Snail", "Peanut",
+    "Katydid", "Mechanical Scorpion", "Beast Den", "Food Depot", "Leaf Pile",
+    "Juicy Root", "Fungus Farm", "Honey Jar", "Stash", "Merchant", "Dark Cavern",
+    "Adventure", "Arena",
+)
+
 def train_ants_barracks(options: dict) -> list[tuple[str, str, str]]:
     """Return enabled barracks in stable order with their independent tier choices."""
     return [
@@ -58,22 +68,22 @@ CATALOG={
 "base_rewards":("Base Rewards","Daily & Base",{"claim_available_only":True}),
 "quest_rewards":("Quest Rewards","Daily & Base",{"claim_available_only":True}),
 "alliance_tasks":("Alliance Tasks","Daily & Base",{"respect_daily_cap":True}),
-"building_upgrading":("Building Upgrading","Daily & Base",{"avoid_premium_speedups":True}),
+"building_upgrading":("Building Upgrading","Daily & Base",{"building_priority":list(BUILDING_UPGRADE_TARGETS),"auto_follow_queen_prerequisites":True,"require_resource_precheck":True,"block_diamond_instant_upgrade":True}),
 "research":("Research","Daily & Base",{"avoid_premium_speedups":True}),
-"talents":("Talents","Daily & Base",{"use_free_actions_only":True,"talent_path":"Economy"}),
+"talents":("Talents","Daily & Base",{"use_free_actions_only":True,"talent_path":"Economy","auto_switch_by_task":False,"unlocked_preset_only":True}),
 "shield":("Shield","Daily & Base",{"auto_shield":False,"auto_shield_below_minutes":30}),
 "hatch_special_ants":("Hatch Special Ants","Ants & Troops",{"free_hatchery_only":True,"block_diamond_spend":True,"hatch_tier":"Basic"}),
 "train_ants":("Train Ants","Ants & Troops",{"avoid_premium_speedups":True,"melee_barracks_enabled":True,"melee_barracks_tier":"Highest Unlocked (Auto)","ranged_barracks_enabled":True,"ranged_barracks_tier":"Highest Unlocked (Auto)","haste_barracks_enabled":True,"haste_barracks_tier":"Highest Unlocked (Auto)","mover_barracks_enabled":True,"mover_barracks_tier":"Highest Unlocked (Auto)"}),
 "heal_wounded":("Heal Wounded","Ants & Troops",{"healing_pool_only":True,"block_diamond_spend":True}),
 "daisy":("Daisy","Ants & Troops",{"claim_free_rewards_only":True,"daisy_resource":"Food"}),
-"snail":("Snail","Ants & Troops",{"claim_available_only":True,"avoid_premium_purchases":True}),
-"peanut":("Peanut","Ants & Troops",{"claim_free_rewards_only":True,"block_paid_actions":True}),
+"snail":("Snail","Ants & Troops",{"claim_available_only":True,"avoid_premium_purchases":True,"feed_food":True,"give_water":True,"sun_bask":True}),
+"peanut":("Peanut","Ants & Troops",{"claim_free_rewards_only":True,"block_paid_actions":True,"water_back_visitors_daily":False}),
 "pheromone":("Pheromone","Ants & Troops",{"claim_free_rewards_only":True,"respect_daily_cap":True}),
-"gather_resources":("Gather Resources","World Map & Combat",{"collection_tile_guard":True,"skip_occupied_tiles":True,"preferred_tile_level":1}),
+"gather_resources":("Gather Resources","World Map & Combat",{"collection_tile_guard":True,"skip_occupied_tiles":True,"preferred_tile_level":1,"resource_food_enabled":True,"resource_leaf_enabled":True,"resource_water_enabled":True,"resource_fungus_enabled":True,"max_marches":1}),
 "collect_resources":("Collect Resources","World Map & Combat",{"claim_available_only":True}),
-"mantis_gathering":("Mantis Gathering","World Map & Combat",{"prefer_empty_tiles":True}),
-"hunt_predator":("Hunt Predator","World Map & Combat",{"respect_stamina_budget":True}),
-"host_rally":("Host Rally","World Map & Combat",{"require_confirmation":True,"respect_stamina_budget":True}),
+"mantis_gathering":("Mantis Gathering","World Map & Combat",{"prefer_empty_tiles":True,"min_mantis_level":1,"max_mantis_level":10,"max_marches":1}),
+"hunt_predator":("Hunt Predator","World Map & Combat",{"respect_stamina_budget":True,"predator_level":1,"max_marches":1,"stamina_reserve_floor":30}),
+"host_rally":("Host Rally","World Map & Combat",{"require_confirmation":True,"respect_stamina_budget":True,"predator_nest_level":1,"rally_timer":"5 min"}),
 "join_rally":("Join Rally","World Map & Combat",{"require_confirmation":True,"respect_stamina_budget":True}),
 "adventure":("Adventure","World Map & Combat",{"avoid_premium_purchases":True}),
 "arena":("Arena","World Map & Combat",{"queen_legion_war_enabled":True,"specialized_duel_enabled":True,"queen_legion_combat_enabled":False,"exchange_shop_enabled":True,"exchange_shop_free_token_only":True}),
@@ -282,6 +292,13 @@ def safe_options(key,supplied):
     merged=dict(defaults)
     for name,value in supplied.items():
         default=defaults[name]
+        if isinstance(default,list):
+            if not isinstance(value,list) or any(not isinstance(item,str) for item in value):
+                raise HTTPException(422,name+" must be a list of exact text values")
+            if key=="building_upgrading" and name=="building_priority":
+                if len(value)>len(BUILDING_UPGRADE_TARGETS) or len(set(value))!=len(value) or any(item not in BUILDING_UPGRADE_TARGETS for item in value):
+                    raise HTTPException(422,"building_priority must contain unique exact nest building names.")
+            value=list(value)
         if isinstance(default,bool) and not isinstance(value,bool): raise HTTPException(422,name+" must be boolean")
         if isinstance(default,int) and not isinstance(default,bool):
             if isinstance(value,bool) or not isinstance(value,int): raise HTTPException(422,name+" must be integer")
@@ -301,6 +318,7 @@ def safe_options(key,supplied):
         "hatch_special_ants": {"hatch_tier": {"Basic", "Regal", "Superior"}},
         "daisy": {"daisy_resource": {"Food", "Leaf", "Water", "Fungi"}},
         "talents": {"talent_path": {"Economy", "Combat", "Balance"}},
+        "host_rally": {"rally_timer": {"5 min", "15 min", "30 min", "1 hr"}},
     }
     enum_options.setdefault("alliance_shop", {})["coin_purchase_item"] = {
         "T1 Gear Upgrade Material", "5-min Speed ↑",
@@ -321,8 +339,33 @@ def safe_options(key,supplied):
             raise HTTPException(422, "Free Alliance Shop claims must remain enabled")
     if key == "in_game_quiz" and merged["require_human_confirmation"] is not False:
         raise HTTPException(422, "Verified exact-match quiz automation must not be downgraded to an unverified answer path")
-    if key=="gather_resources" and not 1<=merged["preferred_tile_level"]<=7:
-        raise HTTPException(422,"preferred_tile_level must be between 1 and 7")
+    if key=="building_upgrading":
+        if merged["require_resource_precheck"] is not True or merged["block_diamond_instant_upgrade"] is not True:
+            raise HTTPException(422,"Building Upgrades must keep resource pre-check and zero-Diamond instant-upgrade guards locked.")
+    if key=="gather_resources":
+        if not 1<=merged["preferred_tile_level"]<=7:
+            raise HTTPException(422,"preferred_tile_level must be between 1 and 7")
+        if not 1<=merged["max_marches"]<=5:
+            raise HTTPException(422,"max_marches must be between 1 and 5")
+        if not any(merged[field] for field in ("resource_food_enabled","resource_leaf_enabled","resource_water_enabled","resource_fungus_enabled")):
+            raise HTTPException(422,"Select at least one resource type for gathering.")
+        if merged["collection_tile_guard"] is not True or merged["skip_occupied_tiles"] is not True:
+            raise HTTPException(422,"Gather Resources must keep the occupied-tile safety guard enabled.")
+    if key=="mantis_gathering":
+        if not (1<=merged["min_mantis_level"]<=10 and 1<=merged["max_mantis_level"]<=10 and merged["min_mantis_level"]<=merged["max_mantis_level"]):
+            raise HTTPException(422,"Mantis level range must be within Lv. 1–10 and minimum cannot exceed maximum.")
+        if not 1<=merged["max_marches"]<=5:
+            raise HTTPException(422,"max_marches must be between 1 and 5")
+    if key=="hunt_predator":
+        if not 1<=merged["predator_level"]<=50:
+            raise HTTPException(422,"predator_level must be between 1 and 50")
+        if not 1<=merged["max_marches"]<=5:
+            raise HTTPException(422,"max_marches must be between 1 and 5")
+        if not 0<=merged["stamina_reserve_floor"]<=200:
+            raise HTTPException(422,"stamina_reserve_floor must be between 0 and 200")
+    if key=="host_rally":
+        if not 1<=merged["predator_nest_level"]<=60:
+            raise HTTPException(422,"predator_nest_level must be between 1 and 60")
     if key=="in_game_quiz" and merged["minimum_ocr_confidence"] < 0.8:
         raise HTTPException(422,"In-Game Quiz minimum OCR confidence must be at least 0.80.")
     if key=="gather_resources" and (merged["collection_tile_guard"] is not True or merged["skip_occupied_tiles"] is not True):
@@ -344,6 +387,9 @@ def safe_options(key,supplied):
     locked_options={
         "snail":("claim_available_only","avoid_premium_purchases"),
         "peanut":("claim_free_rewards_only","block_paid_actions"),
+        "building_upgrading":("require_resource_precheck","block_diamond_instant_upgrade"),
+        "talents":("use_free_actions_only","unlocked_preset_only"),
+        "gather_resources":("collection_tile_guard","skip_occupied_tiles"),
         "pheromone":("claim_free_rewards_only","respect_daily_cap"),
         "dark_cavern":("require_confirmation","avoid_premium_purchases"),
         "in_game_quiz":("verified_answer_lookup_only",),
