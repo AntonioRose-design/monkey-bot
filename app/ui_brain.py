@@ -49,7 +49,8 @@ SAFE_BACK_LABELS = {"close x", "close", "back", "x", "android back", "keycode ba
 BLOCKED_ACTION = re.compile(
     r"(?:\$|💎|diamond|gem|top.?up|recharge|purchase|buy|spend|paid|premium|bundle|"
     r"real.?money|payment|subscribe|vip.?pack|growth.?fund|special.?offer|"
-    r"svip|quick.?complete|💎.{0,24}speed.?up)",
+    r"svip|quick.?complete|heal.?now|💎.{0,24}speed.?up|"
+    r"(?:💎|diamond).{0,30}boost.?output|boost.?output.{0,30}(?:💎|diamond))",
     re.IGNORECASE,
 )
 OCR_NORMALIZE = re.compile(r"[^a-z0-9]+")
