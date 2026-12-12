@@ -219,7 +219,7 @@ class RotationPause(BaseModel):
 
 
 class CharacterRotationUpdate(BaseModel):
-    included_character_ids: list[str] = Field(default_factory=list, max_length=200)
+    included_character_ids: list[str] = Field(default_factory=list, max_length=1000)
 
 
 class CharacterIncludeUpdate(BaseModel):
