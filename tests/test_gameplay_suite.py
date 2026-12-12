@@ -15,6 +15,7 @@ from app.gameplay_suite import (
     parse_shard_inventory,
     parse_shield_inventory,
     execute_hatchery,
+    execute_insect_farm,
     execute_evolution_cave_legacy,
     execute_evolution_cave_odyssey,
     parse_resin_amount,
@@ -333,6 +334,67 @@ class EvolutionCaveRoutineTests(unittest.TestCase):
         self.assertFalse(result["quick_complete_used"])
         self.assertIn("Open Odyssey Reward chest", result["completed_actions"])
 
+
+class InsectFarmLarvaeFakeExecutor:
+    def __init__(self):
+        self.index = 0
+        self.actions = []
+        popup_image = Image.new("RGB", (100, 100), (0, 0, 0))
+        popup_image.putpixel((50, 45), (190, 130, 35))
+        self.screens = [
+            {
+                "text": "Nest HUD",
+                "image": Image.new("RGB", (100, 100), (0, 0, 0)),
+                "regions": [{"label": "Insect Farm", "left": 5, "top": 60, "width": 30, "height": 10}],
+            },
+            {
+                "text": "Helped by Ally, larvae have increased by 500",
+                "image": popup_image,
+                "regions": [{"label": "Collect Larvae", "left": 40, "top": 40, "width": 20, "height": 10}],
+            },
+            {
+                "text": "Insect Farm Collect All",
+                "image": Image.new("RGB", (100, 100), (0, 0, 0)),
+                "regions": [{"label": "Collect All", "left": 70, "top": 80, "width": 20, "height": 10}],
+            },
+            {
+                "text": "Insect Farm collection complete",
+                "image": Image.new("RGB", (100, 100), (0, 0, 0)),
+                "regions": [],
+            },
+        ]
+
+    def _capture_inspection(self, *_args):
+        return self.screens[self.index]
+
+    def _best_region(self, inspection, labels):
+        return next((region for region in inspection["regions"] if region.get("label") in labels), None)
+
+    def _tap_verified_region(self, _instance_id, _routine, _adb, _serial, _inspection, region, taps, _stop):
+        self.actions.append(region["label"])
+        taps.append({"label": region["label"]})
+        self.index = min(self.index + 1, len(self.screens) - 1)
+        return self._capture_inspection()
+
+
+class InsectFarmLarvaePopupTests(unittest.TestCase):
+    def test_collect_larvae_gold_popup_is_claimed_before_collect_all(self):
+        executor = InsectFarmLarvaeFakeExecutor()
+        result = execute_insect_farm(
+            executor, {"id": "test-nest"},
+            {
+                "collect_all_finished_eggs": True,
+                "claim_permanent_hatch_card_reward": False,
+                "hatch_eggs": False,
+                "visit_helps": False,
+            },
+            "adb", "emulator-5554", None, lambda _text: False,
+        )
+        self.assertEqual(executor.actions, ["Insect Farm", "Collect Larvae", "Collect All"])
+        self.assertEqual(
+            result["completed_actions"],
+            ["Collect Larvae alliance bonus", "Collect All"],
+        )
 
 class HatcheryFakeExecutor:
     def __init__(self):
