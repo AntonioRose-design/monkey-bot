@@ -11,6 +11,33 @@ from typing import Any
 from PIL import Image
 
 
+def region_is_in_centered_modal_zone(
+    image_width: int,
+    image_height: int,
+    region: dict[str, Any],
+    *,
+    horizontal_margin: float = 0.16,
+    vertical_margin: float = 0.12,
+) -> bool:
+    """Return whether an OCR box lies in the central content area used by modal dialogs.
+
+    This is only a geometry filter. Callers must still establish monetization evidence
+    from the OCR labels inside this region before treating it as a purchase modal.
+    """
+    if image_width <= 0 or image_height <= 0:
+        return False
+    width = int(region.get("width", 0))
+    height = int(region.get("height", 0))
+    if width <= 0 or height <= 0:
+        return False
+    center_x = int(region.get("left", 0)) + width / 2
+    center_y = int(region.get("top", 0)) + height / 2
+    return (
+        image_width * horizontal_margin <= center_x <= image_width * (1 - horizontal_margin)
+        and image_height * vertical_margin <= center_y <= image_height * (1 - vertical_margin)
+    )
+
+
 def _rgb_image(image: Image.Image) -> Image.Image:
     if not isinstance(image, Image.Image):
         raise TypeError("image must be a PIL Image")

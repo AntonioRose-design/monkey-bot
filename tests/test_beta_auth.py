@@ -6,6 +6,7 @@ from urllib.parse import parse_qs, urlparse
 from pathlib import Path
 from unittest.mock import patch
 
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from app.beta_auth import (
@@ -14,6 +15,7 @@ from app.beta_auth import (
     verify_session_token,
     _oauth_state_cookie,
     _verify_oauth_state_cookie,
+    _discord_config,
 )
 from app.main import app
 
@@ -117,6 +119,23 @@ class BetaAuthTests(unittest.TestCase):
         self.assertEqual(allowed.status_code, 302)
         self.assertIn("discord.com/oauth2/authorize", allowed.headers["location"])
         self.assertIn("monkeybot_oauth_state=", allowed.headers["set-cookie"])
+
+    def test_discord_redirect_validator_accepts_127_0_0_and_localhost_loopback(self):
+        os.environ["DISCORD_CLIENT_ID"] = "client-id"
+        os.environ["DISCORD_CLIENT_SECRET"] = "client-secret"
+        for host in ("localhost", "127.0.0", "127.0.0.1", "[::1]"):
+            with self.subTest(host=host):
+                callback = f"http://{host}:8000/api/auth/discord/callback"
+                os.environ["DISCORD_REDIRECT_URI"] = callback
+                self.assertEqual(_discord_config()[2], callback)
+
+        for host in ("192.168.1.20", "example.test"):
+            with self.subTest(blocked_host=host):
+                os.environ["DISCORD_REDIRECT_URI"] = (
+                    f"http://{host}:8000/api/auth/discord/callback"
+                )
+                with self.assertRaises(HTTPException):
+                    _discord_config()
 
     def test_discord_option_only_appears_when_all_oauth_credentials_exist(self):
         response = self.client.get("/api/auth/options")

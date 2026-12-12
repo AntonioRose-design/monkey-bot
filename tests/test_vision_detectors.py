@@ -4,11 +4,20 @@ from PIL import Image, ImageDraw
 
 from app.vision_detectors import (
     detect_green_actions, detect_incoming_attack_border, detect_occupied_tiles,
-    detect_red_dots, tile_is_unoccupied,
+    detect_red_dots, region_is_in_centered_modal_zone, tile_is_unoccupied,
 )
 
 
 class VisionDetectorTests(unittest.TestCase):
+    def test_centered_modal_zone_excludes_topbar_and_side_event_icons(self):
+        centered = {"left": 360, "top": 200, "width": 120, "height": 40}
+        topbar = {"left": 810, "top": 8, "width": 70, "height": 24}
+        side_event = {"left": 875, "top": 150, "width": 60, "height": 24}
+        self.assertTrue(region_is_in_centered_modal_zone(960, 540, centered))
+        self.assertFalse(region_is_in_centered_modal_zone(960, 540, topbar))
+        self.assertFalse(region_is_in_centered_modal_zone(960, 540, side_event))
+        self.assertFalse(region_is_in_centered_modal_zone(0, 540, centered))
+
     def test_red_dot_detector_finds_badge_without_text(self):
         image = Image.new("RGB", (640, 360), (20, 25, 35))
         ImageDraw.Draw(image).ellipse((100, 40, 116, 56), fill=(225, 35, 45))
