@@ -887,7 +887,7 @@ class DirectADBExecutor:
         )
         desired_level = int(options.get("predator_level", 1) if routine_key == "hunt_predator"
                              else options.get("preferred_tile_level", 1))
-        level_match = re.search(r"\b(?:Level|Lv\.?)\s*[:#]?\s*([1-7])\b",
+        level_match = re.search(r"\b(?:Level|Lv\.?)\s*[:#]?\s*(1[0-9]|[1-9]|[2-4][0-9]|50)\b",
                                 str(inspection.get("text") or ""), re.IGNORECASE)
         if level_match is None:
             return None
@@ -902,7 +902,7 @@ class DirectADBExecutor:
             inspection = self._tap_verified_region(
                 instance_id, routine, adb_path, adb_serial, inspection, control, taps, stop_event,
             )
-            next_match = re.search(r"\b(?:Level|Lv\.?)\s*[:#]?\s*([1-7])\b",
+            next_match = re.search(r"\b(?:Level|Lv\.?)\s*[:#]?\s*(1[0-9]|[1-9]|[2-4][0-9]|50)\b",
                                    str(inspection.get("text") or ""), re.IGNORECASE)
             if next_match is None:
                 return None
