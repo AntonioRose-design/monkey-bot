@@ -104,8 +104,8 @@ CATALOG={
 "collect_resources":("Collect Resources","World Map & Combat",{"claim_available_only":True}),
 "mantis_gathering":("Mantis Gathering","World Map & Combat",{"prefer_empty_tiles":True,"min_mantis_level":1,"max_mantis_level":10,"max_marches":1,"mantis_cave_floor":1,"block_occupied_limbs":True}),
 "hunt_predator":("Hunt Predator","World Map & Combat",{"respect_stamina_budget":True,"predator_level":1,"max_marches":1,"stamina_reserve_floor":30,"march_formation_preset":"Auto-Fill"}),
-"host_rally":("Host Rally","World Map & Combat",{"require_confirmation":True,"respect_stamina_budget":True,"predator_nest_level":1,"rally_timer":"5 min","march_formation_preset":"Auto-Fill"}),
-"join_rally":("Join Rally","World Map & Combat",{"require_confirmation":True,"respect_stamina_budget":True,"march_formation_preset":"Auto-Fill"}),
+"host_rally":("Host Rally","World Map & Combat",{"require_confirmation":True,"respect_stamina_budget":True,"predator_nest_level":1,"rally_timer":"5 min","max_marches":1,"march_formation_preset":"Auto-Fill"}),
+"join_rally":("Join Rally","World Map & Combat",{"require_confirmation":True,"respect_stamina_budget":True,"max_marches":1,"march_formation_preset":"Auto-Fill"}),
 "adventure":("Adventure","World Map & Combat",{
     "claim_daily_reward_chest":True,"claim_exchange_free_speedup":True,
     "buy_regal_egg_with_wheat":False,"buy_superior_egg_with_wheat":False,
@@ -436,6 +436,10 @@ def safe_options(key,supplied):
     if key=="host_rally":
         if not 1<=merged["predator_nest_level"]<=60:
             raise HTTPException(422,"predator_nest_level must be between 1 and 60")
+        if not 1<=merged["max_marches"]<=5:
+            raise HTTPException(422,"max_marches must be between 1 and 5")
+    if key=="join_rally" and not 1<=merged["max_marches"]<=5:
+        raise HTTPException(422,"max_marches must be between 1 and 5")
     if key=="mechanical_workshop":
         if not 1<=merged["max_ally_assists"]<=5 or not 1<=merged["max_loot_level"]<=4:
             raise HTTPException(422,"Mechanical Workshop assist and loot levels exceed verified caps.")
