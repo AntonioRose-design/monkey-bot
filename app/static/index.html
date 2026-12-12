@@ -362,7 +362,7 @@ let logFilterInstanceId=null,lastRenderedLogId=0;
 const renderedLogKeys=new Set();
 let rotationStatus={active:false,paused:false,max_concurrent_slots:3,slots:[]};
 const rotationSelection=new Set();
-const lockedOptions=new Set(['free_hatchery_only','block_diamond_spend','healing_pool_only','claim_available_only','claim_free_rewards_only','respect_daily_cap','block_paid_actions','avoid_premium_purchases','verified_answer_lookup_only','require_human_confirmation','collection_tile_guard','skip_occupied_tiles','exchange_shop_free_token_only','claim_milestone_chests','skip_buy_box','collect_free_checkins_only','require_resource_precheck','block_diamond_instant_upgrade','unlocked_preset_only','use_free_actions_only','prefer_empty_tiles']);
+const lockedOptions=new Set(['free_hatchery_only','block_diamond_spend','healing_pool_only','claim_available_only','claim_free_rewards_only','respect_daily_cap','block_paid_actions','avoid_premium_purchases','verified_answer_lookup_only','require_human_confirmation','collection_tile_guard','skip_occupied_tiles','exchange_shop_free_token_only','claim_milestone_chests','skip_buy_box','collect_free_checkins_only','require_resource_precheck','block_diamond_instant_upgrade','unlocked_preset_only','use_free_actions_only','prefer_empty_tiles','block_occupied_limbs','inventory_shields_only','skip_if_outbound_combat_or_scout','avoid_diamond_spend','free_refresh_only','require_loot_requirements','require_all_seven_map_shards','skip_animation','skip_treasure_animation']);
 
 function toast(message){const box=byId('toast');box.textContent=message;box.style.display='block';clearTimeout(toast.timer);toast.timer=setTimeout(function(){box.style.display='none'},5000)}
 async function api(path,options){
@@ -637,11 +637,56 @@ const selectOptions={
  daisy_resource:['Food','Leaf','Water','Fungi'],
  talent_path:['Economy','Combat','Balance'],
  rally_timer:['5 min','15 min','30 min','1 hr'],
+ march_formation_preset:['Preset 1','Preset 2','Preset 3','Preset 4','Auto-Fill'],
+ insect_quality:['All','Common','Rare','Epic','Mythic'],
+ insect_unit:['All','Civil','Melee','Ranged','Haste'],
+ preferred_egg_duration:['2h','4h','8h'],
  max_marches:[1,2,3,4,5],
  building_priority:buildingUpgradeChoices,
  coin_purchase_item:['T1 Gear Upgrade Material','5-min Speed ↑']
 };
 const optionLabels={
+ preferred_tile_level:'Resource Tile Level (Lv. 1–7)',
+ shield_priority:'Peace Shield Priority • type exact order with > separators',
+ auto_shield_below_minutes:'Auto-Bubble when shield has less than (minutes)',
+ march_formation_preset:'March Formation Preset',
+ mantis_cave_floor:'Mantis Cave Floor (Lv. 1–10)',
+ buy_regal_egg_with_wheat:'Optional Regal Egg purchase • 1,000 Wheat only',
+ buy_superior_egg_with_wheat:'Optional Superior Egg purchase • 2,500 Wheat only',
+ claim_daily_reward_chest:'Claim Adventure Daily Reward Chest',
+ claim_exchange_free_speedup:'Claim Adventure free 10-min Speed ↑',
+ challenge_highest_unlocked_stage:'Challenge / Sweep highest unlocked green stage 1x',
+ skip_animation:'Enable Hatchery / Insect Farm Skip Animation • LOCKED',
+ basic_free_hatches:'Basic Hatch daily free attempts (maximum 5)',
+ regal_free_hatches:'Regal Hatch daily free attempts (maximum 1)',
+ superior_free_hatches:'Superior Hatch daily free attempts (maximum 1)',
+ hatch_owned_eggs:'Allow Hatch 10x using owned eggs only',
+ claim_test_facility_idle_rewards:'Claim Test Facility Idle Rewards',
+ use_free_test_facility_speedups:'Use free Test Facility 2-hour Speed ↑ (maximum 3)',
+ claim_permanent_privilege_card_reward:'Claim Privilege Card daily reward • permanent owners only',
+ execute_ready_my_quests:'Execute ready My Quests',
+ allow_super_execute:'Allow Super Execute on ready quests',
+ free_refresh_only:'Free Quest Refresh only • LOCKED',
+ assist_ally_quests:'Assist Ally Quests',
+ max_ally_assists:'Maximum Ally Assists (1–5)',
+ loot_unoccupied_nodes:'Loot only OCR-verified unoccupied dispatch nodes',
+ max_loot_level:'Maximum Loot Node Level (Lv. 1–4)',
+ treasure_excavation:'Treasure Excavation when M1–M7 are owned',
+ skip_treasure_animation:'Skip Treasure Animation • LOCKED',
+ require_loot_requirements:'Require every Loot Requirement checked • LOCKED',
+ require_all_seven_map_shards:'Require M1–M7 shards • LOCKED',
+ collect_all_finished_eggs:'Collect All finished Insect Farm eggs',
+ claim_permanent_hatch_card_reward:'Claim Hatch Card daily reward • permanent owners only',
+ hatch_eggs:'Hatch filtered owned eggs',
+ insect_quality:'Insect Egg Quality',
+ insect_unit:'Insect Unit Type',
+ preferred_egg_duration:'Preferred owned egg duration',
+ visit_helps:'Visit Alliance / Recent for daily egg help',
+ max_visit_helps:'Maximum daily Visit helps (1–50)',
+ inventory_shields_only:'Use only owned shield inventory items • LOCKED',
+ skip_if_outbound_combat_or_scout:'Skip while outbound combat/scout march exists • LOCKED',
+ block_occupied_limbs:'Never deploy on occupied Mantis limbs • LOCKED',
+ avoid_diamond_spend:'Never buy with Diamonds • LOCKED',
  preferred_tile_level:'Resource Tile Level (Lv. 1–7)',
  talent_path:'Manual Talent Preset Override',
  melee_barracks_enabled:'Melee Barracks',
@@ -722,12 +767,13 @@ function optionControl(routine,key,value){
  const label=optionLabels[key]||key.replaceAll('_',' ');
  const locked=lockedOptions.has(key);
  if(typeof value==='boolean')return '<label class="option"><input type="checkbox" data-option="'+esc(key)+'" '+(value?'checked':'')+(locked?' disabled':'')+'> '+esc(label)+(locked?' • LOCKED':'')+'</label>';
+ if(key==='shield_priority'&&Array.isArray(value))return '<label class="option option-wide">'+esc(label)+' <input type="text" data-option="'+esc(key)+'" data-option-list="true" maxlength="420" value="'+esc(value.join(' > '))+'" placeholder="8-Hour Charged Peace Shield > 2-Hour Peace Shield"><small>Use the exact in-game names separated by &gt;. Remove entries you do not want; the charged 8-hour shield is first by default.</small></label>';
  if(Array.isArray(value)&&selectOptions[key])return '<label class="option option-wide">'+esc(label)+' <select data-option="'+esc(key)+'" multiple size="8">'+selectOptions[key].map(function(choice){return '<option value="'+esc(choice)+'" '+(value.indexOf(choice)>=0?'selected':'')+'>'+esc(choice)+'</option>'}).join('')+'</select><small>Use Ctrl/Shift to include buildings. The selected set is processed in the displayed catalog order.</small></label>';
  if(selectOptions[key])return '<label class="option">'+esc(label)+' <select data-option="'+esc(key)+'">'+selectOptions[key].map(function(choice){return '<option value="'+esc(choice)+'" '+(String(choice)===String(value)?'selected':'')+'>'+esc(choice)+'</option>'}).join('')+'</select></label>';
  if(typeof value==='string')return '<label class="option">'+esc(label)+' <input type="text" data-option="'+esc(key)+'" maxlength="120" value="'+esc(value)+'" placeholder="'+esc(key==='target_main_nest_coords'?'X,Y':'Enter main nest name')+'" '+(locked?'disabled':'')+'></label>';
  if(typeof value==='number'){
   const min=key==='preferred_tile_level'||key==='min_mantis_level'||key==='max_mantis_level'||key==='predator_level'||key==='predator_nest_level'?1:(key==='minimum_ocr_confidence'?(routine.routine_key==='in_game_quiz'?0.8:0.5):(key==='max_daily_coin_spend'||key==='stamina_reserve_floor'?0:1));
-  const maxByKey={preferred_tile_level:7,min_mantis_level:10,max_mantis_level:10,predator_level:50,predator_nest_level:60,minimum_ocr_confidence:1,auto_shield_below_minutes:1440,max_daily_coin_spend:100000,stamina_reserve_floor:200};
+  const maxByKey={preferred_tile_level:7,min_mantis_level:10,max_mantis_level:10,mantis_cave_floor:10,predator_level:50,predator_nest_level:60,minimum_ocr_confidence:1,auto_shield_below_minutes:1440,max_daily_coin_spend:100000,stamina_reserve_floor:200,max_ally_assists:5,max_loot_level:4,max_visit_helps:50,basic_free_hatches:5,regal_free_hatches:1,superior_free_hatches:1};
   const max=Object.prototype.hasOwnProperty.call(maxByKey,key)?maxByKey[key]:100;
   const step=key==='minimum_ocr_confidence'?.05:1;
   return '<label class="option">'+esc(label)+' <input type="number" data-option="'+esc(key)+'" min="'+min+'" max="'+max+'" step="'+step+'" value="'+esc(value)+'" '+(locked?'disabled':'')+'></label>';
@@ -833,6 +879,7 @@ function collectProfile(){
   card.querySelectorAll('[data-option]').forEach(function(control){
    const key=control.dataset.option;let value;
    if(control.type==='checkbox')value=control.checked;
+   else if(control.dataset.optionList==='true')value=control.value.split('>').map(function(item){return item.trim()}).filter(Boolean);
    else if(control.multiple)value=Array.from(control.selectedOptions).map(function(option){return option.value});
    else if(control.type==='number'||(control.tagName==='SELECT'&&numericSelectOptions.has(key)))value=Number(control.value);
    else value=control.value;
