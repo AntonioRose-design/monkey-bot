@@ -3,12 +3,13 @@ import asyncio
 import json
 import logging
 import os
+import re
 from datetime import datetime,timedelta,timezone
 from uuid import uuid4
 from .database import connect
 from .network_guard import refresh_direct_pc_states
 from .execution_logs import record_execution_log
-from .automation import CATALOG, safe_execution_rules, routine_order_for_profile, lookup_verified_quiz_entry, normalize_quiz_text
+from .automation import CATALOG, safe_execution_rules, routine_order_for_profile, lookup_verified_quiz_entry, normalize_quiz_text, train_ants_barracks
 from .auto_explorer import (
     ALLIANCE_COIN_ITEM_CATALOG,
     ALLIANCE_HUB_TARGETS,
@@ -50,6 +51,25 @@ def parse(value):
         dt=datetime.fromisoformat(value.replace("Z","+00:00"))
         return dt.astimezone(timezone.utc) if dt.tzinfo and dt.utcoffset() is not None else None
     except (TypeError,ValueError):return None
+def quiz_question_confidence_ok(regions, question, minimum_confidence):
+    """Require every token in the matched verified question to meet the OCR floor."""
+    tokens=set(re.findall(r"[a-z0-9]+",normalize_quiz_text(question)))
+    if not tokens:
+        return False
+    observed={}
+    for region in regions or []:
+        label_tokens=set(re.findall(
+            r"[a-z0-9]+",normalize_quiz_text(str(region.get("label") or ""))
+        ))
+        try:
+            confidence=float(region.get("confidence") or 0)
+        except (TypeError,ValueError):
+            confidence=0
+        for token in tokens.intersection(label_tokens):
+            observed[token]=max(observed.get(token,0.0),confidence)
+    return all(observed.get(token,0.0)>=float(minimum_confidence) for token in tokens)
+
+
 def _execution_rules_for_nest(db,nest_id):
     row=db.execute("SELECT execution_rules_json FROM nest_execution_rules WHERE nest_id=?",(nest_id,)).fetchone()
     if not row:row=db.execute("SELECT execution_rules_json FROM nest_execution_rules WHERE nest_id='__global__'").fetchone()
@@ -324,6 +344,34 @@ class DirectADBExecutor:
                 float(item.get("confidence") or 0),
             ),
         )
+
+    @staticmethod
+    def _tier_is_locked(inspection: dict, region: dict) -> bool:
+        """Reject a tier when a nearby OCR box explicitly marks it locked."""
+        center_x=int(region.get("left",0))+int(region.get("width",0))/2
+        center_y=int(region.get("top",0))+int(region.get("height",0))/2
+        for marker in inspection.get("regions",[]):
+            label=str(marker.get("label") or "").strip().casefold()
+            if label not in {"locked","lock","unlock","not available","coming soon"}:
+                continue
+            marker_x=int(marker.get("left",0))+int(marker.get("width",0))/2
+            marker_y=int(marker.get("top",0))+int(marker.get("height",0))/2
+            near_x=max(90,int(region.get("width",0))*2)
+            near_y=max(48,int(region.get("height",0))*2)
+            if abs(marker_x-center_x)<=near_x and abs(marker_y-center_y)<=near_y:
+                return True
+        return False
+
+    def _training_tier_region(self, inspection: dict, requested_tier: str) -> tuple[str, dict] | None:
+        if requested_tier == "Highest Unlocked (Auto)":
+            tiers=(f"T{level}" for level in range(14,0,-1))
+        else:
+            tiers=(requested_tier,)
+        for tier in tiers:
+            region=self._best_region(inspection,(tier,))
+            if region is not None and not self._tier_is_locked(inspection,region):
+                return tier,region
+        return None
 
     def _dismiss_safety_popup(self, adb_path: str, adb_serial: str | int, instance_id: str, inspection: dict) -> bool:
         text = str(inspection.get("text") or "")
@@ -1111,6 +1159,14 @@ class DirectADBExecutor:
         entry = lookup_verified_quiz_entry(question_text)
         if entry is None or entry.get("verified") is not True:
             raise RuntimeError("Katydid quiz stopped: OCR question did not exactly match one unique verified quiz-bank entry.")
+        minimum_confidence=float(options.get("minimum_ocr_confidence",0.80))*100.0
+        if not quiz_question_confidence_ok(
+            inspection.get("regions",[]),entry["question"],minimum_confidence,
+        ):
+            raise RuntimeError(
+                f"Katydid quiz stopped: every question token must meet the configured "
+                f"{minimum_confidence:.0f}% OCR confidence floor."
+            )
         options_list = entry["options"]
         answer_index = int(entry["correct_index"])
         if not 0 <= answer_index < len(options_list):
@@ -1556,6 +1612,83 @@ class DirectADBExecutor:
             "taps": taps,
         }
 
+    def _execute_train_ants(
+        self, task: dict, instance: dict, options: dict, stop_event,
+        adb_path: str, adb_serial: str,
+    ) -> dict:
+        instance_id=str(instance["id"])
+        routine=CATALOG["train_ants"][0]
+        if options.get("avoid_premium_speedups") is not True:
+            raise RuntimeError("Train Ants must keep premium speedups disabled.")
+        selected=train_ants_barracks(options)
+        if not selected:
+            raise RuntimeError("Train Ants has no enabled barracks; enable at least one barracks first.")
+
+        taps=[]
+        completed=[]
+        for barracks_label,building_name,tier_choice in selected:
+            if stop_event is not None and stop_event.is_set():
+                raise RuntimeError("Train Ants stopped by operator before the next barracks.")
+            inspection=self._navigate_to_building(
+                instance_id,routine,adb_path,adb_serial,building_name,taps,stop_event,
+            )
+            text=str(inspection.get("text") or "")
+            if has_diamond_purchase_prompt(text):
+                raise RuntimeError("HARD BLOCK: monetization prompt detected before troop training.")
+            self._guard_incoming_attack(instance_id,inspection["image"],stop_event)
+
+            train_region=self._best_region(inspection,("Train",))
+            if train_region is None:
+                raise RuntimeError(f"{barracks_label}: no OCR-confirmed Train control was visible.")
+            inspection=self._tap_verified_region(
+                instance_id,routine,adb_path,adb_serial,inspection,train_region,taps,stop_event,
+            )
+
+            selected_tier=self._training_tier_region(inspection,tier_choice)
+            if selected_tier is None:
+                raise RuntimeError(
+                    f"{barracks_label}: requested tier '{tier_choice}' was not visibly unlocked; "
+                    "training was stopped without guessing."
+                )
+            tier_label,tier_region=selected_tier
+            inspection=self._tap_verified_region(
+                instance_id,routine,adb_path,adb_serial,inspection,tier_region,taps,stop_event,
+            )
+            if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+                raise RuntimeError("HARD BLOCK: monetization prompt detected in the training tier selector.")
+
+            train_region=self._best_region(inspection,("Train",))
+            if train_region is None:
+                raise RuntimeError(f"{barracks_label}: final Train control was not OCR-confirmed.")
+            inspection=self._tap_verified_region(
+                instance_id,routine,adb_path,adb_serial,inspection,train_region,taps,stop_event,
+            )
+            if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+                raise RuntimeError("HARD BLOCK: monetization prompt appeared after selecting a training queue.")
+
+            # Return to the nest HUD before navigating to the next independent habitat.
+            inspection=self._return_via_ocr(
+                instance_id,routine,adb_path,adb_serial,inspection,taps,stop_event,
+            )
+            completed.append({"barracks":barracks_label,"building":building_name,"tier":tier_label})
+            record_execution_log(
+                instance_id,routine,"INFO",
+                f"{barracks_label}: verified {tier_label} troop training was queued.",
+            )
+
+        record_execution_log(
+            instance_id,routine,"SUCCESS",
+            f"Training queues started in {len(completed)} barracks: "
+            +", ".join(f"{item['barracks']} {item['tier']}" for item in completed)+".",
+        )
+        return {
+            "executor":"windows_adb_train_ants",
+            "verified":True,
+            "barracks_completed":completed,
+            "tap_count":len(taps),
+            "taps":taps,
+        }
+
     def execute(self, task: dict, instance: dict, options: dict, stop_event: threading.Event | None = None, rules: dict | None = None) -> dict:
         instance_id = str(instance["id"])
         routine_key = str(task["routine_key"])
@@ -1569,6 +1702,8 @@ class DirectADBExecutor:
         self._brain_preflight(instance_id, adb_path, adb_serial, routine_key)
         if routine_key == "daily_quest":
             return self._execute_daily_quest(task, instance, options, stop_event, adb_path, adb_serial)
+        if routine_key == "train_ants":
+            return self._execute_train_ants(task, instance, options, stop_event, adb_path, adb_serial)
         if routine_key == "arena":
             return self._execute_arena(task, instance, options, stop_event, adb_path, adb_serial)
         if routine_key == "in_game_quiz":
