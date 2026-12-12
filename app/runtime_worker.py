@@ -294,7 +294,8 @@ def parse_upgrade_resource_requirements(screen_text: str) -> dict:
         "Battle Badge": ("Battle Badge",),
         "Mutant Spore": ("Mutant Spore",),
     }
-    number = r"([0-9][0-9,]*(?:\.\d+)?\s*[KMB]?)"
+    # Do not consume the first letter of the next OCR row as a spaced suffix (e.g. '2 Battle Badge').
+    number = r"([0-9][0-9,]*(?:\.\d+)?[KMB]?)"
     found = {}
     missing = []
     shortages = []
