@@ -2,6 +2,7 @@
 import asyncio
 import json
 import logging
+import math
 import os
 import re
 from datetime import datetime,timedelta,timezone
@@ -311,6 +312,108 @@ def parse_compact_amount(value: str) -> int | None:
         return None
     multiplier = {"": 1, "K": 1_000, "M": 1_000_000, "B": 1_000_000_000}[match.group(2).upper()]
     return int(number * multiplier)
+
+
+def parse_bazaar_transport_terms(screen_text: str) -> dict | None:
+    """Parse the Bazaar's explicit transport cap and fee percentage."""
+    text = str(screen_text or "")
+    cap_match = re.search(
+        r"\bTransport\s+Cap\s*[:：]?\s*([0-9][0-9,]*(?:\.\d+)?\s*[KMB]?)\b",
+        text, re.IGNORECASE,
+    )
+    fee_match = re.search(
+        r"\bTransport\s+Fee\s*[:：]?\s*([0-9]+(?:\.\d+)?)\s*%",
+        text, re.IGNORECASE,
+    )
+    if not cap_match or not fee_match:
+        return None
+    cap = parse_compact_amount(cap_match.group(1))
+    try:
+        fee = float(fee_match.group(1))
+    except ValueError:
+        return None
+    if cap is None or cap <= 0 or not 0 <= fee <= 100:
+        return None
+    return {"transport_cap": cap, "transport_fee_percent": fee}
+
+
+def allocate_bazaar_transport(
+    balances: dict[str, int | None], reserve_floors: dict[str, int],
+    transport_cap: int, fee_percent: float,
+) -> dict[str, int]:
+    """Allocate deterministic surplus only, respecting both cap and fee-adjusted floors."""
+    if transport_cap <= 0 or not 0 <= float(fee_percent) <= 100:
+        raise ValueError("Bazaar transport cap or fee percentage is invalid.")
+    resources = ("food", "leaf", "water", "fungus")
+    allocations = {resource: 0 for resource in resources}
+    remaining_cap = int(transport_cap)
+    for resource in resources:
+        balance = balances.get(resource)
+        floor = reserve_floors.get(resource)
+        if isinstance(balance, bool) or not isinstance(balance, int):
+            raise ValueError(f"Bazaar needs a verified integer {resource} balance.")
+        if isinstance(floor, bool) or not isinstance(floor, int) or floor < 0:
+            raise ValueError(f"Bazaar {resource} reserve floor is invalid.")
+        available = max(0, balance - floor)
+        # Conservatively reserve the fee in the same resource, so no resource can
+        # end below its floor even if the game deducts that fee from this row.
+        fee_ratio = 1.0 + float(fee_percent) / 100.0
+        max_payload = math.floor(available / fee_ratio)
+        amount = min(max_payload, remaining_cap)
+        allocations[resource] = max(0, amount)
+        remaining_cap -= allocations[resource]
+        if remaining_cap <= 0:
+            break
+    return allocations
+
+
+def honor_level_requirements_met(inspection: dict) -> bool:
+    """Require explicit met Building Level and Mark of Honor ratios, both green."""
+    text = str(inspection.get("text") or "")
+    if re.search(
+        r"\(not\s+reached\)|not\s+reached|insufficient|shortage|not\s+enough|need\s+more|locked",
+        text, re.IGNORECASE,
+    ):
+        return False
+    building = re.search(
+        r"(?:Building\s+Level|Required\s+Building\s+Level|Level\s+Requirement)\s*[:：]?\s*"
+        r"([0-9][0-9,]*)\s*/\s*([0-9][0-9,]*)",
+        text, re.IGNORECASE,
+    )
+    honor = re.search(
+        r"Mark\s+of\s+Honor\s*[:：]?\s*([0-9][0-9,]*)\s*/\s*([0-9][0-9,]*)",
+        text, re.IGNORECASE,
+    )
+    if not building or not honor:
+        return False
+    pairs = []
+    for match in (building, honor):
+        have, need = (int(match.group(i).replace(",", "")) for i in (1, 2))
+        if need <= 0 or have < need:
+            return False
+        pairs.append((have, need))
+    image = inspection.get("image")
+    regions = inspection.get("regions", [])
+    if image is None:
+        return False
+    for pair in pairs:
+        candidates = []
+        for region in regions:
+            value = re.fullmatch(r"\s*([0-9][0-9,]*)\s*/\s*([0-9][0-9,]*)\s*", str(region.get("label") or ""))
+            if value and (int(value.group(1).replace(",", "")), int(value.group(2).replace(",", ""))) == pair:
+                candidates.append(region)
+        if len(candidates) != 1:
+            return False
+        region = candidates[0]
+        x = max(0, min(image.width - 1, int(region.get("left", 0)) + int(region.get("width", 0)) // 2))
+        y = max(0, min(image.height - 1, int(region.get("top", 0)) + int(region.get("height", 0)) // 2))
+        try:
+            red, green, blue = image.convert("RGB").getpixel((x, y))[:3]
+        except Exception:
+            return False
+        if not (green >= 80 and green > red * 1.15 and green > blue * 1.08):
+            return False
+    return True
 
 
 def parse_upgrade_resource_requirements(screen_text: str) -> dict:
