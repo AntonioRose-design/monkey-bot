@@ -409,7 +409,15 @@ class DirectADBExecutor:
 
     def _capture_inspection(self, instance_id: str, adb_path: str, adb_serial: str) -> dict:
         png = self.harvester._capture_png(adb_path, adb_serial)
-        return self.harvester.inspect_live_frame(instance_id, png)
+        inspection = self.harvester.inspect_live_frame(instance_id, png)
+        # The same Tesseract pass powers the farm scorecard; never recapture
+        # or block a safe routine if ledger parsing/storage has a transient error.
+        try:
+            from .farm_ledger import record_nest_ledger
+            record_nest_ledger(instance_id, str(inspection.get("text") or ""))
+        except Exception as exc:
+            log.debug("Farm ledger OCR update skipped for %s: %s", instance_id, exc)
+        return inspection
 
     @staticmethod
     def _has_label(inspection: dict, labels: tuple[str, ...]) -> bool:
