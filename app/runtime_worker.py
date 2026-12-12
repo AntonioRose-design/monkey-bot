@@ -235,7 +235,7 @@ def shield_timer_seconds(screen_text: str) -> int | None:
 
 def routine_action_plan(routine_key: str, options: dict, screen_text: str = "") -> list[tuple[str, ...]] | None:
     # Stateful navigation routines use their dedicated OCR-first executors below.
-    if routine_key in {"arena", "daily_quest"}:
+    if routine_key in {"arena", "daily_quest", "beast_den"}:
         return None
     if routine_key in {"daily_login_rewards", "base_rewards", "quest_rewards",
                        "alliance_tasks", "collect_resources", "rank_rewards"}:
@@ -792,7 +792,7 @@ class DirectADBExecutor:
             "snail", "heal_wounded", "dark_cavern", "honey_jar",
             "merchant", "resource_output_boost", "evolution_cave_legacy",
             "evolution_cave_odyssey", "commander_info", "specialized_ant",
-            "gift_center", "vip_points",
+            "gift_center", "vip_points", "beast_den",
         }:
             return
         from .ui_brain import NODE_NAMES, brain, traceback_to_nest, navigate_to
@@ -3681,7 +3681,7 @@ class DirectADBExecutor:
                            "heal_wounded","dark_cavern","honey_jar","merchant",
                            "resource_output_boost","evolution_cave_legacy",
                            "evolution_cave_odyssey","commander_info","specialized_ant",
-                           "gift_center","vip_points"}:
+                           "gift_center","vip_points","beast_den"}:
             from .gameplay_suite import execute_gameplay_routine
             return execute_gameplay_routine(
                 self,routine_key,instance,options,adb_path,adb_serial,stop_event,has_diamond_purchase_prompt,
