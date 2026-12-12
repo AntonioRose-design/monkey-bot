@@ -967,6 +967,87 @@ class DirectADBExecutor:
                              "Scrolled the OCR-verified content lane to reveal more entries.")
         return after
 
+    def _drag_verified_cells(
+        self,
+        instance_id: str,
+        routine_label: str,
+        adb_path: str,
+        adb_serial: str,
+        inspection: dict,
+        source: dict,
+        target: dict,
+        taps: list[dict],
+        stop_event: threading.Event | None = None,
+    ) -> dict:
+        """Drag between two in-bounds, image-derived grid-cell centers and verify the result."""
+        if stop_event is not None and stop_event.is_set():
+            raise RuntimeError("Direct execution stopped by operator.")
+        image = inspection.get("image")
+        if image is None or not hasattr(image, "width") or not hasattr(image, "height"):
+            raise RuntimeError("Society Simulation drag requires a captured screen image.")
+        if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+            raise RuntimeError("HARD BLOCK: monetization / Diamond spend surface detected before drag.")
+        self._guard_incoming_attack(instance_id, image, stop_event)
+
+        def center(cell: dict) -> tuple[int, int]:
+            try:
+                x = round(float(cell["center_x"]))
+                y = round(float(cell["center_y"]))
+            except (KeyError, TypeError, ValueError) as exc:
+                raise RuntimeError("Society Simulation cell has no verified center coordinates.") from exc
+            if not (0 <= x < image.width and 0 <= y < image.height):
+                raise RuntimeError("Society Simulation drag target falls outside the captured screen.")
+            if not cell.get("occupied") is True or not cell.get("signature"):
+                raise RuntimeError("Society Simulation drag requires two verified occupied item cells.")
+            return x, y
+
+        source_x, source_y = center(source)
+        target_x, target_y = center(target)
+        if source_x == target_x and source_y == target_y:
+            raise RuntimeError("Society Simulation drag source and target are identical.")
+        serial = str(adb_serial).strip()
+        if not serial:
+            raise RuntimeError("Society Simulation drag requires a confirmed ADB serial.")
+        result = run_hidden(
+            [
+                adb_path, "-s", serial, "shell", "input", "swipe",
+                str(source_x), str(source_y), str(target_x), str(target_y), "450",
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=8,
+            check=False,
+            creationflags=self._quiet_flags(),
+        )
+        if result.returncode != 0:
+            raise RuntimeError(
+                (result.stderr or result.stdout or "ADB Society Simulation drag failed.").strip()[:250]
+            )
+        self._sleep(0.75)
+        after = self._capture_inspection(instance_id, adb_path, adb_serial)
+        if after.get("fingerprint") == inspection.get("fingerprint"):
+            raise RuntimeError(
+                "Society Simulation board did not change after the verified merge gesture; stopping."
+            )
+        taps.append({
+            "label": "Society Simulation Merge",
+            "gesture": "drag",
+            "source": {"x": source_x, "y": source_y},
+            "target": {"x": target_x, "y": target_y},
+            "source_signature": str(source.get("signature")),
+            "target_signature": str(target.get("signature")),
+        })
+        self._record_brain_transition(
+            instance_id, inspection, after, "Society Simulation Merge",
+        )
+        record_execution_log(
+            instance_id, routine_label, "INFO",
+            f"Dragged matching adjacent board items from ({source_x},{source_y}) to ({target_x},{target_y}); screen transition verified.",
+        )
+        return after
+
     def _open_building_drawer(
         self,
         instance_id: str,
