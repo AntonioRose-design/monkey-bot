@@ -509,6 +509,77 @@ def discover_and_register_instances():
                      record['emulator_state'], record.get('console_path'),
                      record.get('adb_status', 'unknown'), record.get('adb_message', '')))
 
+        # A persisted standalone ADB row can survive after its transport becomes
+        # manager-owned (for example the SM_G973N / V2218A aliases). Retire or
+        # remove those stale rows using confirmed console + ADB port aliases.
+        managed_transport_ports: set[int] = set()
+        for record in discovered:
+            engine = str(record.get("emulator_engine") or record.get("provider") or "").casefold()
+            if engine == "adb":
+                continue
+            raw_port = record.get("adb_port")
+            if raw_port is not None and str(raw_port).isdigit():
+                port = int(raw_port)
+                if 1 <= port <= 65535:
+                    managed_transport_ports.add(port)
+            endpoint = str(record.get("endpoint") or "").strip()
+            tcp = re.fullmatch(r"(?:127\.0\.0\.1|localhost):(\d{1,5})", endpoint, re.IGNORECASE)
+            emulator = re.fullmatch(r"emulator-(\d{1,5})", endpoint, re.IGNORECASE)
+            if tcp:
+                managed_transport_ports.add(int(tcp.group(1)))
+            elif emulator:
+                console_port = int(emulator.group(1))
+                managed_transport_ports.update((console_port, console_port + 1))
+            raw_index = record.get("emulator_index")
+            if engine in {"ldplayer", "bluestacks", "memu", "nox"} and raw_index is not None:
+                try:
+                    index = int(raw_index)
+                except (TypeError, ValueError):
+                    index = -1
+                if index >= 0:
+                    console_port = 5554 + index * 2
+                    managed_transport_ports.update((console_port, console_port + 1))
+
+        if managed_transport_ports:
+            stale_adb_rows = db.execute("""SELECT id,name,endpoint,adb_port FROM android_instances
+                WHERE provider='ADB' AND discovery_key LIKE 'adb:%'""").fetchall()
+            for stale in stale_adb_rows:
+                alias_ports = set()
+                if stale["adb_port"] is not None:
+                    try:
+                        alias_ports.add(int(stale["adb_port"]))
+                    except (TypeError, ValueError):
+                        pass
+                endpoint = str(stale["endpoint"] or "").strip()
+                tcp = re.fullmatch(r"(?:127\.0\.0\.1|localhost):(\d{1,5})", endpoint, re.IGNORECASE)
+                emulator = re.fullmatch(r"emulator-(\d{1,5})", endpoint, re.IGNORECASE)
+                if tcp:
+                    alias_ports.add(int(tcp.group(1)))
+                elif emulator:
+                    alias_ports.add(int(emulator.group(1)) + 1)
+                if not alias_ports.intersection(managed_transport_ports):
+                    continue
+                references = db.execute(
+                    'SELECT COUNT(*) AS total FROM assignments WHERE instance_id=?',
+                    (stale["id"],)
+                ).fetchone()["total"]
+                if references:
+                    db.execute(
+                        """UPDATE assignments SET released_at=COALESCE(released_at,?)
+                           WHERE instance_id=? AND released_at IS NULL""",
+                        (checked_at, stale["id"])
+                    )
+                    db.execute(
+                        """UPDATE android_instances SET name=?,provider='ADB (retired)',
+                           status='offline',emulator_state='stopped',discovery_key=NULL,
+                           bot_enabled=0,adb_status='unknown',
+                           adb_message='Standalone ADB alias is now represented by a managed emulator slot.',
+                           updated_at=? WHERE id=?""",
+                        (f"[Retired] {stale['name']}", checked_at, stale["id"])
+                    )
+                else:
+                    db.execute('DELETE FROM android_instances WHERE id=?', (stale["id"],))
+
         # Retire stale manager-owned rows only after their own manager was scanned
         # successfully, or when the referenced launcher file is definitely gone.
         saved_managed = db.execute("""SELECT id,name,provider,console_path,emulator_index,discovery_key

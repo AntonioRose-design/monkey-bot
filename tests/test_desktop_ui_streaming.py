@@ -53,6 +53,17 @@ class DesktopStreamingUiTests(unittest.TestCase):
         ):
             self.assertIn(value,source)
 
+    def test_commander_gear_switch_checkbox_is_only_exposed_in_commander_info(self):
+        source=(Path(__file__).resolve().parents[1]/"app"/"static"/"index.html").read_text(encoding="utf-8")
+        self.assertIn("auto_switch_commander_gear", source)
+        self.assertIn("Auto-Switch Commander Gear Set by Task", source)
+        self.assertIn("routine.routine_key==='talents'&&key==='auto_switch_commander_gear')return ''", source)
+
+    def test_locked_option_suffix_is_normalized_to_exactly_one_badge(self):
+        source=(Path(__file__).resolve().parents[1]/"app"/"static"/"index.html").read_text(encoding="utf-8")
+        self.assertIn("rawLabel.replace(/(?:\\s*•\\s*LOCKED)+\\s*$/i,'')+' • LOCKED'", source)
+        self.assertIn("const locked=lockedOptions.has(key)", source)
+
     def test_manual_scroll_pauses_auto_scroll_and_bottom_reenables_it(self):
         source = (Path(__file__).resolve().parents[1] / "app" / "static" / "index.html").read_text(encoding="utf-8")
         self.assertIn("distance>32&&autoScrollEnabled", source)

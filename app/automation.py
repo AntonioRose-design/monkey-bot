@@ -197,6 +197,7 @@ CATALOG={
     "safe_red_dot_upgrades_only":True,
     "upgrade_tabs":["Gear","Gene","Cell","Totem","Organ"],
     "max_red_dot_upgrades_per_run":1,
+    "auto_switch_commander_gear":True,
     "block_paid_equipment_actions":True,
 }),
 "specialized_ant":("Specialized Ant","Ants & Troops",{

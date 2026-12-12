@@ -2493,14 +2493,14 @@ class DirectADBExecutor:
             return []
         with connect() as db:
             row = db.execute(
-                "SELECT sub_options_json FROM nest_routine_profiles WHERE nest_id=? AND routine_key='talents'",
+                "SELECT sub_options_json FROM nest_routine_profiles WHERE nest_id=? AND routine_key='commander_info'",
                 (task.get("nest_id"),),
             ).fetchone()
         try:
             stored = json.loads(row["sub_options_json"] or "{}") if row else {}
         except (ValueError, TypeError):
             stored = {}
-        options = safe_options("talents", stored)
+        options = safe_options("commander_info", stored)
         if options.get("auto_switch_commander_gear") is not True:
             return []
         return self._activate_commander_gear_set(instance_id, adb_path, adb_serial, target, stop_event)
@@ -2923,6 +2923,166 @@ class DirectADBExecutor:
             "taps":taps,
         }
 
+
+    def _execute_pheromone(
+        self, task: dict, instance: dict, options: dict, stop_event,
+        adb_path: str, adb_serial: str, rules: dict | None = None,
+    ) -> dict:
+        """Sweep this refresh's visible Scout Post Pheromone pins using visual and OCR proof."""
+        from .vision_detectors import detect_pheromone_map_pins
+
+        instance_id = str(instance["id"])
+        routine = CATALOG["pheromone"][0]
+        if options.get("claim_free_rewards_only") is not True or options.get("respect_daily_cap") is not True:
+            raise RuntimeError("Pheromone requires its locked free-only and daily-cap safeguards.")
+        taps: list[dict] = []
+        completed: list[dict] = []
+        reserve_rules = (rules or {}).get("stamina_ap_reserve", {})
+        try:
+            stamina_floor = max(0, int(reserve_rules.get("min_stamina", 30)))
+        except (TypeError, ValueError):
+            stamina_floor = 30
+
+        inspection = self._navigate_to_building(
+            instance_id, routine, adb_path, adb_serial, "Scout Post", taps, stop_event,
+        )
+        scout_button = self._best_region(inspection, ("Pheromone",))
+        if scout_button is None:
+            raise RuntimeError("Scout Post did not expose an OCR-confirmed Pheromone button.")
+        inspection = self._tap_verified_region(
+            instance_id, routine, adb_path, adb_serial,
+            inspection, scout_button, taps, stop_event,
+        )
+
+        map_pattern = r"\bpheromone\s+lv\.?\s*[0-9ivx]+\b"
+        def is_pheromone_map(current: dict) -> bool:
+            return bool(re.search(map_pattern, str(current.get("text") or ""), re.IGNORECASE))
+
+        if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+            raise RuntimeError("Pheromone stopped at a Diamond/purchase surface; no paid control was tapped.")
+        if not is_pheromone_map(inspection):
+            raise RuntimeError("Pheromone map was not confirmed by its visible Pheromone Lv.X label.")
+
+        for pin_number in range(1, 81):
+            if stop_event is not None and stop_event.is_set():
+                raise RuntimeError("Pheromone sweep stopped by operator.")
+            pins = detect_pheromone_map_pins(inspection["image"])
+            if not pins:
+                break
+            pin = pins[0]
+            center_x = float(pin["center_x"])
+            center_y = float(pin["center_y"])
+            radius = float(pin.get("radius") or 12)
+            if any(
+                ((center_x - item["center_x"]) ** 2 + (center_y - item["center_y"]) ** 2) ** .5
+                <= max(12.0, min(radius, item["radius"]) * .70)
+                for item in completed
+            ):
+                raise RuntimeError(
+                    "A previously handled Pheromone pin is still visible; sweep paused rather than tapping it twice."
+                )
+            pin_region = {
+                "label": "Pheromone Event Pin",
+                "left": int(pin["left"]),
+                "top": int(pin["top"]),
+                "width": int(pin["width"]),
+                "height": int(pin["height"]),
+                "confidence": 100.0,
+                "visual_kind": pin.get("kind"),
+                "visual_color": pin.get("color"),
+            }
+            inspection = self._tap_verified_region(
+                instance_id, routine, adb_path, adb_serial,
+                inspection, pin_region, taps, stop_event,
+            )
+            if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+                raise RuntimeError("Pheromone encounter opened a purchase prompt; the encounter was left untouched.")
+
+            encounter_actions: list[str] = []
+            resolved = False
+            for _encounter_step in range(4):
+                if stop_event is not None and stop_event.is_set():
+                    raise RuntimeError("Pheromone encounter stopped by operator.")
+                text = str(inspection.get("text") or "")
+                if has_diamond_purchase_prompt(text):
+                    raise RuntimeError("Pheromone encounter exposed a Diamond/purchase surface; no confirmation was accepted.")
+                action = None
+                for label in ("Claim", "Explore", "Attack", "March"):
+                    action = self._best_region(inspection, (label,))
+                    if action is not None:
+                        break
+                if action is None:
+                    if encounter_actions and is_pheromone_map(inspection):
+                        resolved = True
+                        break
+                    raise RuntimeError(
+                        "Pheromone pin opened without an OCR-confirmed Claim, Explore, Attack, or March action; no guessed tap was made."
+                    )
+                action_label = str(action.get("label") or "")
+                if is_monetization_blocked(action_label) or is_hard_blocked_game_action(action_label, text):
+                    raise RuntimeError(f"Pheromone action {action_label!r} is blocked by the safety guard.")
+                if action_label in {"Explore", "Attack", "March"}:
+                    stamina = parse_reserve_readings(text).get("stamina")
+                    if stamina is None:
+                        raise RuntimeError(
+                            "Pheromone stamina encounter paused: the live Stamina value was not OCR-confirmed."
+                        )
+                    if stamina <= stamina_floor:
+                        raise RuntimeError(
+                            f"Pheromone stamina encounter paused: Stamina {stamina} must remain above the reserve floor {stamina_floor}."
+                        )
+                inspection = self._tap_verified_region(
+                    instance_id, routine, adb_path, adb_serial,
+                    inspection, action, taps, stop_event,
+                )
+                encounter_actions.append(action_label)
+                if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+                    raise RuntimeError("Pheromone encounter reached a Diamond/purchase prompt; it was not accepted.")
+            if not resolved:
+                if encounter_actions and is_pheromone_map(inspection):
+                    resolved = True
+                else:
+                    raise RuntimeError(
+                        "Pheromone encounter did not return to the confirmed map after its visible free/stamina actions."
+                    )
+
+            completed.append({
+                "center_x": center_x,
+                "center_y": center_y,
+                "radius": radius,
+                "color": str(pin.get("color") or "unknown"),
+                "actions": encounter_actions,
+            })
+            record_execution_log(
+                instance_id, routine, "SUCCESS",
+                f"Pheromone pin {pin_number} ({pin.get('color', 'unknown')}) completed using: "
+                f"{', '.join(encounter_actions)}.",
+            )
+            refreshed_pins = detect_pheromone_map_pins(inspection["image"])
+            if any(
+                ((float(item["center_x"]) - center_x) ** 2
+                 + (float(item["center_y"]) - center_y) ** 2) ** .5
+                <= max(12.0, min(radius, float(item.get("radius") or 12)) * .70)
+                for item in refreshed_pins
+            ):
+                raise RuntimeError(
+                    "The completed Pheromone pin remains active on the map; sweep paused to prevent duplicate encounter use."
+                )
+        else:
+            raise RuntimeError("Pheromone sweep reached its 80-pin safety cap before the map was clear.")
+
+        return {
+            "executor": "windows_adb_pheromone_pin_sweeper",
+            "verified": True,
+            "refresh_scope": "current visible 8-hour Pheromone map only",
+            "pins_completed": len(completed),
+            "completed_pins": completed,
+            "tap_count": len(taps),
+            "taps": taps,
+            "diamond_spend": 0,
+            "stamina_reserve_floor": stamina_floor,
+        }
+
     def execute(self, task: dict, instance: dict, options: dict, stop_event: threading.Event | None = None, rules: dict | None = None) -> dict:
         instance_id = str(instance["id"])
         routine_key = str(task["routine_key"])
@@ -2944,6 +3104,10 @@ class DirectADBExecutor:
             task_payload=json.loads(task.get("payload_json") or "{}")
         except (ValueError,TypeError):
             task_payload={}
+        if routine_key=="pheromone":
+            return self._execute_pheromone(
+                task, instance, options, stop_event, adb_path, adb_serial, rules,
+            )
         if routine_key=="shield":
             pre_sleep=task_payload.get("source")=="pre_sleep_sweep"
             if pre_sleep:
