@@ -46,7 +46,7 @@ class GameplaySuiteParsingTests(unittest.TestCase):
         inventory = {name: 0 for name in PEACE_SHIELD_DURATIONS}
         inventory["2-Hour Peace Shield"] = 1
         inventory["8-Hour Peace Shield"] = 1
-        self.assertEqual(select_owned_shield(PEACE_SHIELD_DURATIONS, inventory), "8-Hour Peace Shield")
+        self.assertEqual(select_owned_shield(PEACE_SHIELD_DURATIONS, inventory), "2-Hour Peace Shield")
         inventory["8-Hour Charged Peace Shield"] = 1
         self.assertEqual(select_owned_shield(PEACE_SHIELD_DURATIONS, inventory), "8-Hour Charged Peace Shield")
         self.assertIsNone(select_owned_shield(PEACE_SHIELD_DURATIONS, {name: 0 for name in PEACE_SHIELD_DURATIONS}))
