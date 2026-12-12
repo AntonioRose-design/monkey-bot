@@ -35,6 +35,10 @@ class BazaarAndHonorRequirementTests(unittest.TestCase):
             parse_bazaar_transport_terms("Transport Cap: 2.5M\nTransport Fee: 5%"),
             {"transport_cap": 2500000, "transport_fee_percent": 5.0},
         )
+        self.assertEqual(
+            parse_bazaar_transport_terms("Transport Cap: 2.5M\nTransport Fee %: 5"),
+            {"transport_cap": 2500000, "transport_fee_percent": 5.0},
+        )
         self.assertIsNone(parse_bazaar_transport_terms("Cap 2.5M\nFee 5%"))
         self.assertIsNone(parse_bazaar_transport_terms("Transport Cap: 0\nTransport Fee: 5%"))
         self.assertIsNone(parse_bazaar_transport_terms("Transport Cap: 2M\nTransport Fee: 105%"))
