@@ -98,6 +98,23 @@ class RoutineMatrixUpgradeTests(unittest.TestCase):
         self.assertEqual(len(building["sub_options"]["building_priority"]), 36)
         self.assertIn("Odyssey", building["sub_options"]["building_priority"])
 
+    def test_pheromone_exposes_only_explicit_controls_and_migrates_legacy_placeholders(self):
+        from fastapi import HTTPException
+        from app.automation import safe_options
+
+        options = safe_options("pheromone", {
+            "claim_free_rewards_only": False,
+            "respect_daily_cap": False,
+        })
+        self.assertTrue(options["sweep_purple_blue_event_pins"])
+        self.assertTrue(options["complete_combat_tent_flag_encounters"])
+        self.assertTrue(options["respect_stamina_reserve_floor"])
+        self.assertTrue(options["block_diamond_spend"])
+        self.assertNotIn("claim_free_rewards_only", options)
+        self.assertNotIn("respect_daily_cap", options)
+        with self.assertRaises(HTTPException):
+            safe_options("pheromone", {"block_diamond_spend": False})
+
     def test_research_queue_limit_defaults_to_one_and_allows_second_unlocked_slot(self):
         from fastapi import HTTPException
         from app.automation import safe_options
