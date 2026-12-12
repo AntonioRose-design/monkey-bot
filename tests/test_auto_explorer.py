@@ -250,6 +250,7 @@ class AutoExplorerTests(unittest.TestCase):
             with self.subTest(label=label):
                 self.assertTrue(is_hard_blocked_game_action(label))
         self.assertTrue(is_hard_blocked_game_action("Unlock", "Lure Trap"))
+        self.assertTrue(is_hard_blocked_game_action("Start", "Nest Defense available to R5"))
         self.assertFalse(is_hard_blocked_game_action("Join Rally", "Lure Trap rally is active"))
         self.assertFalse(is_hard_blocked_game_action("Unlock", "Research upgrade"))
 
