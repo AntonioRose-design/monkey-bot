@@ -14,7 +14,7 @@
     {
       "category": "COLONY LOGISTICS",
       "title": "Bazaar Supply Caravan & Commander Gear Auto-Switcher",
-      "description": "Send configured surplus resources to the main nest with the Supply Caravan, and switch Commander gear sets for Builder, Researcher, Trainer and Combat tasks."
+      "description": "Dedicated Bazaar — Resource Transport Caravan card with exact Main Nest target, optional X,Y coordinates, four resource reserve floors, OCR-read Transport Cap and Tax %, idle-march preflight and a hard zero-Diamond transport lock. Commander gear sets switch for Builder, Researcher, Trainer and Combat tasks."
     },
     {
       "category": "TROOP TRAINING",
@@ -35,6 +35,16 @@
       "category": "BEAST DEN",
       "title": "Beast Den — Pets, Quests, Assist Records & Free Contain",
       "description": "New selectable Matrix routine for blue-badge owned Pet feeding with Pet Food balance checks, idle Beast quest dispatch, Assist Exploration Record / Claim All, and red-dot-only free Contain pulls. Optional Society Simulation merge-board automation remains off by default and requires verified Energy above 20."
+    },
+    {
+      "category": "MATRIX TESTING",
+      "title": "Run Now ▶ Single-Routine Testing",
+      "description": "Every Matrix routine has its own Run Now control beside the priority arrows. Test only that routine on the selected LDPlayer slot, with step-by-step output in Streaming Bot Logs. Includes dedicated Beast Den and Regular & Holiday Event Center tests."
+    },
+    {
+      "category": "LIVE CALIBRATION",
+      "title": "Per-Instance Live Routine Status Pills",
+      "description": "Each routine header shows its latest slot-specific result, including Completed, On Cooldown and Needs Teach states. Results and diagnostics persist in SQLite per LDPlayer instance."
     }
   ]
 }

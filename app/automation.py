@@ -232,13 +232,14 @@ CATALOG={
     "collect_free_checkins_only":True,
     "block_diamond_spend":True,
 }),
-"supply_caravan":("Supply Caravan — Auto-Send Surplus to Main","World Map & Combat",{
+"supply_caravan":("Bazaar — Resource Transport Caravan","World Map & Combat",{
     "target_main_nest_name":"",
     "target_main_nest_coords":"",
     "keep_food":100000,
     "keep_leaf":100000,
     "keep_water":100000,
     "keep_fungus":100000,
+    "auto_read_bazaar_transport_terms":True,
     "require_idle_march_queue":True,
     "strict_zero_diamond_spend":True,
 }),
@@ -359,6 +360,8 @@ class RoutineRule(BaseModel):
     enabled:bool=False
     cooldown_hours:int=Field(default=24,ge=0,le=720)
     sub_options:dict[str,Any]=Field(default_factory=dict)
+class RunNowInput(BaseModel):
+    instance_id:str=Field(min_length=1,max_length=120)
 class RoutineUpdate(BaseModel):
     routines:list[RoutineRule]=Field(default_factory=list,max_length=44)
     execution_rules:dict[str,Any]|None=None
@@ -477,6 +480,8 @@ def safe_options(key,supplied):
         if isinstance(default,bool) and not isinstance(value,bool): raise HTTPException(422,name+" must be boolean")
         if isinstance(default,int) and not isinstance(default,bool):
             if isinstance(value,bool) or not isinstance(value,int): raise HTTPException(422,name+" must be integer")
+            if key=="supply_caravan" and name in {"keep_food","keep_leaf","keep_water","keep_fungus"} and not 0<=value<=1_000_000_000_000:
+                raise HTTPException(422,name+" must be between 0 and 1,000,000,000,000")
             if name=="auto_shield_below_minutes" and not 1<=value<=1440: raise HTTPException(422,name+" must be 1–1440")
         if isinstance(default,float):
             if isinstance(value,bool) or not isinstance(value,(float,int)) or not .5<=float(value)<=1: raise HTTPException(422,name+" must be 0.5–1.0")
@@ -961,6 +966,121 @@ def put_instance_routines(instance_id: str,payload: RoutineUpdate):
         profile_key=_ensure_instance_profile(db,instance_id,instance["name"])
         return _persist_routine_profile(db,profile_key,{"label":instance["name"]},payload)
 
+
+
+@router.get("/api/instances/{instance_id}/routine-status")
+def get_instance_routine_status(instance_id: str):
+    with connect() as db:
+        instance=db.execute("SELECT id FROM android_instances WHERE id=?",(instance_id,)).fetchone()
+        if not instance:
+            raise HTTPException(404,"Android emulator instance not found")
+        rows=db.execute("""SELECT routine_key,status,message,started_at,finished_at,
+            cooldown_until,updated_at FROM instance_routine_status
+            WHERE instance_id=? ORDER BY routine_key""",(instance_id,)).fetchall()
+    return {
+        "instance_id":instance_id,
+        "statuses":{
+            row["routine_key"]:{
+                "status":row["status"],"message":row["message"],
+                "started_at":row["started_at"],"finished_at":row["finished_at"],
+                "cooldown_until":row["cooldown_until"],"updated_at":row["updated_at"],
+            } for row in rows
+        },
+    }
+
+
+@router.post("/api/routines/{routine_key}/run-now")
+def run_routine_now(routine_key: str, payload: RunNowInput):
+    if routine_key not in CATALOG:
+        raise HTTPException(404,"Unknown routine: "+routine_key)
+    current=now_dt()
+    ts=current.isoformat()
+    instance_id=payload.instance_id
+    with connect() as db:
+        instance=db.execute("SELECT * FROM android_instances WHERE id=?",(instance_id,)).fetchone()
+        if not instance:
+            raise HTTPException(404,"Android emulator instance not found")
+        if instance["status"]!="online":
+            raise HTTPException(409,"Run Now requires an online, running LDPlayer slot.")
+        if (instance["emulator_state"]!="running"):
+            raise HTTPException(409,"Run Now requires an LDPlayer emulator whose live state is running.")
+        if (instance["emulator_engine"]!="LDPlayer" or instance["emulator_index"] is None
+                or not instance["console_path"]):
+            raise HTTPException(409,"Run Now requires a confirmed LDPlayer slot with local ADB metadata.")
+        network=db.execute("SELECT connected,checked_at FROM network_guard_states WHERE instance_id=?",
+            (instance_id,)).fetchone()
+        checked=parse_time(network["checked_at"]) if network else None
+        age=(current-checked).total_seconds() if checked else None
+        if not network or not network["connected"] or age is None or age<0 or age>NETWORK_REPORT_MAX_AGE_SECONDS:
+            raise HTTPException(409,"Network Guard is not freshly verified. Run Now is blocked until a current connected check is available.")
+
+        active_character=db.execute("""SELECT id FROM instance_characters
+            WHERE instance_id=? AND is_active=1 AND include_in_rotation=1
+            ORDER BY sort_order LIMIT 1""",(instance_id,)).fetchone()
+        selected_roster=db.execute("SELECT 1 FROM instance_characters WHERE instance_id=? LIMIT 1",
+            (instance_id,)).fetchone()
+        assignment=db.execute("""SELECT COALESCE(NULLIF(a.account_reference,''),a.id) AS nest_id
+            FROM assignments x JOIN accounts a ON a.id=x.account_id
+            WHERE x.instance_id=? AND x.released_at IS NULL LIMIT 1""",(instance_id,)).fetchone()
+        if active_character:
+            nest_id="character:"+active_character["id"]
+        elif selected_roster:
+            raise HTTPException(409,"Choose an active character in the roster before testing a routine.")
+        elif assignment:
+            nest_id=str(assignment["nest_id"])
+        else:
+            nest_id=_ensure_instance_profile(db,instance_id,instance["name"])
+
+        defaults=CATALOG[routine_key][2]
+        db.execute("""INSERT OR IGNORE INTO nest_routine_profiles
+            (nest_id,routine_key,enabled,sub_options_json,cooldown_hours,updated_at)
+            VALUES(?,?,0,?,24,?)""",
+            (nest_id,routine_key,json.dumps(defaults,separators=(",",":")),ts))
+        active_test=db.execute("""SELECT id FROM automation_tasks
+            WHERE instance_id=? AND status IN ('queued','claimed','running')
+              AND payload_json LIKE '%matrix_run_now%' LIMIT 1""",(instance_id,)).fetchone()
+        if active_test:
+            raise HTTPException(409,"A single-routine test is already queued or running on this LDPlayer slot.")
+        task_id=str(uuid4())
+        task_payload={"source":"matrix_run_now","routine_key":routine_key,"dispatch":"single_routine_only"}
+        db.execute("""INSERT INTO automation_tasks
+            (id,nest_id,routine_key,instance_id,status,payload_json,attempt_count,max_attempts,
+             created_at,updated_at,available_at)
+            VALUES(?,?,?,?,'queued',?,0,1,?,?,?)""",
+            (task_id,nest_id,routine_key,instance_id,json.dumps(task_payload,separators=(",",":")),ts,ts,ts))
+        db.execute("""INSERT INTO instance_routine_status
+            (instance_id,routine_key,nest_id,status,message,started_at,finished_at,cooldown_until,updated_at)
+            VALUES(?,?,?,'queued','Manual Matrix test queued.',NULL,NULL,NULL,?)
+            ON CONFLICT(instance_id,routine_key) DO UPDATE SET
+              nest_id=excluded.nest_id,status='queued',message=excluded.message,
+              started_at=NULL,finished_at=NULL,cooldown_until=NULL,updated_at=excluded.updated_at""",
+            (instance_id,routine_key,nest_id,ts))
+
+    display_name=CATALOG[routine_key][0]
+    record_execution_log(instance_id,display_name,"INFO",
+        "Run Now queued a single-routine test for the selected LDPlayer slot.")
+    try:
+        from .runtime_worker import run_direct_routine_once
+        runtime=run_direct_routine_once(instance_id,task_id)
+    except Exception as exc:
+        failure=str(exc)[:900]
+        with connect() as db:
+            db.execute("UPDATE automation_tasks SET status='blocked',last_error=?,updated_at=? WHERE id=?",
+                (failure,stamp(),task_id))
+            db.execute("""UPDATE instance_routine_status SET status='blocked',message=?,
+                finished_at=?,updated_at=? WHERE instance_id=? AND routine_key=?""",
+                (failure,stamp(),stamp(),instance_id,routine_key))
+        record_execution_log(instance_id,display_name,"ERROR","Run Now could not start: "+failure)
+        raise HTTPException(503,"Run Now could not start: "+failure)
+    return {
+        "task_id":task_id,"instance_id":instance_id,"nest_id":nest_id,
+        "routine_key":routine_key,"routine_label":display_name,
+        "status":"queued" if runtime.get("queued") else ("running" if runtime.get("active") else "queued"),
+        "runtime_mode":runtime.get("mode"),
+        "message":("Single-routine test started on the selected LDPlayer slot."
+            if runtime.get("mode")=="windows_adb" and not runtime.get("queued")
+            else "Single-routine test queued for the selected slot's active or compatible runtime."),
+    }
 
 
 def _instance_profile_key(db, instance_id: str, instance_name: str) -> tuple[str, dict]:

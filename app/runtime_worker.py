@@ -2850,7 +2850,7 @@ class DirectADBExecutor:
         # Focus only the numeric control paired with this resource; never type a
         # name, arbitrary phrase, or action command into the game.
         self._tap_verified_region(
-            instance_id, "Supply Caravan", adb_path, adb_serial,
+            instance_id, "Bazaar — Resource Transport Caravan", adb_path, adb_serial,
             inspection, field, taps, stop_event, require_transition=False,
         )
         serial = str(adb_serial).strip() if isinstance(adb_serial, str) else f"127.0.0.1:{int(adb_serial)}"
@@ -2890,33 +2890,35 @@ class DirectADBExecutor:
     ) -> dict:
         """Send only verified Bazaar surplus to an exact configured Main Nest."""
         instance_id = str(instance["id"])
-        routine = "Supply Caravan"
+        routine = "Bazaar — Resource Transport Caravan"
+        if options.get("auto_read_bazaar_transport_terms") is not True:
+            raise RuntimeError("Auto-Read Bazaar Transport Cap & Tax % must remain enabled; Bazaar transport is blocked.")
         if options.get("strict_zero_diamond_spend") is not True:
-            raise RuntimeError("Supply Caravan is hard-locked to zero Diamond spending.")
+            raise RuntimeError("Bazaar — Resource Transport Caravan is hard-locked to zero Diamond spending.")
         if options.get("require_idle_march_queue") is not True:
-            raise RuntimeError("Supply Caravan requires a verified idle march queue.")
+            raise RuntimeError("Bazaar — Resource Transport Caravan requires a verified idle march queue.")
         target = str(options.get("target_main_nest_name") or "").strip()
         coords = str(options.get("target_main_nest_coords") or "").strip()
         if not target:
-            raise RuntimeError("Configure the exact Main Nest name before enabling Supply Caravan.")
+            raise RuntimeError("Configure the exact Main Nest name before enabling Bazaar — Resource Transport Caravan.")
         if coords and not re.fullmatch(r"\d{1,3}\s*,\s*\d{1,3}", coords):
-            raise RuntimeError("Supply Caravan optional coordinates must use exact X,Y format.")
+            raise RuntimeError("Bazaar — Resource Transport Caravan optional coordinates must use exact X,Y format.")
 
         # Preflight current balances and an entirely idle march queue before
         # entering Bazaar. Missing OCR never defaults to zero.
         hud = self._capture_inspection(instance_id, adb_path, adb_serial)
         hud_text = str(hud.get("text") or "")
         if has_diamond_purchase_prompt(hud_text):
-            raise RuntimeError("HARD BLOCK: Diamond/premium surface detected; Supply Caravan stopped.")
+            raise RuntimeError("HARD BLOCK: Diamond/premium surface detected; Bazaar — Resource Transport Caravan stopped.")
         from .farm_ledger import parse_farm_ocr
         from .gameplay_suite import parse_march_queue
         readings = parse_farm_ocr(hud_text)
         queue = parse_march_queue(hud_text)
         if queue is None:
-            raise RuntimeError("Supply Caravan requires a live OCR March Queue counter (X/5).")
+            raise RuntimeError("Bazaar — Resource Transport Caravan requires a live OCR March Queue counter (X/5).")
         if queue["active_marches"] != 0 or queue["available_marches"] != queue["max_marches"]:
             raise RuntimeError(
-                f"Supply Caravan paused: March Queue is {queue['active_marches']}/{queue['max_marches']}; "
+                f"Bazaar — Resource Transport Caravan paused: March Queue is {queue['active_marches']}/{queue['max_marches']}; "
                 "all march slots must be idle before transport."
             )
         floors = {
@@ -2927,7 +2929,7 @@ class DirectADBExecutor:
         }
         missing = [resource for resource in floors if readings.get(resource) is None]
         if missing:
-            raise RuntimeError("Supply Caravan needs fresh OCR totals for: " + ", ".join(missing) + ".")
+            raise RuntimeError("Bazaar — Resource Transport Caravan needs fresh OCR totals for: " + ", ".join(missing) + ".")
         balances = {resource: int(readings[resource]) for resource in floors}
         surplus = {resource: max(0, balances[resource] - floors[resource]) for resource in floors}
         if not any(surplus.values()):
@@ -2987,8 +2989,22 @@ class DirectADBExecutor:
                 if re.sub(r"\s+", " ", str(item.get("label") or "")).strip().casefold() == name_key
             ]
             if len(exact_members) > 1:
-                raise RuntimeError("Supply Caravan: exact Main Nest name appears more than once; destination is ambiguous.")
+                raise RuntimeError("Bazaar — Resource Transport Caravan: exact Main Nest name appears more than once; destination is ambiguous.")
             if exact_members:
+                if coords:
+                    coordinate_pattern=r"(?<!\d)"+re.escape(re.sub(r"\s+","",coords))+r"(?!\d)"
+                    coordinate_regions=[
+                        item for item in inspection.get("regions",[])
+                        if re.search(coordinate_pattern,re.sub(r"\s+","",str(item.get("label") or "")))
+                    ]
+                    if len(coordinate_regions)!=1:
+                        raise RuntimeError("Bazaar: optional Main Nest coordinates were not uniquely OCR-confirmed in the Alliance Member list.")
+                    name_x,name_y=self._bazaar_row_center(exact_members[0])
+                    coord_x,coord_y=self._bazaar_row_center(coordinate_regions[0])
+                    row_tolerance=max(24.0,float(exact_members[0].get("height",1))*2.0,
+                                      float(coordinate_regions[0].get("height",1))*2.0)
+                    if abs(coord_y-name_y)>row_tolerance:
+                        raise RuntimeError("Bazaar: supplied Main Nest X,Y coordinates do not match the exact target's Alliance Member row.")
                 destination_transport = self._find_same_row_action(
                     inspection, (str(exact_members[0].get("label") or ""),), ("Transport",),
                 )
@@ -2997,7 +3013,7 @@ class DirectADBExecutor:
                     or not self._green_button_region(inspection, destination_transport)
                     or self._bazaar_row_center(destination_transport)[0] < inspection["image"].width * 0.55
                 ):
-                    raise RuntimeError("Supply Caravan: target ally's same-row green Transport button was not verified.")
+                    raise RuntimeError("Bazaar — Resource Transport Caravan: target ally's same-row green Transport button was not verified.")
                 break
             scrolled = self._safe_swipe_page(instance_id, routine, adb_path, adb_serial, inspection, None)
             if scrolled is None:
@@ -3007,7 +3023,7 @@ class DirectADBExecutor:
             if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
                 raise RuntimeError("HARD BLOCK: a Diamond/premium surface appeared while paging Alliance Members.")
         if destination_transport is None:
-            raise RuntimeError(f"Supply Caravan: exact Main Nest '{target}' was not found in the Alliance Member list.")
+            raise RuntimeError(f"Bazaar — Resource Transport Caravan: exact Main Nest '{target}' was not found in the Alliance Member list.")
         inspection = self._tap_verified_region(
             instance_id, routine, adb_path, adb_serial, inspection,
             destination_transport, taps, None,
@@ -3015,7 +3031,7 @@ class DirectADBExecutor:
         if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
             raise RuntimeError("HARD BLOCK: target transport screen exposed a Diamond/premium surface.")
         if not re.search(re.escape(target), str(inspection.get("text") or ""), re.IGNORECASE):
-            raise RuntimeError("Supply Caravan: selected destination name is not visible after opening transport amounts.")
+            raise RuntimeError("Bazaar — Resource Transport Caravan: selected destination name is not visible after opening transport amounts.")
 
         allocations = allocate_bazaar_transport(balances, floors, cap, fee)
         if not any(allocations.values()):
@@ -3043,7 +3059,7 @@ class DirectADBExecutor:
                 resource, allocations[resource], taps, None,
             )
         if not re.search(re.escape(target), str(inspection.get("text") or ""), re.IGNORECASE):
-            raise RuntimeError("Supply Caravan: selected Main Nest name disappeared before dispatch.")
+            raise RuntimeError("Bazaar — Resource Transport Caravan: selected Main Nest name disappeared before dispatch.")
         if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
             raise RuntimeError("HARD BLOCK: transport amount screen contains a Diamond/premium prompt.")
 
@@ -3052,10 +3068,10 @@ class DirectADBExecutor:
         for resource, expected in allocations.items():
             field = self._bazaar_amount_field(inspection, resource)
             if field is None or parse_compact_amount(str(field.get("label") or "")) != expected:
-                raise RuntimeError(f"Supply Caravan: final {resource} amount changed or could not be verified.")
+                raise RuntimeError(f"Bazaar — Resource Transport Caravan: final {resource} amount changed or could not be verified.")
             fee_cost = math.ceil(expected * fee / 100.0)
             if balances[resource] - expected - fee_cost < floors[resource]:
-                raise RuntimeError(f"Supply Caravan: {resource} would fall below its reserve after the fee.")
+                raise RuntimeError(f"Bazaar — Resource Transport Caravan: {resource} would fall below its reserve after the fee.")
 
         final_buttons = [
             item for item in inspection.get("regions", [])
@@ -3064,7 +3080,7 @@ class DirectADBExecutor:
             and self._bazaar_row_center(item)[1] >= inspection["image"].height * 0.55
         ]
         if len(final_buttons) != 1:
-            raise RuntimeError("Supply Caravan: a unique green bottom-right final Transport button was not verified.")
+            raise RuntimeError("Bazaar — Resource Transport Caravan: a unique green bottom-right final Transport button was not verified.")
         record_execution_log(
             instance_id, routine, "INFO",
             f"Dispatching verified Bazaar surplus to exact Main Nest '{target}'; cap {cap:,}, fee {fee:g}%, "
@@ -3084,7 +3100,7 @@ class DirectADBExecutor:
                 "Final Transport was tapped once with verified amounts, but the game did not expose an explicit success confirmation. "
                 "Do not retry until the current transport status is inspected.",
             )
-            raise RuntimeError("Supply Caravan: final dispatch was attempted once but no explicit transport-success confirmation was visible.")
+            raise RuntimeError("Bazaar — Resource Transport Caravan: final dispatch was attempted once but no explicit transport-success confirmation was visible.")
         record_execution_log(
             instance_id, routine, "SUCCESS",
             f"Transported verified Bazaar surplus to '{target}' with no Diamond spend.",
@@ -3992,10 +4008,16 @@ def _claim_direct_task(task_id: str, agent_id: str) -> dict | None:
         task = db.execute("SELECT * FROM automation_tasks WHERE id=?", (task_id,)).fetchone()
         if not task or task["status"] != "queued":
             return None
+        try:
+            task_payload=json.loads(task["payload_json"] or "{}")
+        except (ValueError,TypeError):
+            task_payload={}
+        manual_test=task_payload.get("source")=="matrix_run_now"
+        pre_sleep_task=task_payload.get("source")=="pre_sleep_sweep"
         instance = db.execute("""SELECT * FROM android_instances WHERE id=?""", (task["instance_id"],)).fetchone()
-        if not instance or instance["status"] != "online" or not instance["bot_enabled"]:
+        if not instance or instance["status"] != "online" or (not instance["bot_enabled"] and not manual_test):
             db.execute("UPDATE automation_tasks SET status='blocked',last_error=?,updated_at=? WHERE id=?",
-                       ("Desktop executor requires an online, bot-enabled LDPlayer slot.", ts, task_id))
+                       ("Desktop executor requires an online LDPlayer slot; ordinary automation also requires Bot enabled.", ts, task_id))
             return None
         network = db.execute("SELECT connected,checked_at FROM network_guard_states WHERE instance_id=?",
                              (task["instance_id"],)).fetchone()
@@ -4005,20 +4027,15 @@ def _claim_direct_task(task_id: str, agent_id: str) -> dict | None:
             db.execute("UPDATE automation_tasks SET status='blocked',last_error=?,updated_at=? WHERE id=?",
                        ("Network Guard is not freshly verified; direct ADB input blocked.", ts, task_id))
             return None
-        try:
-            task_payload=json.loads(task["payload_json"] or "{}")
-        except (ValueError,TypeError):
-            task_payload={}
-        pre_sleep_task=task_payload.get("source")=="pre_sleep_sweep"
         pre_sleep_shield_check=pre_sleep_task and task["routine_key"]=="shield"
         profile = db.execute("SELECT * FROM nest_routine_profiles WHERE nest_id=? AND routine_key=?",
                              (task["nest_id"], task["routine_key"])).fetchone()
-        if not profile or (not profile["enabled"] and not pre_sleep_shield_check):
+        if not profile or (not profile["enabled"] and not pre_sleep_shield_check and not manual_test):
             db.execute("UPDATE automation_tasks SET status='blocked',last_error=?,updated_at=? WHERE id=?",
                        ("Routine is disabled or its profile is missing.", ts, task_id))
             return None
         last = parse(profile["last_run_at"])
-        if (not pre_sleep_task and last
+        if (not pre_sleep_task and not manual_test and last
                 and current < last + timedelta(hours=int(profile["cooldown_hours"]))):
             db.execute("UPDATE automation_tasks SET status='blocked',last_error=?,updated_at=? WHERE id=?",
                        ("Routine cooldown has not elapsed.", ts, task_id))
@@ -4041,6 +4058,15 @@ def _claim_direct_task(task_id: str, agent_id: str) -> dict | None:
         db.execute("""UPDATE automation_tasks SET status='claimed',claimed_by=?,claimed_at=?,
             lease_expires_at=?,attempt_count=attempt_count+1,updated_at=? WHERE id=?""",
             (agent_id, ts, lease, ts, task_id))
+        if manual_test:
+            db.execute("""INSERT INTO instance_routine_status
+                (instance_id,routine_key,nest_id,status,message,started_at,finished_at,cooldown_until,updated_at)
+                VALUES(?,?,?,'running','Manual Matrix test is running.',?,NULL,NULL,?)
+                ON CONFLICT(instance_id,routine_key) DO UPDATE SET
+                  nest_id=excluded.nest_id,status='running',message=excluded.message,
+                  started_at=excluded.started_at,finished_at=NULL,cooldown_until=NULL,
+                  updated_at=excluded.updated_at""",
+                (task["instance_id"],task["routine_key"],task["nest_id"],ts,ts))
         return {"task": dict(task), "instance": dict(instance), "options": options, "rules": rules}
 
 
@@ -4063,12 +4089,30 @@ def _finish_direct_task(task_id: str, context: dict, result: dict) -> None:
         db.execute("""UPDATE nest_routine_profiles SET last_run_at=?,last_status='completed',updated_at=?
             WHERE nest_id=? AND routine_key=?""",
             (ts, ts, task["nest_id"], task["routine_key"]))
+        profile=db.execute("""SELECT cooldown_hours FROM nest_routine_profiles
+            WHERE nest_id=? AND routine_key=?""",(task["nest_id"],task["routine_key"])).fetchone()
+        cooldown_until=(datetime.now(timezone.utc)+timedelta(hours=int(profile["cooldown_hours"]))).isoformat() if profile else None
+        status_message=str((result or {}).get("reason") or "Routine completed and verified.")[:900]
+        prior=db.execute("""SELECT started_at FROM instance_routine_status
+            WHERE instance_id=? AND routine_key=?""",(context["instance"]["id"],task["routine_key"])).fetchone()
+        db.execute("""INSERT INTO instance_routine_status
+            (instance_id,routine_key,nest_id,status,message,started_at,finished_at,cooldown_until,updated_at)
+            VALUES(?,?,?,'completed',?,?,?,?,?)
+            ON CONFLICT(instance_id,routine_key) DO UPDATE SET
+              nest_id=excluded.nest_id,status='completed',message=excluded.message,
+              started_at=COALESCE(instance_routine_status.started_at,excluded.started_at),
+              finished_at=excluded.finished_at,cooldown_until=excluded.cooldown_until,
+              updated_at=excluded.updated_at""",
+            (context["instance"]["id"],task["routine_key"],task["nest_id"],status_message,
+             prior["started_at"] if prior and prior["started_at"] else ts,ts,cooldown_until,ts))
 
 
 def _block_direct_task(task_id: str, error: str, apply_cooldown: bool = True) -> None:
     ts = datetime.now(timezone.utc).isoformat()
     with connect() as db:
-        task = db.execute("SELECT nest_id,routine_key FROM automation_tasks WHERE id=?", (task_id,)).fetchone()
+        task = db.execute(
+            "SELECT nest_id,routine_key,instance_id FROM automation_tasks WHERE id=?", (task_id,)
+        ).fetchone()
         db.execute("""UPDATE automation_tasks SET status='blocked',last_error=?,claimed_by=NULL,
             claimed_at=NULL,lease_expires_at=NULL,updated_at=? WHERE id=?""",
             (str(error)[:1000], ts, task_id))
@@ -4076,6 +4120,22 @@ def _block_direct_task(task_id: str, error: str, apply_cooldown: bool = True) ->
             db.execute("""UPDATE nest_routine_profiles SET last_run_at=?,last_status='blocked',updated_at=?
                 WHERE nest_id=? AND routine_key=?""",
                 (ts, ts, task["nest_id"], task["routine_key"]))
+        if task and task["instance_id"]:
+            profile=db.execute("""SELECT cooldown_hours FROM nest_routine_profiles
+                WHERE nest_id=? AND routine_key=?""",(task["nest_id"],task["routine_key"])).fetchone()
+            cooldown_until=(datetime.now(timezone.utc)+timedelta(hours=int(profile["cooldown_hours"]))).isoformat() if profile and apply_cooldown else None
+            prior=db.execute("""SELECT started_at FROM instance_routine_status
+                WHERE instance_id=? AND routine_key=?""",(task["instance_id"],task["routine_key"])).fetchone()
+            db.execute("""INSERT INTO instance_routine_status
+                (instance_id,routine_key,nest_id,status,message,started_at,finished_at,cooldown_until,updated_at)
+                VALUES(?,?,?,'blocked',?,?,?,?,?)
+                ON CONFLICT(instance_id,routine_key) DO UPDATE SET
+                  nest_id=excluded.nest_id,status='blocked',message=excluded.message,
+                  started_at=COALESCE(instance_routine_status.started_at,excluded.started_at),
+                  finished_at=excluded.finished_at,cooldown_until=excluded.cooldown_until,
+                  updated_at=excluded.updated_at""",
+                (task["instance_id"],task["routine_key"],task["nest_id"],str(error)[:900],
+                 prior["started_at"] if prior and prior["started_at"] else ts,ts,cooldown_until,ts))
 
 
 def _pause_outbound_for_emergency(instance_id: str, reason: str, stop_event=None) -> None:
@@ -4120,6 +4180,63 @@ class DirectRuntimeManager:
             self._workers[instance_id] = (stop_event, thread)
             thread.start()
         return {"instance_id": instance_id, "active": True, "mode": "windows_adb"}
+
+    def run_once(self, instance_id: str, task_id: str) -> dict:
+        """Execute exactly one queued Matrix test, or prioritize it in an active slot worker."""
+        if not self.enabled():
+            return {"instance_id":instance_id,"active":False,"mode":"agent_queue","queued":True}
+        with connect() as db:
+            slot=db.execute("""SELECT emulator_engine,emulator_index,console_path,status
+                FROM android_instances WHERE id=?""",(instance_id,)).fetchone()
+        if not slot or slot["emulator_engine"]!="LDPlayer" or slot["emulator_index"] is None or not slot["console_path"]:
+            return {"instance_id":instance_id,"active":False,"mode":"agent_queue","queued":True}
+        with self._lock:
+            current=self._workers.get(instance_id)
+            if current and current[1].is_alive():
+                return {"instance_id":instance_id,"active":True,"mode":"windows_adb","queued":True,"task_id":task_id}
+            stop_event=threading.Event()
+            thread=threading.Thread(
+                target=self._run_once,args=(instance_id,task_id,stop_event),
+                name=f"monkey-run-once-{instance_id[:8]}",daemon=True,
+            )
+            self._workers[instance_id]=(stop_event,thread)
+            thread.start()
+        return {"instance_id":instance_id,"active":True,"mode":"windows_adb","queued":False,"task_id":task_id}
+
+    def _run_once(self, instance_id: str, task_id: str, stop_event: threading.Event) -> None:
+        agent_id=f"{DIRECT_EXECUTOR_AGENT}:{socket.gethostname()}:matrix-run-now"
+        task_name="Matrix Run Now"
+        context=None
+        try:
+            context=_claim_direct_task(task_id,agent_id)
+            if not context:
+                with connect() as db:
+                    row=db.execute("SELECT routine_key,last_error FROM automation_tasks WHERE id=?",(task_id,)).fetchone()
+                reason=(row["last_error"] if row else None) or "Run Now could not claim the selected routine."
+                _block_direct_task(task_id,reason,apply_cooldown=False)
+                record_execution_log(instance_id,task_name,"WARN",reason)
+                return
+            task_name=CATALOG[context["task"]["routine_key"]][0]
+            with connect() as db:
+                db.execute("""UPDATE automation_tasks SET status='running',updated_at=?
+                    WHERE id=? AND status='claimed'""",(datetime.now(timezone.utc).isoformat(),task_id))
+            record_execution_log(instance_id,task_name,"INFO",
+                "Run Now executing this routine only on the selected LDPlayer slot.")
+            result=self.executor.execute(
+                context["task"],context["instance"],context["options"],
+                stop_event,context.get("rules"),
+            )
+            _finish_direct_task(task_id,context,result)
+            record_execution_log(instance_id,task_name,"SUCCESS",
+                "Run Now completed this single-routine test; "+str((result or {}).get("reason") or "execution result persisted.")[:500])
+        except Exception as exc:
+            _block_direct_task(task_id,str(exc),apply_cooldown=False)
+            record_execution_log(instance_id,task_name,"WARN",f"Run Now blocked: {exc}"[:900])
+        finally:
+            with self._lock:
+                current=self._workers.get(instance_id)
+                if current and current[1] is threading.current_thread():
+                    self._workers.pop(instance_id,None)
 
     def stop(self, instance_id: str, timeout: float = 25.0) -> bool:
         with self._lock:
@@ -4217,7 +4334,7 @@ class DirectRuntimeManager:
                     if sleep_active:
                         candidates = []
                     else:
-                        candidates = db.execute("""SELECT id,routine_key,nest_id,created_at FROM automation_tasks
+                        candidates = db.execute("""SELECT id,routine_key,nest_id,created_at,payload_json FROM automation_tasks
                             WHERE instance_id=? AND nest_id=? AND status='queued' AND available_at<=?""",
                             (instance_id, nest_id, datetime.now(timezone.utc).isoformat())).fetchall()
                     if candidates:
@@ -4228,6 +4345,8 @@ class DirectRuntimeManager:
                                 task_payload=json.loads(item["payload_json"] or "{}")
                             except (ValueError,TypeError):
                                 task_payload={}
+                            if task_payload.get("source")=="matrix_run_now":
+                                return (0,-1,item["created_at"],item["id"])
                             if task_payload.get("source")=="pre_sleep_sweep":
                                 sweep_rank={"gather_resources":0,"shield":1}
                                 return (0,sweep_rank.get(item["routine_key"],2),item["created_at"],item["id"])
@@ -4239,7 +4358,16 @@ class DirectRuntimeManager:
                 for sweep_key in bedtime_events:
                     record_execution_log(instance_id, "Pre-Sleep Bedtime Sweep", "INFO",
                         f"Queued the final {sweep_key} check before the configured sleep window.")
-                if not instance or not instance["bot_enabled"] or instance["status"] != "online":
+                if not instance or instance["status"] != "online":
+                    break
+                manual_task=False
+                if task:
+                    try:
+                        task_payload=json.loads(task.get("payload_json") or "{}")
+                    except (ValueError,TypeError):
+                        task_payload={}
+                    manual_task=task_payload.get("source")=="matrix_run_now"
+                if not instance["bot_enabled"] and not manual_task:
                     break
                 if sleep_active:
                     stop_event.wait(5.0)
@@ -4347,6 +4475,10 @@ direct_runtime_manager = DirectRuntimeManager()
 
 def start_direct_runtime(instance_id: str) -> dict:
     return direct_runtime_manager.start(instance_id)
+
+
+def run_direct_routine_once(instance_id: str, task_id: str) -> dict:
+    return direct_runtime_manager.run_once(instance_id, task_id)
 
 
 def stop_direct_runtime(instance_id: str, timeout: float = 25.0) -> bool:
