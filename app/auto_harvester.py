@@ -49,6 +49,7 @@ from .auto_explorer import (
     has_local_spend_hazard,
     has_red_notification_badge,
     is_monetization_blocked,
+    is_svip_privilege_card_visible,
     normalize_label,
     normalized_anchor,
     safe_ocr_region,
@@ -130,6 +131,9 @@ EXACT_UI_LABELS = (
     "Event Center", "Quiz", "Hostile", "Irrelevant", "Symbiotic",
     "OK", "Checkbox", "Daily Reward", "Daily Challenge",
     "T1 Gear Upgrade Material", "5-min Speed ↑",
+    "Legacy", "Odyssey", "Common", "Exclusively", "Make",
+    "Resin Production", "Legacy Storage", "Auto", "Start",
+    "Produce", "Start Production", "Odyssey Reward",
 )
 for _label in EXACT_UI_LABELS:
     CLICKABLE_LABELS[normalize_label(_label)] = _label
@@ -1349,7 +1353,39 @@ class AutoHarvester:
                 image = opened.convert("RGB")
         except Exception as exc:
             raise RuntimeError("Captured exploration screen could not be decoded.") from exc
-        regions, _full_text, ocr_status = self._ocr_scan(image)
+        regions, full_text, ocr_status = self._ocr_scan(image)
+        if is_svip_privilege_card_visible(full_text):
+            close = max(
+                (item for item in regions
+                 if str(item.get("label") or "") == "Close X"
+                 and float(item.get("confidence") or 0) >= 70.0),
+                key=lambda item: float(item.get("confidence") or 0),
+                default=None,
+            )
+            if close is None:
+                record_execution_log(worker.instance_id, "Monetization Guard", "WARN",
+                    "SVIP Privilege Card detected in Auto-Explore without a verified Close X; navigation stopped.")
+                raise RuntimeError("SVIP Privilege Card detected; no OCR-confirmed Close X was available.")
+            anchor = normalized_anchor(close, image.width, image.height)
+            if anchor is None:
+                raise RuntimeError("SVIP Privilege Card Close X did not have a valid OCR tap anchor.")
+            x, y = anchor_to_pixel(anchor, image.width, image.height)
+            self._send_adb_input(worker.adb_path, worker.adb_serial, "tap", str(x), str(y))
+            time.sleep(0.35)
+            png = self._capture_png(worker.adb_path, worker.adb_serial)
+            try:
+                with Image.open(BytesIO(png)) as opened:
+                    opened.load()
+                    image = opened.convert("RGB")
+            except Exception as exc:
+                raise RuntimeError("Screen could not be decoded after closing the SVIP card.") from exc
+            regions, full_text, ocr_status = self._ocr_scan(image)
+            if is_svip_privilege_card_visible(full_text):
+                record_execution_log(worker.instance_id, "Monetization Guard", "WARN",
+                    "SVIP Privilege Card remained visible after Close X; Auto-Explore stopped.")
+                raise RuntimeError("SVIP Privilege Card remained visible after Close X.")
+            record_execution_log(worker.instance_id, "Monetization Guard", "SUCCESS",
+                "Closed SVIP Privilege Card using its OCR-confirmed Close X only.")
         saved = self._process_frame(
             worker.instance_id, png, regions_override=regions,
             ocr_status_override=ocr_status,

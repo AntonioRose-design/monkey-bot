@@ -10,6 +10,7 @@ import re
 from typing import Any
 
 from .execution_logs import record_execution_log
+from .auto_explorer import has_red_notification_badge, is_monetization_blocked
 
 PEACE_SHIELD_DURATIONS = (
     "8-Hour Charged Peace Shield",
@@ -196,6 +197,39 @@ def explicit_owned_egg_count(screen_text: str, duration: str) -> int:
     return int(match.group(1)) if match else 0
 
 
+def parse_resin_amount(screen_text: str) -> int | None:
+    """Return an explicitly OCR-confirmed Resin balance; unknown remains None."""
+    text = str(screen_text or "")
+    patterns = (
+        r"\bresin\s*[:：]?\s*(\d[\d,]*)\b",
+        r"\b(\d[\d,]*)\s*(?:/\s*\d[\d,]*\s*)?resin\b",
+    )
+    for pattern in patterns:
+        match = re.search(pattern, text, re.IGNORECASE)
+        if match:
+            try:
+                return int(match.group(1).replace(",", ""))
+            except ValueError:
+                return None
+    return None
+
+
+def parse_odyssey_stamina(screen_text: str) -> int | None:
+    """Read the current side of an explicit X/26 Odyssey stamina counter."""
+    text = str(screen_text or "")
+    patterns = (
+        r"\bstamina\s*[:：]?\s*(\d{1,2})\s*/\s*26\b",
+        r"\b(\d{1,2})\s*/\s*26\s*(?:stamina|odyssey)\b",
+        r"\bodyssey\b.{0,160}?\b(\d{1,2})\s*/\s*26\b",
+    )
+    for pattern in patterns:
+        match = re.search(pattern, text, re.IGNORECASE)
+        if match:
+            value = int(match.group(1))
+            return value if 0 <= value <= 26 else None
+    return None
+
+
 def _text(inspection: dict) -> str:
     return str(inspection.get("text") or "")
 
@@ -245,6 +279,17 @@ def _green(region: dict, image) -> bool:
         pixel = image.convert("RGB").getpixel((x, y))
         red, green, blue = pixel[:3]
         return green >= 80 and green > red * 1.18 and green > blue * 1.08
+    except Exception:
+        return False
+
+
+def _purple(region: dict, image) -> bool:
+    """Require the Legacy Claim control to visibly use the purple ready state."""
+    try:
+        x = max(0, min(image.width - 1, int(region["left"]) + int(region["width"]) // 2))
+        y = max(0, min(image.height - 1, int(region["top"]) + int(region["height"]) // 2))
+        red, green, blue = image.convert("RGB").getpixel((x, y))[:3]
+        return red >= 85 and blue >= 105 and red > green * 1.22 and blue > green * 1.25
     except Exception:
         return False
 
@@ -766,6 +811,246 @@ def execute_mantis_gathering(executor, instance, options, adb_path, adb_serial, 
     raise RuntimeError("Mantis Cave: no limb was explicitly OCR-marked Unoccupied / Empty; occupied and red-shield limbs were skipped.")
 
 
+_EVOLUTION_CONTEXT_PAID_CONTROLS = (
+    re.compile(r"\b\d[\d,]*\s*💎\s*speed\s*up\s*now\b", re.IGNORECASE),
+    re.compile(r"\bquick\s*complete\b", re.IGNORECASE),
+)
+
+
+def _evolution_safe_text(inspection: dict, diamond_guard, routine: str) -> str:
+    """Ignore only the two documented paid buttons as background context."""
+    text = _text(inspection)
+    cleaned = text
+    for pattern in _EVOLUTION_CONTEXT_PAID_CONTROLS:
+        cleaned = pattern.sub(" ", cleaned)
+    if diamond_guard(cleaned):
+        raise RuntimeError(f"{routine}: unexpected monetization surface detected; action stopped.")
+    for region in inspection.get("regions", []):
+        label = str(region.get("label") or "")
+        if not is_monetization_blocked(label):
+            continue
+        if any(pattern.fullmatch(label.strip()) for pattern in _EVOLUTION_CONTEXT_PAID_CONTROLS):
+            continue
+        # OCR can split number, gem icon, and button text into adjacent regions.
+        if re.fullmatch(r"(?:500|200)\s*💎", label.strip(), re.IGNORECASE):
+            continue
+        if re.fullmatch(r"(?:Speed\s*Up\s*Now|Quick\s*Complete)", label.strip(), re.IGNORECASE):
+            continue
+        raise RuntimeError(f"{routine}: unexpected paid control '{label}' detected; action stopped.")
+    return cleaned
+
+
+def _evolution_tap(executor, instance_id: str, routine: str, adb_path: str, adb_serial: str,
+                   inspection: dict, region: dict, taps: list[dict], stop_event,
+                   diamond_guard) -> dict:
+    _evolution_safe_text(inspection, diamond_guard, routine)
+    label = str(region.get("label") or "").strip()
+    if is_monetization_blocked(label):
+        raise RuntimeError(f"{routine}: blocked paid control '{label}' was not tapped.")
+    safe_inspection = dict(inspection)
+    safe_inspection["text"] = _evolution_safe_text(inspection, diamond_guard, routine)
+    return executor._tap_verified_region(
+        instance_id, routine, adb_path, adb_serial,
+        safe_inspection, region, taps, stop_event,
+    )
+
+
+def _evolution_region(executor, inspection: dict, labels: tuple[str, ...]) -> dict | None:
+    return executor._best_region(inspection, labels)
+
+
+def _evolution_button_is_enabled(region: dict | None, inspection: dict) -> bool:
+    return bool(region is not None and _green(region, inspection["image"]))
+
+
+def execute_evolution_cave_legacy(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard):
+    instance_id = str(instance["id"])
+    routine = "Evolution Cave — Legacy"
+    taps: list[dict] = []
+    completed: list[str] = []
+    inspection = executor._navigate_to_building(
+        instance_id, routine, adb_path, adb_serial, "Evolution Cave", taps, stop_event,
+    )
+    _evolution_safe_text(inspection, diamond_guard, routine)
+    legacy_tab = _evolution_region(executor, inspection, ("Legacy",))
+    if legacy_tab is not None:
+        inspection = _evolution_tap(
+            executor, instance_id, routine, adb_path, adb_serial,
+            inspection, legacy_tab, taps, stop_event, diamond_guard,
+        )
+
+    # Claim only a completed Legacy whose Claim button is visibly purple.
+    claim = _evolution_region(executor, inspection, ("Claim",))
+    legacy_make_view = bool(re.search(r"\b(?:Common|Exclusively)\b", _text(inspection), re.IGNORECASE))
+    if options.get("claim_completed_legacy") is True and legacy_make_view and claim is not None:
+        if _purple(claim, inspection["image"]):
+            inspection = _evolution_tap(
+                executor, instance_id, routine, adb_path, adb_serial,
+                inspection, claim, taps, stop_event, diamond_guard,
+            )
+            completed.append("Claim completed Legacy")
+
+    make_view = bool(re.search(r"\b(?:Common|Exclusively)\b", _text(inspection), re.IGNORECASE))
+    resin = parse_resin_amount(_text(inspection))
+    make = _evolution_region(executor, inspection, ("Make",))
+    minimum = max(100, int(options.get("make_minimum_resin", 100)))
+    if (
+        make_view and resin is not None and resin >= minimum
+        and _evolution_button_is_enabled(make, inspection)
+    ):
+        inspection = _evolution_tap(
+            executor, instance_id, routine, adb_path, adb_serial,
+            inspection, make, taps, stop_event, diamond_guard,
+        )
+        completed.append(f"Make Legacy ({resin} Resin available)")
+
+    # Resin Production is touched only when the tab itself has a red notification dot.
+    production_tab = _evolution_region(executor, inspection, ("Resin Production",))
+    production_ready = bool(
+        production_tab is not None
+        and has_red_notification_badge(inspection["image"], production_tab)
+    )
+    if options.get("resin_production_red_dot_only") is True and production_ready:
+        inspection = _evolution_tap(
+            executor, instance_id, routine, adb_path, adb_serial,
+            inspection, production_tab, taps, stop_event, diamond_guard,
+        )
+        # The red-dot gate brought us specifically into Resin Production;
+        # Claim is scoped to this page and is never searched from unrelated screens.
+        production_claim = _evolution_region(executor, inspection, ("Claim",))
+        if production_claim is not None:
+            inspection = _evolution_tap(
+                executor, instance_id, routine, adb_path, adb_serial,
+                inspection, production_claim, taps, stop_event, diamond_guard,
+            )
+            completed.append("Claim finished Resin")
+        start_cycle = _evolution_region(executor, inspection, ("Produce", "Start Production", "Start"))
+        if start_cycle is not None and _green(start_cycle, inspection["image"]):
+            inspection = _evolution_tap(
+                executor, instance_id, routine, adb_path, adb_serial,
+                inspection, start_cycle, taps, stop_event, diamond_guard,
+            )
+            completed.append("Start next Resin production cycle")
+
+    # Legacy Storage is opened only for its own red notification dot.
+    storage_tab = _evolution_region(executor, inspection, ("Legacy Storage",))
+    if (
+        options.get("legacy_storage_red_dot_only") is True
+        and storage_tab is not None
+        and has_red_notification_badge(inspection["image"], storage_tab)
+    ):
+        inspection = _evolution_tap(
+            executor, instance_id, routine, adb_path, adb_serial,
+            inspection, storage_tab, taps, stop_event, diamond_guard,
+        )
+        completed.append("Open Legacy Storage notification")
+
+    return {
+        "executor": "windows_adb_evolution_cave_legacy",
+        "verified": True,
+        "completed_actions": completed,
+        "tap_count": len(taps),
+        "taps": taps,
+        "diamond_spend": 0,
+    }
+
+
+def execute_evolution_cave_odyssey(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard):
+    instance_id = str(instance["id"])
+    routine = "Evolution Cave — Odyssey"
+    taps: list[dict] = []
+    completed: list[str] = []
+    inspection = executor._navigate_to_building(
+        instance_id, routine, adb_path, adb_serial, "Evolution Cave", taps, stop_event,
+    )
+    _evolution_safe_text(inspection, diamond_guard, routine)
+    odyssey_tab = _evolution_region(executor, inspection, ("Odyssey",))
+    if odyssey_tab is not None:
+        inspection = _evolution_tap(
+            executor, instance_id, routine, adb_path, adb_serial,
+            inspection, odyssey_tab, taps, stop_event, diamond_guard,
+        )
+    start = _evolution_region(executor, inspection, ("Start",))
+    if start is not None:
+        inspection = _evolution_tap(
+            executor, instance_id, routine, adb_path, adb_serial,
+            inspection, start, taps, stop_event, diamond_guard,
+        )
+        completed.append("Start Odyssey")
+
+    # Avoid toggling Auto off: an enabled state or a green Auto control means it is already on.
+    auto_enabled = bool(re.search(r"\bauto\s+mode\s+enabled\b", _text(inspection), re.IGNORECASE))
+    auto_button = _evolution_region(executor, inspection, ("Auto",))
+    if not auto_enabled and auto_button is not None and _green(auto_button, inspection["image"]):
+        auto_enabled = True
+    if options.get("auto_mode") is True and not auto_enabled and auto_button is not None:
+        inspection = _evolution_tap(
+            executor, instance_id, routine, adb_path, adb_serial,
+            inspection, auto_button, taps, stop_event, diamond_guard,
+        )
+        auto_enabled = bool(re.search(r"\bauto\s+mode\s+enabled\b", _text(inspection), re.IGNORECASE))
+        auto_button = _evolution_region(executor, inspection, ("Auto",))
+        auto_enabled = auto_enabled or bool(auto_button is not None and _green(auto_button, inspection["image"]))
+        if not auto_enabled:
+            raise RuntimeError("Odyssey Auto mode could not be verified as enabled; no Odyssey attempts were made.")
+        completed.append("Enable Odyssey Auto mode")
+
+    # Each attempt is gated by a freshly read stamina counter and must consume stamina.
+    for _ in range(26):
+        stamina = parse_odyssey_stamina(_text(inspection))
+        if stamina is None or stamina <= 0:
+            break
+        if not auto_enabled:
+            break
+        action = _evolution_region(executor, inspection, ("Odyssey",))
+        if action is None:
+            break
+        before = stamina
+        inspection = _evolution_tap(
+            executor, instance_id, routine, adb_path, adb_serial,
+            inspection, action, taps, stop_event, diamond_guard,
+        )
+        after = parse_odyssey_stamina(_text(inspection))
+        if after is None or after >= before:
+            break
+        completed.append(f"Odyssey attempt ({before}→{after}/26 stamina)")
+        if re.search(r"\b20\s*/\s*20\b", _text(inspection)):
+            break
+
+    # The center chest is opened only with a fully unlocked 20/20 counter.
+    if options.get("claim_odyssey_reward_chest") is True and re.search(r"\b20\s*/\s*20\b", _text(inspection)):
+        chest = _evolution_region(executor, inspection, ("Odyssey Reward",))
+        if chest is not None:
+            center_x = int(chest.get("left", 0)) + int(chest.get("width", 0)) / 2
+            center_y = int(chest.get("top", 0)) + int(chest.get("height", 0)) / 2
+            if (
+                abs(center_x - inspection["image"].width / 2) <= inspection["image"].width * 0.24
+                and abs(center_y - inspection["image"].height / 2) <= inspection["image"].height * 0.32
+            ):
+                inspection = _evolution_tap(
+                    executor, instance_id, routine, adb_path, adb_serial,
+                    inspection, chest, taps, stop_event, diamond_guard,
+                )
+                completed.append("Open Odyssey Reward chest")
+                reward_claim = _evolution_region(executor, inspection, ("Claim",))
+                if reward_claim is not None:
+                    inspection = _evolution_tap(
+                        executor, instance_id, routine, adb_path, adb_serial,
+                        inspection, reward_claim, taps, stop_event, diamond_guard,
+                    )
+                    completed.append("Claim Odyssey Reward")
+
+    return {
+        "executor": "windows_adb_evolution_cave_odyssey",
+        "verified": True,
+        "completed_actions": completed,
+        "tap_count": len(taps),
+        "taps": taps,
+        "diamond_spend": 0,
+        "quick_complete_used": False,
+    }
+
+
 def execute_gameplay_routine(
     executor, routine_key: str, instance: dict, options: dict,
     adb_path: str, adb_serial: str, stop_event=None, diamond_guard=None, rules=None,
@@ -783,6 +1068,10 @@ def execute_gameplay_routine(
         return execute_mechanical_workshop(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard)
     if routine_key == "insect_farm":
         return execute_insect_farm(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard)
+    if routine_key == "evolution_cave_legacy":
+        return execute_evolution_cave_legacy(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard)
+    if routine_key == "evolution_cave_odyssey":
+        return execute_evolution_cave_odyssey(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard)
     if routine_key == "mantis_gathering":
         return execute_mantis_gathering(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard, rules=rules)
     raise ValueError(f"Unsupported gameplay routine: {routine_key}")

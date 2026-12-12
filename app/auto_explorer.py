@@ -107,6 +107,9 @@ RETURN_LABELS = ("Back", "Close X")
 UNSAFE_EXPLORATION_LABELS = frozenset({
     "Diamond", "Purchase", "Spend", "Confirm", "Spend Block",
     "Top-up", "Rebate", "Pass", "Dollar Price", "Buy Box",
+    "Quick Complete", "Speed Up Now", "SVIP Privilege Card", "30-Day SVIP Card",
+    "90-Day SVIP Card", "Permanent SVIP Card",
+    "500 💎 Speed Up Now", "200 💎 Speed Up Now",
 })
 UNSAFE_DAILY_QUEST_ROWS = ("Buy box x1", "Buy box")
 
@@ -259,7 +262,8 @@ MILESTONE_LABELS = {
 # exploration/routine code. Alliance Coin purchases use a separate gated helper.
 MONETIZATION_BLOCK_TERMS = (
     "topup", "rebate", "pass", "$", "buybox", "diamondspend",
-    "spenddiamonds", "usegems", "spendgems",
+    "spenddiamonds", "usegems", "spendgems", "quickcomplete", "speedupnow",
+    "svip",
 )
 ALLIANCE_COIN_ITEM_CATALOG = {
     "T1 Gear Upgrade Material": {"price": 1000, "category": "Resource"},
@@ -267,14 +271,27 @@ ALLIANCE_COIN_ITEM_CATALOG = {
 }
 
 
+def is_svip_privilege_card_visible(value: str) -> bool:
+    """Recognize the F2P-blocked SVIP purchase card and its named durations."""
+    raw = str(value or "")
+    return bool(re.search(
+        r"\bsvip\s+privilege\s+card\b"
+        r"|\b(?:30|90)\s*[- ]?day\s+svip\s+card\b"
+        r"|\bpermanent\s+svip\s+card\b",
+        raw, re.IGNORECASE,
+    ))
+
+
 def is_monetization_blocked(value: str) -> bool:
     normalized = normalize_label(value)
     raw = str(value or "").casefold()
+    spend_context = r"buy|purchase|spend|use|cost|confirm|speed\s*up"
     return (
         any(term in normalized for term in MONETIZATION_BLOCK_TERMS if term != "$")
         or "$" in raw
-        or "💎" in raw and bool(re.search(r"buy|purchase|spend|use|cost|confirm", raw))
-        or "diamond" in normalized and bool(re.search(r"buy|purchase|spend|use|cost|confirm", raw))
+        or is_svip_privilege_card_visible(raw)
+        or "💎" in raw and bool(re.search(spend_context, raw))
+        or "diamond" in normalized and bool(re.search(spend_context, raw))
     )
 
 

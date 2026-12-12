@@ -37,6 +37,7 @@ from .auto_explorer import (
     has_red_notification_badge,
     has_spend_hazard,
     is_monetization_blocked,
+    is_svip_privilege_card_visible,
     milestone_claim_region,
     normalized_anchor,
     parse_alliance_coin_balance,
@@ -517,8 +518,44 @@ class DirectADBExecutor:
                 return tier,region
         return None
 
+    def _dismiss_svip_privilege_card(
+        self, instance_id: str, adb_path: str, adb_serial: str | int, inspection: dict,
+    ) -> dict:
+        """Close only a verified SVIP card with its explicit Close X; never interact with offers."""
+        labels = [str(item.get("label") or "") for item in inspection.get("regions", [])]
+        visible_text = " ".join([str(inspection.get("text") or ""), *labels])
+        if not is_svip_privilege_card_visible(visible_text):
+            return inspection
+        close = self._best_region(inspection, ("Close X",))
+        if close is None:
+            record_execution_log(instance_id, "Monetization Guard", "WARN",
+                "SVIP Privilege Card detected without a verified Close X; execution stopped safely.")
+            raise RuntimeError("SVIP Privilege Card is visible but no OCR-confirmed Close X was found.")
+        image = inspection.get("image")
+        anchor = normalized_anchor(close, image.width, image.height) if image is not None else None
+        if anchor is None:
+            raise RuntimeError("SVIP Privilege Card Close X had no verified tap anchor.")
+        x, y = anchor_to_pixel(anchor, image.width, image.height)
+        self._tap(adb_path, adb_serial, x, y)
+        self._sleep(self._random.uniform(0.25, 0.45))
+        png = self.harvester._capture_png(adb_path, str(adb_serial))
+        after = self.harvester.inspect_live_frame(instance_id, png)
+        after_labels = [str(item.get("label") or "") for item in after.get("regions", [])]
+        after_text = " ".join([str(after.get("text") or ""), *after_labels])
+        if is_svip_privilege_card_visible(after_text):
+            record_execution_log(instance_id, "Monetization Guard", "WARN",
+                "SVIP card remains after the Close X tap; all other actions were blocked.")
+            raise RuntimeError("SVIP Privilege Card remained visible after Close X; execution stopped.")
+        record_execution_log(instance_id, "Monetization Guard", "SUCCESS",
+            "Closed SVIP Privilege Card using the OCR-confirmed Close X only.")
+        return after
+
     def _dismiss_safety_popup(self, adb_path: str, adb_serial: str | int, instance_id: str, inspection: dict) -> bool:
         text = str(inspection.get("text") or "")
+        labels = [str(item.get("label") or "") for item in inspection.get("regions", [])]
+        if is_svip_privilege_card_visible(" ".join([text, *labels])):
+            self._dismiss_svip_privilege_card(instance_id, adb_path, adb_serial, inspection)
+            return True
         if has_diamond_purchase_prompt(text):
             record_execution_log(instance_id, "Popup Safety", "WARN",
                 "Monetization screen detected; left it untouched.")
@@ -545,6 +582,9 @@ class DirectADBExecutor:
     def _capture_inspection(self, instance_id: str, adb_path: str, adb_serial: str) -> dict:
         png = self.harvester._capture_png(adb_path, adb_serial)
         inspection = self.harvester.inspect_live_frame(instance_id, png)
+        labels = [str(item.get("label") or "") for item in inspection.get("regions", [])]
+        if is_svip_privilege_card_visible(" ".join([str(inspection.get("text") or ""), *labels])):
+            inspection = self._dismiss_svip_privilege_card(instance_id, adb_path, adb_serial, inspection)
         # The same Tesseract pass powers the farm scorecard; never recapture
         # or block a safe routine if ledger parsing/storage has a transient error.
         try:
@@ -602,6 +642,11 @@ class DirectADBExecutor:
 
     def _brain_preflight(self, instance_id: str, adb_path: str, adb_serial: str, routine_key: str) -> None:
         """Recover unexpected/unknown menus before handing control to a routine."""
+        # These two routines have their own strict OCR navigation and paid-control
+        # filtering; the graph's generic modal block would reject safe free taps
+        # merely because Quick Complete / Speed Up Now are visible in the background.
+        if routine_key in {"evolution_cave_legacy", "evolution_cave_odyssey"}:
+            return
         from .ui_brain import NODE_NAMES, brain, traceback_to_nest, navigate_to
         target_nodes = {
             "daily_quest": "daily_quest",
@@ -2288,7 +2333,8 @@ class DirectADBExecutor:
                 rules=rules,
             )
         if routine_key in {"adventure","hatch_special_ants","mechanical_workshop",
-                           "insect_farm","mantis_gathering"}:
+                           "insect_farm","mantis_gathering",
+                           "evolution_cave_legacy","evolution_cave_odyssey"}:
             from .gameplay_suite import execute_gameplay_routine
             return execute_gameplay_routine(
                 self,routine_key,instance,options,adb_path,adb_serial,stop_event,has_diamond_purchase_prompt,

@@ -1,8 +1,11 @@
 import unittest
 
+from PIL import Image
+
 from fastapi import HTTPException
 
 from app.automation import PEACE_SHIELD_DURATIONS, safe_options
+from app.runtime_worker import has_diamond_purchase_prompt
 from app.gameplay_suite import (
     explicit_owned_egg_count,
     has_outbound_combat_or_scout,
@@ -12,12 +15,28 @@ from app.gameplay_suite import (
     parse_shard_inventory,
     parse_shield_inventory,
     execute_hatchery,
+    execute_evolution_cave_legacy,
+    execute_evolution_cave_odyssey,
+    parse_resin_amount,
+    parse_odyssey_stamina,
     reserve_floor_violations,
     select_owned_shield,
 )
 
 
 class GameplaySuiteParsingTests(unittest.TestCase):
+    def test_evolution_cave_counters_require_explicit_resin_and_26_stamina_values(self):
+        self.assertEqual(parse_resin_amount("Resin: 125"), 125)
+        self.assertEqual(parse_resin_amount("99 Resin available"), 99)
+        self.assertEqual(parse_resin_amount("Resin 1,250 / 2,000"), 1250)
+        self.assertIsNone(parse_resin_amount("No resin counter shown"))
+        self.assertEqual(parse_odyssey_stamina("Stamina 8/26"), 8)
+        self.assertEqual(parse_odyssey_stamina("Odyssey stamina 0/26"), 0)
+        self.assertEqual(parse_odyssey_stamina("Stamina 26/26"), 26)
+        self.assertIsNone(parse_odyssey_stamina("Stamina unknown"))
+        self.assertIsNone(parse_odyssey_stamina("Stamina 27/26"))
+        self.assertIsNone(parse_odyssey_stamina("Unrelated counter 18/26"))
+
     def test_peace_shields_are_the_six_verified_durations_with_charged_eight_hour_first(self):
         self.assertEqual(
             PEACE_SHIELD_DURATIONS,
@@ -122,6 +141,126 @@ class GameplaySuiteParsingTests(unittest.TestCase):
         self.assertTrue(has_outbound_combat_or_scout("Scout march outbound"))
         self.assertTrue(has_outbound_combat_or_scout("Attack is marching to target"))
         self.assertFalse(has_outbound_combat_or_scout("Gathering resources 2/5"))
+
+
+class EvolutionCaveFakeExecutor:
+    def __init__(self, screens):
+        self.screens = screens
+        self.index = 0
+        self.actions = []
+
+    def _inspection(self):
+        return self.screens[self.index]
+
+    def _navigate_to_building(self, *_args):
+        return self._inspection()
+
+    def _best_region(self, inspection, labels):
+        for label in labels:
+            found = next((item for item in inspection.get("regions", [])
+                          if item.get("label") == label), None)
+            if found is not None:
+                return found
+        return None
+
+    def _find_same_row_action(self, inspection, row_labels, action_labels):
+        return None
+
+    def _tap_verified_region(self, *_args):
+        # Signature: instance, routine, adb, serial, inspection, region, taps, stop_event
+        region = _args[5]
+        taps = _args[6]
+        self.actions.append(region["label"])
+        taps.append({"label": region["label"]})
+        self.index = min(self.index + 1, len(self.screens) - 1)
+        return self._inspection()
+
+
+def _evolution_screen(text, regions=(), colors=None):
+    image = Image.new("RGB", (100, 100), (0, 0, 0))
+    for point, color in (colors or {}).items():
+        image.putpixel(point, color)
+    return {"text": text, "image": image, "regions": list(regions)}
+
+
+class EvolutionCaveRoutineTests(unittest.TestCase):
+    @staticmethod
+    def _green_make(left=24):
+        return {"label": "Make", "left": left, "top": 4, "width": 8, "height": 8}
+
+    @staticmethod
+    def _purple_claim():
+        return {"label": "Claim", "left": 4, "top": 4, "width": 8, "height": 8}
+
+    def test_legacy_claims_purple_completed_item_and_makes_only_with_100_resin(self):
+        colors = {(8, 8): (150, 40, 190), (28, 8): (20, 200, 30)}
+        screens = [
+            _evolution_screen("Evolution Cave", [{"label": "Legacy", "left": 5, "top": 70, "width": 20, "height": 10}]),
+            _evolution_screen("Common Exclusively Resin: 120", [self._purple_claim(), self._green_make()], colors),
+            _evolution_screen("Common Exclusively Resin: 120", [self._green_make()], colors),
+            _evolution_screen("Common Exclusively Resin: 20"),
+        ]
+        executor = EvolutionCaveFakeExecutor(screens)
+        result = execute_evolution_cave_legacy(
+            executor, {"id": "test"}, safe_options("evolution_cave_legacy", {}), "adb", "emulator-5554",
+            None, lambda text: False,
+        )
+        self.assertEqual(executor.actions, ["Legacy", "Claim", "Make"])
+        self.assertEqual(result["completed_actions"], [
+            "Claim completed Legacy", "Make Legacy (120 Resin available)",
+        ])
+        self.assertNotIn("Speed Up Now", executor.actions)
+
+    def test_legacy_never_makes_when_resin_is_below_100(self):
+        screens = [
+            _evolution_screen("Evolution Cave", [{"label": "Legacy", "left": 5, "top": 70, "width": 20, "height": 10}]),
+            _evolution_screen("Common Exclusively Resin: 99", [self._green_make()], {(28, 8): (20, 200, 30)}),
+            _evolution_screen("Resin: 99"),
+        ]
+        executor = EvolutionCaveFakeExecutor(screens)
+        result = execute_evolution_cave_legacy(
+            executor, {"id": "test"}, safe_options("evolution_cave_legacy", {}), "adb", "emulator-5554",
+            None, lambda text: False,
+        )
+        self.assertEqual(executor.actions, ["Legacy"])
+        self.assertEqual(result["completed_actions"], [])
+
+    def test_odyssey_requires_stamina_enables_auto_claims_chest_and_never_uses_paid_controls(self):
+        paid_regions = [
+            {"label": "Quick Complete", "left": 70, "top": 2, "width": 20, "height": 8},
+            {"label": "500 💎 Speed Up Now", "left": 70, "top": 12, "width": 25, "height": 8},
+        ]
+        screens = [
+            _evolution_screen("Evolution Cave", [{"label": "Odyssey", "left": 5, "top": 70, "width": 20, "height": 10}]),
+            _evolution_screen("Odyssey", [{"label": "Start", "left": 40, "top": 75, "width": 20, "height": 10}]),
+            _evolution_screen("Stamina 1/26", [
+                {"label": "Auto", "left": 82, "top": 10, "width": 10, "height": 8},
+                {"label": "Odyssey", "left": 40, "top": 75, "width": 20, "height": 10},
+            ]),
+            _evolution_screen("Auto mode enabled Stamina 1/26 500 💎 Speed Up Now Quick Complete", [
+                {"label": "Auto", "left": 82, "top": 10, "width": 10, "height": 8},
+                {"label": "Odyssey", "left": 40, "top": 75, "width": 20, "height": 10},
+                *paid_regions,
+            ]),
+            _evolution_screen("Auto mode enabled Stamina 0/26 20/20 500 💎 Speed Up Now Quick Complete", [
+                {"label": "Odyssey Reward", "left": 42, "top": 42, "width": 16, "height": 16},
+                *paid_regions,
+            ]),
+            _evolution_screen("Odyssey Reward Claim", [{"label": "Claim", "left": 42, "top": 75, "width": 16, "height": 10}]),
+            _evolution_screen("Odyssey reward claimed"),
+        ]
+        executor = EvolutionCaveFakeExecutor(screens)
+        result = execute_evolution_cave_odyssey(
+            executor, {"id": "test"}, safe_options("evolution_cave_odyssey", {}), "adb", "emulator-5554",
+            None, has_diamond_purchase_prompt,
+        )
+        self.assertEqual(executor.actions, [
+            "Odyssey", "Start", "Auto", "Odyssey", "Odyssey Reward", "Claim",
+        ])
+        self.assertNotIn("Quick Complete", executor.actions)
+        self.assertNotIn("500 💎 Speed Up Now", executor.actions)
+        self.assertFalse(result["quick_complete_used"])
+        self.assertIn("Open Odyssey Reward chest", result["completed_actions"])
 
 
 class HatcheryFakeExecutor:
