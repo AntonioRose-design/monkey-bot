@@ -89,6 +89,10 @@ class UIBrainTests(unittest.TestCase):
         self.assertTrue(is_blocked_action("$"))
         self.assertTrue(is_blocked_action("Buy Diamond Bundle"))
         self.assertTrue(is_blocked_action("💎"))
+        self.assertTrue(is_blocked_action("Quick Complete"))
+        self.assertTrue(is_blocked_action("SVIP Privilege Card"))
+        self.assertTrue(is_blocked_action("Permanent SVIP Card"))
+        self.assertTrue(is_blocked_action("500 💎 Speed Up Now"))
         self.assertFalse(is_blocked_action("Close X"))
 
     def test_vlm_observations_persist_but_remain_unverified(self):
