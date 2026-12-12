@@ -49,6 +49,29 @@ class ColonyActionPhaseSyncTests(unittest.TestCase):
         ]
         self.assertEqual(parse_colony_action_banner(inspection)["phase"], "Building Power")
 
+    def test_raw_tesseract_word_regions_are_used_for_informational_banner(self):
+        inspection = self.make_inspection("Gather Resources")
+        inspection.pop("regions")
+        inspection["raw_regions"] = [
+            {"text":"Colony", "left":930, "top":18, "width":70, "height":30, "confidence":92},
+            {"text":"Action", "left":1000, "top":18, "width":75, "height":30, "confidence":92},
+            {"text":"Gather", "left":1080, "top":18, "width":70, "height":30, "confidence":92},
+            {"text":"Resources", "left":1150, "top":18, "width":90, "height":30, "confidence":92},
+            {"text":"00:45:00", "left":1120, "top":52, "width":100, "height":26, "confidence":92},
+        ]
+        banner = parse_colony_action_banner(inspection)
+        self.assertEqual(banner["phase"], "Gather Resources")
+        self.assertEqual(banner["countdown_seconds"], 2700)
+
+    def test_raw_banner_words_still_require_top_right_spatial_evidence(self):
+        inspection = self.make_inspection("Troop Training")
+        inspection.pop("regions")
+        inspection["raw_regions"] = [
+            {"text":"Colony Action Troop Training", "left":120, "top":20,
+             "width":320, "height":40, "confidence":95},
+        ]
+        self.assertIsNone(parse_colony_action_banner(inspection))
+
     def test_banner_missing_or_not_top_right_fails_closed(self):
         missing = self.make_inspection("Building Power")
         missing["regions"][0]["left"] = 120

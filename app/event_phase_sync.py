@@ -63,7 +63,8 @@ def parse_colony_action_banner(inspection: dict[str, Any] | str | None) -> dict[
         full_text, regions, image_size = inspection, None, None
     elif isinstance(inspection, dict):
         full_text = str(inspection.get("text") or "")
-        regions = inspection.get("regions")
+        raw_regions = inspection.get("raw_regions")
+        regions = raw_regions if isinstance(raw_regions, list) and raw_regions else inspection.get("regions")
         image_size = getattr(inspection.get("image"), "size", None)
         if not image_size:
             width, height = inspection.get("screen_width"), inspection.get("screen_height")
@@ -81,7 +82,7 @@ def parse_colony_action_banner(inspection: dict[str, Any] | str | None) -> dict[
         for region in regions:
             if not isinstance(region, dict):
                 continue
-            label = str(region.get("label") or "").strip()
+            label = str(region.get("label") or region.get("text") or "").strip()
             if not label:
                 continue
             try:
