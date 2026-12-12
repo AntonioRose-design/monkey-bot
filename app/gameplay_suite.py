@@ -2136,19 +2136,30 @@ def execute_dark_cavern(executor, instance, options, adb_path, adb_serial, stop_
 
 
 def parse_pet_food_counter(screen_text: str) -> dict[str, int] | None:
-    """Read an explicit Pet Food available/required pair; missing labels fail closed."""
+    """Read one unambiguous Pet Food available/required pair; unknowns fail closed."""
     text = str(screen_text or "")
     if not re.search(r"\bpet\s+food\b", text, re.IGNORECASE):
         return None
-    match = re.search(
-        r"\b([0-9][0-9,]*)\s*/\s*([0-9][0-9,]*)\b",
-        text,
-    )
-    if match is None:
+    ratio_pattern = r"\b([0-9][0-9,]*)\s*/\s*([0-9][0-9,]*)\b"
+    lines = text.splitlines() or [text]
+    food_line_matches = [
+        match for line in lines
+        if re.search(r"\bpet\s+food\b", line, re.IGNORECASE)
+        for match in [re.search(ratio_pattern, line)]
+        if match is not None
+    ]
+    if len(food_line_matches) == 1:
+        match = food_line_matches[0]
+    elif not food_line_matches:
+        all_matches = list(re.finditer(ratio_pattern, text))
+        if len(all_matches) != 1:
+            return None
+        match = all_matches[0]
+    else:
         return None
     available = int(match.group(1).replace(",", ""))
     required = int(match.group(2).replace(",", ""))
-    if available < 0 or required <= 0:
+    if required <= 0:
         return None
     return {"available": available, "required": required, "enough": int(available >= required)}
 
@@ -2232,12 +2243,14 @@ def _pet_badge_has_locked_marker(inspection: dict, badge: dict) -> bool:
 
 
 def _pet_food_counter_region(inspection: dict) -> dict | None:
-    text = _text(inspection)
-    if not re.search(r"\bpet\s+food\b", text, re.IGNORECASE):
+    if parse_pet_food_counter(_text(inspection)) is None:
         return None
     for region in inspection.get("regions", []):
         label = str(region.get("label") or "")
-        if re.search(r"\b[0-9][0-9,]*\s*/\s*[0-9][0-9,]*\b", label):
+        if not re.fullmatch(r"\s*[0-9][0-9,]*\s*/\s*[0-9][0-9,]*\s*", label):
+            continue
+        row = _row_context(inspection, region, 0.60)
+        if re.search(r"\bpet\s+food\b", row, re.IGNORECASE):
             return region
     return None
 
@@ -2538,7 +2551,7 @@ def execute_beast_den(executor, instance, options, adb_path, adb_serial, stop_ev
             and re.search(r"(?:\+\s*)?(?:15,000|20,000|15000|20000)\b", rewards_text)
         )
         claim_all = executor._best_region(inspection, ("Claim All",))
-        if has_alliance_points and claim_all is not None:
+        if has_alliance_points and claim_all is not None and _green(claim_all, inspection["image"]):
             if diamond_guard(rewards_text):
                 raise RuntimeError("Assist Exploration Record: monetization prompt detected before Claim All.")
             inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, claim_all, taps, stop_event)
