@@ -105,7 +105,7 @@ class CharacterRosterApiTests(unittest.TestCase):
              patch("app.main.find_adb_for_console", return_value="adb.exe"), \
              patch("app.main.resolve_ldplayer_adb_serial", return_value="127.0.0.1:5561"), \
              patch("app.main.CharacterSwitcher.scan_all", return_value=cards):
-            first = self.client.post(f"/api/instances/{instance_id}/characters/rescan")
+            first = self.client.post(f"/api/instances/{instance_id}/characters/scan")
         self.assertEqual(first.status_code, 200, first.text)
         first_id = first.json()["characters"][0]["id"]
         second_id = first.json()["characters"][1]["id"]
@@ -134,6 +134,13 @@ class CharacterRosterApiTests(unittest.TestCase):
         self.assertFalse(current[0]["include_in_rotation"])
         self.assertEqual(current[0]["queen_level"], 16)
         self.assertNotIn(second_id, [item["id"] for item in current])
+
+    def test_fleet_cards_expose_one_click_character_scan_control(self):
+        html = (Path(__file__).resolve().parents[1] / "app" / "static" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("data-scan-characters", html)
+        self.assertIn("Scan Characters", html)
+        self.assertIn("/characters/scan", html)
+        self.assertIn("CHARACTERS: '+characters.length+' DISCOVERED", html)
 
     def test_launch_and_run_uses_ordered_character_scheduler_for_saved_roster(self):
         instance_id, _console = self._instance()
