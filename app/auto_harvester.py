@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from PIL import Image, ImageFilter
+from PIL import Image, ImageFilter, ImageOps
 
 from .database import database_path
 from .emulator_scanner import (
@@ -45,8 +45,9 @@ from .auto_explorer import (
     anchor_to_pixel,
     building_drawer_visible,
     building_go_region,
+    has_centered_monetization_modal,
+    has_local_spend_hazard,
     has_red_notification_badge,
-    has_spend_hazard,
     is_monetization_blocked,
     normalize_label,
     normalized_anchor,
@@ -718,8 +719,17 @@ class AutoHarvester:
             return [], "", "tesseract_executable_not_found"
 
         try:
+            # Ant Legion's stylized labels are small and low-contrast. OCR at 2x
+            # on a grayscale, contrast-normalized, sharpened copy, then map every
+            # returned box back to the original screenshot coordinate space.
+            ocr_scale = 2
+            ocr_image = image.convert("L").resize(
+                (max(1, image.width * ocr_scale), max(1, image.height * ocr_scale)),
+                Image.Resampling.LANCZOS,
+            )
+            ocr_image = ImageOps.autocontrast(ocr_image).filter(ImageFilter.SHARPEN)
             data = pytesseract.image_to_data(
-                image,
+                ocr_image,
                 lang="eng",
                 config="--psm 11",
                 output_type=Output.DICT,
@@ -735,10 +745,10 @@ class AutoHarvester:
                 continue
             try:
                 confidence = float(data.get("conf", [])[index])
-                left = int(data.get("left", [])[index])
-                top = int(data.get("top", [])[index])
-                width = int(data.get("width", [])[index])
-                height = int(data.get("height", [])[index])
+                left = round(int(data.get("left", [])[index]) / ocr_scale)
+                top = round(int(data.get("top", [])[index]) / ocr_scale)
+                width = max(1, round(int(data.get("width", [])[index]) / ocr_scale))
+                height = max(1, round(int(data.get("height", [])[index]) / ocr_scale))
             except (ValueError, TypeError, IndexError):
                 continue
             if confidence < 0 or width < 2 or height < 2:
@@ -1161,7 +1171,7 @@ class AutoHarvester:
 
     def _tap_explore_target(self,adb_path:str,serial:str,image:Image.Image,regions:list[dict[str,Any]],target:str)->bool:
         region=building_go_region(image.width,image.height,regions,target) if target in BUILDING_EXPLORATION_TARGETS else self._safe_target_region(image,regions,target)
-        if region is None:return False
+        if region is None or has_local_spend_hazard(image.width,image.height,regions,region):return False
         anchor=normalized_anchor(region,image.width,image.height)
         if anchor is None:return False
         x,y=anchor_to_pixel(anchor,image.width,image.height)
@@ -1181,14 +1191,13 @@ class AutoHarvester:
     ) -> bool:
         if is_monetization_blocked(label):
             return False
-        text = " ".join(str(item.get("label") or "") for item in regions)
-        if has_spend_hazard(text, regions):
-            return False
         if label in BUILDING_EXPLORATION_TARGETS:
             region = building_go_region(image.width, image.height, regions, label)
         else:
             region = self._safe_target_region(image, regions, label)
-        if region is None:
+        if region is None or has_local_spend_hazard(
+            image.width, image.height, regions, region,
+        ):
             return False
         if require_red_dot and not has_red_notification_badge(image, region):
             return False
@@ -1241,8 +1250,7 @@ class AutoHarvester:
             return False
         for label in path:
             image, regions, _saved = self._capture_exploration_frame(worker)
-            text = " ".join(str(item.get("label") or "") for item in regions)
-            if has_spend_hazard(text, regions):
+            if has_centered_monetization_modal(image.width, image.height, regions):
                 return False
             if label in BUILDING_EXPLORATION_TARGETS:
                 if not building_drawer_visible(image.width, image.height, regions):
@@ -1280,8 +1288,7 @@ class AutoHarvester:
     def _return_to_colony(self, worker: _ExplorationWorker) -> bool:
         for _ in range(5):
             image, regions, _saved = self._capture_exploration_frame(worker)
-            text = " ".join(str(item.get("label") or "") for item in regions)
-            if has_spend_hazard(text, regions):
+            if has_centered_monetization_modal(image.width, image.height, regions):
                 return False
             if (
                 any(str(item.get("label") or "") in {"Specialized Ant", "Quests", "More"}
@@ -1392,11 +1399,10 @@ class AutoHarvester:
                 attempts = 3 if target in BUILDING_EXPLORATION_TARGETS else 1
                 for attempt in range(attempts):
                     image, regions, _saved = self._capture_exploration_frame(worker)
-                    screen_text = " ".join(str(item.get("label") or "") for item in regions)
-                    if has_spend_hazard(screen_text, regions):
+                    if has_centered_monetization_modal(image.width, image.height, regions):
                         record_execution_log(
                             worker.instance_id, "Auto-Explore Menus & Buildings", "WARN",
-                            f"Skipped {target}: monetization or Diamond spend surface detected; no control was tapped.",
+                            f"Skipped {target}: centered purchase/top-up dialog detected; no control was tapped.",
                         )
                         break
                     if target in BUILDING_EXPLORATION_TARGETS:
