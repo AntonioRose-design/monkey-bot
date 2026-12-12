@@ -123,9 +123,9 @@ def record_nest_ledger(instance_id: str, ocr_text: str, captured_at: str | None 
         last_run_at=last_run_row["last_run_at"] if last_run_row else None
         db.execute(
             """INSERT INTO nest_ledger
-               (instance_id,nest_id,food,leaf,water,fungus,diamonds,shield_seconds,
+               (instance_id,nest_id,food,leaf,water,fungus,diamonds,vip_level,shield_seconds,
                 daily_quest_points,daily_quest_total,last_run_at,captured_at,raw_ocr)
-               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                ON CONFLICT(instance_id) DO UPDATE SET
                 nest_id=excluded.nest_id,
                 food=COALESCE(excluded.food,nest_ledger.food),
@@ -133,6 +133,7 @@ def record_nest_ledger(instance_id: str, ocr_text: str, captured_at: str | None 
                 water=COALESCE(excluded.water,nest_ledger.water),
                 fungus=COALESCE(excluded.fungus,nest_ledger.fungus),
                 diamonds=COALESCE(excluded.diamonds,nest_ledger.diamonds),
+                 vip_level=COALESCE(excluded.vip_level,nest_ledger.vip_level),
                 shield_seconds=COALESCE(excluded.shield_seconds,nest_ledger.shield_seconds),
                 daily_quest_points=COALESCE(excluded.daily_quest_points,nest_ledger.daily_quest_points),
                 daily_quest_total=excluded.daily_quest_total,
@@ -141,7 +142,7 @@ def record_nest_ledger(instance_id: str, ocr_text: str, captured_at: str | None 
                 raw_ocr=excluded.raw_ocr""",
             (
                 instance_id, nest_id, readings["food"], readings["leaf"],
-                readings["water"], readings["fungus"], readings["diamonds"],
+                readings["water"], readings["fungus"], readings["diamonds"], readings["vip_level"],
                 readings["shield_seconds"], readings["daily_quest_points"],
                 readings["daily_quest_total"], last_run_at, captured, readings["raw_ocr"],
             ),
