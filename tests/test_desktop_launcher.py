@@ -124,7 +124,7 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
     def test_whats_new_modal_text_is_clean_utf8_with_unicode_punctuation(self):
         raw = (ROOT / "app" / "static" / "index.html").read_bytes()
         html = raw.decode("utf-8")
-        self.assertFalse(raw.startswith(b"\\xef\\xbb\\xbf"))
+        self.assertFalse(raw.startswith(b"\xef\xbb\xbf"))
         for character in ("What’s New", "•", "—", "→", "✕"):
             self.assertIn(character, html)
         for mojibake in ("â€™", "â€¢", "â€”", "â†’", "âœ•", "Ã¢", "ï¿½"):
