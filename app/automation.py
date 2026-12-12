@@ -851,7 +851,24 @@ def apply_farm_preset(payload:PresetApplyInput):
                 update=RoutineUpdate(**saved)
             except (ValueError,TypeError,Exception) as exc:
                 raise HTTPException(422,"Saved custom preset is invalid.") from exc
-        return _persist_routine_profile(db,profile_key,account,update)
+        saved_profile=_persist_routine_profile(db,profile_key,account,update)
+        if payload.preset_id=="kill_event_lockdown":
+            # Do not let already queued outbound world-map work fire after the
+            # lockdown preset is applied. Running marches are left untouched;
+            # the executor cannot safely recall an existing field march yet.
+            blocked=db.execute("""UPDATE automation_tasks
+                SET status='blocked',last_error='Kill Event lockdown: queued outbound march task cancelled.',
+                    updated_at=?
+                WHERE instance_id=? AND status='queued'
+                  AND routine_key IN ('gather_resources','mantis_gathering','hunt_predator',
+                                      'host_rally','join_rally','adventure','dark_cavern')""",
+                (stamp(),payload.instance_id)).rowcount
+            record_execution_log(
+                payload.instance_id,"Kill Event Lockdown","WARN",
+                f"Disabled outbound routine scheduling and blocked {blocked} queued outbound task(s). "
+                "Already deployed field marches must still be recalled manually.",
+            )
+        return saved_profile
 
 
 @router.get("/api/farm-ledger")
