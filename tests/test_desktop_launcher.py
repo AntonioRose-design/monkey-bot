@@ -1,3 +1,5 @@
+import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -281,6 +283,45 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         self.assertIn("Template Matching", docs)
         self.assertIn("OCR Preflight", docs)
 
+
+    def test_configure_environment_creates_and_reuses_persistent_local_auth(self):
+        import app.desktop_launcher as launcher
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            with patch.dict(os.environ, {}, clear=True):
+                launcher._configure_environment(root)
+                auth_path = root / "data" / "desktop_auth.json"
+                self.assertTrue(auth_path.is_file())
+                stored = json.loads(auth_path.read_text(encoding="utf-8"))
+                session_secret = stored["MONKEY_BOT_SESSION_SECRET"]
+                beta_key = stored["MONKEY_BOT_BETA_ACCESS_KEY"]
+                self.assertGreaterEqual(len(session_secret), 32)
+                self.assertGreaterEqual(len(beta_key), 32)
+                os.environ.pop("MONKEY_BOT_SESSION_SECRET")
+                os.environ.pop("MONKEY_BOT_BETA_ACCESS_KEY")
+                launcher._configure_environment(root)
+                self.assertEqual(os.environ["MONKEY_BOT_SESSION_SECRET"], session_secret)
+                self.assertEqual(os.environ["MONKEY_BOT_BETA_ACCESS_KEY"], beta_key)
+
+    def test_configure_environment_loads_dotenv_and_preserves_process_environment(self):
+        import app.desktop_launcher as launcher
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / ".env").write_text(
+                'MONKEY_BOT_SESSION_SECRET="file-session-secret"\n'
+                'MONKEY_BOT_BETA_ACCESS_KEY=file-beta-key\n'
+                'DISCORD_CLIENT_ID=file-client-id\n'
+                'DISCORD_CLIENT_SECRET="file-client-secret"\n',
+                encoding="utf-8",
+            )
+            with patch.dict(os.environ, {"MONKEY_BOT_SESSION_SECRET": "process-session-secret", "DISCORD_CLIENT_ID": "process-client-id"}, clear=True):
+                launcher._configure_environment(root)
+                self.assertEqual(os.environ["MONKEY_BOT_SESSION_SECRET"], "process-session-secret")
+                self.assertEqual(os.environ["DISCORD_CLIENT_ID"], "process-client-id")
+                self.assertEqual(os.environ["MONKEY_BOT_BETA_ACCESS_KEY"], "file-beta-key")
+                self.assertEqual(os.environ["DISCORD_CLIENT_SECRET"], "file-client-secret")
 
 if __name__ == "__main__":
     unittest.main()

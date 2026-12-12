@@ -3,9 +3,12 @@ from __future__ import annotations
 
 # pythonw.exe starts without console streams. Restore missing streams before
 # importing logging or Uvicorn so their default handlers can be initialized.
+import json
 import os
+import shlex
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 
@@ -206,12 +209,97 @@ def desktop_url(token: str = "") -> str:
     return f"{BASE_URL}/"
 
 
-def _configure_environment(root: Path) -> str:
+def _load_dotenv_environment(root: Path) -> None:
+    """Load .env values without overriding variables supplied by the process."""
+    env_path = root / ".env"
+    if not env_path.is_file():
+        return
+    try:
+        lines = env_path.read_text(encoding="utf-8-sig").splitlines()
+    except OSError as exc:
+        logging.getLogger(__name__).warning("Could not read desktop .env file: %s", exc)
+        return
+    for line in lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped.startswith("export "):
+            stripped = stripped[7:].lstrip()
+        key, separator, raw_value = stripped.partition("=")
+        key = key.strip()
+        if not separator or not key or not (key[0].isalpha() or key[0] == "_"):
+            continue
+        if not all(char.isalnum() or char == "_" for char in key):
+            continue
+        if os.environ.get(key, "").strip():
+            continue
+        try:
+            parts = shlex.split(raw_value.strip(), comments=True, posix=True)
+            value = " ".join(parts)
+        except ValueError:
+            value = raw_value.strip().strip("\\\"'")
+        if value:
+            os.environ[key] = value
+
+
+def _ensure_local_desktop_auth(root: Path) -> dict[str, str]:
+    """Load or create stable local signing and beta-key credentials."""
     data_dir = root / "data"
     data_dir.mkdir(parents=True, exist_ok=True)
-    os.environ["MONKEY_BOT_DB"] = os.environ.get(
-        "MONKEY_BOT_DB", str(data_dir / "monkey-bot.sqlite3")
-    )
+    auth_path = data_dir / "desktop_auth.json"
+    stored: dict[str, object] = {}
+    try:
+        loaded = json.loads(auth_path.read_text(encoding="utf-8"))
+        if isinstance(loaded, dict):
+            stored = loaded
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError, TypeError) as exc:
+        logging.getLogger(__name__).warning("Local desktop auth file could not be read; regenerating local credentials: %s", exc)
+
+    credentials: dict[str, str] = {}
+    for name in ("MONKEY_BOT_SESSION_SECRET", "MONKEY_BOT_BETA_ACCESS_KEY"):
+        value = os.environ.get(name, "").strip()
+        if not value:
+            value = str(stored.get(name, "") or "").strip()
+        if not value:
+            value = secrets.token_urlsafe(48)
+        os.environ[name] = value
+        credentials[name] = value
+
+    persisted = {"version": 1, **credentials}
+    temporary_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", newline="\n", dir=data_dir,
+            prefix=".desktop-auth-", suffix=".tmp", delete=False,
+        ) as handle:
+            temporary_path = Path(handle.name)
+            json.dump(persisted, handle, indent=2)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary_path, auth_path)
+        try:
+            os.chmod(auth_path, 0o600)
+        except OSError:
+            pass
+    except OSError as exc:
+        if temporary_path is not None:
+            try:
+                temporary_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        raise RuntimeError(f"Could not persist local desktop authentication in {auth_path}: {exc}") from exc
+    return credentials
+
+
+def _configure_environment(root: Path) -> str:
+    _load_dotenv_environment(root)
+    data_dir = root / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    os.environ["MONKEY_BOT_DB"] = os.environ.get("MONKEY_BOT_DB", "").strip() or str(data_dir / "monkey-bot.sqlite3")
+    _ensure_local_desktop_auth(root)
     os.environ["MONKEY_BOT_API_TOKEN"] = secrets.token_urlsafe(36)
     os.environ["MONKEY_BOT_DESKTOP"] = "1"
     os.environ["MONKEY_BOT_DIRECT_RUNTIME"] = "1"

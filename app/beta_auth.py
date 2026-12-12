@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import secrets
@@ -191,10 +192,12 @@ def auth_options():
         "discord_enabled": all(os.getenv(name, "").strip() for name in (
             "DISCORD_CLIENT_ID", "DISCORD_CLIENT_SECRET", "DISCORD_REDIRECT_URI",
         )),
+        "guest_mode_enabled": os.getenv("MONKEY_BOT_DESKTOP", "").strip() == "1",
         "session_hours": 48,
     }
 
 
+@router.post("/beta-key")
 @router.post("/beta")
 def beta_access(payload: BetaAccessInput):
     expected = os.getenv("MONKEY_BOT_BETA_ACCESS_KEY", "").strip()
@@ -212,6 +215,7 @@ def beta_access(payload: BetaAccessInput):
     }
 
 
+@router.get("/discord/login")
 @router.get("/discord/start")
 def discord_start(request: Request, return_to: str = ""):
     client_id, _client_secret, redirect_uri = _discord_config()
@@ -273,6 +277,35 @@ def discord_callback(request: Request, code: str = "", state: str = "", error: s
     response = RedirectResponse(redirect_url, status_code=303)
     response.delete_cookie(STATE_COOKIE, path="/api/auth/discord")
     return response
+
+
+@router.post("/guest")
+def guest_access(request: Request):
+    """Issue a full 48-hour session only to the local MonkeyBot Desktop process."""
+    if os.getenv("MONKEY_BOT_DESKTOP", "").strip() != "1":
+        raise HTTPException(status_code=403, detail="Guest Mode is available only in MonkeyBot Desktop on this computer.")
+    client_host = request.client.host if request.client else ""
+    try:
+        is_loopback = ipaddress.ip_address(client_host.split("%", 1)[0]).is_loopback
+    except ValueError:
+        is_loopback = client_host.casefold() == "localhost"
+    if not is_loopback or request.url.hostname not in {"127.0.0.1", "localhost", "::1"}:
+        raise HTTPException(status_code=403, detail="Guest Mode requests must originate from the local desktop.")
+    origin = request.headers.get("origin", "").strip()
+    if origin:
+        parsed_origin = urlparse(origin)
+        if (parsed_origin.scheme != request.url.scheme
+                or parsed_origin.netloc.casefold() != request.url.netloc.casefold()):
+            raise HTTPException(status_code=403, detail="Guest Mode requires a same-origin local desktop request.")
+    token, expires_at = issue_session_token("local-desktop-guest", "guest", "Desktop Guest")
+    return {
+        "session_token": token,
+        "expires_at": expires_at,
+        "expires_at_iso": datetime.fromtimestamp(expires_at, timezone.utc).isoformat(),
+        "expires_in": SESSION_TTL_SECONDS,
+        "features_unlocked": "all",
+        "provider": "guest",
+    }
 
 
 @router.get("/verify")

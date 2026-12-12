@@ -80,8 +80,9 @@ async def require_api_token(request: Request, call_next):
         '/docs', '/redoc', '/openapi.json'
     }
     public_auth_paths = {
-        '/api/auth/options', '/api/auth/beta', '/api/auth/discord/start',
-        '/api/auth/discord/callback', '/api/auth/verify',
+        '/api/auth/options', '/api/auth/beta', '/api/auth/beta-key',
+        '/api/auth/guest', '/api/auth/discord/start', '/api/auth/discord/login',
+        '/api/auth/discord/callback', '/api/auth/verify', '/api/desktop/build',
     }
     if request.url.path in public_auth_paths:
         protected = False
@@ -233,10 +234,26 @@ def health():
 
 @app.get('/api/desktop/build')
 def desktop_build():
-    """Expose only non-secret desktop build/update metadata to the authenticated UI."""
+    """Expose non-secret build metadata, including before the user signs in."""
+    commit_hash = os.getenv('MONKEY_BOT_DESKTOP_COMMIT', '').strip()
+    if not commit_hash:
+        try:
+            result = subprocess.run(
+                ['git', 'rev-parse', '--short', 'HEAD'],
+                cwd=Path(__file__).resolve().parents[1],
+                capture_output=True, text=True, encoding='utf-8', errors='replace',
+                timeout=1.5, check=False,
+            )
+            if result.returncode == 0:
+                commit_hash = result.stdout.strip()[:12]
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    update_status = os.getenv('MONKEY_BOT_DESKTOP_UPDATE_STATUS', '').strip()
+    if not update_status:
+        update_status = 'Local Checkout' if os.getenv('MONKEY_BOT_DESKTOP', '').strip() == '1' else 'Build Metadata'
     return {
-        'commit_hash': os.getenv('MONKEY_BOT_DESKTOP_COMMIT', 'unknown'),
-        'update_status': os.getenv('MONKEY_BOT_DESKTOP_UPDATE_STATUS', 'Unknown'),
+        'commit_hash': commit_hash or 'unknown',
+        'update_status': update_status,
     }
 
 @app.post('/api/accounts', status_code=status.HTTP_201_CREATED)
