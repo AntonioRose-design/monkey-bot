@@ -148,6 +148,17 @@ class AutomationTests(unittest.TestCase):
         with self.assertRaises(HTTPException):
             safe_options("talents", {"unlocked_preset_only": False})
 
+    def test_peanut_and_snail_defaults_expose_exact_free_daily_care_actions(self):
+        peanut = safe_options("peanut", {})
+        self.assertTrue(peanut["water_back_visitors_daily"])
+        self.assertTrue(peanut["free_water_harvest_enabled"])
+        snail = safe_options("snail", {})
+        self.assertTrue(snail["feed_food"])
+        self.assertTrue(snail["give_water"])
+        self.assertTrue(snail["sun_bask"])
+        self.assertTrue(snail["claim_available_only"])
+        self.assertTrue(snail["avoid_premium_purchases"])
+
     def test_world_map_controls_validate_resource_selection_levels_and_march_limits(self):
         gather = safe_options("gather_resources", {})
         self.assertEqual(gather["preferred_tile_level"], 1)
