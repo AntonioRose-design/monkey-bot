@@ -265,9 +265,9 @@ class ExecutionRulesUpdate(BaseModel):
     execution_rules:dict[str,Any]
 class RoutineCloneInput(BaseModel):
     source_instance_id:str=Field(min_length=1,max_length=120)
-    target_instance_ids:list[str]=Field(default_factory=list,max_length=100)
+    target_instance_ids:list[str]=Field(default_factory=list,max_length=1000)
     source_nest_id:str|None=Field(default=None,max_length=160)
-    target_nest_ids:list[str]=Field(default_factory=list,max_length=100)
+    target_nest_ids:list[str]=Field(default_factory=list,max_length=1000)
     confirmed:bool=False
 class PresetApplyInput(BaseModel):
     instance_id:str=Field(min_length=1,max_length=120)
