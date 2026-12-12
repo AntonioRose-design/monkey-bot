@@ -2991,6 +2991,20 @@ class DirectADBExecutor:
             if len(exact_members) > 1:
                 raise RuntimeError("Bazaar — Resource Transport Caravan: exact Main Nest name appears more than once; destination is ambiguous.")
             if exact_members:
+                if coords:
+                    coordinate_pattern=r"(?<!\\d)"+re.escape(re.sub(r"\\s+","",coords))+r"(?!\\d)"
+                    coordinate_regions=[
+                        item for item in inspection.get("regions",[])
+                        if re.search(coordinate_pattern,re.sub(r"\\s+","",str(item.get("label") or "")))
+                    ]
+                    if len(coordinate_regions)!=1:
+                        raise RuntimeError("Bazaar: optional Main Nest coordinates were not uniquely OCR-confirmed in the Alliance Member list.")
+                    name_x,name_y=self._bazaar_row_center(exact_members[0])
+                    coord_x,coord_y=self._bazaar_row_center(coordinate_regions[0])
+                    row_tolerance=max(24.0,float(exact_members[0].get("height",1))*2.0,
+                                      float(coordinate_regions[0].get("height",1))*2.0)
+                    if abs(coord_y-name_y)>row_tolerance:
+                        raise RuntimeError("Bazaar: supplied Main Nest X,Y coordinates do not match the exact target's Alliance Member row.")
                 destination_transport = self._find_same_row_action(
                     inspection, (str(exact_members[0].get("label") or ""),), ("Transport",),
                 )
@@ -4218,6 +4232,11 @@ class DirectRuntimeManager:
         except Exception as exc:
             _block_direct_task(task_id,str(exc),apply_cooldown=False)
             record_execution_log(instance_id,task_name,"WARN",f"Run Now blocked: {exc}"[:900])
+        finally:
+            with self._lock:
+                current=self._workers.get(instance_id)
+                if current and current[1] is threading.current_thread():
+                    self._workers.pop(instance_id,None)
 
     def stop(self, instance_id: str, timeout: float = 25.0) -> bool:
         with self._lock:
