@@ -310,10 +310,10 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             (root / ".env").write_text(
-                'MONKEY_BOT_SESSION_SECRET="file-session-secret"\\n'
-                'MONKEY_BOT_BETA_ACCESS_KEY=file-beta-key\\n'
-                'DISCORD_CLIENT_ID=file-client-id\\n'
-                'DISCORD_CLIENT_SECRET="file-client-secret"\\n',
+                'MONKEY_BOT_SESSION_SECRET="file-session-secret"\n'
+                'MONKEY_BOT_BETA_ACCESS_KEY=file-beta-key\n'
+                'DISCORD_CLIENT_ID=file-client-id\n'
+                'DISCORD_CLIENT_SECRET="file-client-secret"\n',
                 encoding="utf-8",
             )
             with patch.dict(os.environ, {"MONKEY_BOT_SESSION_SECRET": "process-session-secret", "DISCORD_CLIENT_ID": "process-client-id"}, clear=True):
