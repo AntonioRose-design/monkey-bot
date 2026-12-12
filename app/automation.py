@@ -33,6 +33,24 @@ def parse_time(value):
         return d.astimezone(timezone.utc) if d.tzinfo and d.utcoffset() is not None else None
     except (TypeError,ValueError): return None
 
+TRAIN_ANT_AUTO_TIER = "Highest Unlocked (Auto)"
+TRAIN_ANT_BARRACKS = (
+    ("Melee Barracks", "Melee Soldier Habitat", "melee_barracks_enabled", "melee_barracks_tier"),
+    ("Ranged Barracks", "Ranged Soldier Habitat", "ranged_barracks_enabled", "ranged_barracks_tier"),
+    ("Haste Barracks", "Haste Soldier Habitat", "haste_barracks_enabled", "haste_barracks_tier"),
+    ("Mover Barracks", "Mover Habitat", "mover_barracks_enabled", "mover_barracks_tier"),
+)
+
+
+def train_ants_barracks(options: dict) -> list[tuple[str, str, str]]:
+    """Return enabled barracks in stable order with their independent tier choices."""
+    return [
+        (label, building, str(options.get(tier_key, TRAIN_ANT_AUTO_TIER)))
+        for label, building, enabled_key, tier_key in TRAIN_ANT_BARRACKS
+        if options.get(enabled_key, True) is True
+    ]
+
+
 CATALOG={
 "daily_login_rewards":("Daily Login Rewards","Daily & Base",{"claim_available_only":True}),
 "base_rewards":("Base Rewards","Daily & Base",{"claim_available_only":True}),
@@ -43,7 +61,7 @@ CATALOG={
 "talents":("Talents","Daily & Base",{"use_free_actions_only":True,"talent_path":"Economy"}),
 "shield":("Shield","Daily & Base",{"auto_shield":False,"auto_shield_below_minutes":30}),
 "hatch_special_ants":("Hatch Special Ants","Ants & Troops",{"free_hatchery_only":True,"block_diamond_spend":True,"hatch_tier":"Basic"}),
-"train_ants":("Train Ants","Ants & Troops",{"avoid_premium_speedups":True,"troop_tier":"T1","troop_type":"Melee"}),
+"train_ants":("Train Ants","Ants & Troops",{"avoid_premium_speedups":True,"melee_barracks_enabled":True,"melee_barracks_tier":"Highest Unlocked (Auto)","ranged_barracks_enabled":True,"ranged_barracks_tier":"Highest Unlocked (Auto)","haste_barracks_enabled":True,"haste_barracks_tier":"Highest Unlocked (Auto)","mover_barracks_enabled":True,"mover_barracks_tier":"Highest Unlocked (Auto)"}),
 "heal_wounded":("Heal Wounded","Ants & Troops",{"healing_pool_only":True,"block_diamond_spend":True}),
 "daisy":("Daisy","Ants & Troops",{"claim_free_rewards_only":True,"daisy_resource":"Food"}),
 "snail":("Snail","Ants & Troops",{"claim_available_only":True,"avoid_premium_purchases":True}),
@@ -60,7 +78,7 @@ CATALOG={
 "rank_rewards":("Rank Rewards","World Map & Combat",{"claim_available_only":True}),
 "showdown_sweep":("Showdown Sweep","World Map & Combat",{"ocr_quest_preflight":True,"minimum_ocr_confidence":0.85}),
 "dark_cavern":("Dark Cavern","World Map & Combat",{"require_confirmation":True,"avoid_premium_purchases":True}),
-"in_game_quiz":("In-Game Quiz","Ants & Troops",{"verified_answer_lookup_only":True,"require_human_confirmation":False,"minimum_ocr_confidence":1.0}),
+"in_game_quiz":("In-Game Quiz","Ants & Troops",{"verified_answer_lookup_only":True,"require_human_confirmation":False,"minimum_ocr_confidence":0.80}),
 "daily_quest":("Daily Quest (Go & Milestone Claim)","Daily & Base",{"worship_personal_cp_rank":True,"boost_resource_output":True,"get_supplies":True,"odyssey":True,"challenge_dark_cavern":True,"challenge_adventure":True,"answer_quiz":True,"harvest_peanut":True,"donate_alliance_tech":True,"help_ally":True,"upgrade_gear_gene_cell":True,"mantis_shop_free_token_items":True,"alliance_shop_free_token_items":True,"dark_cavern_shop_free_token_items":True,"claim_milestone_chests":True,"block_diamond_spend":True,"skip_buy_box":True}),
 "alliance_hub":("Alliance Hub","World Map & Combat",{"help_all_allies":True,"claim_gift_level_red_dot_only":True}),
 "alliance_shop":("Alliance Shop","World Map & Combat",{"free_claims_enabled":True,"coin_purchase_enabled":False,"coin_purchase_item":"T1 Gear Upgrade Material","max_daily_coin_spend":0}),
@@ -220,6 +238,20 @@ def find_nest(db,nest_id):
     return row
 
 def safe_options(key,supplied):
+    supplied=dict(supplied or {})
+    if key == "train_ants":
+        # Convert the former single troop selector into a one-barracks profile.
+        # New per-barracks values always take precedence over legacy values.
+        legacy_type=supplied.pop("troop_type",None)
+        legacy_tier=supplied.pop("troop_tier",None)
+        legacy_prefix={"Melee":"melee","Ranged":"ranged","Haste":"haste","Mover":"mover"}
+        if legacy_type is not None and legacy_type not in legacy_prefix:
+            raise HTTPException(422,"troop_type has an unsupported value")
+        for prefix in ("melee","ranged","haste","mover"):
+            if legacy_type is not None:
+                supplied.setdefault(prefix+"_barracks_enabled",prefix==legacy_prefix[legacy_type])
+            if legacy_tier is not None and (legacy_type is None or prefix==legacy_prefix[legacy_type]):
+                supplied.setdefault(prefix+"_barracks_tier",legacy_tier)
     defaults=CATALOG[key][2]
     unknown=set(supplied)-set(defaults)
     if unknown: raise HTTPException(422,"Unsupported sub-option(s): "+", ".join(sorted(unknown)))
@@ -233,10 +265,11 @@ def safe_options(key,supplied):
         if isinstance(default,float):
             if isinstance(value,bool) or not isinstance(value,(float,int)) or not .5<=float(value)<=1: raise HTTPException(422,name+" must be 0.5–1.0")
         merged[name]=value
+    train_tier_choices={TRAIN_ANT_AUTO_TIER, *(f"T{level}" for level in range(1,15))}
     enum_options={
         "train_ants": {
-            "troop_tier": {f"T{level}" for level in range(1, 15)},
-            "troop_type": {"Melee", "Ranged", "Haste", "Mover"},
+            f"{prefix}_barracks_tier": train_tier_choices
+            for prefix in ("melee","ranged","haste","mover")
         },
         "hatch_special_ants": {"hatch_tier": {"Basic", "Regal", "Superior"}},
         "daisy": {"daisy_resource": {"Food", "Leaf", "Water", "Fungi"}},
@@ -263,8 +296,8 @@ def safe_options(key,supplied):
         raise HTTPException(422, "Verified exact-match quiz automation must not be downgraded to an unverified answer path")
     if key=="gather_resources" and not 1<=merged["preferred_tile_level"]<=7:
         raise HTTPException(422,"preferred_tile_level must be between 1 and 7")
-    if key=="in_game_quiz" and merged["minimum_ocr_confidence"] != 1.0:
-        raise HTTPException(422,"In-Game Quiz requires 100% OCR confidence.")
+    if key=="in_game_quiz" and merged["minimum_ocr_confidence"] < 0.8:
+        raise HTTPException(422,"In-Game Quiz minimum OCR confidence must be at least 0.80.")
     if key=="gather_resources" and (merged["collection_tile_guard"] is not True or merged["skip_occupied_tiles"] is not True):
         raise HTTPException(422,"Gather Resources must keep the occupied-tile safety guard enabled.")
     if key=="hatch_special_ants" and not all(merged[x] for x in ("free_hatchery_only","block_diamond_spend")):
@@ -311,8 +344,8 @@ def profile_data(db,nest_id,account):
         enabled=False; cooldown=24; last=None; last_status=None
         if row:
             enabled=bool(row["enabled"]); cooldown=int(row["cooldown_hours"]); last=row["last_run_at"]; last_status=row["last_status"]
-            try: options.update(json.loads(row["sub_options_json"] or "{}"))
-            except (ValueError,TypeError): pass
+            try: options=safe_options(key,json.loads(row["sub_options_json"] or "{}"))
+            except (ValueError,TypeError,HTTPException): pass
         last_dt=parse_time(last); next_dt=last_dt+timedelta(hours=cooldown) if last_dt else None
         remaining=max(0,int((next_dt-current).total_seconds())) if next_dt else 0
         routines.append({"routine_key":key,"label":label,"group":group,"enabled":enabled,"sub_options":options,
