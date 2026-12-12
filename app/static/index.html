@@ -431,7 +431,7 @@ let characterRosterByInstance={};
 let selectedCharacterId=null;
 const characterCloneSelection=new Set();
 const expandedCharacterRosters=new Set();
-const lockedOptions=new Set(['free_hatchery_only','block_diamond_spend','healing_pool_only','claim_available_only','claim_free_rewards_only','respect_daily_cap','block_paid_actions','avoid_premium_purchases','verified_answer_lookup_only','require_human_confirmation','collection_tile_guard','skip_occupied_tiles','exchange_shop_free_token_only','claim_milestone_chests','skip_buy_box','collect_free_checkins_only','require_resource_precheck','block_diamond_instant_upgrade','unlocked_preset_only','use_free_actions_only','prefer_empty_tiles','block_occupied_limbs','inventory_shields_only','skip_if_outbound_combat_or_scout','avoid_diamond_spend','free_refresh_only','require_loot_requirements','require_all_seven_map_shards','skip_animation','skip_treasure_animation']);
+const lockedOptions=new Set(['free_hatchery_only','block_diamond_spend','healing_pool_only','claim_available_only','claim_free_rewards_only','respect_daily_cap','block_paid_actions','avoid_premium_purchases','verified_answer_lookup_only','require_human_confirmation','collection_tile_guard','skip_occupied_tiles','exchange_shop_free_token_only','claim_milestone_chests','skip_buy_box','collect_free_checkins_only','require_resource_precheck','block_diamond_instant_upgrade','auto_follow_queen_prerequisites','unlocked_preset_only','use_free_actions_only','prefer_empty_tiles','block_occupied_limbs','inventory_shields_only','skip_if_outbound_combat_or_scout','avoid_diamond_spend','free_refresh_only','require_loot_requirements','require_all_seven_map_shards','skip_animation','skip_treasure_animation']);
 
 function toast(message){const box=byId('toast');box.textContent=message;box.style.display='block';clearTimeout(toast.timer);toast.timer=setTimeout(function(){box.style.display='none'},5000)}
 async function api(path,options){
@@ -865,6 +865,7 @@ const optionLabels={
  mover_barracks_tier:'Mover Barracks Tier',
  building_priority:'Building Priority • Select from all 33 nest buildings',
  auto_follow_queen_prerequisites:'Auto-Follow Queen Prerequisites • supporting selections before Queen',
+ auto_follow_queen_prerequisites:'Auto-Follow Queen Prerequisites • LOCKED',
  require_resource_precheck:'Require OCR resource/material pre-check • LOCKED',
  block_diamond_instant_upgrade:'Never use Diamond instant-upgrade • LOCKED',
  auto_switch_by_task:'Auto-Switch Talent Tree by Task',
@@ -933,7 +934,8 @@ function optionControl(routine,key,value){
  const label=optionLabels[key]||key.replaceAll('_',' ');
  const locked=lockedOptions.has(key);
  if(typeof value==='boolean')return '<label class="option"><input type="checkbox" data-option="'+esc(key)+'" '+(value?'checked':'')+(locked?' disabled':'')+'> '+esc(label)+(locked?' • LOCKED':'')+'</label>';
- if(key==='shield_priority'&&Array.isArray(value))return '<label class="option option-wide">'+esc(label)+' <input type="text" data-option="'+esc(key)+'" data-option-list="true" maxlength="420" value="'+esc(value.join(' > '))+'" placeholder="8-Hour Charged Peace Shield > 2-Hour Peace Shield"><small>Use the exact in-game names separated by &gt;. Remove entries you do not want; the charged 8-hour shield is first by default.</small></label>';
+ if(routine.routine_key==='building_upgrading'&&key==='building_priority')return renderBuildingPrioritySelector(value);
+  if(key==='shield_priority'&&Array.isArray(value))return '<label class="option option-wide">'+esc(label)+' <input type="text" data-option="'+esc(key)+'" data-option-list="true" maxlength="420" value="'+esc(value.join(' > '))+'" placeholder="8-Hour Charged Peace Shield > 2-Hour Peace Shield"><small>Use the exact in-game names separated by &gt;. Remove entries you do not want; the charged 8-hour shield is first by default.</small></label>';
  if(Array.isArray(value)&&selectOptions[key])return '<label class="option option-wide">'+esc(label)+' <select data-option="'+esc(key)+'" multiple size="8">'+selectOptions[key].map(function(choice){return '<option value="'+esc(choice)+'" '+(value.indexOf(choice)>=0?'selected':'')+'>'+esc(choice)+'</option>'}).join('')+'</select><small>Use Ctrl/Shift to include buildings. The selected set is processed in the displayed catalog order.</small></label>';
  if(selectOptions[key])return '<label class="option">'+esc(label)+' <select data-option="'+esc(key)+'">'+selectOptions[key].map(function(choice){return '<option value="'+esc(choice)+'" '+(String(choice)===String(value)?'selected':'')+'>'+esc(choice)+'</option>'}).join('')+'</select></label>';
  if(typeof value==='string')return '<label class="option">'+esc(label)+' <input type="text" data-option="'+esc(key)+'" maxlength="120" value="'+esc(value)+'" placeholder="'+esc(key==='target_main_nest_coords'?'X,Y':'Enter main nest name')+'" '+(locked?'disabled':'')+'></label>';
@@ -973,7 +975,28 @@ function renderRoutines(){
   return '<article class="routine-card" data-routine-card="'+esc(item.routine_key)+'"><div class="routine-head"><span class="drag-handle" draggable="true" data-drag-handle title="Drag to reorder" aria-label="Drag to reorder">⋮⋮</span><div class="routine-title"><strong>'+esc(item.label)+'</strong><small>'+esc(item.group)+' • PRIORITY '+(order.indexOf(key)+1)+'</small></div><div class="routine-order-tools"><button type="button" data-order-top="'+esc(key)+'" title="Move to Top" aria-label="Move to Top">⤒</button><button type="button" data-order-up="'+esc(key)+'" title="Move Up" aria-label="Move Up">↑</button><button type="button" data-order-down="'+esc(key)+'" title="Move Down" aria-label="Move Down">↓</button></div><label class="toggle"><input type="checkbox" data-enabled '+(item.enabled?'checked':'')+'> '+(item.enabled?'ON':'OFF')+'</label></div><div class="routine-options">'+options+'</div><div class="cooldown"><span>Cooldown</span><input data-cooldown type="number" min="0" max="720" value="'+esc(item.cooldown_hours)+'"><span>hours</span><span class="tag">'+esc(item.cooldown_state||'Ready')+'</span></div></article>';
  }).join('');
  root.onclick=function(event){
-  const top=event.target.closest('[data-order-top]'),up=event.target.closest('[data-order-up]'),down=event.target.closest('[data-order-down]');
+     const buildingButton=event.target.closest('[data-building-action]');
+   if(buildingButton){
+    const card=buildingButton.closest('[data-routine-card]');
+    const item=card&&profile.routines.find(function(routine){return routine.routine_key===card.dataset.routineCard});
+    if(!item)return;
+    const action=buildingButton.dataset.buildingAction,name=buildingButton.dataset.buildingName;
+    const selected=(item.sub_options.building_priority||[]).slice();
+    if(action==='all')item.sub_options.building_priority=buildingUpgradeChoices.slice();
+    else if(action==='clear')item.sub_options.building_priority=[];
+    else if(action==='essentials')item.sub_options.building_priority=buildingCoreEssentials.slice();
+    else{
+     const index=selected.indexOf(name);
+     if(action==='toggle'){
+      if(index>=0)selected.splice(index,1);else if(buildingUpgradeChoices.includes(name))selected.push(name);
+     }else if(action==='remove'&&index>=0)selected.splice(index,1);
+     else if(action==='up'&&index>0){const prior=selected[index-1];selected[index-1]=selected[index];selected[index]=prior}
+     else if(action==='down'&&index>=0&&index<selected.length-1){const next=selected[index+1];selected[index+1]=selected[index];selected[index]=next}
+     item.sub_options.building_priority=selected;
+    }
+    renderRoutines();return;
+   }
+   const top=event.target.closest('[data-order-top]'),up=event.target.closest('[data-order-up]'),down=event.target.closest('[data-order-down]');
   if(top){moveRoutine(top.dataset.orderTop,'top');return}
   if(up){moveRoutine(up.dataset.orderUp,-1);return}
   if(down){moveRoutine(down.dataset.orderDown,1);return}
