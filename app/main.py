@@ -488,6 +488,14 @@ def list_instance_characters(instance_id: str):
     return {"instance_id": instance_id, "characters": [_character_response(row) for row in rows]}
 
 
+@app.get('/api/characters')
+def list_all_instance_characters():
+    with connect() as db:
+        rows = db.execute("""SELECT * FROM instance_characters
+            ORDER BY instance_id,sort_order,id""").fetchall()
+    return {"characters": [_character_response(row) for row in rows]}
+
+
 @app.post('/api/instances/{instance_id}/characters/rescan')
 def rescan_instance_characters(instance_id: str):
     if not WINDOWS_ONLY:
