@@ -10,6 +10,10 @@ from uuid import uuid4
 from .database import connect
 from .network_guard import refresh_direct_pc_states
 from .execution_logs import record_execution_log
+from .event_phase_sync import (
+    phase_for_routine, parse_colony_action_banner, select_phase_eligible_tasks,
+)
+from .emulator_scanner import find_adb_for_console, resolve_ldplayer_adb_serial
 from .automation import CATALOG, safe_execution_rules, routine_order_for_profile, lookup_verified_quiz_entry, normalize_quiz_text, train_ants_barracks
 from .auto_explorer import (
     ALLIANCE_COIN_ITEM_CATALOG,
@@ -3329,13 +3333,18 @@ class DirectRuntimeManager:
         agent_id = f"{DIRECT_EXECUTOR_AGENT}:{socket.gethostname()}"
         active_runtime = 0.0
         next_break_after = None
+        last_phase_notice_key = None
+        last_phase_notice_at = 0.0
         record_execution_log(instance_id, "Direct ADB Runtime", "INFO",
                              "Windows host-side runtime worker started; no external Android agent is required.")
         while not stop_event.is_set():
             try:
                 bedtime_events = []
+                ordered_candidates = []
                 with connect() as db:
-                    instance = db.execute("SELECT bot_enabled,status FROM android_instances WHERE id=?",
+                    instance = db.execute(
+                        "SELECT bot_enabled,status,emulator_engine,emulator_index,console_path,endpoint "
+                        "FROM android_instances WHERE id=?",
                                           (instance_id,)).fetchone()
                     active_character = db.execute("""SELECT id FROM instance_characters
                         WHERE instance_id=? AND is_active=1 AND include_in_rotation=1
@@ -3408,7 +3417,8 @@ class DirectRuntimeManager:
                                 sweep_rank={"gather_resources":0,"shield":1}
                                 return (0,sweep_rank.get(item["routine_key"],2),item["created_at"],item["id"])
                             return (1,rank.get(item["routine_key"],len(rank)),item["created_at"],item["id"])
-                        task = sorted(candidates, key=_task_priority)[0]
+                        ordered_candidates = sorted(candidates, key=_task_priority)
+                        task = ordered_candidates[0]
                     else:
                         task = None
                 for sweep_key in bedtime_events:
@@ -3419,6 +3429,61 @@ class DirectRuntimeManager:
                 if sleep_active:
                     stop_event.wait(5.0)
                     continue
+                if (
+                    task and rules.get("sync_colony_action_phase") is True
+                    and any(phase_for_routine(item["routine_key"]) for item in ordered_candidates)
+                ):
+                    banner = None
+                    capture_error = None
+                    try:
+                        if (
+                            not instance or instance["emulator_engine"] != "LDPlayer"
+                            or instance["emulator_index"] is None or not instance["console_path"]
+                        ):
+                            raise RuntimeError("A confirmed LDPlayer ADB screen is required for Colony Action OCR.")
+                        adb_path = find_adb_for_console(str(instance["console_path"]))
+                        adb_serial = resolve_ldplayer_adb_serial(
+                            str(instance["console_path"]), int(instance["emulator_index"]),
+                            adb_path=adb_path, known_serial=instance["endpoint"],
+                        )
+                        phase_inspection = self.executor._capture_inspection(
+                            instance_id, adb_path, adb_serial,
+                        )
+                        banner = parse_colony_action_banner(phase_inspection)
+                    except Exception as exc:
+                        capture_error = str(exc)[:180]
+
+                    eligible = select_phase_eligible_tasks(ordered_candidates, banner)
+                    if eligible:
+                        task = eligible[0]
+                        last_phase_notice_key = None
+                    else:
+                        gated = next(
+                            (item for item in ordered_candidates if phase_for_routine(item["routine_key"])),
+                            None,
+                        )
+                        expected = phase_for_routine(gated["routine_key"]) if gated else "known Colony Action"
+                        active = banner.get("phase") if banner else None
+                        if capture_error:
+                            reason = f"screen/OCR unavailable ({capture_error})"
+                        elif not banner:
+                            reason = "top-right Colony Action banner was missing, ambiguous, or unreadable"
+                        else:
+                            reason = f"active phase is {active}, not {expected}"
+                        notice_key = (expected, active, bool(capture_error), reason)
+                        now_mono = time.monotonic()
+                        if notice_key != last_phase_notice_key or now_mono - last_phase_notice_at >= 60:
+                            record_execution_log(
+                                instance_id, "Colony Action Phase Sync", "INFO",
+                                f"Holding phase-dependent routine(s): waiting for {expected}. {reason}. "
+                                "Tasks remain queued; non-phase routines may continue.",
+                            )
+                            last_phase_notice_key = notice_key
+                            last_phase_notice_at = now_mono
+                        task = None
+                        wait_seconds = banner.get("poll_seconds", 8) if banner else 8
+                        stop_event.wait(max(2, min(30, int(wait_seconds))))
+                        continue
                 if task:
                     context = _claim_direct_task(task["id"], agent_id)
                     if not context:

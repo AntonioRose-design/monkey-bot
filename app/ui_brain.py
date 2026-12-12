@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from threading import RLock
 from typing import Any
+from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
@@ -152,6 +153,7 @@ class UIBrain:
         self._lock = RLock()
         self._nodes: dict[str, dict[str, Any]] = {}
         self._edges: list[dict[str, Any]] = []
+        self._learned_actions: list[dict[str, Any]] = []
         self._create_tables()
         self._load()
 
@@ -188,9 +190,19 @@ class UIBrain:
             nodes = payload.get("nodes", {})
             edges = payload.get("edges", [])
             if isinstance(nodes, dict):
-                self._nodes = {key: value for key, value in nodes.items() if key in NODE_NAMES and isinstance(value, dict)}
+                self._nodes = {
+                    key: value for key, value in nodes.items()
+                    if (key in NODE_NAMES or re.fullmatch(r"learned_screen_[0-9a-f]{16}", str(key)))
+                    and isinstance(value, dict)
+                }
             if isinstance(edges, list):
                 self._edges = [item for item in edges if isinstance(item, dict)]
+            actions = payload.get("learned_actions", [])
+            if isinstance(actions, list):
+                self._learned_actions = [
+                    dict(item) for item in actions[:1000]
+                    if isinstance(item, dict) and self._valid_learned_action(item)
+                ]
         if not self._nodes or not self._edges:
             try:
                 with connect(self.db_path) as db:
@@ -213,7 +225,10 @@ class UIBrain:
             self._persist()
 
     def _persist(self) -> None:
-        payload = {"version": 1, "updated_at": _utc_now(), "nodes": self._nodes, "edges": self._edges}
+        payload = {
+            "version": 1, "updated_at": _utc_now(), "nodes": self._nodes,
+            "edges": self._edges, "learned_actions": self._learned_actions,
+        }
         data = json.dumps(payload, ensure_ascii=False, indent=2)
         self.graph_path.parent.mkdir(parents=True, exist_ok=True)
         if self.graph_path.is_symlink():
@@ -261,6 +276,8 @@ class UIBrain:
             return {
                 "version": 1, "nodes": {key: dict(value) for key, value in self._nodes.items()},
                 "edges": edges, "node_count": len(self._nodes), "edge_count": len(edges),
+                "learned_actions": [dict(item) for item in self._learned_actions],
+                "learned_action_count": len(self._learned_actions),
                 "graph_path": str(self.graph_path),
             }
 
@@ -291,6 +308,80 @@ class UIBrain:
             self._nodes[node_id] = record
             self._persist()
             return dict(record)
+
+    @staticmethod
+    def _valid_learned_action(action: dict[str, Any]) -> bool:
+        if not isinstance(action, dict):
+            return False
+        label = str(action.get("label") or "").strip()
+        if not label or len(label) > 60 or is_blocked_action(label):
+            return False
+        try:
+            x_pct, y_pct = action.get("x_pct"), action.get("y_pct")
+            if isinstance(x_pct, bool) or isinstance(y_pct, bool):
+                return False
+            if not (0 <= float(x_pct) <= 1 and 0 <= float(y_pct) <= 1):
+                return False
+            screen_width = int(action.get("screen_width"))
+            screen_height = int(action.get("screen_height"))
+            if screen_width < 64 or screen_height < 64:
+                return False
+        except (TypeError, ValueError):
+            return False
+        for key in ("screen_dhash", "template_dhash"):
+            if not re.fullmatch(r"[0-9a-f]{16}", str(action.get(key) or "")):
+                return False
+        button_file = str(action.get("button_file") or "")
+        metadata_file = str(action.get("metadata_file") or "")
+        return (
+            Path(button_file).name == button_file and button_file.lower().endswith(".png")
+            and Path(metadata_file).name == metadata_file and metadata_file.lower().endswith(".json")
+        )
+
+    def record_taught_action(self, action: dict[str, Any]) -> dict[str, Any]:
+        """Persist a manually taught button anchor and its full-screen fingerprint."""
+        record = dict(action or {})
+        record["label"] = str(record.get("label") or "").strip()
+        if not self._valid_learned_action(record):
+            raise ValueError("Taught action label, hashes, coordinates, dimensions, or filenames are invalid.")
+        screen_hash = str(record["screen_dhash"])
+        node_id = "learned_screen_" + screen_hash[:16]
+        record["action_id"] = str(record.get("action_id") or uuid4().hex)
+        record["node_id"] = node_id
+        record["recorded_at"] = str(record.get("recorded_at") or _utc_now())
+        record["x_pct"] = round(float(record["x_pct"]), 6)
+        record["y_pct"] = round(float(record["y_pct"]), 6)
+        with self._lock:
+            previous = self._nodes.get(node_id, {})
+            action_ids = list(previous.get("learned_action_ids", []))
+            if record["action_id"] not in action_ids:
+                action_ids.append(record["action_id"])
+            self._nodes[node_id] = {
+                "node_id": node_id,
+                "fingerprint": screen_hash,
+                "fingerprints": list(dict.fromkeys(
+                    list(previous.get("fingerprints", [])) + [screen_hash]
+                ))[-30:],
+                "confidence": 100.0,
+                "anchors": sorted(set(
+                    list(previous.get("anchors", [])) + [record["label"]]
+                ))[:32],
+                "width": int(record["screen_width"]),
+                "height": int(record["screen_height"]),
+                "screen_file": previous.get("screen_file"),
+                "learned_action_ids": action_ids[-1000:],
+                "source": "teach_mode",
+                "learned_at": previous.get("learned_at") or record["recorded_at"],
+                "updated_at": _utc_now(),
+            }
+            self._learned_actions = [
+                item for item in self._learned_actions
+                if item.get("action_id") != record["action_id"]
+            ]
+            self._learned_actions.append(record)
+            self._learned_actions = self._learned_actions[-1000:]
+            self._persist()
+        return dict(record)
 
     def record_advisory_hint(self, advice: dict[str, Any]) -> None:
         """Persist local VLM suggestions as unverified metadata, never as a learned action."""
@@ -759,6 +850,97 @@ def identify_live_screen(payload: InstanceRequest):
     return identify_current_screen(payload.instance_id)
 
 
+class TeachActionRequest(InstanceRequest):
+    label: str = Field(min_length=1, max_length=60)
+    x_pct: float = Field(ge=0, le=1)
+    y_pct: float = Field(ge=0, le=1)
+
+
+@router.post("/teach")
+def teach_live_action(payload: TeachActionRequest):
+    """Save an exact 64x64 template at a normalized coordinate on a fresh live screen."""
+    label = payload.label.strip()
+    if not label or is_blocked_action(label):
+        raise HTTPException(422, "That action label is blank or blocked by the safety policy.")
+    _adb_path, _serial, raw = _capture_instance(payload.instance_id)
+    image = _screen_from_bytes(raw)
+    if image.width < 64 or image.height < 64:
+        raise HTTPException(422, "The live screen must be at least 64x64 pixels to teach a template.")
+
+    center_x = min(image.width - 1, max(0, round(payload.x_pct * (image.width - 1))))
+    center_y = min(image.height - 1, max(0, round(payload.y_pct * (image.height - 1))))
+    left = min(max(0, center_x - 32), image.width - 64)
+    top = min(max(0, center_y - 32), image.height - 64)
+    crop = image.crop((left, top, left + 64, top + 64))
+    screen_hash = dhash(image)
+    template_hash = dhash(crop)
+
+    library_root = brain.db_path.parent / "harvested_templates"
+    buttons_dir = library_root / "buttons"
+    if library_root.is_symlink():
+        raise HTTPException(422, "Harvest Library root cannot be a symlink.")
+    library_root.mkdir(parents=True, exist_ok=True)
+    if buttons_dir.is_symlink():
+        raise HTTPException(422, "Harvested button folder cannot be a symlink.")
+    buttons_dir.mkdir(parents=True, exist_ok=True)
+    if buttons_dir.resolve().parent != library_root.resolve():
+        raise HTTPException(422, "Harvested button folder escaped its library root.")
+
+    slug = re.sub(r"[^a-z0-9]+", "_", label.casefold()).strip("_")[:28] or "action"
+    suffix = uuid4().hex[:12]
+    button_name = f"teach_{slug}_{suffix}.png"
+    metadata_name = f"teach_{slug}_{suffix}.json"
+    button_path = buttons_dir / button_name
+    metadata_path = buttons_dir / metadata_name
+    if button_path.is_symlink() or metadata_path.is_symlink():
+        raise HTTPException(422, "Teach Mode cannot overwrite a symbolic-link destination.")
+    buffer = io.BytesIO()
+    crop.save(buffer, format="PNG", optimize=True)
+    metadata = {
+        "kind": "taught_action_template",
+        "label": label,
+        "instance_id": payload.instance_id,
+        "recorded_at": _utc_now(),
+        "button_file": button_name,
+        "template_file": button_name,
+        "metadata_file": metadata_name,
+        "x_pct": round(float(payload.x_pct), 6),
+        "y_pct": round(float(payload.y_pct), 6),
+        "screen_dhash": screen_hash,
+        "template_dhash": template_hash,
+        "screen_width": image.width,
+        "screen_height": image.height,
+        "crop": {"left": left, "top": top, "width": 64, "height": 64},
+    }
+    created_button = False
+    try:
+        with button_path.open("xb") as stream:
+            stream.write(buffer.getvalue())
+        created_button = True
+        with metadata_path.open("x", encoding="utf-8") as stream:
+            json.dump(metadata, stream, ensure_ascii=False, indent=2)
+        saved = brain.record_taught_action(metadata)
+    except FileExistsError as exc:
+        if created_button:
+            button_path.unlink(missing_ok=True)
+        raise HTTPException(409, "Teach Mode could not create its unique template file; click Save again.") from exc
+    except Exception as exc:
+        if created_button:
+            button_path.unlink(missing_ok=True)
+        if metadata_path.exists() and not metadata_path.is_symlink():
+            metadata_path.unlink(missing_ok=True)
+        if isinstance(exc, HTTPException):
+            raise
+        raise HTTPException(500, "The taught action could not be persisted.") from exc
+    return {
+        "success": True,
+        "action": saved,
+        "node": brain.graph()["nodes"].get(saved["node_id"]),
+        "template_size": [64, 64],
+        "directory": "data/harvested_templates/buttons/",
+    }
+
+
 @router.get("/classify")
 def classify_harvested_screen(screen_file: str):
     if Path(screen_file).name != screen_file or not screen_file.lower().endswith(".png"):
@@ -990,15 +1172,20 @@ async def import_brain_pack(request: Request):
         name_map[filename] = destination_name
     for relative, data in assets:
         folder, filename = relative.split("/", 1)
-        if folder != "screens" or not filename.endswith(".json"):
+        if folder not in {"screens", "buttons"} or not filename.endswith(".json"):
             continue
         try:
             metadata = json.loads(data)
-            old_screen = str(metadata.get("screen_file", ""))
-            if old_screen in name_map:
-                metadata["screen_file"] = name_map[old_screen]
-                target_name = name_map[filename]
-                target = root / "screens" / target_name
+            changed = False
+            for field in ("screen_file", "button_file", "template_file", "metadata_file"):
+                old_name = str(metadata.get(field) or "")
+                if old_name in name_map and name_map[old_name] != old_name:
+                    metadata[field] = name_map[old_name]
+                    changed = True
+            if changed:
+                target = root / folder / name_map[filename]
+                if target.is_symlink() or target.resolve().parent != (root / folder).resolve():
+                    continue
                 target.write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
         except (ValueError, OSError, TypeError):
             continue
@@ -1006,16 +1193,16 @@ async def import_brain_pack(request: Request):
         nodes = graph_data.get("nodes", {})
         if isinstance(nodes, dict):
             for key, value in nodes.items():
-                if key not in NODE_NAMES or not isinstance(value, dict):
+                learned_node = bool(re.fullmatch(r"learned_screen_[0-9a-f]{16}", str(key)))
+                if (key not in NODE_NAMES and not learned_node) or not isinstance(value, dict):
                     continue
                 existing = brain._nodes.get(key, {})
                 merged = dict(existing)
-                merged.update({
-                    item: value[item] for item in (
-                        "fingerprint", "fingerprints", "confidence", "anchors",
-                        "width", "height", "learned_at", "updated_at",
-                    ) if item in value
-                })
+                allowed_fields = (
+                    "fingerprint", "fingerprints", "confidence", "anchors", "width",
+                    "height", "learned_at", "updated_at",
+                ) + (("learned_action_ids", "source") if learned_node else ())
+                merged.update({item: value[item] for item in allowed_fields if item in value})
                 merged["fingerprints"] = list(dict.fromkeys(
                     list(existing.get("fingerprints", [])) + list(value.get("fingerprints", []))
                 ))[-30:]
@@ -1030,11 +1217,35 @@ async def import_brain_pack(request: Request):
                         continue
                     brain.record_transition(
                         edge["from_node"], edge["to_node"], str(edge.get("tap_label", "")),
-                        edge.get("normalized_x"), edge.get("normalized_y"),
-                        success=True,
+                        edge.get("normalized_x"), edge.get("normalized_y"), success=True,
                     )
                 except (ValueError, TypeError):
                     continue
+        actions = graph_data.get("learned_actions", [])
+        if isinstance(actions, list):
+            for item in actions[:1000]:
+                if not isinstance(item, dict):
+                    continue
+                imported_action = dict(item)
+                for field in ("button_file", "template_file", "metadata_file"):
+                    old_name = str(imported_action.get(field) or "")
+                    if old_name in name_map:
+                        imported_action[field] = name_map[old_name]
+                if not brain._valid_learned_action(imported_action):
+                    continue
+                button_path = root / "buttons" / imported_action["button_file"]
+                if (
+                    button_path.is_symlink() or not button_path.is_file()
+                    or button_path.resolve().parent != (root / "buttons").resolve()
+                ):
+                    continue
+                action_id = str(imported_action.get("action_id") or "")
+                brain._learned_actions = [
+                    existing for existing in brain._learned_actions
+                    if existing.get("action_id") != action_id
+                ]
+                brain._learned_actions.append(imported_action)
+            brain._learned_actions = brain._learned_actions[-1000:]
         brain._persist()
     return {
         "success": True, "assets_imported": imported, "assets_deduplicated": skipped,

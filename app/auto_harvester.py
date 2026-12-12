@@ -748,18 +748,23 @@ class AutoHarvester:
         candidates = [root / "Tesseract-OCR" / "tesseract.exe" for root in roots]
         return next((str(path) for path in candidates if path.is_file()), None)
 
-    def _ocr_scan(self, image: Image.Image) -> tuple[list[dict[str, Any]], str, str]:
+    def _ocr_scan(self, image: Image.Image, *, include_words: bool = False):
+        def result(regions, full_text, status, words=None):
+            if include_words:
+                return regions, full_text, status, list(words or [])
+            return regions, full_text, status
+
         try:
             import pytesseract
             from pytesseract import Output
         except ImportError:
-            return [], "", "pytesseract_not_installed"
+            return result([], "", "pytesseract_not_installed")
 
         command = self._tesseract_command()
         if command:
             pytesseract.pytesseract.tesseract_cmd = command
         else:
-            return [], "", "tesseract_executable_not_found"
+            return result([], "", "tesseract_executable_not_found")
 
         try:
             # Ant Legion's stylized labels are small and low-contrast. OCR at 2x
@@ -778,7 +783,7 @@ class AutoHarvester:
                 output_type=Output.DICT,
             )
         except Exception as exc:
-            return [], "", f"ocr_unavailable: {str(exc)[:180]}"
+            return result([], "", f"ocr_unavailable: {str(exc)[:180]}")
 
         words: list[dict[str, Any]] = []
         grouped: dict[tuple[int, int, int], list[dict[str, Any]]] = {}
@@ -842,7 +847,7 @@ class AutoHarvester:
             add_detection(canonical_button_label(phrase), group)
 
         full_text = " ".join(item["text"] for item in words)
-        return detections, full_text, "available"
+        return result(detections, full_text, "available", words)
 
     def _ocr_regions(self, image: Image.Image) -> tuple[list[dict[str, Any]], str]:
         regions, _full_text, status = self._ocr_scan(image)
@@ -860,12 +865,13 @@ class AutoHarvester:
         except Exception as exc:
             raise RuntimeError("Captured screen image could not be decoded.") from exc
 
-        regions, full_text, ocr_status = self._ocr_scan(image)
+        regions, full_text, ocr_status, raw_regions = self._ocr_scan(image, include_words=True)
         for region in regions:
             region["template_score"] = self._template_score(instance_id, image, region)
         return {
             "image": image,
             "regions": regions,
+            "raw_regions": raw_regions[:500],
             "text": full_text,
             "ocr_status": ocr_status,
             "fingerprint": _fingerprint(image),
