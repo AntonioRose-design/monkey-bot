@@ -24,7 +24,7 @@ _EXCLUDED_NAMES = {
 
 def character_key(instance_id: str, game_state: str, character_name: str) -> str:
     """Stable id across rescans of the same LDPlayer login."""
-    identity = f"{instance_id.strip()}|{game_state.strip().casefold()}|{character_name.strip().casefold()}"
+    identity = f"{instance_id.strip()}|{game_state.strip()}|{character_name.strip()}"
     return str(uuid5(NAMESPACE_URL, "monkey-bot-character:" + identity))
 
 
@@ -165,7 +165,7 @@ def parse_character_cards(data: dict[str, Any], width: int, height: int, image=N
         if not re.search(r"[A-Za-z]", name) or _norm(name) in _EXCLUDED_NAMES:
             incomplete.append(state)
             continue
-        identity = (state.casefold(), name.casefold())
+        identity = (state, name)
         if identity in used_names:
             continue
         used_names.add(identity)
@@ -237,6 +237,7 @@ class CharacterSwitcher:
             parsed.update({
                 "image": image,
                 "fingerprint": _fingerprint(image),
+                "ocr_data": data,
                 "ocr_available": True,
             })
             return parsed
@@ -326,7 +327,7 @@ class CharacterSwitcher:
                 inspection["image"],
             )
             for card in parsed["cards"]:
-                identity = (card["game_state"].casefold(), card["character_name"].casefold())
+                identity = (card["game_state"], card["character_name"])
                 if identity not in discovered:
                     clean = {key: value for key, value in card.items() if not key.startswith("_")}
                     discovered[identity] = clean
@@ -340,12 +341,17 @@ class CharacterSwitcher:
             raise RuntimeError("Discovery did not reach the New Character sentinel; the list was not treated as complete.")
         if not discovered:
             raise RuntimeError("No complete character cards were OCR-confirmed on Manage Char.")
-        return sorted(discovered.values(), key=lambda item: item["sort_order"])
+        ordered = list(discovered.values())
+        for index, character in enumerate(ordered):
+            character["sort_order"] = index
+        return ordered
 
     @staticmethod
     def _ocr_data_from_inspection(inspection: dict) -> dict[str, Any]:
-        # Re-run Tesseract to retain arbitrary text/word boxes; button-only OCR
-        # regions cannot reliably identify user-created character names.
+        # Preserve the full arbitrary-text OCR word boxes from the live capture;
+        # button-only OCR regions cannot identify user-created character names.
+        if inspection.get("ocr_data") is not None:
+            return inspection["ocr_data"]
         import pytesseract
         from pytesseract import Output
         from .auto_harvester import AutoHarvester
@@ -386,7 +392,7 @@ class CharacterSwitcher:
                 matches = [
                     card for card in parsed["cards"]
                     if card["game_state"].casefold() == target_state.casefold()
-                    and card["character_name"].casefold() == target_name.casefold()
+                    and card["character_name"] == target_name
                 ]
                 if len(matches) > 1:
                     raise RuntimeError("Character switch stopped: the exact State and Character Name matched more than one card.")
@@ -416,7 +422,7 @@ class CharacterSwitcher:
             fresh_matches = [
                 card for card in fresh_parsed["cards"]
                 if card["game_state"].casefold() == target_state.casefold()
-                and card["character_name"].casefold() == target_name.casefold()
+                and card["character_name"] == target_name
             ]
             if len(fresh_matches) != 1:
                 raise RuntimeError("Character switch stopped: fresh OCR did not uniquely re-verify the target card.")
