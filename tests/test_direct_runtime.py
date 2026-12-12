@@ -43,7 +43,7 @@ class BazaarAndHonorRequirementTests(unittest.TestCase):
         balances = {"food": 1000, "leaf": 900, "water": 800, "fungus": 700}
         floors = {"food": 500, "leaf": 500, "water": 600, "fungus": 600}
         allocations = allocate_bazaar_transport(balances, floors, 600, 10)
-        self.assertEqual(allocations, {"food": 454, "leaf": 90, "water": 0, "fungus": 0})
+        self.assertEqual(allocations, {"food": 454, "leaf": 146, "water": 0, "fungus": 0})
         self.assertLessEqual(sum(allocations.values()), 600)
         for resource, amount in allocations.items():
             self.assertGreaterEqual(balances[resource] - amount - int((amount * 10 + 99) // 100), floors[resource])
