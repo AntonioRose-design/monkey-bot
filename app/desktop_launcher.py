@@ -120,6 +120,7 @@ import urllib.request
 from urllib.parse import quote
 
 from .process_utils import popen_hidden, run_hidden
+from .beta_auth import DEFAULT_BETA_ACCESS_KEY
 
 HOST = "127.0.0.1"
 PORT = 8000
@@ -263,7 +264,11 @@ def _ensure_local_desktop_auth(root: Path) -> dict[str, str]:
         if not value:
             value = str(stored.get(name, "") or "").strip()
         if not value:
-            value = secrets.token_urlsafe(48)
+            value = (
+                DEFAULT_BETA_ACCESS_KEY
+                if name == "MONKEY_BOT_BETA_ACCESS_KEY"
+                else secrets.token_urlsafe(48)
+            )
         os.environ[name] = value
         credentials[name] = value
 
@@ -307,10 +312,25 @@ def _configure_environment(root: Path) -> str:
     return os.environ["MONKEY_BOT_API_TOKEN"]
 
 
-def _port_is_open() -> bool:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as connection:
-        connection.settimeout(0.35)
-        return connection.connect_ex((HOST, PORT)) == 0
+def _bind_available_local_port(start_port: int = 8000, end_port: int = 8010) -> tuple[int, socket.socket]:
+    """Claim the first free loopback port in the supported desktop range."""
+    last_error: OSError | None = None
+    for candidate in range(start_port, end_port + 1):
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            # Keep the socket open and pass it directly to Uvicorn, eliminating
+            # the race between checking a free port and starting the API server.
+            listener.bind((HOST, candidate))
+            listener.listen(128)
+            listener.setblocking(False)
+            return candidate, listener
+        except OSError as exc:
+            last_error = exc
+            listener.close()
+    raise RuntimeError(
+        f"No available local MonkeyBot port in range {start_port}-{end_port}: "
+        f"{last_error or 'no ports available'}"
+    )
 
 
 def _wait_for_api(timeout_seconds: float = 25.0) -> None:
@@ -397,6 +417,7 @@ def _launch_browser_fallback(url: str, root: Path) -> None:
 
 
 def run_desktop() -> int:
+    global PORT, BASE_URL
     root = repository_root()
     root.mkdir(parents=True, exist_ok=True)
     if _relaunch_with_preferred_pythonw(root):
@@ -414,12 +435,6 @@ def run_desktop() -> int:
         message = "MonkeyBot Desktop is a Windows-only desktop launcher."
         _show_error(message, log_path)
         return 2
-    if _port_is_open():
-        message = "Port 8000 is already in use. Close the other local Monkey Bot server, then start Desktop again."
-        logging.error(message)
-        _show_error(message, log_path)
-        return 3
-
     commit_hash, update_status = _auto_update_repository(root, timeout_seconds=5.0)
     os.environ["MONKEY_BOT_DESKTOP_COMMIT"] = commit_hash
     os.environ["MONKEY_BOT_DESKTOP_UPDATE_STATUS"] = update_status
@@ -430,10 +445,19 @@ def run_desktop() -> int:
     _ensure_desktop_shortcut(root)
 
     token = _configure_environment(root)
-    app_url = desktop_url(token)
+    listener: socket.socket | None = None
+    server = None
+    server_thread: threading.Thread | None = None
 
     try:
         import uvicorn
+
+        PORT, listener = _bind_available_local_port(8000, 8010)
+        BASE_URL = f"http://{HOST}:{PORT}"
+        os.environ["MONKEY_BOT_PORT"] = str(PORT)
+        app_url = desktop_url(token)
+        logging.info("Local MonkeyBot API selected port %s", PORT)
+
         config = uvicorn.Config(
             "app.main:app",
             host=HOST,
@@ -445,7 +469,10 @@ def run_desktop() -> int:
         )
         server = uvicorn.Server(config)
         server_thread = threading.Thread(
-            target=server.run, name="monkey-bot-api", daemon=True
+            target=server.run,
+            kwargs={"sockets": [listener]},
+            name="monkey-bot-api",
+            daemon=True,
         )
         server_thread.start()
         _wait_for_api()
@@ -490,12 +517,15 @@ def run_desktop() -> int:
         return 0
     except Exception as exc:
         logging.exception("MonkeyBot Desktop failed to start.")
-        try:
-            server.should_exit = True  # type: ignore[possibly-undefined]
-        except Exception:
-            pass
         _show_error(str(exc), log_path)
         return 1
+    finally:
+        if server is not None:
+            server.should_exit = True
+        if server_thread is not None and server_thread.is_alive():
+            server_thread.join(timeout=8)
+        if listener is not None:
+            listener.close()
 
 
 if __name__ == "__main__":

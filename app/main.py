@@ -2,8 +2,10 @@
 from datetime import datetime, timezone, timedelta
 import asyncio
 import hashlib
+import json
 import secrets
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
@@ -31,12 +33,80 @@ from .execution_logs import record_execution_log
 from .auto_harvester import AutoHarvester
 from .rotation_scheduler import rotation_scheduler
 from .ui_brain import router as ui_brain_router
-from .beta_auth import router as beta_auth_router, is_authorized_bearer
+from .beta_auth import DEFAULT_BETA_ACCESS_KEY, router as beta_auth_router, is_authorized_bearer
 from .character_switcher import CharacterSwitcher, character_key
 
 
 _STARTUP_DISCOVERY_ATTEMPTED = False
 harvester = AutoHarvester()
+_DESKTOP_AUTH_FILE = Path(__file__).resolve().parents[1] / "data" / "desktop_auth.json"
+
+
+def _bootstrap_desktop_auth() -> dict[str, str]:
+    """Ensure local API auth works even when Uvicorn is launched without a .env file."""
+    auth_path = Path(_DESKTOP_AUTH_FILE)
+    data_dir = auth_path.parent
+    data_dir.mkdir(parents=True, exist_ok=True)
+    stored: dict[str, object] = {}
+    try:
+        loaded = json.loads(auth_path.read_text(encoding="utf-8"))
+        if isinstance(loaded, dict):
+            stored = loaded
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError, TypeError) as exc:
+        logging.getLogger(__name__).warning(
+            "Local desktop auth file could not be read; regenerating auth values: %s", exc
+        )
+
+    session_secret = (
+        os.getenv("MONKEY_BOT_SESSION_SECRET", "").strip()
+        or str(stored.get("MONKEY_BOT_SESSION_SECRET", "") or "").strip()
+        or secrets.token_urlsafe(48)
+    )
+    beta_access_key = (
+        os.getenv("MONKEY_BOT_BETA_ACCESS_KEY", "").strip()
+        or str(stored.get("MONKEY_BOT_BETA_ACCESS_KEY", "") or "").strip()
+        or DEFAULT_BETA_ACCESS_KEY
+    )
+    credentials = {
+        "MONKEY_BOT_SESSION_SECRET": session_secret,
+        "MONKEY_BOT_BETA_ACCESS_KEY": beta_access_key,
+    }
+    os.environ.update(credentials)
+
+    temporary_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            newline="\n",
+            dir=data_dir,
+            prefix=".desktop-auth-",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            temporary_path = Path(handle.name)
+            json.dump({"version": 1, **credentials}, handle, indent=2)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary_path, auth_path)
+        try:
+            os.chmod(auth_path, 0o600)
+        except OSError:
+            pass
+    except OSError as exc:
+        if temporary_path is not None:
+            try:
+                temporary_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        raise RuntimeError(
+            f"Could not persist local authentication credentials in {auth_path}: {exc}"
+        ) from exc
+    return credentials
+
 
 class UTF8StaticFiles(StaticFiles):
     """Serve static HTML and JavaScript with an explicit UTF-8 charset."""
@@ -131,6 +201,7 @@ app.add_middleware(
 @app.on_event('startup')
 def startup():
     global _STARTUP_DISCOVERY_ATTEMPTED
+    _bootstrap_desktop_auth()
     initialize_database()
     # Discovery is best-effort and runs once per server process. TestClient can
     # start the same app repeatedly inside one test process; rescanning Windows
