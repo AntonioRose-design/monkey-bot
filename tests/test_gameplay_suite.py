@@ -11,6 +11,7 @@ from app.gameplay_suite import (
     parse_reserve_bars,
     parse_shard_inventory,
     parse_shield_inventory,
+    reserve_floor_violations,
     select_owned_shield,
 )
 
@@ -102,6 +103,19 @@ class GameplaySuiteParsingTests(unittest.TestCase):
         self.assertFalse(loot_requirements_verified("Loot Requirements\n✓ Power\n☐ Troop level"))
         self.assertFalse(loot_requirements_verified("Loot Requirements\n✓ Power\nTroop level"))
         self.assertFalse(loot_requirements_verified("No requirements shown"))
+
+    def test_loot_requirements_accept_escaped_line_breaks_but_fail_closed_on_unchecked_rows(self):
+        self.assertTrue(loot_requirements_verified(r"Loot Requirements\n✓ Power\n✓ Troop level"))
+        self.assertFalse(loot_requirements_verified(r"Loot Requirements\n✓ Power\nTroop level"))
+
+    def test_mantis_reserve_preflight_requires_visible_stamina_and_ap_above_floors(self):
+        below = reserve_floor_violations("Stamina 29/120 AP: 20/30")
+        self.assertEqual(len(below), 1)
+        self.assertIn("Stamina 29", below[0])
+        self.assertEqual(reserve_floor_violations("Stamina 30/120 AP: 20/30"), [])
+        missing = reserve_floor_violations("Stamina unknown AP unknown")
+        self.assertEqual(len(missing), 2)
+        self.assertEqual(reserve_floor_violations("Stamina unknown AP unknown", {"enabled": False}), [])
 
     def test_outbound_combat_or_scout_detection_requires_explicit_context(self):
         self.assertTrue(has_outbound_combat_or_scout("Scout march outbound"))
