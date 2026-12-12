@@ -86,6 +86,16 @@ def _sleep_window_active(rules,now_local=None):
     start=start_h*60+start_m;end=end_h*60+end_m
     return start<=current<end if start<end else current>=start or current<end
 
+def next_sleep_start(now_local, start_time):
+    """Return the next local start boundary, including windows starting after midnight."""
+    start_hour,start_minute=map(int,start_time.split(":"))
+    candidate=now_local.replace(
+        hour=start_hour,minute=start_minute,second=0,microsecond=0,
+    )
+    if candidate<=now_local:
+        candidate+=timedelta(days=1)
+    return candidate
+
 def enqueue_due_tasks(current=None):
     current=(current or datetime.now(timezone.utc)).astimezone(timezone.utc); ts=current.isoformat(); count=0
     queued_events=[]
@@ -1612,6 +1622,37 @@ class DirectADBExecutor:
             "taps": taps,
         }
 
+    def _execute_pre_sleep_shield_check(
+        self, task: dict, instance: dict, options: dict,
+        adb_path: str, adb_serial: str,
+    ) -> dict:
+        """Read-only bedtime shield verification; never spends Diamonds or taps."""
+        instance_id=str(instance["id"])
+        inspection=self._capture_inspection(instance_id,adb_path,adb_serial)
+        text=str(inspection.get("text") or "")
+        if has_diamond_purchase_prompt(text):
+            raise RuntimeError("Pre-sleep Shield Check stopped at a monetization prompt.")
+        if not re.search(r"shield|peace protection",text,re.IGNORECASE):
+            record_execution_log(instance_id,"Pre-Sleep Shield Check","ERROR",
+                "No shield status was visible on the current screen; bedtime shield state could not be verified.")
+            raise RuntimeError("Pre-sleep Shield Check could not verify a shield status from live OCR.")
+        remaining=shield_timer_seconds(text)
+        if remaining is None:
+            record_execution_log(instance_id,"Pre-Sleep Shield Check","ERROR",
+                "Shield wording was visible, but no readable expiration timer was found.")
+            raise RuntimeError("Pre-sleep Shield Check could not read the visible shield timer.")
+        minutes=remaining//60
+        level="WARN" if remaining<=15*60 else "SUCCESS"
+        record_execution_log(instance_id,"Pre-Sleep Shield Check",level,
+            f"Read-only shield check verified {minutes} minute(s) remaining. No control was tapped and no Diamonds were spent.")
+        return {
+            "executor":"windows_adb_pre_sleep_shield_check",
+            "verified":True,
+            "shield_seconds_remaining":remaining,
+            "tap_count":0,
+            "taps":[],
+        }
+
     def _execute_train_ants(
         self, task: dict, instance: dict, options: dict, stop_event,
         adb_path: str, adb_serial: str,
@@ -1700,6 +1741,12 @@ class DirectADBExecutor:
         record_execution_log(instance_id, CATALOG[routine_key][0], "INFO",
             f"Direct Windows ADB execution started on confirmed serial {adb_serial}.")
         self._brain_preflight(instance_id, adb_path, adb_serial, routine_key)
+        try:
+            task_payload=json.loads(task.get("payload_json") or "{}")
+        except (ValueError,TypeError):
+            task_payload={}
+        if routine_key=="shield" and task_payload.get("source")=="pre_sleep_sweep":
+            return self._execute_pre_sleep_shield_check(task,instance,options,adb_path,adb_serial)
         if routine_key == "daily_quest":
             return self._execute_daily_quest(task, instance, options, stop_event, adb_path, adb_serial)
         if routine_key == "train_ants":
@@ -1878,8 +1925,14 @@ def _claim_direct_task(task_id: str, agent_id: str) -> dict | None:
             db.execute("UPDATE automation_tasks SET status='blocked',last_error=?,updated_at=? WHERE id=?",
                        ("Routine is disabled or its profile is missing.", ts, task_id))
             return None
+        try:
+            task_payload=json.loads(task["payload_json"] or "{}")
+        except (ValueError,TypeError):
+            task_payload={}
+        pre_sleep_task=task_payload.get("source")=="pre_sleep_sweep"
         last = parse(profile["last_run_at"])
-        if last and current < last + timedelta(hours=int(profile["cooldown_hours"])):
+        if (not pre_sleep_task and last
+                and current < last + timedelta(hours=int(profile["cooldown_hours"]))):
             db.execute("UPDATE automation_tasks SET status='blocked',last_error=?,updated_at=? WHERE id=?",
                        ("Routine cooldown has not elapsed.", ts, task_id))
             return None
@@ -1908,9 +1961,18 @@ def _finish_direct_task(task_id: str, context: dict, result: dict) -> None:
     ts = datetime.now(timezone.utc).isoformat()
     task = context["task"]
     with connect() as db:
+        try:
+            original_payload=json.loads(task.get("payload_json") or "{}")
+        except (ValueError,TypeError):
+            original_payload={}
+        completed_payload={"source":"windows_adb_executor","result":result}
+        # Keep the daily idempotency marker after the task finishes.
+        if original_payload.get("pre_sleep_sweep_date"):
+            completed_payload["pre_sleep_sweep_date"]=original_payload["pre_sleep_sweep_date"]
+            completed_payload["origin"]="pre_sleep_sweep"
         db.execute("""UPDATE automation_tasks SET status='completed',completed_at=?,updated_at=?,
             claimed_by=NULL,claimed_at=NULL,lease_expires_at=NULL,payload_json=? WHERE id=?""",
-            (ts, ts, json.dumps({"source": "windows_adb_executor", "result": result}), task_id))
+            (ts, ts, json.dumps(completed_payload), task_id))
         db.execute("""UPDATE nest_routine_profiles SET last_run_at=?,last_status='completed',updated_at=?
             WHERE nest_id=? AND routine_key=?""",
             (ts, ts, task["nest_id"], task["routine_key"]))
@@ -2017,12 +2079,11 @@ class DirectRuntimeManager:
                     sleep = rules.get("daily_sleep_window", {})
                     bedtime = rules.get("pre_sleep_sweep", {})
                     if bedtime.get("enabled") and sleep.get("enabled"):
-                        start_hour, start_minute = map(int, sleep["start_time"].split(":"))
-                        sleep_start = local_now.replace(hour=start_hour, minute=start_minute, second=0, microsecond=0)
+                        sleep_start = next_sleep_start(local_now, sleep["start_time"])
                         lead = int(bedtime.get("lead_minutes", 5))
                         sweep_start = sleep_start - timedelta(minutes=lead)
                         if sweep_start <= local_now < sleep_start:
-                            marker = local_now.strftime("%Y-%m-%d")
+                            marker = sleep_start.date().isoformat()
                             seen = db.execute("""SELECT id FROM automation_tasks WHERE instance_id=?
                                 AND payload_json LIKE ? LIMIT 1""",
                                 (instance_id, "%pre_sleep_sweep_date%" + marker + "%")).fetchone()
@@ -2032,9 +2093,6 @@ class DirectRuntimeManager:
                                         FROM nest_routine_profiles WHERE nest_id=? AND routine_key=?""",
                                         (nest_id, sweep_key)).fetchone()
                                     if not rule or not rule["enabled"]:
-                                        continue
-                                    last = parse(rule["last_run_at"])
-                                    if last and datetime.now(timezone.utc) < last + timedelta(hours=int(rule["cooldown_hours"])):
                                         continue
                                     active = db.execute("""SELECT id FROM automation_tasks
                                         WHERE instance_id=? AND routine_key=?
@@ -2059,9 +2117,16 @@ class DirectRuntimeManager:
                     if candidates:
                         order = routine_order_for_profile(db, nest_id)
                         rank = {key: index for index, key in enumerate(order)}
-                        task = sorted(candidates, key=lambda item: (
-                            rank.get(item["routine_key"], len(rank)), item["created_at"], item["id"]
-                        ))[0]
+                        def _task_priority(item):
+                            try:
+                                task_payload=json.loads(item["payload_json"] or "{}")
+                            except (ValueError,TypeError):
+                                task_payload={}
+                            if task_payload.get("source")=="pre_sleep_sweep":
+                                sweep_rank={"gather_resources":0,"shield":1}
+                                return (0,sweep_rank.get(item["routine_key"],2),item["created_at"],item["id"])
+                            return (1,rank.get(item["routine_key"],len(rank)),item["created_at"],item["id"])
+                        task = sorted(candidates, key=_task_priority)[0]
                     else:
                         task = None
                 for sweep_key in bedtime_events:
