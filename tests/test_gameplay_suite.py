@@ -1,0 +1,104 @@
+import unittest
+
+from fastapi import HTTPException
+
+from app.automation import PEACE_SHIELD_DURATIONS, safe_options
+from app.gameplay_suite import (
+    explicit_owned_egg_count,
+    has_outbound_combat_or_scout,
+    parse_march_queue,
+    parse_reserve_bars,
+    parse_shard_inventory,
+    parse_shield_inventory,
+    select_owned_shield,
+)
+
+
+class GameplaySuiteParsingTests(unittest.TestCase):
+    def test_peace_shields_are_the_six_verified_durations_with_charged_eight_hour_first(self):
+        self.assertEqual(
+            PEACE_SHIELD_DURATIONS,
+            (
+                "8-Hour Charged Peace Shield",
+                "2-Hour Peace Shield",
+                "8-Hour Peace Shield",
+                "10-Hour Peace Shield",
+                "24-Hour Peace Shield",
+                "3-Day Peace Shield",
+            ),
+        )
+        self.assertFalse(any("12-Hour" in value for value in PEACE_SHIELD_DURATIONS))
+
+    def test_shield_inventory_reads_only_explicit_owned_counts(self):
+        inventory = parse_shield_inventory(
+            "8-Hour Charged Peace Shield x 1\n"
+            "2-Hour Peace Shield x 2\n"
+            "24-Hour Peace Shield qty: 3\n"
+            "12-Hour Peace Shield x 99"
+        )
+        self.assertEqual(inventory["8-Hour Charged Peace Shield"], 1)
+        self.assertEqual(inventory["2-Hour Peace Shield"], 2)
+        self.assertEqual(inventory["24-Hour Peace Shield"], 3)
+        self.assertNotIn("12-Hour Peace Shield", inventory)
+        self.assertEqual(inventory["10-Hour Peace Shield"], 0)
+
+    def test_shield_selection_uses_priority_and_falls_back_to_owned_items(self):
+        inventory = {name: 0 for name in PEACE_SHIELD_DURATIONS}
+        inventory["2-Hour Peace Shield"] = 1
+        inventory["8-Hour Peace Shield"] = 1
+        self.assertEqual(select_owned_shield(PEACE_SHIELD_DURATIONS, inventory), "8-Hour Peace Shield")
+        inventory["8-Hour Charged Peace Shield"] = 1
+        self.assertEqual(select_owned_shield(PEACE_SHIELD_DURATIONS, inventory), "8-Hour Charged Peace Shield")
+        self.assertIsNone(select_owned_shield(PEACE_SHIELD_DURATIONS, {name: 0 for name in PEACE_SHIELD_DURATIONS}))
+
+    def test_invalid_shield_priority_and_12_hour_shield_are_rejected(self):
+        with self.assertRaises(HTTPException):
+            safe_options("shield", {"shield_priority": ["12-Hour Peace Shield"]})
+        with self.assertRaises(HTTPException):
+            safe_options("shield", {"shield_priority": ["2-Hour Peace Shield", "2-Hour Peace Shield"]})
+
+    def test_live_march_counter_is_only_accepted_for_one_to_five_slots(self):
+        self.assertEqual(
+            parse_march_queue("Marches 3/5"),
+            {"active_marches": 3, "max_marches": 5, "available_marches": 2},
+        )
+        self.assertEqual(
+            parse_march_queue("2/3 active marches"),
+            {"active_marches": 2, "max_marches": 3, "available_marches": 1},
+        )
+        self.assertIsNone(parse_march_queue("Marches 6/6"))
+        self.assertIsNone(parse_march_queue("2/5"))
+        self.assertIsNone(parse_march_queue("Marches 5/4"))
+
+    def test_stamina_and_ap_bars_preserve_current_and_maximum(self):
+        self.assertEqual(
+            parse_reserve_bars("Stamina 120/120   AP: 18/30"),
+            {
+                "stamina": {"current": 120, "maximum": 120},
+                "ap": {"current": 18, "maximum": 30},
+            },
+        )
+        self.assertIsNone(parse_reserve_bars("Stamina unknown AP unknown")["stamina"])
+        self.assertIsNone(parse_reserve_bars("Stamina unknown AP unknown")["ap"])
+
+    def test_treasure_requires_all_seven_map_shards(self):
+        complete = "M1 x1 M2 x1 M3 x1 M4 x2 M5 x1 M6 x3 M7 x1"
+        parsed = parse_shard_inventory(complete)
+        self.assertTrue(all(parsed[f"M{i}"] >= 1 for i in range(1, 8)))
+        missing = parse_shard_inventory("M1 x1 M2 x1 M3 x1 M4 x2 M6 x3 M7 x1")
+        self.assertFalse(all(missing[f"M{i}"] >= 1 for i in range(1, 8)))
+
+    def test_owned_egg_count_requires_supported_duration_and_explicit_quantity(self):
+        self.assertEqual(explicit_owned_egg_count("2h Egg x 4", "2h"), 4)
+        self.assertEqual(explicit_owned_egg_count("4h owned 2", "4h"), 2)
+        self.assertEqual(explicit_owned_egg_count("8h Egg x 0", "8h"), 0)
+        self.assertEqual(explicit_owned_egg_count("24h Egg x 10", "24h"), 0)
+
+    def test_outbound_combat_or_scout_detection_requires_explicit_context(self):
+        self.assertTrue(has_outbound_combat_or_scout("Scout march outbound"))
+        self.assertTrue(has_outbound_combat_or_scout("Attack is marching to target"))
+        self.assertFalse(has_outbound_combat_or_scout("Gathering resources 2/5"))
+
+
+if __name__ == "__main__":
+    unittest.main()
