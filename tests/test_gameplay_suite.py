@@ -127,6 +127,7 @@ class GameplaySuiteParsingTests(unittest.TestCase):
 class HatcheryFakeExecutor:
     def __init__(self):
         self.active_tab = None
+        self.visited_tabs = set()
         self.remaining = {"Basic Hatch": 5, "Regal Hatch": 1, "Superior Hatch": 1}
         self.free_taps = {"Basic Hatch": 0, "Regal Hatch": 0, "Superior Hatch": 0}
 
@@ -138,7 +139,7 @@ class HatcheryFakeExecutor:
 
     def _best_region(self, inspection, labels):
         for label in labels:
-            if label in self.remaining and self.active_tab is None:
+            if label in self.remaining and label not in self.visited_tabs:
                 return {"label": label}
             if label == "Free Hatch" and self.active_tab and self.remaining[self.active_tab] > 0:
                 return {"label": "Free Hatch"}
@@ -149,6 +150,7 @@ class HatcheryFakeExecutor:
         taps.append({"label": label})
         if label in self.remaining:
             self.active_tab = label
+            self.visited_tabs.add(label)
         elif label == "Free Hatch":
             self.remaining[self.active_tab] -= 1
             self.free_taps[self.active_tab] += 1
