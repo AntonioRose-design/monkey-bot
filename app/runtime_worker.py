@@ -2215,6 +2215,18 @@ class DirectADBExecutor:
             raise RuntimeError(
                 f"Bazaar {resource}: entered amount did not OCR-verify as {amount:,}; dispatch blocked."
             )
+        # Dismiss the on-screen numeric keyboard before locating the next row.
+        result = run_hidden(
+            [adb_path, "-s", serial, "shell", "input", "keyevent", "4"],
+            capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=8, check=False,
+        )
+        if result.returncode != 0:
+            raise RuntimeError(f"Bazaar {resource}: keyboard dismissal failed; dispatch blocked.")
+        updated = self._capture_inspection(instance_id, adb_path, adb_serial)
+        verified_field = self._bazaar_amount_field(updated, resource)
+        if verified_field is None or parse_compact_amount(str(verified_field.get("label") or "")) != amount:
+            raise RuntimeError(f"Bazaar {resource}: value changed or the amount form closed when dismissing the keyboard.")
         return updated
 
     def _execute_supply_caravan(
