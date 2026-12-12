@@ -155,6 +155,44 @@ class RoutineMatrixUpgradeTests(unittest.TestCase):
         self.assertEqual(response.status_code, 409, response.text)
         self.assertIn("Network Guard", response.json()["detail"])
 
+    def test_blocked_run_now_result_persists_needs_teach_diagnostic(self):
+        instance_id = self.create_online_ldplayer()
+        with patch("app.runtime_worker.run_direct_routine_once", return_value={
+            "instance_id": instance_id, "active": False, "mode": "agent_queue", "queued": True,
+        }):
+            response = self.client.post(
+                "/api/routines/daisy/run-now",
+                json={"instance_id": instance_id},
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        task_id = response.json()["task_id"]
+
+        from app.runtime_worker import _block_direct_task, _claim_direct_task
+
+        context = _claim_direct_task(task_id, "routine-matrix-test-agent")
+        self.assertIsNotNone(context)
+        _block_direct_task(task_id, "Button Not Found: Collect button region was not visible.", apply_cooldown=False)
+
+        status_response = self.client.get(
+            "/api/instances/" + instance_id + "/routine-status",
+        )
+        self.assertEqual(status_response.status_code, 200, status_response.text)
+        status = status_response.json()["statuses"]["daisy"]
+        self.assertEqual(status["status"], "blocked")
+        self.assertIn("Button Not Found", status["message"])
+
+    def test_whats_new_mentions_bazaar_beast_den_and_matrix_testing(self):
+        notes = json.loads(
+            (Path(__file__).resolve().parents[1] / "data" / "release_notes.json").read_text(encoding="utf-8")
+        )
+        titles = {card["title"] for card in notes["cards"]}
+        self.assertIn("Bazaar Supply Caravan & Commander Gear Auto-Switcher", titles)
+        self.assertIn("Beast Den — Pets, Quests, Assist Records & Free Contain", titles)
+        self.assertIn("Run Now ▶ Single-Routine Testing", titles)
+        self.assertIn("Per-Instance Live Routine Status Pills", titles)
+        bazaar = next(card for card in notes["cards"] if card["category"] == "COLONY LOGISTICS")
+        self.assertIn("Bazaar — Resource Transport Caravan", bazaar["description"])
+
     def test_matrix_markup_has_search_run_now_and_live_status_controls(self):
         html = (Path(__file__).resolve().parents[1] / "app" / "static" / "index.html").read_text(
             encoding="utf-8",
