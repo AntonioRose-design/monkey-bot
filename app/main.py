@@ -23,6 +23,7 @@ from .automation import router as automation_router, CATALOG, routine_order_for_
 from .emulator_scanner import (
     WINDOWS_ONLY, scan_host_emulators, scan_host_emulators_with_status,
     launch_emulator_instance, launch_ant_legion_for_emulator,
+    find_adb_for_console, resolve_ldplayer_adb_serial,
 )
 from .process_utils import run_hidden
 from .network_guard import refresh_direct_pc_states
@@ -31,6 +32,8 @@ from .auto_harvester import AutoHarvester
 from .rotation_scheduler import rotation_scheduler
 from .ui_brain import router as ui_brain_router
 from .beta_auth import router as beta_auth_router, is_authorized_bearer
+from .character_switcher import CharacterSwitcher, character_key
+
 
 _STARTUP_DISCOVERY_ATTEMPTED = False
 harvester = AutoHarvester()
@@ -213,6 +216,15 @@ class RotationStart(BaseModel):
 
 class RotationPause(BaseModel):
     paused: bool
+
+
+class CharacterRotationUpdate(BaseModel):
+    included_character_ids: list[str] = Field(default_factory=list, max_length=1000)
+
+
+class CharacterIncludeUpdate(BaseModel):
+    include_in_rotation: bool
+
 
 @app.get('/health')
 def health():
@@ -451,6 +463,137 @@ def list_instances():
     return [_instance_response(row) for row in rows]
 
 
+def _character_response(row):
+    return {
+        "id": row["id"],
+        "instance_id": row["instance_id"],
+        "sort_order": int(row["sort_order"]),
+        "game_state": row["game_state"],
+        "character_name": row["character_name"],
+        "queen_level": row["queen_level"],
+        "is_active": bool(row["is_active"]),
+        "include_in_rotation": bool(row["include_in_rotation"]),
+        "discovered_at": row["discovered_at"],
+    }
+
+
+@app.get('/api/instances/{instance_id}/characters')
+def list_instance_characters(instance_id: str):
+    with connect() as db:
+        instance = db.execute("SELECT id FROM android_instances WHERE id=?", (instance_id,)).fetchone()
+        if not instance:
+            raise HTTPException(404, "Android emulator instance not found.")
+        rows = db.execute("""SELECT * FROM instance_characters
+            WHERE instance_id=? ORDER BY sort_order,id""", (instance_id,)).fetchall()
+    return {"instance_id": instance_id, "characters": [_character_response(row) for row in rows]}
+
+
+@app.get('/api/characters')
+def list_all_instance_characters():
+    with connect() as db:
+        rows = db.execute("""SELECT * FROM instance_characters
+            ORDER BY instance_id,sort_order,id""").fetchall()
+    return {"characters": [_character_response(row) for row in rows]}
+
+
+@app.post('/api/instances/{instance_id}/characters/rescan')
+def rescan_instance_characters(instance_id: str):
+    if not WINDOWS_ONLY:
+        raise HTTPException(501, "Live Manage Char. discovery is available only in MonkeyBot Desktop on Windows.")
+    with connect() as db:
+        instance = db.execute("""SELECT id,emulator_engine,emulator_state,status,console_path,
+            emulator_index,endpoint FROM android_instances WHERE id=?""", (instance_id,)).fetchone()
+    if not instance:
+        raise HTTPException(404, "Android emulator instance not found.")
+    if (instance["emulator_engine"] != "LDPlayer" or
+            str(instance["emulator_state"] or "").lower() != "running" or
+            str(instance["status"] or "").lower() != "online"):
+        raise HTTPException(409, "Launch this LDPlayer slot and open the Ant Legion Nest HUD before scanning characters.")
+    try:
+        adb_path = find_adb_for_console(str(instance["console_path"] or ""))
+        adb_serial = resolve_ldplayer_adb_serial(
+            str(instance["console_path"]), int(instance["emulator_index"]),
+            adb_path=adb_path, known_serial=instance["endpoint"], timeout=20,
+        )
+        discovered = CharacterSwitcher().scan_all(instance_id, adb_path, adb_serial)
+    except Exception as exc:
+        logging.getLogger(__name__).exception("Manage Char. scan failed for %s", instance_id)
+        raise HTTPException(409, f"Character discovery stopped safely: {str(exc)[:300]}") from exc
+
+    checked_at = now()
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        previous = db.execute("""SELECT id,game_state,character_name,include_in_rotation
+            FROM instance_characters WHERE instance_id=?""", (instance_id,)).fetchall()
+        includes = {
+            (row["game_state"], row["character_name"]): bool(row["include_in_rotation"])
+            for row in previous
+        }
+        # A deliberate Re-Scan replaces this roster, while preserving the user's
+        # Include in Rotation choice for identities that still exist.
+        db.execute("DELETE FROM instance_characters WHERE instance_id=?", (instance_id,))
+        saved_ids = []
+        for card in discovered:
+            character_id = character_key(instance_id, card["game_state"], card["character_name"])
+            include = includes.get(
+                (card["game_state"], card["character_name"]), True
+            )
+            db.execute("""INSERT INTO instance_characters
+                (id,instance_id,sort_order,game_state,character_name,queen_level,is_active,
+                 include_in_rotation,discovered_at,updated_at)
+                VALUES(?,?,?,?,?,?,?,?,?,?)""", (
+                character_id, instance_id, int(card["sort_order"]), card["game_state"],
+                card["character_name"], card.get("queen_level"), int(bool(card["is_active"])),
+                int(include), checked_at, checked_at,
+            ))
+            saved_ids.append(character_id)
+        rows = db.execute("""SELECT * FROM instance_characters
+            WHERE instance_id=? ORDER BY sort_order,id""", (instance_id,)).fetchall()
+    return {
+        "instance_id": instance_id,
+        "discovered": len(saved_ids),
+        "characters": [_character_response(row) for row in rows],
+        "reached_new_character_sentinel": True,
+    }
+
+
+@app.put('/api/instances/{instance_id}/characters/rotation')
+def update_character_rotation(instance_id: str, payload: CharacterRotationUpdate):
+    selected = list(dict.fromkeys(str(value).strip() for value in payload.included_character_ids if str(value).strip()))
+    with connect() as db:
+        instance = db.execute("SELECT id FROM android_instances WHERE id=?", (instance_id,)).fetchone()
+        if not instance:
+            raise HTTPException(404, "Android emulator instance not found.")
+        existing = db.execute("SELECT id FROM instance_characters WHERE instance_id=?", (instance_id,)).fetchall()
+        valid = {row["id"] for row in existing}
+        unknown = [value for value in selected if value not in valid]
+        if unknown:
+            raise HTTPException(422, "One or more selected characters do not belong to this LDPlayer slot.")
+        db.execute("UPDATE instance_characters SET include_in_rotation=0,updated_at=? WHERE instance_id=?",
+                   (now(), instance_id))
+        if selected:
+            placeholders = ",".join("?" for _ in selected)
+            db.execute(f"""UPDATE instance_characters SET include_in_rotation=1,updated_at=?
+                WHERE instance_id=? AND id IN ({placeholders})""",
+                (now(), instance_id, *selected))
+        rows = db.execute("""SELECT * FROM instance_characters
+            WHERE instance_id=? ORDER BY sort_order,id""", (instance_id,)).fetchall()
+    return {"instance_id": instance_id, "included_count": len(selected),
+            "characters": [_character_response(row) for row in rows]}
+
+
+@app.patch('/api/instances/{instance_id}/characters/{character_id}/include')
+def update_character_include(instance_id: str, character_id: str, payload: CharacterIncludeUpdate):
+    with connect() as db:
+        cursor = db.execute("""UPDATE instance_characters SET include_in_rotation=?,updated_at=?
+            WHERE id=? AND instance_id=?""",
+            (int(payload.include_in_rotation), now(), character_id, instance_id))
+        if cursor.rowcount != 1:
+            raise HTTPException(404, "Character roster entry was not found for this LDPlayer slot.")
+        row = db.execute("SELECT * FROM instance_characters WHERE id=?", (character_id,)).fetchone()
+    return _character_response(row)
+
+
 def _finish_emulator_launch(
     instance_id: str,
     provider: str,
@@ -595,8 +738,69 @@ def launch_instance(instance_id: str, background_tasks: BackgroundTasks):
 
 @app.post('/api/instances/{instance_id}/start-bot')
 def start_instance_bot(instance_id: str):
-    """Start enabled routines for the linked nest or the slot's standalone profile."""
+    """Start ordered character rotation when a saved roster exists; otherwise use the legacy profile."""
     record_execution_log(instance_id, "Bot Control", "INFO", "Start Bot requested; validating profile, network guard, and due routines.")
+    # Launch & Run must use the same ordered character-cycle engine as the
+    # explicit rotation queue. Never let a saved roster fall through to the
+    # older one-account profile path.
+    with connect() as db:
+        roster_instance = db.execute("""SELECT id,name,status,emulator_engine
+            FROM android_instances WHERE id=?""", (instance_id,)).fetchone()
+        if not roster_instance:
+            raise HTTPException(404, 'Android emulator instance not found')
+        roster = db.execute("""SELECT id,include_in_rotation FROM instance_characters
+            WHERE instance_id=? ORDER BY sort_order,id""", (instance_id,)).fetchall()
+    if roster:
+        if roster_instance["emulator_engine"] != "LDPlayer":
+            raise HTTPException(409, "Saved character rosters are supported for LDPlayer slots only.")
+        selected_characters = [item for item in roster if item["include_in_rotation"]]
+        if not selected_characters:
+            raise HTTPException(409, "No characters are included in rotation. Select at least one character in the Fleet roster.")
+        if roster_instance["status"] != "online":
+            raise HTTPException(409, "Launch the emulator and Ant Legion before starting character rotation.")
+        current = datetime.now(timezone.utc)
+        with connect() as db:
+            refresh_direct_pc_states(db)
+            guard = db.execute("SELECT connected,checked_at FROM network_guard_states WHERE instance_id=?",
+                               (instance_id,)).fetchone()
+            checked = datetime.fromisoformat(guard["checked_at"].replace("Z", "+00:00")) if guard else None
+            age = (current-checked).total_seconds() if checked else None
+            if not guard or not guard["connected"] or age is None or age < 0 or age > 90:
+                raise HTTPException(409, "Network Guard is not freshly verified. Character rotation remains paused.")
+        rotation_state = rotation_scheduler.status()
+        if rotation_state.get("active"):
+            existing_ids = {
+                str(item.get("instance_id"))
+                for item in rotation_state.get("slots", [])
+                if item.get("instance_id")
+            }
+            if instance_id in existing_ids:
+                return {
+                    "instance_id": instance_id,
+                    "character_rotation": True,
+                    "character_count": len(selected_characters),
+                    "queued_count": 0,
+                    "execution_started": True,
+                    "status": "running",
+                    "message": "This LDPlayer slot is already participating in the ordered character rotation.",
+                }
+            raise HTTPException(409, "A rotation queue is already active. Stop or reuse that queue before starting another.")
+        try:
+            rotation_scheduler.start([instance_id], max_concurrent_slots=1)
+        except (RuntimeError, ValueError) as exc:
+            raise HTTPException(409, f"Character rotation could not start: {str(exc)[:240]}") from exc
+        record_execution_log(instance_id, "Character Rotation", "SUCCESS",
+            f"Launch & Run started ordered rotation for {len(selected_characters)} selected characters.")
+        return {
+            "instance_id": instance_id,
+            "character_rotation": True,
+            "character_count": len(selected_characters),
+            "queued_count": 0,
+            "execution_started": True,
+            "status": "running",
+            "message": f"Ordered top-to-bottom character rotation started for {len(selected_characters)} selected character(s).",
+        }
+
     current = datetime.now(timezone.utc)
     ts = current.isoformat()
     with connect() as db:
@@ -683,7 +887,25 @@ def start_instance_bot(instance_id: str):
 
 @app.post('/api/instances/{instance_id}/stop-bot')
 def stop_instance_bot(instance_id: str):
-    """Cancel pending work and stop the matching local ADB runtime worker."""
+    """Cancel pending work and stop the local runtime or its active rotation queue."""
+    rotation_queue_stopped = False
+    rotation_state = rotation_scheduler.status()
+    selected_ids = {
+        str(item.get("instance_id"))
+        for item in rotation_state.get("slots", [])
+        if item.get("instance_id")
+    }
+    if rotation_state.get("active") and instance_id in selected_ids:
+        # Rotation uses a shared scheduler thread. Stop that queue before
+        # cancelling tasks, so it cannot advance to another character or
+        # relaunch this slot after an operator requests Stop.
+        rotation_scheduler.stop()
+        rotation_queue_stopped = True
+        with connect() as db:
+            state = db.execute("""SELECT status,emulator_state FROM android_instances
+                WHERE id=?""", (instance_id,)).fetchone()
+        if state and str(state["emulator_state"] or "").lower() != "stopped":
+            raise HTTPException(409, "Character rotation is still stopping safely. No emulator close command was issued; retry Stop after the active action finishes.")
     from .runtime_worker import stop_direct_runtime
     if not stop_direct_runtime(instance_id, timeout=25.0):
         raise HTTPException(409, "The direct ADB worker did not finish its current action; the emulator was not closed.")
@@ -701,10 +923,14 @@ def stop_instance_bot(instance_id: str):
             last_error='Operator stop requested; task lease revoked.'
             WHERE instance_id=? AND status IN ('claimed','running')""", (ts, instance_id)).rowcount
     record_execution_log(instance_id, "Bot Control", "WARN",
-        f"Stop Bot disabled this slot; cancelled {pending} queued task(s) and revoked {active} active lease(s).")
+        f"Stop Bot disabled this slot; cancelled {pending} queued task(s), revoked {active} active lease(s), "
+        + ("and stopped the shared rotation queue." if rotation_queue_stopped else "and stopped its local runtime."))
     return {'instance_id': instance_id, 'cancelled_queued': pending,
-            'revoked_active_leases': active, 'status': 'stopped', 'bot_enabled': False,
-            'message': 'Queued work cancelled and active leases revoked. This does not terminate an external agent process.'}
+            'revoked_active_leases': active, 'rotation_queue_stopped': rotation_queue_stopped,
+            'status': 'stopped', 'bot_enabled': False,
+            'message': ('The shared rotation queue was stopped before pending work was cancelled.'
+                        if rotation_queue_stopped else
+                        'Queued work cancelled and active leases revoked. This does not terminate an external agent process.')}
 
 @app.post('/api/instances/{instance_id}/stop')
 def stop_emulator(instance_id: str):
@@ -721,8 +947,23 @@ def stop_emulator(instance_id: str):
     console = Path(row['console_path'])
     if not console.is_file():
         raise HTTPException(409, 'The owning LDPlayer console executable is missing.')
-    stop_instance_bot(instance_id)
+    stop_result = stop_instance_bot(instance_id)
     harvester.stop(instance_id)
+    with connect() as db:
+        current_state = db.execute("""SELECT status,emulator_state FROM android_instances
+            WHERE id=?""", (instance_id,)).fetchone()
+    if current_state and str(current_state["emulator_state"] or "").lower() == "stopped":
+        record_execution_log(instance_id, 'Emulator Stop', 'SUCCESS',
+            f"Stopped {row['name']} as part of the active rotation shutdown.")
+        return {
+            'instance_id': instance_id,
+            'instance_name': row['name'],
+            'status': 'offline',
+            'emulator_state': 'stopped',
+            'bot_enabled': False,
+            'rotation_queue_stopped': bool(stop_result.get('rotation_queue_stopped')),
+            'message': 'The active rotation was stopped and LDPlayer was already closed cleanly.',
+        }
     try:
         result = run_hidden(
             [str(console), 'quit', '--index', str(int(row['emulator_index']))],

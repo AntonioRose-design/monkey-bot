@@ -23,6 +23,7 @@ from .network_guard import refresh_direct_pc_states
 from .runtime_worker import enqueue_due_tasks, start_direct_runtime, stop_direct_runtime
 from .automation import safe_execution_rules
 from .watchdog import start_watchdog, stop_watchdog
+from .character_switcher import CharacterSwitcher
 
 
 def _parse_time(value: str | None) -> datetime | None:
@@ -48,6 +49,7 @@ class RotationScheduler:
         self._max_slots = 3
         self._slots: dict[str, dict[str, Any]] = {}
         self._active: set[str] = set()
+        self._character_completed: dict[str, list[str]] = {}
         self._cycle = 0
         self._started_at: str | None = None
         self._last_error: str | None = None
@@ -80,6 +82,7 @@ class RotationScheduler:
                 for index, instance_id in enumerate(unique)
             }
             self._active = set()
+            self._character_completed = {instance_id: [] for instance_id in unique}
             self._cycle = 0
             self._started_at = datetime.now(timezone.utc).isoformat()
             self._last_error = None
@@ -295,12 +298,25 @@ class RotationScheduler:
         due: list[float] = []
         for instance_id in ids:
             with connect() as db:
-                assignment = db.execute("""SELECT COALESCE(NULLIF(a.account_reference,''),a.id) AS nest_id
-                    FROM assignments x JOIN accounts a ON a.id=x.account_id
-                    WHERE x.instance_id=? AND x.released_at IS NULL LIMIT 1""", (instance_id,)).fetchone()
-                profile_key = assignment["nest_id"] if assignment else "instance:" + instance_id
-                rows = db.execute("""SELECT last_run_at,cooldown_hours,routine_key
-                    FROM nest_routine_profiles WHERE nest_id=? AND enabled=1""", (profile_key,)).fetchall()
+                characters = db.execute("""SELECT id,include_in_rotation FROM instance_characters
+                    WHERE instance_id=? ORDER BY sort_order,id""",
+                    (instance_id,)).fetchall()
+                if characters:
+                    profile_keys = ["character:" + str(item["id"]) for item in characters if item["include_in_rotation"]]
+                    if profile_keys:
+                        placeholders = ",".join("?" for _ in profile_keys)
+                        rows = db.execute(f"""SELECT last_run_at,cooldown_hours,routine_key
+                            FROM nest_routine_profiles WHERE nest_id IN ({placeholders}) AND enabled=1""",
+                            profile_keys).fetchall()
+                    else:
+                        rows = []
+                else:
+                    assignment = db.execute("""SELECT COALESCE(NULLIF(a.account_reference,''),a.id) AS nest_id
+                        FROM assignments x JOIN accounts a ON a.id=x.account_id
+                        WHERE x.instance_id=? AND x.released_at IS NULL LIMIT 1""", (instance_id,)).fetchone()
+                    profile_key = assignment["nest_id"] if assignment else "instance:" + instance_id
+                    rows = db.execute("""SELECT last_run_at,cooldown_hours,routine_key
+                        FROM nest_routine_profiles WHERE nest_id=? AND enabled=1""", (profile_key,)).fetchall()
             for row in rows:
                 if row["routine_key"] == "in_game_quiz":
                     continue
@@ -340,6 +356,156 @@ class RotationScheduler:
                 bot_enabled=0,updated_at=? WHERE id=?""",
                 (datetime.now(timezone.utc).isoformat(), instance_id))
 
+    def _run_character_roster(
+        self, instance_id: str, row, characters: list[dict], adb_path: str,
+        adb_serial: str, adb_port: int, stop_event: threading.Event, pause_event: threading.Event,
+    ) -> dict:
+        """Run each included character once, top-to-bottom, before advancing."""
+        from .main import harvester
+        switcher = CharacterSwitcher()
+        selected_ids = {str(character["id"]) for character in characters}
+        with self._lock:
+            completed_order = [
+                value for value in self._character_completed.get(instance_id, [])
+                if value in selected_ids
+            ]
+            self._character_completed[instance_id] = list(completed_order)
+        completed_in_cycle: set[str] = set(completed_order)
+        completed_tasks = 0
+        watchdog_started = False
+        console_path = str(row["console_path"])
+        index = int(row["emulator_index"])
+        try:
+            try:
+                harvester.start(instance_id, console_path, index, adb_port, interval_seconds=2.0)
+            except Exception as exc:
+                record_execution_log(instance_id, "Auto-Capture & Learn", "WARN",
+                    f"Automatic template harvesting could not start: {exc}")
+            try:
+                watch = start_watchdog(instance_id, console_path, index, adb_path, adb_serial)
+                watchdog_started = bool(watch.get("active"))
+            except Exception as exc:
+                record_execution_log(instance_id, "Emulator Watchdog", "WARN",
+                    f"Watchdog could not start for this slot: {exc}")
+
+            for position, character in enumerate(characters, start=1):
+                character_id = str(character["id"])
+                if character_id in completed_in_cycle:
+                    continue
+                if stop_event.is_set() or pause_event.is_set():
+                    break
+                label = f'{character["character_name"]} • {character["game_state"]}'
+                record_execution_log(instance_id, "Character Rotation", "INFO",
+                    f"Switching to roster item {position}/{len(characters)}: {label}.")
+                switched = switcher.switch_to(
+                    instance_id, adb_path, adb_serial,
+                    str(character["game_state"]), str(character["character_name"]),
+                )
+                if switched.get("verified") is not True:
+                    raise RuntimeError(f"Character switch did not verify for {label}; later accounts were not attempted.")
+                with connect() as db:
+                    db.execute("""UPDATE instance_characters SET is_active=CASE WHEN id=? THEN 1 ELSE 0 END,
+                        updated_at=? WHERE instance_id=?""",
+                        (character_id, datetime.now(timezone.utc).isoformat(), instance_id))
+                nest_id = "character:" + character_id
+                # A pause requested during the switch leaves this character
+                # active but unfinished; resume will verify it and run its
+                # routines before moving to the next saved roster entry.
+                if stop_event.is_set() or pause_event.is_set():
+                    break
+                enqueue_due_tasks()
+                with connect() as db:
+                    task_rows = db.execute("""SELECT id FROM automation_tasks
+                        WHERE instance_id=? AND nest_id=?
+                          AND status IN ('queued','claimed','running')
+                        ORDER BY created_at,id""", (instance_id, nest_id)).fetchall()
+                    rules_row = db.execute("""SELECT execution_rules_json FROM nest_execution_rules
+                        WHERE nest_id=?""", (nest_id,)).fetchone()
+                    if not rules_row:
+                        rules_row = db.execute("""SELECT execution_rules_json FROM nest_execution_rules
+                            WHERE nest_id='__global__'""").fetchone()
+                try:
+                    import json
+                    char_rules = safe_execution_rules(
+                        json.loads(rules_row["execution_rules_json"] or "{}")
+                    ) if rules_row else safe_execution_rules({})
+                except (ValueError, TypeError):
+                    char_rules = safe_execution_rules({})
+                max_minutes = int(char_rules.get("rotation_limits", {}).get("max_minutes", 30))
+                max_seconds = max(5, min(180, max_minutes)) * 60
+                task_ids = [item["id"] for item in task_rows]
+                if task_ids:
+                    runtime = start_direct_runtime(instance_id)
+                    if not runtime.get("active"):
+                        raise RuntimeError("Windows host-side direct ADB runtime could not start for the active character.")
+                    started = time.monotonic()
+                    idle_since = started
+                    while not stop_event.is_set() and not pause_event.is_set():
+                        elapsed = time.monotonic() - started
+                        if elapsed >= max_seconds:
+                            with connect() as db:
+                                db.execute("""UPDATE automation_tasks SET status='cancelled',updated_at=?,
+                                    last_error='Per-character rotation cap reached before this task was dispatched.'
+                                    WHERE instance_id=? AND nest_id=? AND status='queued'""",
+                                    (datetime.now(timezone.utc).isoformat(), instance_id, nest_id))
+                            record_execution_log(instance_id, "Character Rotation", "WARN",
+                                f"Per-character time cap reached for {label}; unfinished queued work was cancelled.")
+                            break
+                        with connect() as db:
+                            counts = db.execute("""SELECT
+                                SUM(CASE WHEN status IN ('queued','claimed','running') THEN 1 ELSE 0 END) AS active,
+                                SUM(CASE WHEN status='completed' THEN 1 ELSE 0 END) AS completed
+                                FROM automation_tasks WHERE id IN (%s)""" %
+                                ",".join("?" for _ in task_ids), task_ids).fetchone()
+                        active = int(counts["active"] or 0)
+                        if active:
+                            idle_since = time.monotonic()
+                        elif time.monotonic() - idle_since >= 2.0:
+                            break
+                        stop_event.wait(0.5)
+                    if not stop_direct_runtime(instance_id, timeout=25.0):
+                        raise RuntimeError("The direct ADB runtime did not stop cleanly before the next character.")
+                    with connect() as db:
+                        completed_row = db.execute("""SELECT COUNT(*) AS total FROM automation_tasks
+                            WHERE id IN (%s) AND status='completed'""" %
+                            ",".join("?" for _ in task_ids), task_ids).fetchone()
+                    completed_tasks += int(completed_row["total"] or 0)
+                    with connect() as db:
+                        pending_row = db.execute("""SELECT COUNT(*) AS total FROM automation_tasks
+                            WHERE id IN (%s) AND status IN ('queued','claimed','running')""" %
+                            ",".join("?" for _ in task_ids), task_ids).fetchone()
+                    if int(pending_row["total"] or 0):
+                        # A pause/stop or interrupted task must not advance the
+                        # cursor. The next cycle retries this exact character.
+                        break
+                if stop_event.is_set() or pause_event.is_set():
+                    break
+                completed_in_cycle.add(character_id)
+                completed_order.append(character_id)
+                with self._lock:
+                    self._character_completed[instance_id] = list(completed_order)
+                record_execution_log(instance_id, "Character Rotation", "SUCCESS",
+                    f"Finished character {label}; {len(completed_in_cycle)}/{len(characters)} selected character(s) completed in this cycle.")
+            if not stop_direct_runtime(instance_id, timeout=25.0):
+                raise RuntimeError("The direct ADB runtime did not stop cleanly at the end of character rotation.")
+            if len(completed_in_cycle) >= len(characters):
+                with self._lock:
+                    self._character_completed.pop(instance_id, None)
+            return {
+                "completed_in_cycle": completed_order,
+                "selected_count": len(characters),
+                "completed_count": len(completed_in_cycle),
+                "completed_tasks": completed_tasks,
+                "paused": pause_event.is_set(),
+                "stopped": stop_event.is_set(),
+            }
+        finally:
+            if watchdog_started:
+                try:
+                    stop_watchdog(instance_id, timeout=8.0)
+                except Exception:
+                    pass
+
     def _run_slot(self, instance_id: str, stop_event: threading.Event,
                   pause_event: threading.Event, running_slot: int,
                   set_state: Callable) -> dict:
@@ -349,15 +515,37 @@ class RotationScheduler:
             assignment = db.execute("""SELECT COALESCE(NULLIF(a.account_reference,''),a.id) AS nest_id,a.label
                 FROM assignments x JOIN accounts a ON a.id=x.account_id
                 WHERE x.instance_id=? AND x.released_at IS NULL""", (instance_id,)).fetchone()
+            roster_exists = bool(db.execute("""SELECT 1 FROM instance_characters
+                WHERE instance_id=? LIMIT 1""", (instance_id,)).fetchone())
+            characters = [dict(item) for item in db.execute("""SELECT * FROM instance_characters
+                WHERE instance_id=? AND include_in_rotation=1 ORDER BY sort_order,id""",
+                (instance_id,)).fetchall()]
         if not row:
             raise RuntimeError("Selected emulator disappeared from the local registry.")
         if row["emulator_engine"] != "LDPlayer" or row["emulator_index"] is None or not row["console_path"]:
             raise RuntimeError("Rotation supports discovered LDPlayer slots only.")
-        profile_key = assignment["nest_id"] if assignment else "instance:" + instance_id
-        nest_label = assignment["label"] if assignment else row["name"]
+        multi_character = roster_exists
+        if multi_character:
+            profile_keys = ["character:" + str(item["id"]) for item in characters]
+            profile_key = profile_keys[0] if profile_keys else "__no_character_selected__"
+            nest_label = f"{len(characters)} selected game character(s)" if characters else "No characters selected for rotation"
+            if profile_keys:
+                placeholders = ",".join("?" for _ in profile_keys)
+                with connect() as db:
+                    profiles = db.execute(
+                        f"""SELECT * FROM nest_routine_profiles
+                            WHERE nest_id IN ({placeholders}) AND enabled=1""", profile_keys,
+                    ).fetchall()
+            else:
+                profiles = []
+        else:
+            profile_keys = [assignment["nest_id"] if assignment else "instance:" + instance_id]
+            profile_key = profile_keys[0]
+            nest_label = assignment["label"] if assignment else row["name"]
+            with connect() as db:
+                profiles = db.execute("""SELECT * FROM nest_routine_profiles
+                    WHERE nest_id=? AND enabled=1""", (profile_key,)).fetchall()
         with connect() as db:
-            profiles = db.execute("""SELECT * FROM nest_routine_profiles
-                WHERE nest_id=? AND enabled=1""", (profile_key,)).fetchall()
             rules_row=db.execute("SELECT execution_rules_json FROM nest_execution_rules WHERE nest_id=?",(profile_key,)).fetchone()
             if not rules_row:rules_row=db.execute("SELECT execution_rules_json FROM nest_execution_rules WHERE nest_id='__global__'").fetchone()
         try:rules=safe_execution_rules(json.loads(rules_row["execution_rules_json"] or "{}")) if rules_row else safe_execution_rules({})
@@ -411,6 +599,35 @@ class RotationScheduler:
             with connect() as db:
                 db.execute("UPDATE android_instances SET bot_enabled=1,updated_at=? WHERE id=?",
                            (datetime.now(timezone.utc).isoformat(), instance_id))
+            if multi_character:
+                record_execution_log(instance_id, "Character Rotation", "INFO",
+                    f"Starting ordered roster cycle with {len(characters)} selected character(s), top-to-bottom.")
+                roster_result = self._run_character_roster(
+                    instance_id, row, characters, adb_path, adb_serial, adb_port, stop_event, pause_event,
+                )
+                _close_ok = stop_direct_runtime(instance_id, timeout=25.0)
+                if not _close_ok:
+                    raise RuntimeError("Direct ADB runtime could not be stopped before the emulator slot closed.")
+                self._close_ldplayer(instance_id, console_path, index)
+                remaining_values = [
+                    value for value in (self._nest_cooldown_seconds("character:" + str(item["id"]))
+                                        for item in characters)
+                    if value is not None
+                ]
+                remaining = min(remaining_values) if remaining_values else None
+                message = (
+                    f"Character cycle completed {roster_result['completed_count']}/{roster_result['selected_count']} selected character(s); "
+                    f"{roster_result['completed_tasks']} routine task(s) completed."
+                )
+                if pause_event.is_set():
+                    return {"state": "paused", "message": "Character cycle paused after the current verified action.",
+                            "completed_in_cycle": roster_result["completed_in_cycle"]}
+                if stop_event.is_set():
+                    return {"state": "completed", "message": "Character cycle stopped cleanly.",
+                            "completed_in_cycle": roster_result["completed_in_cycle"]}
+                record_execution_log(instance_id, "Character Rotation", "SUCCESS", message)
+                return {"state": "cooldown", "message": message, "cooldown_seconds": remaining,
+                        "completed_in_cycle": roster_result["completed_in_cycle"]}
             queued = enqueue_due_tasks()
             with connect() as db:
                 rotation_tasks = db.execute("""SELECT id FROM automation_tasks

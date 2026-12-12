@@ -265,7 +265,9 @@ class ExecutionRulesUpdate(BaseModel):
     execution_rules:dict[str,Any]
 class RoutineCloneInput(BaseModel):
     source_instance_id:str=Field(min_length=1,max_length=120)
-    target_instance_ids:list[str]=Field(min_length=1,max_length=100)
+    target_instance_ids:list[str]=Field(default_factory=list,max_length=1000)
+    source_nest_id:str|None=Field(default=None,max_length=160)
+    target_nest_ids:list[str]=Field(default_factory=list,max_length=1000)
     confirmed:bool=False
 class PresetApplyInput(BaseModel):
     instance_id:str=Field(min_length=1,max_length=120)
@@ -323,8 +325,19 @@ QUIZ_ANSWER_BANK=Path(__file__).with_name('quiz_answers.json')
 
 def find_nest(db,nest_id):
     row=db.execute("SELECT id,label,account_reference FROM accounts WHERE account_reference=? OR id=? LIMIT 1",(nest_id,nest_id)).fetchone()
-    if not row: raise HTTPException(404,"Nest is not mirrored in Monkey Bot. Mirror the AccountMaster nest first.")
-    return row
+    if row:
+        return row
+    if str(nest_id).startswith("character:"):
+        character_id=str(nest_id).split(":",1)[1]
+        character=db.execute("""SELECT id,game_state,character_name FROM instance_characters
+            WHERE id=? LIMIT 1""",(character_id,)).fetchone()
+        if character:
+            return {
+                "id": "character:"+character["id"],
+                "label": f'{character["character_name"]} • {character["game_state"]}',
+                "account_reference": "character:"+character["id"],
+            }
+    raise HTTPException(404,"Nest profile was not found. Refresh the character roster or mirror the AccountMaster nest first.")
 
 def safe_options(key,supplied):
     supplied=dict(supplied or {})
@@ -806,28 +819,46 @@ def _instance_profile_key(db, instance_id: str, instance_name: str) -> tuple[str
     return key,account
 
 
+def _resolve_clone_profile(db, profile_id: str) -> tuple[str, dict]:
+    value=str(profile_id or "").strip()
+    if value.startswith("character:"):
+        account=find_nest(db,value)
+        return value, {"label":account["label"]}
+    return _instance_profile_key(db,value,"")
+
+
 @router.post("/api/routines/clone")
 def clone_routine_settings(payload:RoutineCloneInput):
-    targets=list(dict.fromkeys(str(value).strip() for value in payload.target_instance_ids if str(value).strip()))
-    if not targets:
-        raise HTTPException(422,"Select at least one destination LDPlayer slot.")
-    if payload.source_instance_id in targets:
-        raise HTTPException(422,"The source slot cannot also be a clone destination.")
+    source_id=payload.source_nest_id or payload.source_instance_id
+    targets=list(dict.fromkeys(
+        str(value).strip() for value in
+        (payload.target_nest_ids if payload.target_nest_ids else payload.target_instance_ids)
+        if str(value).strip()
+    ))
+    if not source_id or not targets:
+        raise HTTPException(422,"Select a source nest profile and at least one destination nest profile.")
+    if source_id in targets:
+        raise HTTPException(422,"The source nest cannot also be a clone destination.")
     with connect() as db:
-        source_key,source_account=_instance_profile_key(db,payload.source_instance_id,"")
+        source_key,source_account=_resolve_clone_profile(db,source_id)
         source=profile_data(db,source_key,source_account)
         target_records=[]
-        for instance_id in targets:
-            target_key,target_account=_instance_profile_key(db,instance_id,"")
-            target_records.append((instance_id,target_key,target_account))
+        for target_id in targets:
+            target_key,target_account=_resolve_clone_profile(db,target_id)
+            if target_key==source_key:
+                raise HTTPException(422,"The source nest cannot also be a clone destination.")
+            target_records.append((target_id,target_key,target_account))
         summary={
+            # Keep the original slot-level response keys for existing clients;
+            # character-aware clients additionally use the *_nest_id fields.
             "source_instance_id":payload.source_instance_id,
+            "source_nest_id":source_id,
             "source_nest":source["nest_label"],
             "routine_count":len(source["routines"]),
             "priority_count":len(source["routine_order"]),
             "execution_rules_included":True,
             "target_count":len(target_records),
-            "targets":[{"instance_id":item[0],"nest_label":item[2]["label"]} for item in target_records],
+            "targets":[{"instance_id":item[0],"nest_id":item[0],"nest_label":item[2]["label"]} for item in target_records],
             "confirmation_required":not payload.confirmed,
         }
         if not payload.confirmed:
@@ -846,10 +877,11 @@ def clone_routine_settings(payload:RoutineCloneInput):
             execution_rules=source["execution_rules"],
         )
         updated=[]
-        for instance_id,target_key,target_account in target_records:
+        for target_id,target_key,target_account in target_records:
             cloned=_persist_routine_profile(db,target_key,target_account,update)
             updated.append({
-                "instance_id":instance_id,
+                "instance_id":target_id,
+                "nest_id":target_id,
                 "nest_label":cloned["nest_label"],
                 "routine_count":cloned["routine_count"],
             })

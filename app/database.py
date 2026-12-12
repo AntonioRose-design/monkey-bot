@@ -28,6 +28,22 @@ CREATE TABLE IF NOT EXISTS android_instances (
  adb_port INTEGER, emulator_state TEXT, console_path TEXT,
  bot_enabled INTEGER NOT NULL DEFAULT 0 CHECK(bot_enabled IN (0,1))
 );
+CREATE TABLE IF NOT EXISTS instance_characters (
+ id TEXT PRIMARY KEY,
+ instance_id TEXT NOT NULL REFERENCES android_instances(id) ON DELETE CASCADE,
+ sort_order INTEGER NOT NULL,
+ game_state TEXT NOT NULL,
+ character_name TEXT NOT NULL,
+ queen_level INTEGER,
+ is_active INTEGER NOT NULL DEFAULT 0 CHECK(is_active IN (0,1)),
+ include_in_rotation INTEGER NOT NULL DEFAULT 1 CHECK(include_in_rotation IN (0,1)),
+ discovered_at TEXT NOT NULL,
+ updated_at TEXT NOT NULL,
+ UNIQUE(instance_id,game_state,character_name)
+);
+CREATE INDEX IF NOT EXISTS ix_instance_characters_order
+ ON instance_characters(instance_id,sort_order);
+
 CREATE TABLE IF NOT EXISTS compute_hosts (
  id TEXT PRIMARY KEY, name TEXT NOT NULL, platform TEXT, architecture TEXT,
  provider TEXT, region TEXT, status TEXT NOT NULL DEFAULT 'planned'
