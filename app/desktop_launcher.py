@@ -117,7 +117,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 from .process_utils import popen_hidden, run_hidden
 from .beta_auth import DEFAULT_BETA_ACCESS_KEY
@@ -125,6 +125,8 @@ from .beta_auth import DEFAULT_BETA_ACCESS_KEY
 HOST = "127.0.0.1"
 PORT = 8000
 BASE_URL = f"http://{HOST}:{PORT}"
+DEFAULT_DISCORD_REDIRECT_URI = "http://127.0.0.1:8000/api/auth/discord/callback"
+DISCORD_CALLBACK_PATH = "/api/auth/discord/callback"
 _WINDOW_ICON_HANDLE = None
 
 
@@ -301,6 +303,8 @@ def _ensure_local_desktop_auth(root: Path) -> dict[str, str]:
 
 def _configure_environment(root: Path) -> str:
     _load_dotenv_environment(root)
+    if not os.environ.get("DISCORD_REDIRECT_URI", "").strip():
+        os.environ["DISCORD_REDIRECT_URI"] = DEFAULT_DISCORD_REDIRECT_URI
     data_dir = root / "data"
     data_dir.mkdir(parents=True, exist_ok=True)
     os.environ["MONKEY_BOT_DB"] = os.environ.get("MONKEY_BOT_DB", "").strip() or str(data_dir / "monkey-bot.sqlite3")
@@ -312,8 +316,24 @@ def _configure_environment(root: Path) -> str:
     return os.environ["MONKEY_BOT_API_TOKEN"]
 
 
+def _desktop_discord_callback_port(redirect_uri: str) -> int | None:
+    """Return the exact local callback port, or None for an externally hosted HTTPS callback."""
+    parsed = urlparse(str(redirect_uri or "").strip())
+    if parsed.scheme != "http" or parsed.hostname not in {"127.0.0.1", "localhost"}:
+        return None
+    if parsed.path != DISCORD_CALLBACK_PATH:
+        raise ValueError("A localhost DISCORD_REDIRECT_URI must end with " + DISCORD_CALLBACK_PATH)
+    try:
+        port = parsed.port or 80
+    except ValueError as exc:
+        raise ValueError("DISCORD_REDIRECT_URI contains an invalid port.") from exc
+    if not 1 <= port <= 65535:
+        raise ValueError("DISCORD_REDIRECT_URI must use a valid TCP port.")
+    return port
+
+
 def _bind_available_local_port(start_port: int = 8000, end_port: int = 8010) -> tuple[int, socket.socket]:
-    """Claim the first free loopback port in the supported desktop range."""
+    """Claim the first free loopback port in the requested range."""
     last_error: OSError | None = None
     for candidate in range(start_port, end_port + 1):
         listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -452,11 +472,17 @@ def run_desktop() -> int:
     try:
         import uvicorn
 
-        PORT, listener = _bind_available_local_port(8000, 8010)
+        configured_redirect_uri = os.environ.get("DISCORD_REDIRECT_URI", "").strip() or DEFAULT_DISCORD_REDIRECT_URI
+        callback_port = _desktop_discord_callback_port(configured_redirect_uri)
+        if callback_port is None:
+            PORT, listener = _bind_available_local_port(8000, 8010)
+        else:
+            # Discord validates redirect_uri byte-for-byte; fail rather than moving
+            # the local callback to a port that was never registered.
+            PORT, listener = _bind_available_local_port(callback_port, callback_port)
         BASE_URL = f"http://{HOST}:{PORT}"
         os.environ["MONKEY_BOT_PORT"] = str(PORT)
-        if not os.environ.get("DISCORD_REDIRECT_URI", "").strip():
-            os.environ["DISCORD_REDIRECT_URI"] = f"http://{HOST}:{PORT}/api/auth/discord/callback"
+        os.environ["DISCORD_REDIRECT_URI"] = configured_redirect_uri
         app_url = desktop_url(token)
         logging.info("Local MonkeyBot API selected port %s", PORT)
 

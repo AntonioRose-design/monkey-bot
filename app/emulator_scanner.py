@@ -859,8 +859,8 @@ def scan_host_emulators_with_status() -> tuple[list[dict[str, Any]], set[str]]:
                 continue
             # emulator-N names the Android console port, while a localhost TCP
             # serial names the ADB transport port. Both map to manager-owned slots.
-            emulator_match = re.fullmatch(r"emulator-(\\d+)", endpoint.casefold())
-            tcp_match = re.fullmatch(r"(?:127\\.0\\.0\\.1|localhost):(\\d+)", endpoint.casefold())
+            emulator_match = re.fullmatch(r"emulator-(\d+)", endpoint.casefold())
+            tcp_match = re.fullmatch(r"(?:127\.0\.0\.1|localhost):(\d+)", endpoint.casefold())
             endpoint_port = (
                 int(emulator_match.group(1)) if emulator_match else
                 int(tcp_match.group(1)) if tcp_match else None
