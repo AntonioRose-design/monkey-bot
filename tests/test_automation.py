@@ -110,7 +110,7 @@ class AutomationTests(unittest.TestCase):
 
     def test_catalog_contains_all_28_safe_defaults(self):
         result=self.client.get("/api/nests/nest-1/routines",headers=self.headers)
-        self.assertEqual(result.status_code,200);self.assertEqual(result.json()["routine_count"],31)
+        self.assertEqual(result.status_code,200);self.assertEqual(result.json()["routine_count"],32)
         by_key={x["routine_key"]:x for x in result.json()["routines"]}
         self.assertTrue(by_key["gather_resources"]["sub_options"]["collection_tile_guard"])
         self.assertEqual(by_key["snail"]["group"],"Ants & Troops")
@@ -140,7 +140,7 @@ class AutomationTests(unittest.TestCase):
             safe_options("alliance_shop", {"max_daily_coin_spend": -1})
 
     def test_arena_and_daily_quest_defaults_and_locked_spend_guards(self):
-        self.assertEqual(len(CATALOG), 31)
+        self.assertEqual(len(CATALOG), 32)
         arena = safe_options("arena", {})
         self.assertTrue(arena["queen_legion_war_enabled"])
         self.assertTrue(arena["specialized_duel_enabled"])
@@ -158,7 +158,7 @@ class AutomationTests(unittest.TestCase):
             safe_options("daily_quest", {"skip_buy_box": False})
 
     def test_four_barracks_options_and_quiz_ocr_confidence_are_validated(self):
-        self.assertEqual(len(CATALOG), 31)
+        self.assertEqual(len(CATALOG), 32)
         train_defaults = safe_options("train_ants", {})
         self.assertEqual(
             train_ants_barracks(train_defaults),
@@ -232,14 +232,14 @@ class AutomationTests(unittest.TestCase):
         url="/api/instances/"+instance["id"]+"/routines"
         initial=self.client.get(url,headers=self.headers)
         self.assertEqual(initial.status_code,200,initial.text)
-        self.assertEqual(initial.json()["routine_count"],31)
+        self.assertEqual(initial.json()["routine_count"],32)
         self.assertEqual(initial.json()["nest_id"],"instance:"+instance["id"])
         with connect() as db:
             persisted=db.execute("SELECT COUNT(*) AS total FROM nest_routine_profiles WHERE nest_id=?",
                                   ("instance:"+instance["id"],)).fetchone()["total"]
             rules=db.execute("SELECT COUNT(*) AS total FROM nest_execution_rules WHERE nest_id=?",
                              ("instance:"+instance["id"],)).fetchone()["total"]
-        self.assertEqual(persisted,31)
+        self.assertEqual(persisted,32)
         self.assertEqual(rules,1)
         saved=self.client.put(url,headers=self.headers,json={"routines":[{
             "routine_key":"daily_login_rewards","enabled":True,"cooldown_hours":6,"sub_options":{}
