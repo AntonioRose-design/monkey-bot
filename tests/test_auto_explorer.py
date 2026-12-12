@@ -6,10 +6,12 @@ from PIL import Image, ImageDraw
 from app.auto_explorer import (
     ARENA_MODES, BUILDING_CATALOG, BUILDING_EXPLORATION_TARGETS,
     BUILDING_INSTANCE_LIMITS, DAILY_QUEST_MILESTONES, DAILY_QUEST_TASKS,
-    COLONY_DRAWER_TARGETS, ALLIANCE_HUB_TARGETS, alliance_coin_purchase_region,
+    COLONY_DRAWER_TARGETS, ALLIANCE_HUB_TARGETS, DRAWER_OPENERS,
+    EXPLORATION_PATHS, alliance_coin_purchase_region,
     EXPLORE_TARGETS, anchor_to_pixel, arena_free_action_region,
     arena_modes_to_run, building_drawer_visible, building_go_region,
     daily_quest_go_region, daily_quest_tasks_to_run, has_buy_box,
+    has_centered_monetization_modal, has_local_spend_hazard,
     has_spend_hazard, milestone_claim_region, normalized_anchor,
     ROUTINE_BUILDING_ROUTES, safe_ocr_region,
 )
@@ -73,6 +75,35 @@ class AutoExplorerTests(unittest.TestCase):
         regions = [region("Diamond", 400, 200), region("Purchase", 500, 200)]
         self.assertTrue(has_spend_hazard("Diamond Purchase", regions))
         self.assertIsNone(safe_ocr_region(960, 540, [region("Quest", 100, 100), *regions], ("Quest",)))
+
+    def test_hud_diamond_balance_and_side_event_icons_do_not_block_safe_navigation(self):
+        regions = [
+            region("Quest", 100, 230, 78, 26),
+            region("Diamond", 810, 10, 72, 24),
+            region("Top-up", 875, 120, 68, 24),
+        ]
+        self.assertFalse(has_centered_monetization_modal(960, 540, regions))
+        self.assertIs(safe_ocr_region(960, 540, regions, ("Quest",)), regions[0])
+
+    def test_target_padding_blocks_nearby_paid_controls_but_not_remote_hud_controls(self):
+        target = region("Quest", 780, 190, 68, 26)
+        nearby_purchase = region("Purchase", 872, 186, 74, 28)
+        self.assertTrue(has_local_spend_hazard(
+            960, 540, [target, nearby_purchase], target, padding=35,
+        ))
+        remote_diamond = region("Diamond", 810, 10, 72, 24)
+        remote_topup = region("Top-up", 875, 120, 68, 24)
+        safe_target = region("Quest", 100, 230, 78, 26)
+        self.assertFalse(has_local_spend_hazard(
+            960, 540, [safe_target, remote_diamond, remote_topup], safe_target,
+        ))
+
+    def test_hierarchical_exploration_routes_open_alliance_quests_and_build_drawer_parents(self):
+        self.assertEqual(EXPLORATION_PATHS["Alliance Help"], ("Alliance", "Alliance Help"))
+        self.assertEqual(EXPLORATION_PATHS["Alliance Shop"], ("Alliance", "Alliance Shop"))
+        self.assertEqual(EXPLORATION_PATHS["Daily Quest"], ("Quests", "Daily Quest"))
+        self.assertIn("Daily Quest", EXPLORE_TARGETS)
+        self.assertIn("Build (0/1)", DRAWER_OPENERS)
 
     def test_go_control_overlapping_hazard_is_rejected(self):
         regions = [
