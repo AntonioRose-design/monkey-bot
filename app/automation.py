@@ -146,6 +146,20 @@ CATALOG={
     "skip_animation":True,
     "block_diamond_spend":True,
 }),
+"evolution_cave_legacy":("Evolution Cave — Legacy","Ants & Troops",{
+    "claim_completed_legacy":True,
+    "make_minimum_resin":100,
+    "resin_production_red_dot_only":True,
+    "legacy_storage_red_dot_only":True,
+    "block_diamond_spend":True,
+}),
+"evolution_cave_odyssey":("Evolution Cave — Odyssey","Ants & Troops",{
+    "auto_mode":True,
+    "odyssey_stamina_cap":26,
+    "claim_odyssey_reward_chest":True,
+    "never_quick_complete":True,
+    "block_svip_card":True,
+}),
 "alliance_hub":("Alliance Hub","World Map & Combat",{"help_all_allies":True,"claim_gift_level_red_dot_only":True}),
 "alliance_shop":("Alliance Shop","World Map & Combat",{"free_claims_enabled":True,"coin_purchase_enabled":False,"coin_purchase_item":"T1 Gear Upgrade Material","max_daily_coin_spend":0}),
 "event_center_sweep":("Event Center Red-Dot Sweep","World Map & Combat",{"regular_events_enabled":True,"holiday_events_enabled":True,"upcoming_events_enabled":True,"collect_free_checkins_only":True,"block_diamond_spend":True}),
@@ -256,11 +270,11 @@ class RoutineRule(BaseModel):
     cooldown_hours:int=Field(default=24,ge=0,le=720)
     sub_options:dict[str,Any]=Field(default_factory=dict)
 class RoutineUpdate(BaseModel):
-    routines:list[RoutineRule]=Field(default_factory=list,max_length=34)
+    routines:list[RoutineRule]=Field(default_factory=list,max_length=36)
     execution_rules:dict[str,Any]|None=None
-    routine_order:list[str]|None=Field(default=None,max_length=34)
+    routine_order:list[str]|None=Field(default=None,max_length=36)
 class RoutineOrderUpdate(BaseModel):
-    routine_order:list[str]=Field(min_length=1,max_length=34)
+    routine_order:list[str]=Field(min_length=1,max_length=36)
 class ExecutionRulesUpdate(BaseModel):
     execution_rules:dict[str,Any]
 class RoutineCloneInput(BaseModel):
@@ -274,8 +288,8 @@ class PresetApplyInput(BaseModel):
     preset_id:str=Field(min_length=1,max_length=80)
 class CustomPresetInput(BaseModel):
     label:str=Field(min_length=2,max_length=60)
-    routines:list[RoutineRule]=Field(min_length=1,max_length=34)
-    routine_order:list[str]=Field(min_length=1,max_length=34)
+    routines:list[RoutineRule]=Field(min_length=1,max_length=36)
+    routine_order:list[str]=Field(min_length=1,max_length=36)
     execution_rules:dict[str,Any]
 class ClaimInput(BaseModel):
     agent_id:str=Field(min_length=1,max_length=120)
@@ -462,6 +476,11 @@ def safe_options(key,supplied):
     if key=="insect_farm":
         if not 1<=merged["max_visit_helps"]<=50:
             raise HTTPException(422,"max_visit_helps must be between 1 and 50")
+    if key=="evolution_cave_legacy":
+        if not 100<=merged["make_minimum_resin"]<=100000:
+            raise HTTPException(422,"make_minimum_resin must be between 100 and 100000")
+    if key=="evolution_cave_odyssey" and merged["odyssey_stamina_cap"]!=26:
+        raise HTTPException(422,"Odyssey stamina cap must remain 26.")
     if key=="in_game_quiz" and merged["minimum_ocr_confidence"] < 0.8:
         raise HTTPException(422,"In-Game Quiz minimum OCR confidence must be at least 0.80.")
     if key=="gather_resources" and (merged["collection_tile_guard"] is not True or merged["skip_occupied_tiles"] is not True):
@@ -496,6 +515,8 @@ def safe_options(key,supplied):
         "dark_cavern":("require_confirmation","avoid_premium_purchases"),
         "in_game_quiz":("verified_answer_lookup_only",),
         "event_center_sweep":("collect_free_checkins_only","block_diamond_spend"),
+        "evolution_cave_legacy":("claim_completed_legacy","resin_production_red_dot_only","legacy_storage_red_dot_only","block_diamond_spend"),
+        "evolution_cave_odyssey":("auto_mode","never_quick_complete","block_svip_card"),
         "arena":("exchange_shop_free_token_only",),
         "daily_quest":("claim_milestone_chests","block_diamond_spend","skip_buy_box"),
     }
@@ -515,7 +536,10 @@ def routine_order_for_profile(db,nest_id):
         if row:
             try:
                 saved=json.loads(row["routine_order_json"] or "[]")
-                if isinstance(saved,list) and len(saved)==len(CATALOG) and len(set(saved))==len(CATALOG) and set(saved)==set(CATALOG): return saved
+                if isinstance(saved,list) and len(saved)==len(set(saved)) and set(saved).issubset(set(CATALOG)):
+                    merged=[key for key in saved if key in CATALOG]
+                    merged.extend(key for key in CATALOG if key not in merged)
+                    return merged
             except (ValueError,TypeError): pass
     return list(CATALOG)
 
