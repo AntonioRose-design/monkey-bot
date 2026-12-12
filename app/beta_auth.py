@@ -274,7 +274,15 @@ def _discord_error_redirect(request: Request, message: str, return_target: str =
 def discord_start(request: Request, return_to: str = ""):
     try:
         client_id, _client_secret, redirect_uri = _discord_config()
-        return_target = _validate_return_target(request, return_to)
+        if os.getenv("MONKEY_BOT_DESKTOP", "").strip() == "1":
+            callback = urlparse(redirect_uri)
+            if _is_loopback_hostname(callback.hostname):
+                desktop_root = urlunparse((callback.scheme, callback.netloc, "/", "", "", ""))
+                return_target = _validate_return_target(request, desktop_root)
+            else:
+                return_target = _validate_return_target(request, return_to)
+        else:
+            return_target = _validate_return_target(request, return_to)
         state = secrets.token_urlsafe(32)
         query = urlencode({
             "client_id": client_id,
@@ -309,6 +317,19 @@ def discord_callback(request: Request, code: str = "", state: str = "", error: s
         if not code:
             raise HTTPException(status_code=400, detail="Discord did not return an authorization code.")
         client_id, client_secret, redirect_uri = _discord_config()
+        callback = urlparse(redirect_uri)
+        if os.getenv("MONKEY_BOT_DESKTOP", "").strip() == "1" and _is_loopback_hostname(callback.hostname):
+            request_port = request.url.port or (443 if request.url.scheme == "https" else 80)
+            callback_port = callback.port or (443 if callback.scheme == "https" else 80)
+            if (
+                request.url.scheme != callback.scheme
+                or request.url.hostname != callback.hostname
+                or request_port != callback_port
+            ):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Discord returned to a different local origin; restart sign-in from MonkeyBot Desktop.",
+                )
         token_response = _discord_json("https://discord.com/api/oauth2/token", {
             "client_id": client_id,
             "client_secret": client_secret,
@@ -335,6 +356,8 @@ def discord_callback(request: Request, code: str = "", state: str = "", error: s
         fragment = urlencode({"monkey-bot-session": signed_token, "expires": str(expires_at)})
         redirect_url = urlunparse(parsed_target._replace(fragment=fragment))
         response = RedirectResponse(redirect_url, status_code=302)
+        # Omitting Domain deliberately creates a host-only cookie on the callback
+        # origin (localhost for MonkeyBot Desktop), not a shared 127.0.0.1 cookie.
         response.set_cookie(
             SESSION_COOKIE, signed_token, max_age=SESSION_TTL_SECONDS, httponly=True,
             secure=request.url.scheme == "https", samesite="lax", path="/",
