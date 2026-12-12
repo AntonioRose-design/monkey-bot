@@ -362,7 +362,8 @@ def building_upgrade_precheck(screen_text: str, image, regions: list[dict]) -> d
     parsed = parse_upgrade_resource_requirements(screen_text)
     red = []
     unverified_color = []
-    for resource in ("Food", "Leaf", "Water", "Fungus"):
+    # Check every OCR-visible required line, including special upgrade materials.
+    for resource in parsed["requirements"]:
         state = _red_resource_row(image, regions, resource)
         if state is True:
             red.append(resource)
@@ -1986,8 +1987,10 @@ class DirectADBExecutor:
         if options.get("require_resource_precheck") is not True or options.get("block_diamond_instant_upgrade") is not True:
             raise RuntimeError("Building Upgrade resource pre-check and zero-Diamond instant-upgrade guards must remain enabled.")
         selected = list(options.get("building_priority") or [])
-        if options.get("auto_follow_queen_prerequisites") is True and "Queen" not in selected:
-            selected.insert(0, "Queen")
+        if options.get("auto_follow_queen_prerequisites") is True:
+            # Process the configured supporting-building sweep before attempting Queen.
+            # Each item is independently checked against live OCR and resource balances.
+            selected = [name for name in selected if name != "Queen"] + ["Queen"]
         if not selected or any(name not in BUILDING_UPGRADE_TARGETS for name in selected):
             raise RuntimeError("Building Upgrades requires a non-empty exact building priority list.")
         taps: list[dict] = []
@@ -2088,7 +2091,9 @@ class DirectADBExecutor:
                 instance_id, routine, adb_path, adb_serial, inspection, region, taps, stop_event,
             )
             completed.append(option)
-        claim = self._best_region(inspection, ("Free Claim", "Claim"))
+        claim = self._best_region(inspection, ("Free Claim",))
+        if claim is None:
+            claim = self._find_same_row_action(inspection, ("Free",), ("Claim",))
         if claim is not None and not has_diamond_purchase_prompt(str(inspection.get("text") or "")):
             inspection = self._tap_verified_region(
                 instance_id, routine, adb_path, adb_serial, inspection, claim, taps, stop_event,
@@ -2139,7 +2144,9 @@ class DirectADBExecutor:
             inspection = self._tap_verified_region(
                 instance_id, routine, adb_path, adb_serial, inspection, free_action, taps, stop_event,
             )
-        claim = self._best_region(inspection, ("Free Claim", "Claim"))
+        claim = self._best_region(inspection, ("Free Claim",))
+        if claim is None:
+            claim = self._find_same_row_action(inspection, ("Free",), ("Claim",))
         if claim is not None and not has_diamond_purchase_prompt(str(inspection.get("text") or "")):
             inspection = self._tap_verified_region(
                 instance_id, routine, adb_path, adb_serial, inspection, claim, taps, stop_event,
@@ -2300,7 +2307,10 @@ class DirectADBExecutor:
             reserve=(rules or {}).get("stamina_ap_reserve",{})
             if reserve.get("enabled",True) and routine_key in {"hunt_predator","host_rally","join_rally"}:
                 readings=parse_reserve_readings(text)
-                for field,minimum in (("stamina",int(reserve.get("min_stamina",30))),
+                minimum_stamina=int(reserve.get("min_stamina",30))
+                if routine_key=="hunt_predator":
+                    minimum_stamina=max(minimum_stamina,int(options.get("stamina_reserve_floor",0)))
+                for field,minimum in (("stamina",minimum_stamina),
                                       ("ap",int(reserve.get("min_ap",20)))):
                     value=readings[field]
                     if value is None:
