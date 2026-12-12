@@ -188,12 +188,13 @@ TEMPLATE_CONFIDENCE_MINIMUM = 0.52
 # The remaining catalog routines stay queued-but-blocked with an explicit reason
 # rather than guessing screen coordinates or spending premium currency.
 def parse_reserve_readings(screen_text: str) -> dict[str,int | None]:
-    """Read only explicit visible Stamina and Action Points values; never guess."""
-    text=str(screen_text or "")
-    stamina=re.search(r"\b(?:stamina|stam|sta)\s*[:：-]?\s*(\d+)(?:\s*/\s*\d+)?",text,re.IGNORECASE)
-    action_points=re.search(r"\b(?:action\s*points?|ap)\s*[:：-]?\s*(\d+)(?:\s*/\s*\d+)?",text,re.IGNORECASE)
-    return {"stamina":int(stamina.group(1)) if stamina else None,
-            "ap":int(action_points.group(1)) if action_points else None}
+    """Read current values from explicit live Stamina/AP bars; never infer."""
+    from .gameplay_suite import parse_reserve_bars
+    parsed = parse_reserve_bars(screen_text)
+    return {
+        "stamina": parsed["stamina"]["current"] if parsed["stamina"] else None,
+        "ap": parsed["ap"]["current"] if parsed["ap"] else None,
+    }
 
 
 def shield_timer_seconds(screen_text: str) -> int | None:
@@ -2322,6 +2323,22 @@ class DirectADBExecutor:
                 png = self.harvester._capture_png(adb_path, adb_serial)
                 inspection = self.harvester.inspect_live_frame(instance_id, png)
             text = str(inspection.get("text") or "")
+            if routine_key in {"gather_resources","hunt_predator","host_rally","join_rally"}:
+                from .gameplay_suite import parse_march_queue
+                queue = parse_march_queue(text)
+                if queue is None:
+                    raise RuntimeError("Live March Queue: could not OCR-confirm active/max march counter (X/5); dispatch blocked.")
+                configured_cap = int(options.get("max_marches", 1))
+                if configured_cap < 1 or configured_cap > 5 or queue["available_marches"] < 1:
+                    raise RuntimeError(
+                        f"Live March Queue: {queue['active_marches']}/{queue['max_marches']}; "
+                        "no unlocked march slot is available or configured cap is invalid."
+                    )
+                record_execution_log(
+                    instance_id,CATALOG[routine_key][0],"INFO",
+                    f"Live March Queue OCR verified {queue['active_marches']}/{queue['max_marches']}; "
+                    f"{queue['available_marches']} slot(s) free; configured maximum {configured_cap}.",
+                )
             reserve=(rules or {}).get("stamina_ap_reserve",{})
             if reserve.get("enabled",True) and routine_key in {"hunt_predator","host_rally","join_rally"}:
                 readings=parse_reserve_readings(text)
