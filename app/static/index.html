@@ -1161,6 +1161,7 @@ function renderExecutionRules(){
  '<section class="rule-card"><h3>Periodic Rest</h3><label class="rule-line"><span>Enable breaks</span><input type="checkbox" data-rule="periodic_rest_break.enabled" '+(rest.enabled?'checked':'')+'></label>'+
  '<label class="rule-line"><span>Rest minutes</span><input type="number" min="1" max="180" data-rule="periodic_rest_break.rest_minutes" value="'+esc(rest.rest_minutes||15)+'"></label>'+
  '<label class="rule-line"><span>Every hours</span><input type="number" min="1" max="24" data-rule="periodic_rest_break.every_hours" value="'+esc(rest.every_hours||4)+'"></label></section>'+
+ '<section class="rule-card"><h3>Colony Action Phase Sync</h3><label class="rule-line"><span>Sync Speedups &amp; Hatching to Colony Action Phase</span><input type="checkbox" data-rule="sync_colony_action_phase" '+(rules.sync_colony_action_phase?'checked':'')+'></label><small>Phase-gated work waits for a matching OCR-confirmed top-right Colony Action banner. Unknown or off-phase events do not consume speedups or eggs; unrelated routines can continue.</small></section>'+
  '<section class="rule-card"><h3>Safety Rules</h3>'+[
   ['always_wake_for_shield','Always wake for Shield'],
   ['block_all_diamond_confirmation_prompts','Block diamond spend prompts'],

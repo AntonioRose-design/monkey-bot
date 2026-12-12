@@ -162,6 +162,22 @@ class AutoHarvesterTests(unittest.TestCase):
         self.assertEqual(canonical_button_label("30"), "Milestone 30")
         self.assertEqual(canonical_button_label("Buy box x1"), "Buy Box")
 
+    def test_live_inspection_preserves_spatial_raw_ocr_words(self):
+        with tempfile.TemporaryDirectory() as folder:
+            harvester = AutoHarvester(Path(folder))
+            raw_words = [
+                {"text":"Colony", "left":900, "top":18, "width":60, "height":24, "confidence":91.0},
+                {"text":"Action", "left":965, "top":18, "width":68, "height":24, "confidence":92.0},
+            ]
+            with patch.object(
+                harvester, "_ocr_scan",
+                return_value=([], "Colony Action", "available", raw_words),
+            ) as scan:
+                result = harvester.inspect_live_frame("instance-raw-ocr", png_bytes())
+            scan.assert_called_once()
+            self.assertEqual(result["raw_regions"], raw_words)
+            self.assertEqual(result["text"], "Colony Action")
+
     def test_changed_screen_is_saved_and_ocr_button_is_cropped_once(self):
         with tempfile.TemporaryDirectory() as folder:
             harvester = AutoHarvester(Path(folder))
