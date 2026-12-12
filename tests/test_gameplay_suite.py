@@ -97,10 +97,10 @@ class GameplaySuiteParsingTests(unittest.TestCase):
 
 
     def test_loot_requirements_must_be_explicitly_all_checked(self):
-        self.assertTrue(loot_requirements_verified("Loot Requirements\\n✓ Power\\n✓ Troop level\\n✓ Dispatch key"))
+        self.assertTrue(loot_requirements_verified("Loot Requirements\n✓ Power\n✓ Troop level\n✓ Dispatch key"))
         self.assertTrue(loot_requirements_verified("Loot Requirements: 3/3 requirements met"))
-        self.assertFalse(loot_requirements_verified("Loot Requirements\\n✓ Power\\n☐ Troop level"))
-        self.assertFalse(loot_requirements_verified("Loot Requirements\\n✓ Power\\nTroop level"))
+        self.assertFalse(loot_requirements_verified("Loot Requirements\n✓ Power\n☐ Troop level"))
+        self.assertFalse(loot_requirements_verified("Loot Requirements\n✓ Power\nTroop level"))
         self.assertFalse(loot_requirements_verified("No requirements shown"))
 
     def test_outbound_combat_or_scout_detection_requires_explicit_context(self):
