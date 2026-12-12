@@ -76,6 +76,14 @@ def _components(
             selected = (rgb[:, :, 1] >= 105) & (rgb[:, :, 1] >= rgb[:, :, 0] * 1.22) & (rgb[:, :, 1] >= rgb[:, :, 2] * 1.15) & ((rgb[:, :, 1].astype(np.int16) - rgb[:, :, 0]) >= 28)
         elif predicate is _blue:
             selected = (rgb[:, :, 2] > 115) & (rgb[:, :, 2] > rgb[:, :, 0] * 1.22) & (rgb[:, :, 2] >= rgb[:, :, 1] * .92)
+        elif predicate is _purple:
+            selected = (
+                (rgb[:, :, 0] >= 100) & (rgb[:, :, 2] >= 120)
+                & (rgb[:, :, 0] >= rgb[:, :, 1] * 1.15)
+                & (rgb[:, :, 2] >= rgb[:, :, 1] * 1.25)
+                & (rgb[:, :, 2] >= rgb[:, :, 0] * .72)
+                & (rgb[:, :, 0] >= rgb[:, :, 2] * .48)
+            )
         else:
             selected = np.zeros((height, width), dtype=bool)
         count, _labels, stats, _centroids = cv2.connectedComponentsWithStats(
@@ -155,6 +163,70 @@ def _green(r: int, g: int, b: int) -> bool:
 
 def _blue(r: int, g: int, b: int) -> bool:
     return b > 115 and b > r * 1.22 and b >= g * .92
+
+
+def _purple(r: int, g: int, b: int) -> bool:
+    return (
+        r >= 100 and b >= 120
+        and r >= g * 1.15 and b >= g * 1.25
+        and b >= r * .72 and r >= b * .48
+    )
+
+
+def detect_pheromone_map_pins(image: Image.Image) -> list[dict[str, Any]]:
+    """Detect purple/blue circular Pheromone event pins, excluding fixed HUD overlays."""
+    source = _rgb_image(image)
+    width, height = source.size
+    scale = min(1.0, 360.0 / max(1, width))
+    candidates: list[dict[str, Any]] = []
+    for color_name, predicate in (("blue", _blue), ("purple", _purple)):
+        regions = _components(
+            source, predicate, min_area=16, max_area=1400,
+            min_width=6, min_height=6, max_width=55, max_height=55,
+        )
+        for region in regions:
+            box_width = int(region["width"])
+            box_height = int(region["height"])
+            if not box_width or not box_height:
+                continue
+            aspect = box_width / box_height
+            center_x = float(region["left"]) + box_width / 2
+            center_y = float(region["top"]) + box_height / 2
+            work_area = float(region.get("area") or 0)
+            fill_ratio = work_area / max(1.0, (box_width * scale) * (box_height * scale))
+            if not .62 <= aspect <= 1.62 or not .14 <= fill_ratio <= 1.05:
+                continue
+            if not 14 <= min(box_width, box_height) <= 110:
+                continue
+            if center_x >= width * .82 and center_y <= height * .20:
+                continue
+            if center_x <= width * .34 and center_y >= height * .82:
+                continue
+            if center_y <= height * .055:
+                continue
+            candidates.append({
+                **region,
+                "kind": "pheromone_map_pin",
+                "label": "Pheromone Event Pin",
+                "color": color_name,
+                "center_x": round(center_x, 2),
+                "center_y": round(center_y, 2),
+                "radius": round(min(box_width, box_height) / 2, 2),
+                "fill_ratio": round(fill_ratio, 3),
+            })
+    candidates.sort(key=lambda item: (item["area"], item["fill_ratio"]), reverse=True)
+    unique: list[dict[str, Any]] = []
+    for candidate in candidates:
+        duplicate = next((
+            item for item in unique
+            if ((item["center_x"] - candidate["center_x"]) ** 2
+                + (item["center_y"] - candidate["center_y"]) ** 2) ** .5
+            <= max(8.0, min(item["radius"], candidate["radius"]) * .70)
+        ), None)
+        if duplicate is None:
+            unique.append(candidate)
+    unique.sort(key=lambda item: (item["center_y"], item["center_x"]))
+    return unique[:80]
 
 
 def detect_red_dots(image: Image.Image) -> list[dict[str, Any]]:
@@ -280,6 +352,7 @@ def detect_visual_cues(image: Image.Image) -> dict[str, Any]:
     """Return all non-text visual detections in one pass-friendly structure."""
     return {
         "red_dots": detect_red_dots(image),
+        "pheromone_pins": detect_pheromone_map_pins(image),
         "green_actions": detect_green_actions(image),
         "close_x": detect_close_x(image),
         "occupied_tiles": detect_occupied_tiles(image),
