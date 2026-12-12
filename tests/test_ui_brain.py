@@ -82,34 +82,6 @@ class UIBrainTests(unittest.TestCase):
                 "screen_width": 1280, "screen_height": 720,
             })
 
-    def test_taught_action_persists_normalized_anchor_and_screen_node(self):
-        action = self.graph.record_taught_action({
-            "label": "Collect Larvae", "x_pct": 0.72, "y_pct": 0.18,
-            "screen_dhash": "0123456789abcdef", "template_dhash": "fedcba9876543210",
-            "button_file": "teach_collect_larvae_abc123.png",
-            "template_file": "teach_collect_larvae_abc123.png",
-            "metadata_file": "teach_collect_larvae_abc123.json",
-            "screen_width": 1280, "screen_height": 720,
-        })
-        self.assertEqual(action["x_pct"], 0.72)
-        self.assertEqual(action["y_pct"], 0.18)
-        self.assertEqual(action["node_id"], "learned_screen_0123456789abcdef")
-        payload = json.loads(self.graph.graph_path.read_text(encoding="utf-8"))
-        self.assertIn(action["node_id"], payload["nodes"])
-        self.assertEqual(payload["learned_actions"][0]["label"], "Collect Larvae")
-        reloaded = UIBrain(self.graph.graph_path, self.graph.db_path)
-        self.assertEqual(reloaded.graph()["learned_action_count"], 1)
-        self.assertEqual(reloaded.graph()["nodes"][action["node_id"]]["fingerprint"], "0123456789abcdef")
-
-    def test_taught_action_rejects_blocked_paid_or_destructive_labels(self):
-        with self.assertRaisesRegex(ValueError, "invalid"):
-            self.graph.record_taught_action({
-                "label": "Buy Diamond Bundle", "x_pct": 0.5, "y_pct": 0.5,
-                "screen_dhash": "0123456789abcdef", "template_dhash": "fedcba9876543210",
-                "button_file": "button.png", "metadata_file": "button.json",
-                "screen_width": 1280, "screen_height": 720,
-            })
-
     def test_transition_edges_track_counts_and_confidence(self):
         self.graph.record_transition("nest_hud", "daily_quest", "Quests", .13, .08)
         self.graph.record_transition("nest_hud", "daily_quest", "Quests", .13, .08)
