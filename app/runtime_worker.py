@@ -2123,6 +2123,87 @@ class DirectADBExecutor:
             "taps":taps,
         }
 
+    @staticmethod
+    def _bazaar_row_center(region: dict) -> tuple[float, float]:
+        return (
+            float(region.get("left", 0)) + float(region.get("width", 0)) / 2,
+            float(region.get("top", 0)) + float(region.get("height", 0)) / 2,
+        )
+
+    def _bazaar_amount_field(self, inspection: dict, resource: str) -> dict | None:
+        """Find one unambiguous editable numeric value to the right of its resource label."""
+        aliases = {
+            "food": {"food"},
+            "leaf": {"leaf"},
+            "water": {"water"},
+            "fungus": {"fungus", "fungi"},
+        }
+        wanted = aliases[resource]
+        labels = [
+            item for item in inspection.get("regions", [])
+            if re.sub(r"[^a-z0-9]", "", str(item.get("label") or "").casefold()) in wanted
+        ]
+        if len(labels) != 1:
+            return None
+        label = labels[0]
+        label_x, label_y = self._bazaar_row_center(label)
+        tolerance = max(22.0, float(label.get("height", 1)) * 2.0)
+        numeric = []
+        for item in inspection.get("regions", []):
+            value = str(item.get("label") or "").strip()
+            if not re.fullmatch(r"[0-9][0-9,]*", value):
+                continue
+            center_x, center_y = self._bazaar_row_center(item)
+            if center_x > label_x and abs(center_y - label_y) <= tolerance:
+                numeric.append(item)
+        if len(numeric) != 1:
+            return None
+        return numeric[0]
+
+    def _set_bazaar_resource_amount(
+        self, instance_id: str, adb_path: str, adb_serial: str,
+        inspection: dict, resource: str, amount: int,
+        taps: list[dict], stop_event=None,
+    ) -> dict:
+        """Replace a verified numeric field using digits only, then OCR-verify the exact value."""
+        if isinstance(amount, bool) or not isinstance(amount, int) or amount < 0:
+            raise RuntimeError(f"Bazaar {resource}: allocation is not a safe non-negative integer.")
+        field = self._bazaar_amount_field(inspection, resource)
+        if field is None:
+            raise RuntimeError(f"Bazaar {resource}: unique editable amount field was not OCR-confirmed.")
+        # Focus only the numeric control paired with this resource; never type a
+        # name, arbitrary phrase, or action command into the game.
+        self._tap_verified_region(
+            instance_id, "Supply Caravan", adb_path, adb_serial,
+            inspection, field, taps, stop_event, require_transition=False,
+        )
+        serial = str(adb_serial).strip() if isinstance(adb_serial, str) else f"127.0.0.1:{int(adb_serial)}"
+        commands = (
+            [adb_path, "-s", serial, "shell", "input", "keyevent", "123"],
+            [adb_path, "-s", serial, "shell", "input", "keyevent", *("67" for _ in range(20))],
+            [adb_path, "-s", serial, "shell", "input", "text", str(amount)],
+        )
+        for command in commands:
+            result = run_hidden(
+                command, capture_output=True, text=True, encoding="utf-8",
+                errors="replace", timeout=8, check=False,
+            )
+            if result.returncode != 0:
+                raise RuntimeError(
+                    f"Bazaar {resource}: numeric amount input failed: "
+                    + (result.stderr or result.stdout or "ADB input error").strip()[:220]
+                )
+        updated = self._capture_inspection(instance_id, adb_path, adb_serial)
+        verified_field = self._bazaar_amount_field(updated, resource)
+        if verified_field is None:
+            raise RuntimeError(f"Bazaar {resource}: amount field disappeared after entry; dispatch blocked.")
+        value = parse_compact_amount(str(verified_field.get("label") or ""))
+        if value != amount:
+            raise RuntimeError(
+                f"Bazaar {resource}: entered amount did not OCR-verify as {amount:,}; dispatch blocked."
+            )
+        return updated
+
     def _execute_supply_caravan(
         self, task: dict, instance: dict, options: dict,
         adb_path: str, adb_serial: str,
