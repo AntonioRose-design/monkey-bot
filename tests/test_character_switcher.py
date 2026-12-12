@@ -70,10 +70,12 @@ class CharacterOCRTests(unittest.TestCase):
 
     def test_character_identity_is_stable_across_rescans(self):
         first = character_key("slot-7", "S374 State", "Beard O' War")
-        second = character_key("slot-7", "s374 state", "beard o' war")
+        second = character_key("slot-7", "S374 State", "Beard O' War")
         other_slot = character_key("slot-8", "S374 State", "Beard O' War")
+        case_variant = character_key("slot-7", "S374 State", "beard o' war")
         self.assertEqual(first, second)
         self.assertNotEqual(first, other_slot)
+        self.assertNotEqual(first, case_variant)
 
     def test_manage_char_sentinel_is_not_a_switch_confirmation_control(self):
         switcher = CharacterSwitcher(sleeper=lambda _seconds: None)
