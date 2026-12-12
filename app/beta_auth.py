@@ -23,6 +23,17 @@ from pydantic import BaseModel, Field
 
 router = APIRouter(prefix="/api/auth", tags=["authentication"])
 SESSION_TTL_SECONDS = 48 * 60 * 60
+
+
+def _is_loopback_hostname(hostname: str | None) -> bool:
+    """Recognize localhost plus numeric/IP loopback hosts for local desktop OAuth."""
+    normalized = str(hostname or "").strip().strip("[]").rstrip(".").casefold()
+    if normalized in {"localhost", "127.0.0"}:
+        return True
+    try:
+        return ipaddress.ip_address(normalized).is_loopback
+    except ValueError:
+        return False
 DEFAULT_BETA_ACCESS_KEY = "MONKEY-BETA-2026"
 STATE_COOKIE = "monkeybot_oauth_state"
 SESSION_COOKIE = "monkeybot_session"
@@ -112,7 +123,7 @@ def _validate_return_target(request: Request, candidate: str = "") -> str:
     parsed = urlparse(raw)
     if parsed.scheme not in {"https", "http"} or not parsed.netloc or parsed.username or parsed.password:
         raise HTTPException(status_code=400, detail="OAuth return URL must be an absolute HTTP(S) URL without credentials.")
-    if parsed.scheme != "https" and parsed.hostname not in {"localhost", "127.0.0.1"}:
+    if parsed.scheme != "https" and not _is_loopback_hostname(parsed.hostname):
         raise HTTPException(status_code=400, detail="OAuth return URL must use HTTPS except for localhost.")
     if candidate:
         allowed_origins = {
@@ -121,7 +132,7 @@ def _validate_return_target(request: Request, candidate: str = "") -> str:
             if value.strip()
         }
         origin = f"{parsed.scheme}://{parsed.netloc}".lower()
-        local_loopback = parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+        local_loopback = _is_loopback_hostname(parsed.hostname)
         if not local_loopback and origin not in {item.lower() for item in allowed_origins}:
             raise HTTPException(status_code=403, detail="This OAuth return origin is not in MONKEY_BOT_AUTH_ALLOWED_REDIRECTS.")
     # Return destinations intentionally drop query and fragment values supplied
@@ -165,7 +176,7 @@ def _discord_config() -> tuple[str, str, str]:
     parsed = urlparse(redirect_uri)
     if parsed.scheme not in {"https", "http"} or not parsed.netloc:
         raise HTTPException(status_code=503, detail="DISCORD_REDIRECT_URI must be an absolute HTTP(S) URL.")
-    if parsed.scheme != "https" and parsed.hostname not in {"localhost", "127.0.0.1"}:
+    if parsed.scheme != "https" and not _is_loopback_hostname(parsed.hostname):
         raise HTTPException(status_code=503, detail="Discord redirect URI must use HTTPS except for localhost.")
     return client_id, client_secret, redirect_uri
 
@@ -195,7 +206,7 @@ def _is_local_guest_request(request: Request) -> bool:
         is_loopback = ipaddress.ip_address(client_host.split("%", 1)[0]).is_loopback
     except ValueError:
         is_loopback = client_host.casefold() == "localhost"
-    if not is_loopback or request.url.hostname not in {"127.0.0.1", "localhost", "::1"}:
+    if not is_loopback or not _is_loopback_hostname(request.url.hostname):
         return False
     origin = request.headers.get("origin", "").strip()
     if origin:
