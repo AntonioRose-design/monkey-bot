@@ -1916,17 +1916,18 @@ def _claim_direct_task(task_id: str, agent_id: str) -> dict | None:
             db.execute("UPDATE automation_tasks SET status='blocked',last_error=?,updated_at=? WHERE id=?",
                        ("Network Guard is not freshly verified; direct ADB input blocked.", ts, task_id))
             return None
-        profile = db.execute("SELECT * FROM nest_routine_profiles WHERE nest_id=? AND routine_key=?",
-                             (task["nest_id"], task["routine_key"])).fetchone()
-        if not profile or not profile["enabled"]:
-            db.execute("UPDATE automation_tasks SET status='blocked',last_error=?,updated_at=? WHERE id=?",
-                       ("Routine is disabled or its profile is missing.", ts, task_id))
-            return None
         try:
             task_payload=json.loads(task["payload_json"] or "{}")
         except (ValueError,TypeError):
             task_payload={}
         pre_sleep_task=task_payload.get("source")=="pre_sleep_sweep"
+        pre_sleep_shield_check=pre_sleep_task and task["routine_key"]=="shield"
+        profile = db.execute("SELECT * FROM nest_routine_profiles WHERE nest_id=? AND routine_key=?",
+                             (task["nest_id"], task["routine_key"])).fetchone()
+        if not profile or (not profile["enabled"] and not pre_sleep_shield_check):
+            db.execute("UPDATE automation_tasks SET status='blocked',last_error=?,updated_at=? WHERE id=?",
+                       ("Routine is disabled or its profile is missing.", ts, task_id))
+            return None
         last = parse(profile["last_run_at"])
         if (not pre_sleep_task and last
                 and current < last + timedelta(hours=int(profile["cooldown_hours"]))):
@@ -2089,7 +2090,13 @@ class DirectRuntimeManager:
                                     rule = db.execute("""SELECT enabled,last_run_at,cooldown_hours
                                         FROM nest_routine_profiles WHERE nest_id=? AND routine_key=?""",
                                         (nest_id, sweep_key)).fetchone()
-                                    if not rule or not rule["enabled"]:
+                                    if not rule:
+                                        continue
+                                    # Gather is a real outbound action and remains opt-in.
+                                    # The bedtime shield check is read-only and is part of
+                                    # the explicit Pre-Sleep Sweep setting even when Auto-Shield
+                                    # is disabled in the ordinary routine matrix.
+                                    if sweep_key=="gather_resources" and not rule["enabled"]:
                                         continue
                                     active = db.execute("""SELECT id FROM automation_tasks
                                         WHERE instance_id=? AND routine_key=?
