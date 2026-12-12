@@ -14,6 +14,7 @@ from .auto_explorer import (
     ALLIANCE_COIN_ITEM_CATALOG,
     ALLIANCE_HUB_TARGETS,
     ALLIANCE_SHOP_TABS,
+    BUILDING_NAME_ALIASES,
     ARENA_CHALLENGE_MULTIPLIERS,
     ARENA_EXCHANGE_SHOP,
     ARENA_FREE_ATTEMPTS_PER_MODE,
@@ -662,16 +663,31 @@ class DirectADBExecutor:
             instance_id, routine_label, adb_path, adb_serial,
             inspection, taps, stop_event,
         )
-        region = building_go_region(
-            inspection["image"].width, inspection["image"].height,
-            inspection.get("regions", []), building,
-        )
+        aliases=BUILDING_NAME_ALIASES.get(building,(building,))
+        region=None
+        matched_name=None
+        for building_name in aliases:
+            region=building_go_region(
+                inspection["image"].width,inspection["image"].height,
+                inspection.get("regions",[]),building_name,
+            )
+            if region is not None:
+                matched_name=building_name
+                break
         if region is None:
-            raise RuntimeError(f"No exact '{building}' name + same-row Go pair was verified.")
-        return self._tap_verified_region(
-            instance_id, routine_label, adb_path, adb_serial,
-            inspection, region, taps, stop_event,
+            raise RuntimeError(
+                f"No exact building alias for '{building}' plus same-row Go pair was verified."
+            )
+        after=self._tap_verified_region(
+            instance_id,routine_label,adb_path,adb_serial,
+            inspection,region,taps,stop_event,
         )
+        if matched_name and matched_name!=building:
+            record_execution_log(
+                instance_id,routine_label,"INFO",
+                f"Matched alternate in-game building label '{matched_name}' for {building}.",
+            )
+        return after
 
     def _return_via_ocr(
         self,
