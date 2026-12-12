@@ -1113,6 +1113,9 @@ def parse_owned_boost_item_count(screen_text: str) -> int | None:
 def parse_merchant_resource_price(value: str) -> tuple[str, int] | None:
     """Parse only basic-resource prices; Diamond and unlabelled costs remain unsupported."""
     raw = str(value or "").strip()
+    # A mixed resource + Diamond/Gem price is never an eligible resource-only offer.
+    if re.search(r"\b(?:diamonds?|gems?)\b|💎", raw, re.IGNORECASE):
+        return None
     match = re.search(
         r"(?:resource\s+price\s*[:：]?\s*)?([0-9][0-9,.]*(?:\s*[KMB])?)\s*(Food|Leaf|Water|Fungus|Fungi)\b",
         raw, re.IGNORECASE,
@@ -1492,6 +1495,9 @@ def execute_merchant(executor, instance, options, adb_path, adb_serial, stop_eve
             row_text = _row_context(inspection, exchange, 0.98)
             key = re.sub(r"\s+", " ", row_text.casefold()).strip()
             if not key or key in seen:
+                continue
+            if re.search(r"\b(?:diamonds?|gems?)\b|💎", row_text, re.IGNORECASE):
+                seen.add(key)
                 continue
             is_speedup = bool(re.search(r"speed\s*[- ]?up|speedup|acceleration", row_text, re.IGNORECASE))
             other_resource = any(

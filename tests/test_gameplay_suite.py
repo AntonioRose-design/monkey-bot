@@ -19,12 +19,37 @@ from app.gameplay_suite import (
     execute_evolution_cave_odyssey,
     parse_resin_amount,
     parse_odyssey_stamina,
+    parse_merchant_resource_price,
+    parse_owned_boost_item_count,
+    parse_honey_jar_diamonds,
+    parse_honey_jar_amount,
     reserve_floor_violations,
     select_owned_shield,
 )
 
 
 class GameplaySuiteParsingTests(unittest.TestCase):
+    def test_merchant_prices_reject_diamond_or_mixed_currency_rows(self):
+        self.assertEqual(parse_merchant_resource_price("1,200 Food"), ("Food", 1200))
+        self.assertEqual(parse_merchant_resource_price("Leaf 2K"), ("Leaf", 2000))
+        self.assertEqual(parse_merchant_resource_price("500 Fungus"), ("Fungus", 500))
+        self.assertIsNone(parse_merchant_resource_price("💎 80"))
+        self.assertIsNone(parse_merchant_resource_price("1,200 Food + 💎 10"))
+        self.assertIsNone(parse_merchant_resource_price("Diamond 1,200 Food"))
+        self.assertIsNone(parse_merchant_resource_price("100 Gems / 1,200 Leaf"))
+
+    def test_resource_boost_and_honey_jar_counters_require_explicit_ocr(self):
+        self.assertEqual(parse_owned_boost_item_count("Boost output item: 1/1"), 1)
+        self.assertEqual(parse_owned_boost_item_count("Resource boost owned: 2"), 2)
+        self.assertEqual(parse_owned_boost_item_count("Boost output item: 0/1"), 0)
+        self.assertIsNone(parse_owned_boost_item_count("No inventory amount visible"))
+        self.assertEqual(parse_honey_jar_diamonds("Diamond balance: 4,500"), 4500)
+        self.assertEqual(parse_honey_jar_diamonds("2K Diamonds"), 2000)
+        self.assertIsNone(parse_honey_jar_diamonds("Diamond balance unavailable"))
+        self.assertEqual(parse_honey_jar_amount("Deposit amount: 1,250"), 1250)
+        self.assertEqual(parse_honey_jar_amount("Selected amount 1,000"), 1000)
+        self.assertIsNone(parse_honey_jar_amount("Amount not selected"))
+
     def test_evolution_cave_counters_require_explicit_resin_and_26_stamina_values(self):
         self.assertEqual(parse_resin_amount("Resin: 125"), 125)
         self.assertEqual(parse_resin_amount("99 Resin available"), 99)

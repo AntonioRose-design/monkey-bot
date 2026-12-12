@@ -182,6 +182,7 @@ CATALOG={
     "buy_resource_for_resource_trades":True,
     "min_resource_reserve_floor":100000,
     "max_exchanges_per_run":20,
+    "block_diamond_spend":True,
 }),
 "resource_output_boost":("Resource Output Boost","Daily & Base",{
     "food_depot_enabled":True,
@@ -558,6 +559,7 @@ def safe_options(key,supplied):
         "heal_wounded":("healing_pool_only","block_diamond_spend","help_alliance_after_heal"),
         "dark_cavern":("avoid_premium_purchases","skip_checkbox_required","npc_army_only","clear_completed_trials","repeat_victory_floors"),
         "honey_jar":("claim_matured_deposit","block_svip_card"),
+        "merchant":("block_diamond_spend",),
         "resource_output_boost":("boost_item_only","block_diamond_spend"),
         "peanut":("claim_free_rewards_only","block_paid_actions"),
         "building_upgrading":("auto_follow_queen_prerequisites","require_resource_precheck","block_diamond_instant_upgrade"),
