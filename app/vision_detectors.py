@@ -76,6 +76,12 @@ def _components(
             selected = (rgb[:, :, 1] >= 105) & (rgb[:, :, 1] >= rgb[:, :, 0] * 1.22) & (rgb[:, :, 1] >= rgb[:, :, 2] * 1.15) & ((rgb[:, :, 1].astype(np.int16) - rgb[:, :, 0]) >= 28)
         elif predicate is _blue:
             selected = (rgb[:, :, 2] > 115) & (rgb[:, :, 2] > rgb[:, :, 0] * 1.22) & (rgb[:, :, 2] >= rgb[:, :, 1] * .92)
+        elif predicate is _pheromone_blue:
+            selected = (
+                (rgb[:, :, 2] > 115) & (rgb[:, :, 2] > rgb[:, :, 0] * 1.22)
+                & (rgb[:, :, 2] >= rgb[:, :, 1] * .92)
+                & (rgb[:, :, 1] >= rgb[:, :, 0] * .65)
+            )
         elif predicate is _purple:
             selected = (
                 (rgb[:, :, 0] >= 100) & (rgb[:, :, 2] >= 120)
@@ -173,13 +179,17 @@ def _purple(r: int, g: int, b: int) -> bool:
     )
 
 
+def _pheromone_blue(r: int, g: int, b: int) -> bool:
+    return _blue(r, g, b) and g >= r * .65
+
+
 def detect_pheromone_map_pins(image: Image.Image) -> list[dict[str, Any]]:
     """Detect purple/blue circular Pheromone event pins, excluding fixed HUD overlays."""
     source = _rgb_image(image)
     width, height = source.size
     scale = min(1.0, 360.0 / max(1, width))
     candidates: list[dict[str, Any]] = []
-    for color_name, predicate in (("blue", _blue), ("purple", _purple)):
+    for color_name, predicate in (("blue", _pheromone_blue), ("purple", _purple)):
         regions = _components(
             source, predicate, min_area=16, max_area=1400,
             min_width=6, min_height=6, max_width=55, max_height=55,

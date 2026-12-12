@@ -89,11 +89,12 @@ class EmulatorDiscoveryApiTests(unittest.TestCase):
         ]
         with patch("app.main.WINDOWS_ONLY", True), patch(
             "app.main.scan_host_emulators_with_status",
-            return_value=([managed, *adb_aliases], {str(console.resolve()).casefold()}),
+            return_value=(adb_aliases, set()),
         ):
             seeded = self.client.post("/api/instances/discover")
         self.assertEqual(seeded.status_code, 200)
-        self.assertEqual(seeded.json()["discovered"], 3)
+        self.assertEqual(seeded.json()["discovered"], 2)
+        self.assertEqual(len(self.client.get("/api/instances").json()), 2)
         with patch("app.main.WINDOWS_ONLY", True), patch(
             "app.main.scan_host_emulators_with_status",
             return_value=([managed], {str(console.resolve()).casefold()}),
