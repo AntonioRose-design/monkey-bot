@@ -121,7 +121,8 @@ def _validate_return_target(request: Request, candidate: str = "") -> str:
             if value.strip()
         }
         origin = f"{parsed.scheme}://{parsed.netloc}".lower()
-        if origin not in {item.lower() for item in allowed_origins}:
+        local_loopback = parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+        if not local_loopback and origin not in {item.lower() for item in allowed_origins}:
             raise HTTPException(status_code=403, detail="This OAuth return origin is not in MONKEY_BOT_AUTH_ALLOWED_REDIRECTS.")
     # Return destinations intentionally drop query and fragment values supplied
     # by the caller; the session fragment is generated only after OAuth succeeds.
