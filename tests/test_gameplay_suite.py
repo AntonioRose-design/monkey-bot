@@ -19,6 +19,8 @@ from app.gameplay_suite import (
     execute_evolution_cave_odyssey,
     parse_resin_amount,
     parse_odyssey_stamina,
+    _resource_boost_guard_inspection,
+    _merchant_offer_guard_inspection,
     parse_merchant_resource_price,
     parse_owned_boost_item_count,
     parse_honey_jar_diamonds,
@@ -37,6 +39,30 @@ class GameplaySuiteParsingTests(unittest.TestCase):
         self.assertIsNone(parse_merchant_resource_price("1,200 Food + 💎 10"))
         self.assertIsNone(parse_merchant_resource_price("Diamond 1,200 Food"))
         self.assertIsNone(parse_merchant_resource_price("100 Gems / 1,200 Leaf"))
+
+    def test_live_resource_screens_ignore_only_the_known_paid_offer_row(self):
+        boost = {
+            "text": "Owned boost items: 1\n💎 80 Boost output (1-day)\nBuy Diamonds 500",
+            "image": Image.new("RGB", (100, 100), (0, 0, 0)),
+            "regions": [],
+        }
+        safe_boost = _resource_boost_guard_inspection(boost)
+        self.assertNotIn("80 Boost output", safe_boost["text"])
+        self.assertIn("Owned boost items: 1", safe_boost["text"])
+        self.assertIn("Buy Diamonds 500", safe_boost["text"])
+        from app.runtime_worker import has_diamond_purchase_prompt as blocked_prompt
+        self.assertTrue(blocked_prompt(safe_boost["text"]))
+
+        merchant = {
+            "text": "Diamond 80 Speed Up\nFood 1,200 Speed Up\nBuy Diamonds bundle",
+            "image": Image.new("RGB", (100, 100), (0, 0, 0)),
+            "regions": [],
+        }
+        safe_merchant = _merchant_offer_guard_inspection(merchant)
+        self.assertNotIn("Diamond 80 Speed Up", safe_merchant["text"])
+        self.assertIn("Food 1,200 Speed Up", safe_merchant["text"])
+        self.assertIn("Buy Diamonds bundle", safe_merchant["text"])
+        self.assertTrue(blocked_prompt(safe_merchant["text"]))
 
     def test_resource_boost_and_honey_jar_counters_require_explicit_ocr(self):
         self.assertEqual(parse_owned_boost_item_count("Boost output item: 1/1"), 1)

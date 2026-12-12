@@ -10,7 +10,10 @@ import re
 from typing import Any
 
 from .execution_logs import record_execution_log
-from .auto_explorer import has_red_notification_badge, is_monetization_blocked, quiz_option_checkbox_region
+from .auto_explorer import (
+    has_centered_monetization_modal, has_red_notification_badge,
+    is_monetization_blocked, quiz_option_checkbox_region,
+)
 
 PEACE_SHIELD_DURATIONS = (
     "8-Hour Charged Peace Shield",
@@ -367,7 +370,10 @@ def execute_shield_inventory(executor, instance, options, adb_path, adb_serial, 
         if buffs_tab is not None:
             inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, buffs_tab, taps, stop_event)
     text = _text(inspection)
-    _safe(executor, inspection, diamond_guard, routine)
+    if has_centered_monetization_modal(
+        inspection["image"].width, inspection["image"].height, inspection.get("regions", []),
+    ):
+        raise RuntimeError("Shield inventory is covered by a purchase modal; owned shield use was stopped.")
     inventory = parse_shield_inventory(text)
     selected = select_owned_shield(options.get("shield_priority", list(PEACE_SHIELD_DURATIONS)), inventory)
     if selected is None:
@@ -381,10 +387,12 @@ def execute_shield_inventory(executor, instance, options, adb_path, adb_serial, 
         raise RuntimeError(f"{selected} is owned, but its same-row Use button was not OCR-confirmed. No action taken.")
     if not _green(use, inspection["image"]):
         raise RuntimeError(f"{selected} is owned, but its Use button was not visibly green; no shield action taken.")
-    if re.search(r"\bBuy\s*&\s*Use\b|\bBuy and Use\b", text, re.IGNORECASE):
-        raise RuntimeError("Buy & Use surface detected; inventory-only shield use blocked.")
     before = remaining
-    after = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, use, taps, stop_event)
+    safe_inspection = dict(inspection)
+    safe_inspection["_verified_owned_shield_use"] = selected
+    after = executor._tap_verified_region(
+        instance_id, routine, adb_path, adb_serial, safe_inspection, use, taps, stop_event,
+    )
     renewed = shield_timer_seconds(_text(after))
     if renewed is None or renewed <= before:
         raise RuntimeError("Shield Use was tapped, but the live HUD did not confirm an increased shield timer.")
@@ -1391,6 +1399,26 @@ def execute_heal_wounded(executor, instance, options, adb_path, adb_serial, stop
     }
 
 
+def _resource_boost_guard_inspection(inspection: dict) -> dict:
+    """Allow the item-only button beside the known orange Diamond boost offer.
+
+    The paid offer remains in OCR regions and is still rejected as a tap target.
+    Only its known 80/120/160 Diamond Boost Output caption is omitted from the
+    screen-wide prompt text, so it cannot suppress a separate green item button.
+    """
+    safe = dict(inspection)
+    text = _text(inspection)
+    paid_offer_patterns = (
+        r"(?:💎|diamonds?)\s*(?:80|120|160)\s*boost\s+output",
+        r"\b(?:80|120|160)\s*(?:(?:diamonds?)\s*)?(?:💎\s*)?boost\s+output",
+        r"\bboost\s+output\b[^\n]{0,24}(?:💎|diamonds?)\s*(?:80|120|160)\b",
+    )
+    for pattern in paid_offer_patterns:
+        text = re.sub(pattern, " ", text, flags=re.IGNORECASE)
+    safe["text"] = text
+    return safe
+
+
 def execute_resource_output_boost(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard):
     instance_id = str(instance["id"])
     routine = "Resource Output Boost"
@@ -1409,7 +1437,8 @@ def execute_resource_output_boost(executor, instance, options, adb_path, adb_ser
         inspection = executor._navigate_to_building(
             instance_id, routine, adb_path, adb_serial, building, taps, stop_event,
         )
-        _safe(executor, inspection, diamond_guard, routine)
+        guarded_inspection = _resource_boost_guard_inspection(inspection)
+        _safe(executor, guarded_inspection, diamond_guard, routine)
         owned = parse_owned_boost_item_count(_text(inspection))
         if owned is None or owned < int(options.get("min_owned_boost_items", 1)):
             skipped[building] = "owned boost-item count was missing or below one"
@@ -1435,16 +1464,24 @@ def execute_resource_output_boost(executor, instance, options, adb_path, adb_ser
                 skipped[building] = "green bottom-right item boost control was not verified"
             else:
                 button = max(safe_candidates, key=lambda item: float(item.get("confidence") or 0))
-                inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, button, taps, stop_event)
+                inspection = _safe_screen_tap(
+                    executor, instance_id, routine, adb_path, adb_serial,
+                    guarded_inspection, button, taps, stop_event,
+                )
                 if not re.search(r"boost\s+output|resource\s+output", _text(inspection), re.IGNORECASE):
                     record_execution_log(instance_id, routine, "WARN",
                         f"{building}: boost tap changed the screen but no output-boost confirmation was visible.")
                 else:
                     boosted.append(building)
         # Return to the nest before navigating to the next resource building.
-        back = executor._best_region(inspection, ("Back", "Close X"))
+        back_inspection = _resource_boost_guard_inspection(inspection)
+        back = executor._best_region(back_inspection, ("Back", "Close X"))
         if back is not None:
-            inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, back, taps, stop_event)
+            _safe(executor, back_inspection, diamond_guard, routine)
+            inspection = _safe_screen_tap(
+                executor, instance_id, routine, adb_path, adb_serial,
+                back_inspection, back, taps, stop_event,
+            )
         elif building != buildings[-1][1]:
             raise RuntimeError(f"{building}: no OCR-confirmed Back / Close X; stopped before navigating to another building.")
     return {
@@ -1456,6 +1493,25 @@ def execute_resource_output_boost(executor, instance, options, adb_path, adb_ser
         "taps": taps,
         "diamond_spend": 0,
     }
+
+
+def _merchant_offer_guard_inspection(inspection: dict) -> dict:
+    """Ignore only visible Diamond-priced speed-up listings during resource exchange."""
+    safe = dict(inspection)
+    image = inspection.get("image")
+    if image is not None and has_centered_monetization_modal(
+        image.width, image.height, inspection.get("regions", []),
+    ):
+        return safe
+    text = _text(inspection)
+    paid_speedup_patterns = (
+        r"(?:💎|diamonds?|gems?)[^\n]{0,55}(?:speed\s*[- ]?up|speedup|acceleration)",
+        r"(?:speed\s*[- ]?up|speedup|acceleration)[^\n]{0,55}(?:💎|diamonds?|gems?)",
+    )
+    for pattern in paid_speedup_patterns:
+        text = re.sub(pattern, " ", text, flags=re.IGNORECASE)
+    safe["text"] = text
+    return safe
 
 
 def execute_merchant(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard):
@@ -1523,7 +1579,11 @@ def execute_merchant(executor, instance, options, adb_path, adb_serial, stop_eve
                 continue
             if is_monetization_blocked(str(exchange.get("label") or "")):
                 continue
-            inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, exchange, taps, stop_event)
+            exchange_inspection = _merchant_offer_guard_inspection(inspection)
+            inspection = _safe_screen_tap(
+                executor, instance_id, routine, adb_path, adb_serial,
+                exchange_inspection, exchange, taps, stop_event,
+            )
             balances[resource] = balance - price
             spent[resource] += price
             exchanges += 1

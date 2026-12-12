@@ -723,9 +723,14 @@ class DirectADBExecutor:
     ) -> dict:
         if stop_event is not None and stop_event.is_set():
             raise RuntimeError("Direct execution stopped by operator.")
-        if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
-            raise RuntimeError("HARD BLOCK: monetization / Diamond spend surface detected; no action was tapped.")
         region_label = str(region.get("label") or "")
+        verified_owned_shield_use = (
+            routine_label == "Shield"
+            and region_label.strip().casefold() == "use"
+            and bool(inspection.get("_verified_owned_shield_use"))
+        )
+        if has_diamond_purchase_prompt(str(inspection.get("text") or "")) and not verified_owned_shield_use:
+            raise RuntimeError("HARD BLOCK: monetization / Diamond spend surface detected; no action was tapped.")
         if is_monetization_blocked(region_label):
             raise RuntimeError(f"HARD BLOCK: monetization control '{region_label}' is never actionable.")
         image = inspection["image"]
