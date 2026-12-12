@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from app.main import app
 from app.runtime_worker import enqueue_due_tasks, parse_reserve_readings
 from app.database import connect
-from app.automation import CATALOG, safe_options, safe_execution_rules, _fast_screen_jpeg
+from app.automation import CATALOG, safe_options, safe_execution_rules, _fast_screen_jpeg, train_ants_barracks
 from io import BytesIO
 from PIL import Image
 
@@ -157,10 +157,41 @@ class AutomationTests(unittest.TestCase):
         with self.assertRaises(HTTPException):
             safe_options("daily_quest", {"skip_buy_box": False})
 
-    def test_desktop_game_specific_options_are_validated_and_100_percent_quiz_is_locked(self):
+    def test_four_barracks_options_and_quiz_ocr_confidence_are_validated(self):
         self.assertEqual(len(CATALOG), 31)
-        train = safe_options("train_ants", {"troop_tier": "T14", "troop_type": "Mover"})
-        self.assertEqual((train["troop_tier"], train["troop_type"]), ("T14", "Mover"))
+        train_defaults = safe_options("train_ants", {})
+        self.assertEqual(
+            train_ants_barracks(train_defaults),
+            [
+                ("Melee Barracks", "Melee Soldier Habitat", "Highest Unlocked (Auto)"),
+                ("Ranged Barracks", "Ranged Soldier Habitat", "Highest Unlocked (Auto)"),
+                ("Haste Barracks", "Haste Soldier Habitat", "Highest Unlocked (Auto)"),
+                ("Mover Barracks", "Mover Habitat", "Highest Unlocked (Auto)"),
+            ],
+        )
+        custom = safe_options("train_ants", {
+            "melee_barracks_enabled": False,
+            "ranged_barracks_enabled": True,
+            "ranged_barracks_tier": "T14",
+            "haste_barracks_enabled": True,
+            "haste_barracks_tier": "T8",
+            "mover_barracks_enabled": False,
+        })
+        self.assertEqual(
+            train_ants_barracks(custom),
+            [
+                ("Ranged Barracks", "Ranged Soldier Habitat", "T14"),
+                ("Haste Barracks", "Haste Soldier Habitat", "T8"),
+            ],
+        )
+
+        # Existing saved profiles using troop_type/troop_tier retain their selection.
+        legacy = safe_options("train_ants", {"troop_type": "Mover", "troop_tier": "T14"})
+        self.assertEqual(
+            train_ants_barracks(legacy),
+            [("Mover Barracks", "Mover Habitat", "T14")],
+        )
+
         hatch = safe_options("hatch_special_ants", {"hatch_tier": "Superior"})
         self.assertEqual(hatch["hatch_tier"], "Superior")
         daisy = safe_options("daisy", {"daisy_resource": "Fungi"})
@@ -169,17 +200,22 @@ class AutomationTests(unittest.TestCase):
         self.assertEqual(talents["talent_path"], "Combat")
         gather = safe_options("gather_resources", {"preferred_tile_level": 7})
         self.assertEqual(gather["preferred_tile_level"], 7)
-        quiz = safe_options("in_game_quiz", {"minimum_ocr_confidence": 1.0})
-        self.assertEqual(quiz["minimum_ocr_confidence"], 1.0)
+
+        quiz_default = safe_options("in_game_quiz", {})
+        self.assertEqual(quiz_default["minimum_ocr_confidence"], 0.80)
+        quiz = safe_options("in_game_quiz", {"minimum_ocr_confidence": 0.9})
+        self.assertEqual(quiz["minimum_ocr_confidence"], 0.9)
 
         invalid = [
-            ("train_ants", {"troop_tier": "T15"}),
+            ("train_ants", {"melee_barracks_tier": "T15"}),
+            ("train_ants", {"ranged_barracks_tier": "T0"}),
+            ("train_ants", {"haste_barracks_enabled": "yes"}),
             ("train_ants", {"troop_type": "Magic"}),
             ("hatch_special_ants", {"hatch_tier": "Elite"}),
             ("daisy", {"daisy_resource": "Gold"}),
             ("talents", {"talent_path": "Premium"}),
             ("gather_resources", {"preferred_tile_level": 8}),
-            ("in_game_quiz", {"minimum_ocr_confidence": 0.99}),
+            ("in_game_quiz", {"minimum_ocr_confidence": 0.79}),
         ]
         for key, options in invalid:
             with self.subTest(key=key, options=options):

@@ -42,6 +42,18 @@ class AutoExplorerTests(unittest.TestCase):
         self.assertEqual(building_go_region(960, 540, regions, "Hatchery"), regions[1])
         self.assertTrue(building_drawer_visible(960, 540, regions))
 
+    def test_training_barracks_building_aliases_match_exact_same_row_go(self):
+        for label in (
+            "Melee Barracks",
+            "Ranged Barracks",
+            "Haste Barracks",
+            "Mover Barracks",
+        ):
+            regions=[region(label,80,120,180),region("Go",720,122,60)]
+            with self.subTest(label=label):
+                self.assertEqual(building_go_region(960,540,regions,label),regions[1])
+                self.assertTrue(building_drawer_visible(960,540,regions))
+
     def test_go_button_must_be_to_the_right_and_on_the_same_row(self):
         self.assertIsNone(building_go_region(960, 540, [
             region("Daisy", 300, 120), region("Go", 100, 120),

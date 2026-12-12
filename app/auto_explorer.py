@@ -72,6 +72,12 @@ BUILDING_CATALOG = (
     ("Arena", 1),
 )
 BUILDING_EXPLORATION_TARGETS = tuple(name for name, _limit in BUILDING_CATALOG)
+BUILDING_NAME_ALIASES = {
+    "Melee Soldier Habitat": ("Melee Soldier Habitat", "Melee Barracks"),
+    "Ranged Soldier Habitat": ("Ranged Soldier Habitat", "Ranged Barracks"),
+    "Haste Soldier Habitat": ("Haste Soldier Habitat", "Haste Barracks"),
+    "Mover Habitat": ("Mover Habitat", "Mover Barracks"),
+}
 BUILDING_INSTANCE_LIMITS = dict(BUILDING_CATALOG)
 ROUTINE_BUILDING_ROUTES = {
     "research": ("Research Lab",),
@@ -568,7 +574,9 @@ def building_go_region(
     regions: list[dict[str, Any]],
     building: str,
 ) -> dict[str, Any] | None:
-    if building not in BUILDING_EXPLORATION_TARGETS:
+    if building not in BUILDING_EXPLORATION_TARGETS and not any(
+        building in aliases for aliases in BUILDING_NAME_ALIASES.values()
+    ):
         return None
     pairs = _same_row_candidates(
         image_width,
@@ -589,7 +597,10 @@ def building_drawer_visible(
 ) -> bool:
     return any(
         building_go_region(image_width, image_height, regions, name) is not None
-        for name in BUILDING_EXPLORATION_TARGETS
+        for name in (
+            *BUILDING_EXPLORATION_TARGETS,
+            *(alias for aliases in BUILDING_NAME_ALIASES.values() for alias in aliases),
+        )
     )
 
 

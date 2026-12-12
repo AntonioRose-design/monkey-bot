@@ -3,16 +3,18 @@ import asyncio
 import json
 import logging
 import os
+import re
 from datetime import datetime,timedelta,timezone
 from uuid import uuid4
 from .database import connect
 from .network_guard import refresh_direct_pc_states
 from .execution_logs import record_execution_log
-from .automation import CATALOG, safe_execution_rules, routine_order_for_profile, lookup_verified_quiz_entry, normalize_quiz_text
+from .automation import CATALOG, safe_execution_rules, routine_order_for_profile, lookup_verified_quiz_entry, normalize_quiz_text, train_ants_barracks
 from .auto_explorer import (
     ALLIANCE_COIN_ITEM_CATALOG,
     ALLIANCE_HUB_TARGETS,
     ALLIANCE_SHOP_TABS,
+    BUILDING_NAME_ALIASES,
     ARENA_CHALLENGE_MULTIPLIERS,
     ARENA_EXCHANGE_SHOP,
     ARENA_FREE_ATTEMPTS_PER_MODE,
@@ -50,6 +52,25 @@ def parse(value):
         dt=datetime.fromisoformat(value.replace("Z","+00:00"))
         return dt.astimezone(timezone.utc) if dt.tzinfo and dt.utcoffset() is not None else None
     except (TypeError,ValueError):return None
+def quiz_question_confidence_ok(regions, question, minimum_confidence):
+    """Require every token in the matched verified question to meet the OCR floor."""
+    tokens=set(re.findall(r"[a-z0-9]+",normalize_quiz_text(question)))
+    if not tokens:
+        return False
+    observed={}
+    for region in regions or []:
+        label_tokens=set(re.findall(
+            r"[a-z0-9]+",normalize_quiz_text(str(region.get("label") or ""))
+        ))
+        try:
+            confidence=float(region.get("confidence") or 0)
+        except (TypeError,ValueError):
+            confidence=0
+        for token in tokens.intersection(label_tokens):
+            observed[token]=max(observed.get(token,0.0),confidence)
+    return all(observed.get(token,0.0)>=float(minimum_confidence) for token in tokens)
+
+
 def _execution_rules_for_nest(db,nest_id):
     row=db.execute("SELECT execution_rules_json FROM nest_execution_rules WHERE nest_id=?",(nest_id,)).fetchone()
     if not row:row=db.execute("SELECT execution_rules_json FROM nest_execution_rules WHERE nest_id='__global__'").fetchone()
@@ -65,6 +86,16 @@ def _sleep_window_active(rules,now_local=None):
     start_h,start_m=map(int,sleep["start_time"].split(":"));end_h,end_m=map(int,sleep["end_time"].split(":"))
     start=start_h*60+start_m;end=end_h*60+end_m
     return start<=current<end if start<end else current>=start or current<end
+
+def next_sleep_start(now_local, start_time):
+    """Return the next local start boundary, including windows starting after midnight."""
+    start_hour,start_minute=map(int,start_time.split(":"))
+    candidate=now_local.replace(
+        hour=start_hour,minute=start_minute,second=0,microsecond=0,
+    )
+    if candidate<=now_local:
+        candidate+=timedelta(days=1)
+    return candidate
 
 def enqueue_due_tasks(current=None):
     current=(current or datetime.now(timezone.utc)).astimezone(timezone.utc); ts=current.isoformat(); count=0
@@ -194,11 +225,8 @@ def routine_action_plan(routine_key: str, options: dict, screen_text: str = "") 
             return None
         return [("Free Hatch", "Free")]
     if routine_key == "train_ants":
-        tier = str(options.get("troop_tier", "T1"))
-        troop_type = str(options.get("troop_type", "Melee"))
-        if not re.fullmatch(r"T(?:[1-9]|1[0-4])", tier) or troop_type not in {"Melee", "Ranged", "Haste", "Mover"}:
-            return None
-        return [("Train",), (tier,), (troop_type,), ("Train",)]
+        # Train Ants has a dedicated OCR-first multi-barracks executor below.
+        return None
     if routine_key == "shield":
         if options.get("auto_shield") is not True:
             return None
@@ -324,6 +352,35 @@ class DirectADBExecutor:
                 float(item.get("confidence") or 0),
             ),
         )
+
+    @staticmethod
+    def _tier_is_locked(inspection: dict, region: dict) -> bool:
+        """Reject a tier when a nearby OCR box explicitly marks it locked."""
+        center_x=int(region.get("left",0))+int(region.get("width",0))/2
+        center_y=int(region.get("top",0))+int(region.get("height",0))/2
+        for marker in inspection.get("regions",[]):
+            label=str(marker.get("label") or "").strip().casefold()
+            if not any(marker in label for marker in ("locked", "lock", "unlock", "not available", "coming soon")):
+                continue
+            marker_x=int(marker.get("left",0))+int(marker.get("width",0))/2
+            marker_y=int(marker.get("top",0))+int(marker.get("height",0))/2
+            near_x=max(90,int(region.get("width",0))*2)
+            # Keep adjacent 60px-spaced tier rows from inheriting a lock badge.
+            near_y=max(40,int(region.get("height",0))*1.5)
+            if abs(marker_x-center_x)<=near_x and abs(marker_y-center_y)<=near_y:
+                return True
+        return False
+
+    def _training_tier_region(self, inspection: dict, requested_tier: str) -> tuple[str, dict] | None:
+        if requested_tier == "Highest Unlocked (Auto)":
+            tiers=(f"T{level}" for level in range(14,0,-1))
+        else:
+            tiers=(requested_tier,)
+        for tier in tiers:
+            region=self._best_region(inspection,(tier,))
+            if region is not None and not self._tier_is_locked(inspection,region):
+                return tier,region
+        return None
 
     def _dismiss_safety_popup(self, adb_path: str, adb_serial: str | int, instance_id: str, inspection: dict) -> bool:
         text = str(inspection.get("text") or "")
@@ -607,16 +664,31 @@ class DirectADBExecutor:
             instance_id, routine_label, adb_path, adb_serial,
             inspection, taps, stop_event,
         )
-        region = building_go_region(
-            inspection["image"].width, inspection["image"].height,
-            inspection.get("regions", []), building,
-        )
+        aliases=BUILDING_NAME_ALIASES.get(building,(building,))
+        region=None
+        matched_name=None
+        for building_name in aliases:
+            region=building_go_region(
+                inspection["image"].width,inspection["image"].height,
+                inspection.get("regions",[]),building_name,
+            )
+            if region is not None:
+                matched_name=building_name
+                break
         if region is None:
-            raise RuntimeError(f"No exact '{building}' name + same-row Go pair was verified.")
-        return self._tap_verified_region(
-            instance_id, routine_label, adb_path, adb_serial,
-            inspection, region, taps, stop_event,
+            raise RuntimeError(
+                f"No exact building alias for '{building}' plus same-row Go pair was verified."
+            )
+        after=self._tap_verified_region(
+            instance_id,routine_label,adb_path,adb_serial,
+            inspection,region,taps,stop_event,
         )
+        if matched_name and matched_name!=building:
+            record_execution_log(
+                instance_id,routine_label,"INFO",
+                f"Matched alternate in-game building label '{matched_name}' for {building}.",
+            )
+        return after
 
     def _return_via_ocr(
         self,
@@ -1111,6 +1183,14 @@ class DirectADBExecutor:
         entry = lookup_verified_quiz_entry(question_text)
         if entry is None or entry.get("verified") is not True:
             raise RuntimeError("Katydid quiz stopped: OCR question did not exactly match one unique verified quiz-bank entry.")
+        minimum_confidence=float(options.get("minimum_ocr_confidence",0.80))*100.0
+        if not quiz_question_confidence_ok(
+            inspection.get("regions",[]),entry["question"],minimum_confidence,
+        ):
+            raise RuntimeError(
+                f"Katydid quiz stopped: every question token must meet the configured "
+                f"{minimum_confidence:.0f}% OCR confidence floor."
+            )
         options_list = entry["options"]
         answer_index = int(entry["correct_index"])
         if not 0 <= answer_index < len(options_list):
@@ -1556,6 +1636,114 @@ class DirectADBExecutor:
             "taps": taps,
         }
 
+    def _execute_pre_sleep_shield_check(
+        self, task: dict, instance: dict, options: dict,
+        adb_path: str, adb_serial: str,
+    ) -> dict:
+        """Read-only bedtime shield verification; never spends Diamonds or taps."""
+        instance_id=str(instance["id"])
+        inspection=self._capture_inspection(instance_id,adb_path,adb_serial)
+        text=str(inspection.get("text") or "")
+        if has_diamond_purchase_prompt(text):
+            raise RuntimeError("Pre-sleep Shield Check stopped at a monetization prompt.")
+        if not re.search(r"shield|peace protection",text,re.IGNORECASE):
+            record_execution_log(instance_id,"Pre-Sleep Shield Check","ERROR",
+                "No shield status was visible on the current screen; bedtime shield state could not be verified.")
+            raise RuntimeError("Pre-sleep Shield Check could not verify a shield status from live OCR.")
+        remaining=shield_timer_seconds(text)
+        if remaining is None:
+            record_execution_log(instance_id,"Pre-Sleep Shield Check","ERROR",
+                "Shield wording was visible, but no readable expiration timer was found.")
+            raise RuntimeError("Pre-sleep Shield Check could not read the visible shield timer.")
+        minutes=remaining//60
+        level="WARN" if remaining<=15*60 else "SUCCESS"
+        record_execution_log(instance_id,"Pre-Sleep Shield Check",level,
+            f"Read-only shield check verified {minutes} minute(s) remaining. No control was tapped and no Diamonds were spent.")
+        return {
+            "executor":"windows_adb_pre_sleep_shield_check",
+            "verified":True,
+            "shield_seconds_remaining":remaining,
+            "tap_count":0,
+            "taps":[],
+        }
+
+    def _execute_train_ants(
+        self, task: dict, instance: dict, options: dict, stop_event,
+        adb_path: str, adb_serial: str,
+    ) -> dict:
+        instance_id=str(instance["id"])
+        routine=CATALOG["train_ants"][0]
+        if options.get("avoid_premium_speedups") is not True:
+            raise RuntimeError("Train Ants must keep premium speedups disabled.")
+        selected=train_ants_barracks(options)
+        if not selected:
+            raise RuntimeError("Train Ants has no enabled barracks; enable at least one barracks first.")
+
+        taps=[]
+        completed=[]
+        for barracks_label,building_name,tier_choice in selected:
+            if stop_event is not None and stop_event.is_set():
+                raise RuntimeError("Train Ants stopped by operator before the next barracks.")
+            inspection=self._navigate_to_building(
+                instance_id,routine,adb_path,adb_serial,building_name,taps,stop_event,
+            )
+            text=str(inspection.get("text") or "")
+            if has_diamond_purchase_prompt(text):
+                raise RuntimeError("HARD BLOCK: monetization prompt detected before troop training.")
+            self._guard_incoming_attack(instance_id,inspection["image"],stop_event)
+
+            train_region=self._best_region(inspection,("Train",))
+            if train_region is None:
+                raise RuntimeError(f"{barracks_label}: no OCR-confirmed Train control was visible.")
+            inspection=self._tap_verified_region(
+                instance_id,routine,adb_path,adb_serial,inspection,train_region,taps,stop_event,
+            )
+
+            selected_tier=self._training_tier_region(inspection,tier_choice)
+            if selected_tier is None:
+                raise RuntimeError(
+                    f"{barracks_label}: requested tier '{tier_choice}' was not visibly unlocked; "
+                    "training was stopped without guessing."
+                )
+            tier_label,tier_region=selected_tier
+            inspection=self._tap_verified_region(
+                instance_id,routine,adb_path,adb_serial,inspection,tier_region,taps,stop_event,
+            )
+            if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+                raise RuntimeError("HARD BLOCK: monetization prompt detected in the training tier selector.")
+
+            train_region=self._best_region(inspection,("Train",))
+            if train_region is None:
+                raise RuntimeError(f"{barracks_label}: final Train control was not OCR-confirmed.")
+            inspection=self._tap_verified_region(
+                instance_id,routine,adb_path,adb_serial,inspection,train_region,taps,stop_event,
+            )
+            if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+                raise RuntimeError("HARD BLOCK: monetization prompt appeared after selecting a training queue.")
+
+            # Return to the nest HUD before navigating to the next independent habitat.
+            inspection=self._return_via_ocr(
+                instance_id,routine,adb_path,adb_serial,inspection,taps,stop_event,
+            )
+            completed.append({"barracks":barracks_label,"building":building_name,"tier":tier_label})
+            record_execution_log(
+                instance_id,routine,"INFO",
+                f"{barracks_label}: verified {tier_label} troop training was queued.",
+            )
+
+        record_execution_log(
+            instance_id,routine,"SUCCESS",
+            f"Training queues started in {len(completed)} barracks: "
+            +", ".join(f"{item['barracks']} {item['tier']}" for item in completed)+".",
+        )
+        return {
+            "executor":"windows_adb_train_ants",
+            "verified":True,
+            "barracks_completed":completed,
+            "tap_count":len(taps),
+            "taps":taps,
+        }
+
     def execute(self, task: dict, instance: dict, options: dict, stop_event: threading.Event | None = None, rules: dict | None = None) -> dict:
         instance_id = str(instance["id"])
         routine_key = str(task["routine_key"])
@@ -1567,8 +1755,16 @@ class DirectADBExecutor:
         record_execution_log(instance_id, CATALOG[routine_key][0], "INFO",
             f"Direct Windows ADB execution started on confirmed serial {adb_serial}.")
         self._brain_preflight(instance_id, adb_path, adb_serial, routine_key)
+        try:
+            task_payload=json.loads(task.get("payload_json") or "{}")
+        except (ValueError,TypeError):
+            task_payload={}
+        if routine_key=="shield" and task_payload.get("source")=="pre_sleep_sweep":
+            return self._execute_pre_sleep_shield_check(task,instance,options,adb_path,adb_serial)
         if routine_key == "daily_quest":
             return self._execute_daily_quest(task, instance, options, stop_event, adb_path, adb_serial)
+        if routine_key == "train_ants":
+            return self._execute_train_ants(task, instance, options, stop_event, adb_path, adb_serial)
         if routine_key == "arena":
             return self._execute_arena(task, instance, options, stop_event, adb_path, adb_serial)
         if routine_key == "in_game_quiz":
@@ -1737,14 +1933,21 @@ def _claim_direct_task(task_id: str, agent_id: str) -> dict | None:
             db.execute("UPDATE automation_tasks SET status='blocked',last_error=?,updated_at=? WHERE id=?",
                        ("Network Guard is not freshly verified; direct ADB input blocked.", ts, task_id))
             return None
+        try:
+            task_payload=json.loads(task["payload_json"] or "{}")
+        except (ValueError,TypeError):
+            task_payload={}
+        pre_sleep_task=task_payload.get("source")=="pre_sleep_sweep"
+        pre_sleep_shield_check=pre_sleep_task and task["routine_key"]=="shield"
         profile = db.execute("SELECT * FROM nest_routine_profiles WHERE nest_id=? AND routine_key=?",
                              (task["nest_id"], task["routine_key"])).fetchone()
-        if not profile or not profile["enabled"]:
+        if not profile or (not profile["enabled"] and not pre_sleep_shield_check):
             db.execute("UPDATE automation_tasks SET status='blocked',last_error=?,updated_at=? WHERE id=?",
                        ("Routine is disabled or its profile is missing.", ts, task_id))
             return None
         last = parse(profile["last_run_at"])
-        if last and current < last + timedelta(hours=int(profile["cooldown_hours"])):
+        if (not pre_sleep_task and last
+                and current < last + timedelta(hours=int(profile["cooldown_hours"]))):
             db.execute("UPDATE automation_tasks SET status='blocked',last_error=?,updated_at=? WHERE id=?",
                        ("Routine cooldown has not elapsed.", ts, task_id))
             return None
@@ -1773,9 +1976,18 @@ def _finish_direct_task(task_id: str, context: dict, result: dict) -> None:
     ts = datetime.now(timezone.utc).isoformat()
     task = context["task"]
     with connect() as db:
+        try:
+            original_payload=json.loads(task.get("payload_json") or "{}")
+        except (ValueError,TypeError):
+            original_payload={}
+        completed_payload={"source":"windows_adb_executor","result":result}
+        # Keep the daily idempotency marker after the task finishes.
+        if original_payload.get("pre_sleep_sweep_date"):
+            completed_payload["pre_sleep_sweep_date"]=original_payload["pre_sleep_sweep_date"]
+            completed_payload["origin"]="pre_sleep_sweep"
         db.execute("""UPDATE automation_tasks SET status='completed',completed_at=?,updated_at=?,
             claimed_by=NULL,claimed_at=NULL,lease_expires_at=NULL,payload_json=? WHERE id=?""",
-            (ts, ts, json.dumps({"source": "windows_adb_executor", "result": result}), task_id))
+            (ts, ts, json.dumps(completed_payload), task_id))
         db.execute("""UPDATE nest_routine_profiles SET last_run_at=?,last_status='completed',updated_at=?
             WHERE nest_id=? AND routine_key=?""",
             (ts, ts, task["nest_id"], task["routine_key"]))
@@ -1882,12 +2094,11 @@ class DirectRuntimeManager:
                     sleep = rules.get("daily_sleep_window", {})
                     bedtime = rules.get("pre_sleep_sweep", {})
                     if bedtime.get("enabled") and sleep.get("enabled"):
-                        start_hour, start_minute = map(int, sleep["start_time"].split(":"))
-                        sleep_start = local_now.replace(hour=start_hour, minute=start_minute, second=0, microsecond=0)
+                        sleep_start = next_sleep_start(local_now, sleep["start_time"])
                         lead = int(bedtime.get("lead_minutes", 5))
                         sweep_start = sleep_start - timedelta(minutes=lead)
                         if sweep_start <= local_now < sleep_start:
-                            marker = local_now.strftime("%Y-%m-%d")
+                            marker = sleep_start.date().isoformat()
                             seen = db.execute("""SELECT id FROM automation_tasks WHERE instance_id=?
                                 AND payload_json LIKE ? LIMIT 1""",
                                 (instance_id, "%pre_sleep_sweep_date%" + marker + "%")).fetchone()
@@ -1896,10 +2107,13 @@ class DirectRuntimeManager:
                                     rule = db.execute("""SELECT enabled,last_run_at,cooldown_hours
                                         FROM nest_routine_profiles WHERE nest_id=? AND routine_key=?""",
                                         (nest_id, sweep_key)).fetchone()
-                                    if not rule or not rule["enabled"]:
+                                    if not rule:
                                         continue
-                                    last = parse(rule["last_run_at"])
-                                    if last and datetime.now(timezone.utc) < last + timedelta(hours=int(rule["cooldown_hours"])):
+                                    # Gather is a real outbound action and remains opt-in.
+                                    # The bedtime shield check is read-only and is part of
+                                    # the explicit Pre-Sleep Sweep setting even when Auto-Shield
+                                    # is disabled in the ordinary routine matrix.
+                                    if sweep_key=="gather_resources" and not rule["enabled"]:
                                         continue
                                     active = db.execute("""SELECT id FROM automation_tasks
                                         WHERE instance_id=? AND routine_key=?
@@ -1924,9 +2138,16 @@ class DirectRuntimeManager:
                     if candidates:
                         order = routine_order_for_profile(db, nest_id)
                         rank = {key: index for index, key in enumerate(order)}
-                        task = sorted(candidates, key=lambda item: (
-                            rank.get(item["routine_key"], len(rank)), item["created_at"], item["id"]
-                        ))[0]
+                        def _task_priority(item):
+                            try:
+                                task_payload=json.loads(item["payload_json"] or "{}")
+                            except (ValueError,TypeError):
+                                task_payload={}
+                            if task_payload.get("source")=="pre_sleep_sweep":
+                                sweep_rank={"gather_resources":0,"shield":1}
+                                return (0,sweep_rank.get(item["routine_key"],2),item["created_at"],item["id"])
+                            return (1,rank.get(item["routine_key"],len(rank)),item["created_at"],item["id"])
+                        task = sorted(candidates, key=_task_priority)[0]
                     else:
                         task = None
                 for sweep_key in bedtime_events:

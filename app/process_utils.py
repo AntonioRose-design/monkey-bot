@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import os
 import subprocess
-from functools import wraps
 from types import SimpleNamespace
 from typing import Any
 
@@ -49,13 +48,16 @@ def _install_windows_popen_hook() -> None:
     if getattr(current_popen, "_monkeybot_hidden_console_hook", False):
         return
 
-    @wraps(current_popen)
-    def _popen_without_console(*popenargs: Any, **kwargs: Any) -> subprocess.Popen:
-        return current_popen(*popenargs, **hidden_subprocess_kwargs(kwargs))
+    class _SilentPopen(current_popen):  # type: ignore[misc, valid-type]
+        """Class-compatible Popen hook that preserves asyncio subclassing."""
 
-    _popen_without_console._monkeybot_hidden_console_hook = True  # type: ignore[attr-defined]
-    _popen_without_console._monkeybot_original_popen = current_popen  # type: ignore[attr-defined]
-    subprocess.Popen = _popen_without_console  # type: ignore[assignment]
+        _monkeybot_hidden_console_hook = True
+        _monkeybot_original_popen = current_popen
+
+        def __init__(self, *popenargs: Any, **kwargs: Any) -> None:
+            super().__init__(*popenargs, **hidden_subprocess_kwargs(kwargs))
+
+    subprocess.Popen = _SilentPopen  # type: ignore[assignment]
 
 
 _install_windows_popen_hook()

@@ -12,6 +12,8 @@ from app.auto_harvester import AutoHarvester, canonical_button_label
 from app.runtime_worker import (
     DirectADBExecutor,
     has_diamond_purchase_prompt,
+    next_sleep_start,
+    quiz_question_confidence_ok,
     routine_action_plan,
     shield_timer_seconds,
     tile_is_verified_empty,
@@ -116,14 +118,82 @@ class DirectRuntimeSafetyTests(unittest.TestCase):
         self.assertIsNone(routine_action_plan("dark_cavern", {}, "Dark Cavern"))
         self.assertIsNone(routine_action_plan("in_game_quiz", {}, "Question"))
         self.assertIsNone(routine_action_plan("host_rally", {}, "Rally"))
-        self.assertEqual(
-            routine_action_plan("train_ants", {"troop_tier": "T14", "troop_type": "Mover"}),
-            [("Train",), ("T14",), ("Mover",), ("Train",)],
-        )
+        # Training is routed through the dedicated four-barracks OCR executor.
+        self.assertIsNone(routine_action_plan("train_ants", {
+            "melee_barracks_enabled": True,
+            "melee_barracks_tier": "Highest Unlocked (Auto)",
+        }))
         self.assertEqual(
             routine_action_plan("gather_resources", {"preferred_tile_level": 7, "collection_tile_guard": True}),
             [("Level 7",), ("Gather", "March")],
         )
+
+    def test_train_ants_auto_tier_selects_highest_visible_unlocked_tier(self):
+        executor=DirectADBExecutor(harvester=object())
+        inspection={"regions":[
+            {"label":"T14","left":100,"top":100,"width":50,"height":30,"confidence":99},
+            {"label":"T13","left":100,"top":160,"width":50,"height":30,"confidence":99},
+            {"label":"T12","left":100,"top":220,"width":50,"height":30,"confidence":99},
+        ]}
+        tier,region=executor._training_tier_region(inspection,"Highest Unlocked (Auto)")
+        self.assertEqual(tier,"T14")
+        self.assertEqual(region["label"],"T14")
+
+    def test_train_ants_auto_tier_skips_explicitly_locked_rows(self):
+        executor=DirectADBExecutor(harvester=object())
+        inspection={"regions":[
+            {"label":"T14","left":100,"top":100,"width":50,"height":30,"confidence":99},
+            {"label":"Locked","left":160,"top":108,"width":45,"height":20,"confidence":99},
+            {"label":"T13","left":100,"top":160,"width":50,"height":30,"confidence":99},
+        ]}
+        tier,region=executor._training_tier_region(inspection,"Highest Unlocked (Auto)")
+        self.assertEqual(tier,"T13")
+        self.assertEqual(region["label"],"T13")
+        self.assertIsNone(executor._training_tier_region(inspection,"T14"))
+
+    def test_next_sleep_start_handles_after_midnight_windows(self):
+        from datetime import datetime, timezone
+        before_midnight=datetime(2026,12,11,23,58,tzinfo=timezone.utc)
+        self.assertEqual(
+            next_sleep_start(before_midnight,"00:02"),
+            datetime(2026,12,12,0,2,tzinfo=timezone.utc),
+        )
+        just_after_midnight=datetime(2026,12,12,0,0,tzinfo=timezone.utc)
+        self.assertEqual(
+            next_sleep_start(just_after_midnight,"00:02"),
+            datetime(2026,12,12,0,2,tzinfo=timezone.utc),
+        )
+        after_start=datetime(2026,12,12,0,5,tzinfo=timezone.utc)
+        self.assertEqual(
+            next_sleep_start(after_start,"00:02"),
+            datetime(2026,12,13,0,2,tzinfo=timezone.utc),
+        )
+
+    def test_pre_sleep_shield_check_is_read_only_and_never_spends(self):
+        from unittest.mock import patch
+        executor=DirectADBExecutor(harvester=object())
+        executor._capture_inspection=lambda *_args: {"text":"Peace Shield expires in 2h"}
+        with patch("app.runtime_worker.record_execution_log") as log:
+            result=executor._execute_pre_sleep_shield_check(
+                {"routine_key":"shield"},{"id":"slot-1"},{},
+                "adb.exe","127.0.0.1:5555",
+            )
+        self.assertTrue(result["verified"])
+        self.assertEqual(result["tap_count"],0)
+        self.assertEqual(result["shield_seconds_remaining"],7200)
+        log.assert_called_once()
+        self.assertIn("No control was tapped",log.call_args.args[-1])
+
+    def test_quiz_question_ocr_confidence_uses_configured_floor(self):
+        question="Which ant produces water"
+        regions=[
+            {"label":"Which ant","confidence":91},
+            {"label":"produces","confidence":84},
+            {"label":"water","confidence":80},
+        ]
+        self.assertTrue(quiz_question_confidence_ok(regions,question,80))
+        self.assertFalse(quiz_question_confidence_ok(regions,question,81))
+        self.assertFalse(quiz_question_confidence_ok(regions[:2],question,80))
 
     def test_adb_tap_uses_the_selected_loopback_port_and_exact_coordinates(self):
         executor = DirectADBExecutor(harvester=object(), sleeper=lambda _seconds: None)
