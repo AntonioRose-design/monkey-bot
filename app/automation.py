@@ -516,7 +516,7 @@ def quiz_lookup(payload: QuizLookupInput):
     if best is None:
         return {
             "matched": False,
-            "status": "no_match" if not verified_entries else "ambiguous_or_below_threshold",
+            "status": "no_match",
             "answer": None,
             "confidence_threshold": 0.80,
             "bank_status": bank.get("bank_status", "unknown"),
