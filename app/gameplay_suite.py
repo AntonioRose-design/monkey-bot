@@ -711,6 +711,17 @@ def execute_insect_farm(executor, instance, options, adb_path, adb_serial, stop_
         executor, instance_id, routine, "Insect Farm", adb_path, adb_serial, taps, stop_event,
     )
     _safe(executor, inspection, diamond_guard, routine)
+    larvae_popup = re.search(
+        r"Helped by .{1,80}?larvae have increased by",
+        _text(inspection), re.IGNORECASE | re.DOTALL,
+    )
+    larvae_claim = executor._best_region(inspection, ("Collect Larvae",))
+    if larvae_popup and larvae_claim is not None and _gold(larvae_claim, inspection["image"]):
+        inspection = executor._tap_verified_region(
+            instance_id, routine, adb_path, adb_serial,
+            inspection, larvae_claim, taps, stop_event,
+        )
+        completed.append("Collect Larvae alliance bonus")
     collect = executor._best_region(inspection, ("Collect All",))
     if options.get("collect_all_finished_eggs") is True and collect is not None:
         inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, collect, taps, stop_event)
