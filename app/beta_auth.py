@@ -1,0 +1,245 @@
+"""Discord OAuth2 and signed 48-hour beta sessions for MonkeyBot.
+
+All successful authentication grants access to the full test build. This module
+has no feature-tier or per-routine entitlement checks.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import time
+from datetime import datetime, timezone
+from urllib.parse import urlencode, urlparse, urlunparse
+from urllib.request import Request as URLRequest, urlopen
+
+from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.responses import RedirectResponse
+from pydantic import BaseModel, Field
+
+router = APIRouter(prefix="/api/auth", tags=["authentication"])
+SESSION_TTL_SECONDS = 48 * 60 * 60
+STATE_COOKIE = "monkeybot_oauth_state"
+
+
+class BetaAccessInput(BaseModel):
+    access_key: str = Field(min_length=1, max_length=512)
+
+
+def _b64encode(value: bytes) -> str:
+    return base64.urlsafe_b64encode(value).decode("ascii").rstrip("=")
+
+
+def _b64decode(value: str) -> bytes:
+    return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+
+
+def _session_secret() -> bytes:
+    configured = (
+        os.getenv("MONKEY_BOT_SESSION_SECRET", "").strip()
+        or os.getenv("MONKEY_BOT_BETA_ACCESS_KEY", "").strip()
+        or os.getenv("DISCORD_CLIENT_SECRET", "").strip()
+    )
+    if not configured:
+        raise HTTPException(
+            status_code=503,
+            detail="Authentication is not configured. Set MONKEY_BOT_SESSION_SECRET and a beta key or Discord OAuth credentials.",
+        )
+    return configured.encode("utf-8")
+
+
+def issue_session_token(subject: str, provider: str, display_name: str = "") -> tuple[str, int]:
+    now = int(time.time())
+    payload = {
+        "iss": "monkey-bot",
+        "sub": str(subject)[:128],
+        "provider": str(provider)[:24],
+        "name": str(display_name)[:100],
+        "iat": now,
+        "exp": now + SESSION_TTL_SECONDS,
+    }
+    encoded = _b64encode(json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8"))
+    signing_input = "mb1." + encoded
+    signature = hmac.new(_session_secret(), signing_input.encode("ascii"), hashlib.sha256).digest()
+    return signing_input + "." + _b64encode(signature), payload["exp"]
+
+
+def verify_session_token(token: str) -> dict | None:
+    try:
+        prefix, encoded, supplied_signature = str(token or "").split(".", 2)
+        if prefix != "mb1":
+            return None
+        signing_input = prefix + "." + encoded
+        expected = hmac.new(_session_secret(), signing_input.encode("ascii"), hashlib.sha256).digest()
+        actual = _b64decode(supplied_signature)
+        if not hmac.compare_digest(expected, actual):
+            return None
+        payload = json.loads(_b64decode(encoded).decode("utf-8"))
+        now = int(time.time())
+        if (
+            payload.get("iss") != "monkey-bot"
+            or not isinstance(payload.get("exp"), int)
+            or payload["exp"] <= now
+            or not isinstance(payload.get("sub"), str)
+            or not payload["sub"]
+        ):
+            return None
+        return payload
+    except (ValueError, TypeError, KeyError, UnicodeDecodeError, json.JSONDecodeError, HTTPException):
+        return None
+
+
+def is_authorized_bearer(supplied: str, configured_api_token: str = "") -> bool:
+    token = str(supplied or "")
+    if not token:
+        return False
+    if configured_api_token and hmac.compare_digest(token, configured_api_token):
+        return True
+    return verify_session_token(token) is not None
+
+
+def _discord_config() -> tuple[str, str, str]:
+    client_id = os.getenv("DISCORD_CLIENT_ID", "").strip()
+    client_secret = os.getenv("DISCORD_CLIENT_SECRET", "").strip()
+    redirect_uri = os.getenv("DISCORD_REDIRECT_URI", "").strip()
+    if not client_id or not client_secret or not redirect_uri:
+        raise HTTPException(
+            status_code=503,
+            detail="Discord sign-in is not configured. Set DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET, and DISCORD_REDIRECT_URI.",
+        )
+    parsed = urlparse(redirect_uri)
+    if parsed.scheme not in {"https", "http"} or not parsed.netloc:
+        raise HTTPException(status_code=503, detail="DISCORD_REDIRECT_URI must be an absolute HTTP(S) URL.")
+    if parsed.scheme != "https" and parsed.hostname not in {"localhost", "127.0.0.1"}:
+        raise HTTPException(status_code=503, detail="Discord redirect URI must use HTTPS except for localhost.")
+    return client_id, client_secret, redirect_uri
+
+
+def _discord_json(url: str, data: dict | None = None, bearer: str | None = None) -> dict:
+    body = urlencode(data).encode("utf-8") if data is not None else None
+    headers = {"Accept": "application/json", "User-Agent": "MonkeyBot-Beta/1.0"}
+    if body is not None:
+        headers["Content-Type"] = "application/x-www-form-urlencoded"
+    if bearer:
+        headers["Authorization"] = "Bearer " + bearer
+    request = URLRequest(url, data=body, headers=headers, method="POST" if body is not None else "GET")
+    try:
+        with urlopen(request, timeout=12) as response:
+            result = json.loads(response.read(1024 * 128).decode("utf-8"))
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="Discord OAuth request failed; no session was issued.") from exc
+    if not isinstance(result, dict):
+        raise HTTPException(status_code=502, detail="Discord returned an invalid authentication response.")
+    return result
+
+
+@router.get("/options")
+def auth_options():
+    return {
+        "beta_key_enabled": bool(os.getenv("MONKEY_BOT_BETA_ACCESS_KEY", "").strip()),
+        "discord_enabled": all(os.getenv(name, "").strip() for name in (
+            "DISCORD_CLIENT_ID", "DISCORD_CLIENT_SECRET", "DISCORD_REDIRECT_URI",
+        )),
+        "session_hours": 48,
+    }
+
+
+@router.post("/beta")
+def beta_access(payload: BetaAccessInput):
+    expected = os.getenv("MONKEY_BOT_BETA_ACCESS_KEY", "").strip()
+    if not expected:
+        raise HTTPException(status_code=503, detail="Beta Access Key sign-in is disabled until MONKEY_BOT_BETA_ACCESS_KEY is configured.")
+    if not hmac.compare_digest(payload.access_key, expected):
+        raise HTTPException(status_code=401, detail="That Beta Access Key is not valid.")
+    token, expires_at = issue_session_token("beta-access", "beta")
+    return {
+        "session_token": token,
+        "expires_at": expires_at,
+        "expires_at_iso": datetime.fromtimestamp(expires_at, timezone.utc).isoformat(),
+        "expires_in": SESSION_TTL_SECONDS,
+        "features_unlocked": "all",
+    }
+
+
+@router.get("/discord/start")
+def discord_start(request: Request):
+    client_id, _client_secret, redirect_uri = _discord_config()
+    state = secrets.token_urlsafe(32)
+    query = urlencode({
+        "client_id": client_id,
+        "redirect_uri": redirect_uri,
+        "response_type": "code",
+        "scope": "identify",
+        "state": state,
+        "prompt": "consent",
+    })
+    response = RedirectResponse("https://discord.com/oauth2/authorize?" + query, status_code=302)
+    response.set_cookie(
+        STATE_COOKIE, state, max_age=600, httponly=True, secure=request.url.scheme == "https",
+        samesite="lax", path="/api/auth/discord",
+    )
+    return response
+
+
+@router.get("/discord/callback")
+def discord_callback(request: Request, code: str = "", state: str = "", error: str = ""):
+    if error:
+        raise HTTPException(status_code=401, detail="Discord sign-in was cancelled or denied.")
+    cookie_state = request.cookies.get(STATE_COOKIE, "")
+    if not state or not cookie_state or not hmac.compare_digest(state, cookie_state):
+        raise HTTPException(status_code=400, detail="Discord OAuth state did not match; restart sign-in.")
+    if not code:
+        raise HTTPException(status_code=400, detail="Discord did not return an authorization code.")
+    client_id, client_secret, redirect_uri = _discord_config()
+    token_response = _discord_json("https://discord.com/api/oauth2/token", {
+        "client_id": client_id,
+        "client_secret": client_secret,
+        "grant_type": "authorization_code",
+        "code": code,
+        "redirect_uri": redirect_uri,
+    })
+    access_token = str(token_response.get("access_token") or "")
+    if not access_token:
+        raise HTTPException(status_code=502, detail="Discord did not issue an access token.")
+    profile = _discord_json("https://discord.com/api/users/@me", bearer=access_token)
+    discord_id = str(profile.get("id") or "")
+    if not discord_id:
+        raise HTTPException(status_code=502, detail="Discord identity could not be verified.")
+    allowlist = {
+        item.strip() for item in os.getenv("DISCORD_ALLOWED_USER_IDS", "").split(",") if item.strip()
+    }
+    if allowlist and discord_id not in allowlist:
+        raise HTTPException(status_code=403, detail="This Discord account is not on the beta access allowlist.")
+    display_name = str(profile.get("global_name") or profile.get("username") or "Discord user")
+    signed_token, expires_at = issue_session_token(discord_id, "discord", display_name)
+    target = os.getenv("MONKEY_BOT_AUTH_SUCCESS_REDIRECT", "").strip()
+    if target:
+        parsed = urlparse(target)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise HTTPException(status_code=503, detail="MONKEY_BOT_AUTH_SUCCESS_REDIRECT must be an absolute HTTP(S) URL.")
+    else:
+        target = str(request.base_url).rstrip("/") + "/"
+    parsed_target = urlparse(target)
+    fragment = urlencode({"monkey-bot-session": signed_token, "expires": str(expires_at)})
+    redirect_url = urlunparse(parsed_target._replace(fragment=fragment))
+    response = RedirectResponse(redirect_url, status_code=303)
+    response.delete_cookie(STATE_COOKIE, path="/api/auth/discord")
+    return response
+
+
+@router.get("/verify")
+def verify_auth(request: Request):
+    authorization = request.headers.get("authorization", "")
+    supplied = authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
+    payload = verify_session_token(supplied)
+    if payload is None:
+        raise HTTPException(status_code=401, detail="Beta session is invalid or expired.")
+    return {
+        "valid": True,
+        "expires_at": payload["exp"],
+        "provider": payload.get("provider", ""),
+        "features_unlocked": "all",
+    }
