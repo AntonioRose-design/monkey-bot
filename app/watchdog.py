@@ -184,6 +184,24 @@ class EmulatorWatchdog:
             )
         except Exception:
             return False
+        # Process exit code alone is not proof that Android opened the game.
+        # Require a fresh ADB frame and a foreground package confirmation.
+        deadline=time.monotonic()+30.0
+        verified=False
+        while time.monotonic()<deadline:
+            try:
+                observed=self._probe(instance,adb_path,confirmed)
+                if (observed.get("adb_connected") is True
+                        and observed.get("app_foreground") is True
+                        and not observed.get("launcher_visible")
+                        and observed.get("fingerprint")):
+                    verified=True
+                    break
+            except Exception:
+                pass
+            time.sleep(2.0)
+        if not verified:
+            return False
         with connect() as db:
             db.execute(
                 """UPDATE android_instances SET endpoint=?,adb_port=?,updated_at=?
