@@ -154,7 +154,7 @@ class EmulatorWatchdog:
             image.load()
         return {
             "adb_connected": True,
-            "app_foreground": package_visible or (not foreground_known and not launcher_visible),
+            "app_foreground": package_visible,
             "launcher_visible": launcher_visible,
             "fingerprint": dhash(image),
         }
