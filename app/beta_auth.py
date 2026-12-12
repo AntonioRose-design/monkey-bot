@@ -14,7 +14,7 @@ import os
 import secrets
 import time
 from datetime import datetime, timezone
-from urllib.parse import urlencode, urlparse, urlunparse
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 from urllib.request import Request as URLRequest, urlopen
 
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -25,6 +25,7 @@ router = APIRouter(prefix="/api/auth", tags=["authentication"])
 SESSION_TTL_SECONDS = 48 * 60 * 60
 DEFAULT_BETA_ACCESS_KEY = "MONKEY-BETA-2026"
 STATE_COOKIE = "monkeybot_oauth_state"
+SESSION_COOKIE = "monkeybot_session"
 
 
 class BetaAccessInput(BaseModel):
@@ -120,7 +121,8 @@ def _validate_return_target(request: Request, candidate: str = "") -> str:
             if value.strip()
         }
         origin = f"{parsed.scheme}://{parsed.netloc}".lower()
-        if origin not in {item.lower() for item in allowed_origins}:
+        local_loopback = parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+        if not local_loopback and origin not in {item.lower() for item in allowed_origins}:
             raise HTTPException(status_code=403, detail="This OAuth return origin is not in MONKEY_BOT_AUTH_ALLOWED_REDIRECTS.")
     # Return destinations intentionally drop query and fragment values supplied
     # by the caller; the session fragment is generated only after OAuth succeeds.
@@ -212,6 +214,7 @@ def auth_options(request: Request):
             "DISCORD_CLIENT_ID", "DISCORD_CLIENT_SECRET", "DISCORD_REDIRECT_URI",
         )),
         "guest_mode_enabled": _is_local_guest_request(request),
+        "discord_redirect_uri": os.getenv("DISCORD_REDIRECT_URI", "").strip(),
         "session_hours": 48,
     }
 
@@ -234,68 +237,103 @@ def beta_access(payload: BetaAccessInput):
     }
 
 
+def _discord_error_redirect(request: Request, message: str, return_target: str = "") -> RedirectResponse:
+    """Return OAuth failures to the login screen rather than rendering an API JSON page."""
+    safe_target = ""
+    if return_target:
+        try:
+            safe_target = _validate_return_target(request, return_target)
+        except HTTPException:
+            safe_target = ""
+    error = str(message or "Discord sign-in failed. Please try again.")[:240]
+    if safe_target:
+        parsed = urlparse(safe_target)
+        query = dict(parse_qsl(parsed.query, keep_blank_values=True))
+        query["auth_error"] = error
+        redirect_url = urlunparse(parsed._replace(query=urlencode(query), fragment=""))
+    else:
+        redirect_url = "/?" + urlencode({"auth_error": error})
+    response = RedirectResponse(redirect_url, status_code=302)
+    response.delete_cookie(STATE_COOKIE, path="/api/auth/discord")
+    return response
+
+
 @router.get("/discord/login")
 @router.get("/discord/start")
 def discord_start(request: Request, return_to: str = ""):
-    client_id, _client_secret, redirect_uri = _discord_config()
-    return_target = _validate_return_target(request, return_to)
-    state = secrets.token_urlsafe(32)
-    query = urlencode({
-        "client_id": client_id,
-        "redirect_uri": redirect_uri,
-        "response_type": "code",
-        "scope": "identify",
-        "state": state,
-        "prompt": "consent",
-    })
-    response = RedirectResponse("https://discord.com/oauth2/authorize?" + query, status_code=302)
-    response.set_cookie(
-        STATE_COOKIE, _oauth_state_cookie(state, return_target), max_age=600, httponly=True,
-        secure=redirect_uri.startswith("https://"), samesite="lax", path="/api/auth/discord",
-    )
-    return response
+    try:
+        client_id, _client_secret, redirect_uri = _discord_config()
+        return_target = _validate_return_target(request, return_to)
+        state = secrets.token_urlsafe(32)
+        query = urlencode({
+            "client_id": client_id,
+            "redirect_uri": redirect_uri,
+            "response_type": "code",
+            "scope": "identify",
+            "state": state,
+            "prompt": "consent",
+        })
+        response = RedirectResponse("https://discord.com/oauth2/authorize?" + query, status_code=302)
+        response.set_cookie(
+            STATE_COOKIE, _oauth_state_cookie(state, return_target), max_age=600, httponly=True,
+            secure=redirect_uri.startswith("https://"), samesite="lax", path="/api/auth/discord",
+        )
+        return response
+    except HTTPException as exc:
+        return _discord_error_redirect(request, str(exc.detail))
+    except Exception:
+        return _discord_error_redirect(request, "Discord sign-in could not be started. Check the host OAuth configuration.")
 
 
 @router.get("/discord/callback")
 def discord_callback(request: Request, code: str = "", state: str = "", error: str = ""):
-    if error:
-        raise HTTPException(status_code=401, detail="Discord sign-in was cancelled or denied.")
-    cookie_state = request.cookies.get(STATE_COOKIE, "")
-    return_target = _verify_oauth_state_cookie(cookie_state, state)
-    if not state or return_target is None:
-        raise HTTPException(status_code=400, detail="Discord OAuth state did not match or its return URL was altered; restart sign-in.")
-    if not code:
-        raise HTTPException(status_code=400, detail="Discord did not return an authorization code.")
-    client_id, client_secret, redirect_uri = _discord_config()
-    token_response = _discord_json("https://discord.com/api/oauth2/token", {
-        "client_id": client_id,
-        "client_secret": client_secret,
-        "grant_type": "authorization_code",
-        "code": code,
-        "redirect_uri": redirect_uri,
-    })
-    access_token = str(token_response.get("access_token") or "")
-    if not access_token:
-        raise HTTPException(status_code=502, detail="Discord did not issue an access token.")
-    profile = _discord_json("https://discord.com/api/users/@me", bearer=access_token)
-    discord_id = str(profile.get("id") or "")
-    if not discord_id:
-        raise HTTPException(status_code=502, detail="Discord identity could not be verified.")
-    allowlist = {
-        item.strip() for item in os.getenv("DISCORD_ALLOWED_USER_IDS", "").split(",") if item.strip()
-    }
-    if allowlist and discord_id not in allowlist:
-        raise HTTPException(status_code=403, detail="This Discord account is not on the beta access allowlist.")
-    display_name = str(profile.get("global_name") or profile.get("username") or "Discord user")
-    signed_token, expires_at = issue_session_token(discord_id, "discord", display_name)
-    # Re-validate the destination against the allowlist at callback time too.
-    target = _validate_return_target(request, return_target)
-    parsed_target = urlparse(target)
-    fragment = urlencode({"monkey-bot-session": signed_token, "expires": str(expires_at)})
-    redirect_url = urlunparse(parsed_target._replace(fragment=fragment))
-    response = RedirectResponse(redirect_url, status_code=303)
-    response.delete_cookie(STATE_COOKIE, path="/api/auth/discord")
-    return response
+    return_target = ""
+    try:
+        if error:
+            raise HTTPException(status_code=401, detail="Discord sign-in was cancelled or denied.")
+        cookie_state = request.cookies.get(STATE_COOKIE, "")
+        return_target = _verify_oauth_state_cookie(cookie_state, state) or ""
+        if not state or not return_target:
+            raise HTTPException(status_code=400, detail="Discord OAuth state did not match or its return URL was altered; restart sign-in.")
+        if not code:
+            raise HTTPException(status_code=400, detail="Discord did not return an authorization code.")
+        client_id, client_secret, redirect_uri = _discord_config()
+        token_response = _discord_json("https://discord.com/api/oauth2/token", {
+            "client_id": client_id,
+            "client_secret": client_secret,
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": redirect_uri,
+        })
+        access_token = str(token_response.get("access_token") or "")
+        if not access_token:
+            raise HTTPException(status_code=502, detail="Discord did not issue an access token.")
+        profile = _discord_json("https://discord.com/api/users/@me", bearer=access_token)
+        discord_id = str(profile.get("id") or "")
+        if not discord_id:
+            raise HTTPException(status_code=502, detail="Discord identity could not be verified.")
+        allowlist = {
+            item.strip() for item in os.getenv("DISCORD_ALLOWED_USER_IDS", "").split(",") if item.strip()
+        }
+        if allowlist and discord_id not in allowlist:
+            raise HTTPException(status_code=403, detail="This Discord account is not on the beta access allowlist.")
+        display_name = str(profile.get("global_name") or profile.get("username") or "Discord user")
+        signed_token, expires_at = issue_session_token(discord_id, "discord", display_name)
+        target = _validate_return_target(request, return_target)
+        parsed_target = urlparse(target)
+        fragment = urlencode({"monkey-bot-session": signed_token, "expires": str(expires_at)})
+        redirect_url = urlunparse(parsed_target._replace(fragment=fragment))
+        response = RedirectResponse(redirect_url, status_code=302)
+        response.set_cookie(
+            SESSION_COOKIE, signed_token, max_age=SESSION_TTL_SECONDS, httponly=True,
+            secure=request.url.scheme == "https", samesite="lax", path="/",
+        )
+        response.delete_cookie(STATE_COOKIE, path="/api/auth/discord")
+        return response
+    except HTTPException as exc:
+        return _discord_error_redirect(request, str(exc.detail), return_target)
+    except Exception:
+        return _discord_error_redirect(request, "Discord sign-in failed unexpectedly. No session was issued.", return_target)
 
 
 @router.post("/guest")
@@ -321,6 +359,7 @@ def guest_access(request: Request):
 def verify_auth(request: Request):
     authorization = request.headers.get("authorization", "")
     supplied = authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
+    supplied = supplied or request.cookies.get(SESSION_COOKIE, "")
     payload = verify_session_token(supplied)
     if payload is None:
         raise HTTPException(status_code=401, detail="Beta session is invalid or expired.")

@@ -135,6 +135,25 @@ class AutomationTests(unittest.TestCase):
             safe_options("building_upgrading", {"building_priority": ["Queen", "Queen"]})
         with self.assertRaises(HTTPException):
             safe_options("building_upgrading", {"block_diamond_instant_upgrade": False})
+        with self.assertRaises(HTTPException):
+            safe_options("building_upgrading", {"auto_follow_queen_prerequisites": False})
+
+    def test_building_priority_grid_covers_all_canonical_buildings_and_keeps_guardrails_locked(self):
+        html = (Path(__file__).resolve().parents[1] / "app" / "static" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("function renderBuildingPrioritySelector", html)
+        for category in (
+            "Core & Tech", "Troop Habitats & Healing", "Hatchery & Companions",
+            "Resource Depots & Farms", "Combat & Exploration",
+        ):
+            self.assertIn(category, html)
+        for building in BUILDING_UPGRADE_TARGETS:
+            self.assertIn("'" + building + "'", html)
+        for action in ("all", "clear", "essentials", "toggle", "up", "down", "remove"):
+            self.assertIn("data-building-action", html)
+            self.assertIn("'" + action + "'", html)
+        self.assertIn("Auto-Follow Queen Prerequisites • LOCKED", html)
+        self.assertIn("Pre-Check RSS & Special Materials (Blueprint / Battle Badge / Mutant Spore) • LOCKED", html)
+        self.assertIn("Never use Diamond instant-upgrade • LOCKED", html)
 
     def test_talent_task_switching_is_opt_in_to_unlocked_preset_path_and_locked_no_spend(self):
         talents = safe_options("talents", {})

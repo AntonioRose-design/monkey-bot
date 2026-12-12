@@ -2,6 +2,7 @@ import json
 import os
 import tempfile
 import unittest
+from urllib.parse import parse_qs, urlparse
 from pathlib import Path
 from unittest.mock import patch
 
@@ -33,11 +34,13 @@ class BetaAuthTests(unittest.TestCase):
                 "DISCORD_REDIRECT_URI",
                 "MONKEY_BOT_AUTH_ALLOWED_REDIRECTS",
                 "MONKEY_BOT_DESKTOP",
+                "MONKEY_BOT_PORT",
             )
         }
         os.environ["MONKEY_BOT_DB"] = str(Path(self.temp.name) / "beta-auth.sqlite3")
         os.environ.pop("MONKEY_BOT_API_TOKEN", None)
         os.environ["MONKEY_BOT_AUTOMATION_SCHEDULER"] = "0"
+        os.environ.pop("MONKEY_BOT_PORT", None)
         os.environ["MONKEY_BOT_SESSION_SECRET"] = "test-session-signing-secret-at-least-32-bytes"
         os.environ["MONKEY_BOT_BETA_ACCESS_KEY"] = "test-beta-key"
         for key in ("DISCORD_CLIENT_ID", "DISCORD_CLIENT_SECRET", "DISCORD_REDIRECT_URI"):
@@ -104,7 +107,9 @@ class BetaAuthTests(unittest.TestCase):
             "/api/auth/discord/login?return_to=https%3A%2F%2Fevil.example%2F",
             follow_redirects=False,
         )
-        self.assertEqual(blocked.status_code, 403)
+        self.assertEqual(blocked.status_code, 302)
+        self.assertEqual(urlparse(blocked.headers["location"]).path, "/")
+        self.assertIn("auth_error=", blocked.headers["location"])
         allowed = self.client.get(
             "/api/auth/discord/login?return_to=https%3A%2F%2Faccountmaster.pages.dev%2F",
             follow_redirects=False,
@@ -123,6 +128,95 @@ class BetaAuthTests(unittest.TestCase):
         response = self.client.get("/api/auth/options")
         self.assertTrue(response.json()["discord_enabled"])
 
+
+    def test_runtime_dotenv_loads_discord_credentials_without_overriding_process_values(self):
+        from app import main as main_module
+
+        with tempfile.TemporaryDirectory() as folder:
+            env_file = Path(folder) / ".env"
+            env_file.write_text(
+                'DISCORD_CLIENT_ID=file-client-id\n'
+                'DISCORD_CLIENT_SECRET="file-client-secret"\n'
+                'DISCORD_REDIRECT_URI=http://127.0.0.1:8007/api/auth/discord/callback\n',
+                encoding="utf-8",
+            )
+            with patch.dict(os.environ, {"DISCORD_CLIENT_ID": "process-client-id"}, clear=False):
+                os.environ.pop("DISCORD_CLIENT_SECRET", None)
+                os.environ.pop("DISCORD_REDIRECT_URI", None)
+                with patch.object(main_module, "_RUNTIME_ENV_FILE", env_file):
+                    main_module._load_runtime_dotenv()
+                self.assertEqual(os.environ["DISCORD_CLIENT_ID"], "process-client-id")
+                self.assertEqual(os.environ["DISCORD_CLIENT_SECRET"], "file-client-secret")
+                self.assertEqual(
+                    os.environ["DISCORD_REDIRECT_URI"],
+                    "http://127.0.0.1:8007/api/auth/discord/callback",
+                )
+
+    def test_default_discord_callback_uses_selected_local_port(self):
+        from app import main as main_module
+
+        with patch.dict(os.environ, {"MONKEY_BOT_PORT": "8010"}, clear=False):
+            os.environ.pop("DISCORD_REDIRECT_URI", None)
+            self.assertEqual(
+                main_module._configure_discord_redirect_uri(),
+                "http://127.0.0.1:8010/api/auth/discord/callback",
+            )
+
+    def test_discord_login_configuration_failure_redirects_back_to_login(self):
+        os.environ.pop("DISCORD_CLIENT_ID", None)
+        os.environ.pop("DISCORD_CLIENT_SECRET", None)
+        response = self.client.get("/api/auth/discord/login", follow_redirects=False)
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(urlparse(response.headers["location"]).path, "/")
+        self.assertIn("auth_error=", response.headers["location"])
+
+    def test_discord_callback_state_failure_redirects_back_to_login(self):
+        response = self.client.get(
+            "/api/auth/discord/callback?code=invalid-code&state=invalid-state",
+            follow_redirects=False,
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(urlparse(response.headers["location"]).path, "/")
+        self.assertIn("auth_error=", response.headers["location"])
+
+    def test_discord_callback_sets_signed_48_hour_http_only_cookie_and_redirects_dashboard(self):
+        os.environ["DISCORD_CLIENT_ID"] = "client-id"
+        os.environ["DISCORD_CLIENT_SECRET"] = "client-secret"
+        from app import main as main_module
+        main_module._configure_discord_redirect_uri()
+
+        started = self.client.get("/api/auth/discord/login", follow_redirects=False)
+        self.assertEqual(started.status_code, 302)
+        state = parse_qs(urlparse(started.headers["location"]).query)["state"][0]
+
+        with patch("app.beta_auth._discord_json", side_effect=[
+            {"access_token": "discord-access-token"},
+            {"id": "123456789", "username": "MonkeyTester", "global_name": "Monkey Tester"},
+        ]) as discord_json:
+            completed = self.client.get(
+                "/api/auth/discord/callback?code=valid-code&state=" + state,
+                follow_redirects=False,
+            )
+
+        self.assertEqual(completed.status_code, 302)
+        self.assertEqual(urlparse(completed.headers["location"]).path, "/")
+        session_cookie_headers = [
+            value for value in completed.headers.get_list("set-cookie")
+            if value.startswith("monkeybot_session=")
+        ]
+        self.assertTrue(session_cookie_headers)
+        self.assertIn("httponly", session_cookie_headers[0].lower())
+        self.assertIn("max-age=172800", session_cookie_headers[0].lower())
+        token = parse_qs(urlparse(completed.headers["location"]).fragment)["monkey-bot-session"][0]
+        claims = verify_session_token(token)
+        self.assertEqual(claims["sub"], "123456789")
+        self.assertEqual(claims["provider"], "discord")
+        self.assertEqual(claims["exp"] - claims["iat"], SESSION_TTL_SECONDS)
+        self.assertEqual(discord_json.call_count, 2)
+
+        verified = self.client.get("/api/auth/verify")
+        self.assertEqual(verified.status_code, 200, verified.text)
+        self.assertTrue(verified.json()["valid"])
 
     def test_guest_mode_works_on_loopback_for_uvicorn_without_desktop_flag(self):
         os.environ.pop("MONKEY_BOT_DESKTOP", None)

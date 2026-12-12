@@ -151,6 +151,50 @@ class EmulatorScannerParserTests(unittest.TestCase):
 
 
 
+    def test_managed_ldplayer_slots_filter_ghost_adb_serials_by_console_and_transport_ports(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            adb = root / "platform-tools" / "adb.exe"
+            adb.parent.mkdir()
+            adb.write_text("adb", encoding="utf-8")
+            managed = {
+                "discovery_key": "ldplayer9-3",
+                "name": "[LD9] Main Nest",
+                "provider": "LDPlayer",
+                "emulator_engine": "LDPlayer",
+                "emulator_index": 3,
+                "adb_port": 5561,
+                "emulator_state": "running",
+                "status": "online",
+                "endpoint": "127.0.0.1:5561",
+                "console_path": str(root / "ldconsole.exe"),
+            }
+
+            def find_executables(names):
+                return [] if "ldconsole.exe" in names else [adb]
+
+            adb_output = (
+                "List of devices attached\n"
+                "127.0.0.1:5561 device model:SM_G973N\n"
+                "emulator-5560 device model:V2218A\n"
+                "127.0.0.1:5579 device model:Other_Phone\n"
+            )
+            with (
+                patch("app.emulator_scanner.WINDOWS_ONLY", True),
+                patch("app.emulator_scanner._scan_ldplayer_filesystem", return_value=([], {})),
+                patch("app.emulator_scanner._find_executables", side_effect=find_executables),
+                patch("app.emulator_scanner._ldplayer_installation_records_with_status", return_value=([managed], {5561}, set())),
+                patch("app.emulator_scanner._provider_managed_records", return_value=([], set(), set())),
+                patch("app.emulator_scanner._run", return_value=adb_output),
+            ):
+                rows, _scanned = scan_host_emulators_with_status()
+
+        self.assertEqual([row["discovery_key"] for row in rows], ["ldplayer9-3", "adb:127.0.0.1:5579"])
+        self.assertEqual(rows[0]["name"], "[LD9] Main Nest")
+        self.assertEqual(rows[1]["name"], "[ADB] Other Phone")
+        self.assertNotIn("SM G973N", [row["name"] for row in rows])
+        self.assertNotIn("V2218A", [row["name"] for row in rows])
+
     def test_unmanaged_adb_devices_are_normalized_and_deduplicated_by_serial(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

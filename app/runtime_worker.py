@@ -2005,8 +2005,10 @@ class DirectADBExecutor:
     ) -> dict:
         from .automation import BUILDING_UPGRADE_TARGETS
         instance_id = str(instance["id"])
-        if options.get("require_resource_precheck") is not True or options.get("block_diamond_instant_upgrade") is not True:
-            raise RuntimeError("Building Upgrade resource pre-check and zero-Diamond instant-upgrade guards must remain enabled.")
+        if (options.get("auto_follow_queen_prerequisites") is not True
+                or options.get("require_resource_precheck") is not True
+                or options.get("block_diamond_instant_upgrade") is not True):
+            raise RuntimeError("Building Upgrades requires Queen prerequisite-following, RSS/special-material pre-checks, and a hard zero-Diamond instant-upgrade block.")
         selected = list(options.get("building_priority") or [])
         if options.get("auto_follow_queen_prerequisites") is True:
             # Process the configured supporting-building sweep before attempting Queen.
