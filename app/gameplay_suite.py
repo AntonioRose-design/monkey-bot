@@ -220,7 +220,7 @@ def parse_odyssey_stamina(screen_text: str) -> int | None:
     patterns = (
         r"\bstamina\s*[:：]?\s*(\d{1,2})\s*/\s*26\b",
         r"\b(\d{1,2})\s*/\s*26\s*(?:stamina|odyssey)\b",
-        r"\b(\d{1,2})\s*/\s*26\b",
+        r"\bodyssey\b.{0,160}?\b(\d{1,2})\s*/\s*26\b",
     )
     for pattern in patterns:
         match = re.search(pattern, text, re.IGNORECASE)
@@ -915,12 +915,9 @@ def execute_evolution_cave_legacy(executor, instance, options, adb_path, adb_ser
             executor, instance_id, routine, adb_path, adb_serial,
             inspection, production_tab, taps, stop_event, diamond_guard,
         )
-        production_claim = executor._find_same_row_action(
-            inspection, ("Resin Production", "Finished Resin", "Resin"), ("Claim",),
-        )
-        if production_claim is None:
-            claim = _evolution_region(executor, inspection, ("Claim",))
-            production_claim = claim if re.search(r"\b(?:ready|finished|complete)\b", _text(inspection), re.IGNORECASE) else None
+        # The red-dot gate brought us specifically into Resin Production;
+        # Claim is scoped to this page and is never searched from unrelated screens.
+        production_claim = _evolution_region(executor, inspection, ("Claim",))
         if production_claim is not None:
             inspection = _evolution_tap(
                 executor, instance_id, routine, adb_path, adb_serial,
