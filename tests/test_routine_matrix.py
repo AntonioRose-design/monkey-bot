@@ -51,7 +51,7 @@ class RoutineMatrixUpgradeTests(unittest.TestCase):
                 os.environ[key] = value
         self.temp.cleanup()
 
-    def create_online_ldplayer(self, fresh_network=True):
+    def create_online_ldplayer(self, fresh_network=True, emulator_state="running"):
         response = self.client.post("/api/instances", json={"name": "Matrix Test LDPlayer"})
         self.assertEqual(response.status_code, 201, response.text)
         instance_id = response.json()["id"]
@@ -64,8 +64,8 @@ class RoutineMatrixUpgradeTests(unittest.TestCase):
         with connect() as db:
             db.execute("""UPDATE android_instances
                 SET emulator_engine='LDPlayer',emulator_index=7,
-                    console_path='C:/LDPlayer/ldconsole.exe',emulator_state='running'
-                WHERE id=?""", (instance_id,))
+                    console_path='C:/LDPlayer/ldconsole.exe',emulator_state=?
+                WHERE id=?""", (emulator_state, instance_id))
             if fresh_network:
                 db.execute("""INSERT INTO network_guard_states
                     (instance_id,connected,details,checked_at,updated_at)
@@ -145,6 +145,15 @@ class RoutineMatrixUpgradeTests(unittest.TestCase):
         self.assertEqual(status["message"], "Test completed.")
         self.assertIsNotNone(status["finished_at"])
         self.assertIsNotNone(status["cooldown_until"])
+
+    def test_run_now_requires_emulator_state_running(self):
+        instance_id = self.create_online_ldplayer(emulator_state="stopped")
+        response = self.client.post(
+            "/api/routines/beast_den/run-now",
+            json={"instance_id": instance_id},
+        )
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertIn("state is running", response.json()["detail"])
 
     def test_run_now_requires_fresh_network_guard(self):
         instance_id = self.create_online_ldplayer(fresh_network=False)
