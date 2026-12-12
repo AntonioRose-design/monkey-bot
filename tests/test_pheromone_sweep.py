@@ -18,8 +18,6 @@ class PheromoneSweepTests(unittest.TestCase):
     @staticmethod
     def _options(**overrides):
         return {
-            "claim_free_rewards_only": True,
-            "respect_daily_cap": True,
             "sweep_purple_blue_event_pins": True,
             "complete_combat_tent_flag_encounters": True,
             "respect_stamina_reserve_floor": True,
