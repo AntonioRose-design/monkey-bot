@@ -96,7 +96,7 @@ class PheromoneSweepTests(unittest.TestCase):
     def test_unreadable_stamina_and_diamond_prompt_fail_closed(self):
         fixtures = (
             ("Pheromone Encounter", "not OCR-confirmed"),
-            ("Pheromone Encounter Buy & Use 10 Diamonds Stamina 80/120", "purchase surface"),
+            ("Pheromone Encounter Buy & Use 10 Diamonds Stamina 80/120", "purchase prompt"),
         )
         for text, expected in fixtures:
             screens = {
