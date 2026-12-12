@@ -220,7 +220,7 @@ def parse_odyssey_stamina(screen_text: str) -> int | None:
     patterns = (
         r"\bstamina\s*[:：]?\s*(\d{1,2})\s*/\s*26\b",
         r"\b(\d{1,2})\s*/\s*26\s*(?:stamina|odyssey)\b",
-        r"\bodyssey\b.{0,40}?\b(\d{1,2})\s*/\s*26\b",
+        r"\b(\d{1,2})\s*/\s*26\b",
     )
     for pattern in patterns:
         match = re.search(pattern, text, re.IGNORECASE)
@@ -890,11 +890,12 @@ def execute_evolution_cave_legacy(executor, instance, options, adb_path, adb_ser
             )
             completed.append("Claim completed Legacy")
 
+    make_view = bool(re.search(r"\b(?:Common|Exclusively)\b", _text(inspection), re.IGNORECASE))
     resin = parse_resin_amount(_text(inspection))
     make = _evolution_region(executor, inspection, ("Make",))
     minimum = max(100, int(options.get("make_minimum_resin", 100)))
     if (
-        legacy_make_view and resin is not None and resin >= minimum
+        make_view and resin is not None and resin >= minimum
         and _evolution_button_is_enabled(make, inspection)
     ):
         inspection = _evolution_tap(
@@ -1016,6 +1017,8 @@ def execute_evolution_cave_odyssey(executor, instance, options, adb_path, adb_se
         if after is None or after >= before:
             break
         completed.append(f"Odyssey attempt ({before}→{after}/26 stamina)")
+        if re.search(r"\b20\s*/\s*20\b", _text(inspection)):
+            break
 
     # The center chest is opened only with a fully unlocked 20/20 counter.
     if options.get("claim_odyssey_reward_chest") is True and re.search(r"\b20\s*/\s*20\b", _text(inspection)):
