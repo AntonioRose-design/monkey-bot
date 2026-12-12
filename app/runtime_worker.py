@@ -3729,10 +3729,8 @@ class DirectADBExecutor:
 
         instance_id = str(instance["id"])
         routine = CATALOG["pheromone"][0]
-        if (options.get("claim_free_rewards_only") is not True
-                or options.get("respect_daily_cap") is not True
-                or options.get("block_diamond_spend") is not True):
-            raise RuntimeError("Pheromone requires its locked free-only, daily-cap and zero-Diamond safeguards.")
+        if options.get("block_diamond_spend") is not True:
+            raise RuntimeError("Pheromone requires its locked zero-Diamond safeguard.")
         sweep_pins=options.get("sweep_purple_blue_event_pins") is True
         complete_encounters=options.get("complete_combat_tent_flag_encounters") is True
         respect_stamina=options.get("respect_stamina_reserve_floor") is True
