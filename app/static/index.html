@@ -252,7 +252,7 @@ main{padding:13px;max-width:2100px;margin:0 auto}
 .login-gate h2{font-size:26px;line-height:1.15;margin:8px 0;color:#f8fafc}.login-gate p{font-size:12px;line-height:1.65;color:#a8b1c0}.login-gate .login-subtitle{margin:0 0 18px}
 .login-actions{display:grid;gap:9px;margin-top:18px}.login-actions button{min-height:44px;font-size:12px}.login-actions .discord{background:#5865f2;border-color:#7882ff;color:#fff}.login-actions .beta{background:linear-gradient(105deg,#facc15,#eab308);border-color:#facc15;color:#1c1708}.login-divider{display:flex;align-items:center;gap:12px;margin:16px 0;color:#768294;font-size:9px;letter-spacing:.14em;text-transform:uppercase}.login-divider:before,.login-divider:after{content:"";height:1px;flex:1;background:#30394a}
 #betaAccessForm{display:grid;gap:9px;margin-top:13px;padding:13px;border:1px solid #344052;border-radius:10px;background:rgba(4,8,14,.65)}#betaAccessForm input{width:100%;min-height:42px;font-size:13px}#betaAccessForm button{min-height:42px}
-#authStatus{min-height:18px;margin:14px 0 0;color:#eab308;font-size:10px}#authStatus.error{color:#fb7185}
+#authStatus{min-height:18px;margin:14px 0 0;color:#eab308;font-size:10px}#authStatus.error{color:#ffe4a3;background:linear-gradient(110deg,rgba(245,158,11,.16),rgba(120,53,15,.18));border:1px solid rgba(245,158,11,.62);border-radius:8px;padding:9px 10px;box-shadow:0 0 18px rgba(245,158,11,.09)}
 .login-foot{border-top:1px solid #2a3342;margin-top:20px;padding-top:13px;font-size:9px;color:#64748b;display:flex;justify-content:space-between;gap:12px}
 @media(max-width:600px){.login-gate{margin:18px 10px;padding:20px}.login-gate h2{font-size:22px}.login-foot{flex-direction:column}}
 
@@ -561,7 +561,16 @@ async function continueWithBetaKey(){if(!authOptions.beta_key_enabled){setAuthSt
  finally{byId('betaAccessSubmit').disabled=false}
 }
 async function continueAsGuest(){if(!authOptions.guest_mode_enabled){setAuthStatus('Guest Mode is available only in the local MonkeyBot Desktop app.',true);return}const button=byId('guestMode');button.disabled=true;setAuthStatus('Creating your secure 48-hour local desktop session…',false);try{const response=await fetch('/api/auth/guest',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});const result=await response.json().catch(function(){return {}});if(!response.ok)throw new Error(result.detail||'Guest sign-in failed.');await unlock(result.session_token,Number(result.expires_at)*1000)}catch(error){setAuthStatus(error.message,true)}finally{button.disabled=false}}
-function startDiscordSignIn(){if(!authOptions.discord_enabled){setAuthStatus('Discord Login is not configured. Set DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET, and DISCORD_REDIRECT_URI on the host.',true);return}window.location.assign('/api/auth/discord/login')}
+function startDiscordSignIn(){window.location.assign('/api/auth/discord/login')}
+function showDiscordAuthErrorFromUrl(){
+ const params=new URLSearchParams(location.search);
+ const message=params.get('auth_error');
+ if(!message)return;
+ params.delete('auth_error');
+ const query=params.toString();
+ history.replaceState(null,'',location.pathname+(query?'?'+query:''));
+ setAuthStatus(message,true);
+}
 
 async function refreshDesktopBuild(){
  try{
@@ -1641,7 +1650,7 @@ byId('logs').addEventListener('scroll',function(){
  else if(distance<=32&&!autoScrollEnabled){autoScrollEnabled=true;updateAutoScrollButton()}
 },{passive:true});
 document.addEventListener('visibilitychange',function(){if(!document.hidden){refreshScreen();refreshLogs()}});
-loadAuthOptions();
+loadAuthOptions().then(showDiscordAuthErrorFromUrl);
 refreshDesktopBuild();
 const initialSession=bootstrapSession();
 if(initialSession)unlock(initialSession.token,initialSession.expiresAt);
