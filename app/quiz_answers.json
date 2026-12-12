@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "bank_status": "source_linked_knowledge_arena_export",
-  "source": "Ant META Knowledge Arena",
-  "source_revision": "r24-cinematic-social-redesign",
+  "source": "Ant META Knowledge Arena + source-linked Ant Legion and entomology references",
+  "source_revision": "farm-command-suite-2026-12",
   "source_file": "app/src/main/assets/new-era-quiz-core.js",
   "source_schema": "beardai-knowledge-arena-v1",
-  "source_note": "Imported only the 12 Ant Legion game-trivia entries (Q01–Q12) from the accessible Knowledge Arena source revision. Each entry has an explicit answer key and source URL. The accessible Ant-META main branch does not expose a later verified-trivia export; game-version-sensitive answers should be reviewed before production use.",
-  "verified_count": 13,
+  "source_note": "Existing Knowledge Arena entries are retained. Added entries Q14–Q24 use explicit citations and source-scoped verification notes: current/community Ant Legion reference material (game version 7.1.203, checked 2026-10-27) for game-specific mechanics; university/government/scientific entomology sources for general ant biology. These are not a complete live Katydid question dump and should be rechecked against the in-game wording after game updates. No universal Melee/Haste/Ranged counter triangle is asserted.",
+  "verified_count": 24,
   "entries": [
     {
       "id": "Q01",
@@ -242,6 +242,237 @@
       "source": "User-provided Ant Legion gameplay map",
       "verified": true,
       "verification_basis": "User supplied this exact in-game question and answer mapping. The screenshots themselves were not accessible in this chat."
+    },
+    {
+      "id": "Q14",
+      "topic": "Ant colony castes",
+      "question": "What are the three common adult castes in an ant colony?",
+      "aliases": [
+        "Which three adult castes are found in a typical ant colony?",
+        "What are the three adult ant castes?"
+      ],
+      "options": [
+        "Queen, workers, and males (drones)",
+        "Melee, ranged, and haste",
+        "Larvae, pupae, and eggs",
+        "Queen, fungi, and aphids"
+      ],
+      "answer": "Queen, workers, and males (drones)",
+      "correct_index": 0,
+      "explanation": "Typical adult ant castes include reproductive queens, workers, and males (often called drones).",
+      "source": "https://genent.cals.ncsu.edu/bug-bytes/social-insects/ants/",
+      "verified": true,
+      "verification_basis": "Entomology/scientific source describes general ant biology; not an Ant Legion-specific mechanic."
+    },
+    {
+      "id": "Q15",
+      "topic": "Ant colony castes",
+      "question": "Which tasks are commonly performed by worker ants?",
+      "aliases": [
+        "What do worker ants do in the colony?",
+        "What jobs do ant workers perform?"
+      ],
+      "options": [
+        "Foraging, brood care, nest work, and defense",
+        "Only mating with queens",
+        "Laying all fertilized eggs",
+        "Producing honeydew for aphids"
+      ],
+      "answer": "Foraging, brood care, nest work, and defense",
+      "correct_index": 0,
+      "explanation": "Workers commonly gather food, care for brood, maintain or expand the nest, and defend the colony.",
+      "source": "https://genent.cals.ncsu.edu/bug-bytes/social-insects/ants/",
+      "verified": true,
+      "verification_basis": "Entomology/scientific source describes general ant biology; not an Ant Legion-specific mechanic."
+    },
+    {
+      "id": "Q16",
+      "topic": "Ant relationships",
+      "question": "What is the common ecological relationship between ants and honeydew-producing aphids?",
+      "aliases": [
+        "How do ants and aphids benefit each other?",
+        "What type of relationship do ants have with aphids?"
+      ],
+      "options": [
+        "Mutualism",
+        "Parasitism in every case",
+        "Competition only",
+        "Predator and prey in every case"
+      ],
+      "answer": "Mutualism",
+      "correct_index": 0,
+      "explanation": "In many ant–aphid associations, aphids provide honeydew while ants protect them from predators; outcomes can vary by species and context.",
+      "source": "https://www.annualreviews.org/content/journals/10.1146/annurev-ecolsys-102220-014840",
+      "verified": true,
+      "verification_basis": "Peer-reviewed Annual Review of Ecology, Evolution, and Systematics review (2022) identifies ant–honeydew insect partnerships as food-for-protection mutualisms and notes context dependence."
+    },
+    {
+      "id": "Q17",
+      "topic": "Troop types",
+      "question": "Which four primary soldier families are documented in Ant Legion?",
+      "aliases": [
+        "Name the four Ant Legion soldier types.",
+        "What are the four troop categories in Ant Legion?"
+      ],
+      "options": [
+        "Melee, Haste, Ranged, and Movers",
+        "Fire, Ice, Wind, and Stone",
+        "Workers, Queens, Drones, and Larvae",
+        "Tank, Mage, Healer, and Rogue"
+      ],
+      "answer": "Melee, Haste, Ranged, and Movers",
+      "correct_index": 0,
+      "explanation": "The game reference identifies four soldier families: Melee, Haste, Ranged, and Mover.",
+      "source": "https://worldwiki.games/games/ant-legion/guide/obzor-i-start/",
+      "verified": true,
+      "verification_basis": "Ant Legion reference guide for v7.1.203, checked 2026-10-27; unofficial structured reference, not a live-game screenshot."
+    },
+    {
+      "id": "Q18",
+      "topic": "Troop tiers",
+      "question": "What standard tier range is listed for each of the four Ant Legion soldier families?",
+      "aliases": [
+        "How many regular troop tiers are there in Ant Legion?",
+        "Which troop tiers does Ant Legion document?"
+      ],
+      "options": [
+        "T1 through T14",
+        "T1 through T10",
+        "T5 through T20",
+        "Only T1, T5, and T10"
+      ],
+      "answer": "T1 through T14",
+      "correct_index": 0,
+      "explanation": "The current reference lists 14 levels for each soldier family, running from T1 through T14.",
+      "source": "https://worldwiki.games/games/ant-legion/guide/obzor-i-start/",
+      "verified": true,
+      "verification_basis": "Ant Legion reference guide for v7.1.203, checked 2026-10-27; unofficial structured reference, not a live-game screenshot."
+    },
+    {
+      "id": "Q19",
+      "topic": "Troop roles",
+      "question": "What is the primary utility role associated with Mover Soldiers?",
+      "aliases": [
+        "What are Movers mainly useful for?",
+        "Which troop family is associated with carrying and gathering?"
+      ],
+      "options": [
+        "Movement and carrying resources, including gathering",
+        "Queen reproduction",
+        "Research laboratory upgrades",
+        "Healing wounded ants"
+      ],
+      "answer": "Movement and carrying resources, including gathering",
+      "correct_index": 0,
+      "explanation": "Ant Legion combat guidance distinguishes Movers from the three main combat specializations and links them to movement and resource carrying.",
+      "source": "https://boostroom.com/blog/ant-legion-for-the-swarm-combat-guide-formations-troops-and-battle-tips",
+      "verified": true,
+      "verification_basis": "Ant Legion combat reference guide published 2026-08-22; community-maintained, game-specific details should be checked against current menus."
+    },
+    {
+      "id": "Q20",
+      "topic": "Queen progression",
+      "question": "What is the Queen building's central progression role in Ant Legion?",
+      "aliases": [
+        "What does upgrading the Queen unlock?",
+        "Why is the Queen important in nest development?"
+      ],
+      "options": [
+        "It unlocks buildings and raises their level limits",
+        "It only changes the nest background",
+        "It automatically wins arena battles",
+        "It converts Diamonds into Food"
+      ],
+      "answer": "It unlocks buildings and raises their level limits",
+      "correct_index": 0,
+      "explanation": "The Queen is the central nest building; raising its level unlocks other buildings and raises their level limits.",
+      "source": "https://worldwiki.games/games/ant-legion/guide/obzor-i-start/",
+      "verified": true,
+      "verification_basis": "Ant Legion reference guide for v7.1.203, checked 2026-10-27; unofficial structured reference, not a live-game screenshot."
+    },
+    {
+      "id": "Q21",
+      "topic": "Combat mechanics",
+      "question": "What does Army Scale determine for a march?",
+      "aliases": [
+        "What does Army Scale control in Ant Legion?",
+        "Which stat determines how many soldiers a march can deploy?"
+      ],
+      "options": [
+        "How many soldiers the march can deploy",
+        "How many daily login rewards can be claimed",
+        "The Queen's building level",
+        "The number of resource tiles on the map"
+      ],
+      "answer": "How many soldiers the march can deploy",
+      "correct_index": 0,
+      "explanation": "War Specialized Ant development can increase Army Scale, which determines the number of soldiers a march can bring.",
+      "source": "https://boostroom.com/blog/ant-legion-for-the-swarm-combat-guide-formations-troops-and-battle-tips",
+      "verified": true,
+      "verification_basis": "Ant Legion combat reference guide published 2026-08-22; community-maintained, game-specific details should be checked against current menus."
+    },
+    {
+      "id": "Q22",
+      "topic": "Combat mechanics",
+      "question": "What should a combat formation be matched to?",
+      "aliases": [
+        "How should you choose an Army Formation?",
+        "What should guide your Melee, Haste, or Ranged formation choice?"
+      ],
+      "options": [
+        "The deployed soldier type and its Specialized Ant bonuses",
+        "The highest Diamond balance",
+        "The nest's visual skin",
+        "The number of unused farm accounts"
+      ],
+      "answer": "The deployed soldier type and its Specialized Ant bonuses",
+      "correct_index": 0,
+      "explanation": "Ant Legion combat guidance recommends aligning the formation with the soldier specialization and the march's Specialized Ant bonuses.",
+      "source": "https://boostroom.com/blog/ant-legion-for-the-swarm-combat-guide-formations-troops-and-battle-tips",
+      "verified": true,
+      "verification_basis": "Ant Legion combat reference guide published 2026-08-22; community-maintained, game-specific details should be checked against current menus."
+    },
+    {
+      "id": "Q23",
+      "topic": "Specialized Ant counters",
+      "question": "According to the v7.1.203 reference, against which enemy type does Harvester's counter description list double damage?",
+      "aliases": [
+        "Which enemy type takes double damage from Harvester?",
+        "Harvester deals double damage to which target type?"
+      ],
+      "options": [
+        "Calm",
+        "Insane",
+        "Every target type equally",
+        "Only Movers"
+      ],
+      "answer": "Calm",
+      "correct_index": 0,
+      "explanation": "The v7.1.203 reference records Harvester as dealing double damage to Calm enemies and half damage to Insane enemies. This is a specific ant skill interaction, not a universal troop counter chart.",
+      "source": "https://worldwiki.games/games/ant-legion/guide/obzor-i-start/",
+      "verified": true,
+      "verification_basis": "Ant Legion reference guide for v7.1.203, checked 2026-10-27; unofficial structured reference, not a live-game screenshot."
+    },
+    {
+      "id": "Q24",
+      "topic": "Combat mechanics",
+      "question": "Does the current reference establish one universally correct troop hiring order for every account?",
+      "aliases": [
+        "Is there one best troop training order for every Ant Legion account?",
+        "Should every account train the same soldier family first?"
+      ],
+      "options": [
+        "No; troop choices depend on account bonuses, formations, and army needs",
+        "Yes; Movers must always be trained first",
+        "Yes; always split every march evenly",
+        "Yes; the highest CP number decides every choice"
+      ],
+      "answer": "No; troop choices depend on account bonuses, formations, and army needs",
+      "correct_index": 0,
+      "explanation": "The reference documents unit stats and roles but does not prescribe one universally correct hiring order.",
+      "source": "https://worldwiki.games/games/ant-legion/guide/obzor-i-start/",
+      "verified": true,
+      "verification_basis": "Ant Legion reference guide for v7.1.203, checked 2026-10-27; unofficial structured reference, not a live-game screenshot."
     }
   ]
 }
