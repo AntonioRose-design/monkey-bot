@@ -365,7 +365,8 @@ class DirectADBExecutor:
             marker_x=int(marker.get("left",0))+int(marker.get("width",0))/2
             marker_y=int(marker.get("top",0))+int(marker.get("height",0))/2
             near_x=max(90,int(region.get("width",0))*2)
-            near_y=max(48,int(region.get("height",0))*2)
+            # Keep adjacent 60px-spaced tier rows from inheriting a lock badge.
+            near_y=max(40,int(region.get("height",0))*1.5)
             if abs(marker_x-center_x)<=near_x and abs(marker_y-center_y)<=near_y:
                 return True
         return False
