@@ -738,8 +738,69 @@ def launch_instance(instance_id: str, background_tasks: BackgroundTasks):
 
 @app.post('/api/instances/{instance_id}/start-bot')
 def start_instance_bot(instance_id: str):
-    """Start enabled routines for the linked nest or the slot's standalone profile."""
+    """Start ordered character rotation when a saved roster exists; otherwise use the legacy profile."""
     record_execution_log(instance_id, "Bot Control", "INFO", "Start Bot requested; validating profile, network guard, and due routines.")
+    # Launch & Run must use the same ordered character-cycle engine as the
+    # explicit rotation queue. Never let a saved roster fall through to the
+    # older one-account profile path.
+    with connect() as db:
+        roster_instance = db.execute("""SELECT id,name,status,emulator_engine
+            FROM android_instances WHERE id=?""", (instance_id,)).fetchone()
+        if not roster_instance:
+            raise HTTPException(404, 'Android emulator instance not found')
+        roster = db.execute("""SELECT id,include_in_rotation FROM instance_characters
+            WHERE instance_id=? ORDER BY sort_order,id""", (instance_id,)).fetchall()
+    if roster:
+        if roster_instance["emulator_engine"] != "LDPlayer":
+            raise HTTPException(409, "Saved character rosters are supported for LDPlayer slots only.")
+        selected_characters = [item for item in roster if item["include_in_rotation"]]
+        if not selected_characters:
+            raise HTTPException(409, "No characters are included in rotation. Select at least one character in the Fleet roster.")
+        if roster_instance["status"] != "online":
+            raise HTTPException(409, "Launch the emulator and Ant Legion before starting character rotation.")
+        current = datetime.now(timezone.utc)
+        with connect() as db:
+            refresh_direct_pc_states(db)
+            guard = db.execute("SELECT connected,checked_at FROM network_guard_states WHERE instance_id=?",
+                               (instance_id,)).fetchone()
+            checked = datetime.fromisoformat(guard["checked_at"].replace("Z", "+00:00")) if guard else None
+            age = (current-checked).total_seconds() if checked else None
+            if not guard or not guard["connected"] or age is None or age < 0 or age > 90:
+                raise HTTPException(409, "Network Guard is not freshly verified. Character rotation remains paused.")
+        rotation_state = rotation_scheduler.status()
+        if rotation_state.get("active"):
+            existing_ids = {
+                str(item.get("instance_id"))
+                for item in rotation_state.get("slots", [])
+                if item.get("instance_id")
+            }
+            if instance_id in existing_ids:
+                return {
+                    "instance_id": instance_id,
+                    "character_rotation": True,
+                    "character_count": len(selected_characters),
+                    "queued_count": 0,
+                    "execution_started": True,
+                    "status": "running",
+                    "message": "This LDPlayer slot is already participating in the ordered character rotation.",
+                }
+            raise HTTPException(409, "A rotation queue is already active. Stop or reuse that queue before starting another.")
+        try:
+            rotation_scheduler.start([instance_id], max_concurrent_slots=1)
+        except (RuntimeError, ValueError) as exc:
+            raise HTTPException(409, f"Character rotation could not start: {str(exc)[:240]}") from exc
+        record_execution_log(instance_id, "Character Rotation", "SUCCESS",
+            f"Launch & Run started ordered rotation for {len(selected_characters)} selected characters.")
+        return {
+            "instance_id": instance_id,
+            "character_rotation": True,
+            "character_count": len(selected_characters),
+            "queued_count": 0,
+            "execution_started": True,
+            "status": "running",
+            "message": f"Ordered top-to-bottom character rotation started for {len(selected_characters)} selected character(s).",
+        }
+
     current = datetime.now(timezone.utc)
     ts = current.isoformat()
     with connect() as db:
