@@ -655,6 +655,37 @@ async function selectInstance(id){
  if(harvestActive&&old&&old!==id){try{await api('/api/harvester/'+encodeURIComponent(old)+'/stop',{method:'POST'})}catch(e){}}
  await refreshScreen();await refreshLogs();await refreshGallery();updateHarvesterStatus();
 }
+async function selectCharacterProfile(instanceId,characterId){
+ const character=(characterRosterByInstance[instanceId]||[]).find(function(item){return item.id===characterId});
+ if(!character){toast('Character profile is no longer in the saved roster. Re-scan the slot.');return}
+ const old=selectedInstanceId;selectedInstanceId=instanceId;selectedCharacterId=characterId;
+ renderFleet();renderNestControls();renderScreenSelect();
+ if(harvestActive&&old&&old!==instanceId){try{await api('/api/harvester/'+encodeURIComponent(old)+'/stop',{method:'POST'})}catch(e){}}
+ await loadProfile();await refreshScreen();await refreshLogs();await refreshGallery();updateHarvesterStatus();
+ toast('Editing independent profile: '+character.character_name+' • '+character.game_state+'.');
+}
+
+async function reloadCharacterRoster(instanceId){
+ try{
+  const result=await api('/api/instances/'+encodeURIComponent(instanceId)+'/characters/rescan',{method:'POST'});
+  await refreshFleet();
+  toast('Saved '+result.discovered+' characters in top-to-bottom order. New Character was not opened.');
+ }catch(error){toast('Character scan stopped: '+error.message)}
+}
+
+async function setCharacterSelection(instanceId,selectAll){
+ const characters=characterRosterByInstance[instanceId]||[];
+ const ids=selectAll?characters.map(function(item){return item.id}):[];
+ try{
+  const result=await api('/api/instances/'+encodeURIComponent(instanceId)+'/characters/rotation',{
+   method:'PUT',body:JSON.stringify({included_character_ids:ids})
+  });
+  characterRosterByInstance[instanceId]=result.characters||[];
+  renderFleet();
+  toast(selectAll?'All '+ids.length+' characters included in rotation.':'All characters excluded from rotation.');
+ }catch(error){toast('Could not update character rotation: '+error.message)}
+}
+
 async function loadProfile(){
  if(!selectedNestId){return}
  const key=profileScope+'|'+selectedInstanceId+'|'+selectedNestId;
@@ -1032,20 +1063,46 @@ async function saveCustomFarmPreset(){
 }
 async function cloneSettingsToSelectedNests(){
  if(!selectedInstanceId){toast('Select a source LDPlayer slot first.');return}
- const targets=Array.from(rotationSelection).filter(function(id){
-  const item=instances.find(function(row){return row.id===id});
-  return item&&item.emulator_engine==='LDPlayer'&&id!==selectedInstanceId;
- });
- if(!targets.length){toast('Check one or more destination LDPlayer slots in the fleet list.');return}
- const source=instances.find(function(item){return item.id===selectedInstanceId});
- const names=targets.map(function(id){const item=instances.find(function(row){return row.id===id});return item?item.name:id});
- const summary='Clone '+(profile&&profile.nest_label||source&&source.name||'source slot')+' settings to '+targets.length+' selected nest(s)?\n\n'+names.join('\n')+'\n\nAll 32 routine profiles, cooldowns, priority order, four barracks settings and effective Script Rules & Sleep will be copied.';
- if(!window.confirm(summary))return;
  const button=byId('cloneSettingsSelected');button.disabled=true;
  try{
+  if(selectedCharacterId){
+   const sourceId='character:'+selectedCharacterId;
+   const targets=Array.from(characterCloneSelection).filter(function(id){return id!==sourceId});
+   if(targets.length){
+    const character=(characterRosterByInstance[selectedInstanceId]||[]).find(function(item){return item.id===selectedCharacterId});
+    const names=targets.map(function(id){
+     const raw=id.slice('character:'.length);
+     const lists=Object.values(characterRosterByInstance);
+     for(let i=0;i<lists.length;i++){
+      const found=lists[i].find(function(item){return item.id===raw});
+      if(found)return found.character_name+' • '+found.game_state;
+     }
+     return raw;
+    });
+    const summary='Clone '+(character?character.character_name+' • '+character.game_state:'source character')+
+     ' settings to '+targets.length+' selected character profile(s)?\\n\\n'+names.join('\\n')+
+     '\\n\\nRoutine profiles, cooldowns, priority order, barracks options and Script Rules & Sleep will be copied.';
+    if(!window.confirm(summary))return;
+    const result=await api('/api/routines/clone',{method:'POST',body:JSON.stringify({
+     source_instance_id:selectedInstanceId,source_nest_id:sourceId,target_nest_ids:targets,confirmed:true
+    })});
+    toast('Cloned '+result.routine_count+' routine profiles to '+result.target_count+' character(s).');
+    byId('profileStatus').textContent='Cloned character settings to '+result.target_count+' selected profiles.';
+    return;
+   }
+  }
+  const targets=Array.from(rotationSelection).filter(function(id){
+   const item=instances.find(function(row){return row.id===id});
+   return item&&item.emulator_engine==='LDPlayer'&&id!==selectedInstanceId;
+  });
+  if(!targets.length){toast('Select destination characters with Clone, or check destination LDPlayer slots.');return}
+  const source=instances.find(function(item){return item.id===selectedInstanceId});
+  const names=targets.map(function(id){const item=instances.find(function(row){return row.id===id});return item?item.name:id});
+  const summary='Clone '+(profile&&profile.nest_label||source&&source.name||'source slot')+' settings to '+targets.length+' selected nest(s)?\\n\\n'+names.join('\\n')+'\\n\\nAll routine profiles, cooldowns, priority order, barracks settings and effective Script Rules & Sleep will be copied.';
+  if(!window.confirm(summary))return;
   const result=await api('/api/routines/clone',{method:'POST',body:JSON.stringify({source_instance_id:selectedInstanceId,target_instance_ids:targets,confirmed:true})});
   toast('Cloned '+result.routine_count+' routine profiles to '+result.target_count+' nest(s).');
-  byId('profileStatus').textContent='Cloned settings to '+result.target_count+' selected nests.';
+  byId('profileStatus').textContent='Cloned settings to '+result.target_count+' nests.';
  }catch(error){toast('Clone failed: '+error.message)}
  finally{button.disabled=false}
 }
@@ -1349,14 +1406,43 @@ byId('betaAccessSubmit').addEventListener('click',continueWithBetaKey);
 byId('betaAccessKey').addEventListener('keydown',function(event){if(event.key==='Enter')continueWithBetaKey()});
 byId('refreshAll').addEventListener('click',function(){refreshAll().then(function(){toast('Desktop data refreshed.')}).catch(function(error){toast(error.message)})});
 byId('scanFleet').addEventListener('click',async function(){try{const result=await api('/api/instances/discover',{method:'POST'});await refreshFleet();toast('Found '+result.discovered+' validated named emulator(s).')}catch(error){toast(error.message)}});
-byId('fleetList').addEventListener('change',function(event){
+byId('fleetList').addEventListener('change',async function(event){
+ const include=event.target.closest('[data-character-include]');
+ if(include){
+  const oldValue=include.checked;
+  try{
+   const result=await api('/api/instances/'+encodeURIComponent(include.dataset.characterInstance)+'/characters/'+encodeURIComponent(include.dataset.characterInclude)+'/include',{
+    method:'PATCH',body:JSON.stringify({include_in_rotation:include.checked})
+   });
+   const list=characterRosterByInstance[include.dataset.characterInstance]||[];
+   const index=list.findIndex(function(item){return item.id===result.id});
+   if(index>=0)list[index]=result;
+   characterRosterByInstance[include.dataset.characterInstance]=list;
+   renderFleet();
+  }catch(error){toast('Could not save Include in Rotation: '+error.message);include.checked=!oldValue}
+  return;
+ }
+ const clone=event.target.closest('[data-character-clone]');
+ if(clone){
+  if(clone.checked)characterCloneSelection.add(clone.dataset.characterClone);else characterCloneSelection.delete(clone.dataset.characterClone);
+  return;
+ }
  const box=event.target.closest('[data-rotation]');if(!box)return;
  if(box.checked)rotationSelection.add(box.dataset.rotation);else rotationSelection.delete(box.dataset.rotation);
 });
 byId('fleetList').addEventListener('click',function(event){
+ const rescan=event.target.closest('[data-rescan-characters]');
+ if(rescan){event.stopPropagation();reloadCharacterRoster(rescan.dataset.rescanCharacters);return}
+ const selectAll=event.target.closest('[data-character-select-all]');
+ if(selectAll){event.stopPropagation();setCharacterSelection(selectAll.dataset.characterSelectAll,true);return}
+ const selectNone=event.target.closest('[data-character-select-none]');
+ if(selectNone){event.stopPropagation();setCharacterSelection(selectNone.dataset.characterSelectNone,false);return}
+ const profileButton=event.target.closest('[data-character-profile]');
+ if(profileButton){event.stopPropagation();selectCharacterProfile(profileButton.dataset.characterInstance,profileButton.dataset.characterProfile).catch(function(error){toast(error.message)});return}
  const launch=event.target.closest('[data-launch]');if(launch){event.stopPropagation();launchAndRun(launch.dataset.launch).catch(function(error){toast(error.message)});return}
  const stop=event.target.closest('[data-stop]');if(stop){event.stopPropagation();stopInstance(stop.dataset.stop);return}
- const card=event.target.closest('[data-select-instance]');if(card&&!event.target.closest('[data-rotation]'))selectInstance(card.dataset.selectInstance).catch(function(error){toast(error.message)});
+ const card=event.target.closest('[data-select-instance]');
+ if(card&&!event.target.closest('button,input,summary,[data-character-roster]'))selectInstance(card.dataset.selectInstance).catch(function(error){toast(error.message)});
 });
 byId('linkNest').addEventListener('click',linkNest);
 byId('saveProfile').addEventListener('click',saveProfile);
