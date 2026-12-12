@@ -1550,7 +1550,7 @@ def execute_vip_points(executor, instance, options, adb_path, adb_serial, stop_e
     taps: list[dict] = []
     if options.get("claim_owned_vip_points") is not True or options.get("block_diamond_spend") is not True:
         raise RuntimeError("VIP Points must remain owned-inventory-only.")
-    inspection = _navigate_to_hud_menu(executor, instance_id, routine, ("VIP",), adb_path, adb_serial, taps, stop_event, r"\bVIP\b.{0,100}\b(?:obtain\s+points|points|level)\b")
+    inspection = _navigate_to_hud_menu(executor, instance_id, routine, ("VIP",), adb_path, adb_serial, taps, stop_event, r"\bVIP\b.{0,100}\bObtain\s+Points\b")
     obtain = executor._best_region(inspection, ("Obtain Points",))
     if obtain is not None:
         inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, obtain, taps, stop_event)
