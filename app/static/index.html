@@ -83,6 +83,17 @@ main{padding:13px;max-width:2100px;margin:0 auto}
 .character-roster-head>span{font-size:9px;font-weight:900;color:#facc15;letter-spacing:.05em}
 .character-roster-head>button{font-size:9px;padding:6px 9px;border-color:rgba(250,204,21,.38);background:rgba(250,204,21,.09);color:#fde68a}
 .character-roster-head details{position:relative;margin-left:auto}
+.character-roster-head .character-roster{overflow:visible;border:0;background:transparent}
+.character-roster-head .character-expand{font-size:9px;padding:4px 7px;border:1px solid #303a4c;border-radius:6px;color:#cbd5e1;cursor:pointer;list-style:none}
+.character-roster-head .character-expand::-webkit-details-marker{display:none}
+.character-roster-head details[open] .character-expand{color:#facc15;border-color:rgba(250,204,21,.45)}
+.character-roster-content{position:absolute;right:0;top:calc(100% + 6px);z-index:12;width:min(420px,calc(100vw - 52px));padding:8px;border:1px solid #394458;border-radius:9px;background:#0a0e15;box-shadow:0 16px 35px rgba(0,0,0,.55)}
+.character-roster-content .character-tools{padding:0 0 7px}
+.character-roster-content .character-list{max-height:320px;padding:0}
+.character-roster-head{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;border:1px solid rgba(250,204,21,.2);background:#0a0e15;border-radius:8px;padding:6px 8px}
+.character-roster-head>span{font-size:9px;font-weight:900;color:#facc15;letter-spacing:.05em}
+.character-roster-head>button{font-size:9px;padding:6px 9px;border-color:rgba(250,204,21,.38);background:rgba(250,204,21,.09);color:#fde68a}
+.character-roster-head details{position:relative;margin-left:auto}
 .character-roster-head .character-expand{font-size:9px;padding:4px 7px;border:1px solid #303a4c;border-radius:6px;color:#cbd5e1;cursor:pointer;list-style:none}
 .character-roster-head .character-expand::-webkit-details-marker{display:none}
 .character-roster-head details[open] .character-expand{color:#facc15;border-color:rgba(250,204,21,.45)}
@@ -633,13 +644,14 @@ function renderFleet(){
     '</div>';
   }).join('');
   const characterPanel=ldplayer
-   ?'<details class="character-roster" data-roster-instance="'+esc(item.id)+'"'+rosterOpen+'><summary><span>CHARACTERS • '+characters.length+' DISCOVERED</span><span>EXPAND ▾</span></summary>'+
-    '<div class="character-tools"><button type="button" data-rescan-characters="'+esc(item.id)+'" '+(!isRunning(item)?'disabled title="Launch Ant Legion before scanning"':'')+'>Re-Scan Characters</button>'+
-    '<button type="button" data-character-select-all="'+esc(item.id)+'" '+(!characters.length?'disabled':'')+'>Select All</button>'+
-    '<button type="button" data-character-select-none="'+esc(item.id)+'" '+(!characters.length?'disabled':'')+'>None</button></div>'+
-    (characters.length?'<div class="character-list">'+characterRows+'</div>':'<div class="character-empty">No saved characters. Launch Ant Legion, then select Re-Scan Characters.</div>')+
-    '</details>':'';
-  return '<article class="fleet-card '+(item.id===selectedInstanceId?'selected':'')+'" data-select-instance="'+esc(item.id)+'">'+
+    ?'<div class="character-roster-head"><span>CHARACTERS: '+characters.length+' DISCOVERED</span>'+
+     '<details class="character-roster" data-roster-instance="'+esc(item.id)+'"'+rosterOpen+'><summary class="character-expand">EXPAND ▾</summary>'+
+     '<div class="character-roster-content"><div class="character-tools"><button type="button" data-rescan-characters="'+esc(item.id)+'" '+(!isRunning(item)?'disabled title="Launch Ant Legion before scanning"':'')+'>Re-Scan Characters</button>'+
+     '<button type="button" data-character-select-all="'+esc(item.id)+'" '+(!characters.length?'disabled':'')+'>Select All</button>'+
+     '<button type="button" data-character-select-none="'+esc(item.id)+'" '+(!characters.length?'disabled':'')+'>None</button></div>'+
+     (characters.length?'<div class="character-list">'+characterRows+'</div>':'<div class="character-empty">No saved characters. Launch Ant Legion, then select Scan Characters.</div>')+
+     '</div></details><button type="button" data-scan-characters="'+esc(item.id)+'" '+(!isRunning(item)?'disabled title="Launch Ant Legion and open the Nest HUD before scanning"':'')+'>Scan Characters</button></div>':''; 
+   return '<article class="fleet-card '+(item.id===selectedInstanceId?'selected':'')+'" data-select-instance="'+esc(item.id)+'">'+
    '<div class="fleet-top">'+rotationControl+
    '<div class="fleet-title">'+esc(displayName)+'</div><span class="tag '+(isRunning(item)?'running':'')+'">'+(isRunning(item)?'RUNNING':'STOPPED')+'</span></div>'+
    '<div class="fleet-meta"><span class="tag goldtag">['+esc(badge)+']</span><span class="tag">'+(item.adb_port?'ADB '+esc(item.adb_port):status==='native'?'NATIVE':'ADB —')+'</span><span class="tag">'+(item.bot_enabled?'BOT ON':'BOT OFF')+'</span>'+queueBadge+'</div>'+
@@ -724,11 +736,18 @@ async function selectCharacterProfile(instanceId,characterId){
 }
 
 async function reloadCharacterRoster(instanceId){
+ const headerButton=byId('fleetList').querySelector('[data-scan-characters="'+CSS.escape(instanceId)+'"]');
+ if(headerButton){headerButton.disabled=true;headerButton.textContent='Scanning…'}
  try{
-  const result=await api('/api/instances/'+encodeURIComponent(instanceId)+'/characters/rescan',{method:'POST'});
+  const result=await api('/api/instances/'+encodeURIComponent(instanceId)+'/characters/scan',{method:'POST'});
   await refreshFleet();
   toast('Saved '+result.discovered+' characters in top-to-bottom order. New Character was not opened.');
  }catch(error){toast('Character scan stopped: '+error.message)}
+ finally{
+  const current=byId('fleetList').querySelector('[data-scan-characters="'+CSS.escape(instanceId)+'"]');
+  const instance=instances.find(function(item){return item.id===instanceId});
+  if(current){current.disabled=!instance||!isRunning(instance);current.textContent='Scan Characters'}
+ }
 }
 
 async function setCharacterSelection(instanceId,selectAll){
@@ -1560,6 +1579,9 @@ byId('fleetList').addEventListener('change',async function(event){
  if(box.checked)rotationSelection.add(box.dataset.rotation);else rotationSelection.delete(box.dataset.rotation);
 });
 byId('fleetList').addEventListener('click',function(event){
+  const scan=event.target.closest('[data-scan-characters]');
+  if(scan){event.stopPropagation();reloadCharacterRoster(scan.dataset.scanCharacters);return}
+
  const rescan=event.target.closest('[data-rescan-characters]');
  if(rescan){event.stopPropagation();reloadCharacterRoster(rescan.dataset.rescanCharacters);return}
  const selectAll=event.target.closest('[data-character-select-all]');
