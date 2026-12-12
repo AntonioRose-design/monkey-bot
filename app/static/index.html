@@ -274,10 +274,10 @@ main{padding:13px;max-width:2100px;margin:0 auto}
 /* Solar Banana Gold / Deep Obsidian beta login hero. */
 body.login-mode{background:#07090e;overflow-x:hidden}
 .login-hero-media{position:fixed;inset:0;z-index:0;overflow:hidden;pointer-events:none;background:#080b12}
-.login-hero-media img{display:block;width:100%;height:100%;object-fit:cover;image-rendering:auto;filter:none;object-position:center}
+.login-hero-media img{display:block;width:100%;height:100%;object-fit:cover;image-rendering:auto;filter:contrast(1.04) saturate(1.05);object-position:center}
 body:not(.login-mode) .login-hero-media{display:none}
 body.login-mode .topbar{position:relative;z-index:2;background:linear-gradient(90deg,rgba(5,8,14,.91),rgba(5,8,14,.38));border-bottom:1px solid rgba(245,158,11,.28);backdrop-filter: none; -webkit-backdrop-filter: none}
-body.login-mode .login-gate{position:fixed;z-index:3;right:clamp(16px,3vw,48px);bottom:clamp(16px,3vh,30px);width:min(410px,calc(100vw - 32px));max-height:calc(100vh - 104px);overflow:auto;margin:0;padding:23px 24px;border:1px solid rgba(245,158,11,.55);border-radius:18px;background:linear-gradient(145deg,rgba(15,18,26,.97),rgba(5,7,12,.97));box-shadow:0 24px 80px rgba(0,0,0,.76),0 0 42px rgba(245,158,11,.15);backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px)}
+body.login-mode .login-card{position:fixed;z-index:3;right:1.4%;bottom:3.2%;width:25.5%;min-width:345px;min-height:415px;max-height:calc(100vh - 40px);overflow:auto;margin:0;padding:23px 24px;border:1px solid rgba(245,197,66,.35);border-radius:18px;background:#0a0e17;box-shadow:0 24px 60px rgba(0,0,0,.85);backdrop-filter:none;-webkit-backdrop-filter:none}
 body.login-mode .login-mark{margin-bottom:15px}body.login-mode .login-mark strong{color:#ffd45a;text-shadow:0 0 18px rgba(245,158,11,.3)}body.login-mode .login-gate h2{font-size:24px}body.login-mode .login-gate .login-subtitle{margin-bottom:12px}
 body.login-mode .login-actions{gap:10px;margin-top:14px}body.login-mode .login-actions button,body.login-mode #guestMode{min-height:48px;font-weight:800;letter-spacing:.02em;border-radius:10px;box-shadow:inset 0 1px rgba(255,255,255,.22),0 7px 20px rgba(0,0,0,.28);transition:transform .15s ease,filter .15s ease}
 body.login-mode .login-actions button:hover,body.login-mode #guestMode:hover{transform:translateY(-1px);filter:brightness(1.09)}
@@ -288,16 +288,16 @@ body.login-mode .login-divider{margin:13px 0 10px;color:#ffd166;letter-spacing:.
 body.login-mode #betaAccessForm{background:rgba(3,5,10,.86);border-color:rgba(139,92,246,.6)}body.login-mode #betaAccessSubmit{background:linear-gradient(105deg,#8b5cf6,#4f46e5);border-color:#a78bfa;color:#fff}
 body.login-mode #authStatus{margin-top:12px;color:#f3ca70;line-height:1.5}body.login-mode #authStatus.error{color:#fda4af}
 body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
-@media(max-width:760px){.login-hero-media img{object-position:38% center}body.login-mode .login-gate{position:relative;right:auto;bottom:auto;margin:18px auto 24px;width:min(94vw,460px);max-height:none}body.login-mode .topbar{padding:8px 12px}body.login-mode .top-actions .status-pill{display:none}}
+@media(max-width:760px){.login-hero-media img{object-position:38% center}body.login-mode .login-card{position:relative;right:auto;bottom:auto;margin:18px auto 24px;width:min(94vw,460px);min-width:0;min-height:0;max-height:none}body.login-mode .topbar{padding:8px 12px}body.login-mode .top-actions .status-pill{display:none}}
 </style>
 </head>
 <body>
-<div class="login-hero-media" aria-hidden="true"><img src="/static/login-hero.avif" alt="" style="width:100%;height:100%;object-fit:cover;image-rendering:auto;filter:none;"></div>
+<div class="login-hero-media" aria-hidden="true"><img src="/static/login-hero.avif" alt="" style="width:100%;height:100%;object-fit:cover;image-rendering:auto;filter:contrast(1.04) saturate(1.05);"></div>
 <header class="topbar">
  <div class="brand"><div class="brandmark">M</div><div><h1>MonkeyBot Desktop</h1><p>Local Ant Legion control deck • MONKEYBOT OPERATIONS</p></div></div>
  <div class="top-actions"><span class="status-pill"><i class="status-dot"></i><span id="connectionState">LOCAL API STARTING</span></span><span class="tag goldtag" id="buildStatus">CHECKING UPDATE</span><button class="whats-new-pill" type="button" id="whatsNewButton">What’s New</button><span class="tag" id="buildHash">COMMIT —</span><button class="ghost" id="refreshAll">Refresh</button></div>
 </header>
-<section id="loginGate" class="login-gate" aria-labelledby="loginTitle">
+<section id="loginGate" class="login-gate login-card" aria-labelledby="loginTitle">
  <div class="login-mark"><div class="brandmark">M</div><div><strong>MONKEYBOT BETA</strong><small>Solar Banana Gold • Deep Obsidian</small></div></div>
  <span class="upper">Private gameplay test access</span>
  <h2 id="loginTitle">Sign in to MonkeyBot</h2>
