@@ -834,6 +834,7 @@ def save_custom_farm_preset(payload:CustomPresetInput):
 
 @router.post("/api/routines/presets/apply")
 def apply_farm_preset(payload:PresetApplyInput):
+    blocked=0
     with connect() as db:
         profile_key,account=_instance_profile_key(db,payload.instance_id,"")
         current=profile_data(db,profile_key,account)
@@ -860,12 +861,15 @@ def apply_farm_preset(payload:PresetApplyInput):
                   AND routine_key IN ('gather_resources','mantis_gathering','hunt_predator',
                                       'host_rally','join_rally','adventure','dark_cavern')""",
                 (stamp(),payload.instance_id)).rowcount
-            record_execution_log(
-                payload.instance_id,"Kill Event Lockdown","WARN",
-                f"Disabled outbound routine scheduling and blocked {blocked} queued outbound task(s). "
-                "Already deployed field marches must still be recalled manually.",
-            )
-        return saved_profile
+    # Log on a fresh connection only after the profile and queued-task
+    # transaction commits; this avoids locking SQLite from a second writer.
+    if payload.preset_id=="kill_event_lockdown":
+        record_execution_log(
+            payload.instance_id,"Kill Event Lockdown","WARN",
+            f"Disabled outbound routine scheduling and blocked {blocked} queued outbound task(s). "
+            "Already deployed field marches must still be recalled manually.",
+        )
+    return saved_profile
 
 
 @router.get("/api/farm-ledger")
