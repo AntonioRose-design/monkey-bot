@@ -390,6 +390,7 @@ def safe_options(key,supplied):
         "building_upgrading":("require_resource_precheck","block_diamond_instant_upgrade"),
         "talents":("use_free_actions_only","unlocked_preset_only"),
         "gather_resources":("collection_tile_guard","skip_occupied_tiles"),
+        "mantis_gathering":("prefer_empty_tiles",),
         "pheromone":("claim_free_rewards_only","respect_daily_cap"),
         "dark_cavern":("require_confirmation","avoid_premium_purchases"),
         "in_game_quiz":("verified_answer_lookup_only",),
