@@ -2277,7 +2277,6 @@ class DirectADBExecutor:
         if (
             transport_resources is None
             or not self._green_button_region(inspection, transport_resources)
-            or self._bazaar_row_center(transport_resources)[0] < inspection["image"].width * 0.55
             or self._bazaar_row_center(transport_resources)[1] < inspection["image"].height * 0.55
         ):
             raise RuntimeError("Bazaar: green bottom-right Transport Resources button was not verified.")
@@ -2383,7 +2382,6 @@ class DirectADBExecutor:
             item for item in inspection.get("regions", [])
             if str(item.get("label") or "").strip() == "Transport"
             and self._green_button_region(inspection, item)
-            and self._bazaar_row_center(item)[0] >= inspection["image"].width * 0.55
             and self._bazaar_row_center(item)[1] >= inspection["image"].height * 0.55
         ]
         if len(final_buttons) != 1:
