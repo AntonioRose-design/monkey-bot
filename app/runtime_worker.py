@@ -2206,16 +2206,8 @@ class DirectADBExecutor:
                     f"Bazaar {resource}: numeric amount input failed: "
                     + (result.stderr or result.stdout or "ADB input error").strip()[:220]
                 )
-        updated = self._capture_inspection(instance_id, adb_path, adb_serial)
-        verified_field = self._bazaar_amount_field(updated, resource)
-        if verified_field is None:
-            raise RuntimeError(f"Bazaar {resource}: amount field disappeared after entry; dispatch blocked.")
-        value = parse_compact_amount(str(verified_field.get("label") or ""))
-        if value != amount:
-            raise RuntimeError(
-                f"Bazaar {resource}: entered amount did not OCR-verify as {amount:,}; dispatch blocked."
-            )
-        # Dismiss the on-screen numeric keyboard before locating the next row.
+        # Dismiss the on-screen numeric keyboard before OCR-verifying the row;
+        # this avoids confusing keyboard digits with adjacent resource fields.
         result = run_hidden(
             [adb_path, "-s", serial, "shell", "input", "keyevent", "4"],
             capture_output=True, text=True, encoding="utf-8",
