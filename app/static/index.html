@@ -1060,9 +1060,11 @@ const optionLabels={
 function optionControl(routine,key,value){
  if(routine.routine_key==='snail'&&['claim_available_only','avoid_premium_purchases'].includes(key))return '';
  if(routine.routine_key==='peanut'&&['claim_free_rewards_only','block_paid_actions'].includes(key))return '';
- const label=optionLabels[key]||key.replaceAll('_',' ');
+ if(routine.routine_key==='talents'&&key==='auto_switch_commander_gear')return '';
+ const rawLabel=optionLabels[key]||key.replaceAll('_',' ');
  const locked=lockedOptions.has(key);
- if(typeof value==='boolean')return '<label class="option"><input type="checkbox" data-option="'+esc(key)+'" '+(value?'checked':'')+(locked?' disabled':'')+'> '+esc(label)+(locked?' • LOCKED':'')+'</label>';
+ const label=locked?rawLabel.replace(/(?:\s*•\s*LOCKED)+\s*$/i,'')+' • LOCKED':rawLabel;
+ if(typeof value==='boolean')return '<label class="option"><input type="checkbox" data-option="'+esc(key)+'" '+(value?'checked':'')+(locked?' disabled':'')+'> '+esc(label)+'</label>';
  if(routine.routine_key==='building_upgrading'&&key==='building_priority')return renderBuildingPrioritySelector(value);
   if(key==='shield_priority'&&Array.isArray(value))return '<label class="option option-wide">'+esc(label)+' <input type="text" data-option="'+esc(key)+'" data-option-list="true" maxlength="420" value="'+esc(value.join(' > '))+'" placeholder="8-Hour Charged Peace Shield > 2-Hour Peace Shield"><small>Use the exact in-game names separated by &gt;. Remove entries you do not want; the charged 8-hour shield is first by default.</small></label>';
  if(Array.isArray(value)&&selectOptions[key])return '<label class="option option-wide">'+esc(label)+' <select data-option="'+esc(key)+'" multiple size="8">'+selectOptions[key].map(function(choice){return '<option value="'+esc(choice)+'" '+(value.indexOf(choice)>=0?'selected':'')+'>'+esc(choice)+'</option>'}).join('')+'</select><small>Use Ctrl/Shift to include buildings. The selected set is processed in the displayed catalog order.</small></label>';

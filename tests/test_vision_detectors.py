@@ -4,7 +4,7 @@ from PIL import Image, ImageDraw
 
 from app.vision_detectors import (
     detect_green_actions, detect_incoming_attack_border, detect_occupied_tiles,
-    detect_red_dots, region_is_in_centered_modal_zone, tile_is_unoccupied,
+    detect_pheromone_map_pins, detect_red_dots, region_is_in_centered_modal_zone, tile_is_unoccupied,
 )
 
 
@@ -17,6 +17,26 @@ class VisionDetectorTests(unittest.TestCase):
         self.assertFalse(region_is_in_centered_modal_zone(960, 540, topbar))
         self.assertFalse(region_is_in_centered_modal_zone(960, 540, side_event))
         self.assertFalse(region_is_in_centered_modal_zone(0, 540, centered))
+
+    def test_pheromone_pin_detector_finds_blue_and_purple_circular_map_pins(self):
+        image = Image.new("RGB", (640, 360), (20, 25, 35))
+        draw = ImageDraw.Draw(image)
+        draw.ellipse((280, 175, 310, 205), fill=(40, 110, 230))
+        draw.ellipse((390, 220, 420, 250), fill=(170, 60, 220))
+        pins = detect_pheromone_map_pins(image)
+        self.assertEqual({item["color"] for item in pins}, {"blue", "purple"})
+        self.assertTrue(all(item["kind"] == "pheromone_map_pin" for item in pins))
+
+    def test_pheromone_pin_detector_ignores_info_and_level_hud_overlays(self):
+        image = Image.new("RGB", (640, 360), (20, 25, 35))
+        draw = ImageDraw.Draw(image)
+        draw.ellipse((280, 175, 310, 205), fill=(40, 110, 230))
+        draw.ellipse((590, 12, 620, 42), fill=(40, 110, 230))
+        draw.ellipse((30, 320, 60, 350), fill=(170, 60, 220))
+        pins = detect_pheromone_map_pins(image)
+        self.assertEqual(len(pins), 1)
+        self.assertGreater(pins[0]["center_x"], 100)
+        self.assertLess(pins[0]["center_x"], 500)
 
     def test_red_dot_detector_finds_badge_without_text(self):
         image = Image.new("RGB", (640, 360), (20, 25, 35))

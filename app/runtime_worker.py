@@ -2493,14 +2493,14 @@ class DirectADBExecutor:
             return []
         with connect() as db:
             row = db.execute(
-                "SELECT sub_options_json FROM nest_routine_profiles WHERE nest_id=? AND routine_key='talents'",
+                "SELECT sub_options_json FROM nest_routine_profiles WHERE nest_id=? AND routine_key='commander_info'",
                 (task.get("nest_id"),),
             ).fetchone()
         try:
             stored = json.loads(row["sub_options_json"] or "{}") if row else {}
         except (ValueError, TypeError):
             stored = {}
-        options = safe_options("talents", stored)
+        options = safe_options("commander_info", stored)
         if options.get("auto_switch_commander_gear") is not True:
             return []
         return self._activate_commander_gear_set(instance_id, adb_path, adb_serial, target, stop_event)
