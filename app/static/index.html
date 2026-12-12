@@ -1176,8 +1176,13 @@ async function launchAndRun(id){
  }
 }
 async function stopInstance(id){
- try{const result=await api('/api/instances/'+encodeURIComponent(id)+'/stop',{method:'POST'});toast(result.message||'Emulator stopped.');await refreshFleet();await refreshScreen()}
- catch(error){toast('Stop failed: '+error.message)}
+ try{
+  const result=await api('/api/instances/'+encodeURIComponent(id)+'/stop',{method:'POST'});
+  toast(result.rotation_queue_stopped
+   ?'LDPlayer stopped. The shared rotation queue was also stopped, including its other selected slots.'
+   :(result.message||'Emulator stopped.'));
+  await refreshFleet();await refreshScreen();await refreshRotationStatus();
+ }catch(error){toast('Stop failed: '+error.message)}
 }
 async function queueSelected(){
  if(!selectedInstanceId){toast('Select a fleet slot first.');return}
