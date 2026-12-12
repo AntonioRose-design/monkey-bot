@@ -194,6 +194,8 @@ class AutomationTests(unittest.TestCase):
 
     def test_alliance_hub_event_sweep_and_shop_defaults_are_safe_and_optional(self):
         self.assertEqual(len(CATALOG), 34)
+        self.assertEqual(list(CATALOG).index("mechanical_workshop") + 1, 29)
+        self.assertEqual(list(CATALOG).index("insect_farm") + 1, 30)
         self.assertIn("alliance_hub", CATALOG)
         self.assertIn("alliance_shop", CATALOG)
         self.assertIn("event_center_sweep", CATALOG)
