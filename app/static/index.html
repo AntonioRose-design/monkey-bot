@@ -342,7 +342,7 @@ let logFilterInstanceId=null,lastRenderedLogId=0;
 const renderedLogKeys=new Set();
 let rotationStatus={active:false,paused:false,max_concurrent_slots:3,slots:[]};
 const rotationSelection=new Set();
-const lockedOptions=new Set(['free_hatchery_only','block_diamond_spend','healing_pool_only','claim_available_only','claim_free_rewards_only','respect_daily_cap','block_paid_actions','avoid_premium_purchases','verified_answer_lookup_only','require_human_confirmation','collection_tile_guard','skip_occupied_tiles','exchange_shop_free_token_only','claim_milestone_chests','skip_buy_box','collect_free_checkins_only']);
+const lockedOptions=new Set(['free_hatchery_only','block_diamond_spend','healing_pool_only','claim_available_only','claim_free_rewards_only','respect_daily_cap','block_paid_actions','avoid_premium_purchases','verified_answer_lookup_only','require_human_confirmation','collection_tile_guard','skip_occupied_tiles','exchange_shop_free_token_only','claim_milestone_chests','skip_buy_box','collect_free_checkins_only','require_resource_precheck','block_diamond_instant_upgrade','unlocked_preset_only','use_free_actions_only','prefer_empty_tiles']);
 
 function toast(message){const box=byId('toast');box.textContent=message;box.style.display='block';clearTimeout(toast.timer);toast.timer=setTimeout(function(){box.style.display='none'},5000)}
 async function api(path,options){
@@ -586,6 +586,15 @@ async function loadProfile(){
 }
 
 const troopTierChoices=['Highest Unlocked (Auto)'].concat(Array.from({length:14},function(_v,index){return 'T'+(index+1)}));
+const buildingUpgradeChoices=[
+ 'Queen','Research Lab','Evolution Cave','Fortification','Scout Post','Entrance','Vault',
+ 'Melee Soldier Habitat','Haste Soldier Habitat','Mover Habitat','Ranged Soldier Habitat',
+ 'Soldier Habitat','Healing Pool','Nursery','Rally Ground','Alliance Hall','Hatchery',
+ 'Daisy','Snail','Peanut','Katydid','Mechanical Scorpion','Beast Den','Food Depot',
+ 'Leaf Pile','Juicy Root','Fungus Farm','Honey Jar','Stash','Merchant','Dark Cavern',
+ 'Adventure','Arena'
+];
+const numericSelectOptions=new Set(['max_marches']);
 const selectOptions={
  melee_barracks_tier:troopTierChoices,
  ranged_barracks_tier:troopTierChoices,
@@ -594,9 +603,14 @@ const selectOptions={
  hatch_tier:['Basic','Regal','Superior'],
  daisy_resource:['Food','Leaf','Water','Fungi'],
  talent_path:['Economy','Combat','Balance'],
+ rally_timer:['5 min','15 min','30 min','1 hr'],
+ max_marches:[1,2,3,4,5],
+ building_priority:buildingUpgradeChoices,
  coin_purchase_item:['T1 Gear Upgrade Material','5-min Speed ↑']
 };
 const optionLabels={
+ preferred_tile_level:'Resource Tile Level (Lv. 1–7)',
+ talent_path:'Manual Talent Preset Override',
  melee_barracks_enabled:'Melee Barracks',
  melee_barracks_tier:'Melee Barracks Tier',
  ranged_barracks_enabled:'Ranged Barracks',
@@ -605,6 +619,29 @@ const optionLabels={
  haste_barracks_tier:'Haste Barracks Tier',
  mover_barracks_enabled:'Mover Barracks',
  mover_barracks_tier:'Mover Barracks Tier',
+ building_priority:'Building Priority • Select from all 33 nest buildings',
+ auto_follow_queen_prerequisites:'Auto-Follow Queen Prerequisites • supporting selections before Queen',
+ require_resource_precheck:'Require OCR resource/material pre-check • LOCKED',
+ block_diamond_instant_upgrade:'Never use Diamond instant-upgrade • LOCKED',
+ auto_switch_by_task:'Auto-Switch Talent Tree by Task',
+ manual_override_enabled:'Use Manual Talent Preset Override',
+ unlocked_preset_only:'Unlocked Talent Presets / free reset items only • LOCKED',
+ water_back_visitors_daily:'Water Back Visitors Daily',
+ free_water_harvest_enabled:'Free Water / Harvest Peanut',
+ feed_food:'Feed Food',
+ give_water:'Give Water',
+ sun_bask:'Sun / Bask',
+ resource_food_enabled:'Gather Food',
+ resource_leaf_enabled:'Gather Leaf',
+ resource_water_enabled:'Gather Water',
+ resource_fungus_enabled:'Gather Fungus',
+ max_marches:'Maximum Marches (1–5) • requested cap',
+ min_mantis_level:'Minimum Mantis Level (Lv. 1–10)',
+ max_mantis_level:'Maximum Mantis Level (Lv. 1–10)',
+ predator_level:'Predator Level (Lv. 1–50)',
+ stamina_reserve_floor:'Minimum Stamina Reserve',
+ predator_nest_level:'Predator Nest Level (Lv. 1–60)',
+ rally_timer:'Rally Timer',
  target_main_nest_name:'Main Nest Name',
  target_main_nest_coords:'Main Nest Coordinates (X,Y)',
  keep_food:'Keep at least Food',
@@ -647,19 +684,24 @@ const optionLabels={
  collect_free_checkins_only:'Collect free daily check-ins only • LOCKED'
 };
 function optionControl(routine,key,value){
+ if(routine.routine_key==='snail'&&['claim_available_only','avoid_premium_purchases'].includes(key))return '';
+ if(routine.routine_key==='peanut'&&['claim_free_rewards_only','block_paid_actions'].includes(key))return '';
  const label=optionLabels[key]||key.replaceAll('_',' ');
  const locked=lockedOptions.has(key);
  if(typeof value==='boolean')return '<label class="option"><input type="checkbox" data-option="'+esc(key)+'" '+(value?'checked':'')+(locked?' disabled':'')+'> '+esc(label)+(locked?' • LOCKED':'')+'</label>';
- if(selectOptions[key])return '<label class="option">'+esc(label)+' <select data-option="'+esc(key)+'">'+selectOptions[key].map(function(choice){return '<option '+(choice===value?'selected':'')+'>'+esc(choice)+'</option>'}).join('')+'</select></label>';
+ if(Array.isArray(value)&&selectOptions[key])return '<label class="option option-wide">'+esc(label)+' <select data-option="'+esc(key)+'" multiple size="8">'+selectOptions[key].map(function(choice){return '<option value="'+esc(choice)+'" '+(value.indexOf(choice)>=0?'selected':'')+'>'+esc(choice)+'</option>'}).join('')+'</select><small>Use Ctrl/Shift to include buildings. The selected set is processed in the displayed catalog order.</small></label>';
+ if(selectOptions[key])return '<label class="option">'+esc(label)+' <select data-option="'+esc(key)+'">'+selectOptions[key].map(function(choice){return '<option value="'+esc(choice)+'" '+(String(choice)===String(value)?'selected':'')+'>'+esc(choice)+'</option>'}).join('')+'</select></label>';
  if(typeof value==='string')return '<label class="option">'+esc(label)+' <input type="text" data-option="'+esc(key)+'" maxlength="120" value="'+esc(value)+'" placeholder="'+esc(key==='target_main_nest_coords'?'X,Y':'Enter main nest name')+'" '+(locked?'disabled':'')+'></label>';
  if(typeof value==='number'){
-  const min=key==='preferred_tile_level'?1:(key==='minimum_ocr_confidence'?(routine.routine_key==='in_game_quiz'?0.8:0.5):(key==='max_daily_coin_spend'?0:1));
-  const max=key==='preferred_tile_level'?7:(key==='minimum_ocr_confidence'?1:(key==='auto_shield_below_minutes'?1440:(key==='max_daily_coin_spend'?100000:100)));
+  const min=key==='preferred_tile_level'||key==='min_mantis_level'||key==='max_mantis_level'||key==='predator_level'||key==='predator_nest_level'?1:(key==='minimum_ocr_confidence'?(routine.routine_key==='in_game_quiz'?0.8:0.5):(key==='max_daily_coin_spend'||key==='stamina_reserve_floor'?0:1));
+  const maxByKey={preferred_tile_level:7,min_mantis_level:10,max_mantis_level:10,predator_level:50,predator_nest_level:60,minimum_ocr_confidence:1,auto_shield_below_minutes:1440,max_daily_coin_spend:100000,stamina_reserve_floor:200};
+  const max=Object.prototype.hasOwnProperty.call(maxByKey,key)?maxByKey[key]:100;
   const step=key==='minimum_ocr_confidence'?.05:1;
   return '<label class="option">'+esc(label)+' <input type="number" data-option="'+esc(key)+'" min="'+min+'" max="'+max+'" step="'+step+'" value="'+esc(value)+'" '+(locked?'disabled':'')+'></label>';
  }
  return '';
 }
+
 function moveRoutine(key,direction){
  if(!profile)return;
  const order=(profile.routine_order||profile.routines.map(function(item){return item.routine_key})).slice();
@@ -758,7 +800,8 @@ function collectProfile(){
   card.querySelectorAll('[data-option]').forEach(function(control){
    const key=control.dataset.option;let value;
    if(control.type==='checkbox')value=control.checked;
-   else if(control.type==='number')value=Number(control.value);
+   else if(control.multiple)value=Array.from(control.selectedOptions).map(function(option){return option.value});
+   else if(control.type==='number'||(control.tagName==='SELECT'&&numericSelectOptions.has(key)))value=Number(control.value);
    else value=control.value;
    options[key]=value;
   });

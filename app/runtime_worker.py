@@ -258,6 +258,126 @@ def routine_action_plan(routine_key: str, options: dict, screen_text: str = "") 
     return None
 
 
+def routine_talent_tree(routine_key: str) -> str | None:
+    """Map work categories to the requested Talent preset without changing manual profiles."""
+    if routine_key in {"building_upgrading", "research", "gather_resources", "mantis_gathering"}:
+        return "Economy"
+    if routine_key in {"train_ants", "heal_wounded"}:
+        return "Balance"
+    if routine_key in {"hunt_predator", "host_rally", "join_rally", "arena", "dark_cavern"}:
+        return "Combat"
+    return None
+
+
+def parse_compact_amount(value: str) -> int | None:
+    """Parse OCR amounts such as 125, 1.2K, 3.4M, and 2B."""
+    match = re.fullmatch(r"\s*([0-9][0-9,]*(?:\.\d+)?)\s*([KMB]?)\s*", str(value or ""), re.IGNORECASE)
+    if not match:
+        return None
+    try:
+        number = float(match.group(1).replace(",", ""))
+    except ValueError:
+        return None
+    multiplier = {"": 1, "K": 1_000, "M": 1_000_000, "B": 1_000_000_000}[match.group(2).upper()]
+    return int(number * multiplier)
+
+
+def parse_upgrade_resource_requirements(screen_text: str) -> dict:
+    """Require an explicit current/required OCR pair for each base resource."""
+    text = str(screen_text or "")
+    aliases = {
+        "Food": ("Food",),
+        "Leaf": ("Leaf",),
+        "Water": ("Water",),
+        "Fungus": ("Fungus", "Fungi"),
+        "Queen Blueprint": ("Queen Blueprint",),
+        "Battle Badge": ("Battle Badge",),
+        "Mutant Spore": ("Mutant Spore",),
+    }
+    # Do not consume the first letter of the next OCR row as a spaced suffix (e.g. '2 Battle Badge').
+    number = r"([0-9][0-9,]*(?:\.\d+)?[KMB]?)"
+    found = {}
+    missing = []
+    shortages = []
+    for resource, names in aliases.items():
+        match = None
+        for name in names:
+            match = re.search(
+                rf"(?<![A-Za-z]){re.escape(name)}\s*[:：]?\s*{number}\s*(?:/|of)\s*{number}",
+                text, re.IGNORECASE,
+            )
+            if match:
+                break
+        is_required = resource in {"Food", "Leaf", "Water", "Fungus"} or any(
+            re.search(rf"(?<![A-Za-z]){re.escape(name)}", text, re.IGNORECASE)
+            for name in names
+        )
+        if not is_required:
+            continue
+        if not match:
+            missing.append(resource)
+            continue
+        have = parse_compact_amount(match.group(1))
+        need = parse_compact_amount(match.group(2))
+        if have is None or need is None:
+            missing.append(resource)
+            continue
+        found[resource] = {"have": have, "need": need}
+        if have < need:
+            shortages.append(resource)
+    return {"requirements": found, "missing": missing, "shortages": shortages,
+            "complete": not missing and not shortages}
+
+
+def _red_resource_row(image, regions: list[dict], resource: str) -> bool | None:
+    """Return True for red OCR row text, False for clean, None when color cannot be verified."""
+    aliases = {
+        "Fungus": {"fungus", "fungi"},
+    }.get(resource, {re.sub(r"[^a-z0-9]", "", resource.casefold())})
+    candidates = [
+        item for item in regions or []
+        if re.sub(r"[^a-z0-9]", "", str(item.get("label") or "").casefold()) in aliases
+        and float(item.get("confidence") or 0) >= 78
+    ]
+    if not candidates or image is None or not hasattr(image, "crop"):
+        return None
+    region = candidates[0]
+    try:
+        left = max(0, int(region.get("left", 0)))
+        top = max(0, int(region.get("top", 0)) - 6)
+        bottom = min(image.height, int(region.get("top", 0)) + int(region.get("height", 0)) + 8)
+        if bottom <= top or left >= image.width:
+            return None
+        crop = image.crop((left, top, image.width, bottom)).convert("RGB")
+        pixels = list(crop.getdata())
+        if not pixels:
+            return None
+        red = sum(1 for r, g, b in pixels if r >= 150 and r > g * 1.30 and r > b * 1.25)
+        return red >= 2 and red / len(pixels) >= 0.001
+    except Exception:
+        return None
+
+
+def building_upgrade_precheck(screen_text: str, image, regions: list[dict]) -> dict:
+    """Fail closed unless every base resource, visible special material, and red-color check is verified."""
+    parsed = parse_upgrade_resource_requirements(screen_text)
+    red = []
+    unverified_color = []
+    # Check every OCR-visible required line, including special upgrade materials.
+    for resource in parsed["requirements"]:
+        state = _red_resource_row(image, regions, resource)
+        if state is True:
+            red.append(resource)
+        elif state is None:
+            unverified_color.append(resource)
+    return {
+        **parsed,
+        "red_shortages": red,
+        "unverified_color": unverified_color,
+        "ok": parsed["complete"] and not red and not unverified_color,
+    }
+
+
 def has_diamond_purchase_prompt(screen_text: str) -> bool:
     # The Buy Box Daily Quest row is excluded as an objective, but all top-up,
     # pass, rebate, dollar and Diamond spend surfaces stop the entire workflow.
@@ -1778,6 +1898,271 @@ class DirectADBExecutor:
             "No tap or Diamond spend was attempted."
         )
 
+    def _prepare_task_talent_tree(
+        self, task: dict, instance_id: str, adb_path: str, adb_serial: str,
+        routine_key: str, stop_event=None,
+    ) -> list[dict]:
+        """Switch only through an OCR-verified unlocked preset Activate/Use control."""
+        from .automation import safe_options
+        target = routine_talent_tree(routine_key)
+        with connect() as db:
+            row = db.execute(
+                "SELECT sub_options_json FROM nest_routine_profiles WHERE nest_id=? AND routine_key='talents'",
+                (task.get("nest_id"),),
+            ).fetchone()
+        try:
+            stored = json.loads(row["sub_options_json"] or "{}") if row else {}
+        except (ValueError, TypeError):
+            stored = {}
+        talent_options = safe_options("talents", stored)
+        if routine_key == "talents" or talent_options.get("manual_override_enabled") is True:
+            target = str(talent_options.get("talent_path", "Economy"))
+        elif talent_options.get("auto_switch_by_task") is not True:
+            return []
+        if not target:
+            return []
+        return self._activate_talent_preset(
+            instance_id, adb_path, adb_serial, target, stop_event,
+        )
+
+    def _activate_talent_preset(
+        self, instance_id: str, adb_path: str, adb_serial: str,
+        target: str, stop_event=None,
+    ) -> list[dict]:
+        routine = CATALOG["talents"][0]
+        taps: list[dict] = []
+        inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
+        # The nest HUD can itself contain a "Talents" menu label. Treat the screen as
+        # the preset page only when the requested tree row is actually present.
+        target_actions = ("Activate", "Use", "Select", "Active", "Selected", "Current")
+        on_target_page = self._find_same_row_action(inspection, (target,), target_actions) is not None
+        if not on_target_page:
+            talent = self._best_region(inspection, ("Talents", "Talent"))
+            if talent is None:
+                more = self._best_region(inspection, ("More",))
+                if more is not None:
+                    inspection = self._tap_verified_region(
+                        instance_id, routine, adb_path, adb_serial, inspection, more, taps, stop_event,
+                    )
+                    talent = self._best_region(inspection, ("Talents", "Talent"))
+            if talent is None:
+                raise RuntimeError("Talent auto-switch paused: no OCR-confirmed Talents menu control was visible.")
+            inspection = self._tap_verified_region(
+                instance_id, routine, adb_path, adb_serial, inspection, talent, taps, stop_event,
+            )
+        preset_tab = self._best_region(inspection, ("Preset", "Talent Preset", "Talent Presets"))
+        if preset_tab is not None:
+            inspection = self._tap_verified_region(
+                instance_id, routine, adb_path, adb_serial, inspection, preset_tab, taps, stop_event,
+            )
+        active = self._find_same_row_action(
+            inspection, (target,), ("Active", "Selected", "Current"),
+        )
+        if active is not None:
+            return taps
+        locked = self._find_same_row_action(inspection, (target,), ("Locked", "Unlock"))
+        if locked is not None:
+            raise RuntimeError(f"Talent auto-switch paused: the {target} preset is locked.")
+        activate = self._find_same_row_action(
+            inspection, (target,), ("Activate", "Use", "Select"),
+        )
+        if activate is None:
+            raise RuntimeError(
+                f"Talent auto-switch paused: no unlocked {target} preset with an exact Activate/Use/Select control was OCR-confirmed. "
+                "No reset, purchase, or Diamond action was attempted."
+            )
+        inspection = self._tap_verified_region(
+            instance_id, routine, adb_path, adb_serial, inspection, activate, taps, stop_event,
+        )
+        if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+            raise RuntimeError("Talent preset activation reached a monetization prompt; no confirmation was tapped.")
+        active = self._find_same_row_action(
+            inspection, (target,), ("Active", "Selected", "Current"),
+        )
+        if active is None:
+            raise RuntimeError(f"Talent preset activation was not verified as active: {target}.")
+        record_execution_log(instance_id, routine, "SUCCESS", f"Verified unlocked {target} Talent preset is active.")
+        return taps
+
+    def _execute_building_upgrading(
+        self, task: dict, instance: dict, options: dict, stop_event,
+        adb_path: str, adb_serial: str,
+    ) -> dict:
+        from .automation import BUILDING_UPGRADE_TARGETS
+        instance_id = str(instance["id"])
+        if options.get("require_resource_precheck") is not True or options.get("block_diamond_instant_upgrade") is not True:
+            raise RuntimeError("Building Upgrade resource pre-check and zero-Diamond instant-upgrade guards must remain enabled.")
+        selected = list(options.get("building_priority") or [])
+        if options.get("auto_follow_queen_prerequisites") is True:
+            # Process the configured supporting-building sweep before attempting Queen.
+            # Each item is independently checked against live OCR and resource balances.
+            selected = [name for name in selected if name != "Queen"] + ["Queen"]
+        if not selected or any(name not in BUILDING_UPGRADE_TARGETS for name in selected):
+            raise RuntimeError("Building Upgrades requires a non-empty exact building priority list.")
+        taps: list[dict] = []
+        upgraded: list[str] = []
+        skipped: list[dict] = []
+        for building in selected:
+            if stop_event is not None and stop_event.is_set():
+                raise RuntimeError("Building Upgrades stopped by operator.")
+            inspection = self._navigate_to_building(
+                instance_id, CATALOG["building_upgrading"][0], adb_path, adb_serial,
+                building, taps, stop_event,
+            )
+            text = str(inspection.get("text") or "")
+            if has_diamond_purchase_prompt(text):
+                raise RuntimeError("HARD BLOCK: monetization prompt detected on the building screen.")
+            precheck = building_upgrade_precheck(text, inspection.get("image"), inspection.get("regions", []))
+            if not precheck["ok"]:
+                reason = ("missing OCR requirements: " + ", ".join(precheck["missing"])
+                          if precheck["missing"] else
+                          "insufficient resources: " + ", ".join(precheck["shortages"])
+                          if precheck["shortages"] else
+                          "red shortage values: " + ", ".join(precheck["red_shortages"])
+                          if precheck["red_shortages"] else
+                          "resource row color could not be verified: " + ", ".join(precheck["unverified_color"]))
+                skipped.append({"building": building, "reason": reason})
+                record_execution_log(instance_id, CATALOG["building_upgrading"][0], "WARN",
+                    f"{building} skipped before Upgrade; {reason}. No Diamond action was tapped.")
+                self._return_via_ocr(instance_id, CATALOG["building_upgrading"][0],
+                    adb_path, adb_serial, inspection, taps, stop_event)
+                continue
+            upgrade = self._best_region(inspection, ("Upgrade",))
+            if upgrade is None or float(upgrade.get("confidence") or 0) < 85:
+                skipped.append({"building": building, "reason": "No high-confidence Upgrade control was visible."})
+                self._return_via_ocr(instance_id, CATALOG["building_upgrading"][0],
+                    adb_path, adb_serial, inspection, taps, stop_event)
+                continue
+            diamond_row = self._find_same_row_action(
+                inspection, ("Upgrade",), ("Diamond", "Instant Upgrade", "Instant"),
+            )
+            if diamond_row is not None or re.search(r"instant\s+upgrade|upgrade\s+instantly", text, re.IGNORECASE):
+                skipped.append({"building": building, "reason": "Diamond instant-upgrade control detected; blocked."})
+                self._return_via_ocr(instance_id, CATALOG["building_upgrading"][0],
+                    adb_path, adb_serial, inspection, taps, stop_event)
+                continue
+            after = self._tap_verified_region(
+                instance_id, CATALOG["building_upgrading"][0], adb_path, adb_serial,
+                inspection, upgrade, taps, stop_event,
+            )
+            after_text = str(after.get("text") or "")
+            if has_diamond_purchase_prompt(after_text):
+                raise RuntimeError("Building Upgrade stopped after the normal Upgrade tap at a monetization prompt; no Diamond confirmation was tapped.")
+            upgraded.append(building)
+            record_execution_log(instance_id, CATALOG["building_upgrading"][0], "SUCCESS",
+                f"{building}: resource/material pre-check passed and the OCR-confirmed normal Upgrade control was tapped.")
+            back = self._best_region(after, ("Back", "Close X"))
+            if back is not None:
+                self._tap_verified_region(
+                    instance_id, CATALOG["building_upgrading"][0], adb_path, adb_serial,
+                    after, back, taps, stop_event,
+                )
+            else:
+                raise RuntimeError(f"{building}: Upgrade screen changed but a safe OCR-confirmed return control was not visible.")
+        return {
+            "executor": "windows_adb_building_upgrade",
+            "verified": True,
+            "upgraded_buildings": upgraded,
+            "skipped_buildings": skipped,
+            "tap_count": len(taps),
+            "taps": taps,
+            "diamond_spend": 0,
+        }
+
+    def _execute_snail(
+        self, task: dict, instance: dict, options: dict, stop_event,
+        adb_path: str, adb_serial: str,
+    ) -> dict:
+        instance_id = str(instance["id"])
+        routine = CATALOG["snail"][0]
+        taps: list[dict] = []
+        inspection = self._navigate_to_building(
+            instance_id, routine, adb_path, adb_serial, "Snail", taps, stop_event,
+        )
+        actions = (
+            ("feed_food", ("Feed Food",)),
+            ("give_water", ("Give Water",)),
+            ("sun_bask", ("Sun", "Bask", "Sun / Bask")),
+        )
+        completed = []
+        for option, labels in actions:
+            if options.get(option) is not True:
+                continue
+            if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+                raise RuntimeError("HARD BLOCK: monetization prompt detected in the Snail menu.")
+            region = self._best_region(inspection, labels)
+            if region is None:
+                continue
+            inspection = self._tap_verified_region(
+                instance_id, routine, adb_path, adb_serial, inspection, region, taps, stop_event,
+            )
+            completed.append(option)
+        claim = self._best_region(inspection, ("Free Claim",))
+        if claim is None:
+            claim = self._find_same_row_action(inspection, ("Free",), ("Claim",))
+        if claim is not None and not has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+            inspection = self._tap_verified_region(
+                instance_id, routine, adb_path, adb_serial, inspection, claim, taps, stop_event,
+            )
+            completed.append("claim_reward")
+        if not completed:
+            raise RuntimeError("Snail menu exposed none of the configured exact care controls or a free reward.")
+        return {"executor":"windows_adb_snail_care","verified":True,
+                "completed_actions":completed,"tap_count":len(taps),"taps":taps,"diamond_spend":0}
+
+    def _execute_peanut(
+        self, task: dict, instance: dict, options: dict, stop_event,
+        adb_path: str, adb_serial: str,
+    ) -> dict:
+        instance_id = str(instance["id"])
+        routine = CATALOG["peanut"][0]
+        taps: list[dict] = []
+        inspection = self._navigate_to_building(
+            instance_id, routine, adb_path, adb_serial, "Peanut", taps, stop_event,
+        )
+        watered_back = 0
+        if options.get("water_back_visitors_daily") is True:
+            visitor = self._best_region(inspection, ("Visitor", "Visitors", "Watering Log", "Visitor Log"))
+            if visitor is None:
+                record_execution_log(instance_id, routine, "WARN",
+                    "Peanut visitor log was not OCR-confirmed; skipped Water Back without tapping an unverified control.")
+            else:
+                inspection = self._tap_verified_region(
+                    instance_id, routine, adb_path, adb_serial, inspection, visitor, taps, stop_event,
+                )
+            for _ in range(25 if visitor is not None else 0):
+                text = str(inspection.get("text") or "")
+                if has_diamond_purchase_prompt(text):
+                    raise RuntimeError("HARD BLOCK: monetization prompt detected in Peanut visitor log.")
+                if not re.search(r"\btoday\b", text, re.IGNORECASE):
+                    break
+                region = self._find_same_row_action(
+                    inspection, ("Today", "Watered You", "Watered"), ("Water Back",),
+                )
+                if region is None:
+                    break
+                inspection = self._tap_verified_region(
+                    instance_id, routine, adb_path, adb_serial, inspection, region, taps, stop_event,
+                )
+                watered_back += 1
+        if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+            raise RuntimeError("HARD BLOCK: monetization prompt detected in Peanut menu.")
+        if options.get("free_water_harvest_enabled", True) is True:
+            free_action = self._best_region(inspection, ("Free Water", "Harvest", "Harvest Peanut"))
+            if free_action is not None and not has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+                inspection = self._tap_verified_region(
+                    instance_id, routine, adb_path, adb_serial, inspection, free_action, taps, stop_event,
+                )
+        claim = self._best_region(inspection, ("Free Claim",))
+        if claim is None:
+            claim = self._find_same_row_action(inspection, ("Free",), ("Claim",))
+        if claim is not None and not has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+            inspection = self._tap_verified_region(
+                instance_id, routine, adb_path, adb_serial, inspection, claim, taps, stop_event,
+            )
+        return {"executor":"windows_adb_peanut_care","verified":True,
+                "water_back_count":watered_back,"tap_count":len(taps),"taps":taps,"diamond_spend":0}
+
     def _execute_train_ants(
         self, task: dict, instance: dict, options: dict, stop_event,
         adb_path: str, adb_serial: str,
@@ -1866,6 +2251,9 @@ class DirectADBExecutor:
         record_execution_log(instance_id, CATALOG[routine_key][0], "INFO",
             f"Direct Windows ADB execution started on confirmed serial {adb_serial}.")
         self._brain_preflight(instance_id, adb_path, adb_serial, routine_key)
+        talent_taps=self._prepare_task_talent_tree(
+            task, instance_id, adb_path, adb_serial, routine_key, stop_event,
+        )
         try:
             task_payload=json.loads(task.get("payload_json") or "{}")
         except (ValueError,TypeError):
@@ -1882,6 +2270,15 @@ class DirectADBExecutor:
             return self._execute_daily_quest(task, instance, options, stop_event, adb_path, adb_serial)
         if routine_key == "train_ants":
             return self._execute_train_ants(task, instance, options, stop_event, adb_path, adb_serial)
+        if routine_key == "building_upgrading":
+            return self._execute_building_upgrading(task, instance, options, stop_event, adb_path, adb_serial)
+        if routine_key == "snail":
+            return self._execute_snail(task, instance, options, stop_event, adb_path, adb_serial)
+        if routine_key == "peanut":
+            return self._execute_peanut(task, instance, options, stop_event, adb_path, adb_serial)
+        if routine_key == "talents":
+            return {"executor":"windows_adb_talent_preset","verified":True,"taps":talent_taps,
+                    "talent_path":options.get("talent_path","Economy")}
         if routine_key == "supply_caravan":
             return self._execute_supply_caravan(task, instance, options, adb_path, adb_serial)
         if routine_key == "arena":
@@ -1919,7 +2316,10 @@ class DirectADBExecutor:
             reserve=(rules or {}).get("stamina_ap_reserve",{})
             if reserve.get("enabled",True) and routine_key in {"hunt_predator","host_rally","join_rally"}:
                 readings=parse_reserve_readings(text)
-                for field,minimum in (("stamina",int(reserve.get("min_stamina",30))),
+                minimum_stamina=int(reserve.get("min_stamina",30))
+                if routine_key=="hunt_predator":
+                    minimum_stamina=max(minimum_stamina,int(options.get("stamina_reserve_floor",0)))
+                for field,minimum in (("stamina",minimum_stamina),
                                       ("ap",int(reserve.get("min_ap",20)))):
                     value=readings[field]
                     if value is None:
