@@ -342,7 +342,7 @@ let logFilterInstanceId=null,lastRenderedLogId=0;
 const renderedLogKeys=new Set();
 let rotationStatus={active:false,paused:false,max_concurrent_slots:3,slots:[]};
 const rotationSelection=new Set();
-const lockedOptions=new Set(['free_hatchery_only','block_diamond_spend','healing_pool_only','claim_available_only','claim_free_rewards_only','respect_daily_cap','block_paid_actions','avoid_premium_purchases','verified_answer_lookup_only','require_human_confirmation','collection_tile_guard','skip_occupied_tiles','exchange_shop_free_token_only','claim_milestone_chests','skip_buy_box','collect_free_checkins_only','require_resource_precheck','block_diamond_instant_upgrade','unlocked_preset_only','skip_occupied_tiles']);
+const lockedOptions=new Set(['free_hatchery_only','block_diamond_spend','healing_pool_only','claim_available_only','claim_free_rewards_only','respect_daily_cap','block_paid_actions','avoid_premium_purchases','verified_answer_lookup_only','require_human_confirmation','collection_tile_guard','skip_occupied_tiles','exchange_shop_free_token_only','claim_milestone_chests','skip_buy_box','collect_free_checkins_only','require_resource_precheck','block_diamond_instant_upgrade','unlocked_preset_only','use_free_actions_only']);
 
 function toast(message){const box=byId('toast');box.textContent=message;box.style.display='block';clearTimeout(toast.timer);toast.timer=setTimeout(function(){box.style.display='none'},5000)}
 async function api(path,options){
@@ -620,7 +620,7 @@ const optionLabels={
  mover_barracks_enabled:'Mover Barracks',
  mover_barracks_tier:'Mover Barracks Tier',
  building_priority:'Building Priority • Select from all 33 nest buildings',
- auto_follow_queen_prerequisites:'Auto-Follow Queen Prerequisites',
+ auto_follow_queen_prerequisites:'Auto-Follow Queen Prerequisites • supporting selections before Queen',
  require_resource_precheck:'Require OCR resource/material pre-check • LOCKED',
  block_diamond_instant_upgrade:'Never use Diamond instant-upgrade • LOCKED',
  auto_switch_by_task:'Auto-Switch Talent Tree by Task',
