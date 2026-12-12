@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field
 
 router = APIRouter(prefix="/api/auth", tags=["authentication"])
 SESSION_TTL_SECONDS = 48 * 60 * 60
+DEFAULT_BETA_ACCESS_KEY = "MONKEY-BETA-2026"
 STATE_COOKIE = "monkeybot_oauth_state"
 
 
@@ -185,14 +186,32 @@ def _discord_json(url: str, data: dict | None = None, bearer: str | None = None)
     return result
 
 
+def _is_local_guest_request(request: Request) -> bool:
+    """Accept Guest Mode only from a loopback client using a localhost URL."""
+    client_host = request.client.host if request.client else ""
+    try:
+        is_loopback = ipaddress.ip_address(client_host.split("%", 1)[0]).is_loopback
+    except ValueError:
+        is_loopback = client_host.casefold() == "localhost"
+    if not is_loopback or request.url.hostname not in {"127.0.0.1", "localhost", "::1"}:
+        return False
+    origin = request.headers.get("origin", "").strip()
+    if origin:
+        parsed_origin = urlparse(origin)
+        if (parsed_origin.scheme != request.url.scheme
+                or parsed_origin.netloc.casefold() != request.url.netloc.casefold()):
+            return False
+    return True
+
+
 @router.get("/options")
-def auth_options():
+def auth_options(request: Request):
     return {
         "beta_key_enabled": bool(os.getenv("MONKEY_BOT_BETA_ACCESS_KEY", "").strip()),
         "discord_enabled": all(os.getenv(name, "").strip() for name in (
             "DISCORD_CLIENT_ID", "DISCORD_CLIENT_SECRET", "DISCORD_REDIRECT_URI",
         )),
-        "guest_mode_enabled": os.getenv("MONKEY_BOT_DESKTOP", "").strip() == "1",
+        "guest_mode_enabled": _is_local_guest_request(request),
         "session_hours": 48,
     }
 
@@ -281,22 +300,12 @@ def discord_callback(request: Request, code: str = "", state: str = "", error: s
 
 @router.post("/guest")
 def guest_access(request: Request):
-    """Issue a full 48-hour session only to the local MonkeyBot Desktop process."""
-    if os.getenv("MONKEY_BOT_DESKTOP", "").strip() != "1":
-        raise HTTPException(status_code=403, detail="Guest Mode is available only in MonkeyBot Desktop on this computer.")
-    client_host = request.client.host if request.client else ""
-    try:
-        is_loopback = ipaddress.ip_address(client_host.split("%", 1)[0]).is_loopback
-    except ValueError:
-        is_loopback = client_host.casefold() == "localhost"
-    if not is_loopback or request.url.hostname not in {"127.0.0.1", "localhost", "::1"}:
-        raise HTTPException(status_code=403, detail="Guest Mode requests must originate from the local desktop.")
-    origin = request.headers.get("origin", "").strip()
-    if origin:
-        parsed_origin = urlparse(origin)
-        if (parsed_origin.scheme != request.url.scheme
-                or parsed_origin.netloc.casefold() != request.url.netloc.casefold()):
-            raise HTTPException(status_code=403, detail="Guest Mode requires a same-origin local desktop request.")
+    """Issue a full 48-hour session to a loopback-only local MonkeyBot instance."""
+    if not _is_local_guest_request(request):
+        raise HTTPException(
+            status_code=403,
+            detail="Guest Mode is available only through a local MonkeyBot instance using localhost.",
+        )
     token, expires_at = issue_session_token("local-desktop-guest", "guest", "Desktop Guest")
     return {
         "session_token": token,

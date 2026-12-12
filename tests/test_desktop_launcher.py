@@ -1,5 +1,6 @@
 import json
 import os
+import socket
 from pathlib import Path
 import sys
 import tempfile
@@ -52,6 +53,56 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         self.assertEqual(url, BASE_URL + "/")
         self.assertNotIn("test-token", url)
 
+
+    def test_launcher_port_binder_skips_occupied_ports_without_reusing_them(self):
+        import app.desktop_launcher as launcher
+
+        attempts = []
+
+        class FakeSocket:
+            def __init__(self, should_bind):
+                self.should_bind = should_bind
+                self.closed = False
+                self.listen_called = False
+                self.blocking = None
+
+            def bind(self, address):
+                attempts.append(address[1])
+                if not self.should_bind:
+                    raise OSError("address already in use")
+
+            def listen(self, backlog):
+                self.listen_called = backlog == 128
+
+            def setblocking(self, value):
+                self.blocking = value
+
+            def close(self):
+                self.closed = True
+
+        candidates = [FakeSocket(False), FakeSocket(False), FakeSocket(True)]
+        with patch("app.desktop_launcher.socket.socket", side_effect=candidates):
+            port, listener = launcher._bind_available_local_port(8000, 8002)
+
+        self.assertEqual(attempts, [8000, 8001, 8002])
+        self.assertEqual(port, 8002)
+        self.assertTrue(listener.listen_called)
+        self.assertFalse(listener.blocking)
+        self.assertFalse(listener.closed)
+        listener.close()
+        self.assertTrue(listener.closed)
+
+    def test_login_hero_css_keeps_fullscreen_artwork_sharp_and_card_glass_localized(self):
+        html = (ROOT / "app" / "static" / "index.html").read_text(encoding="utf-8")
+        hero_rule = html.split("body.login-mode::before{", 1)[1].split("}", 1)[0]
+        topbar_rule = html.split("body.login-mode .topbar{", 1)[1].split("}", 1)[0]
+        card_rule = html.split("body.login-mode .login-gate{", 1)[1].split("}", 1)[0]
+        self.assertIn("image-rendering:high-quality", hero_rule)
+        self.assertIn("filter:none", hero_rule)
+        self.assertNotIn("blur(", hero_rule)
+        self.assertIn("backdrop-filter:none", topbar_rule)
+        self.assertIn("backdrop-filter:blur(10px)", card_rule)
+        self.assertNotIn("filter:blur(", card_rule)
 
     def test_startup_auto_update_reports_new_short_commit_and_runs_ff_only_pull(self):
         import app.desktop_launcher as launcher
@@ -297,7 +348,7 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
                 session_secret = stored["MONKEY_BOT_SESSION_SECRET"]
                 beta_key = stored["MONKEY_BOT_BETA_ACCESS_KEY"]
                 self.assertGreaterEqual(len(session_secret), 32)
-                self.assertGreaterEqual(len(beta_key), 32)
+                self.assertEqual(beta_key, "MONKEY-BETA-2026")
                 os.environ.pop("MONKEY_BOT_SESSION_SECRET")
                 os.environ.pop("MONKEY_BOT_BETA_ACCESS_KEY")
                 launcher._configure_environment(root)

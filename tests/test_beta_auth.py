@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 import unittest
@@ -123,12 +124,8 @@ class BetaAuthTests(unittest.TestCase):
         self.assertTrue(response.json()["discord_enabled"])
 
 
-    def test_guest_mode_is_local_desktop_only_and_issues_full_48_hour_session(self):
+    def test_guest_mode_works_on_loopback_for_uvicorn_without_desktop_flag(self):
         os.environ.pop("MONKEY_BOT_DESKTOP", None)
-        blocked = self.client.post("/api/auth/guest", json={})
-        self.assertEqual(blocked.status_code, 403)
-
-        os.environ["MONKEY_BOT_DESKTOP"] = "1"
         response = self.client.post("/api/auth/guest", json={})
         self.assertEqual(response.status_code, 200, response.text)
         result = response.json()
@@ -139,11 +136,38 @@ class BetaAuthTests(unittest.TestCase):
         self.assertEqual(claims["provider"], "guest")
         self.assertEqual(claims["sub"], "local-desktop-guest")
 
-    def test_guest_mode_rejects_non_loopback_clients_even_on_desktop(self):
-        os.environ["MONKEY_BOT_DESKTOP"] = "1"
+    def test_guest_mode_rejects_non_loopback_clients_without_desktop_flag(self):
+        os.environ.pop("MONKEY_BOT_DESKTOP", None)
         remote = TestClient(app, base_url="http://127.0.0.1", client=("192.0.2.25", 50000))
         response = remote.post("/api/auth/guest", json={})
         self.assertEqual(response.status_code, 403)
+
+    def test_startup_bootstraps_persistent_secret_and_default_beta_key_without_env(self):
+        from app import main as main_module
+
+        os.environ.pop("MONKEY_BOT_SESSION_SECRET", None)
+        os.environ.pop("MONKEY_BOT_BETA_ACCESS_KEY", None)
+        self.auth_path = Path(self.temp.name) / "data" / "desktop_auth.json"
+        with patch.object(main_module, "_DESKTOP_AUTH_FILE", self.auth_path):
+            first = main_module._bootstrap_desktop_auth()
+            self.assertGreaterEqual(len(first["MONKEY_BOT_SESSION_SECRET"]), 32)
+            self.assertEqual(first["MONKEY_BOT_BETA_ACCESS_KEY"], "MONKEY-BETA-2026")
+            persisted = json.loads(self.auth_path.read_text(encoding="utf-8"))
+            self.assertEqual(persisted["MONKEY_BOT_SESSION_SECRET"], first["MONKEY_BOT_SESSION_SECRET"])
+            self.assertEqual(persisted["MONKEY_BOT_BETA_ACCESS_KEY"], "MONKEY-BETA-2026")
+
+            os.environ.pop("MONKEY_BOT_SESSION_SECRET", None)
+            os.environ.pop("MONKEY_BOT_BETA_ACCESS_KEY", None)
+            second = main_module._bootstrap_desktop_auth()
+            self.assertEqual(second, first)
+
+        response = self.client.get("/api/auth/options")
+        self.assertTrue(response.json()["beta_key_enabled"])
+        self.assertTrue(response.json()["guest_mode_enabled"])
+        beta = self.client.post("/api/auth/beta-key", json={"access_key": "MONKEY-BETA-2026"})
+        self.assertEqual(beta.status_code, 200, beta.text)
+        guest = self.client.post("/api/auth/guest", json={})
+        self.assertEqual(guest.status_code, 200, guest.text)
 
     def test_desktop_build_metadata_is_public_for_login_screen(self):
         response = self.client.get("/api/desktop/build")
