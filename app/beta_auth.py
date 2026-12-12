@@ -239,16 +239,20 @@ def beta_access(payload: BetaAccessInput):
 
 def _discord_error_redirect(request: Request, message: str, return_target: str = "") -> RedirectResponse:
     """Return OAuth failures to the login screen rather than rendering an API JSON page."""
-    target = str(request.base_url).rstrip("/") + "/"
+    safe_target = ""
     if return_target:
         try:
-            target = _validate_return_target(request, return_target)
+            safe_target = _validate_return_target(request, return_target)
         except HTTPException:
-            pass
-    parsed = urlparse(target)
-    query = dict(parse_qsl(parsed.query, keep_blank_values=True))
-    query["auth_error"] = str(message or "Discord sign-in failed. Please try again.")[:240]
-    redirect_url = urlunparse(parsed._replace(query=urlencode(query), fragment=""))
+            safe_target = ""
+    error = str(message or "Discord sign-in failed. Please try again.")[:240]
+    if safe_target:
+        parsed = urlparse(safe_target)
+        query = dict(parse_qsl(parsed.query, keep_blank_values=True))
+        query["auth_error"] = error
+        redirect_url = urlunparse(parsed._replace(query=urlencode(query), fragment=""))
+    else:
+        redirect_url = "/?" + urlencode({"auth_error": error})
     response = RedirectResponse(redirect_url, status_code=302)
     response.delete_cookie(STATE_COOKIE, path="/api/auth/discord")
     return response
