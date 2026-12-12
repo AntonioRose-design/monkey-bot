@@ -95,13 +95,15 @@ def _green_check(image, state_line: dict, queen_line: dict | None) -> bool:
         top = max(0, int(state_line["top"]) - 8)
         bottom_anchor = queen_line or state_line
         bottom = min(height, int(bottom_anchor["top"]) + int(bottom_anchor["height"]) + 30)
-        # The checkmark may sit at either edge of a character card; inspect
-        # the complete card row rather than assuming a fixed left-side layout.
-        right = width
-        if bottom <= top or right <= 0:
+        # Active ticks are card-edge status markers. Restrict pixel sampling
+        # to both outer bands so green labels/buttons elsewhere cannot mark a
+        # non-active character as current.
+        edge_width = min(width // 2, max(75, int(width * 0.22)))
+        if bottom <= top or edge_width <= 0:
             return False
-        crop = image.crop((0, top, right, bottom)).convert("RGB")
-        pixels = crop.getdata()
+        crop = image.crop((0, top, edge_width, bottom)).convert("RGB")
+        right_crop = image.crop((width-edge_width, top, width, bottom)).convert("RGB")
+        pixels = list(crop.getdata()) + list(right_crop.getdata())
         green = sum(
             1 for red, green, blue in pixels
             if green >= 105 and green >= red * 1.30 and green >= blue * 1.10 and red <= 165
@@ -436,8 +438,8 @@ class CharacterSwitcher:
                 raise RuntimeError("Character switch stopped: fresh OCR did not uniquely re-verify the target card.")
             name_line = fresh_matches[0]["_name_region"]
             inspection = self._tap_line(adb_path, adb_serial, fresh, name_line, "Character card")
-            dialog_text = inspection["text"].casefold()
-            if target_name.casefold() not in dialog_text or not any(
+            dialog_text = inspection["text"]
+            if target_name not in dialog_text or not any(
                 word in dialog_text for word in ("switch", "confirm")
             ):
                 raise RuntimeError("Character switch stopped: dialog did not repeat the exact character name and a Switch/Confirm prompt.")
