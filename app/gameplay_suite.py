@@ -342,7 +342,6 @@ def execute_adventure(executor, instance, options, adb_path, adb_serial, stop_ev
                 )
                 if speed is not None and re.search(r"Remaining\s*:\s*1\b|1\s*remaining", _text(inspection), re.IGNORECASE):
                     inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, speed, taps, stop_event)
-                inspection = _close_modal_if_present(executor, instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event)
             # Optional egg purchases are wheat-only and require both a readable balance
             # and the exact item/price row. No premium-currency prompt is ever accepted.
             balance = _wheat_balance(_text(inspection))
@@ -363,6 +362,7 @@ def execute_adventure(executor, instance, options, adb_path, adb_serial, stop_ev
                     inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, buy, taps, stop_event)
                     _safe(executor, inspection, diamond_guard, routine)
                     balance = _wheat_balance(_text(inspection))
+            inspection = _close_modal_if_present(executor, instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event)
     if options.get("challenge_highest_unlocked_stage") is True:
         stage = _highest_green_stage(inspection)
         if stage is not None:
@@ -446,7 +446,6 @@ def execute_mechanical_workshop(executor, instance, options, adb_path, adb_seria
         idle = executor._find_same_row_action(inspection, ("Idle Rewards", "Idle Reward"), ("Claim",))
         if options.get("claim_test_facility_idle_rewards") is True and idle is not None:
             inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, idle, taps, stop_event)
-            inspection = _close_modal_if_present(executor, instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event)
             completed.append("Test Facility idle rewards")
         if options.get("use_free_test_facility_speedups") is True:
             for _ in range(3):
@@ -465,6 +464,7 @@ def execute_mechanical_workshop(executor, instance, options, adb_path, adb_seria
             if claim is not None:
                 inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, claim, taps, stop_event)
                 completed.append("Permanent Privilege Card reward")
+        inspection = _close_modal_if_present(executor, instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event)
     dispatch = executor._best_region(inspection, ("Dispatch Quest",))
     if dispatch is not None:
         inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, dispatch, taps, stop_event)
@@ -487,9 +487,13 @@ def execute_mechanical_workshop(executor, instance, options, adb_path, adb_seria
             if refresh is not None:
                 inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, refresh, taps, stop_event)
                 completed.append("Free quest refresh")
-        ally = executor._best_region(inspection, ("Ally Quests",))
+        ally = executor._best_region(inspection, ("Ally Quests",)) if options.get("assist_ally_quests") is True else None
         if ally is not None:
-            inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, ally, taps, stop_event)
+            try:
+                inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, ally, taps, stop_event)
+            except RuntimeError as error:
+                if "Screen did not change after tapping" not in str(error):
+                    raise
             progress = re.search(r"Ally Assists\s*:\s*(\d+)\s*/\s*5", _text(inspection), re.IGNORECASE)
             current = int(progress.group(1)) if progress else 5
             for _ in range(max(0, min(5, int(options.get("max_ally_assists", 5)) - current))):
@@ -526,11 +530,12 @@ def execute_mechanical_workshop(executor, instance, options, adb_path, adb_seria
             inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, treasure, taps, stop_event)
             shards = parse_shard_inventory(_text(inspection))
             if all(shards[f"M{i}"] >= 1 for i in range(1, 8)):
+                skip_enabled = False
                 if options.get("skip_treasure_animation") is True:
-                    inspection, _skip_enabled = _ensure_skip_animation(
+                    inspection, skip_enabled = _ensure_skip_animation(
                         executor, instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event,
                     )
-                dig = executor._best_region(inspection, ("Treasure Excavation",))
+                dig = executor._best_region(inspection, ("Treasure Excavation",)) if skip_enabled else None
                 if dig is not None:
                     inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, dig, taps, stop_event)
                     completed.append("Treasure Excavation")
@@ -590,7 +595,13 @@ def execute_insect_farm(executor, instance, options, adb_path, adb_serial, stop_
             for tab in ("Alliance", "Recent"):
                 region = executor._best_region(inspection, (tab,))
                 if region is not None:
-                    inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, region, taps, stop_event)
+                    try:
+                        inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, region, taps, stop_event)
+                    except RuntimeError as error:
+                        # An already-selected tab can be OCR-visible but produce no
+                        # screen transition. Keep the last valid view and continue.
+                        if "Screen did not change after tapping" not in str(error):
+                            raise
                 limit = max(0, min(50, int(options.get("max_visit_helps", 50))))
                 for _ in range(limit):
                     progress = re.search(r"Visit\s*(?:Help|Helps)?\s*[:=]?\s*(\d+)\s*/\s*50", _text(inspection), re.IGNORECASE)
