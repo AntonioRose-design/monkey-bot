@@ -58,7 +58,7 @@ TRAIN_ANT_BARRACKS = (
 
 
 BUILDING_UPGRADE_TARGETS = (
-    "Queen", "Research Lab", "Evolution Cave", "Fortification", "Scout Post",
+    "Queen", "Research Lab", "Evolution Cave", "Odyssey", "Fortification", "Scout Post",
     "Entrance", "Vault", "Melee Soldier Habitat", "Haste Soldier Habitat", "Mover Habitat",
     "Ranged Soldier Habitat", "Soldier Habitat", "Healing Pool", "Nursery",
     "Rally Ground", "Alliance Hall", "Hatchery", "Daisy", "Snail", "Peanut",
@@ -169,7 +169,7 @@ CATALOG={
     "legacy_storage_red_dot_only":True,
     "block_diamond_spend":True,
 }),
-"evolution_cave_odyssey":("Evolution Cave — Odyssey","Ants & Troops",{
+"evolution_cave_odyssey":("Odyssey","Ants & Troops",{
     "auto_mode":True,
     "odyssey_stamina_cap":26,
     "claim_odyssey_reward_chest":True,
