@@ -120,6 +120,13 @@ class AutoHarvesterTests(unittest.TestCase):
         for label in BUILDING_EXPLORATION_TARGETS:
             with self.subTest(building=label):
                 self.assertEqual(canonical_button_label(label), label)
+        for label in (
+            "Legacy", "Odyssey", "Common", "Exclusively", "Make",
+            "Resin Production", "Legacy Storage", "Auto", "Start",
+            "Produce", "Start Production", "Odyssey Reward",
+        ):
+            with self.subTest(evolution_label=label):
+                self.assertEqual(canonical_button_label(label), label)
         for label in (*ARENA_MODES, "Exchange Shop", "Daily Quest"):
             with self.subTest(label=label):
                 self.assertEqual(canonical_button_label(label), label)
