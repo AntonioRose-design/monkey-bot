@@ -122,6 +122,38 @@ CREATE TABLE IF NOT EXISTS network_guard_states (
  updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS network_guard_recent ON network_guard_states(connected,checked_at DESC);
+CREATE TABLE IF NOT EXISTS nest_ledger (
+ instance_id TEXT PRIMARY KEY REFERENCES android_instances(id) ON DELETE CASCADE,
+ nest_id TEXT NOT NULL,
+ food INTEGER,
+ leaf INTEGER,
+ water INTEGER,
+ fungus INTEGER,
+ diamonds INTEGER,
+ shield_seconds INTEGER,
+ daily_quest_points INTEGER,
+ daily_quest_total INTEGER NOT NULL DEFAULT 150,
+ last_run_at TEXT,
+ captured_at TEXT NOT NULL,
+ raw_ocr TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS nest_ledger_nest ON nest_ledger(nest_id,captured_at DESC);
+CREATE TABLE IF NOT EXISTS farm_presets (
+ preset_id TEXT PRIMARY KEY,
+ label TEXT NOT NULL,
+ preset_json TEXT NOT NULL,
+ created_at TEXT NOT NULL,
+ updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS watchdog_events (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ instance_id TEXT NOT NULL REFERENCES android_instances(id) ON DELETE CASCADE,
+ event_type TEXT NOT NULL,
+ detail TEXT NOT NULL,
+ occurred_at TEXT NOT NULL,
+ recovered INTEGER NOT NULL DEFAULT 0 CHECK(recovered IN (0,1))
+);
+CREATE INDEX IF NOT EXISTS watchdog_events_instance ON watchdog_events(instance_id,occurred_at DESC);
 CREATE TABLE IF NOT EXISTS execution_logs (
  id INTEGER PRIMARY KEY AUTOINCREMENT,
  timestamp TEXT NOT NULL,
