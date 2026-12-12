@@ -6,9 +6,10 @@ coordinates returned by this module are in source-image pixels.
 from __future__ import annotations
 
 from collections import deque
+from statistics import median
 from typing import Any
 
-from PIL import Image
+from PIL import Image, ImageFilter
 
 
 def region_is_in_centered_modal_zone(
@@ -237,6 +238,235 @@ def detect_pheromone_map_pins(image: Image.Image) -> list[dict[str, Any]]:
             unique.append(candidate)
     unique.sort(key=lambda item: (item["center_y"], item["center_x"]))
     return unique[:80]
+
+
+def _pillow_event_rectangles(
+    image: Image.Image, *, max_bottom: float = 1.0,
+) -> list[dict[str, Any]]:
+    """Detect card-like rectangle edges with Pillow; no optional CV dependency."""
+    source = _rgb_image(image)
+    scale = min(1.0, 360.0 / max(1, source.width))
+    width = max(1, int(source.width * scale))
+    height = max(1, int(source.height * scale))
+    work = source.convert("L").resize((width, height), Image.Resampling.BILINEAR)
+    edges = work.filter(ImageFilter.FIND_EDGES).point(lambda value: 255 if value >= 52 else 0)
+    mask = bytearray(1 if value else 0 for value in edges.getdata())
+    visited = bytearray(width * height)
+    candidates: list[dict[str, Any]] = []
+    for seed, active in enumerate(mask):
+        if not active or visited[seed]:
+            continue
+        visited[seed] = 1
+        queue = deque([seed])
+        left = right = seed % width
+        top = bottom = seed // width
+        count = 0
+        while queue:
+            current = queue.popleft()
+            x, y = current % width, current // width
+            count += 1
+            left = min(left, x)
+            right = max(right, x)
+            top = min(top, y)
+            bottom = max(bottom, y)
+            for ny in range(max(0, y - 1), min(height, y + 2)):
+                row = ny * width
+                for nx in range(max(0, x - 1), min(width, x + 2)):
+                    index = row + nx
+                    if mask[index] and not visited[index]:
+                        visited[index] = 1
+                        queue.append(index)
+        box_width, box_height = right - left + 1, bottom - top + 1
+        density = count / max(1, box_width * box_height)
+        ratio = box_width / max(1, box_height)
+        if (count < 35 or box_width < 14 or box_height < 14
+                or box_width > 145 or box_height > 145
+                or not .48 <= ratio <= 1.55
+                or not .025 <= density <= .62
+                or bottom >= height * max_bottom):
+            continue
+        x, y = int(round(left / scale)), int(round(top / scale))
+        bw, bh = int(round(box_width / scale)), int(round(box_height / scale))
+        candidates.append({
+            "left": x, "top": y, "width": bw, "height": bh,
+            "center_x": x + bw / 2, "center_y": y + bh / 2,
+            "area": bw * bh,
+        })
+    candidates.sort(key=lambda item: item["area"], reverse=True)
+    unique: list[dict[str, Any]] = []
+    for item in candidates:
+        if any(
+            abs(item["center_x"] - prior["center_x"]) <= max(8, min(item["width"], prior["width"]) * .22)
+            and abs(item["center_y"] - prior["center_y"]) <= max(8, min(item["height"], prior["height"]) * .22)
+            for prior in unique
+        ):
+            continue
+        unique.append(item)
+    return unique
+
+
+def detect_event_tile_regions(image: Image.Image) -> list[dict[str, Any]]:
+    """Detect plausible Dream Manor board tiles above the bottom tray.
+
+    No fixed grid is assumed. A candidate set is returned only for compact,
+    near-square cards with a consistent size; controls and the lower tray are
+    excluded by the geometry bounds.
+    """
+    source = _rgb_image(image)
+    try:
+        import cv2
+        import numpy as np
+        gray = np.asarray(source.convert("L"), dtype=np.uint8)
+        edges = cv2.Canny(cv2.GaussianBlur(gray, (3, 3), 0), 42, 126)
+        contours, _hierarchy = cv2.findContours(edges, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+    except ImportError:
+        contours = None
+        cv2 = None
+        np = None
+    area_total = source.width * source.height
+    found = []
+    if contours is None:
+        found = [
+            item for item in _pillow_event_rectangles(source, max_bottom=.78)
+            if item["left"] >= source.width * .025
+            and item["left"] + item["width"] <= source.width * .975
+        ]
+    else:
+        for contour in contours:
+            x, y, width, height = cv2.boundingRect(contour)
+            area = width * height
+            ratio = width / max(1, height)
+            if (width < 24 or height < 24 or area < area_total * .001
+                    or area > area_total * .055 or not .62 <= ratio <= 1.42):
+                continue
+            if y + height > source.height * .78:
+                continue
+            if x < source.width * .025 or x + width > source.width * .975:
+                continue
+            found.append({
+                "left": int(x), "top": int(y), "width": int(width), "height": int(height),
+                "center_x": x + width / 2, "center_y": y + height / 2,
+                "area": area,
+            })
+    found.sort(key=lambda item: item["area"], reverse=True)
+    unique = []
+    for item in found:
+        if any(
+            abs(item["center_x"] - prior["center_x"]) <= max(6, min(item["width"], prior["width"]) * .22)
+            and abs(item["center_y"] - prior["center_y"]) <= max(6, min(item["height"], prior["height"]) * .22)
+            for prior in unique
+        ):
+            continue
+        unique.append(item)
+    if len(unique) < 3:
+        return []
+    # Reject a noisy contour set rather than turning arbitrary UI boxes into tiles.
+    median_area = float(median([item["area"] for item in unique]))
+    consistent = [
+        item for item in unique
+        if median_area * .48 <= item["area"] <= median_area * 1.85
+    ]
+    if len(consistent) < 3 or len(consistent) > 50:
+        return []
+    heights = [item["height"] for item in consistent]
+    if max(heights) > min(heights) * 1.65:
+        return []
+    return [
+        {key: item[key] for key in ("left", "top", "width", "height")}
+        for item in sorted(consistent, key=lambda item: (item["top"], item["left"]))
+    ]
+
+
+def detect_event_card_grid(
+    image: Image.Image, *, rows: int = 5, columns: int = 4,
+) -> list[dict[str, Any]]:
+    """Return a regular card grid only when image contours prove every cell.
+
+    This intentionally returns an empty list without OpenCV or when spacing,
+    dimensions, row counts, or column counts are ambiguous.
+    """
+    source = _rgb_image(image)
+    try:
+        import cv2
+        import numpy as np
+        gray = np.asarray(source.convert("L"), dtype=np.uint8)
+        blurred = cv2.GaussianBlur(gray, (3, 3), 0)
+        edges = cv2.Canny(blurred, 48, 144)
+        contours, _hierarchy = cv2.findContours(edges, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+    except ImportError:
+        contours = None
+        cv2 = None
+        np = None
+    image_area = source.width * source.height
+    candidates = []
+    if contours is None:
+        candidates = [
+            item for item in _pillow_event_rectangles(source)
+            if item["left"] > 2 and item["top"] > 2
+            and item["left"] + item["width"] < source.width - 2
+            and item["top"] + item["height"] < source.height - 2
+        ]
+    else:
+        for contour in contours:
+            x, y, width, height = cv2.boundingRect(contour)
+            area = width * height
+            ratio = width / max(1, height)
+            if (width < 24 or height < 24 or area < image_area * .0015
+                    or area > image_area * .065 or not .48 <= ratio <= 1.48):
+                continue
+            if x <= 2 or y <= 2 or x + width >= source.width - 2 or y + height >= source.height - 2:
+                continue
+            candidates.append({
+                "left": int(x), "top": int(y), "width": int(width), "height": int(height),
+                "center_x": x + width / 2, "center_y": y + height / 2,
+                "area": area,
+            })
+    # Prefer the largest outer rectangle and suppress nested edge contours.
+    candidates.sort(key=lambda item: item["area"], reverse=True)
+    unique = []
+    for item in candidates:
+        if any(
+            abs(item["center_x"] - prior["center_x"]) <= max(6, min(item["width"], prior["width"]) * .22)
+            and abs(item["center_y"] - prior["center_y"]) <= max(6, min(item["height"], prior["height"]) * .22)
+            for prior in unique
+        ):
+            continue
+        unique.append(item)
+    if len(unique) < rows * columns:
+        return []
+    median_height = float(median([item["height"] for item in unique]))
+    row_tolerance = max(6.0, median_height * .42)
+    ordered = sorted(unique, key=lambda item: (item["center_y"], item["center_x"]))
+    row_groups: list[list[dict[str, Any]]] = []
+    for item in ordered:
+        target = next((group for group in row_groups
+                       if abs(float(median([cell["center_y"] for cell in group])) - item["center_y"]) <= row_tolerance), None)
+        if target is None:
+            row_groups.append([item])
+        else:
+            target.append(item)
+    valid_rows = [group for group in row_groups if len(group) == columns]
+    if len(valid_rows) != rows:
+        return []
+    valid_rows.sort(key=lambda group: float(median([item["center_y"] for item in group])))
+    flattened = []
+    for group in valid_rows:
+        group.sort(key=lambda item: item["center_x"])
+        widths = [item["width"] for item in group]
+        heights = [item["height"] for item in group]
+        if max(widths) > min(widths) * 1.35 or max(heights) > min(heights) * 1.35:
+            return []
+        centers = [item["center_x"] for item in group]
+        gaps = [centers[index + 1] - centers[index] for index in range(columns - 1)]
+        if gaps and min(gaps) <= 0:
+            return []
+        if gaps and max(gaps) > min(gaps) * 1.55:
+            return []
+        flattened.extend(group)
+    return [
+        {key: item[key] for key in ("left", "top", "width", "height")}
+        for item in flattened
+    ]
 
 
 def detect_red_dots(image: Image.Image) -> list[dict[str, Any]]:

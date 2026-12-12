@@ -4,7 +4,8 @@ from PIL import Image, ImageDraw
 
 from app.vision_detectors import (
     detect_green_actions, detect_incoming_attack_border, detect_occupied_tiles,
-    detect_pheromone_map_pins, detect_red_dots, region_is_in_centered_modal_zone, tile_is_unoccupied,
+    detect_pheromone_map_pins, detect_event_card_grid, detect_event_tile_regions,
+    detect_red_dots, region_is_in_centered_modal_zone, tile_is_unoccupied,
 )
 
 
@@ -37,6 +38,19 @@ class VisionDetectorTests(unittest.TestCase):
         self.assertEqual(len(pins), 1)
         self.assertGreater(pins[0]["center_x"], 100)
         self.assertLess(pins[0]["center_x"], 500)
+
+    def test_event_card_detector_requires_an_exact_4x5_rectangle_grid(self):
+        image = Image.new("RGB", (640, 700), (20, 25, 35))
+        draw = ImageDraw.Draw(image)
+        for row in range(5):
+            for col in range(4):
+                left = 70 + col * 130
+                top = 35 + row * 95
+                draw.rounded_rectangle((left, top, left + 82, top + 62), radius=5, outline=(230, 230, 230), width=3)
+        cells = detect_event_card_grid(image, rows=5, columns=4)
+        self.assertEqual(len(cells), 20)
+        tiles = detect_event_tile_regions(image)
+        self.assertGreaterEqual(len(tiles), 20)
 
     def test_red_dot_detector_finds_badge_without_text(self):
         image = Image.new("RGB", (640, 360), (20, 25, 35))

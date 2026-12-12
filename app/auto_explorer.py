@@ -29,9 +29,10 @@ ARENA_RANK_TABS = ("Rank Reward", "Daily Challenge", "Daily Reward")
 ARENA_CHALLENGE_MULTIPLIERS = (1, 2, 4, 6, 8)
 EVENT_CENTER_TABS = ("Regular Events", "Holiday Events", "Upcoming Events")
 EVENT_CENTER_NAMES = (
-    "Specialized Ant Operation", "Global Ace Ant", "Elite Tournament",
-    "Break Through", "Garden Mayhem", "Jester's Showtime",
-    "Advent Calendar Gift Box", "Lucky Carnival", "Aggression", "Gala Shop",
+    "Specialized Ant Operation", "Bug Flipper", "Food Tussle", "Strike First",
+    "Dream Manor", "Lucky Gold Egg", "Lucky Gold Egg Pass", "Aggression",
+    "Global Ace Ant", "Elite Tournament", "Break Through", "Garden Mayhem",
+    "Jester's Showtime", "Advent Calendar Gift Box", "Lucky Carnival", "Gala Shop",
 )
 HUD_EXPLORATION_TARGETS = (
     "World Map", *SAFE_NEST_HUD_TARGETS, "Events", "Event Center",
