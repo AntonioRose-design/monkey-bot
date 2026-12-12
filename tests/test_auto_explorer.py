@@ -42,7 +42,7 @@ class AutoExplorerTests(unittest.TestCase):
         self.assertIn("Mechanical Scorpion", BUILDING_EXPLORATION_TARGETS)
         self.assertIn("Arena", BUILDING_EXPLORATION_TARGETS)
         self.assertIn("Vault", BUILDING_EXPLORATION_TARGETS)
-        self.assertEqual(len(BUILDING_CATALOG), 33)
+        self.assertEqual(len(BUILDING_CATALOG), 35)
 
     def test_building_navigation_requires_exact_same_row_go_button(self):
         regions = [region("Hatchery", 80, 120, 110), region("Go", 720, 122, 60)]
