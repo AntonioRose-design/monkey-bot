@@ -350,15 +350,23 @@ def allocate_bazaar_transport(
     if transport_cap <= 0 or not 0 <= float(fee_percent) <= 100:
         raise ValueError("Bazaar transport cap or fee percentage is invalid.")
     resources = ("food", "leaf", "water", "fungus")
-    allocations = {resource: 0 for resource in resources}
-    remaining_cap = int(transport_cap)
+    # Validate the complete four-resource snapshot before allocating. Do not let
+    # an early resource consuming the total cap hide a missing later balance or
+    # invalid reserve floor.
+    validated: dict[str, tuple[int, int]] = {}
     for resource in resources:
         balance = balances.get(resource)
         floor = reserve_floors.get(resource)
-        if isinstance(balance, bool) or not isinstance(balance, int):
-            raise ValueError(f"Bazaar needs a verified integer {resource} balance.")
+        if isinstance(balance, bool) or not isinstance(balance, int) or balance < 0:
+            raise ValueError(f"Bazaar needs a verified non-negative integer {resource} balance.")
         if isinstance(floor, bool) or not isinstance(floor, int) or floor < 0:
             raise ValueError(f"Bazaar {resource} reserve floor is invalid.")
+        validated[resource] = (balance, floor)
+
+    allocations = {resource: 0 for resource in resources}
+    remaining_cap = int(transport_cap)
+    for resource in resources:
+        balance, floor = validated[resource]
         available = max(0, balance - floor)
         # Conservatively reserve the fee in the same resource, so no resource can
         # end below its floor even if the game deducts that fee from this row.
