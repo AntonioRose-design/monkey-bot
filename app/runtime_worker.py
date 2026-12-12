@@ -10,6 +10,7 @@ from uuid import uuid4
 from .database import connect
 from .network_guard import refresh_direct_pc_states
 from .execution_logs import record_execution_log
+from .event_center_suite import event_paid_surface_reason
 from .event_phase_sync import (
     phase_for_routine, parse_colony_action_banner, select_phase_eligible_tasks,
 )
@@ -1875,81 +1876,551 @@ class DirectADBExecutor:
             "taps": taps,
         }
 
+    def _event_safe_tap(
+        self, instance_id: str, routine: str, adb_path: str, adb_serial: str,
+        inspection: dict, region: dict, taps: list[dict], stop_event=None,
+    ) -> dict:
+        from .event_center_suite import BLOCKED_EVENT_LABELS, event_paid_surface_reason
+        label = str(region.get("label") or "").strip()
+        if label in BLOCKED_EVENT_LABELS or label in {"+", "＋", "Plus"}:
+            raise RuntimeError(f"Event Center hard block: paid or prohibited control '{label}' was not tapped.")
+        text = str(inspection.get("text") or "")
+        reason = event_paid_surface_reason(text)
+        if reason:
+            raise RuntimeError(f"Event Center hard block: {reason}.")
+        if has_diamond_purchase_prompt(text):
+            raise RuntimeError("Event Center hard block: Diamond/gem purchase surface detected.")
+        return self._tap_verified_region(
+            instance_id, routine, adb_path, adb_serial,
+            inspection, region, taps, stop_event,
+        )
+
+    def _claim_event_red_dot_milestones(
+        self, instance_id: str, routine: str, adb_path: str, adb_serial: str,
+        inspection: dict, taps: list[dict], stop_event=None, *, max_claims: int = 30,
+    ) -> tuple[dict, int]:
+        """Claim only red-dot-backed Claim / Claim All / Claim More buttons."""
+        from .event_center_suite import event_paid_surface_reason, normalized_event_claims
+        claimed = 0
+        seen_pages: set[str] = set()
+        scrolls = 0
+        while claimed < max_claims:
+            if stop_event is not None and stop_event.is_set():
+                raise RuntimeError("Event Center milestone collection stopped by operator.")
+            reason = event_paid_surface_reason(str(inspection.get("text") or ""))
+            if reason:
+                raise RuntimeError(f"Event Center hard block: {reason}.")
+            if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+                raise RuntimeError("Event Center hard block: Diamond/gem purchase surface detected.")
+            eligible = normalized_event_claims(inspection)
+            if eligible:
+                inspection = self._event_safe_tap(
+                    instance_id, routine, adb_path, adb_serial,
+                    inspection, eligible[0], taps, stop_event,
+                )
+                claimed += 1
+                continue
+            fingerprint = str(inspection.get("fingerprint") or "")
+            if not fingerprint or fingerprint in seen_pages or scrolls >= 8:
+                break
+            seen_pages.add(fingerprint)
+            scrolled = self._safe_swipe_page(
+                instance_id, routine, adb_path, adb_serial, inspection, stop_event,
+            )
+            if scrolled is None:
+                break
+            inspection = scrolled
+            scrolls += 1
+        return inspection, claimed
+
+    def _run_specialized_ant_operation(
+        self, instance_id: str, routine: str, adb_path: str, adb_serial: str,
+        inspection: dict, taps: list[dict], stop_event=None,
+    ) -> tuple[dict, dict]:
+        from .event_center_suite import parse_free_attempts
+        actions = {"challenges": 0, "personal_claims": 0}
+        counters = parse_free_attempts(str(inspection.get("text") or ""))
+        if counters is None:
+            return inspection, {"status": "blocked", "reason": "Free X/5 counter was not OCR-confirmed.", **actions}
+        previous = counters["remaining"]
+        while previous > 0:
+            if stop_event is not None and stop_event.is_set():
+                raise RuntimeError("Specialized Ant Operation stopped by operator.")
+            challenge = self._best_region(inspection, ("Challenge",))
+            if challenge is None:
+                raise RuntimeError("Specialized Ant Operation: free attempts remain, but Challenge was not visible.")
+            inspection = self._event_safe_tap(
+                instance_id, routine, adb_path, adb_serial, inspection, challenge, taps, stop_event,
+            )
+            # Deploy only rows explicitly marked Deployable. No unknown ant or paid
+            # refresh control is selected.
+            deploy_count = 0
+            for _ in range(8):
+                deployable = self._best_region(inspection, ("Deployable",))
+                if deployable is None:
+                    break
+                inspection = self._event_safe_tap(
+                    instance_id, routine, adb_path, adb_serial, inspection, deployable, taps, stop_event,
+                )
+                deploy_count += 1
+            battle = self._best_region(inspection, ("Battle", "Start Battle", "Fight"))
+            if battle is None:
+                raise RuntimeError(
+                    "Specialized Ant Operation: no OCR-confirmed Battle control appeared after Deployable selections."
+                )
+            inspection = self._event_safe_tap(
+                instance_id, routine, adb_path, adb_serial, inspection, battle, taps, stop_event,
+            )
+            actions["challenges"] += 1
+            # Close only an explicit result/continue control; do not dismiss unknown dialogs.
+            for _ in range(4):
+                text = str(inspection.get("text") or "")
+                if re.search(r"\b(?:victory|battle complete|result)\b", text, re.IGNORECASE):
+                    proceed = self._best_region(inspection, ("Continue", "Confirm", "Back", "Close X"))
+                    if proceed is not None:
+                        inspection = self._event_safe_tap(
+                            instance_id, routine, adb_path, adb_serial, inspection, proceed, taps, stop_event,
+                        )
+                break
+            counters = parse_free_attempts(str(inspection.get("text") or ""))
+            if counters is None:
+                raise RuntimeError("Specialized Ant Operation: Free X/5 counter disappeared after battle; stopping.")
+            current = counters["remaining"]
+            if current >= previous:
+                raise RuntimeError("Specialized Ant Operation: free-attempt counter did not decrease; stopping to avoid repeats.")
+            previous = current
+        personal = self._best_region(inspection, ("Personal",))
+        if personal is not None:
+            from .auto_explorer import has_red_notification_badge
+            if has_red_notification_badge(inspection["image"], personal):
+                inspection = self._event_safe_tap(
+                    instance_id, routine, adb_path, adb_serial, inspection, personal, taps, stop_event,
+                )
+                inspection, count = self._claim_event_red_dot_milestones(
+                    instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event,
+                )
+                actions["personal_claims"] += count
+        return inspection, {"status": "completed", **actions, "free_remaining": previous}
+
+    def _run_bug_flipper(
+        self, instance_id: str, routine: str, adb_path: str, adb_serial: str,
+        inspection: dict, taps: list[dict], stop_event=None,
+    ) -> tuple[dict, dict]:
+        from .event_center_suite import crop_card64, dhash64, parse_stage_number
+        from .vision_detectors import detect_event_card_grid
+        stage = parse_stage_number(str(inspection.get("text") or ""))
+        text = str(inspection.get("text") or "")
+        if stage is None or not re.search(r"\b4\s*[x×]\s*5\b|\b20\s*cards?\b", text, re.IGNORECASE):
+            return inspection, {"status": "blocked", "reason": "Stage 1–4 and a 4×5/20-card board were not confirmed."}
+        start = self._best_region(inspection, ("Start",))
+        if start is not None:
+            inspection = self._event_safe_tap(
+                instance_id, routine, adb_path, adb_serial, inspection, start, taps, stop_event,
+            )
+        cells = detect_event_card_grid(inspection["image"], rows=5, columns=4)
+        if len(cells) != 20:
+            return inspection, {"status": "blocked", "reason": "A unique 4×5 card grid could not be visually verified; no card was tapped."}
+        initial_hashes = [dhash64(crop_card64(inspection["image"], cell)) for cell in cells]
+        background_hash = max(set(initial_hashes), key=initial_hashes.count)
+        if initial_hashes.count(background_hash) < 8:
+            return inspection, {"status": "blocked", "reason": "The face-down card backs were not visually consistent."}
+        cache: dict[str, int] = {}
+        matched: set[int] = set()
+        revealed = 0
+        pairs = 0
+        for index, cell in enumerate(cells):
+            if index in matched:
+                continue
+            if stop_event is not None and stop_event.is_set():
+                raise RuntimeError("Bug Flipper solver stopped by operator.")
+            region = {
+                "label": "Event Card", "left": cell["left"], "top": cell["top"],
+                "width": cell["width"], "height": cell["height"], "confidence": 100.0,
+            }
+            inspection = self._event_safe_tap(
+                instance_id, routine, adb_path, adb_serial, inspection, region, taps, stop_event,
+            )
+            fingerprint = dhash64(crop_card64(inspection["image"], cell))
+            if fingerprint == background_hash:
+                raise RuntimeError("Bug Flipper: a flipped card still matches the face-down back; refusing to cache an unreadable reveal.")
+            prior = cache.get(fingerprint)
+            if prior is not None and prior != index and prior not in matched:
+                prior_cell = cells[prior]
+                prior_region = {
+                    "label": "Event Card Match", "left": prior_cell["left"], "top": prior_cell["top"],
+                    "width": prior_cell["width"], "height": prior_cell["height"], "confidence": 100.0,
+                }
+                inspection = self._event_safe_tap(
+                    instance_id, routine, adb_path, adb_serial, inspection, prior_region, taps, stop_event,
+                )
+                matched.update((prior, index))
+                cache.pop(fingerprint, None)
+                pairs += 1
+            else:
+                cache[fingerprint] = index
+            revealed += 1
+            if len(matched) == 20:
+                break
+        return inspection, {
+            "status": "completed" if pairs == 10 else "partial",
+            "stage": stage, "pairs_cleared": pairs, "cards_revealed": revealed,
+            "remaining_pairs": 10 - pairs,
+        }
+
+    def _run_food_tussle(
+        self, instance_id: str, routine: str, adb_path: str, adb_serial: str,
+        inspection: dict, taps: list[dict], stop_event=None,
+    ) -> tuple[dict, dict]:
+        from .event_center_suite import parse_attempts_left, parse_cookie_coordinates
+        attempts = parse_attempts_left(str(inspection.get("text") or ""))
+        coordinates = parse_cookie_coordinates(str(inspection.get("text") or ""))
+        if attempts is None or attempts <= 0 or coordinates is None:
+            return inspection, {"status": "blocked", "reason": "Attempts left and Cookie Coordinates were not both verified."}
+        steal = self._best_region(inspection, ("Steal",))
+        if steal is None:
+            return inspection, {"status": "blocked", "reason": "Event-page Steal control was not OCR-confirmed."}
+        inspection = self._event_safe_tap(
+            instance_id, routine, adb_path, adb_serial, inspection, steal, taps, stop_event,
+        )
+        if "Cookie" not in str(inspection.get("text") or "") or parse_attempts_left(str(inspection.get("text") or "")) is None:
+            raise RuntimeError("Food Tussle: the World Map Cookie popup and attempts counter were not confirmed.")
+        map_steal = self._best_region(inspection, ("Steal",))
+        if map_steal is None:
+            raise RuntimeError("Food Tussle: the Cookie popup has no OCR-confirmed Steal button.")
+        inspection = self._event_safe_tap(
+            instance_id, routine, adb_path, adb_serial, inspection, map_steal, taps, stop_event,
+        )
+        preset = self._best_region(inspection, ("MELEE",))
+        if preset is None:
+            preset = self._best_region(inspection, ("Preset 1",))
+        if preset is None:
+            preset = self._best_region(inspection, ("Auto-Fill",))
+        if preset is None:
+            raise RuntimeError("Food Tussle: neither MELEE nor a verified fallback formation preset was visible.")
+        inspection = self._event_safe_tap(
+            instance_id, routine, adb_path, adb_serial, inspection, preset, taps, stop_event,
+        )
+        dispatch = self._best_region(inspection, ("Dispatch",))
+        if dispatch is None:
+            raise RuntimeError("Food Tussle: Dispatch was not OCR-confirmed after troop formation selection.")
+        inspection = self._event_safe_tap(
+            instance_id, routine, adb_path, adb_serial, inspection, dispatch, taps, stop_event,
+        )
+        return inspection, {
+            "status": "dispatched", "attempts_left_before": attempts,
+            "cookie_coordinates": coordinates, "formation": str(preset.get("label") or ""),
+        }
+
+    def _run_strike_first(
+        self, instance_id: str, routine: str, adb_path: str, adb_serial: str,
+        inspection: dict, taps: list[dict], stop_event=None,
+    ) -> tuple[dict, dict]:
+        claims = 0
+        visited = []
+        entry = self._best_region(inspection, ("Alliance Pts Reward", "Alliance Points Reward"))
+        if entry is not None:
+            inspection = self._event_safe_tap(
+                instance_id, routine, adb_path, adb_serial, inspection, entry, taps, stop_event,
+            )
+        for phase in range(1, 11):
+            if stop_event is not None and stop_event.is_set():
+                raise RuntimeError("Strike First phase sweep stopped by operator.")
+            label = f"Phase {phase}"
+            region = self._best_region(inspection, (label,))
+            if region is None:
+                scrolled = self._safe_swipe_page(
+                    instance_id, routine, adb_path, adb_serial, inspection, stop_event,
+                )
+                if scrolled is not None:
+                    inspection = scrolled
+                    region = self._best_region(inspection, (label,))
+            if region is None:
+                continue
+            inspection = self._event_safe_tap(
+                instance_id, routine, adb_path, adb_serial, inspection, region, taps, stop_event,
+            )
+            visited.append(phase)
+            inspection, count = self._claim_event_red_dot_milestones(
+                instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event,
+            )
+            claims += count
+            back = self._best_region(inspection, ("Back", "Close X"))
+            if back is not None and self._best_region(inspection, ("Phase 1", "Phase 2", "Phase 3", "Phase 4", "Phase 5", "Phase 6", "Phase 7", "Phase 8", "Phase 9", "Phase 10")) is None:
+                inspection = self._event_safe_tap(
+                    instance_id, routine, adb_path, adb_serial, inspection, back, taps, stop_event,
+                )
+        return inspection, {"status": "completed", "phases_visited": visited, "claims": claims}
+
+    def _run_dream_manor(
+        self, instance_id: str, routine: str, adb_path: str, adb_serial: str,
+        inspection: dict, taps: list[dict], stop_event=None,
+    ) -> tuple[dict, dict]:
+        from .event_center_suite import parse_free_attempts, parse_tray_count
+        free = parse_free_attempts(str(inspection.get("text") or ""))
+        if free is None or free["remaining"] <= 0:
+            return inspection, {"status": "blocked", "reason": "Free attempt counter was missing or zero."}
+        start = self._best_region(inspection, ("Start",))
+        if start is None:
+            return inspection, {"status": "blocked", "reason": "Dream Manor Start control was not verified."}
+        inspection = self._event_safe_tap(
+            instance_id, routine, adb_path, adb_serial, inspection, start, taps, stop_event,
+        )
+        # Board image recognition is deliberately conservative: only move a
+        # visible matching triple, and only with an OCR-confirmed tray count.
+        from .event_center_suite import choose_matching_triple, crop_card64, dhash64
+        from .vision_detectors import detect_event_card_grid
+        cells = detect_event_card_grid(inspection["image"], rows=5, columns=4)
+        tray_count = parse_tray_count(str(inspection.get("text") or ""))
+        if len(cells) != 20 or tray_count is None:
+            return inspection, {
+                "status": "blocked",
+                "reason": "The tile layout and 0–7 tray count were not both verified; no unpaired tile was tapped.",
+            }
+        hashes = [dhash64(crop_card64(inspection["image"], cell)) for cell in cells]
+        triple = choose_matching_triple(hashes, tray_count)
+        if triple is None:
+            free_controls = []
+            if re.search(r"\bFree\b", str(inspection.get("text") or ""), re.IGNORECASE) and tray_count >= 5:
+                for label in ("Free Discard", "Free Withdraw", "Free Refresh"):
+                    region = self._best_region(inspection, (label,))
+                    if region is not None:
+                        free_controls.append(region)
+            if free_controls:
+                inspection = self._event_safe_tap(
+                    instance_id, routine, adb_path, adb_serial, inspection, free_controls[0], taps, stop_event,
+                )
+                return inspection, {"status": "free_recovery_used", "tray_count_before": tray_count}
+            return inspection, {"status": "blocked", "reason": "No verified matching triple was visible; tray unchanged."}
+        # Only click a triple whose three visual fingerprints match exactly.
+        for index in triple:
+            cell = cells[index]
+            region = {
+                "label": "Dream Manor Matching Tile",
+                "left": cell["left"], "top": cell["top"],
+                "width": cell["width"], "height": cell["height"], "confidence": 100.0,
+            }
+            inspection = self._event_safe_tap(
+                instance_id, routine, adb_path, adb_serial, inspection, region, taps, stop_event,
+            )
+        return inspection, {"status": "triple_selected", "triple_indexes": list(triple), "tray_count_before": tray_count}
+
+    def _run_lucky_gold_egg(
+        self, instance_id: str, routine: str, adb_path: str, adb_serial: str,
+        inspection: dict, taps: list[dict], stop_event=None,
+    ) -> tuple[dict, dict]:
+        from .event_center_suite import parse_hammer_count
+        dismissed = 0
+        if re.search(r"\bIntro\b", str(inspection.get("text") or ""), re.IGNORECASE):
+            close = self._best_region(inspection, ("Confirm", "Close X", "X"))
+            if close is not None:
+                inspection = self._event_safe_tap(
+                    instance_id, routine, adb_path, adb_serial, inspection, close, taps, stop_event,
+                )
+                dismissed += 1
+        wish = self._best_region(inspection, ("Wish Reward",))
+        if wish is not None and re.search(r"\b(?:empty|select|choose)\b", str(inspection.get("text") or ""), re.IGNORECASE):
+            plus = self._find_same_row_action(
+                inspection, ("Wish Reward",), ("+", "Plus"), row_tolerance=44,
+            )
+            if plus is not None:
+                inspection = self._event_safe_tap(
+                    instance_id, routine, adb_path, adb_serial, inspection, plus, taps, stop_event,
+                )
+                reward = self._best_region(inspection, ("Wish Reward", "Select", "Choose"))
+                if reward is not None:
+                    inspection = self._event_safe_tap(
+                        instance_id, routine, adb_path, adb_serial, inspection, reward, taps, stop_event,
+                    )
+        hammers = parse_hammer_count(str(inspection.get("text") or ""))
+        cracked = 0
+        if hammers is None:
+            return inspection, {"status": "partial", "reason": "Owned Hammer count was not OCR-confirmed.", "intro_dismissed": dismissed}
+        for _ in range(min(10, hammers)):
+            if stop_event is not None and stop_event.is_set():
+                raise RuntimeError("Lucky Gold Egg sweep stopped by operator.")
+            egg = self._best_region(inspection, ("Gold Egg", "Egg"))
+            if egg is None:
+                break
+            inspection = self._event_safe_tap(
+                instance_id, routine, adb_path, adb_serial, inspection, egg, taps, stop_event,
+            )
+            next_count = parse_hammer_count(str(inspection.get("text") or ""))
+            if next_count is None or next_count >= hammers:
+                raise RuntimeError("Lucky Gold Egg: hammer count did not decrease after the egg tap; stopping.")
+            cracked += 1
+            hammers = next_count
+            if hammers <= 0:
+                break
+        return inspection, {"status": "completed", "hammers_used": cracked, "intro_dismissed": dismissed}
+
+    def _run_aggression(
+        self, instance_id: str, routine: str, adb_path: str, adb_serial: str,
+        inspection: dict, taps: list[dict], stop_event=None,
+    ) -> tuple[dict, dict]:
+        from .event_center_suite import parse_key_count
+        claims = 0
+        visited = []
+        for tab in ("Quest", "Daily Quest", "Advanced Quest", "Reward"):
+            region = self._best_region(inspection, (tab,))
+            if region is None:
+                continue
+            if tab in {"Daily Quest", "Advanced Quest", "Reward"} and not any(
+                str(item.get("label") or "") == tab for item in inspection.get("regions", [])
+            ):
+                continue
+            inspection = self._event_safe_tap(
+                instance_id, routine, adb_path, adb_serial, inspection, region, taps, stop_event,
+            )
+            visited.append(tab)
+            inspection, count = self._claim_event_red_dot_milestones(
+                instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event,
+            )
+            claims += count
+        keys = parse_key_count(str(inspection.get("text") or ""))
+        if keys is not None and keys > 0:
+            chest = self._best_region(inspection, ("Aggression Chest", "Chest"))
+            if chest is not None:
+                inspection = self._event_safe_tap(
+                    instance_id, routine, adb_path, adb_serial, inspection, chest, taps, stop_event,
+                )
+                open_button = self._best_region(inspection, ("Open",))
+                if open_button is not None:
+                    inspection = self._event_safe_tap(
+                        instance_id, routine, adb_path, adb_serial, inspection, open_button, taps, stop_event,
+                    )
+        return inspection, {"status": "completed", "tabs_visited": visited, "claims": claims, "keys_owned": keys}
+
+    def _run_event_center_module(
+        self, event_name: str, instance_id: str, routine: str, adb_path: str,
+        adb_serial: str, inspection: dict, taps: list[dict], stop_event=None,
+    ) -> tuple[dict, dict]:
+        handlers = {
+            "Specialized Ant Operation": self._run_specialized_ant_operation,
+            "Bug Flipper": self._run_bug_flipper,
+            "Food Tussle": self._run_food_tussle,
+            "Strike First": self._run_strike_first,
+            "Dream Manor": self._run_dream_manor,
+            "Lucky Gold Egg": self._run_lucky_gold_egg,
+            "Aggression": self._run_aggression,
+        }
+        handler = handlers.get(event_name)
+        if handler is None:
+            return inspection, {"status": "scan_only", "reason": "No event-specific action handler is registered."}
+        return handler(instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event)
+
     def _execute_event_center_sweep(
         self, task: dict, instance: dict, options: dict, stop_event,
         adb_path: str, adb_serial: str,
     ) -> dict:
+        from .event_center_suite import EVENT_MODULES_BY_TAB, event_handler_for
         instance_id = str(instance["id"])
         routine = CATALOG["event_center_sweep"][0]
         taps: list[dict] = []
         inspected_tabs: list[str] = []
         visited_events: list[str] = []
+        results: dict[str, dict] = {}
         claims = 0
         inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
         if not self._has_label(inspection, ("Event Center", *EVENT_CENTER_TABS)):
             inspection = self._navigate_sequence(
-                instance_id, routine, adb_path, adb_serial,
-                inspection, ("More", "Event Center"), taps, stop_event,
+                instance_id, routine, adb_path, adb_serial, inspection,
+                ("More", "Event Center"), taps, stop_event,
             )
-        tab_options = {
-            "Regular Events": "regular_events_enabled",
-            "Holiday Events": "holiday_events_enabled",
-            "Upcoming Events": "upcoming_events_enabled",
-        }
-        for tab, option_key in tab_options.items():
+
+        for tab in ("Regular Events", "Holiday Events"):
             if stop_event is not None and stop_event.is_set():
-                raise RuntimeError("Event Center sweep stopped by operator.")
+                raise RuntimeError("Event Center rotating suite stopped by operator.")
+            option_key = "regular_events_enabled" if tab == "Regular Events" else "holiday_events_enabled"
             if options.get(option_key, True) is not True:
                 continue
             tab_region = self._best_region(inspection, (tab,))
-            if tab_region is None or not has_red_notification_badge(inspection["image"], tab_region):
+            if tab_region is None:
+                record_execution_log(instance_id, routine, "INFO", f"{tab}: tab label was not visible; skipped.")
                 continue
             inspection = self._tap_verified_region(
-                instance_id, routine, adb_path, adb_serial,
-                inspection, tab_region, taps, stop_event,
+                instance_id, routine, adb_path, adb_serial, inspection,
+                tab_region, taps, stop_event, require_transition=False,
             )
             inspected_tabs.append(tab)
-            for event_name in EVENT_CENTER_NAMES:
+            names = list(EVENT_MODULES_BY_TAB.get(tab, ()))
+            # Preserve the pre-existing rotating event catalog when those legacy
+            # entries are visible in either tab.
+            names.extend(name for name in EVENT_CENTER_NAMES if name not in names)
+            for event_name in names:
+                if stop_event is not None and stop_event.is_set():
+                    raise RuntimeError("Event Center rotating suite stopped by operator.")
                 event_region = self._best_region(inspection, (event_name,))
-                if event_region is None or not has_red_notification_badge(inspection["image"], event_region):
+                if event_region is None:
                     continue
+                # An exact known event title is sufficient to identify an active
+                # module. Individual rewards still require their own red-dot proof.
                 inspection = self._tap_verified_region(
                     instance_id, routine, adb_path, adb_serial,
                     inspection, event_region, taps, stop_event,
                 )
                 visited_events.append(event_name)
-                for _ in range(8):
-                    if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
-                        raise RuntimeError("HARD BLOCK: monetization screen detected in Event Center.")
-                    claim = self._find_same_row_action(
-                        inspection,
-                        ("Free", "Daily Check-In", "Check-In", "Check In"),
-                        ("Claim", "Check-In", "Check In", "Get"),
-                        row_tolerance=40,
+                handler_key = event_handler_for(event_name)
+                try:
+                    inspection, detail = self._run_event_center_module(
+                        event_name, instance_id, routine, adb_path, adb_serial,
+                        inspection, taps, stop_event,
                     )
-                    if claim is None:
-                        break
-                    inspection = self._tap_verified_region(
-                        instance_id, routine, adb_path, adb_serial,
-                        inspection, claim, taps, stop_event,
-                    )
-                    claims += 1
-                inspection = self._tap_back_once(
+                except RuntimeError:
+                    raise
+                detail = dict(detail or {})
+                inspection, event_claims = self._claim_event_red_dot_milestones(
                     instance_id, routine, adb_path, adb_serial,
                     inspection, taps, stop_event,
-                ) or inspection
+                )
+                claims += event_claims
+                detail["additional_red_dot_claims"] = event_claims
+                detail["handler"] = handler_key
+                results[event_name] = detail
+                record_execution_log(
+                    instance_id, routine, "INFO",
+                    f"{event_name}: {detail.get('status', 'scanned')}; "
+                    f"{detail.get('reason', 'event module checked')}."
+                )
+                back = self._tap_back_once(
+                    instance_id, routine, adb_path, adb_serial,
+                    inspection, taps, stop_event,
+                )
+                if back is None:
+                    raise RuntimeError(
+                        f"{event_name}: no OCR-confirmed Back / Close X control was visible after its event pass."
+                    )
+                inspection = back
+                if not self._has_label(inspection, (tab, "Regular Events", "Holiday Events")):
+                    # A tab can re-render after returning. Reopen only via visible controls.
+                    event_center = self._best_region(inspection, ("Event Center",))
+                    if event_center is not None:
+                        inspection = self._event_safe_tap(
+                            instance_id, routine, adb_path, adb_serial,
+                            inspection, event_center, taps, stop_event,
+                        )
+                    tab_region = self._best_region(inspection, (tab,))
+                    if tab_region is None:
+                        raise RuntimeError(f"Event Center could not be restored to {tab} after {event_name}.")
+                    inspection = self._tap_verified_region(
+                        instance_id, routine, adb_path, adb_serial,
+                        inspection, tab_region, taps, stop_event, require_transition=False,
+                    )
         record_execution_log(
             instance_id, routine, "SUCCESS",
-            f"Event Center red-dot pass: {len(inspected_tabs)} tab(s), {len(visited_events)} event(s), {claims} free/check-in claim(s).",
+            f"Rotating Event Center pass: {len(inspected_tabs)} tab(s), "
+            f"{len(visited_events)} event module(s), {claims} red-dot claim(s).",
         )
         return {
-            "executor": "windows_adb_event_center",
+            "executor": "windows_adb_event_center_rotating_suite",
             "verified": True,
             "tabs_inspected": inspected_tabs,
             "events_visited": visited_events,
-            "free_claims": claims,
+            "event_results": results,
+            "red_dot_claims": claims,
             "tap_count": len(taps),
             "taps": taps,
+            "diamond_spend": 0,
+            "dollar_spend": 0,
         }
 
     def _execute_arena(
