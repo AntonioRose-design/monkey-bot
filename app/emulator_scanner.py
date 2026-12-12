@@ -820,16 +820,52 @@ def scan_host_emulators_with_status() -> tuple[list[dict[str, Any]], set[str]]:
     )
     provider_records, provider_ports, provider_scanned = _provider_managed_records()
     discovered: list[dict[str, Any]] = [*ldplayer_records, *provider_records]
-    managed_ports = set(ld_ports) | set(provider_ports)
-    managed_serials = {
-        str(record.get("endpoint")) for record in discovered if record.get("endpoint")
+    managed_ports = {
+        int(port) for port in (set(ld_ports) | set(provider_ports))
+        if str(port).isdigit() and 1 <= int(port) <= 65535
     }
+    managed_serials = {
+        str(record.get("endpoint") or "").strip().casefold()
+        for record in discovered if record.get("endpoint")
+    }
+    # Manager inventories occasionally omit one of the serial/port fields.
+    # Derive both Android's emulator console port and its adjacent ADB port
+    # from the stable per-manager index (5554 + index * 2).
+    for record in discovered:
+        raw_port = record.get("adb_port")
+        if raw_port is not None and str(raw_port).isdigit():
+            managed_ports.add(int(raw_port))
+        engine = str(record.get("emulator_engine") or record.get("provider") or "").casefold()
+        raw_index = record.get("emulator_index")
+        if engine in {"ldplayer", "bluestacks", "memu", "nox"} and raw_index is not None:
+            try:
+                index = int(raw_index)
+            except (TypeError, ValueError):
+                index = -1
+            if index >= 0:
+                console_port = 5554 + index * 2
+                managed_ports.add(console_port)
+                managed_ports.add(console_port + 1)
 
     # Generic ADB entries remain discoverable, but do not duplicate manager-owned slots.
     adb_paths = _find_executables(("adb.exe", "HD-Adb.exe", "nox_adb.exe"))
     for adb in adb_paths:
         for adb_record in parse_adb_devices(_run([str(adb), "devices", "-l"]), str(adb)):
-            if adb_record.get("endpoint") in managed_serials or adb_record.get("adb_port") in managed_ports:
+            endpoint = str(adb_record.get("endpoint") or "").strip()
+            if endpoint.casefold() in managed_serials:
+                continue
+            raw_port = adb_record.get("adb_port")
+            if raw_port is not None and str(raw_port).isdigit() and int(raw_port) in managed_ports:
+                continue
+            # emulator-N names the Android console port, while a localhost TCP
+            # serial names the ADB transport port. Both map to manager-owned slots.
+            emulator_match = re.fullmatch(r"emulator-(\\d+)", endpoint.casefold())
+            tcp_match = re.fullmatch(r"(?:127\\.0\\.0\\.1|localhost):(\\d+)", endpoint.casefold())
+            endpoint_port = (
+                int(emulator_match.group(1)) if emulator_match else
+                int(tcp_match.group(1)) if tcp_match else None
+            )
+            if endpoint_port is not None and endpoint_port in managed_ports:
                 continue
             # Normalize unmatched Android transports into one provider-neutral row.
             # Key by serial so the same device reported by several ADB binaries appears once.
