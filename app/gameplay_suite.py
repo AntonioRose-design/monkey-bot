@@ -2135,6 +2135,493 @@ def execute_dark_cavern(executor, instance, options, adb_path, adb_serial, stop_
     }
 
 
+def parse_pet_food_counter(screen_text: str) -> dict[str, int] | None:
+    """Read one unambiguous Pet Food available/required pair; unknowns fail closed."""
+    text = str(screen_text or "")
+    if not re.search(r"\bpet\s+food\b", text, re.IGNORECASE):
+        return None
+    ratio_pattern = r"\b([0-9][0-9,]*)\s*/\s*([0-9][0-9,]*)\b"
+    lines = text.splitlines() or [text]
+    food_line_matches = [
+        match for line in lines
+        if re.search(r"\bpet\s+food\b", line, re.IGNORECASE)
+        for match in [re.search(ratio_pattern, line)]
+        if match is not None
+    ]
+    if len(food_line_matches) == 1:
+        match = food_line_matches[0]
+    elif not food_line_matches:
+        all_matches = list(re.finditer(ratio_pattern, text))
+        if len(all_matches) != 1:
+            return None
+        match = all_matches[0]
+    else:
+        return None
+    available = int(match.group(1).replace(",", ""))
+    required = int(match.group(2).replace(",", ""))
+    if required <= 0:
+        return None
+    return {"available": available, "required": required, "enough": int(available >= required)}
+
+
+def parse_society_simulation_energy(screen_text: str) -> int | None:
+    """Read the explicitly labelled top-right lightning counter, never its plus control."""
+    text = str(screen_text or "")
+    patterns = (
+        r"\benergy\b\s*[:：]?\s*(\d{1,4})(?:\s*/\s*\d{1,4})?",
+        r"⚡\s*(\d{1,4})(?:\s*/\s*\d{1,4})?",
+    )
+    for pattern in patterns:
+        match = re.search(pattern, text, re.IGNORECASE)
+        if match:
+            value = int(match.group(1))
+            return value if 0 <= value <= 1000 else None
+    return None
+
+
+def plan_adjacent_society_merges(cells: list[dict[str, Any]]) -> list[tuple[dict, dict]]:
+    """Pair identical occupied Society tiles that share an edge, without reusing cells."""
+    by_position = {
+        (int(cell.get("row", -1)), int(cell.get("column", -1))): cell
+        for cell in cells
+        if cell.get("occupied") is True and cell.get("signature")
+    }
+    used: set[tuple[int, int]] = set()
+    pairs: list[tuple[dict, dict]] = []
+    for row in range(7):
+        for column in range(9):
+            source_key = (row, column)
+            source = by_position.get(source_key)
+            if source is None or source_key in used:
+                continue
+            for target_key in ((row, column + 1), (row + 1, column)):
+                target = by_position.get(target_key)
+                if (
+                    target is None
+                    or target_key in used
+                    or target.get("signature") != source.get("signature")
+                ):
+                    continue
+                pairs.append((source, target))
+                used.add(source_key)
+                used.add(target_key)
+                break
+    return pairs
+
+
+def _exact_beast_den_regions(inspection: dict, labels: set[str]) -> list[dict]:
+    """Return high-confidence exact OCR matches; partial text must not authorize taps."""
+    exact = []
+    for region in inspection.get("regions", []):
+        label = str(region.get("label") or "").strip()
+        confidence = float(region.get("confidence") or 0)
+        template_score = region.get("template_score")
+        if label in labels and (
+            confidence >= 78
+            or (template_score is not None and float(template_score) >= 0.88)
+        ):
+            exact.append(region)
+    return exact
+
+
+def _pet_badge_has_locked_marker(inspection: dict, badge: dict) -> bool:
+    """Reject a blue badge if its slot is also OCR-marked as a locked/paid pet."""
+    center_x = float(badge.get("center_x") or (badge.get("left", 0) + badge.get("width", 0) / 2))
+    center_y = float(badge.get("center_y") or (badge.get("top", 0) + badge.get("height", 0) / 2))
+    for region in inspection.get("regions", []):
+        label = str(region.get("label") or "").strip().casefold()
+        if not (
+            label in {"?", "2000", "2,000", "diamond", "💎", "2000 diamond", "2,000 diamond"}
+            or re.search(r"\?\s*💎|💎\s*2,?000|2,?000\s*💎", label)
+        ):
+            continue
+        marker_x = float(region.get("left", 0)) + float(region.get("width", 0)) / 2
+        marker_y = float(region.get("top", 0)) + float(region.get("height", 0)) / 2
+        if abs(marker_x - center_x) <= max(82, float(badge.get("width", 0)) * 2.5) and abs(marker_y - center_y) <= 90:
+            return True
+    return False
+
+
+def _pet_food_counter_region(inspection: dict) -> dict | None:
+    if parse_pet_food_counter(_text(inspection)) is None:
+        return None
+    for region in inspection.get("regions", []):
+        label = str(region.get("label") or "")
+        if not re.fullmatch(r"\s*[0-9][0-9,]*\s*/\s*[0-9][0-9,]*\s*", label):
+            continue
+        row = _row_context(inspection, region, 0.60)
+        if re.search(r"\bpet\s+food\b", row, re.IGNORECASE):
+            return region
+    return None
+
+
+def execute_society_simulation(
+    executor, instance_id: str, routine: str, adb_path: str, adb_serial: str,
+    inspection: dict, options: dict, taps: list[dict], stop_event, diamond_guard,
+) -> tuple[dict, dict]:
+    """Run only verified Generator spawns, adjacent identical merges and ready EXP orders."""
+    if options.get("never_tap_energy_plus") is not True or options.get("block_diamond_spend") is not True:
+        raise RuntimeError("Society Simulation requires the locked no-Energy-plus and zero-Diamond safeguards.")
+    from .vision_detectors import detect_society_simulation_cells
+
+    text = _text(inspection)
+    energy = parse_society_simulation_energy(text)
+    if energy is None or energy <= 20:
+        record_execution_log(instance_id, routine, "INFO",
+            "Society Simulation skipped: the top-right Energy counter was not verified above 20.")
+        return inspection, {"enabled": True, "skipped": "Energy must be verified above 20.", "generator_spawns": 0, "merges": 0, "orders_claimed": []}
+
+    if not re.search(r"\bsociety\s+simulation\b", text, re.IGNORECASE):
+        region = executor._best_region(inspection, ("Society Simulation",))
+        if region is None:
+            raise RuntimeError("Society Simulation: no OCR-confirmed entry was visible.")
+        inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, region, taps, stop_event)
+        text = _text(inspection)
+    if not re.search(r"\bsociety\s+simulation\b", text, re.IGNORECASE):
+        raise RuntimeError("Society Simulation: destination screen was not OCR-confirmed.")
+
+    def tap_ready_orders(current: dict) -> tuple[dict, list[str]]:
+        claimed: list[str] = []
+        for order in ("EXP 2", "EXP 3"):
+            region = next(
+                (item for item in _exact_beast_den_regions(current, {order})
+                 if _green(item, current["image"])),
+                None,
+            )
+            if region is None:
+                continue
+            if diamond_guard(_text(current)):
+                raise RuntimeError("Society Simulation: monetization prompt detected before an Order tap.")
+            current = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, current, region, taps, stop_event)
+            claimed.append(order)
+        return current, claimed
+
+    inspection, orders_claimed = tap_ready_orders(inspection)
+    energy = parse_society_simulation_energy(_text(inspection))
+    if energy is None or energy <= 20:
+        return inspection, {
+            "enabled": True, "skipped": "Energy fell to 20 or below before Generator actions.",
+            "generator_spawns": 0, "merges": 0, "orders_claimed": orders_claimed,
+        }
+
+    # The simulation board occupies the central play field below its top-bar Orders.
+    # The board detector must still return exactly 63 cells before any merge gesture.
+    image = inspection["image"]
+    board_bounds = {
+        "left": round(image.width * 0.025),
+        "top": round(image.height * 0.18),
+        "width": round(image.width * 0.95),
+        "height": round(image.height * 0.70),
+    }
+    cells = detect_society_simulation_cells(image, board_bounds, rows=7, columns=9)
+    if len(cells) != 63:
+        record_execution_log(instance_id, routine, "WARN",
+            "Society Simulation stopped: the expected 7×9 board geometry was not verified.")
+        return inspection, {
+            "enabled": True, "skipped": "7×9 board geometry not verified.",
+            "generator_spawns": 0, "merges": 0, "orders_claimed": orders_claimed,
+        }
+
+    generator_spawns = 0
+    max_spawns = int(options.get("max_society_generator_spawns", 10))
+    for _ in range(max_spawns):
+        if stop_event is not None and stop_event.is_set():
+            raise RuntimeError("Society Simulation stopped by operator.")
+        energy = parse_society_simulation_energy(_text(inspection))
+        if energy is None or energy <= 20:
+            break
+        # Exact whitelist: '+' / 'Plus' / Energy controls are never candidates.
+        generator = next(
+            (item for item in _exact_beast_den_regions(inspection, {"Generator", "Generator Tile"})
+             if not re.search(r"\b(?:diamond|buy|plus|energy)\b", str(item.get("label") or ""), re.IGNORECASE)),
+            None,
+        )
+        if generator is None:
+            break
+        if diamond_guard(_text(inspection)):
+            raise RuntimeError("Society Simulation: monetization prompt detected; Generator tap blocked.")
+        before_energy = energy
+        inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, generator, taps, stop_event)
+        after_energy = parse_society_simulation_energy(_text(inspection))
+        if after_energy is None or after_energy > before_energy:
+            record_execution_log(instance_id, routine, "WARN",
+                "Generator spawn stopped because the Energy counter could not be re-verified safely.")
+            break
+        generator_spawns += 1
+        if after_energy <= 20:
+            break
+
+    merges = 0
+    max_merges = int(options.get("max_society_merges_per_run", 12))
+    for _ in range(max_merges):
+        if stop_event is not None and stop_event.is_set():
+            raise RuntimeError("Society Simulation merge board stopped by operator.")
+        if diamond_guard(_text(inspection)):
+            raise RuntimeError("Society Simulation: monetization prompt detected before a merge.")
+        image = inspection["image"]
+        cells = detect_society_simulation_cells(image, board_bounds, rows=7, columns=9)
+        if len(cells) != 63:
+            break
+        pairs = plan_adjacent_society_merges(cells)
+        if not pairs:
+            break
+        source, target = pairs[0]
+        inspection = executor._drag_verified_cells(
+            instance_id, routine, adb_path, adb_serial, inspection,
+            source, target, taps, stop_event,
+        )
+        merges += 1
+
+    inspection, later_orders = tap_ready_orders(inspection)
+    orders_claimed.extend(order for order in later_orders if order not in orders_claimed)
+    return inspection, {
+        "enabled": True,
+        "generator_spawns": generator_spawns,
+        "merges": merges,
+        "orders_claimed": orders_claimed,
+        "energy_remaining": parse_society_simulation_energy(_text(inspection)),
+        "diamond_spend": 0,
+    }
+
+
+def execute_beast_den(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard):
+    """OCR-first Beast Den sweep with owned/free-only pet, quest and reward actions."""
+    instance_id = str(instance["id"])
+    routine = "Beast Den"
+    required_guards = (
+        "pets_blue_badge_only", "pets_food_balance_required", "skip_locked_pet_slot",
+        "contain_red_dot_only", "skip_executing_quests", "skip_insufficient_attempts",
+        "never_cancel_quest", "block_diamond_spend", "never_tap_energy_plus",
+    )
+    if not all(options.get(key) is True for key in required_guards):
+        raise RuntimeError("Beast Den safety guards must remain locked and enabled.")
+    taps: list[dict] = []
+    pets_fed: list[dict] = []
+    quests_dispatched: list[str] = []
+    skipped_quests: list[dict] = []
+    assist_claimed = False
+    contain_claimed = False
+    society_result: dict[str, Any] = {"enabled": False, "skipped": "optional toggle is off"}
+
+    inspection = executor._navigate_to_building(
+        instance_id, routine, adb_path, adb_serial, "Beast Den", taps, stop_event,
+    )
+    _safe(executor, inspection, diamond_guard, routine)
+
+    if options.get("pets_feed_hungry_pets") is True:
+        pets_tab = executor._best_region(inspection, ("Pets",))
+        if pets_tab is not None:
+            inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, pets_tab, taps, stop_event)
+        from .vision_detectors import detect_pet_food_bag_badges
+        processed_badges: set[tuple[int, int]] = set()
+        for _ in range(int(options.get("max_pet_feeds_per_run", 8))):
+            if stop_event is not None and stop_event.is_set():
+                raise RuntimeError("Beast Den pet feeding stopped by operator.")
+            _safe(executor, inspection, diamond_guard, routine)
+            badges = detect_pet_food_bag_badges(inspection["image"])
+            badge = next((
+                candidate for candidate in badges
+                if (round(candidate["center_x"] / 8), round(candidate["center_y"] / 8)) not in processed_badges
+                and not _pet_badge_has_locked_marker(inspection, candidate)
+            ), None)
+            if badge is None:
+                break
+            badge_key = (round(badge["center_x"] / 8), round(badge["center_y"] / 8))
+            processed_badges.add(badge_key)
+            # This visual badge itself is the only authorized pet-slot selector.
+            inspection = _safe_screen_tap(
+                executor, instance_id, routine, adb_path, adb_serial, inspection, badge, taps, stop_event,
+            )
+            _safe(executor, inspection, diamond_guard, routine)
+            counter = parse_pet_food_counter(_text(inspection))
+            counter_region = _pet_food_counter_region(inspection)
+            if (
+                counter is None
+                or counter["enough"] != 1
+                or options.get("pets_food_balance_required") is not True
+                or counter_region is None
+            ):
+                record_execution_log(instance_id, routine, "INFO",
+                    "Pet skipped: Pet Food available/required was missing or available food was below the exact cost.")
+                continue
+            # A selected pet must expose an affection state before the floating Pet Food thought bubble is used.
+            affection_visible = bool(re.search(r"\bFriendly\b|\bLv\.?\s*2\s*\+?", _text(inspection), re.IGNORECASE))
+            if not affection_visible:
+                record_execution_log(instance_id, routine, "INFO",
+                    "Pet skipped: Friendly / Lv.2+ affection state was not OCR-confirmed.")
+                continue
+            inspection = _safe_screen_tap(
+                executor, instance_id, routine, adb_path, adb_serial, inspection,
+                counter_region, taps, stop_event,
+            )
+            _safe(executor, inspection, diamond_guard, routine)
+            pets_fed.append({
+                "badge_x": round(float(badge["center_x"])),
+                "food_available": counter["available"],
+                "food_required": counter["required"],
+            })
+            record_execution_log(instance_id, routine, "SUCCESS",
+                f"Fed one owned pet after verifying Pet Food {counter['available']}/{counter['required']} and Friendly / Lv.2+ affection.")
+        if not pets_fed:
+            record_execution_log(instance_id, routine, "INFO",
+                "No owned pet was fed; only blue-badge slots with a verified affordable Pet Food bubble are eligible.")
+
+    if options.get("beasts_execute_quest") is True:
+        inspection = executor._navigate_to_building(
+            instance_id, routine, adb_path, adb_serial, "Beast Den", taps, stop_event,
+        )
+        beasts_tab = executor._best_region(inspection, ("Beasts",))
+        if beasts_tab is not None:
+            inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, beasts_tab, taps, stop_event)
+        execute_tab = executor._best_region(inspection, ("Execute Quest",))
+        if execute_tab is not None:
+            inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, execute_tab, taps, stop_event)
+        allowed_card_actions = {"Select", "Execute", "Execute Quest", "Dispatch", "Start Quest"}
+        for _ in range(int(options.get("max_beast_quests_per_run", 5))):
+            if stop_event is not None and stop_event.is_set():
+                raise RuntimeError("Beasts Execute Quest stopped by operator.")
+            _safe(executor, inspection, diamond_guard, routine)
+            candidate = None
+            candidate_status = ""
+            for region in _exact_beast_den_regions(inspection, allowed_card_actions):
+                label = str(region.get("label") or "").strip()
+                row = _row_context(inspection, region, 0.95)
+                if re.search(r"\b(?:executing\s+quest|insufficient\s+attempts|cancel\s+quest|diamond|buy|purchase)\b", row, re.IGNORECASE):
+                    skipped_quests.append({"action": label, "reason": "blocked card state or paid/destructive text in same row"})
+                    continue
+                status = re.search(r"\b(idle|available|ready|no\s+quest)\b", row, re.IGNORECASE)
+                if status is None:
+                    continue
+                candidate = region
+                candidate_status = status.group(1)
+                break
+            if candidate is None:
+                break
+            action_label = str(candidate.get("label") or "").strip()
+            if action_label == "Select":
+                inspection = _safe_screen_tap(
+                    executor, instance_id, routine, adb_path, adb_serial, inspection, candidate, taps, stop_event,
+                )
+                _safe(executor, inspection, diamond_guard, routine)
+                dispatch = next(
+                    (item for item in _exact_beast_den_regions(inspection, {"Dispatch", "Execute Quest", "Start Quest"})
+                     if _green(item, inspection["image"])
+                     and "cancel quest" not in _row_context(inspection, item, 0.95).casefold()),
+                    None,
+                )
+                if dispatch is None:
+                    skipped_quests.append({"action": action_label, "reason": "no green Dispatch / Execute Quest control"})
+                    continue
+                inspection = _safe_screen_tap(
+                    executor, instance_id, routine, adb_path, adb_serial, inspection, dispatch, taps, stop_event,
+                )
+            elif action_label in {"Dispatch", "Execute", "Execute Quest", "Start Quest"}:
+                if not _green(candidate, inspection["image"]):
+                    skipped_quests.append({"action": action_label, "reason": "idle action was not green/ready"})
+                    continue
+                if "cancel quest" in _row_context(inspection, candidate, 0.95).casefold():
+                    skipped_quests.append({"action": action_label, "reason": "Cancel Quest control is prohibited"})
+                    continue
+                inspection = _safe_screen_tap(
+                    executor, instance_id, routine, adb_path, adb_serial, inspection, candidate, taps, stop_event,
+                )
+                _safe(executor, inspection, diamond_guard, routine)
+            else:
+                continue
+            if re.search(r"\b(?:executing\s+quest|quest\s+dispatched|dispatch\s+successful)\b", _text(inspection), re.IGNORECASE):
+                quests_dispatched.append(candidate_status)
+            else:
+                record_execution_log(instance_id, routine, "INFO",
+                    "Beast quest selection was made from an OCR-idle card; dispatch success was not independently confirmed.")
+
+    if options.get("assist_exploration_record") is True:
+        inspection = _navigate_to_hud_menu(
+            executor, instance_id, routine, ("Assist Exploration",),
+            adb_path, adb_serial, taps, stop_event,
+            r"\bassist\s+exploration\b",
+        )
+        _safe(executor, inspection, diamond_guard, routine)
+        record = executor._best_region(inspection, ("Record",))
+        if record is not None:
+            inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, record, taps, stop_event)
+            _safe(executor, inspection, diamond_guard, routine)
+        rewards_text = _text(inspection)
+        has_alliance_points = bool(
+            re.search(r"\balliance\s+points\b", rewards_text, re.IGNORECASE)
+            and re.search(r"(?:\+\s*)?(?:15,000|20,000|15000|20000)\b", rewards_text)
+        )
+        claim_all = executor._best_region(inspection, ("Claim All",))
+        if has_alliance_points and claim_all is not None and _green(claim_all, inspection["image"]):
+            if diamond_guard(rewards_text):
+                raise RuntimeError("Assist Exploration Record: monetization prompt detected before Claim All.")
+            inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, claim_all, taps, stop_event)
+            assist_claimed = True
+        elif claim_all is not None:
+            record_execution_log(instance_id, routine, "INFO",
+                "Assist Exploration Claim All skipped: +15,000 / +20,000 Alliance Points reward evidence was not visible.")
+
+    if options.get("contain_free_daily") is True:
+        inspection = executor._navigate_to_building(
+            instance_id, routine, adb_path, adb_serial, "Beast Den", taps, stop_event,
+        )
+        _safe(executor, inspection, diamond_guard, routine)
+        contain_tab = executor._best_region(inspection, ("Contain",))
+        if (
+            contain_tab is not None
+            and options.get("contain_red_dot_only") is True
+            and has_red_notification_badge(inspection["image"], contain_tab)
+        ):
+            inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, contain_tab, taps, stop_event)
+            _safe(executor, inspection, diamond_guard, routine)
+            free_pull = None
+            for action in _exact_beast_den_regions(inspection, {"Pull", "Claim", "Draw", "Free Pull"}):
+                row = _row_context(inspection, action, 0.95)
+                if (
+                    re.search(r"\b(?:daily\s+free|free\s+daily|free\s+pull|free)\b", row, re.IGNORECASE)
+                    and not re.search(r"\b(?:diamond|gem|buy|purchase|cost|2000|2,000)\b|💎", row, re.IGNORECASE)
+                ):
+                    free_pull = action
+                    break
+            if free_pull is not None:
+                if diamond_guard(_text(inspection)):
+                    raise RuntimeError("Contain: Diamond or purchase prompt detected; free pull was blocked.")
+                inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, free_pull, taps, stop_event)
+                contain_claimed = True
+        elif contain_tab is not None:
+            record_execution_log(instance_id, routine, "INFO",
+                "Contain skipped because its red notification dot was not visible.")
+
+    if options.get("society_simulation_enabled") is True:
+        inspection = _capture(executor, instance_id, adb_path, adb_serial)
+        if not re.search(r"\bsociety\s+simulation\b", _text(inspection), re.IGNORECASE):
+            region = executor._best_region(inspection, ("Society Simulation",))
+            if region is None:
+                more = executor._best_region(inspection, ("More",))
+                if more is not None:
+                    inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, more, taps, stop_event)
+                    region = executor._best_region(inspection, ("Society Simulation",))
+            if region is not None:
+                inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, region, taps, stop_event)
+        inspection, society_result = execute_society_simulation(
+            executor, instance_id, routine, adb_path, adb_serial,
+            inspection, options, taps, stop_event, diamond_guard,
+        )
+
+    return {
+        "executor": "windows_adb_beast_den_guarded_suite",
+        "verified": True,
+        "pets_fed": pets_fed,
+        "beast_quests_dispatched": len(quests_dispatched),
+        "beast_quests_skipped": skipped_quests,
+        "assist_exploration_claimed": assist_claimed,
+        "contain_free_daily_claimed": contain_claimed,
+        "society_simulation": society_result,
+        "tap_count": len(taps),
+        "taps": taps,
+        "diamond_spend": 0,
+    }
+
+
 def execute_gameplay_routine(
     executor, routine_key: str, instance: dict, options: dict,
     adb_path: str, adb_serial: str, stop_event=None, diamond_guard=None, rules=None,
@@ -2172,6 +2659,8 @@ def execute_gameplay_routine(
         return execute_gift_center(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard)
     if routine_key == "vip_points":
         return execute_vip_points(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard)
+    if routine_key == "beast_den":
+        return execute_beast_den(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard)
     if routine_key == "evolution_cave_legacy":
         return execute_evolution_cave_legacy(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard)
     if routine_key == "evolution_cave_odyssey":

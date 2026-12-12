@@ -83,6 +83,12 @@ def _components(
                 & (rgb[:, :, 2] >= rgb[:, :, 1] * .92)
                 & (rgb[:, :, 1] >= rgb[:, :, 0] * .65)
             )
+        elif predicate is _pet_food_blue:
+            selected = (
+                (rgb[:, :, 2] >= 135)
+                & (rgb[:, :, 2] > rgb[:, :, 0] * 1.55)
+                & (rgb[:, :, 2] > rgb[:, :, 1] * 1.08)
+            )
         elif predicate is _purple:
             selected = (
                 (rgb[:, :, 0] >= 100) & (rgb[:, :, 2] >= 120)
@@ -172,6 +178,11 @@ def _blue(r: int, g: int, b: int) -> bool:
     return b > 115 and b > r * 1.22 and b >= g * .92
 
 
+def _pet_food_blue(r: int, g: int, b: int) -> bool:
+    """Require a saturated blue bag badge, not a generic pale/cyan HUD panel."""
+    return b >= 135 and b > r * 1.55 and b > g * 1.08
+
+
 def _purple(r: int, g: int, b: int) -> bool:
     return (
         r >= 100 and b >= 120
@@ -182,6 +193,54 @@ def _purple(r: int, g: int, b: int) -> bool:
 
 def _pheromone_blue(r: int, g: int, b: int) -> bool:
     return _blue(r, g, b) and g >= r * .65
+
+
+def detect_pet_food_bag_badges(image: Image.Image) -> list[dict[str, Any]]:
+    """Find saturated blue Pet Food bag badges on the owned-pet portrait strip only.
+
+    The detector deliberately excludes the rightmost slot and never infers a
+    tap target from a question mark, Diamond price, or unbadged pet portrait.
+    """
+    source = _rgb_image(image)
+    width, height = source.size
+    candidates = _components(
+        source, _pet_food_blue, min_area=8, max_area=1100,
+        min_width=4, min_height=4, max_width=46, max_height=40,
+    )
+    badges: list[dict[str, Any]] = []
+    for region in candidates:
+        box_width = int(region["width"])
+        box_height = int(region["height"])
+        if not box_width or not box_height:
+            continue
+        center_x = float(region["left"]) + box_width / 2
+        center_y = float(region["top"]) + box_height / 2
+        aspect = box_width / box_height
+        if not 0.52 <= aspect <= 1.95:
+            continue
+        if not width * 0.035 <= center_x <= width * 0.88:
+            continue
+        if not height * 0.70 <= center_y <= height * 0.985:
+            continue
+        badges.append({
+            **region,
+            "kind": "pet_food_bag_badge",
+            "label": "Pet Food Bag Badge",
+            "confidence": 100,
+            "center_x": round(center_x, 2),
+            "center_y": round(center_y, 2),
+        })
+    badges.sort(key=lambda item: item["center_x"])
+    unique: list[dict[str, Any]] = []
+    for badge in badges:
+        duplicate = next((
+            prior for prior in unique
+            if abs(prior["center_x"] - badge["center_x"]) <= 12
+            and abs(prior["center_y"] - badge["center_y"]) <= 12
+        ), None)
+        if duplicate is None:
+            unique.append(badge)
+    return unique[:12]
 
 
 def detect_pheromone_map_pins(image: Image.Image) -> list[dict[str, Any]]:
@@ -613,3 +672,83 @@ def tile_is_unoccupied(image: Image.Image, tile_box: dict[str, int] | None = Non
             and item["top"] < bottom and item["top"] + item["height"] > top
         ]
     return not detections
+
+def detect_society_simulation_cells(
+    image: Image.Image,
+    board_bounds: dict[str, int],
+    *,
+    rows: int = 7,
+    columns: int = 9,
+) -> list[dict[str, Any]]:
+    """Read a 7x9 Society Simulation board into stable, image-derived tile signatures.
+
+    Bounds must be supplied by the caller from a screen already identified as
+    Society Simulation. Empty/background cells receive no signature, so the
+    merge planner cannot treat blank squares as matching items.
+    """
+    if rows != 7 or columns != 9:
+        raise ValueError("Society Simulation board must be exactly 7 rows by 9 columns.")
+    source = _rgb_image(image)
+    left = max(0, int(board_bounds.get("left", 0)))
+    top = max(0, int(board_bounds.get("top", 0)))
+    width = min(source.width - left, int(board_bounds.get("width", 0)))
+    height = min(source.height - top, int(board_bounds.get("height", 0)))
+    if width <= 0 or height <= 0 or width / columns < 16 or height / rows < 16:
+        return []
+    cell_width = width / columns
+    cell_height = height / rows
+    cells: list[dict[str, Any]] = []
+    for row in range(rows):
+        for column in range(columns):
+            cell_left = left + round(column * cell_width)
+            cell_top = top + round(row * cell_height)
+            cell_right = left + round((column + 1) * cell_width)
+            cell_bottom = top + round((row + 1) * cell_height)
+            inset_x = max(2, round((cell_right - cell_left) * 0.16))
+            inset_y = max(2, round((cell_bottom - cell_top) * 0.16))
+            crop = source.crop((
+                cell_left + inset_x,
+                cell_top + inset_y,
+                max(cell_left + inset_x + 1, cell_right - inset_x),
+                max(cell_top + inset_y + 1, cell_bottom - inset_y),
+            ))
+            sample = crop.resize((12, 12), Image.Resampling.BILINEAR)
+            rgb_pixels = list(sample.getdata())
+            gray = sample.convert("L").resize((9, 8), Image.Resampling.BILINEAR)
+            gray_values = list(gray.getdata())
+            mean_luma = sum(gray_values) / len(gray_values)
+            variance = sum((value - mean_luma) ** 2 for value in gray_values) / len(gray_values)
+            deviation = variance ** 0.5
+            mean_rgb = tuple(
+                sum(pixel[index] for pixel in rgb_pixels) / len(rgb_pixels)
+                for index in range(3)
+            )
+            saturated = sum(
+                1 for red, green, blue in rgb_pixels
+                if max(red, green, blue) - min(red, green, blue) >= 34
+            )
+            occupied = deviation >= 8.5 and saturated / len(rgb_pixels) >= 0.12
+            signature = None
+            if occupied:
+                bits = 0
+                for y in range(8):
+                    for x in range(8):
+                        current = gray_values[y * 9 + x]
+                        following = gray_values[y * 9 + x + 1]
+                        bits = (bits << 1) | int(current > following)
+                color = "".join(f"{int(channel // 24):02x}" for channel in mean_rgb)
+                signature = f"{bits:016x}:{color}"
+            cells.append({
+                "row": row,
+                "column": column,
+                "left": cell_left,
+                "top": cell_top,
+                "width": max(1, cell_right - cell_left),
+                "height": max(1, cell_bottom - cell_top),
+                "center_x": round((cell_left + cell_right) / 2, 2),
+                "center_y": round((cell_top + cell_bottom) / 2, 2),
+                "occupied": occupied,
+                "signature": signature,
+            })
+    return cells
+

@@ -229,6 +229,26 @@ CATALOG={
     "require_idle_march_queue":True,
     "strict_zero_diamond_spend":True,
 }),
+"beast_den":("Beast Den","Ants & Troops",{
+    "pets_feed_hungry_pets":True,
+    "beasts_execute_quest":True,
+    "assist_exploration_record":True,
+    "contain_free_daily":True,
+    "society_simulation_enabled":False,
+    "pets_blue_badge_only":True,
+    "pets_food_balance_required":True,
+    "skip_locked_pet_slot":True,
+    "contain_red_dot_only":True,
+    "skip_executing_quests":True,
+    "skip_insufficient_attempts":True,
+    "never_cancel_quest":True,
+    "block_diamond_spend":True,
+    "never_tap_energy_plus":True,
+    "max_pet_feeds_per_run":8,
+    "max_beast_quests_per_run":5,
+    "max_society_generator_spawns":10,
+    "max_society_merges_per_run":12,
+}),
 
 }
 DEFAULT_EXECUTION_RULES={
@@ -327,11 +347,11 @@ class RoutineRule(BaseModel):
     cooldown_hours:int=Field(default=24,ge=0,le=720)
     sub_options:dict[str,Any]=Field(default_factory=dict)
 class RoutineUpdate(BaseModel):
-    routines:list[RoutineRule]=Field(default_factory=list,max_length=43)
+    routines:list[RoutineRule]=Field(default_factory=list,max_length=44)
     execution_rules:dict[str,Any]|None=None
-    routine_order:list[str]|None=Field(default=None,max_length=43)
+    routine_order:list[str]|None=Field(default=None,max_length=44)
 class RoutineOrderUpdate(BaseModel):
-    routine_order:list[str]=Field(min_length=1,max_length=43)
+    routine_order:list[str]=Field(min_length=1,max_length=44)
 class ExecutionRulesUpdate(BaseModel):
     execution_rules:dict[str,Any]
 class RoutineCloneInput(BaseModel):
@@ -345,8 +365,8 @@ class PresetApplyInput(BaseModel):
     preset_id:str=Field(min_length=1,max_length=80)
 class CustomPresetInput(BaseModel):
     label:str=Field(min_length=2,max_length=60)
-    routines:list[RoutineRule]=Field(min_length=1,max_length=43)
-    routine_order:list[str]=Field(min_length=1,max_length=43)
+    routines:list[RoutineRule]=Field(min_length=1,max_length=44)
+    routine_order:list[str]=Field(min_length=1,max_length=44)
     execution_rules:dict[str,Any]
 class ClaimInput(BaseModel):
     agent_id:str=Field(min_length=1,max_length=120)
@@ -575,6 +595,16 @@ def safe_options(key,supplied):
             raise HTTPException(422,"target_main_nest_coords must use X,Y coordinates.")
         if merged["require_idle_march_queue"] is not True or merged["strict_zero_diamond_spend"] is not True:
             raise HTTPException(422,"Supply Caravan must require an idle march queue and hard-block Diamond spending.")
+    if key=="beast_den":
+        for field,low,high in (
+            ("max_pet_feeds_per_run",1,12),
+            ("max_beast_quests_per_run",1,10),
+            ("max_society_generator_spawns",1,30),
+            ("max_society_merges_per_run",1,50),
+        ):
+            value=merged[field]
+            if isinstance(value,bool) or not isinstance(value,int) or not low<=value<=high:
+                raise HTTPException(422,f"{field} must be between {low} and {high}.")
     if key=="hatch_special_ants" and not all(merged[x] for x in ("free_hatchery_only","block_diamond_spend")):
         raise HTTPException(422,"Hatch Special Ants must remain free-only and block diamond spending.")
     if key=="heal_wounded" and not all(merged[x] for x in ("healing_pool_only","block_diamond_spend","help_alliance_after_heal")):
@@ -607,6 +637,11 @@ def safe_options(key,supplied):
         "evolution_cave_odyssey":("auto_mode","claim_odyssey_reward_chest","never_quick_complete","block_svip_card"),
         "arena":("exchange_shop_free_token_only",),
         "daily_quest":("claim_milestone_chests","block_diamond_spend","skip_buy_box"),
+        "beast_den":(
+            "pets_blue_badge_only","pets_food_balance_required","skip_locked_pet_slot",
+            "contain_red_dot_only","skip_executing_quests","skip_insufficient_attempts",
+            "never_cancel_quest","block_diamond_spend","never_tap_energy_plus",
+        ),
     }
     if key in locked_options and not all(merged[name] is True for name in locked_options[key]):
         raise HTTPException(422,"This routine's free-only and human-confirmation guardrails cannot be disabled.")

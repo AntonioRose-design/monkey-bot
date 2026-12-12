@@ -30,10 +30,61 @@ from app.gameplay_suite import (
     _equipment_materials_are_sufficient,
     reserve_floor_violations,
     select_owned_shield,
+    parse_pet_food_counter,
+    parse_society_simulation_energy,
+    plan_adjacent_society_merges,
 )
 
 
 class GameplaySuiteParsingTests(unittest.TestCase):
+    def test_beast_den_pet_food_parser_requires_explicit_affordable_counter(self):
+        self.assertEqual(
+            parse_pet_food_counter("Pet Food 8,070/2,250"),
+            {"available": 8070, "required": 2250, "enough": 1},
+        )
+        self.assertEqual(
+            parse_pet_food_counter("Pet Food 1,000/2,250"),
+            {"available": 1000, "required": 2250, "enough": 0},
+        )
+        self.assertIsNone(parse_pet_food_counter("Food 8,070/2,250"))
+        self.assertIsNone(parse_pet_food_counter("Pet Food amount unknown"))
+        self.assertIsNone(parse_pet_food_counter("Pet Food 2,000/0"))
+
+    def test_society_simulation_energy_parser_reads_counter_not_plus_control(self):
+        self.assertEqual(parse_society_simulation_energy("Energy 21/100   ⚡"), 21)
+        self.assertEqual(parse_society_simulation_energy("⚡ 48/80"), 48)
+        self.assertEqual(parse_society_simulation_energy("Energy +"), None)
+        self.assertEqual(parse_society_simulation_energy("Tap + to buy Energy"), None)
+        self.assertIsNone(parse_society_simulation_energy("No energy counter visible"))
+
+    def test_society_simulation_merge_planner_only_pairs_identical_edge_adjacent_tiles(self):
+        cells = [
+            {"row": 0, "column": 0, "occupied": True, "signature": "aaa:111"},
+            {"row": 0, "column": 1, "occupied": True, "signature": "aaa:111"},
+            {"row": 0, "column": 2, "occupied": True, "signature": "bbb:222"},
+            {"row": 1, "column": 0, "occupied": True, "signature": "ccc:333"},
+            {"row": 1, "column": 1, "occupied": True, "signature": "ccc:333"},
+            {"row": 2, "column": 2, "occupied": True, "signature": "blank"},
+            {"row": 2, "column": 3, "occupied": False, "signature": None},
+        ]
+        pairs = plan_adjacent_society_merges(cells)
+        self.assertEqual(len(pairs), 2)
+        positions = [
+            ((pair[0]["row"], pair[0]["column"]), (pair[1]["row"], pair[1]["column"]))
+            for pair in pairs
+        ]
+        self.assertEqual(positions, [((0, 0), (0, 1)), ((1, 0), (1, 1))])
+        self.assertTrue(all(pair[0]["signature"] == pair[1]["signature"] for pair in pairs))
+
+    def test_society_simulation_merge_planner_rejects_diagonal_and_non_matching_tiles(self):
+        cells = [
+            {"row": 0, "column": 0, "occupied": True, "signature": "same"},
+            {"row": 1, "column": 1, "occupied": True, "signature": "same"},
+            {"row": 0, "column": 2, "occupied": True, "signature": "different"},
+            {"row": 0, "column": 3, "occupied": True, "signature": "different-2"},
+        ]
+        self.assertEqual(plan_adjacent_society_merges(cells), [])
+
     def test_owned_vip_points_require_explicit_count_and_equipment_materials_fail_closed(self):
         self.assertEqual(parse_owned_vip_points("VIP Points: 4"), 4)
         self.assertEqual(parse_owned_vip_points("Owned VIP Points: 12"), 12)
