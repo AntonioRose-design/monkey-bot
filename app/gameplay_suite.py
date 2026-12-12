@@ -201,8 +201,8 @@ def parse_resin_amount(screen_text: str) -> int | None:
     """Return an explicitly OCR-confirmed Resin balance; unknown remains None."""
     text = str(screen_text or "")
     patterns = (
-        r"\\bresin\\s*[:：]?\\s*(\\d[\\d,]*)\\b",
-        r"\\b(\\d[\\d,]*)\\s*(?:/\\s*\\d[\\d,]*\\s*)?resin\\b",
+        r"\bresin\s*[:：]?\s*(\d[\d,]*)\b",
+        r"\b(\d[\d,]*)\s*(?:/\s*\d[\d,]*\s*)?resin\b",
     )
     for pattern in patterns:
         match = re.search(pattern, text, re.IGNORECASE)
@@ -218,9 +218,9 @@ def parse_odyssey_stamina(screen_text: str) -> int | None:
     """Read the current side of an explicit X/26 Odyssey stamina counter."""
     text = str(screen_text or "")
     patterns = (
-        r"\\bstamina\\s*[:：]?\\s*(\\d{1,2})\\s*/\\s*26\\b",
-        r"\\b(\\d{1,2})\\s*/\\s*26\\s*(?:stamina|odyssey)\\b",
-        r"\\bodyssey\\b.{0,40}?\\b(\\d{1,2})\\s*/\\s*26\\b",
+        r"\bstamina\s*[:：]?\s*(\d{1,2})\s*/\s*26\b",
+        r"\b(\d{1,2})\s*/\s*26\s*(?:stamina|odyssey)\b",
+        r"\bodyssey\b.{0,40}?\b(\d{1,2})\s*/\s*26\b",
     )
     for pattern in patterns:
         match = re.search(pattern, text, re.IGNORECASE)
@@ -812,8 +812,8 @@ def execute_mantis_gathering(executor, instance, options, adb_path, adb_serial, 
 
 
 _EVOLUTION_CONTEXT_PAID_CONTROLS = (
-    re.compile(r"\\b\\d[\\d,]*\\s*💎\\s*speed\\s*up\\s*now\\b", re.IGNORECASE),
-    re.compile(r"\\bquick\\s*complete\\b", re.IGNORECASE),
+    re.compile(r"\b\d[\d,]*\s*💎\s*speed\s*up\s*now\b", re.IGNORECASE),
+    re.compile(r"\bquick\s*complete\b", re.IGNORECASE),
 )
 
 
@@ -832,9 +832,9 @@ def _evolution_safe_text(inspection: dict, diamond_guard, routine: str) -> str:
         if any(pattern.fullmatch(label.strip()) for pattern in _EVOLUTION_CONTEXT_PAID_CONTROLS):
             continue
         # OCR can split number, gem icon, and button text into adjacent regions.
-        if re.fullmatch(r"(?:500|200)\\s*💎", label.strip(), re.IGNORECASE):
+        if re.fullmatch(r"(?:500|200)\s*💎", label.strip(), re.IGNORECASE):
             continue
-        if re.fullmatch(r"(?:Speed\\s*Up\\s*Now|Quick\\s*Complete)", label.strip(), re.IGNORECASE):
+        if re.fullmatch(r"(?:Speed\s*Up\s*Now|Quick\s*Complete)", label.strip(), re.IGNORECASE):
             continue
         raise RuntimeError(f"{routine}: unexpected paid control '{label}' detected; action stopped.")
     return cleaned
@@ -881,7 +881,7 @@ def execute_evolution_cave_legacy(executor, instance, options, adb_path, adb_ser
 
     # Claim only a completed Legacy whose Claim button is visibly purple.
     claim = _evolution_region(executor, inspection, ("Claim",))
-    legacy_make_view = bool(re.search(r"\\b(?:Common|Exclusively)\\b", _text(inspection), re.IGNORECASE))
+    legacy_make_view = bool(re.search(r"\b(?:Common|Exclusively)\b", _text(inspection), re.IGNORECASE))
     if options.get("claim_completed_legacy") is True and legacy_make_view and claim is not None:
         if _purple(claim, inspection["image"]):
             inspection = _evolution_tap(
@@ -919,7 +919,7 @@ def execute_evolution_cave_legacy(executor, instance, options, adb_path, adb_ser
         )
         if production_claim is None:
             claim = _evolution_region(executor, inspection, ("Claim",))
-            production_claim = claim if re.search(r"\\b(?:ready|finished|complete)\\b", _text(inspection), re.IGNORECASE) else None
+            production_claim = claim if re.search(r"\b(?:ready|finished|complete)\b", _text(inspection), re.IGNORECASE) else None
         if production_claim is not None:
             inspection = _evolution_tap(
                 executor, instance_id, routine, adb_path, adb_serial,
@@ -981,7 +981,7 @@ def execute_evolution_cave_odyssey(executor, instance, options, adb_path, adb_se
         completed.append("Start Odyssey")
 
     # Avoid toggling Auto off: an enabled state or a green Auto control means it is already on.
-    auto_enabled = bool(re.search(r"\\bauto\\s+mode\\s+enabled\\b", _text(inspection), re.IGNORECASE))
+    auto_enabled = bool(re.search(r"\bauto\s+mode\s+enabled\b", _text(inspection), re.IGNORECASE))
     auto_button = _evolution_region(executor, inspection, ("Auto",))
     if not auto_enabled and auto_button is not None and _green(auto_button, inspection["image"]):
         auto_enabled = True
@@ -990,7 +990,7 @@ def execute_evolution_cave_odyssey(executor, instance, options, adb_path, adb_se
             executor, instance_id, routine, adb_path, adb_serial,
             inspection, auto_button, taps, stop_event, diamond_guard,
         )
-        auto_enabled = bool(re.search(r"\\bauto\\s+mode\\s+enabled\\b", _text(inspection), re.IGNORECASE))
+        auto_enabled = bool(re.search(r"\bauto\s+mode\s+enabled\b", _text(inspection), re.IGNORECASE))
         auto_button = _evolution_region(executor, inspection, ("Auto",))
         auto_enabled = auto_enabled or bool(auto_button is not None and _green(auto_button, inspection["image"]))
         if not auto_enabled:
@@ -1018,7 +1018,7 @@ def execute_evolution_cave_odyssey(executor, instance, options, adb_path, adb_se
         completed.append(f"Odyssey attempt ({before}→{after}/26 stamina)")
 
     # The center chest is opened only with a fully unlocked 20/20 counter.
-    if options.get("claim_odyssey_reward_chest") is True and re.search(r"\\b20\\s*/\\s*20\\b", _text(inspection)):
+    if options.get("claim_odyssey_reward_chest") is True and re.search(r"\b20\s*/\s*20\b", _text(inspection)):
         chest = _evolution_region(executor, inspection, ("Odyssey Reward",))
         if chest is not None:
             center_x = int(chest.get("left", 0)) + int(chest.get("width", 0)) / 2
