@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import secrets
+import shlex
 import subprocess
 import tempfile
 from pathlib import Path
@@ -40,6 +41,55 @@ from .character_switcher import CharacterSwitcher, character_key
 _STARTUP_DISCOVERY_ATTEMPTED = False
 harvester = AutoHarvester()
 _DESKTOP_AUTH_FILE = Path(__file__).resolve().parents[1] / "data" / "desktop_auth.json"
+_RUNTIME_ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
+
+
+def _load_runtime_dotenv() -> None:
+    """Load .env for direct Uvicorn starts without overriding process settings."""
+    try:
+        lines = Path(_RUNTIME_ENV_FILE).read_text(encoding="utf-8-sig").splitlines()
+    except FileNotFoundError:
+        lines = []
+    except OSError as exc:
+        logging.getLogger(__name__).warning("Could not read runtime .env file: %s", exc)
+        lines = []
+    for line in lines:
+        value = line.strip()
+        if not value or value.startswith("#"):
+            continue
+        if value.startswith("export "):
+            value = value[7:].lstrip()
+        key, separator, raw_value = value.partition("=")
+        key = key.strip()
+        if not separator or not key or not (key[0].isalpha() or key[0] == "_"):
+            continue
+        if not all(char.isalnum() or char == "_" for char in key):
+            continue
+        if os.environ.get(key, "").strip():
+            continue
+        try:
+            parts = shlex.split(raw_value.strip(), comments=True, posix=True)
+            parsed_value = " ".join(parts)
+        except ValueError:
+            parsed_value = raw_value.strip().strip("\\\"'")
+        if parsed_value:
+            os.environ[key] = parsed_value
+
+
+def _configure_discord_redirect_uri() -> str:
+    """Default to a valid localhost callback when no explicit URI is configured."""
+    configured = os.getenv("DISCORD_REDIRECT_URI", "").strip()
+    if configured:
+        return configured
+    try:
+        port = int(os.getenv("MONKEY_BOT_PORT", "8000").strip())
+    except (TypeError, ValueError):
+        port = 8000
+    if not 1 <= port <= 65535:
+        port = 8000
+    configured = f"http://127.0.0.1:{port}/api/auth/discord/callback"
+    os.environ["DISCORD_REDIRECT_URI"] = configured
+    return configured
 
 
 def _bootstrap_desktop_auth() -> dict[str, str]:
@@ -160,6 +210,8 @@ async def require_api_token(request: Request, call_next):
         configured_token = os.getenv('MONKEY_BOT_API_TOKEN', '')
         supplied = request.headers.get('authorization', '')
         bearer = supplied[7:].strip() if supplied.lower().startswith('bearer ') else ''
+        if not bearer:
+            bearer = request.cookies.get('monkeybot_session', '')
         if not is_authorized_bearer(bearer, configured_token):
             if not configured_token and not os.getenv('MONKEY_BOT_SESSION_SECRET') and not os.getenv('MONKEY_BOT_BETA_ACCESS_KEY') and not os.getenv('DISCORD_CLIENT_SECRET'):
                 return JSONResponse(
@@ -201,6 +253,8 @@ app.add_middleware(
 @app.on_event('startup')
 def startup():
     global _STARTUP_DISCOVERY_ATTEMPTED
+    _load_runtime_dotenv()
+    _configure_discord_redirect_uri()
     _bootstrap_desktop_auth()
     initialize_database()
     # Discovery is best-effort and runs once per server process. TestClient can
@@ -584,6 +638,7 @@ def list_all_instance_characters():
     return {"characters": [_character_response(row) for row in rows]}
 
 
+@app.post('/api/instances/{instance_id}/characters/scan')
 @app.post('/api/instances/{instance_id}/characters/rescan')
 def rescan_instance_characters(instance_id: str):
     if not WINDOWS_ONLY:
