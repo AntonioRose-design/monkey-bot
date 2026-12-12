@@ -328,6 +328,10 @@ def safe_options(key,supplied):
     if key=="gather_resources" and (merged["collection_tile_guard"] is not True or merged["skip_occupied_tiles"] is not True):
         raise HTTPException(422,"Gather Resources must keep the occupied-tile safety guard enabled.")
     if key=="supply_caravan":
+        for resource in ("food","leaf","water","fungus"):
+            floor=merged["keep_"+resource]
+            if isinstance(floor,bool) or not isinstance(floor,int) or not 0<=floor<=1_000_000_000_000:
+                raise HTTPException(422,"keep_"+resource+" must be a non-negative reserve floor.")
         coords=merged["target_main_nest_coords"]
         if coords and not re.fullmatch(r"\s*\d{1,3}\s*,\s*\d{1,3}\s*",coords):
             raise HTTPException(422,"target_main_nest_coords must use X,Y coordinates.")
