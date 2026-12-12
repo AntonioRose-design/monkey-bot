@@ -46,9 +46,9 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
     def test_native_desktop_launcher_opens_local_loopback_and_requires_beta_sign_in(self):
         from app.desktop_launcher import BASE_URL, HOST, PORT, desktop_url
 
-        self.assertEqual(HOST, "127.0.0.1")
+        self.assertEqual(HOST, "localhost")
         self.assertEqual(PORT, 8000)
-        self.assertEqual(BASE_URL, "http://127.0.0.1:8000")
+        self.assertEqual(BASE_URL, "http://localhost:8000")
         url = desktop_url("test-token+/")
         self.assertEqual(url, BASE_URL + "/")
         self.assertNotIn("test-token", url)
@@ -120,6 +120,15 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         self.assertIn("backdrop-filter:none", card_rule)
         self.assertIn("-webkit-backdrop-filter:none", card_rule)
         self.assertNotIn("blur(", card_rule)
+
+    def test_whats_new_modal_text_is_clean_utf8_with_unicode_punctuation(self):
+        raw = (ROOT / "app" / "static" / "index.html").read_bytes()
+        html = raw.decode("utf-8")
+        self.assertFalse(raw.startswith(b"\\xef\\xbb\\xbf"))
+        for character in ("What’s New", "•", "—", "→", "✕"):
+            self.assertIn(character, html)
+        for mojibake in ("â€™", "â€¢", "â€”", "â†’", "âœ•", "Ã¢", "ï¿½"):
+            self.assertNotIn(mojibake, html)
 
     def test_topbar_whats_new_modal_lists_all_recent_gameplay_releases(self):
         html = (ROOT / "app" / "static" / "index.html").read_text(encoding="utf-8")
@@ -405,7 +414,7 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
                 self.assertEqual(beta_key, "MONKEY-BETA-2026")
                 self.assertEqual(
                     os.environ["DISCORD_REDIRECT_URI"],
-                    "http://127.0.0.1:8000/api/auth/discord/callback",
+                    "http://localhost:8000/api/auth/discord/callback",
                 )
                 os.environ.pop("MONKEY_BOT_SESSION_SECRET")
                 os.environ.pop("MONKEY_BOT_BETA_ACCESS_KEY")
