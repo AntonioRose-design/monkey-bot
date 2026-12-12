@@ -325,6 +325,11 @@ def parse_bazaar_transport_terms(screen_text: str) -> dict | None:
         r"\bTransport\s+Fee\s*[:：]?\s*([0-9]+(?:\.\d+)?)\s*%",
         text, re.IGNORECASE,
     )
+    if fee_match is None:
+        fee_match = re.search(
+            r"\\bTransport\\s+Fee\\s*%\\s*[:：]?\\s*([0-9]+(?:\\.[0-9]+)?)\\b",
+            text, re.IGNORECASE,
+        )
     if not cap_match or not fee_match:
         return None
     cap = parse_compact_amount(cap_match.group(1))
