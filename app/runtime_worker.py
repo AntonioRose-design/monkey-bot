@@ -1675,7 +1675,7 @@ class DirectADBExecutor:
         bubble_verified=False
         if automatic and remaining<=threshold:
             free_shield_visible=bool(re.search(
-                r"free\\s+(?:peace\\s+)?shield|(?:peace\\s+)?shield\\s+(?:item\\s+)?free",
+                r"free\s+(?:peace\s+)?shield|(?:peace\s+)?shield\s+(?:item\s+)?free",
                 text,re.IGNORECASE,
             ))
             free_region=self._best_region(inspection,("Free",)) if free_shield_visible else None
