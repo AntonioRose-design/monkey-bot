@@ -516,7 +516,7 @@ def safe_options(key,supplied):
         "in_game_quiz":("verified_answer_lookup_only",),
         "event_center_sweep":("collect_free_checkins_only","block_diamond_spend"),
         "evolution_cave_legacy":("claim_completed_legacy","resin_production_red_dot_only","legacy_storage_red_dot_only","block_diamond_spend"),
-        "evolution_cave_odyssey":("auto_mode","never_quick_complete","block_svip_card"),
+        "evolution_cave_odyssey":("auto_mode","claim_odyssey_reward_chest","never_quick_complete","block_svip_card"),
         "arena":("exchange_shop_free_token_only",),
         "daily_quest":("claim_milestone_chests","block_diamond_spend","skip_buy_box"),
     }
