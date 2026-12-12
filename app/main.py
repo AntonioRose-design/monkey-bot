@@ -23,6 +23,7 @@ from .automation import router as automation_router, CATALOG, routine_order_for_
 from .emulator_scanner import (
     WINDOWS_ONLY, scan_host_emulators, scan_host_emulators_with_status,
     launch_emulator_instance, launch_ant_legion_for_emulator,
+    find_adb_for_console, resolve_ldplayer_adb_serial,
 )
 from .process_utils import run_hidden
 from .network_guard import refresh_direct_pc_states
@@ -31,6 +32,8 @@ from .auto_harvester import AutoHarvester
 from .rotation_scheduler import rotation_scheduler
 from .ui_brain import router as ui_brain_router
 from .beta_auth import router as beta_auth_router, is_authorized_bearer
+from .character_switcher import CharacterSwitcher, character_key
+
 
 _STARTUP_DISCOVERY_ATTEMPTED = False
 harvester = AutoHarvester()
@@ -213,6 +216,15 @@ class RotationStart(BaseModel):
 
 class RotationPause(BaseModel):
     paused: bool
+
+
+class CharacterRotationUpdate(BaseModel):
+    included_character_ids: list[str] = Field(default_factory=list, max_length=200)
+
+
+class CharacterIncludeUpdate(BaseModel):
+    include_in_rotation: bool
+
 
 @app.get('/health')
 def health():
@@ -449,6 +461,129 @@ def list_instances():
             WHERE provider IS NULL OR provider NOT LIKE '%(retired)'
             ORDER BY provider,name,created_at''').fetchall()
     return [_instance_response(row) for row in rows]
+
+
+def _character_response(row):
+    return {
+        "id": row["id"],
+        "instance_id": row["instance_id"],
+        "sort_order": int(row["sort_order"]),
+        "game_state": row["game_state"],
+        "character_name": row["character_name"],
+        "queen_level": row["queen_level"],
+        "is_active": bool(row["is_active"]),
+        "include_in_rotation": bool(row["include_in_rotation"]),
+        "discovered_at": row["discovered_at"],
+    }
+
+
+@app.get('/api/instances/{instance_id}/characters')
+def list_instance_characters(instance_id: str):
+    with connect() as db:
+        instance = db.execute("SELECT id FROM android_instances WHERE id=?", (instance_id,)).fetchone()
+        if not instance:
+            raise HTTPException(404, "Android emulator instance not found.")
+        rows = db.execute("""SELECT * FROM instance_characters
+            WHERE instance_id=? ORDER BY sort_order,id""", (instance_id,)).fetchall()
+    return {"instance_id": instance_id, "characters": [_character_response(row) for row in rows]}
+
+
+@app.post('/api/instances/{instance_id}/characters/rescan')
+def rescan_instance_characters(instance_id: str):
+    if not WINDOWS_ONLY:
+        raise HTTPException(501, "Live Manage Char. discovery is available only in MonkeyBot Desktop on Windows.")
+    with connect() as db:
+        instance = db.execute("""SELECT id,emulator_engine,emulator_state,status,console_path,
+            emulator_index,endpoint FROM android_instances WHERE id=?""", (instance_id,)).fetchone()
+    if not instance:
+        raise HTTPException(404, "Android emulator instance not found.")
+    if (instance["emulator_engine"] != "LDPlayer" or
+            str(instance["emulator_state"] or "").lower() != "running" or
+            str(instance["status"] or "").lower() != "online"):
+        raise HTTPException(409, "Launch this LDPlayer slot and open the Ant Legion Nest HUD before scanning characters.")
+    try:
+        adb_path = find_adb_for_console(str(instance["console_path"] or ""))
+        adb_serial = resolve_ldplayer_adb_serial(
+            str(instance["console_path"]), int(instance["emulator_index"]),
+            adb_path=adb_path, known_serial=instance["endpoint"], timeout=20,
+        )
+        discovered = CharacterSwitcher().scan_all(instance_id, adb_path, adb_serial)
+    except Exception as exc:
+        logging.getLogger(__name__).exception("Manage Char. scan failed for %s", instance_id)
+        raise HTTPException(409, f"Character discovery stopped safely: {str(exc)[:300]}") from exc
+
+    checked_at = now()
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        previous = db.execute("""SELECT id,game_state,character_name,include_in_rotation
+            FROM instance_characters WHERE instance_id=?""", (instance_id,)).fetchall()
+        includes = {
+            (row["game_state"].casefold(), row["character_name"].casefold()): bool(row["include_in_rotation"])
+            for row in previous
+        }
+        # A deliberate Re-Scan replaces this roster, while preserving the user's
+        # Include in Rotation choice for identities that still exist.
+        db.execute("DELETE FROM instance_characters WHERE instance_id=?", (instance_id,))
+        saved_ids = []
+        for card in discovered:
+            character_id = character_key(instance_id, card["game_state"], card["character_name"])
+            include = includes.get(
+                (card["game_state"].casefold(), card["character_name"].casefold()), True
+            )
+            db.execute("""INSERT INTO instance_characters
+                (id,instance_id,sort_order,game_state,character_name,queen_level,is_active,
+                 include_in_rotation,discovered_at,updated_at)
+                VALUES(?,?,?,?,?,?,?,?,?,?)""", (
+                character_id, instance_id, int(card["sort_order"]), card["game_state"],
+                card["character_name"], card.get("queen_level"), int(bool(card["is_active"])),
+                int(include), checked_at, checked_at,
+            ))
+            saved_ids.append(character_id)
+        rows = db.execute("""SELECT * FROM instance_characters
+            WHERE instance_id=? ORDER BY sort_order,id""", (instance_id,)).fetchall()
+    return {
+        "instance_id": instance_id,
+        "discovered": len(saved_ids),
+        "characters": [_character_response(row) for row in rows],
+        "reached_new_character_sentinel": True,
+    }
+
+
+@app.put('/api/instances/{instance_id}/characters/rotation')
+def update_character_rotation(instance_id: str, payload: CharacterRotationUpdate):
+    selected = list(dict.fromkeys(str(value).strip() for value in payload.included_character_ids if str(value).strip()))
+    with connect() as db:
+        instance = db.execute("SELECT id FROM android_instances WHERE id=?", (instance_id,)).fetchone()
+        if not instance:
+            raise HTTPException(404, "Android emulator instance not found.")
+        existing = db.execute("SELECT id FROM instance_characters WHERE instance_id=?", (instance_id,)).fetchall()
+        valid = {row["id"] for row in existing}
+        unknown = [value for value in selected if value not in valid]
+        if unknown:
+            raise HTTPException(422, "One or more selected characters do not belong to this LDPlayer slot.")
+        db.execute("UPDATE instance_characters SET include_in_rotation=0,updated_at=? WHERE instance_id=?",
+                   (now(), instance_id))
+        if selected:
+            placeholders = ",".join("?" for _ in selected)
+            db.execute(f"""UPDATE instance_characters SET include_in_rotation=1,updated_at=?
+                WHERE instance_id=? AND id IN ({placeholders})""",
+                (now(), instance_id, *selected))
+        rows = db.execute("""SELECT * FROM instance_characters
+            WHERE instance_id=? ORDER BY sort_order,id""", (instance_id,)).fetchall()
+    return {"instance_id": instance_id, "included_count": len(selected),
+            "characters": [_character_response(row) for row in rows]}
+
+
+@app.patch('/api/instances/{instance_id}/characters/{character_id}/include')
+def update_character_include(instance_id: str, character_id: str, payload: CharacterIncludeUpdate):
+    with connect() as db:
+        cursor = db.execute("""UPDATE instance_characters SET include_in_rotation=?,updated_at=?
+            WHERE id=? AND instance_id=?""",
+            (int(payload.include_in_rotation), now(), character_id, instance_id))
+        if cursor.rowcount != 1:
+            raise HTTPException(404, "Character roster entry was not found for this LDPlayer slot.")
+        row = db.execute("SELECT * FROM instance_characters WHERE id=?", (character_id,)).fetchone()
+    return _character_response(row)
 
 
 def _finish_emulator_launch(
