@@ -101,6 +101,54 @@ def is_authorized_bearer(supplied: str, configured_api_token: str = "") -> bool:
     return verify_session_token(token) is not None
 
 
+def _validate_return_target(request: Request, candidate: str = "") -> str:
+    """Resolve a safe post-OAuth destination; cross-origin redirects require an allowlist."""
+    configured_fallback = os.getenv("MONKEY_BOT_AUTH_SUCCESS_REDIRECT", "").strip()
+    fallback = configured_fallback or (str(request.base_url).rstrip("/") + "/")
+    raw = str(candidate or fallback).strip()
+    parsed = urlparse(raw)
+    if parsed.scheme not in {"https", "http"} or not parsed.netloc or parsed.username or parsed.password:
+        raise HTTPException(status_code=400, detail="OAuth return URL must be an absolute HTTP(S) URL without credentials.")
+    if parsed.scheme != "https" and parsed.hostname not in {"localhost", "127.0.0.1"}:
+        raise HTTPException(status_code=400, detail="OAuth return URL must use HTTPS except for localhost.")
+    if candidate:
+        allowed_origins = {
+            value.strip().rstrip("/")
+            for value in os.getenv("MONKEY_BOT_AUTH_ALLOWED_REDIRECTS", "").split(",")
+            if value.strip()
+        }
+        origin = f"{parsed.scheme}://{parsed.netloc}".lower()
+        if origin not in {item.lower() for item in allowed_origins}:
+            raise HTTPException(status_code=403, detail="This OAuth return origin is not in MONKEY_BOT_AUTH_ALLOWED_REDIRECTS.")
+    # Return destinations intentionally drop query and fragment values supplied
+    # by the caller; the session fragment is generated only after OAuth succeeds.
+    clean_path = parsed.path or "/"
+    return urlunparse((parsed.scheme, parsed.netloc, clean_path, "", "", ""))
+
+
+def _oauth_state_cookie(state: str, return_target: str) -> str:
+    payload = state + "." + _b64encode(return_target.encode("utf-8"))
+    signature = hmac.new(_session_secret(), payload.encode("ascii"), hashlib.sha256).digest()
+    return payload + "." + _b64encode(signature)
+
+
+def _verify_oauth_state_cookie(cookie_value: str, supplied_state: str) -> str | None:
+    try:
+        state, encoded_target, supplied_signature = str(cookie_value or "").split(".", 2)
+        if not state or not hmac.compare_digest(state, str(supplied_state or "")):
+            return None
+        payload = state + "." + encoded_target
+        expected = hmac.new(_session_secret(), payload.encode("ascii"), hashlib.sha256).digest()
+        if not hmac.compare_digest(expected, _b64decode(supplied_signature)):
+            return None
+        target = _b64decode(encoded_target).decode("utf-8")
+        if not target:
+            return None
+        return target
+    except (ValueError, TypeError, UnicodeDecodeError, HTTPException):
+        return None
+
+
 def _discord_config() -> tuple[str, str, str]:
     client_id = os.getenv("DISCORD_CLIENT_ID", "").strip()
     client_secret = os.getenv("DISCORD_CLIENT_SECRET", "").strip()
@@ -165,8 +213,9 @@ def beta_access(payload: BetaAccessInput):
 
 
 @router.get("/discord/start")
-def discord_start(request: Request):
+def discord_start(request: Request, return_to: str = ""):
     client_id, _client_secret, redirect_uri = _discord_config()
+    return_target = _validate_return_target(request, return_to)
     state = secrets.token_urlsafe(32)
     query = urlencode({
         "client_id": client_id,
@@ -178,8 +227,8 @@ def discord_start(request: Request):
     })
     response = RedirectResponse("https://discord.com/oauth2/authorize?" + query, status_code=302)
     response.set_cookie(
-        STATE_COOKIE, state, max_age=600, httponly=True, secure=request.url.scheme == "https",
-        samesite="lax", path="/api/auth/discord",
+        STATE_COOKIE, _oauth_state_cookie(state, return_target), max_age=600, httponly=True,
+        secure=redirect_uri.startswith("https://"), samesite="lax", path="/api/auth/discord",
     )
     return response
 
@@ -189,8 +238,9 @@ def discord_callback(request: Request, code: str = "", state: str = "", error: s
     if error:
         raise HTTPException(status_code=401, detail="Discord sign-in was cancelled or denied.")
     cookie_state = request.cookies.get(STATE_COOKIE, "")
-    if not state or not cookie_state or not hmac.compare_digest(state, cookie_state):
-        raise HTTPException(status_code=400, detail="Discord OAuth state did not match; restart sign-in.")
+    return_target = _verify_oauth_state_cookie(cookie_state, state)
+    if not state or return_target is None:
+        raise HTTPException(status_code=400, detail="Discord OAuth state did not match or its return URL was altered; restart sign-in.")
     if not code:
         raise HTTPException(status_code=400, detail="Discord did not return an authorization code.")
     client_id, client_secret, redirect_uri = _discord_config()
@@ -215,13 +265,8 @@ def discord_callback(request: Request, code: str = "", state: str = "", error: s
         raise HTTPException(status_code=403, detail="This Discord account is not on the beta access allowlist.")
     display_name = str(profile.get("global_name") or profile.get("username") or "Discord user")
     signed_token, expires_at = issue_session_token(discord_id, "discord", display_name)
-    target = os.getenv("MONKEY_BOT_AUTH_SUCCESS_REDIRECT", "").strip()
-    if target:
-        parsed = urlparse(target)
-        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-            raise HTTPException(status_code=503, detail="MONKEY_BOT_AUTH_SUCCESS_REDIRECT must be an absolute HTTP(S) URL.")
-    else:
-        target = str(request.base_url).rstrip("/") + "/"
+    # Re-validate the destination against the allowlist at callback time too.
+    target = _validate_return_target(request, return_target)
     parsed_target = urlparse(target)
     fragment = urlencode({"monkey-bot-session": signed_token, "expires": str(expires_at)})
     redirect_url = urlunparse(parsed_target._replace(fragment=fragment))
