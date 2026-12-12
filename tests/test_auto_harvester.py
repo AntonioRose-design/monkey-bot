@@ -113,7 +113,7 @@ class AutoHarvesterTests(unittest.TestCase):
             "Commander Info", "Gear", "Gene", "Cell", "Totem", "Organ", "Builder",
             "Researcher", "Trainer", "Combat", "Specialized Ant", "Bag", "Aid",
             "Gift Center", "Login Box", "Login Gift", "VIP Level", "Obtain Points",
-            "VIP Points", "Use", "Queen's Cavern", "Select All", "Auto Use",
+            "VIP Points", "Use", "Queen's Cavern", "Select All", "Auto Use", "Q",
             "Resource Boxes are automatically used during Auto Use", "Magnifying Glass",
             "Predator Nest", "Search", "Level",
         ):
@@ -131,6 +131,8 @@ class AutoHarvesterTests(unittest.TestCase):
     def test_ocr_allowlist_contains_exact_alliance_coin_items_and_prices(self):
         self.assertEqual(canonical_button_label("T1 Gear Upgrade Material"), "T1 Gear Upgrade Material")
         self.assertEqual(canonical_button_label("5-min Speed ↑"), "5-min Speed ↑")
+        self.assertEqual(canonical_button_label("Plus"), "+")
+        self.assertEqual(canonical_button_label("Minus"), "-")
         self.assertEqual(canonical_button_label("1,000"), "1,000")
         self.assertEqual(canonical_button_label("2,400"), "2,400")
 
