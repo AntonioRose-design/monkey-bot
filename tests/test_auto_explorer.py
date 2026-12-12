@@ -45,6 +45,7 @@ class AutoExplorerTests(unittest.TestCase):
         self.assertIn("Arena", BUILDING_EXPLORATION_TARGETS)
         self.assertIn("Vault", BUILDING_EXPLORATION_TARGETS)
         self.assertIn("Bazaar", BUILDING_EXPLORATION_TARGETS)
+        self.assertEqual(BUILDING_INSTANCE_LIMITS["Bazaar"], 1)
         self.assertEqual(len(BUILDING_CATALOG), 36)
 
     def test_building_navigation_requires_exact_same_row_go_button(self):
