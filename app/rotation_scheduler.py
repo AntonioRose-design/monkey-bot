@@ -472,15 +472,32 @@ class RotationScheduler:
             assignment = db.execute("""SELECT COALESCE(NULLIF(a.account_reference,''),a.id) AS nest_id,a.label
                 FROM assignments x JOIN accounts a ON a.id=x.account_id
                 WHERE x.instance_id=? AND x.released_at IS NULL""", (instance_id,)).fetchone()
+            characters = [dict(item) for item in db.execute("""SELECT * FROM instance_characters
+                WHERE instance_id=? AND include_in_rotation=1 ORDER BY sort_order,id""",
+                (instance_id,)).fetchall()]
         if not row:
             raise RuntimeError("Selected emulator disappeared from the local registry.")
         if row["emulator_engine"] != "LDPlayer" or row["emulator_index"] is None or not row["console_path"]:
             raise RuntimeError("Rotation supports discovered LDPlayer slots only.")
-        profile_key = assignment["nest_id"] if assignment else "instance:" + instance_id
-        nest_label = assignment["label"] if assignment else row["name"]
+        multi_character = bool(characters)
+        if multi_character:
+            profile_keys = ["character:" + str(item["id"]) for item in characters]
+            profile_key = profile_keys[0]
+            nest_label = f"{len(characters)} selected game character(s)"
+            placeholders = ",".join("?" for _ in profile_keys)
+            with connect() as db:
+                profiles = db.execute(
+                    f"""SELECT * FROM nest_routine_profiles
+                        WHERE nest_id IN ({placeholders}) AND enabled=1""", profile_keys,
+                ).fetchall()
+        else:
+            profile_keys = [assignment["nest_id"] if assignment else "instance:" + instance_id]
+            profile_key = profile_keys[0]
+            nest_label = assignment["label"] if assignment else row["name"]
+            with connect() as db:
+                profiles = db.execute("""SELECT * FROM nest_routine_profiles
+                    WHERE nest_id=? AND enabled=1""", (profile_key,)).fetchall()
         with connect() as db:
-            profiles = db.execute("""SELECT * FROM nest_routine_profiles
-                WHERE nest_id=? AND enabled=1""", (profile_key,)).fetchall()
             rules_row=db.execute("SELECT execution_rules_json FROM nest_execution_rules WHERE nest_id=?",(profile_key,)).fetchone()
             if not rules_row:rules_row=db.execute("SELECT execution_rules_json FROM nest_execution_rules WHERE nest_id='__global__'").fetchone()
         try:rules=safe_execution_rules(json.loads(rules_row["execution_rules_json"] or "{}")) if rules_row else safe_execution_rules({})
@@ -534,6 +551,35 @@ class RotationScheduler:
             with connect() as db:
                 db.execute("UPDATE android_instances SET bot_enabled=1,updated_at=? WHERE id=?",
                            (datetime.now(timezone.utc).isoformat(), instance_id))
+            if multi_character:
+                record_execution_log(instance_id, "Character Rotation", "INFO",
+                    f"Starting ordered roster cycle with {len(characters)} selected character(s), top-to-bottom.")
+                roster_result = self._run_character_roster(
+                    instance_id, row, characters, adb_path, adb_serial, stop_event, pause_event,
+                )
+                _close_ok = stop_direct_runtime(instance_id, timeout=25.0)
+                if not _close_ok:
+                    raise RuntimeError("Direct ADB runtime could not be stopped before the emulator slot closed.")
+                self._close_ldplayer(instance_id, console_path, index)
+                remaining_values = [
+                    value for value in (self._nest_cooldown_seconds("character:" + str(item["id"]))
+                                        for item in characters)
+                    if value is not None
+                ]
+                remaining = min(remaining_values) if remaining_values else None
+                message = (
+                    f"Character cycle completed {roster_result['completed_count']}/{roster_result['selected_count']} selected character(s); "
+                    f"{roster_result['completed_tasks']} routine task(s) completed."
+                )
+                if pause_event.is_set():
+                    return {"state": "paused", "message": "Character cycle paused after the current verified action.",
+                            "completed_in_cycle": roster_result["completed_in_cycle"]}
+                if stop_event.is_set():
+                    return {"state": "completed", "message": "Character cycle stopped cleanly.",
+                            "completed_in_cycle": roster_result["completed_in_cycle"]}
+                record_execution_log(instance_id, "Character Rotation", "SUCCESS", message)
+                return {"state": "cooldown", "message": message, "cooldown_seconds": remaining,
+                        "completed_in_cycle": roster_result["completed_in_cycle"]}
             queued = enqueue_due_tasks()
             with connect() as db:
                 rotation_tasks = db.execute("""SELECT id FROM automation_tasks
