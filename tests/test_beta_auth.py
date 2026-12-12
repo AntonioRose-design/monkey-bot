@@ -123,7 +123,7 @@ class BetaAuthTests(unittest.TestCase):
     def test_discord_redirect_validator_accepts_127_0_0_and_localhost_loopback(self):
         os.environ["DISCORD_CLIENT_ID"] = "client-id"
         os.environ["DISCORD_CLIENT_SECRET"] = "client-secret"
-        for host in ("localhost", "127.0.0", "127.0.0.1", "::1"):
+        for host in ("localhost", "127.0.0", "127.0.0.1", "[::1]"):
             with self.subTest(host=host):
                 callback = f"http://{host}:8000/api/auth/discord/callback"
                 os.environ["DISCORD_REDIRECT_URI"] = callback
