@@ -12,6 +12,7 @@ from datetime import datetime,timedelta,timezone
 from typing import Any,Literal
 from uuid import uuid4
 from fastapi import APIRouter,HTTPException,Query,Request
+from fastapi.responses import Response
 from pydantic import BaseModel,Field
 from .database import connect
 from .alerts_webhook import send_discord_alert
@@ -185,6 +186,18 @@ class RoutineUpdate(BaseModel):
 class RoutineOrderUpdate(BaseModel):
     routine_order:list[str]=Field(min_length=1,max_length=31)
 class ExecutionRulesUpdate(BaseModel):
+    execution_rules:dict[str,Any]
+class RoutineCloneInput(BaseModel):
+    source_instance_id:str=Field(min_length=1,max_length=120)
+    target_instance_ids:list[str]=Field(min_length=1,max_length=100)
+    confirmed:bool=False
+class PresetApplyInput(BaseModel):
+    instance_id:str=Field(min_length=1,max_length=120)
+    preset_id:str=Field(min_length=1,max_length=80)
+class CustomPresetInput(BaseModel):
+    label:str=Field(min_length=2,max_length=60)
+    routines:list[RoutineRule]=Field(min_length=1,max_length=31)
+    routine_order:list[str]=Field(min_length=1,max_length=31)
     execution_rules:dict[str,Any]
 class ClaimInput(BaseModel):
     agent_id:str=Field(min_length=1,max_length=120)
@@ -591,6 +604,275 @@ def put_instance_routines(instance_id: str,payload: RoutineUpdate):
             raise HTTPException(404,"Android emulator instance not found")
         profile_key=_ensure_instance_profile(db,instance_id,instance["name"])
         return _persist_routine_profile(db,profile_key,{"label":instance["name"]},payload)
+
+
+
+def _instance_profile_key(db, instance_id: str, instance_name: str) -> tuple[str, dict]:
+    instance=db.execute("SELECT id,name,emulator_engine FROM android_instances WHERE id=?",(instance_id,)).fetchone()
+    if not instance:
+        raise HTTPException(404,"Android emulator instance not found: "+instance_id)
+    if instance["emulator_engine"]!="LDPlayer":
+        raise HTTPException(422,"Farm profile operations currently support LDPlayer slots only.")
+    assignment=db.execute("""SELECT a.id,a.label,a.account_reference
+        FROM assignments x JOIN accounts a ON a.id=x.account_id
+        WHERE x.instance_id=? AND x.released_at IS NULL LIMIT 1""",(instance_id,)).fetchone()
+    if assignment:
+        key=str(assignment["account_reference"] or assignment["id"])
+        account={"label":assignment["label"]}
+    else:
+        key=_ensure_instance_profile(db,instance_id,instance["name"])
+        account={"label":instance["name"]}
+    return key,account
+
+
+@router.post("/api/routines/clone")
+def clone_routine_settings(payload:RoutineCloneInput):
+    targets=list(dict.fromkeys(str(value).strip() for value in payload.target_instance_ids if str(value).strip()))
+    if not targets:
+        raise HTTPException(422,"Select at least one destination LDPlayer slot.")
+    if payload.source_instance_id in targets:
+        raise HTTPException(422,"The source slot cannot also be a clone destination.")
+    with connect() as db:
+        source_key,source_account=_instance_profile_key(db,payload.source_instance_id,"")
+        source=profile_data(db,source_key,source_account)
+        target_records=[]
+        for instance_id in targets:
+            target_key,target_account=_instance_profile_key(db,instance_id,"")
+            target_records.append((instance_id,target_key,target_account))
+        summary={
+            "source_instance_id":payload.source_instance_id,
+            "source_nest":source["nest_label"],
+            "routine_count":len(source["routines"]),
+            "priority_count":len(source["routine_order"]),
+            "execution_rules_included":True,
+            "target_count":len(target_records),
+            "targets":[{"instance_id":item[0],"nest_label":item[2]["label"]} for item in target_records],
+            "confirmation_required":not payload.confirmed,
+        }
+        if not payload.confirmed:
+            return summary
+        update=RoutineUpdate(
+            routines=[
+                RoutineRule(
+                    routine_key=item["routine_key"],
+                    enabled=item["enabled"],
+                    cooldown_hours=item["cooldown_hours"],
+                    sub_options=item["sub_options"],
+                )
+                for item in source["routines"]
+            ],
+            routine_order=source["routine_order"],
+            execution_rules=source["execution_rules"],
+        )
+        updated=[]
+        for instance_id,target_key,target_account in target_records:
+            cloned=_persist_routine_profile(db,target_key,target_account,update)
+            updated.append({
+                "instance_id":instance_id,
+                "nest_label":cloned["nest_label"],
+                "routine_count":cloned["routine_count"],
+            })
+    return {
+        **summary,
+        "confirmation_required":False,
+        "cloned":True,
+        "updated":updated,
+        "updated_at":stamp(),
+    }
+
+
+BUILTIN_FARM_PRESETS={
+    "standard_daily_farm":{
+        "label":"Standard Daily Farm",
+        "enabled":["daily_login_rewards","base_rewards","quest_rewards","daily_quest",
+                   "train_ants","gather_resources","collect_resources","shield",
+                   "alliance_hub","event_center_sweep"],
+        "priority":["daily_quest","daily_login_rewards","base_rewards","quest_rewards",
+                    "train_ants","gather_resources","collect_resources","shield",
+                    "alliance_hub","event_center_sweep"],
+        "rules":{},
+    },
+    "ace_ant_hatch_evolution":{
+        "label":"Ace Ant — Hatch & Evolution Day",
+        "enabled":["hatch_special_ants","research","building_upgrading","in_game_quiz","event_center_sweep"],
+        "priority":["hatch_special_ants","research","building_upgrading","in_game_quiz","event_center_sweep"],
+        "rules":{},
+    },
+    "ace_ant_troop_training":{
+        "label":"Ace Ant — Troop Training Day",
+        "enabled":["train_ants","alliance_hub","alliance_tasks","daily_quest","shield"],
+        "priority":["train_ants","alliance_hub","alliance_tasks","daily_quest","shield"],
+        "rules":{},
+    },
+    "kill_event_lockdown":{
+        "label":"Kill Event (KE) — Lockdown & Shield Watch",
+        "enabled":["shield","heal_wounded","alliance_hub"],
+        "priority":["shield","heal_wounded","alliance_hub"],
+        "rules":{
+            "under_attack_override":{"enabled":True,"auto_bubble":True,"pause_outbound_marches":True},
+        },
+    },
+}
+
+
+def _build_builtin_preset(profile:dict,preset_id:str)->RoutineUpdate:
+    preset=BUILTIN_FARM_PRESETS.get(preset_id)
+    if not preset:
+        raise HTTPException(404,"Farm preset not found.")
+    enabled=set(preset["enabled"])
+    by_key={item["routine_key"]:item for item in profile["routines"]}
+    order=[key for key in preset["priority"] if key in by_key]
+    order.extend(key for key in profile["routine_order"] if key not in order)
+    rules={key:(dict(value) if isinstance(value,dict) else value)
+           for key,value in profile["execution_rules"].items()}
+    for key,value in preset["rules"].items():
+        rules[key].update(value)
+    routines=[]
+    for key in order:
+        current=by_key[key]
+        options=dict(current["sub_options"])
+        if key=="shield" and preset_id=="kill_event_lockdown":
+            options["auto_shield"]=True
+            options["auto_shield_below_minutes"]=15
+        if key=="train_ants":
+            for prefix in ("melee","ranged","haste","mover"):
+                options[prefix+"_barracks_enabled"]=True
+                options[prefix+"_barracks_tier"]=options.get(prefix+"_barracks_tier","Highest Unlocked (Auto)")
+        if key=="gather_resources" and preset_id=="kill_event_lockdown":
+            current["enabled"]=False
+        routines.append(RoutineRule(
+            routine_key=key,
+            enabled=(key in enabled),
+            cooldown_hours=current["cooldown_hours"],
+            sub_options=options,
+        ))
+    return RoutineUpdate(routines=routines,routine_order=order,execution_rules=rules)
+
+
+@router.get("/api/routines/presets")
+def get_farm_presets():
+    with connect() as db:
+        custom=db.execute("SELECT preset_id,label,created_at,updated_at FROM farm_presets ORDER BY label").fetchall()
+    return {
+        "built_in":[{"preset_id":key,"label":item["label"],"custom":False}
+                    for key,item in BUILTIN_FARM_PRESETS.items()],
+        "custom":[{**dict(row),"custom":True} for row in custom],
+    }
+
+
+@router.post("/api/routines/presets")
+def save_custom_farm_preset(payload:CustomPresetInput):
+    order=safe_routine_order(payload.routine_order)
+    execution_rules=safe_execution_rules(payload.execution_rules)
+    seen=set()
+    normalized=[]
+    for item in payload.routines:
+        if item.routine_key not in CATALOG or item.routine_key in seen:
+            raise HTTPException(422,"Custom preset contains an unknown or duplicate routine.")
+        seen.add(item.routine_key)
+        normalized.append(RoutineRule(
+            routine_key=item.routine_key,
+            enabled=item.enabled,
+            cooldown_hours=item.cooldown_hours,
+            sub_options=safe_options(item.routine_key,item.sub_options),
+        ))
+    if seen!=set(CATALOG):
+        raise HTTPException(422,"Custom preset must include every routine profile.")
+    preset_id="custom_"+uuid4().hex[:16]
+    ts=stamp()
+    data={
+        "routines":[item.model_dump() for item in normalized],
+        "routine_order":order,
+        "execution_rules":execution_rules,
+    }
+    with connect() as db:
+        db.execute("""INSERT INTO farm_presets(preset_id,label,preset_json,created_at,updated_at)
+            VALUES(?,?,?,?,?)""",(preset_id,payload.label.strip(),json.dumps(data,separators=(",",":")),ts,ts))
+    return {"preset_id":preset_id,"label":payload.label.strip(),"custom":True,"created_at":ts}
+
+
+@router.post("/api/routines/presets/apply")
+def apply_farm_preset(payload:PresetApplyInput):
+    with connect() as db:
+        profile_key,account=_instance_profile_key(db,payload.instance_id,"")
+        current=profile_data(db,profile_key,account)
+        if payload.preset_id in BUILTIN_FARM_PRESETS:
+            update=_build_builtin_preset(current,payload.preset_id)
+        else:
+            row=db.execute("SELECT preset_json FROM farm_presets WHERE preset_id=?",(payload.preset_id,)).fetchone()
+            if not row:
+                raise HTTPException(404,"Farm preset not found.")
+            try:
+                saved=json.loads(row["preset_json"])
+                update=RoutineUpdate(**saved)
+            except (ValueError,TypeError,Exception) as exc:
+                raise HTTPException(422,"Saved custom preset is invalid.") from exc
+        return _persist_routine_profile(db,profile_key,account,update)
+
+
+@router.get("/api/farm-ledger")
+def get_farm_ledger():
+    with connect() as db:
+        rows=db.execute("""
+            SELECT l.*,i.name AS instance_name,i.emulator_index,i.status AS instance_status,
+                   a.label AS account_label
+            FROM nest_ledger l
+            JOIN android_instances i ON i.id=l.instance_id
+            LEFT JOIN assignments x ON x.instance_id=i.id AND x.released_at IS NULL
+            LEFT JOIN accounts a ON a.id=x.account_id
+            ORDER BY COALESCE(a.label,i.name),i.name
+        """).fetchall()
+    return {"entries":[dict(row) for row in rows],"count":len(rows),"captured_at":stamp()}
+
+
+@router.get("/api/farm-ledger/export")
+def export_farm_ledger_csv():
+    import csv
+    import io
+    data=get_farm_ledger()
+    stream=io.StringIO()
+    fields=("account_label","instance_name","food","leaf","water","fungus","diamonds",
+            "shield_seconds","daily_quest_points","daily_quest_total","last_run_at","captured_at")
+    writer=csv.DictWriter(stream,fieldnames=fields,extrasaction="ignore")
+    writer.writeheader()
+    writer.writerows(data["entries"])
+    return Response(
+        content=stream.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition":'attachment; filename="monkeybot-farm-ledger.csv"'},
+    )
+
+
+@router.post("/api/farm-ledger/sync")
+def sync_farm_ledger_to_swarm_hub():
+    import os
+    import urllib.request
+    from urllib.parse import urlparse
+    endpoint=os.getenv("SWARM_HUB_SYNC_URL","").strip()
+    token=os.getenv("SWARM_HUB_SYNC_TOKEN","").strip()
+    if not endpoint or not token:
+        return {
+            "synced":False,
+            "reason":"Swarm Hub sync is not configured on this desktop host. Set SWARM_HUB_SYNC_URL and SWARM_HUB_SYNC_TOKEN first.",
+        }
+    parsed=urlparse(endpoint)
+    if parsed.scheme!="https" or not parsed.hostname:
+        raise HTTPException(422,"Swarm Hub sync endpoint must be HTTPS.")
+    body=json.dumps(get_farm_ledger(),separators=(",",":")).encode("utf-8")
+    request=urllib.request.Request(
+        endpoint,data=body,method="POST",
+        headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request,timeout=8) as response:
+            status=int(response.status)
+            if not 200<=status<300:
+                raise HTTPException(502,"Swarm Hub rejected the ledger payload.")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(502,"Swarm Hub synchronization failed: "+str(exc)[:180]) from exc
+    return {"synced":True,"entry_count":get_farm_ledger()["count"],"status_code":status}
 
 
 @router.get("/api/logs")
