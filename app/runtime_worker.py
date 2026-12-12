@@ -642,6 +642,11 @@ class DirectADBExecutor:
 
     def _brain_preflight(self, instance_id: str, adb_path: str, adb_serial: str, routine_key: str) -> None:
         """Recover unexpected/unknown menus before handing control to a routine."""
+        # These two routines have their own strict OCR navigation and paid-control
+        # filtering; the graph's generic modal block would reject safe free taps
+        # merely because Quick Complete / Speed Up Now are visible in the background.
+        if routine_key in {"evolution_cave_legacy", "evolution_cave_odyssey"}:
+            return
         from .ui_brain import NODE_NAMES, brain, traceback_to_nest, navigate_to
         target_nodes = {
             "daily_quest": "daily_quest",
