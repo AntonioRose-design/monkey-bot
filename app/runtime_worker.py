@@ -863,6 +863,15 @@ class DirectADBExecutor:
         inspection = self._tap_verified_region(
             instance_id, routine, adb_path, adb_serial, inspection, opener, taps, stop_event,
         )
+
+        def fallback_to_map() -> None:
+            close = self._best_region(inspection, ("Close X", "Back"))
+            if close is not None:
+                self._tap_verified_region(
+                    instance_id, routine, adb_path, adb_serial, inspection, close, taps, stop_event,
+                )
+            return None
+
         target_key = None
         if routine_key == "hunt_predator":
             target_region = self._best_region(inspection, ("Predator Nest", "Predator"))
@@ -878,10 +887,11 @@ class DirectADBExecutor:
                 None,
             )
             if target_key is None:
-                raise RuntimeError("World Map Search: no resource type is enabled.")
+                return fallback_to_map()
             target_region = self._best_region(inspection, (target_key,))
         if target_region is None:
-            return None
+            return fallback_to_map()
+        target_key = str(target_region.get("label") or target_key)
         inspection = self._tap_verified_region(
             instance_id, routine, adb_path, adb_serial, inspection, target_region, taps, stop_event,
         )
@@ -890,7 +900,7 @@ class DirectADBExecutor:
         level_match = re.search(r"\b(?:Level|Lv\.?)\s*[:#]?\s*(1[0-9]|[1-9]|[2-4][0-9]|50)\b",
                                 str(inspection.get("text") or ""), re.IGNORECASE)
         if level_match is None:
-            return None
+            return fallback_to_map()
         current_level = int(level_match.group(1))
         for _ in range(50):
             if current_level == desired_level:
@@ -898,23 +908,23 @@ class DirectADBExecutor:
             direction = "+" if current_level < desired_level else "-"
             control = self._best_region(inspection, (direction, "Plus" if direction == "+" else "Minus"))
             if control is None:
-                return None
+                return fallback_to_map()
             inspection = self._tap_verified_region(
                 instance_id, routine, adb_path, adb_serial, inspection, control, taps, stop_event,
             )
             next_match = re.search(r"\b(?:Level|Lv\.?)\s*[:#]?\s*(1[0-9]|[1-9]|[2-4][0-9]|50)\b",
                                    str(inspection.get("text") or ""), re.IGNORECASE)
             if next_match is None:
-                return None
+                return fallback_to_map()
             next_level = int(next_match.group(1))
             if next_level == current_level:
-                return None
+                return fallback_to_map()
             current_level = next_level
         if current_level != desired_level:
-            return None
+            return fallback_to_map()
         search_button = self._best_region(inspection, ("Search",))
         if search_button is None or not self._green_button_region(inspection, search_button):
-            return None
+            return fallback_to_map()
         inspection = self._tap_verified_region(
             instance_id, routine, adb_path, adb_serial, inspection, search_button, taps, stop_event,
         )
