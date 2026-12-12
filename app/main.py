@@ -887,7 +887,21 @@ def start_instance_bot(instance_id: str):
 
 @app.post('/api/instances/{instance_id}/stop-bot')
 def stop_instance_bot(instance_id: str):
-    """Cancel pending work and stop the matching local ADB runtime worker."""
+    """Cancel pending work and stop the local runtime or its active rotation queue."""
+    rotation_queue_stopped = False
+    rotation_state = rotation_scheduler.status()
+    selected_ids = set(str(value) for value in rotation_state.get("instance_ids", []))
+    if rotation_state.get("active") and instance_id in selected_ids:
+        # Rotation uses a shared scheduler thread. Stop that queue before
+        # cancelling tasks, so it cannot advance to another character or
+        # relaunch this slot after an operator requests Stop.
+        rotation_scheduler.stop()
+        rotation_queue_stopped = True
+        with connect() as db:
+            state = db.execute("""SELECT status,emulator_state FROM android_instances
+                WHERE id=?""", (instance_id,)).fetchone()
+        if state and str(state["emulator_state"] or "").lower() != "stopped":
+            raise HTTPException(409, "Character rotation is still stopping safely. No emulator close command was issued; retry Stop after the active action finishes.")
     from .runtime_worker import stop_direct_runtime
     if not stop_direct_runtime(instance_id, timeout=25.0):
         raise HTTPException(409, "The direct ADB worker did not finish its current action; the emulator was not closed.")
@@ -905,10 +919,14 @@ def stop_instance_bot(instance_id: str):
             last_error='Operator stop requested; task lease revoked.'
             WHERE instance_id=? AND status IN ('claimed','running')""", (ts, instance_id)).rowcount
     record_execution_log(instance_id, "Bot Control", "WARN",
-        f"Stop Bot disabled this slot; cancelled {pending} queued task(s) and revoked {active} active lease(s).")
+        f"Stop Bot disabled this slot; cancelled {pending} queued task(s), revoked {active} active lease(s), "
+        + ("and stopped the shared rotation queue." if rotation_queue_stopped else "and stopped its local runtime."))
     return {'instance_id': instance_id, 'cancelled_queued': pending,
-            'revoked_active_leases': active, 'status': 'stopped', 'bot_enabled': False,
-            'message': 'Queued work cancelled and active leases revoked. This does not terminate an external agent process.'}
+            'revoked_active_leases': active, 'rotation_queue_stopped': rotation_queue_stopped,
+            'status': 'stopped', 'bot_enabled': False,
+            'message': ('The shared rotation queue was stopped before pending work was cancelled.'
+                        if rotation_queue_stopped else
+                        'Queued work cancelled and active leases revoked. This does not terminate an external agent process.')}
 
 @app.post('/api/instances/{instance_id}/stop')
 def stop_emulator(instance_id: str):
@@ -925,8 +943,23 @@ def stop_emulator(instance_id: str):
     console = Path(row['console_path'])
     if not console.is_file():
         raise HTTPException(409, 'The owning LDPlayer console executable is missing.')
-    stop_instance_bot(instance_id)
+    stop_result = stop_instance_bot(instance_id)
     harvester.stop(instance_id)
+    with connect() as db:
+        current_state = db.execute("""SELECT status,emulator_state FROM android_instances
+            WHERE id=?""", (instance_id,)).fetchone()
+    if current_state and str(current_state["emulator_state"] or "").lower() == "stopped":
+        record_execution_log(instance_id, 'Emulator Stop', 'SUCCESS',
+            f"Stopped {row['name']} as part of the active rotation shutdown.")
+        return {
+            'instance_id': instance_id,
+            'instance_name': row['name'],
+            'status': 'offline',
+            'emulator_state': 'stopped',
+            'bot_enabled': False,
+            'rotation_queue_stopped': bool(stop_result.get('rotation_queue_stopped')),
+            'message': 'The active rotation was stopped and LDPlayer was already closed cleanly.',
+        }
     try:
         result = run_hidden(
             [str(console), 'quit', '--index', str(int(row['emulator_index']))],
