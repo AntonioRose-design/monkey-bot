@@ -296,15 +296,18 @@ class RotationScheduler:
         due: list[float] = []
         for instance_id in ids:
             with connect() as db:
-                characters = db.execute("""SELECT id FROM instance_characters
-                    WHERE instance_id=? AND include_in_rotation=1 ORDER BY sort_order,id""",
+                characters = db.execute("""SELECT id,include_in_rotation FROM instance_characters
+                    WHERE instance_id=? ORDER BY sort_order,id""",
                     (instance_id,)).fetchall()
                 if characters:
-                    profile_keys = ["character:" + str(item["id"]) for item in characters]
-                    placeholders = ",".join("?" for _ in profile_keys)
-                    rows = db.execute(f"""SELECT last_run_at,cooldown_hours,routine_key
-                        FROM nest_routine_profiles WHERE nest_id IN ({placeholders}) AND enabled=1""",
-                        profile_keys).fetchall()
+                    profile_keys = ["character:" + str(item["id"]) for item in characters if item["include_in_rotation"]]
+                    if profile_keys:
+                        placeholders = ",".join("?" for _ in profile_keys)
+                        rows = db.execute(f"""SELECT last_run_at,cooldown_hours,routine_key
+                            FROM nest_routine_profiles WHERE nest_id IN ({placeholders}) AND enabled=1""",
+                            profile_keys).fetchall()
+                    else:
+                        rows = []
                 else:
                     assignment = db.execute("""SELECT COALESCE(NULLIF(a.account_reference,''),a.id) AS nest_id
                         FROM assignments x JOIN accounts a ON a.id=x.account_id
@@ -484,6 +487,8 @@ class RotationScheduler:
             assignment = db.execute("""SELECT COALESCE(NULLIF(a.account_reference,''),a.id) AS nest_id,a.label
                 FROM assignments x JOIN accounts a ON a.id=x.account_id
                 WHERE x.instance_id=? AND x.released_at IS NULL""", (instance_id,)).fetchone()
+            roster_exists = bool(db.execute("""SELECT 1 FROM instance_characters
+                WHERE instance_id=? LIMIT 1""", (instance_id,)).fetchone())
             characters = [dict(item) for item in db.execute("""SELECT * FROM instance_characters
                 WHERE instance_id=? AND include_in_rotation=1 ORDER BY sort_order,id""",
                 (instance_id,)).fetchall()]
@@ -491,17 +496,20 @@ class RotationScheduler:
             raise RuntimeError("Selected emulator disappeared from the local registry.")
         if row["emulator_engine"] != "LDPlayer" or row["emulator_index"] is None or not row["console_path"]:
             raise RuntimeError("Rotation supports discovered LDPlayer slots only.")
-        multi_character = bool(characters)
+        multi_character = roster_exists
         if multi_character:
             profile_keys = ["character:" + str(item["id"]) for item in characters]
-            profile_key = profile_keys[0]
-            nest_label = f"{len(characters)} selected game character(s)"
-            placeholders = ",".join("?" for _ in profile_keys)
-            with connect() as db:
-                profiles = db.execute(
-                    f"""SELECT * FROM nest_routine_profiles
-                        WHERE nest_id IN ({placeholders}) AND enabled=1""", profile_keys,
-                ).fetchall()
+            profile_key = profile_keys[0] if profile_keys else "__no_character_selected__"
+            nest_label = f"{len(characters)} selected game character(s)" if characters else "No characters selected for rotation"
+            if profile_keys:
+                placeholders = ",".join("?" for _ in profile_keys)
+                with connect() as db:
+                    profiles = db.execute(
+                        f"""SELECT * FROM nest_routine_profiles
+                            WHERE nest_id IN ({placeholders}) AND enabled=1""", profile_keys,
+                    ).fetchall()
+            else:
+                profiles = []
         else:
             profile_keys = [assignment["nest_id"] if assignment else "instance:" + instance_id]
             profile_key = profile_keys[0]
