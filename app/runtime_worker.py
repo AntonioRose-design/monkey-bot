@@ -125,7 +125,15 @@ def enqueue_due_tasks(current=None):
             active=db.execute("SELECT id FROM automation_tasks WHERE nest_id=? AND routine_key=? AND status IN ('queued','claimed','running') LIMIT 1",
                 (profile["nest_id"],profile["routine_key"])).fetchone()
             if active:continue
-            if str(profile["nest_id"]).startswith("instance:"):
+            if str(profile["nest_id"]).startswith("character:"):
+                character_id=str(profile["nest_id"])[len("character:"):]
+                instance=db.execute("""SELECT i.id FROM instance_characters c
+                    JOIN android_instances i ON i.id=c.instance_id
+                    JOIN network_guard_states ng ON ng.instance_id=i.id AND ng.connected=1 AND ng.checked_at>=?
+                    WHERE c.id=? AND c.include_in_rotation=1 AND c.is_active=1
+                      AND i.emulator_engine='LDPlayer' AND i.status='online' AND i.bot_enabled=1
+                    LIMIT 1""",(fresh_after,character_id)).fetchone()
+            elif str(profile["nest_id"]).startswith("instance:"):
                 instance_id=str(profile["nest_id"])[len("instance:"):]
                 instance=db.execute("""SELECT i.id FROM android_instances i
                     JOIN network_guard_states ng ON ng.instance_id=i.id AND ng.connected=1 AND ng.checked_at>=?
@@ -2644,10 +2652,15 @@ class DirectRuntimeManager:
                 with connect() as db:
                     instance = db.execute("SELECT bot_enabled,status FROM android_instances WHERE id=?",
                                           (instance_id,)).fetchone()
+                    active_character = db.execute("""SELECT id FROM instance_characters
+                        WHERE instance_id=? AND is_active=1 AND include_in_rotation=1
+                        ORDER BY sort_order LIMIT 1""", (instance_id,)).fetchone()
                     assignment = db.execute("""SELECT COALESCE(NULLIF(a.account_reference,''),a.id) AS nest_id
                         FROM assignments x JOIN accounts a ON a.id=x.account_id
                         WHERE x.instance_id=? AND x.released_at IS NULL LIMIT 1""", (instance_id,)).fetchone()
-                    nest_id = assignment["nest_id"] if assignment else "instance:" + instance_id
+                    nest_id = ("character:"+active_character["id"]) if active_character else (
+                        assignment["nest_id"] if assignment else "instance:" + instance_id
+                    )
                     rules = _execution_rules_for_nest(db, nest_id)
                     local_now = datetime.now().astimezone()
                     sleep_active = _sleep_window_active(rules, local_now)
@@ -2693,8 +2706,8 @@ class DirectRuntimeManager:
                         candidates = []
                     else:
                         candidates = db.execute("""SELECT id,routine_key,nest_id,created_at FROM automation_tasks
-                            WHERE instance_id=? AND status='queued' AND available_at<=?""",
-                            (instance_id, datetime.now(timezone.utc).isoformat())).fetchall()
+                            WHERE instance_id=? AND nest_id=? AND status='queued' AND available_at<=?""",
+                            (instance_id, nest_id, datetime.now(timezone.utc).isoformat())).fetchall()
                     if candidates:
                         order = routine_order_for_profile(db, nest_id)
                         rank = {key: index for index, key in enumerate(order)}
