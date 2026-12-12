@@ -2992,10 +2992,10 @@ class DirectADBExecutor:
                 raise RuntimeError("Bazaar — Resource Transport Caravan: exact Main Nest name appears more than once; destination is ambiguous.")
             if exact_members:
                 if coords:
-                    coordinate_pattern=r"(?<!\\d)"+re.escape(re.sub(r"\\s+","",coords))+r"(?!\\d)"
+                    coordinate_pattern=r"(?<!\d)"+re.escape(re.sub(r"\s+","",coords))+r"(?!\d)"
                     coordinate_regions=[
                         item for item in inspection.get("regions",[])
-                        if re.search(coordinate_pattern,re.sub(r"\\s+","",str(item.get("label") or "")))
+                        if re.search(coordinate_pattern,re.sub(r"\s+","",str(item.get("label") or "")))
                     ]
                     if len(coordinate_regions)!=1:
                         raise RuntimeError("Bazaar: optional Main Nest coordinates were not uniquely OCR-confirmed in the Alliance Member list.")
