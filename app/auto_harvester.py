@@ -217,12 +217,12 @@ def canonical_button_label(value: str) -> str | None:
     raw = str(value or "").strip()
     normalized = re.sub(r"[^a-z0-9]", "", raw.casefold())
     resource_price = re.fullmatch(
-        r"([0-9][0-9,.]*(?:\\s*[KMB])?)\\s*(Food|Leaf|Water|Fungus|Fungi)",
+        r"([0-9][0-9,.]*(?:\s*[KMB])?)\s*(Food|Leaf|Water|Fungus|Fungi)",
         raw, re.IGNORECASE,
     )
     if resource_price:
         return "Resource Price: " + resource_price.group(1).strip() + " " + resource_price.group(2).title()
-    if re.search(r"(?:💎|diamond).{0,30}boost\\s+output|boost\\s+output.{0,30}(?:💎|diamond)", raw, re.IGNORECASE):
+    if re.search(r"(?:💎|diamond).{0,30}boost\s+output|boost\s+output.{0,30}(?:💎|diamond)", raw, re.IGNORECASE):
         return "Spend Block"
     if normalized in {"buybox", "buyboxx1"}:
         return "Buy Box"
