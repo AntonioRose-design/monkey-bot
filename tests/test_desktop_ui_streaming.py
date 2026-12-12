@@ -12,6 +12,16 @@ class DesktopStreamingUiTests(unittest.TestCase):
         self.assertNotIn("byId('logs').innerHTML", renderer)
         self.assertIn("renderedLogKeys.has(logEntryKey(item))", renderer)
 
+    def test_matrix_order_controls_and_fast_vision_polling_are_present(self):
+        source=(Path(__file__).resolve().parents[1]/"app"/"static"/"index.html").read_text(encoding="utf-8")
+        self.assertIn("Sort Enabled to Top",source)
+        self.assertIn("Save as Global Default",source)
+        self.assertIn("data-order-top",source)
+        self.assertIn("data-drag-handle",source)
+        self.assertIn("/screen?mode=fast",source)
+        self.assertIn("refreshScreen()},400)",source)
+        self.assertIn("Save Rules as Global Defaults",source)
+
     def test_manual_scroll_pauses_auto_scroll_and_bottom_reenables_it(self):
         source = (Path(__file__).resolve().parents[1] / "app" / "static" / "index.html").read_text(encoding="utf-8")
         self.assertIn("distance>32&&autoScrollEnabled", source)

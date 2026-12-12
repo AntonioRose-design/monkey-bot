@@ -7,7 +7,8 @@ class DashboardHealthRefreshTests(unittest.TestCase):
         html = (Path(__file__).parents[1] / "app" / "static" / "index.html").read_text(encoding="utf-8")
         self.assertIn('id="refreshAll"', html)
         self.assertIn("async function refreshScreen()", html)
-        self.assertIn("setInterval(function(){refreshScreen()},1500)", html)
+        self.assertIn("setInterval(function(){refreshScreen()},400)", html)
+        self.assertIn("/screen?mode=fast", html)
         self.assertIn("setInterval(function(){refreshLogs();updateHarvesterStatus()},2000)", html)
         self.assertIn("fleetTimer=setInterval(function(){refreshFleet().catch(function(){});refreshRotationStatus()},6000)", html)
         self.assertIn("rotationTimer=setInterval(function(){refreshRotationStatus()},2000)", html)
@@ -20,7 +21,8 @@ class DashboardHealthRefreshTests(unittest.TestCase):
         self.assertIn("fleet-note", html)
         self.assertIn("item.adb_message", html)
         self.assertIn("emulator_engine==='LDPlayer'", html)
-        self.assertIn("Routine automation is currently limited to LDPlayer", html)
+        self.assertIn("Direct routine automation remains available for LDPlayer slots only", html)
+        self.assertIn("Auto-Capture & Learn is currently supported for LDPlayer slots only", html)
 
     def test_desktop_polling_requires_session_token_and_visible_window(self):
         html = (Path(__file__).parents[1] / "app" / "static" / "index.html").read_text(encoding="utf-8")

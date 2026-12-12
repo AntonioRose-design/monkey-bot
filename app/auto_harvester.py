@@ -223,6 +223,7 @@ MAX_SCREEN_LAYOUTS = 500
 MAX_BUTTON_TEMPLATES = 1500
 MAX_HARVEST_LIBRARY_BYTES = 256 * 1024 * 1024
 SCREEN_DEDUP_HAMMING_DISTANCE = 24
+OCR_TRIGGER_HAMMING_DISTANCE = 12
 SCREEN_DEDUP_OCR_WINDOW_SECONDS = 20.0
 
 
@@ -301,6 +302,7 @@ class _Worker:
     buttons_harvested: int = 0
     last_capture_at: str | None = None
     last_fingerprint: str | None = None
+    last_seen_fingerprint: str | None = None
     last_error: str | None = None
     ocr_status: str = "not_checked"
     adb_serial: str | None = None
@@ -853,6 +855,7 @@ class AutoHarvester:
         png_bytes: bytes,
         regions_override: list[dict[str, Any]] | None = None,
         ocr_status_override: str | None = None,
+        force_ocr: bool = False,
     ) -> dict[str, Any] | None:
         from io import BytesIO
 
@@ -865,7 +868,7 @@ class AutoHarvester:
 
         fingerprint = _fingerprint(image)
         with self._lock:
-            if any(
+            if not force_ocr and any(
                 _hamming_distance(fingerprint, known) <= SCREEN_DEDUP_HAMMING_DISTANCE
                 for known in self._known_screen_hashes
             ):
@@ -891,7 +894,7 @@ class AutoHarvester:
             ]
             for labels in expired_labels:
                 self._known_ocr_label_sets.pop(labels, None)
-            if any(
+            if not force_ocr and any(
                 _hamming_distance(fingerprint, known) <= SCREEN_DEDUP_HAMMING_DISTANCE
                 for known in self._known_screen_hashes
             ):
@@ -1029,7 +1032,24 @@ class AutoHarvester:
                     )
                 try:
                     png = self._capture_png(worker.adb_path, serial)
-                    result = self._process_frame(worker.instance_id, png)
+                    from io import BytesIO
+                    with Image.open(BytesIO(png)) as opened:
+                        opened.load()
+                        live_image=opened.convert("RGB")
+                    fingerprint=_fingerprint(live_image)
+                    previous=worker.last_seen_fingerprint
+                    shifted=(previous is None or _hamming_distance(fingerprint,previous)>OCR_TRIGGER_HAMMING_DISTANCE)
+                    active_task=False
+                    try:
+                        from .database import connect
+                        with connect() as db:
+                            active_task=bool(db.execute("SELECT id FROM automation_tasks WHERE instance_id=? AND status IN ('claimed','running') LIMIT 1",(worker.instance_id,)).fetchone())
+                    except Exception:
+                        active_task=False
+                    explorer=self._explorers.get(worker.instance_id)
+                    active_explore=bool(explorer and explorer.thread and explorer.thread.is_alive())
+                    worker.last_seen_fingerprint=fingerprint
+                    result=self._process_frame(worker.instance_id,png,force_ocr=True) if (shifted or active_task or active_explore) else None
                     if result:
                         record_execution_log(
                             worker.instance_id,

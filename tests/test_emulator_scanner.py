@@ -14,7 +14,7 @@ from app.emulator_scanner import (
     capture_ldplayer_screen,
     _config_instance_index, _config_instance_name, _ldplayer_installation_records,
     _read_bluestacks_conf, read_ldplayer_adb_status, ldplayer_expected_adb_serials,
-    resolve_ldplayer_adb_serial,
+    resolve_ldplayer_adb_serial, resolve_tcp_adb_serial,
 )
 
 

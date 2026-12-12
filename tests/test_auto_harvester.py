@@ -10,7 +10,7 @@ from unittest.mock import patch
 from PIL import Image, ImageDraw
 
 from app.auto_harvester import (
-    AutoHarvester, SCREEN_DEDUP_HAMMING_DISTANCE, SCREEN_DEDUP_OCR_WINDOW_SECONDS,
+    AutoHarvester, SCREEN_DEDUP_HAMMING_DISTANCE, OCR_TRIGGER_HAMMING_DISTANCE, SCREEN_DEDUP_OCR_WINDOW_SECONDS,
     _Worker, _fingerprint, _hamming_distance, canonical_button_label,
 )
 
@@ -40,6 +40,23 @@ class AutoHarvesterTests(unittest.TestCase):
     def test_colony_screen_deduplication_uses_requested_thresholds(self):
         self.assertEqual(SCREEN_DEDUP_HAMMING_DISTANCE, 24)
         self.assertEqual(SCREEN_DEDUP_OCR_WINDOW_SECONDS, 20.0)
+
+    def test_ocr_is_only_retriggered_for_hash_shift_over_12_or_forced_active_work(self):
+        self.assertEqual(OCR_TRIGGER_HAMMING_DISTANCE,12)
+        with tempfile.TemporaryDirectory() as folder:
+            harvester=AutoHarvester(Path(folder))
+            worker=_Worker("instance-active","adb.exe",5555,2.0)
+            harvester._workers[worker.instance_id]=worker
+            labels=["Claim"]
+            def regions(_image):
+                return ([{"label":labels[0],"left":300,"top":180,"width":70,"height":30,"confidence":95.0}],"available")
+            harvester._ocr_regions=regions
+            first=harvester._process_frame(worker.instance_id,png_bytes(),force_ocr=True)
+            self.assertIsNotNone(first)
+            labels[0]="Close X"
+            second=harvester._process_frame(worker.instance_id,png_bytes(),force_ocr=True)
+            self.assertIsNotNone(second)
+            self.assertEqual(second["buttons"][0]["label"],"Close X")
 
     def test_canonical_button_labels_match_only_supported_game_actions(self):
         expected = {
