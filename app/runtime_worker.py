@@ -4313,7 +4313,7 @@ class DirectRuntimeManager:
                     if sleep_active:
                         candidates = []
                     else:
-                        candidates = db.execute("""SELECT id,routine_key,nest_id,created_at FROM automation_tasks
+                        candidates = db.execute("""SELECT id,routine_key,nest_id,created_at,payload_json FROM automation_tasks
                             WHERE instance_id=? AND nest_id=? AND status='queued' AND available_at<=?""",
                             (instance_id, nest_id, datetime.now(timezone.utc).isoformat())).fetchall()
                     if candidates:
