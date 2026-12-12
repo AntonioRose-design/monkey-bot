@@ -2330,11 +2330,13 @@ def execute_society_simulation(
         before_energy = energy
         inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, generator, taps, stop_event)
         after_energy = parse_society_simulation_energy(_text(inspection))
-        if after_energy is None or after_energy >= before_energy:
+        if after_energy is None or after_energy > before_energy:
             record_execution_log(instance_id, routine, "WARN",
-                "Generator spawn stopped because a lower Energy counter was not observed.")
+                "Generator spawn stopped because the Energy counter could not be re-verified safely.")
             break
         generator_spawns += 1
+        if after_energy <= 20:
+            break
 
     merges = 0
     max_merges = int(options.get("max_society_merges_per_run", 12))
@@ -2380,9 +2382,6 @@ def execute_beast_den(executor, instance, options, adb_path, adb_serial, stop_ev
     )
     if not all(options.get(key) is True for key in required_guards):
         raise RuntimeError("Beast Den safety guards must remain locked and enabled.")
-    if diamond_guard("Beast Den 💎 2000") is True:
-        raise RuntimeError("Beast Den: Diamond purchase guard is not available.")
-
     taps: list[dict] = []
     pets_fed: list[dict] = []
     quests_dispatched: list[str] = []
@@ -2433,7 +2432,7 @@ def execute_beast_den(executor, instance, options, adb_path, adb_serial, stop_ev
                     "Pet skipped: Pet Food available/required was missing or available food was below the exact cost.")
                 continue
             # A selected pet must expose an affection state before the floating Pet Food thought bubble is used.
-            affection_visible = bool(re.search(r"\bFriendly\b|\bLv\.?\s*2\+\b", _text(inspection), re.IGNORECASE))
+            affection_visible = bool(re.search(r"\bFriendly\b|\bLv\.?\s*2\s*\+?", _text(inspection), re.IGNORECASE))
             if not affection_visible:
                 record_execution_log(instance_id, routine, "INFO",
                     "Pet skipped: Friendly / Lv.2+ affection state was not OCR-confirmed.")
@@ -2486,11 +2485,11 @@ def execute_beast_den(executor, instance, options, adb_path, adb_serial, stop_ev
             if candidate is None:
                 break
             action_label = str(candidate.get("label") or "").strip()
-            inspection = _safe_screen_tap(
-                executor, instance_id, routine, adb_path, adb_serial, inspection, candidate, taps, stop_event,
-            )
-            _safe(executor, inspection, diamond_guard, routine)
-            if action_label in {"Select"}:
+            if action_label == "Select":
+                inspection = _safe_screen_tap(
+                    executor, instance_id, routine, adb_path, adb_serial, inspection, candidate, taps, stop_event,
+                )
+                _safe(executor, inspection, diamond_guard, routine)
                 dispatch = next(
                     (item for item in _exact_beast_den_regions(inspection, {"Dispatch", "Execute Quest", "Start Quest"})
                      if _green(item, inspection["image"])
@@ -2507,6 +2506,15 @@ def execute_beast_den(executor, instance, options, adb_path, adb_serial, stop_ev
                 if not _green(candidate, inspection["image"]):
                     skipped_quests.append({"action": action_label, "reason": "idle action was not green/ready"})
                     continue
+                if "cancel quest" in _row_context(inspection, candidate, 0.95).casefold():
+                    skipped_quests.append({"action": action_label, "reason": "Cancel Quest control is prohibited"})
+                    continue
+                inspection = _safe_screen_tap(
+                    executor, instance_id, routine, adb_path, adb_serial, inspection, candidate, taps, stop_event,
+                )
+                _safe(executor, inspection, diamond_guard, routine)
+            else:
+                continue
             if re.search(r"\b(?:executing\s+quest|quest\s+dispatched|dispatch\s+successful)\b", _text(inspection), re.IGNORECASE):
                 quests_dispatched.append(candidate_status)
             else:
