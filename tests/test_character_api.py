@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -133,6 +134,31 @@ class CharacterRosterApiTests(unittest.TestCase):
         self.assertFalse(current[0]["include_in_rotation"])
         self.assertEqual(current[0]["queen_level"], 16)
         self.assertNotIn(second_id, [item["id"] for item in current])
+
+    def test_launch_and_run_uses_ordered_character_scheduler_for_saved_roster(self):
+        instance_id, _console = self._instance()
+        self._seed_character(instance_id, "S374 State", "Launch Character", 0, True)
+        timestamp = datetime.now(timezone.utc).isoformat()
+        with connect() as db:
+            db.execute("""INSERT INTO network_guard_states
+                (instance_id,connected,details,checked_at,updated_at)
+                VALUES(?,1,'verified by test',?,?)""",
+                (instance_id, timestamp, timestamp))
+
+        with patch("app.main.refresh_direct_pc_states", return_value={"connected": True}), \\
+             patch("app.main.rotation_scheduler.status", return_value={
+                 "active": False, "slots": [], "instance_ids": [],
+             }), \\
+             patch("app.main.rotation_scheduler.start", return_value={
+                 "active": True, "instance_ids": [instance_id], "slots": [],
+             }) as start_rotation:
+            response = self.client.post(f"/api/instances/{instance_id}/start-bot")
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()["character_rotation"])
+        self.assertEqual(response.json()["character_count"], 1)
+        self.assertIn("top-to-bottom", response.json()["message"])
+        start_rotation.assert_called_once_with([instance_id], max_concurrent_slots=1)
 
     def test_character_profiles_clone_between_characters_without_sharing_scope(self):
         instance_id, _console = self._instance()
