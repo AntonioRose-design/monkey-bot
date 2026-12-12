@@ -890,7 +890,11 @@ def stop_instance_bot(instance_id: str):
     """Cancel pending work and stop the local runtime or its active rotation queue."""
     rotation_queue_stopped = False
     rotation_state = rotation_scheduler.status()
-    selected_ids = set(str(value) for value in rotation_state.get("instance_ids", []))
+    selected_ids = {
+        str(item.get("instance_id"))
+        for item in rotation_state.get("slots", [])
+        if item.get("instance_id")
+    }
     if rotation_state.get("active") and instance_id in selected_ids:
         # Rotation uses a shared scheduler thread. Stop that queue before
         # cancelling tasks, so it cannot advance to another character or
