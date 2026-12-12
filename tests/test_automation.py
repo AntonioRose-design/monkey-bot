@@ -203,10 +203,11 @@ class AutomationTests(unittest.TestCase):
             safe_options("heal_wounded", {"auto_use_bag_resource_boxes": False})
 
     def test_ant_legion_exact_building_catalog_and_zero_diamond_guards(self):
-        self.assertEqual(len(BUILDING_UPGRADE_TARGETS), 35)
-        self.assertEqual(len(set(BUILDING_UPGRADE_TARGETS)), 35)
+        self.assertEqual(len(BUILDING_UPGRADE_TARGETS), 36)
+        self.assertEqual(len(set(BUILDING_UPGRADE_TARGETS)), 36)
         self.assertIn("Vault", BUILDING_UPGRADE_TARGETS)
         self.assertIn("Bazaar", BUILDING_UPGRADE_TARGETS)
+        self.assertIn("Odyssey", BUILDING_UPGRADE_TARGETS)
         self.assertIn("Insect Farm", BUILDING_UPGRADE_TARGETS)
         self.assertIn("Mechanical Scorpion", BUILDING_UPGRADE_TARGETS)
         self.assertIn("Beast Den", BUILDING_UPGRADE_TARGETS)
@@ -659,7 +660,7 @@ class AutomationTests(unittest.TestCase):
             self.assertEqual(result.status_code,422,rules)
 
     def test_new_routine_guardrails_cannot_be_disabled(self):
-        for key,opts in (("snail",{"avoid_premium_purchases":False}),("peanut",{"block_paid_actions":False}),("pheromone",{"respect_daily_cap":False}),("dark_cavern",{"skip_checkbox_required":False}),("in_game_quiz",{"verified_answer_lookup_only":False})):
+        for key,opts in (("snail",{"avoid_premium_purchases":False}),("peanut",{"block_paid_actions":False}),("pheromone",{"block_diamond_spend":False}),("dark_cavern",{"skip_checkbox_required":False}),("in_game_quiz",{"verified_answer_lookup_only":False})):
             result=self.set_rule(key,opts)
             self.assertEqual(result.status_code,422,key)
     def test_tile_guard_cannot_be_disabled(self):
