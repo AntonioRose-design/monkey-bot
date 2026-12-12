@@ -1931,14 +1931,19 @@ class DirectADBExecutor:
         routine = CATALOG["talents"][0]
         taps: list[dict] = []
         inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
-        if not re.search(r"talent|preset", str(inspection.get("text") or ""), re.IGNORECASE):
-            more = self._best_region(inspection, ("More",))
-            if more is not None:
-                inspection = self._tap_verified_region(
-                    instance_id, routine, adb_path, adb_serial, inspection, more, taps, stop_event,
-                )
-        if not re.search(r"talent|preset", str(inspection.get("text") or ""), re.IGNORECASE):
+        # The nest HUD can itself contain a "Talents" menu label. Treat the screen as
+        # the preset page only when the requested tree row is actually present.
+        target_actions = ("Activate", "Use", "Select", "Active", "Selected", "Current")
+        on_target_page = self._find_same_row_action(inspection, (target,), target_actions) is not None
+        if not on_target_page:
             talent = self._best_region(inspection, ("Talents", "Talent"))
+            if talent is None:
+                more = self._best_region(inspection, ("More",))
+                if more is not None:
+                    inspection = self._tap_verified_region(
+                        instance_id, routine, adb_path, adb_serial, inspection, more, taps, stop_event,
+                    )
+                    talent = self._best_region(inspection, ("Talents", "Talent"))
             if talent is None:
                 raise RuntimeError("Talent auto-switch paused: no OCR-confirmed Talents menu control was visible.")
             inspection = self._tap_verified_region(
