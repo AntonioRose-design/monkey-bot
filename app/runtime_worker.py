@@ -1675,6 +1675,60 @@ class DirectADBExecutor:
             "taps":[],
         }
 
+    def _execute_supply_caravan(
+        self, task: dict, instance: dict, options: dict,
+        adb_path: str, adb_serial: str,
+    ) -> dict:
+        """Validate surplus/idle-queue preconditions without guessing transport UI taps."""
+        instance_id=str(instance["id"])
+        if options.get("strict_zero_diamond_spend") is not True:
+            raise RuntimeError("Supply Caravan is hard-locked to zero Diamond spending.")
+        if options.get("require_idle_march_queue") is not True:
+            raise RuntimeError("Supply Caravan requires a verified idle march queue.")
+        target=str(options.get("target_main_nest_name") or "").strip()
+        coords=str(options.get("target_main_nest_coords") or "").strip()
+        if not target or not re.fullmatch(r"\d{1,3}\s*,\s*\d{1,3}",coords):
+            raise RuntimeError("Configure the Main Nest name and exact X,Y coordinates before enabling Supply Caravan.")
+        inspection=self._capture_inspection(instance_id,adb_path,adb_serial)
+        text=str(inspection.get("text") or "")
+        if has_diamond_purchase_prompt(text):
+            raise RuntimeError("HARD BLOCK: Diamond/premium surface detected; Supply Caravan stopped.")
+        from .farm_ledger import parse_farm_ocr
+        readings=parse_farm_ocr(text)
+        floors={
+            "food":int(options["keep_food"]),
+            "leaf":int(options["keep_leaf"]),
+            "water":int(options["keep_water"]),
+            "fungus":int(options["keep_fungus"]),
+        }
+        missing=[resource for resource in floors if readings.get(resource) is None]
+        if missing:
+            raise RuntimeError("Supply Caravan needs fresh OCR totals for: "+", ".join(missing)+".")
+        surplus={
+            resource:max(0,int(readings[resource])-floor)
+            for resource,floor in floors.items()
+        }
+        if not any(surplus.values()):
+            return {
+                "executor":"windows_adb_supply_caravan_guard",
+                "verified":True,
+                "dispatched":False,
+                "reason":"All resource balances are at or below their reserve floors.",
+                "surplus":surplus,
+                "tap_count":0,
+                "taps":[],
+            }
+        # The active game build's troop transport selection, resource amount
+        # fields, and destination confirmation have not been safely learned yet.
+        # Never infer their coordinates or reuse a Gather/March control.
+        record_execution_log(instance_id,"Supply Caravan","WARN",
+            f"Verified surplus for {target} at {coords}, but no validated Transport → destination → amount confirmation path is available. No march was sent and no Diamonds were spent.")
+        raise RuntimeError(
+            "Supply Caravan found surplus but blocked dispatch: the Transport destination, "
+            "resource amount fields, and final Send confirmation must be OCR-verified for this game build. "
+            "No tap or Diamond spend was attempted."
+        )
+
     def _execute_train_ants(
         self, task: dict, instance: dict, options: dict, stop_event,
         adb_path: str, adb_serial: str,
@@ -1773,6 +1827,8 @@ class DirectADBExecutor:
             return self._execute_daily_quest(task, instance, options, stop_event, adb_path, adb_serial)
         if routine_key == "train_ants":
             return self._execute_train_ants(task, instance, options, stop_event, adb_path, adb_serial)
+        if routine_key == "supply_caravan":
+            return self._execute_supply_caravan(task, instance, options, adb_path, adb_serial)
         if routine_key == "arena":
             return self._execute_arena(task, instance, options, stop_event, adb_path, adb_serial)
         if routine_key == "in_game_quiz":
