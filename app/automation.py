@@ -243,6 +243,7 @@ DEFAULT_EXECUTION_RULES={
     "fatigue_micro_breaks":{"enabled":True,"min_active_minutes":45,"max_active_minutes":75,"min_rest_minutes":3,"max_rest_minutes":8},
     "rotation_limits":{"max_minutes":30,"smart_fast_rotate":True},
     "pre_sleep_sweep":{"enabled":True,"lead_minutes":5},
+    "sync_colony_action_phase":False,
 }
 
 def safe_execution_rules(supplied):
@@ -287,7 +288,7 @@ def safe_execution_rules(supplied):
         pacing[field]=float(value)
     if pacing["min_seconds"]>pacing["max_seconds"]:
         raise HTTPException(422,"action_pacing.min_seconds cannot exceed max_seconds")
-    for key in ("auto_dismiss_popups_and_reconnect","block_all_diamond_confirmation_prompts","strict_occupied_tile_guard"):
+    for key in ("auto_dismiss_popups_and_reconnect","block_all_diamond_confirmation_prompts","strict_occupied_tile_guard","sync_colony_action_phase"):
         if not isinstance(merged[key],bool):
             raise HTTPException(422,key+" must be boolean")
     if merged["block_all_diamond_confirmation_prompts"] is not True:
