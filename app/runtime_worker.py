@@ -2208,55 +2208,226 @@ class DirectADBExecutor:
         self, task: dict, instance: dict, options: dict,
         adb_path: str, adb_serial: str,
     ) -> dict:
-        """Validate surplus/idle-queue preconditions without guessing transport UI taps."""
-        instance_id=str(instance["id"])
+        """Send only verified Bazaar surplus to an exact configured Main Nest."""
+        instance_id = str(instance["id"])
+        routine = "Supply Caravan"
         if options.get("strict_zero_diamond_spend") is not True:
             raise RuntimeError("Supply Caravan is hard-locked to zero Diamond spending.")
         if options.get("require_idle_march_queue") is not True:
             raise RuntimeError("Supply Caravan requires a verified idle march queue.")
-        target=str(options.get("target_main_nest_name") or "").strip()
-        coords=str(options.get("target_main_nest_coords") or "").strip()
-        if not target or not re.fullmatch(r"\d{1,3}\s*,\s*\d{1,3}",coords):
-            raise RuntimeError("Configure the Main Nest name and exact X,Y coordinates before enabling Supply Caravan.")
-        inspection=self._capture_inspection(instance_id,adb_path,adb_serial)
-        text=str(inspection.get("text") or "")
-        if has_diamond_purchase_prompt(text):
+        target = str(options.get("target_main_nest_name") or "").strip()
+        coords = str(options.get("target_main_nest_coords") or "").strip()
+        if not target:
+            raise RuntimeError("Configure the exact Main Nest name before enabling Supply Caravan.")
+        if coords and not re.fullmatch(r"\d{1,3}\s*,\s*\d{1,3}", coords):
+            raise RuntimeError("Supply Caravan optional coordinates must use exact X,Y format.")
+
+        # Preflight current balances and an entirely idle march queue before
+        # entering Bazaar. Missing OCR never defaults to zero.
+        hud = self._capture_inspection(instance_id, adb_path, adb_serial)
+        hud_text = str(hud.get("text") or "")
+        if has_diamond_purchase_prompt(hud_text):
             raise RuntimeError("HARD BLOCK: Diamond/premium surface detected; Supply Caravan stopped.")
         from .farm_ledger import parse_farm_ocr
-        readings=parse_farm_ocr(text)
-        floors={
-            "food":int(options["keep_food"]),
-            "leaf":int(options["keep_leaf"]),
-            "water":int(options["keep_water"]),
-            "fungus":int(options["keep_fungus"]),
+        from .gameplay_suite import parse_march_queue
+        readings = parse_farm_ocr(hud_text)
+        queue = parse_march_queue(hud_text)
+        if queue is None:
+            raise RuntimeError("Supply Caravan requires a live OCR March Queue counter (X/5).")
+        if queue["active_marches"] != 0 or queue["available_marches"] != queue["max_marches"]:
+            raise RuntimeError(
+                f"Supply Caravan paused: March Queue is {queue['active_marches']}/{queue['max_marches']}; "
+                "all march slots must be idle before transport."
+            )
+        floors = {
+            "food": int(options["keep_food"]),
+            "leaf": int(options["keep_leaf"]),
+            "water": int(options["keep_water"]),
+            "fungus": int(options["keep_fungus"]),
         }
-        missing=[resource for resource in floors if readings.get(resource) is None]
+        missing = [resource for resource in floors if readings.get(resource) is None]
         if missing:
-            raise RuntimeError("Supply Caravan needs fresh OCR totals for: "+", ".join(missing)+".")
-        surplus={
-            resource:max(0,int(readings[resource])-floor)
-            for resource,floor in floors.items()
-        }
+            raise RuntimeError("Supply Caravan needs fresh OCR totals for: " + ", ".join(missing) + ".")
+        balances = {resource: int(readings[resource]) for resource in floors}
+        surplus = {resource: max(0, balances[resource] - floors[resource]) for resource in floors}
         if not any(surplus.values()):
             return {
-                "executor":"windows_adb_supply_caravan_guard",
-                "verified":True,
-                "dispatched":False,
-                "reason":"All resource balances are at or below their reserve floors.",
-                "surplus":surplus,
-                "tap_count":0,
-                "taps":[],
+                "executor": "windows_adb_bazaar_supply_caravan",
+                "verified": True,
+                "dispatched": False,
+                "reason": "All resource balances are at or below their reserve floors.",
+                "surplus": surplus,
+                "tap_count": 0,
+                "taps": [],
+                "diamond_spend": 0,
             }
-        # The active game build's troop transport selection, resource amount
-        # fields, and destination confirmation have not been safely learned yet.
-        # Never infer their coordinates or reuse a Gather/March control.
-        record_execution_log(instance_id,"Supply Caravan","WARN",
-            f"Verified surplus for {target} at {coords}, but no validated Transport → destination → amount confirmation path is available. No march was sent and no Diamonds were spent.")
-        raise RuntimeError(
-            "Supply Caravan found surplus but blocked dispatch: the Transport destination, "
-            "resource amount fields, and final Send confirmation must be OCR-verified for this game build. "
-            "No tap or Diamond spend was attempted."
+
+        taps: list[dict] = []
+        inspection = self._navigate_to_building(
+            instance_id, routine, adb_path, adb_serial, "Bazaar", taps, None,
         )
+        if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+            raise RuntimeError("HARD BLOCK: Bazaar displayed a Diamond/premium purchase surface.")
+        terms = parse_bazaar_transport_terms(str(inspection.get("text") or ""))
+        if terms is None:
+            raise RuntimeError("Bazaar must visibly show both Transport Cap and Transport Fee %; transport blocked.")
+        cap = int(terms["transport_cap"])
+        fee = float(terms["transport_fee_percent"])
+        transport_resources = self._best_region(inspection, ("Transport Resources",))
+        if (
+            transport_resources is None
+            or not self._green_button_region(inspection, transport_resources)
+            or self._bazaar_row_center(transport_resources)[0] < inspection["image"].width * 0.55
+            or self._bazaar_row_center(transport_resources)[1] < inspection["image"].height * 0.55
+        ):
+            raise RuntimeError("Bazaar: green bottom-right Transport Resources button was not verified.")
+        inspection = self._tap_verified_region(
+            instance_id, routine, adb_path, adb_serial, inspection,
+            transport_resources, taps, None,
+        )
+        if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+            raise RuntimeError("HARD BLOCK: transport chooser exposed a Diamond/premium surface.")
+
+        # The target member must be an exact name match, not a partial OCR match.
+        name_key = re.sub(r"\s+", " ", target).strip().casefold()
+        if not any(
+            re.sub(r"\s+", " ", str(item.get("label") or "")).strip().casefold() == name_key
+            for item in inspection.get("regions", [])
+        ):
+            member_tab = self._best_region(inspection, ("Alliance Member",))
+            if member_tab is not None:
+                inspection = self._tap_verified_region(
+                    instance_id, routine, adb_path, adb_serial, inspection,
+                    member_tab, taps, None,
+                )
+        destination_transport = None
+        destination_pages = 0
+        while destination_pages < 20:
+            exact_members = [
+                item for item in inspection.get("regions", [])
+                if re.sub(r"\s+", " ", str(item.get("label") or "")).strip().casefold() == name_key
+            ]
+            if len(exact_members) > 1:
+                raise RuntimeError("Supply Caravan: exact Main Nest name appears more than once; destination is ambiguous.")
+            if exact_members:
+                destination_transport = self._find_same_row_action(
+                    inspection, (str(exact_members[0].get("label") or ""),), ("Transport",),
+                )
+                if (
+                    destination_transport is None
+                    or not self._green_button_region(inspection, destination_transport)
+                    or self._bazaar_row_center(destination_transport)[0] < inspection["image"].width * 0.55
+                ):
+                    raise RuntimeError("Supply Caravan: target ally's same-row green Transport button was not verified.")
+                break
+            scrolled = self._safe_swipe_page(instance_id, routine, adb_path, adb_serial, inspection, None)
+            if scrolled is None:
+                break
+            inspection = scrolled
+            destination_pages += 1
+            if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+                raise RuntimeError("HARD BLOCK: a Diamond/premium surface appeared while paging Alliance Members.")
+        if destination_transport is None:
+            raise RuntimeError(f"Supply Caravan: exact Main Nest '{target}' was not found in the Alliance Member list.")
+        inspection = self._tap_verified_region(
+            instance_id, routine, adb_path, adb_serial, inspection,
+            destination_transport, taps, None,
+        )
+        if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+            raise RuntimeError("HARD BLOCK: target transport screen exposed a Diamond/premium surface.")
+        if not re.search(re.escape(target), str(inspection.get("text") or ""), re.IGNORECASE):
+            raise RuntimeError("Supply Caravan: selected destination name is not visible after opening transport amounts.")
+
+        from .gameplay_suite import allocate_bazaar_transport
+        allocations = allocate_bazaar_transport(balances, floors, cap, fee)
+        if not any(allocations.values()):
+            return {
+                "executor": "windows_adb_bazaar_supply_caravan",
+                "verified": True,
+                "dispatched": False,
+                "reason": "No surplus remained after the Transport Cap and fee-adjusted reserve floors.",
+                "surplus": surplus,
+                "transport_cap": cap,
+                "transport_fee_percent": fee,
+                "allocations": allocations,
+                "tap_count": len(taps),
+                "taps": taps,
+                "diamond_spend": 0,
+            }
+
+        # Populate all four rows (including zeros) so a prefilled amount cannot
+        # silently transport more than the configured surplus/cap allocation.
+        for resource in ("food", "leaf", "water", "fungus"):
+            if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+                raise RuntimeError("HARD BLOCK: a purchase prompt appeared while entering transport amounts.")
+            inspection = self._set_bazaar_resource_amount(
+                instance_id, adb_path, adb_serial, inspection,
+                resource, allocations[resource], taps, None,
+            )
+        if not re.search(re.escape(target), str(inspection.get("text") or ""), re.IGNORECASE):
+            raise RuntimeError("Supply Caravan: selected Main Nest name disappeared before dispatch.")
+        if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+            raise RuntimeError("HARD BLOCK: transport amount screen contains a Diamond/premium prompt.")
+
+        # Re-read every amount immediately before dispatch; all fields must match
+        # the approved payload and the post-fee totals must remain above floors.
+        for resource, expected in allocations.items():
+            field = self._bazaar_amount_field(inspection, resource)
+            if field is None or parse_compact_amount(str(field.get("label") or "")) != expected:
+                raise RuntimeError(f"Supply Caravan: final {resource} amount changed or could not be verified.")
+            fee_cost = math.ceil(expected * fee / 100.0)
+            if balances[resource] - expected - fee_cost < floors[resource]:
+                raise RuntimeError(f"Supply Caravan: {resource} would fall below its reserve after the fee.")
+
+        final_buttons = [
+            item for item in inspection.get("regions", [])
+            if str(item.get("label") or "").strip() == "Transport"
+            and self._green_button_region(inspection, item)
+            and self._bazaar_row_center(item)[0] >= inspection["image"].width * 0.55
+            and self._bazaar_row_center(item)[1] >= inspection["image"].height * 0.55
+        ]
+        if len(final_buttons) != 1:
+            raise RuntimeError("Supply Caravan: a unique green bottom-right final Transport button was not verified.")
+        record_execution_log(
+            instance_id, routine, "INFO",
+            f"Dispatching verified Bazaar surplus to exact Main Nest '{target}'; cap {cap:,}, fee {fee:g}%, "
+            f"allocations {allocations}.",
+        )
+        inspection = self._tap_verified_region(
+            instance_id, routine, adb_path, adb_serial, inspection,
+            final_buttons[0], taps, None,
+        )
+        final_text = str(inspection.get("text") or "")
+        if not re.search(
+            r"\b(?:transport\s+successful|transported\s+successfully|successfully\s+transported|transport\s+complete)\b",
+            final_text, re.IGNORECASE,
+        ):
+            record_execution_log(
+                instance_id, routine, "WARN",
+                "Final Transport was tapped once with verified amounts, but the game did not expose an explicit success confirmation. "
+                "Do not retry until the current transport status is inspected.",
+            )
+            raise RuntimeError("Supply Caravan: final dispatch was attempted once but no explicit transport-success confirmation was visible.")
+        record_execution_log(
+            instance_id, routine, "SUCCESS",
+            f"Transported verified Bazaar surplus to '{target}' with no Diamond spend.",
+        )
+        return {
+            "executor": "windows_adb_bazaar_supply_caravan",
+            "verified": True,
+            "dispatched": True,
+            "target_main_nest_name": target,
+            "target_main_nest_coords": coords or None,
+            "transport_cap": cap,
+            "transport_fee_percent": fee,
+            "balances_before": balances,
+            "reserve_floors": floors,
+            "surplus": surplus,
+            "allocations": allocations,
+            "tap_count": len(taps),
+            "taps": taps,
+            "diamond_spend": 0,
+        }
 
     def _prepare_task_talent_tree(
         self, task: dict, instance_id: str, adb_path: str, adb_serial: str,
