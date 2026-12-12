@@ -83,6 +83,27 @@ class DesktopStreamingUiTests(unittest.TestCase):
         ):
             self.assertIn(name, event_card["description"])
 
+    def test_matrix_event_center_checkbox_labels_are_all_visible_and_individually_configurable(self):
+        root = Path(__file__).resolve().parents[1]
+        source = (root / "app" / "static" / "index.html").read_text(encoding="utf-8")
+        notes = json.loads((root / "data" / "release_notes.json").read_text(encoding="utf-8"))
+        for key, label in (
+            ("specialized_ant_operation_enabled", "Specialized Ant Operation (Free 5/5 Boss + Personal)"),
+            ("bug_flipper_enabled", "Bug Flipper (Stages 1–4 Auto-Solver)"),
+            ("food_tussle_enabled", "Food Tussle (Cookie Steal 5x — MELEE Preset)"),
+            ("strike_first_enabled", "Strike First (Alliance Pts Reward Phases 1–10)"),
+            ("dream_manor_enabled", "Dream Manor (Free 5/5 Triple-Match Solver)"),
+            ("lucky_gold_egg_pass_enabled", "Lucky Gold Egg + Pass (Free Hammers & Claims)"),
+            ("aggression_enabled", "Aggression (Quest + Reward Claim All & Free Keys)"),
+        ):
+            self.assertIn(key, source)
+            self.assertIn(label, source)
+        self.assertIn("Regular & Holiday Events", source)
+        event_card = next(card for card in notes["cards"] if card["title"] == "Regular & Holiday Event Center Suite")
+        self.assertIn("individually selectable Matrix checkboxes", event_card["description"])
+        beast_card = next(card for card in notes["cards"] if card["category"] == "BEAST DEN")
+        self.assertIn("Matrix routine", beast_card["description"])
+
     def test_manual_scroll_pauses_auto_scroll_and_bottom_reenables_it(self):
         source = (Path(__file__).resolve().parents[1] / "app" / "static" / "index.html").read_text(encoding="utf-8")
         self.assertIn("distance>32&&autoScrollEnabled", source)
