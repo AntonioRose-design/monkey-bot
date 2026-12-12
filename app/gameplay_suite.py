@@ -1019,11 +1019,11 @@ def execute_evolution_cave_legacy(executor, instance, options, adb_path, adb_ser
 
 def execute_evolution_cave_odyssey(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard):
     instance_id = str(instance["id"])
-    routine = "Evolution Cave — Odyssey"
+    routine = "Odyssey"
     taps: list[dict] = []
     completed: list[str] = []
     inspection = executor._navigate_to_building(
-        instance_id, routine, adb_path, adb_serial, "Evolution Cave", taps, stop_event,
+        instance_id, routine, adb_path, adb_serial, "Odyssey", taps, stop_event,
     )
     _evolution_safe_text(inspection, diamond_guard, routine)
     odyssey_tab = _evolution_region(executor, inspection, ("Odyssey",))
