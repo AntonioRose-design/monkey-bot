@@ -98,7 +98,9 @@ class DesktopStreamingUiTests(unittest.TestCase):
         ):
             self.assertIn(key, source)
             self.assertIn(label, source)
-        self.assertIn("Regular & Holiday Events", source)
+        catalog = (root / "app" / "automation.py").read_text(encoding="utf-8")
+        self.assertIn('"Regular & Holiday Events"', catalog)
+        self.assertIn('"Regular & Holiday Events (Event Center)"', catalog)
         event_card = next(card for card in notes["cards"] if card["title"] == "Regular & Holiday Event Center Suite")
         self.assertIn("individually selectable Matrix checkboxes", event_card["description"])
         beast_card = next(card for card in notes["cards"] if card["category"] == "BEAST DEN")
