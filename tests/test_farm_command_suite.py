@@ -186,6 +186,36 @@ class FarmCommandSuiteTests(unittest.TestCase):
         listing=self.client.get("/api/routines/presets",headers=self.headers)
         self.assertTrue(any(item["preset_id"]==saved.json()["preset_id"] for item in listing.json()["custom"]))
 
+    def test_kill_event_preset_blocks_queued_outbound_march_tasks(self):
+        instance=self.create_ldplayer("KE Lockdown Nest")
+        with connect() as db:
+            ts="2026-12-11T12:00:00+00:00"
+            for key in ("gather_resources","mantis_gathering","hunt_predator","train_ants"):
+                db.execute("""INSERT INTO automation_tasks
+                    (id,nest_id,routine_key,instance_id,status,payload_json,attempt_count,
+                     max_attempts,created_at,updated_at,available_at)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                    ("task-"+key,"instance:"+instance["id"],key,instance["id"],
+                     "queued","{}",0,3,ts,ts,ts))
+        applied=self.client.post("/api/routines/presets/apply",headers=self.headers,json={
+            "instance_id":instance["id"],
+            "preset_id":"kill_event_lockdown",
+        })
+        self.assertEqual(applied.status_code,200,applied.text)
+        with connect() as db:
+            states={row["routine_key"]:row["status"] for row in db.execute(
+                "SELECT routine_key,status FROM automation_tasks WHERE instance_id=?",
+                (instance["id"],),
+            ).fetchall()}
+        self.assertEqual(states["gather_resources"],"blocked")
+        self.assertEqual(states["mantis_gathering"],"blocked")
+        self.assertEqual(states["hunt_predator"],"blocked")
+        self.assertEqual(states["train_ants"],"queued")
+        by_key={item["routine_key"]:item for item in applied.json()["routines"]}
+        self.assertFalse(by_key["gather_resources"]["enabled"])
+        self.assertTrue(by_key["shield"]["enabled"])
+        self.assertTrue(by_key["shield"]["sub_options"]["auto_shield"])
+
     def test_supply_caravan_keeps_zero_spend_and_idle_queue_guards(self):
         options=safe_options("supply_caravan",{
             "target_main_nest_name":"Main Nest",
