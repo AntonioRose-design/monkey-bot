@@ -336,7 +336,8 @@ class AutoHarvesterTests(unittest.TestCase):
             harvester = AutoHarvester(Path(folder))
             image = Image.new("RGB", (960, 540), (20, 20, 20))
             regions = [
-                {"label": "Snail", "left": 400, "top": 220, "width": 60, "height": 30, "confidence": 95.0},
+                {"label": "Snail", "left": 100, "top": 220, "width": 60, "height": 30, "confidence": 95.0},
+                {"label": "Go", "left": 700, "top": 220, "width": 60, "height": 30, "confidence": 95.0},
                 {"label": "Diamond", "left": 820, "top": 12, "width": 62, "height": 22, "confidence": 98.0},
                 {"label": "Top-up", "left": 870, "top": 120, "width": 65, "height": 24, "confidence": 95.0},
             ]
