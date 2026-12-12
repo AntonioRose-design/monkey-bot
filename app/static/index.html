@@ -781,8 +781,11 @@ function renderFarmLedger(data){
  const rows=(data&&data.entries)||[];
  byId('ledgerCount').textContent=rows.length+' NESTS';
  byId('farmLedgerRows').innerHTML=rows.length?rows.map(function(item){
-  const shield=item.shield_seconds===null||item.shield_seconds===undefined?'—':formatDuration(item.shield_seconds);
-  const shieldClass=item.shield_seconds===null||item.shield_seconds===undefined?'':(Number(item.shield_seconds)<900?'shield-critical':Number(item.shield_seconds)<7200?'shield-warn':'');
+  const capturedAt=item.captured_at?Date.parse(item.captured_at):NaN;
+  const readingAge=Number.isFinite(capturedAt)?Math.max(0,(Date.now()-capturedAt)/1000):0;
+  const shieldRemaining=item.shield_seconds===null||item.shield_seconds===undefined?null:Math.max(0,Number(item.shield_seconds)-readingAge);
+  const shield=shieldRemaining===null?'—':formatDuration(shieldRemaining);
+  const shieldClass=shieldRemaining===null?'':(shieldRemaining<900?'shield-critical':shieldRemaining<7200?'shield-warn':'');
   const quest=item.daily_quest_points===null||item.daily_quest_points===undefined?'—':Number(item.daily_quest_points)+' / '+Number(item.daily_quest_total||150);
   const questDone=Number(item.daily_quest_points||0)>=Number(item.daily_quest_total||150);
   const name=item.account_label||item.instance_name||item.instance_id;
