@@ -82,7 +82,7 @@ class RegistryTests(unittest.TestCase):
     def test_latest_git_commits_uses_five_short_hash_date_and_subject_rows(self):
         from subprocess import CompletedProcess
         from app.main import _latest_git_commits
-        output = "\\n".join(
+        output = "\n".join(
             f"abc{i}|2026-12-12|feature {i}" for i in range(7)
         )
         with patch("app.main.subprocess.run", return_value=CompletedProcess(
