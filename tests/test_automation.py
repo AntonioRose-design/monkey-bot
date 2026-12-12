@@ -152,7 +152,7 @@ class AutomationTests(unittest.TestCase):
             self.assertIn("data-building-action", html)
             self.assertIn("'" + action + "'", html)
         self.assertIn("Auto-Follow Queen Prerequisites • LOCKED", html)
-        self.assertIn("Require OCR resource/material pre-check • LOCKED", html)
+        self.assertIn("Pre-Check RSS & Special Materials (Blueprint / Battle Badge / Mutant Spore) • LOCKED", html)
         self.assertIn("Never use Diamond instant-upgrade • LOCKED", html)
 
     def test_talent_task_switching_is_opt_in_to_unlocked_preset_path_and_locked_no_spend(self):
