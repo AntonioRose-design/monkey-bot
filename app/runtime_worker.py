@@ -2614,6 +2614,7 @@ class DirectADBExecutor:
             raise RuntimeError("Building Upgrades requires a non-empty exact building priority list.")
         taps: list[dict] = []
         upgraded: list[str] = []
+        honor_upgraded: list[str] = []
         skipped: list[dict] = []
         for building in selected:
             if stop_event is not None and stop_event.is_set():
@@ -2664,6 +2665,47 @@ class DirectADBExecutor:
             upgraded.append(building)
             record_execution_log(instance_id, CATALOG["building_upgrading"][0], "SUCCESS",
                 f"{building}: resource/material pre-check passed and the OCR-confirmed normal Upgrade control was tapped.")
+            if options.get("upgrade_building_honor_level") is True:
+                honor_tab = self._best_region(after, ("Honor Level",))
+                if honor_tab is not None:
+                    after = self._tap_verified_region(
+                        instance_id, CATALOG["building_upgrading"][0], adb_path, adb_serial,
+                        after, honor_tab, taps, stop_event,
+                    )
+                    honor_text = str(after.get("text") or "")
+                    if has_diamond_purchase_prompt(honor_text):
+                        raise RuntimeError(f"{building}: Honor Level displayed a Diamond/premium prompt; stopped.")
+                    if not honor_level_requirements_met(after):
+                        skipped.append({
+                            "building": building,
+                            "honor_level": "skipped",
+                            "reason": "Building Level and Mark of Honor were not both explicitly green and met.",
+                        })
+                        record_execution_log(instance_id, CATALOG["building_upgrading"][0], "INFO",
+                            f"{building}: Honor Level skipped; Building Level / Mark of Honor requirements were not both green and met.")
+                    else:
+                        honor_upgrade = self._best_region(after, ("Upgrade",))
+                        if (
+                            honor_upgrade is None
+                            or not self._green_button_region(after, honor_upgrade)
+                            or is_monetization_blocked(str(honor_upgrade.get("label") or ""))
+                            or self._find_same_row_action(after, ("Upgrade",), ("Diamond", "Buy", "Instant Upgrade")) is not None
+                        ):
+                            skipped.append({
+                                "building": building,
+                                "honor_level": "skipped",
+                                "reason": "No independently verified green Honor Level Upgrade control.",
+                            })
+                        else:
+                            after = self._tap_verified_region(
+                                instance_id, CATALOG["building_upgrading"][0], adb_path, adb_serial,
+                                after, honor_upgrade, taps, stop_event,
+                            )
+                            if has_diamond_purchase_prompt(str(after.get("text") or "")):
+                                raise RuntimeError(f"{building}: Honor Level upgrade reached a purchase prompt; no confirmation was accepted.")
+                            honor_upgraded.append(building)
+                            record_execution_log(instance_id, CATALOG["building_upgrading"][0], "SUCCESS",
+                                f"{building}: Honor Level Upgrade tapped after green Building Level and Mark of Honor verification.")
             back = self._best_region(after, ("Back", "Close X"))
             if back is not None:
                 self._tap_verified_region(
@@ -2676,6 +2718,7 @@ class DirectADBExecutor:
             "executor": "windows_adb_building_upgrade",
             "verified": True,
             "upgraded_buildings": upgraded,
+            "honor_level_upgraded_buildings": honor_upgraded,
             "skipped_buildings": skipped,
             "tap_count": len(taps),
             "taps": taps,
