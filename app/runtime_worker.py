@@ -37,6 +37,7 @@ from .auto_explorer import (
     has_red_notification_badge,
     has_spend_hazard,
     is_monetization_blocked,
+    is_hard_blocked_game_action,
     is_svip_privilege_card_visible,
     milestone_claim_region,
     normalized_anchor,
@@ -647,7 +648,8 @@ class DirectADBExecutor:
         if routine_key in {
             "snail", "heal_wounded", "dark_cavern", "honey_jar",
             "merchant", "resource_output_boost", "evolution_cave_legacy",
-            "evolution_cave_odyssey",
+            "evolution_cave_odyssey", "commander_info", "specialized_ant",
+            "gift_center", "vip_points",
         }:
             return
         from .ui_brain import NODE_NAMES, brain, traceback_to_nest, navigate_to
@@ -729,7 +731,10 @@ class DirectADBExecutor:
             and region_label.strip().casefold() == "use"
             and bool(inspection.get("_verified_owned_shield_use"))
         )
-        if has_diamond_purchase_prompt(str(inspection.get("text") or "")) and not verified_owned_shield_use:
+        screen_context = str(inspection.get("text") or "")
+        if is_hard_blocked_game_action(region_label, screen_context):
+            raise RuntimeError(f"HARD BLOCK: alliance/state/equipment action {region_label!r} is prohibited.")
+        if has_diamond_purchase_prompt(screen_context) and not verified_owned_shield_use:
             raise RuntimeError("HARD BLOCK: monetization / Diamond spend surface detected; no action was tapped.")
         if is_monetization_blocked(region_label):
             raise RuntimeError(f"HARD BLOCK: monetization control '{region_label}' is never actionable.")
@@ -1993,6 +1998,90 @@ class DirectADBExecutor:
             instance_id, adb_path, adb_serial, target, stop_event,
         )
 
+    def _prepare_task_commander_gear(
+        self, task: dict, instance_id: str, adb_path: str, adb_serial: str,
+        routine_key: str, stop_event=None,
+    ) -> list[dict]:
+        """Switch Commander Info gear to the activity-specific unlocked set."""
+        from .automation import safe_options
+        target = {
+            "building_upgrading": "Builder",
+            "research": "Researcher",
+            "train_ants": "Trainer",
+            "hunt_predator": "Combat",
+            "host_rally": "Combat",
+            "join_rally": "Combat",
+            "arena": "Combat",
+            "dark_cavern": "Combat",
+        }.get(routine_key)
+        if not target:
+            return []
+        with connect() as db:
+            row = db.execute(
+                "SELECT sub_options_json FROM nest_routine_profiles WHERE nest_id=? AND routine_key='talents'",
+                (task.get("nest_id"),),
+            ).fetchone()
+        try:
+            stored = json.loads(row["sub_options_json"] or "{}") if row else {}
+        except (ValueError, TypeError):
+            stored = {}
+        options = safe_options("talents", stored)
+        if options.get("auto_switch_commander_gear") is not True:
+            return []
+        return self._activate_commander_gear_set(instance_id, adb_path, adb_serial, target, stop_event)
+
+    def _activate_commander_gear_set(
+        self, instance_id: str, adb_path: str, adb_serial: str,
+        target: str, stop_event=None,
+    ) -> list[dict]:
+        """Activate only an OCR-confirmed, unlocked Commander gear set."""
+        routine = "Commander Info — Gear Set"
+        taps: list[dict] = []
+        inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
+        status = ("Active", "Equipped", "Selected", "Current")
+        if self._find_same_row_action(inspection, (target,), status) is not None:
+            return taps
+        if not re.search(r"commander\\s*info|commander", str(inspection.get("text") or ""), re.IGNORECASE):
+            menu = self._best_region(inspection, ("Commander Info", "Commander"))
+            if menu is None:
+                more = self._best_region(inspection, ("More",))
+                if more is not None:
+                    inspection = self._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, more, taps, stop_event)
+                    menu = self._best_region(inspection, ("Commander Info", "Commander"))
+            if menu is None:
+                raise RuntimeError("Commander gear switch paused: Commander Info was not OCR-confirmed.")
+            inspection = self._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, menu, taps, stop_event)
+        gear = self._best_region(inspection, ("Gear",))
+        if gear is not None:
+            inspection = self._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, gear, taps, stop_event)
+        if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+            raise RuntimeError("Commander gear switch paused at a monetization surface.")
+        if self._find_same_row_action(inspection, (target,), status) is not None:
+            return taps
+        unavailable = self._find_same_row_action(inspection, (target,), ("Locked", "Unlock", "Buy", "Purchase"))
+        if unavailable is not None:
+            raise RuntimeError(f"Commander gear switch paused: {target} preset is locked or paid.")
+        activate = self._find_same_row_action(inspection, (target,), ("Equip", "Use", "Switch", "Apply", "Activate"))
+        if activate is None or not self._green_button_region(inspection, activate):
+            raise RuntimeError(f"Commander gear switch paused: no green unlocked {target} set action was verified.")
+        inspection = self._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, activate, taps, stop_event)
+        if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+            raise RuntimeError("Commander gear switch reached a purchase confirmation; it was not accepted.")
+        if self._find_same_row_action(inspection, (target,), status) is None:
+            raise RuntimeError(f"Commander gear switch could not verify {target} as active.")
+        record_execution_log(instance_id, routine, "SUCCESS", f"Verified {target} Commander gear set active.")
+        return taps
+
+    @staticmethod
+    def _green_button_region(inspection: dict, region: dict) -> bool:
+        try:
+            x = max(0, min(inspection["image"].width - 1, int(region["left"]) + int(region["width"]) // 2))
+            y = max(0, min(inspection["image"].height - 1, int(region["top"]) + int(region["height"]) // 2))
+            red, green, blue = inspection["image"].convert("RGB").getpixel((x, y))[:3]
+            return green >= 80 and green > red * 1.18 and green > blue * 1.08
+        except Exception:
+            return False
+
     def _activate_talent_preset(
         self, instance_id: str, adb_path: str, adb_serial: str,
         target: str, stop_event=None,
@@ -2324,6 +2413,9 @@ class DirectADBExecutor:
         talent_taps=self._prepare_task_talent_tree(
             task, instance_id, adb_path, adb_serial, routine_key, stop_event,
         )
+        gear_taps=self._prepare_task_commander_gear(
+            task, instance_id, adb_path, adb_serial, routine_key, stop_event,
+        )
         try:
             task_payload=json.loads(task.get("payload_json") or "{}")
         except (ValueError,TypeError):
@@ -2344,7 +2436,8 @@ class DirectADBExecutor:
                            "insect_farm","mantis_gathering","snail",
                            "heal_wounded","dark_cavern","honey_jar","merchant",
                            "resource_output_boost","evolution_cave_legacy",
-                           "evolution_cave_odyssey"}:
+                           "evolution_cave_odyssey","commander_info","specialized_ant",
+                           "gift_center","vip_points"}:
             from .gameplay_suite import execute_gameplay_routine
             return execute_gameplay_routine(
                 self,routine_key,instance,options,adb_path,adb_serial,stop_event,has_diamond_purchase_prompt,
@@ -2356,8 +2449,6 @@ class DirectADBExecutor:
             return self._execute_train_ants(task, instance, options, stop_event, adb_path, adb_serial)
         if routine_key == "building_upgrading":
             return self._execute_building_upgrading(task, instance, options, stop_event, adb_path, adb_serial)
-        if routine_key == "snail":
-            return self._execute_snail(task, instance, options, stop_event, adb_path, adb_serial)
         if routine_key == "peanut":
             return self._execute_peanut(task, instance, options, stop_event, adb_path, adb_serial)
         if routine_key == "talents":
