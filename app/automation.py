@@ -35,6 +35,19 @@ def parse_time(value):
         return d.astimezone(timezone.utc) if d.tzinfo and d.utcoffset() is not None else None
     except (TypeError,ValueError): return None
 
+PEACE_SHIELD_DURATIONS = (
+    "8-Hour Charged Peace Shield",
+    "2-Hour Peace Shield",
+    "8-Hour Peace Shield",
+    "10-Hour Peace Shield",
+    "24-Hour Peace Shield",
+    "3-Day Peace Shield",
+)
+MARCH_FORMATION_PRESETS = ("Preset 1", "Preset 2", "Preset 3", "Preset 4", "Auto-Fill")
+INSECT_QUALITIES = ("All", "Common", "Rare", "Epic", "Mythic")
+INSECT_UNITS = ("All", "Civil", "Melee", "Ranged", "Haste")
+INSECT_EGG_DURATIONS = ("2h", "4h", "8h")
+
 TRAIN_ANT_AUTO_TIER = "Highest Unlocked (Auto)"
 TRAIN_ANT_BARRACKS = (
     ("Melee Barracks", "Melee Soldier Habitat", "melee_barracks_enabled", "melee_barracks_tier"),
@@ -71,21 +84,33 @@ CATALOG={
 "building_upgrading":("Building Upgrading","Daily & Base",{"building_priority":list(BUILDING_UPGRADE_TARGETS),"auto_follow_queen_prerequisites":True,"require_resource_precheck":True,"block_diamond_instant_upgrade":True}),
 "research":("Research","Daily & Base",{"avoid_premium_speedups":True}),
 "talents":("Talents","Daily & Base",{"use_free_actions_only":True,"talent_path":"Economy","auto_switch_by_task":True,"manual_override_enabled":False,"unlocked_preset_only":True}),
-"shield":("Shield","Daily & Base",{"auto_shield":False,"auto_shield_below_minutes":30}),
-"hatch_special_ants":("Hatch Special Ants","Ants & Troops",{"free_hatchery_only":True,"block_diamond_spend":True,"hatch_tier":"Basic"}),
+"shield":("Shield","Daily & Base",{
+    "auto_shield":False,"auto_shield_below_minutes":30,
+    "shield_priority":list(PEACE_SHIELD_DURATIONS),
+    "inventory_shields_only":True,"skip_if_outbound_combat_or_scout":True,
+}),
+"hatch_special_ants":("Hatch Special Ants","Ants & Troops",{
+    "free_hatchery_only":True,"block_diamond_spend":True,"hatch_tier":"Basic",
+    "skip_animation":True,"basic_free_hatches":5,"regal_free_hatches":1,
+    "superior_free_hatches":1,"hatch_owned_eggs":False,
+}),
 "train_ants":("Train Ants","Ants & Troops",{"avoid_premium_speedups":True,"melee_barracks_enabled":True,"melee_barracks_tier":"Highest Unlocked (Auto)","ranged_barracks_enabled":True,"ranged_barracks_tier":"Highest Unlocked (Auto)","haste_barracks_enabled":True,"haste_barracks_tier":"Highest Unlocked (Auto)","mover_barracks_enabled":True,"mover_barracks_tier":"Highest Unlocked (Auto)"}),
 "heal_wounded":("Heal Wounded","Ants & Troops",{"healing_pool_only":True,"block_diamond_spend":True}),
 "daisy":("Daisy","Ants & Troops",{"claim_free_rewards_only":True,"daisy_resource":"Food"}),
 "snail":("Snail","Ants & Troops",{"claim_available_only":True,"avoid_premium_purchases":True,"feed_food":True,"give_water":True,"sun_bask":True}),
 "peanut":("Peanut","Ants & Troops",{"claim_free_rewards_only":True,"block_paid_actions":True,"water_back_visitors_daily":True,"free_water_harvest_enabled":True}),
 "pheromone":("Pheromone","Ants & Troops",{"claim_free_rewards_only":True,"respect_daily_cap":True}),
-"gather_resources":("Gather Resources","World Map & Combat",{"collection_tile_guard":True,"skip_occupied_tiles":True,"preferred_tile_level":1,"resource_food_enabled":True,"resource_leaf_enabled":True,"resource_water_enabled":True,"resource_fungus_enabled":True,"max_marches":1}),
+"gather_resources":("Gather Resources","World Map & Combat",{"collection_tile_guard":True,"skip_occupied_tiles":True,"preferred_tile_level":1,"resource_food_enabled":True,"resource_leaf_enabled":True,"resource_water_enabled":True,"resource_fungus_enabled":True,"max_marches":1,"march_formation_preset":"Auto-Fill"}),
 "collect_resources":("Collect Resources","World Map & Combat",{"claim_available_only":True}),
-"mantis_gathering":("Mantis Gathering","World Map & Combat",{"prefer_empty_tiles":True,"min_mantis_level":1,"max_mantis_level":10,"max_marches":1}),
-"hunt_predator":("Hunt Predator","World Map & Combat",{"respect_stamina_budget":True,"predator_level":1,"max_marches":1,"stamina_reserve_floor":30}),
-"host_rally":("Host Rally","World Map & Combat",{"require_confirmation":True,"respect_stamina_budget":True,"predator_nest_level":1,"rally_timer":"5 min"}),
-"join_rally":("Join Rally","World Map & Combat",{"require_confirmation":True,"respect_stamina_budget":True}),
-"adventure":("Adventure","World Map & Combat",{"avoid_premium_purchases":True}),
+"mantis_gathering":("Mantis Gathering","World Map & Combat",{"prefer_empty_tiles":True,"min_mantis_level":1,"max_mantis_level":10,"max_marches":1,"mantis_cave_floor":1,"block_occupied_limbs":True}),
+"hunt_predator":("Hunt Predator","World Map & Combat",{"respect_stamina_budget":True,"predator_level":1,"max_marches":1,"stamina_reserve_floor":30,"march_formation_preset":"Auto-Fill"}),
+"host_rally":("Host Rally","World Map & Combat",{"require_confirmation":True,"respect_stamina_budget":True,"predator_nest_level":1,"rally_timer":"5 min","march_formation_preset":"Auto-Fill"}),
+"join_rally":("Join Rally","World Map & Combat",{"require_confirmation":True,"respect_stamina_budget":True,"march_formation_preset":"Auto-Fill"}),
+"adventure":("Adventure","World Map & Combat",{
+    "claim_daily_reward_chest":True,"claim_exchange_free_speedup":True,
+    "buy_regal_egg_with_wheat":False,"buy_superior_egg_with_wheat":False,
+    "challenge_highest_unlocked_stage":True,"avoid_diamond_spend":True,
+}),
 "arena":("Arena","World Map & Combat",{"queen_legion_war_enabled":True,"specialized_duel_enabled":True,"queen_legion_combat_enabled":False,"exchange_shop_enabled":True,"exchange_shop_free_token_only":True}),
 "rank_rewards":("Rank Rewards","World Map & Combat",{"claim_available_only":True}),
 "showdown_sweep":("Showdown Sweep","World Map & Combat",{"ocr_quest_preflight":True,"minimum_ocr_confidence":0.85}),
@@ -104,6 +129,35 @@ CATALOG={
     "keep_fungus":100000,
     "require_idle_march_queue":True,
     "strict_zero_diamond_spend":True,
+}),
+"mechanical_workshop":("Mechanical Workshop","Ants & Troops",{
+    "claim_test_facility_idle_rewards":True,
+    "use_free_test_facility_speedups":False,
+    "claim_permanent_privilege_card_reward":False,
+    "execute_ready_my_quests":True,
+    "allow_super_execute":False,
+    "free_refresh_only":True,
+    "assist_ally_quests":True,
+    "max_ally_assists":5,
+    "loot_unoccupied_nodes":True,
+    "max_loot_level":4,
+    "treasure_excavation":True,
+    "skip_treasure_animation":True,
+    "require_loot_requirements":True,
+    "require_all_seven_map_shards":True,
+    "block_diamond_spend":True,
+}),
+"insect_farm":("Insect Farm","Ants & Troops",{
+    "collect_all_finished_eggs":True,
+    "claim_permanent_hatch_card_reward":False,
+    "hatch_eggs":True,
+    "insect_quality":"All",
+    "insect_unit":"All",
+    "preferred_egg_duration":"2h",
+    "visit_helps":True,
+    "max_visit_helps":50,
+    "skip_animation":True,
+    "block_diamond_spend":True,
 }),
 }
 DEFAULT_EXECUTION_RULES={
@@ -201,11 +255,11 @@ class RoutineRule(BaseModel):
     cooldown_hours:int=Field(default=24,ge=0,le=720)
     sub_options:dict[str,Any]=Field(default_factory=dict)
 class RoutineUpdate(BaseModel):
-    routines:list[RoutineRule]=Field(default_factory=list,max_length=32)
+    routines:list[RoutineRule]=Field(default_factory=list,max_length=34)
     execution_rules:dict[str,Any]|None=None
-    routine_order:list[str]|None=Field(default=None,max_length=32)
+    routine_order:list[str]|None=Field(default=None,max_length=34)
 class RoutineOrderUpdate(BaseModel):
-    routine_order:list[str]=Field(min_length=1,max_length=32)
+    routine_order:list[str]=Field(min_length=1,max_length=34)
 class ExecutionRulesUpdate(BaseModel):
     execution_rules:dict[str,Any]
 class RoutineCloneInput(BaseModel):
@@ -217,8 +271,8 @@ class PresetApplyInput(BaseModel):
     preset_id:str=Field(min_length=1,max_length=80)
 class CustomPresetInput(BaseModel):
     label:str=Field(min_length=2,max_length=60)
-    routines:list[RoutineRule]=Field(min_length=1,max_length=32)
-    routine_order:list[str]=Field(min_length=1,max_length=32)
+    routines:list[RoutineRule]=Field(min_length=1,max_length=34)
+    routine_order:list[str]=Field(min_length=1,max_length=34)
     execution_rules:dict[str,Any]
 class ClaimInput(BaseModel):
     agent_id:str=Field(min_length=1,max_length=120)
@@ -298,6 +352,9 @@ def safe_options(key,supplied):
             if key=="building_upgrading" and name=="building_priority":
                 if len(value)>len(BUILDING_UPGRADE_TARGETS) or len(set(value))!=len(value) or any(item not in BUILDING_UPGRADE_TARGETS for item in value):
                     raise HTTPException(422,"building_priority must contain unique exact nest building names.")
+            if key=="shield" and name=="shield_priority":
+                if not value or len(set(value))!=len(value) or any(item not in PEACE_SHIELD_DURATIONS for item in value):
+                    raise HTTPException(422,"shield_priority must contain unique verified Peace Shield durations only.")
             value=list(value)
         if isinstance(default,bool) and not isinstance(value,bool): raise HTTPException(422,name+" must be boolean")
         if isinstance(default,int) and not isinstance(default,bool):
@@ -318,7 +375,18 @@ def safe_options(key,supplied):
         "hatch_special_ants": {"hatch_tier": {"Basic", "Regal", "Superior"}},
         "daisy": {"daisy_resource": {"Food", "Leaf", "Water", "Fungi"}},
         "talents": {"talent_path": {"Economy", "Combat", "Balance"}},
-        "host_rally": {"rally_timer": {"5 min", "15 min", "30 min", "1 hr"}},
+        "host_rally": {
+            "rally_timer": {"5 min", "15 min", "30 min", "1 hr"},
+            "march_formation_preset": set(MARCH_FORMATION_PRESETS),
+        },
+        "gather_resources": {"march_formation_preset": set(MARCH_FORMATION_PRESETS)},
+        "hunt_predator": {"march_formation_preset": set(MARCH_FORMATION_PRESETS)},
+        "join_rally": {"march_formation_preset": set(MARCH_FORMATION_PRESETS)},
+        "insect_farm": {
+            "insect_quality": set(INSECT_QUALITIES),
+            "insect_unit": set(INSECT_UNITS),
+            "preferred_egg_duration": set(INSECT_EGG_DURATIONS),
+        },
     }
     enum_options.setdefault("alliance_shop", {})["coin_purchase_item"] = {
         "T1 Gear Upgrade Material", "5-min Speed ↑",
@@ -354,6 +422,8 @@ def safe_options(key,supplied):
     if key=="mantis_gathering":
         if not (1<=merged["min_mantis_level"]<=10 and 1<=merged["max_mantis_level"]<=10 and merged["min_mantis_level"]<=merged["max_mantis_level"]):
             raise HTTPException(422,"Mantis level range must be within Lv. 1–10 and minimum cannot exceed maximum.")
+        if not 1<=merged["mantis_cave_floor"]<=10:
+            raise HTTPException(422,"mantis_cave_floor must be between 1 and 10")
         if not 1<=merged["max_marches"]<=5:
             raise HTTPException(422,"max_marches must be between 1 and 5")
     if key=="hunt_predator":
@@ -366,6 +436,12 @@ def safe_options(key,supplied):
     if key=="host_rally":
         if not 1<=merged["predator_nest_level"]<=60:
             raise HTTPException(422,"predator_nest_level must be between 1 and 60")
+    if key=="mechanical_workshop":
+        if not 1<=merged["max_ally_assists"]<=5 or not 1<=merged["max_loot_level"]<=4:
+            raise HTTPException(422,"Mechanical Workshop assist and loot levels exceed verified caps.")
+    if key=="insect_farm":
+        if not 1<=merged["max_visit_helps"]<=50:
+            raise HTTPException(422,"max_visit_helps must be between 1 and 50")
     if key=="in_game_quiz" and merged["minimum_ocr_confidence"] < 0.8:
         raise HTTPException(422,"In-Game Quiz minimum OCR confidence must be at least 0.80.")
     if key=="gather_resources" and (merged["collection_tile_guard"] is not True or merged["skip_occupied_tiles"] is not True):
@@ -385,6 +461,12 @@ def safe_options(key,supplied):
     if key=="heal_wounded" and not all(merged[x] for x in ("healing_pool_only","block_diamond_spend")):
         raise HTTPException(422,"Heal Wounded must use the Healing Pool and block diamond spending.")
     locked_options={
+        "shield":("inventory_shields_only","skip_if_outbound_combat_or_scout"),
+        "adventure":("avoid_diamond_spend",),
+        "hatch_special_ants":("free_hatchery_only","block_diamond_spend"),
+        "mechanical_workshop":("free_refresh_only","require_loot_requirements","require_all_seven_map_shards","block_diamond_spend"),
+        "insect_farm":("block_diamond_spend",),
+        "mantis_gathering":("prefer_empty_tiles","block_occupied_limbs"),
         "snail":("claim_available_only","avoid_premium_purchases"),
         "peanut":("claim_free_rewards_only","block_paid_actions"),
         "building_upgrading":("require_resource_precheck","block_diamond_instant_upgrade"),
