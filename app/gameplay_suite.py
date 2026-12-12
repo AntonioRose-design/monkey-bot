@@ -110,6 +110,33 @@ def has_outbound_combat_or_scout(screen_text: str) -> bool:
     )
 
 
+def loot_requirements_verified(screen_text: str) -> bool:
+    """Return true only when the OCR text explicitly proves every loot requirement is met."""
+    text = str(screen_text or "")
+    if "Loot Requirements" not in text:
+        return False
+    section = text.split("Loot Requirements", 1)[1]
+    if re.search(r"✗|✘|☐|unchecked|not\s+met|insufficient|missing", section, re.IGNORECASE):
+        return False
+    if re.search(r"\ball\s+requirements\s+(?:met|complete)\b|\brequirements\s+complete\b|\ball\s+checked\b", section, re.IGNORECASE):
+        return True
+    ratio = re.search(r"\b(\d+)\s*/\s*(\d+)\s*(?:requirements|checks)?\b", section, re.IGNORECASE)
+    if ratio:
+        return int(ratio.group(1)) == int(ratio.group(2)) and int(ratio.group(2)) > 0
+    lines = [
+        line.strip() for line in section.splitlines()
+        if line.strip() and line.strip().casefold() not in {"loot", "close x"}
+    ]
+    requirement_lines = [
+        line for line in lines
+        if re.search(r"[A-Za-z0-9]", line) and not re.fullmatch(r"(?:close|back|cancel)", line, re.IGNORECASE)
+    ]
+    return bool(requirement_lines) and all(
+        re.search(r"✓|✔|☑|\bchecked\b", line, re.IGNORECASE)
+        for line in requirement_lines
+    )
+
+
 def parse_shard_inventory(screen_text: str) -> dict[str, int]:
     text = str(screen_text or "")
     result = {}
@@ -522,10 +549,7 @@ def execute_mechanical_workshop(executor, instance, options, adb_path, adb_seria
                 if node is not None:
                     inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, node, taps, stop_event)
                     text = _text(inspection)
-                    requirements = text.split("Loot Requirements", 1)[1] if "Loot Requirements" in text else ""
-                    checks = len(re.findall(r"✓|✔|☑|checked", requirements, re.IGNORECASE))
-                    unmet = re.search(r"✗|✘|☐|unchecked|not\s+met|insufficient|missing", requirements, re.IGNORECASE)
-                    if requirements and checks >= 1 and unmet is None:
+                    if loot_requirements_verified(text):
                         loot = executor._find_same_row_action(
                             inspection, ("Loot Requirements", "Requirements Met"), ("Loot",),
                         )
@@ -580,12 +604,15 @@ def execute_insect_farm(executor, instance, options, adb_path, adb_serial, stop_
         unit = str(options.get("insect_unit", "All"))
         if quality != "All" and opened_empty_plot:
             choice = executor._best_region(inspection, (quality,))
-            if choice is not None:
-                inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, choice, taps, stop_event)
+            if choice is None:
+                raise RuntimeError(f"Insect Farm: configured egg quality {quality} was not OCR-confirmed; no egg was selected.")
+            inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, choice, taps, stop_event)
         if unit != "All" and opened_empty_plot:
             choice = executor._best_region(inspection, (unit,))
-            if choice is not None:
-                inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, choice, taps, stop_event)
+            if choice is None:
+                raise RuntimeError(f"Insect Farm: configured egg unit {unit} was not OCR-confirmed; no egg was selected.")
+            inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, choice, taps, stop_event)
+        _safe(executor, inspection, diamond_guard, routine)
         duration = str(options.get("preferred_egg_duration", "2h"))
         if opened_empty_plot and explicit_owned_egg_count(_text(inspection), duration) > 0:
             egg = executor._best_region(inspection, (duration, duration + " Egg"))
@@ -640,14 +667,15 @@ def execute_insect_farm(executor, instance, options, adb_path, adb_serial, stop_
 
 def execute_mantis_gathering(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard):
     instance_id = str(instance["id"]); routine = "Mantis Gathering"; taps = []
-    inspection = _navigate_to_colony_target(
-        executor, instance_id, routine, "Mantis Cave", adb_path, adb_serial, taps, stop_event,
-    )
-    queue = parse_march_queue(_text(inspection))
+    hud = _capture(executor, instance_id, adb_path, adb_serial)
+    queue = parse_march_queue(_text(hud))
     if queue is None or queue["available_marches"] < 1:
         raise RuntimeError("Mantis Cave: live March Queue could not verify an available slot; deployment blocked.")
     record_execution_log(instance_id, routine, "INFO",
         f"Live March Queue verified {queue['active_marches']}/{queue['max_marches']} before Mantis deployment.")
+    inspection = _navigate_to_colony_target(
+        executor, instance_id, routine, "Mantis Cave", adb_path, adb_serial, taps, stop_event,
+    )
     floor = int(options.get("mantis_cave_floor", 1))
     if not 1 <= floor <= 10:
         raise RuntimeError("Mantis Cave floor must be between Lv. 1 (Safe) and Lv. 10.")
