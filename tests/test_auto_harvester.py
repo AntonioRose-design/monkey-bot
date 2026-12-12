@@ -100,6 +100,13 @@ class AutoHarvesterTests(unittest.TestCase):
             with self.subTest(blocked=label):
                 self.assertEqual(canonical_button_label(label), "Spend Block")
         self.assertEqual(canonical_button_label("Buy box x1"), "Buy Box")
+        for label in (
+            "Quick Complete", "Speed Up Now", "500 💎 Speed Up Now",
+            "200 💎 Speed Up Now", "SVIP Privilege Card", "30-Day SVIP Card",
+            "90-Day SVIP Card", "Permanent SVIP Card",
+        ):
+            with self.subTest(blocked=label):
+                self.assertEqual(canonical_button_label(label), "Spend Block")
 
     def test_ocr_allowlist_contains_exact_alliance_coin_items_and_prices(self):
         self.assertEqual(canonical_button_label("T1 Gear Upgrade Material"), "T1 Gear Upgrade Material")
