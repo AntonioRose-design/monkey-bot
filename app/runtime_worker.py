@@ -2269,12 +2269,14 @@ class DirectADBExecutor:
             from .gameplay_suite import execute_gameplay_routine
             return execute_gameplay_routine(
                 self,"shield",instance,options,adb_path,adb_serial,stop_event,has_diamond_purchase_prompt,
+                rules=rules,
             )
         if routine_key in {"adventure","hatch_special_ants","mechanical_workshop",
                            "insect_farm","mantis_gathering"}:
             from .gameplay_suite import execute_gameplay_routine
             return execute_gameplay_routine(
                 self,routine_key,instance,options,adb_path,adb_serial,stop_event,has_diamond_purchase_prompt,
+                rules=rules,
             )
         if routine_key == "daily_quest":
             return self._execute_daily_quest(task, instance, options, stop_event, adb_path, adb_serial)
