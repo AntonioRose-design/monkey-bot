@@ -153,6 +153,9 @@ EXACT_UI_LABELS = (
     "Resource Boxes are automatically used during Auto Use", "Auto Use",
     "Queen's Cavern", "Select All", "Magnifying Glass", "Predator",
     "Predator Nest", "Search", "Level",
+    "Bazaar", "Transport Resources", "Transport Cap", "Transport Fee",
+    "Alliance Member", "Transport", "Transport Successful", "Transported",
+    "Amount", "Collect Larvae", "Honor Level", "Mark of Honor", "Not reached",
 )
 for _label in EXACT_UI_LABELS:
     CLICKABLE_LABELS[normalize_label(_label)] = _label

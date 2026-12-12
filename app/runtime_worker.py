@@ -2,6 +2,7 @@
 import asyncio
 import json
 import logging
+import math
 import os
 import re
 from datetime import datetime,timedelta,timezone
@@ -311,6 +312,129 @@ def parse_compact_amount(value: str) -> int | None:
         return None
     multiplier = {"": 1, "K": 1_000, "M": 1_000_000, "B": 1_000_000_000}[match.group(2).upper()]
     return int(number * multiplier)
+
+
+def parse_bazaar_transport_terms(screen_text: str) -> dict | None:
+    """Parse the Bazaar's explicit transport cap and fee percentage."""
+    text = str(screen_text or "")
+    cap_match = re.search(
+        r"\bTransport\s+Cap\s*[:：]?\s*([0-9][0-9,]*(?:\.\d+)?\s*[KMB]?)\b",
+        text, re.IGNORECASE,
+    )
+    fee_match = re.search(
+        r"\bTransport\s+Fee\s*[:：]?\s*([0-9]+(?:\.\d+)?)\s*%",
+        text, re.IGNORECASE,
+    )
+    if fee_match is None:
+        fee_match = re.search(
+            r"\bTransport\s+Fee\s*%\s*[:：]?\s*([0-9]+(?:\.[0-9]+)?)\b",
+            text, re.IGNORECASE,
+        )
+    if not cap_match or not fee_match:
+        return None
+    cap = parse_compact_amount(cap_match.group(1))
+    try:
+        fee = float(fee_match.group(1))
+    except ValueError:
+        return None
+    if cap is None or cap <= 0 or not 0 <= fee <= 100:
+        return None
+    return {"transport_cap": cap, "transport_fee_percent": fee}
+
+
+def allocate_bazaar_transport(
+    balances: dict[str, int | None], reserve_floors: dict[str, int],
+    transport_cap: int, fee_percent: float,
+) -> dict[str, int]:
+    """Allocate deterministic surplus only, respecting both cap and fee-adjusted floors."""
+    if transport_cap <= 0 or not 0 <= float(fee_percent) <= 100:
+        raise ValueError("Bazaar transport cap or fee percentage is invalid.")
+    resources = ("food", "leaf", "water", "fungus")
+    # Validate the complete four-resource snapshot before allocating. Do not let
+    # an early resource consuming the total cap hide a missing later balance or
+    # invalid reserve floor.
+    validated: dict[str, tuple[int, int]] = {}
+    for resource in resources:
+        balance = balances.get(resource)
+        floor = reserve_floors.get(resource)
+        if isinstance(balance, bool) or not isinstance(balance, int) or balance < 0:
+            raise ValueError(f"Bazaar needs a verified non-negative integer {resource} balance.")
+        if isinstance(floor, bool) or not isinstance(floor, int) or floor < 0:
+            raise ValueError(f"Bazaar {resource} reserve floor is invalid.")
+        validated[resource] = (balance, floor)
+
+    allocations = {resource: 0 for resource in resources}
+    remaining_cap = int(transport_cap)
+    for resource in resources:
+        balance, floor = validated[resource]
+        available = max(0, balance - floor)
+        # Conservatively reserve the fee in the same resource, so no resource can
+        # end below its floor even if the game deducts that fee from this row.
+        fee_rate = float(fee_percent)
+        low, high, max_payload = 0, available, 0
+        while low <= high:
+            candidate = (low + high) // 2
+            fee_cost = math.ceil(candidate * fee_rate / 100.0)
+            if candidate + fee_cost <= available:
+                max_payload = candidate
+                low = candidate + 1
+            else:
+                high = candidate - 1
+        amount = min(max_payload, remaining_cap)
+        allocations[resource] = max(0, amount)
+        remaining_cap -= allocations[resource]
+        if remaining_cap <= 0:
+            break
+    return allocations
+
+
+def honor_level_requirements_met(inspection: dict) -> bool:
+    """Require explicit met Building Level and Mark of Honor ratios, both green."""
+    text = str(inspection.get("text") or "")
+    if re.search(
+        r"\(not\s+reached\)|not\s+reached|insufficient|shortage|not\s+enough|need\s+more|locked",
+        text, re.IGNORECASE,
+    ):
+        return False
+    building = re.search(
+        r"(?:Building\s+(?:Level|Lv\.?)|Required\s+Building\s+(?:Level|Lv\.?)|Level\s+Requirement)\s*[:：]?\s*"
+        r"([0-9][0-9,]*)\s*/\s*([0-9][0-9,]*)",
+        text, re.IGNORECASE,
+    )
+    honor = re.search(
+        r"Mark\s+of\s+Honor\s*[:：]?\s*([0-9][0-9,]*)\s*/\s*([0-9][0-9,]*)",
+        text, re.IGNORECASE,
+    )
+    if not building or not honor:
+        return False
+    pairs = []
+    for match in (building, honor):
+        have, need = (int(match.group(i).replace(",", "")) for i in (1, 2))
+        if need <= 0 or have < need:
+            return False
+        pairs.append((have, need))
+    image = inspection.get("image")
+    regions = inspection.get("regions", [])
+    if image is None:
+        return False
+    for pair in pairs:
+        candidates = []
+        for region in regions:
+            value = re.fullmatch(r"\s*([0-9][0-9,]*)\s*/\s*([0-9][0-9,]*)\s*", str(region.get("label") or ""))
+            if value and (int(value.group(1).replace(",", "")), int(value.group(2).replace(",", ""))) == pair:
+                candidates.append(region)
+        if len(candidates) != 1:
+            return False
+        region = candidates[0]
+        x = max(0, min(image.width - 1, int(region.get("left", 0)) + int(region.get("width", 0)) // 2))
+        y = max(0, min(image.height - 1, int(region.get("top", 0)) + int(region.get("height", 0)) // 2))
+        try:
+            red, green, blue = image.convert("RGB").getpixel((x, y))[:3]
+        except Exception:
+            return False
+        if not (green >= 80 and green > red * 1.15 and green > blue * 1.08):
+            return False
+    return True
 
 
 def parse_upgrade_resource_requirements(screen_text: str) -> dict:
@@ -2020,59 +2144,312 @@ class DirectADBExecutor:
             "taps":taps,
         }
 
+    @staticmethod
+    def _bazaar_row_center(region: dict) -> tuple[float, float]:
+        return (
+            float(region.get("left", 0)) + float(region.get("width", 0)) / 2,
+            float(region.get("top", 0)) + float(region.get("height", 0)) / 2,
+        )
+
+    def _bazaar_amount_field(self, inspection: dict, resource: str) -> dict | None:
+        """Find one unambiguous editable numeric value to the right of its resource label."""
+        aliases = {
+            "food": {"food"},
+            "leaf": {"leaf"},
+            "water": {"water"},
+            "fungus": {"fungus", "fungi"},
+        }
+        wanted = aliases[resource]
+        labels = [
+            item for item in inspection.get("regions", [])
+            if re.sub(r"[^a-z0-9]", "", str(item.get("label") or "").casefold()) in wanted
+        ]
+        if len(labels) != 1:
+            return None
+        label = labels[0]
+        label_x, label_y = self._bazaar_row_center(label)
+        tolerance = max(22.0, float(label.get("height", 1)) * 2.0)
+        numeric = []
+        for item in inspection.get("regions", []):
+            value = str(item.get("label") or "").strip()
+            if not re.fullmatch(r"[0-9][0-9,]*", value):
+                continue
+            center_x, center_y = self._bazaar_row_center(item)
+            if center_x > label_x and abs(center_y - label_y) <= tolerance:
+                numeric.append(item)
+        if len(numeric) != 1:
+            return None
+        return numeric[0]
+
+    def _set_bazaar_resource_amount(
+        self, instance_id: str, adb_path: str, adb_serial: str,
+        inspection: dict, resource: str, amount: int,
+        taps: list[dict], stop_event=None,
+    ) -> dict:
+        """Replace a verified numeric field using digits only, then OCR-verify the exact value."""
+        if isinstance(amount, bool) or not isinstance(amount, int) or amount < 0:
+            raise RuntimeError(f"Bazaar {resource}: allocation is not a safe non-negative integer.")
+        field = self._bazaar_amount_field(inspection, resource)
+        if field is None:
+            raise RuntimeError(f"Bazaar {resource}: unique editable amount field was not OCR-confirmed.")
+        # Focus only the numeric control paired with this resource; never type a
+        # name, arbitrary phrase, or action command into the game.
+        self._tap_verified_region(
+            instance_id, "Supply Caravan", adb_path, adb_serial,
+            inspection, field, taps, stop_event, require_transition=False,
+        )
+        serial = str(adb_serial).strip() if isinstance(adb_serial, str) else f"127.0.0.1:{int(adb_serial)}"
+        commands = (
+            [adb_path, "-s", serial, "shell", "input", "keyevent", "123"],
+            [adb_path, "-s", serial, "shell", "input", "keyevent", *("67" for _ in range(20))],
+            [adb_path, "-s", serial, "shell", "input", "text", str(amount)],
+        )
+        for command in commands:
+            result = run_hidden(
+                command, capture_output=True, text=True, encoding="utf-8",
+                errors="replace", timeout=8, check=False,
+            )
+            if result.returncode != 0:
+                raise RuntimeError(
+                    f"Bazaar {resource}: numeric amount input failed: "
+                    + (result.stderr or result.stdout or "ADB input error").strip()[:220]
+                )
+        # Dismiss the on-screen numeric keyboard before OCR-verifying the row;
+        # this avoids confusing keyboard digits with adjacent resource fields.
+        result = run_hidden(
+            [adb_path, "-s", serial, "shell", "input", "keyevent", "4"],
+            capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=8, check=False,
+        )
+        if result.returncode != 0:
+            raise RuntimeError(f"Bazaar {resource}: keyboard dismissal failed; dispatch blocked.")
+        updated = self._capture_inspection(instance_id, adb_path, adb_serial)
+        verified_field = self._bazaar_amount_field(updated, resource)
+        if verified_field is None or parse_compact_amount(str(verified_field.get("label") or "")) != amount:
+            raise RuntimeError(f"Bazaar {resource}: value changed or the amount form closed when dismissing the keyboard.")
+        return updated
+
     def _execute_supply_caravan(
         self, task: dict, instance: dict, options: dict,
         adb_path: str, adb_serial: str,
     ) -> dict:
-        """Validate surplus/idle-queue preconditions without guessing transport UI taps."""
-        instance_id=str(instance["id"])
+        """Send only verified Bazaar surplus to an exact configured Main Nest."""
+        instance_id = str(instance["id"])
+        routine = "Supply Caravan"
         if options.get("strict_zero_diamond_spend") is not True:
             raise RuntimeError("Supply Caravan is hard-locked to zero Diamond spending.")
         if options.get("require_idle_march_queue") is not True:
             raise RuntimeError("Supply Caravan requires a verified idle march queue.")
-        target=str(options.get("target_main_nest_name") or "").strip()
-        coords=str(options.get("target_main_nest_coords") or "").strip()
-        if not target or not re.fullmatch(r"\d{1,3}\s*,\s*\d{1,3}",coords):
-            raise RuntimeError("Configure the Main Nest name and exact X,Y coordinates before enabling Supply Caravan.")
-        inspection=self._capture_inspection(instance_id,adb_path,adb_serial)
-        text=str(inspection.get("text") or "")
-        if has_diamond_purchase_prompt(text):
+        target = str(options.get("target_main_nest_name") or "").strip()
+        coords = str(options.get("target_main_nest_coords") or "").strip()
+        if not target:
+            raise RuntimeError("Configure the exact Main Nest name before enabling Supply Caravan.")
+        if coords and not re.fullmatch(r"\d{1,3}\s*,\s*\d{1,3}", coords):
+            raise RuntimeError("Supply Caravan optional coordinates must use exact X,Y format.")
+
+        # Preflight current balances and an entirely idle march queue before
+        # entering Bazaar. Missing OCR never defaults to zero.
+        hud = self._capture_inspection(instance_id, adb_path, adb_serial)
+        hud_text = str(hud.get("text") or "")
+        if has_diamond_purchase_prompt(hud_text):
             raise RuntimeError("HARD BLOCK: Diamond/premium surface detected; Supply Caravan stopped.")
         from .farm_ledger import parse_farm_ocr
-        readings=parse_farm_ocr(text)
-        floors={
-            "food":int(options["keep_food"]),
-            "leaf":int(options["keep_leaf"]),
-            "water":int(options["keep_water"]),
-            "fungus":int(options["keep_fungus"]),
+        from .gameplay_suite import parse_march_queue
+        readings = parse_farm_ocr(hud_text)
+        queue = parse_march_queue(hud_text)
+        if queue is None:
+            raise RuntimeError("Supply Caravan requires a live OCR March Queue counter (X/5).")
+        if queue["active_marches"] != 0 or queue["available_marches"] != queue["max_marches"]:
+            raise RuntimeError(
+                f"Supply Caravan paused: March Queue is {queue['active_marches']}/{queue['max_marches']}; "
+                "all march slots must be idle before transport."
+            )
+        floors = {
+            "food": int(options["keep_food"]),
+            "leaf": int(options["keep_leaf"]),
+            "water": int(options["keep_water"]),
+            "fungus": int(options["keep_fungus"]),
         }
-        missing=[resource for resource in floors if readings.get(resource) is None]
+        missing = [resource for resource in floors if readings.get(resource) is None]
         if missing:
-            raise RuntimeError("Supply Caravan needs fresh OCR totals for: "+", ".join(missing)+".")
-        surplus={
-            resource:max(0,int(readings[resource])-floor)
-            for resource,floor in floors.items()
-        }
+            raise RuntimeError("Supply Caravan needs fresh OCR totals for: " + ", ".join(missing) + ".")
+        balances = {resource: int(readings[resource]) for resource in floors}
+        surplus = {resource: max(0, balances[resource] - floors[resource]) for resource in floors}
         if not any(surplus.values()):
             return {
-                "executor":"windows_adb_supply_caravan_guard",
-                "verified":True,
-                "dispatched":False,
-                "reason":"All resource balances are at or below their reserve floors.",
-                "surplus":surplus,
-                "tap_count":0,
-                "taps":[],
+                "executor": "windows_adb_bazaar_supply_caravan",
+                "verified": True,
+                "dispatched": False,
+                "reason": "All resource balances are at or below their reserve floors.",
+                "surplus": surplus,
+                "tap_count": 0,
+                "taps": [],
+                "diamond_spend": 0,
             }
-        # The active game build's troop transport selection, resource amount
-        # fields, and destination confirmation have not been safely learned yet.
-        # Never infer their coordinates or reuse a Gather/March control.
-        record_execution_log(instance_id,"Supply Caravan","WARN",
-            f"Verified surplus for {target} at {coords}, but no validated Transport → destination → amount confirmation path is available. No march was sent and no Diamonds were spent.")
-        raise RuntimeError(
-            "Supply Caravan found surplus but blocked dispatch: the Transport destination, "
-            "resource amount fields, and final Send confirmation must be OCR-verified for this game build. "
-            "No tap or Diamond spend was attempted."
+
+        taps: list[dict] = []
+        inspection = self._navigate_to_building(
+            instance_id, routine, adb_path, adb_serial, "Bazaar", taps, None,
         )
+        if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+            raise RuntimeError("HARD BLOCK: Bazaar displayed a Diamond/premium purchase surface.")
+        terms = parse_bazaar_transport_terms(str(inspection.get("text") or ""))
+        if terms is None:
+            raise RuntimeError("Bazaar must visibly show both Transport Cap and Transport Fee %; transport blocked.")
+        cap = int(terms["transport_cap"])
+        fee = float(terms["transport_fee_percent"])
+        transport_resources = self._best_region(inspection, ("Transport Resources",))
+        if (
+            transport_resources is None
+            or not self._green_button_region(inspection, transport_resources)
+            or self._bazaar_row_center(transport_resources)[1] < inspection["image"].height * 0.55
+        ):
+            raise RuntimeError("Bazaar: green bottom-right Transport Resources button was not verified.")
+        inspection = self._tap_verified_region(
+            instance_id, routine, adb_path, adb_serial, inspection,
+            transport_resources, taps, None,
+        )
+        if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+            raise RuntimeError("HARD BLOCK: transport chooser exposed a Diamond/premium surface.")
+
+        # The target member must be an exact name match, not a partial OCR match.
+        name_key = re.sub(r"\s+", " ", target).strip().casefold()
+        if not any(
+            re.sub(r"\s+", " ", str(item.get("label") or "")).strip().casefold() == name_key
+            for item in inspection.get("regions", [])
+        ):
+            member_tab = self._best_region(inspection, ("Alliance Member",))
+            if member_tab is not None:
+                inspection = self._tap_verified_region(
+                    instance_id, routine, adb_path, adb_serial, inspection,
+                    member_tab, taps, None,
+                )
+        destination_transport = None
+        destination_pages = 0
+        while destination_pages < 20:
+            exact_members = [
+                item for item in inspection.get("regions", [])
+                if re.sub(r"\s+", " ", str(item.get("label") or "")).strip().casefold() == name_key
+            ]
+            if len(exact_members) > 1:
+                raise RuntimeError("Supply Caravan: exact Main Nest name appears more than once; destination is ambiguous.")
+            if exact_members:
+                destination_transport = self._find_same_row_action(
+                    inspection, (str(exact_members[0].get("label") or ""),), ("Transport",),
+                )
+                if (
+                    destination_transport is None
+                    or not self._green_button_region(inspection, destination_transport)
+                    or self._bazaar_row_center(destination_transport)[0] < inspection["image"].width * 0.55
+                ):
+                    raise RuntimeError("Supply Caravan: target ally's same-row green Transport button was not verified.")
+                break
+            scrolled = self._safe_swipe_page(instance_id, routine, adb_path, adb_serial, inspection, None)
+            if scrolled is None:
+                break
+            inspection = scrolled
+            destination_pages += 1
+            if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+                raise RuntimeError("HARD BLOCK: a Diamond/premium surface appeared while paging Alliance Members.")
+        if destination_transport is None:
+            raise RuntimeError(f"Supply Caravan: exact Main Nest '{target}' was not found in the Alliance Member list.")
+        inspection = self._tap_verified_region(
+            instance_id, routine, adb_path, adb_serial, inspection,
+            destination_transport, taps, None,
+        )
+        if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+            raise RuntimeError("HARD BLOCK: target transport screen exposed a Diamond/premium surface.")
+        if not re.search(re.escape(target), str(inspection.get("text") or ""), re.IGNORECASE):
+            raise RuntimeError("Supply Caravan: selected destination name is not visible after opening transport amounts.")
+
+        allocations = allocate_bazaar_transport(balances, floors, cap, fee)
+        if not any(allocations.values()):
+            return {
+                "executor": "windows_adb_bazaar_supply_caravan",
+                "verified": True,
+                "dispatched": False,
+                "reason": "No surplus remained after the Transport Cap and fee-adjusted reserve floors.",
+                "surplus": surplus,
+                "transport_cap": cap,
+                "transport_fee_percent": fee,
+                "allocations": allocations,
+                "tap_count": len(taps),
+                "taps": taps,
+                "diamond_spend": 0,
+            }
+
+        # Populate all four rows (including zeros) so a prefilled amount cannot
+        # silently transport more than the configured surplus/cap allocation.
+        for resource in ("food", "leaf", "water", "fungus"):
+            if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+                raise RuntimeError("HARD BLOCK: a purchase prompt appeared while entering transport amounts.")
+            inspection = self._set_bazaar_resource_amount(
+                instance_id, adb_path, adb_serial, inspection,
+                resource, allocations[resource], taps, None,
+            )
+        if not re.search(re.escape(target), str(inspection.get("text") or ""), re.IGNORECASE):
+            raise RuntimeError("Supply Caravan: selected Main Nest name disappeared before dispatch.")
+        if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+            raise RuntimeError("HARD BLOCK: transport amount screen contains a Diamond/premium prompt.")
+
+        # Re-read every amount immediately before dispatch; all fields must match
+        # the approved payload and the post-fee totals must remain above floors.
+        for resource, expected in allocations.items():
+            field = self._bazaar_amount_field(inspection, resource)
+            if field is None or parse_compact_amount(str(field.get("label") or "")) != expected:
+                raise RuntimeError(f"Supply Caravan: final {resource} amount changed or could not be verified.")
+            fee_cost = math.ceil(expected * fee / 100.0)
+            if balances[resource] - expected - fee_cost < floors[resource]:
+                raise RuntimeError(f"Supply Caravan: {resource} would fall below its reserve after the fee.")
+
+        final_buttons = [
+            item for item in inspection.get("regions", [])
+            if str(item.get("label") or "").strip() == "Transport"
+            and self._green_button_region(inspection, item)
+            and self._bazaar_row_center(item)[1] >= inspection["image"].height * 0.55
+        ]
+        if len(final_buttons) != 1:
+            raise RuntimeError("Supply Caravan: a unique green bottom-right final Transport button was not verified.")
+        record_execution_log(
+            instance_id, routine, "INFO",
+            f"Dispatching verified Bazaar surplus to exact Main Nest '{target}'; cap {cap:,}, fee {fee:g}%, "
+            f"allocations {allocations}.",
+        )
+        inspection = self._tap_verified_region(
+            instance_id, routine, adb_path, adb_serial, inspection,
+            final_buttons[0], taps, None,
+        )
+        final_text = str(inspection.get("text") or "")
+        if not re.search(
+            r"\b(?:transport\s+successful|transported\s+successfully|successfully\s+transported|transport\s+complete)\b",
+            final_text, re.IGNORECASE,
+        ):
+            record_execution_log(
+                instance_id, routine, "WARN",
+                "Final Transport was tapped once with verified amounts, but the game did not expose an explicit success confirmation. "
+                "Do not retry until the current transport status is inspected.",
+            )
+            raise RuntimeError("Supply Caravan: final dispatch was attempted once but no explicit transport-success confirmation was visible.")
+        record_execution_log(
+            instance_id, routine, "SUCCESS",
+            f"Transported verified Bazaar surplus to '{target}' with no Diamond spend.",
+        )
+        return {
+            "executor": "windows_adb_bazaar_supply_caravan",
+            "verified": True,
+            "dispatched": True,
+            "target_main_nest_name": target,
+            "target_main_nest_coords": coords or None,
+            "transport_cap": cap,
+            "transport_fee_percent": fee,
+            "balances_before": balances,
+            "reserve_floors": floors,
+            "surplus": surplus,
+            "allocations": allocations,
+            "tap_count": len(taps),
+            "taps": taps,
+            "diamond_spend": 0,
+        }
 
     def _prepare_task_talent_tree(
         self, task: dict, instance_id: str, adb_path: str, adb_serial: str,
@@ -2259,6 +2636,7 @@ class DirectADBExecutor:
             raise RuntimeError("Building Upgrades requires a non-empty exact building priority list.")
         taps: list[dict] = []
         upgraded: list[str] = []
+        honor_upgraded: list[str] = []
         skipped: list[dict] = []
         for building in selected:
             if stop_event is not None and stop_event.is_set():
@@ -2309,6 +2687,48 @@ class DirectADBExecutor:
             upgraded.append(building)
             record_execution_log(instance_id, CATALOG["building_upgrading"][0], "SUCCESS",
                 f"{building}: resource/material pre-check passed and the OCR-confirmed normal Upgrade control was tapped.")
+            if options.get("upgrade_building_honor_level") is True:
+                honor_tab = self._best_region(after, ("Honor Level",))
+                if honor_tab is not None:
+                    after = self._tap_verified_region(
+                        instance_id, CATALOG["building_upgrading"][0], adb_path, adb_serial,
+                        after, honor_tab, taps, stop_event,
+                    )
+                    honor_text = str(after.get("text") or "")
+                    if has_diamond_purchase_prompt(honor_text):
+                        raise RuntimeError(f"{building}: Honor Level displayed a Diamond/premium prompt; stopped.")
+                    if not honor_level_requirements_met(after):
+                        skipped.append({
+                            "building": building,
+                            "honor_level": "skipped",
+                            "reason": "Building Level and Mark of Honor were not both explicitly green and met.",
+                        })
+                        record_execution_log(instance_id, CATALOG["building_upgrading"][0], "INFO",
+                            f"{building}: Honor Level skipped; Building Level / Mark of Honor requirements were not both green and met.")
+                    else:
+                        honor_upgrade = self._best_region(after, ("Upgrade",))
+                        if (
+                            honor_upgrade is None
+                            or float(honor_upgrade.get("confidence") or 0) < 85
+                            or not self._green_button_region(after, honor_upgrade)
+                            or is_monetization_blocked(str(honor_upgrade.get("label") or ""))
+                            or self._find_same_row_action(after, ("Upgrade",), ("Diamond", "Buy", "Instant Upgrade")) is not None
+                        ):
+                            skipped.append({
+                                "building": building,
+                                "honor_level": "skipped",
+                                "reason": "No independently verified green Honor Level Upgrade control.",
+                            })
+                        else:
+                            after = self._tap_verified_region(
+                                instance_id, CATALOG["building_upgrading"][0], adb_path, adb_serial,
+                                after, honor_upgrade, taps, stop_event,
+                            )
+                            if has_diamond_purchase_prompt(str(after.get("text") or "")):
+                                raise RuntimeError(f"{building}: Honor Level upgrade reached a purchase prompt; no confirmation was accepted.")
+                            honor_upgraded.append(building)
+                            record_execution_log(instance_id, CATALOG["building_upgrading"][0], "SUCCESS",
+                                f"{building}: Honor Level Upgrade tapped after green Building Level and Mark of Honor verification.")
             back = self._best_region(after, ("Back", "Close X"))
             if back is not None:
                 self._tap_verified_region(
@@ -2321,6 +2741,7 @@ class DirectADBExecutor:
             "executor": "windows_adb_building_upgrade",
             "verified": True,
             "upgraded_buildings": upgraded,
+            "honor_level_upgraded_buildings": honor_upgraded,
             "skipped_buildings": skipped,
             "tap_count": len(taps),
             "taps": taps,

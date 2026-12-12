@@ -63,8 +63,8 @@ BUILDING_UPGRADE_TARGETS = (
     "Ranged Soldier Habitat", "Soldier Habitat", "Healing Pool", "Nursery",
     "Rally Ground", "Alliance Hall", "Hatchery", "Daisy", "Snail", "Peanut",
     "Katydid", "Mechanical Scorpion", "Beast Den", "Food Depot", "Leaf Pile",
-    "Juicy Root", "Fungus Farm", "Honey Jar", "Stash", "Merchant", "Dark Cavern",
-    "Adventure", "Arena",
+    "Juicy Root", "Fungus Farm", "Honey Jar", "Stash", "Merchant", "Bazaar",
+    "Insect Farm", "Dark Cavern", "Adventure", "Arena",
 )
 
 def train_ants_barracks(options: dict) -> list[tuple[str, str, str]]:
@@ -81,7 +81,7 @@ CATALOG={
 "base_rewards":("Base Rewards","Daily & Base",{"claim_available_only":True}),
 "quest_rewards":("Quest Rewards","Daily & Base",{"claim_available_only":True}),
 "alliance_tasks":("Alliance Tasks","Daily & Base",{"respect_daily_cap":True}),
-"building_upgrading":("Building Upgrading","Daily & Base",{"building_priority":list(BUILDING_UPGRADE_TARGETS),"auto_follow_queen_prerequisites":True,"require_resource_precheck":True,"block_diamond_instant_upgrade":True}),
+"building_upgrading":("Building Upgrading","Daily & Base",{"building_priority":list(BUILDING_UPGRADE_TARGETS),"auto_follow_queen_prerequisites":True,"require_resource_precheck":True,"block_diamond_instant_upgrade":True,"upgrade_building_honor_level":False}),
 "research":("Research","Daily & Base",{"avoid_premium_speedups":True}),
 "talents":("Talents","Daily & Base",{"use_free_actions_only":True,"talent_path":"Economy","auto_switch_by_task":True,"auto_switch_commander_gear":True,"manual_override_enabled":False,"unlocked_preset_only":True}),
 "shield":("Shield","Daily & Base",{

@@ -30,7 +30,7 @@ class AutoExplorerTests(unittest.TestCase):
         self.assertEqual(ROUTINE_BUILDING_ROUTES["building_upgrading"],("Evolution Cave",))
 
     def test_exploration_catalog_includes_all_named_buildings(self):
-        self.assertEqual(len(BUILDING_EXPLORATION_TARGETS), 35)
+        self.assertEqual(len(BUILDING_EXPLORATION_TARGETS), 36)
         self.assertEqual(len(EXPLORE_TARGETS), len(set(EXPLORE_TARGETS)))
         self.assertTrue(set(COLONY_DRAWER_TARGETS).issubset(set(EXPLORE_TARGETS)))
         self.assertTrue(set(ALLIANCE_HUB_TARGETS).issubset(set(EXPLORE_TARGETS)))
@@ -44,7 +44,9 @@ class AutoExplorerTests(unittest.TestCase):
         self.assertIn("Mechanical Scorpion", BUILDING_EXPLORATION_TARGETS)
         self.assertIn("Arena", BUILDING_EXPLORATION_TARGETS)
         self.assertIn("Vault", BUILDING_EXPLORATION_TARGETS)
-        self.assertEqual(len(BUILDING_CATALOG), 35)
+        self.assertIn("Bazaar", BUILDING_EXPLORATION_TARGETS)
+        self.assertEqual(BUILDING_INSTANCE_LIMITS["Bazaar"], 1)
+        self.assertEqual(len(BUILDING_CATALOG), 36)
 
     def test_building_navigation_requires_exact_same_row_go_button(self):
         regions = [region("Hatchery", 80, 120, 110), region("Go", 720, 122, 60)]
