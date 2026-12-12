@@ -76,7 +76,7 @@ class FarmCommandSuiteTests(unittest.TestCase):
         self.assertEqual(listed.json()["count"],1)
         csv_response=self.client.get("/api/farm-ledger/export",headers=self.headers)
         self.assertEqual(csv_response.status_code,200,csv_response.text)
-        self.assertIn("Food",csv_response.text)
+        self.assertIn("food",csv_response.text)
         self.assertIn("1.2M" if "1.2M" in csv_response.text else "1200000",csv_response.text)
 
     def test_swarm_hub_sync_reports_missing_host_configuration(self):
