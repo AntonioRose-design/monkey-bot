@@ -1648,32 +1648,80 @@ class DirectADBExecutor:
         self, task: dict, instance: dict, options: dict,
         adb_path: str, adb_serial: str,
         routine_label: str = "Pre-Sleep Shield Check",
+        rules: dict | None = None,
+        stop_event: threading.Event | None = None,
     ) -> dict:
-        """Read-only shield verification; never spends Diamonds or taps."""
+        """OCR shield watch; bedtime remains read-only, KE permits a verified free bubble."""
         instance_id=str(instance["id"])
         inspection=self._capture_inspection(instance_id,adb_path,adb_serial)
         text=str(inspection.get("text") or "")
         if has_diamond_purchase_prompt(text):
-            raise RuntimeError("Pre-sleep Shield Check stopped at a monetization prompt.")
+            raise RuntimeError(routine_label+" stopped at a monetization prompt.")
         if not re.search(r"shield|peace protection",text,re.IGNORECASE):
-            record_execution_log(instance_id,"Pre-Sleep Shield Check","ERROR",
-                "No shield status was visible on the current screen; bedtime shield state could not be verified.")
-            raise RuntimeError("Pre-sleep Shield Check could not verify a shield status from live OCR.")
+            record_execution_log(instance_id,routine_label,"ERROR",
+                "No shield status was visible on the current screen; timer state could not be verified.")
+            raise RuntimeError(routine_label+" could not verify visible shield status.")
         remaining=shield_timer_seconds(text)
         if remaining is None:
-            record_execution_log(instance_id,"Pre-Sleep Shield Check","ERROR",
+            record_execution_log(instance_id,routine_label,"ERROR",
                 "Shield wording was visible, but no readable expiration timer was found.")
-            raise RuntimeError("Pre-sleep Shield Check could not read the visible shield timer.")
-        minutes=remaining//60
-        level="WARN" if remaining<=15*60 else "SUCCESS"
+            raise RuntimeError(routine_label+" could not read the visible shield timer.")
+
+        override=(rules or {}).get("under_attack_override",{})
+        threshold=int(override.get("shield_threshold_minutes",15))*60
+        automatic=bool(override.get("enabled") and override.get("auto_bubble")
+                       and override.get("pause_outbound_marches"))
+        taps=[]
+        bubble_verified=False
+        if automatic and remaining<=threshold:
+            free_shield_visible=bool(re.search(
+                r"free\\s+(?:peace\\s+)?shield|(?:peace\\s+)?shield\\s+(?:item\\s+)?free",
+                text,re.IGNORECASE,
+            ))
+            free_region=self._best_region(inspection,("Free",)) if free_shield_visible else None
+            if free_region is not None:
+                after=self._tap_verified_region(
+                    instance_id,"Kill Event Free Shield",adb_path,adb_serial,
+                    inspection,free_region,taps,stop_event,
+                )
+                after_text=str(after.get("text") or "")
+                if has_diamond_purchase_prompt(after_text):
+                    _pause_outbound_for_emergency(
+                        instance_id,"A monetization prompt appeared after the Free Shield tap.",stop_event,
+                    )
+                    raise RuntimeError("Kill Event Free Shield stopped at a monetization prompt; no purchase control was tapped.")
+                renewed=shield_timer_seconds(after_text)
+                bubble_verified=renewed is not None and renewed>remaining
+                if not bubble_verified:
+                    record_execution_log(instance_id,routine_label,"ERROR",
+                        "Free Shield control was tapped, but the OCR timer did not confirm a renewed shield.")
+            else:
+                record_execution_log(instance_id,routine_label,"WARN",
+                    "Shield fell below the lockdown threshold, but a clearly labeled Free Shield control was not visible.")
+            _pause_outbound_for_emergency(
+                instance_id,
+                f"Kill Event shield watch reached {remaining//60} minute(s), below the {threshold//60}-minute threshold.",
+                stop_event,
+            )
+            if not bubble_verified:
+                raise RuntimeError(
+                    "Kill Event lockdown paused outbound automation; a free Shield could not be confirmed. "
+                    "No Diamonds were spent."
+                )
+
+        current=shield_timer_seconds(str((after if taps else inspection).get("text") or ""))
+        level="WARN" if current is not None and current<=threshold else "SUCCESS"
         record_execution_log(instance_id,routine_label,level,
-            f"Read-only shield check verified {minutes} minute(s) remaining. No control was tapped and no Diamonds were spent.")
+            f"Shield timer verified at {current//60 if current is not None else remaining//60} minute(s); "
+            +("a Free Shield renewal was OCR-confirmed and outbound automation was paused."
+              if bubble_verified else "read-only check completed; no control was tapped and no Diamonds were spent."))
         return {
             "executor":"windows_adb_shield_watch",
             "verified":True,
-            "shield_seconds_remaining":remaining,
-            "tap_count":0,
-            "taps":[],
+            "shield_seconds_remaining":current if current is not None else remaining,
+            "free_bubble_verified":bubble_verified,
+            "tap_count":len(taps),
+            "taps":taps,
         }
 
     def _execute_supply_caravan(
@@ -1823,9 +1871,12 @@ class DirectADBExecutor:
         except (ValueError,TypeError):
             task_payload={}
         if routine_key=="shield":
-            label="Pre-Sleep Shield Check" if task_payload.get("source")=="pre_sleep_sweep" else "Shield Watch"
+            pre_sleep=task_payload.get("source")=="pre_sleep_sweep"
+            label="Pre-Sleep Shield Check" if pre_sleep else "Shield Watch"
             return self._execute_pre_sleep_shield_check(
                 task,instance,options,adb_path,adb_serial,routine_label=label,
+                rules=None if pre_sleep else (rules or {}),
+                stop_event=None if pre_sleep else stop_event,
             )
         if routine_key == "daily_quest":
             return self._execute_daily_quest(task, instance, options, stop_event, adb_path, adb_serial)
