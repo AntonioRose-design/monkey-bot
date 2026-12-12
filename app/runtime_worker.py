@@ -2954,7 +2954,7 @@ class DirectADBExecutor:
             inspection, scout_button, taps, stop_event,
         )
 
-        map_pattern = r"\\bpheromone\\s+lv\\.?\\s*[0-9ivx]+\\b"
+        map_pattern = r"\bpheromone\s+lv\.?\s*[0-9ivx]+\b"
         def is_pheromone_map(current: dict) -> bool:
             return bool(re.search(map_pattern, str(current.get("text") or ""), re.IGNORECASE))
 
