@@ -21,6 +21,7 @@ ROUTINE_PHASES = {
     "insect_farm": "Hatch Specialized Ants",
     "gather_resources": "Gather Resources",
     "collect_resources": "Gather Resources",
+    "resource_output_boost": "Gather Resources",
 }
 
 def _normalized(value: str) -> str:

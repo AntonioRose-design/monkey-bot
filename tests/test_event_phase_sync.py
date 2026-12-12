@@ -29,6 +29,8 @@ class ColonyActionPhaseSyncTests(unittest.TestCase):
         self.assertEqual(phase_for_routine("hatch_special_ants"), "Hatch Specialized Ants")
         self.assertEqual(phase_for_routine("insect_farm"), "Hatch Specialized Ants")
         self.assertEqual(phase_for_routine("gather_resources"), "Gather Resources")
+        self.assertEqual(phase_for_routine("resource_output_boost"), "Gather Resources")
+        self.assertEqual(phase_for_routine("collect_resources"), "Gather Resources")
         self.assertIsNone(phase_for_routine("daily_quest"))
 
     def test_each_supported_top_right_banner_is_parsed(self):
