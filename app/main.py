@@ -30,6 +30,7 @@ from .execution_logs import record_execution_log
 from .auto_harvester import AutoHarvester
 from .rotation_scheduler import rotation_scheduler
 from .ui_brain import router as ui_brain_router
+from .beta_auth import router as beta_auth_router, is_authorized_bearer
 
 _STARTUP_DISCOVERY_ATTEMPTED = False
 harvester = AutoHarvester()
@@ -53,6 +54,7 @@ class UTF8StaticFiles(StaticFiles):
 app = FastAPI(title='Monkey Bot API', version='0.6.0')
 app.include_router(automation_router)
 app.include_router(ui_brain_router)
+app.include_router(beta_auth_router)
 
 @app.middleware('http')
 async def require_api_token(request: Request, call_next):
@@ -74,17 +76,23 @@ async def require_api_token(request: Request, call_next):
         not instance_heartbeat and not host_heartbeat and not instance_log_event) or request.url.path in {
         '/docs', '/redoc', '/openapi.json'
     }
+    public_auth_paths = {
+        '/api/auth/options', '/api/auth/beta', '/api/auth/discord/start',
+        '/api/auth/discord/callback', '/api/auth/verify',
+    }
+    if request.url.path in public_auth_paths:
+        protected = False
     if protected:
         configured_token = os.getenv('MONKEY_BOT_API_TOKEN', '')
-        if not configured_token:
-            return JSONResponse(
-                status_code=503,
-                content={'detail': 'API authentication is not configured. Set MONKEY_BOT_API_TOKEN.'}
-            )
         supplied = request.headers.get('authorization', '')
-        expected = f'Bearer {configured_token}'
-        if not hmac.compare_digest(supplied, expected):
-            return JSONResponse(status_code=401, content={'detail': 'Missing or invalid bearer token'})
+        bearer = supplied[7:].strip() if supplied.lower().startswith('bearer ') else ''
+        if not is_authorized_bearer(bearer, configured_token):
+            if not configured_token and not os.getenv('MONKEY_BOT_SESSION_SECRET') and not os.getenv('MONKEY_BOT_BETA_ACCESS_KEY') and not os.getenv('DISCORD_CLIENT_SECRET'):
+                return JSONResponse(
+                    status_code=503,
+                    content={'detail': 'Authentication is not configured. Set MONKEY_BOT_SESSION_SECRET and a beta access key or Discord OAuth credentials.'}
+                )
+            return JSONResponse(status_code=401, content={'detail': 'Missing, invalid, or expired MonkeyBot session'})
     return await call_next(request)
 
 # CORS must wrap the token middleware so browser OPTIONS preflights are answered
