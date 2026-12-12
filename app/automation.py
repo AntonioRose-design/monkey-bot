@@ -1071,7 +1071,7 @@ def run_routine_now(routine_key: str, payload: RunNowInput):
     return {
         "task_id":task_id,"instance_id":instance_id,"nest_id":nest_id,
         "routine_key":routine_key,"routine_label":display_name,
-        "status":"running" if runtime.get("active") else "queued",
+        "status":"queued" if runtime.get("queued") else ("running" if runtime.get("active") else "queued"),
         "runtime_mode":runtime.get("mode"),
         "message":("Single-routine test started on the selected LDPlayer slot."
             if runtime.get("mode")=="windows_adb" and not runtime.get("queued")
