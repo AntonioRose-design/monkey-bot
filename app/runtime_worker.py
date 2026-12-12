@@ -2696,6 +2696,9 @@ class DirectADBExecutor:
                 if not re.search(r"healing\s+pool|\bfree\b", text, re.IGNORECASE):
                     raise RuntimeError("Healing Pool guard: no visible Healing Pool / Free evidence; heal blocked.")
 
+            if is_hard_blocked_game_action(str(region.get("label") or ""), text):
+                raise RuntimeError(f"HARD BLOCK: alliance/state/equipment action {region.get('label')!r} is prohibited.")
+
             x = int(region["left"]) + int(region["width"]) // 2
             y = int(region["top"]) + int(region["height"]) // 2
             x = max(0, x + self._random.randint(-4, 4))
