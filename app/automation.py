@@ -328,7 +328,7 @@ def safe_options(key,supplied):
         raise HTTPException(422,"Gather Resources must keep the occupied-tile safety guard enabled.")
     if key=="supply_caravan":
         coords=merged["target_main_nest_coords"]
-        if coords and not re.fullmatch(r"\\s*\\d{1,3}\\s*,\\s*\\d{1,3}\\s*",coords):
+        if coords and not re.fullmatch(r"\s*\d{1,3}\s*,\s*\d{1,3}\s*",coords):
             raise HTTPException(422,"target_main_nest_coords must use X,Y coordinates.")
         if merged["require_idle_march_queue"] is not True or merged["strict_zero_diamond_spend"] is not True:
             raise HTTPException(422,"Supply Caravan must require an idle march queue and hard-block Diamond spending.")
