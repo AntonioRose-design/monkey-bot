@@ -305,7 +305,7 @@ class BetaAuthTests(unittest.TestCase):
         response = self.client.get("/static/login-hero.png?v=99")
         self.assertEqual(response.status_code, 200, response.text)
         self.assertIn("image/png", response.headers.get("content-type", ""))
-        self.assertEqual(response.content[:8], b"\\x89PNG\\r\\n\\x1a\\n")
+        self.assertEqual(response.content[:8], b"\x89PNG\r\n\x1a\n")
 
     def test_guest_mode_works_on_loopback_for_uvicorn_without_desktop_flag(self):
         os.environ.pop("MONKEY_BOT_DESKTOP", None)
