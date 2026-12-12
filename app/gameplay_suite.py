@@ -65,6 +65,28 @@ def parse_reserve_bars(screen_text: str) -> dict[str, dict[str, int] | None]:
     return result
 
 
+
+
+def reserve_floor_violations(screen_text: str, reserve_rules: dict | None = None) -> list[str]:
+    """Return fail-closed Stamina/AP reserve errors for a march-consuming action."""
+    rules = dict(reserve_rules or {})
+    if rules.get("enabled", True) is not True:
+        return []
+    bars = parse_reserve_bars(screen_text)
+    violations = []
+    for key, label, option in (
+        ("stamina", "Stamina", "min_stamina"),
+        ("ap", "AP", "min_ap"),
+    ):
+        minimum = max(0, int(rules.get(option, 30 if key == "stamina" else 20)))
+        bar = bars.get(key)
+        if bar is None:
+            violations.append(f"{label} value was not OCR-confirmed (minimum {minimum}).")
+        elif bar["current"] < minimum:
+            violations.append(f"{label} {bar['current']} is below the configured reserve floor {minimum}.")
+    return violations
+
+
 def parse_shield_inventory(screen_text: str) -> dict[str, int]:
     """Return only explicitly counted owned Peace Shields; unknown means zero."""
     counts = {name: 0 for name in PEACE_SHIELD_DURATIONS}
@@ -116,6 +138,10 @@ def loot_requirements_verified(screen_text: str) -> bool:
     if "Loot Requirements" not in text:
         return False
     section = text.split("Loot Requirements", 1)[1]
+    # Some OCR transports preserve escaped line breaks from the capture payload.
+    # Normalize them before evaluating each requirement independently; otherwise
+    # a single checkmark on a combined line can accidentally approve unchecked rows.
+    section = section.replace("\\r\\n", "\n").replace("\\n", "\n").replace("\\r", "\n")
     if re.search(r"✗|✘|☐|unchecked|not\s+met|insufficient|missing", section, re.IGNORECASE):
         return False
     if re.search(r"\ball\s+requirements\s+(?:met|complete)\b|\brequirements\s+complete\b|\ball\s+checked\b", section, re.IGNORECASE):
@@ -665,14 +691,21 @@ def execute_insect_farm(executor, instance, options, adb_path, adb_serial, stop_
             "completed_actions": completed, "tap_count": len(taps), "taps": taps, "diamond_spend": 0}
 
 
-def execute_mantis_gathering(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard):
+def execute_mantis_gathering(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard, rules=None):
     instance_id = str(instance["id"]); routine = "Mantis Gathering"; taps = []
     hud = _capture(executor, instance_id, adb_path, adb_serial)
-    queue = parse_march_queue(_text(hud))
+    hud_text = _text(hud)
+    queue = parse_march_queue(hud_text)
     if queue is None or queue["available_marches"] < 1:
         raise RuntimeError("Mantis Cave: live March Queue could not verify an available slot; deployment blocked.")
     record_execution_log(instance_id, routine, "INFO",
         f"Live March Queue verified {queue['active_marches']}/{queue['max_marches']} before Mantis deployment.")
+    reserve = (rules or {}).get("stamina_ap_reserve", {})
+    violations = reserve_floor_violations(hud_text, reserve)
+    if violations:
+        detail = " ".join(violations)
+        record_execution_log(instance_id, routine, "WARN", "Mantis Cave deployment blocked by reserve floor: " + detail)
+        raise RuntimeError("Mantis Cave deployment blocked by Stamina/AP reserve floor: " + detail)
     inspection = _navigate_to_colony_target(
         executor, instance_id, routine, "Mantis Cave", adb_path, adb_serial, taps, stop_event,
     )
@@ -728,7 +761,7 @@ def execute_mantis_gathering(executor, instance, options, adb_path, adb_serial, 
 
 def execute_gameplay_routine(
     executor, routine_key: str, instance: dict, options: dict,
-    adb_path: str, adb_serial: str, stop_event=None, diamond_guard=None,
+    adb_path: str, adb_serial: str, stop_event=None, diamond_guard=None, rules=None,
 ):
     """Dispatch the new OCR-first gameplay routines from the live ADB executor."""
     if diamond_guard is None:
@@ -744,5 +777,5 @@ def execute_gameplay_routine(
     if routine_key == "insect_farm":
         return execute_insect_farm(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard)
     if routine_key == "mantis_gathering":
-        return execute_mantis_gathering(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard)
+        return execute_mantis_gathering(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard, rules=rules)
     raise ValueError(f"Unsupported gameplay routine: {routine_key}")
