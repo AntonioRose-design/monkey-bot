@@ -49,6 +49,7 @@ class RotationScheduler:
         self._max_slots = 3
         self._slots: dict[str, dict[str, Any]] = {}
         self._active: set[str] = set()
+        self._character_completed: dict[str, list[str]] = {}
         self._cycle = 0
         self._started_at: str | None = None
         self._last_error: str | None = None
@@ -81,6 +82,7 @@ class RotationScheduler:
                 for index, instance_id in enumerate(unique)
             }
             self._active = set()
+            self._character_completed = {instance_id: [] for instance_id in unique}
             self._cycle = 0
             self._started_at = datetime.now(timezone.utc).isoformat()
             self._last_error = None
@@ -361,8 +363,14 @@ class RotationScheduler:
         """Run each included character once, top-to-bottom, before advancing."""
         from .main import harvester
         switcher = CharacterSwitcher()
-        completed_in_cycle: set[str] = set()
-        completed_order: list[str] = []
+        selected_ids = {str(character["id"]) for character in characters}
+        with self._lock:
+            completed_order = [
+                value for value in self._character_completed.get(instance_id, [])
+                if value in selected_ids
+            ]
+            self._character_completed[instance_id] = list(completed_order)
+        completed_in_cycle: set[str] = set(completed_order)
         completed_tasks = 0
         watchdog_started = False
         console_path = str(row["console_path"])
@@ -380,7 +388,7 @@ class RotationScheduler:
                 record_execution_log(instance_id, "Emulator Watchdog", "WARN",
                     f"Watchdog could not start for this slot: {exc}")
 
-            for character in characters:
+            for position, character in enumerate(characters, start=1):
                 character_id = str(character["id"])
                 if character_id in completed_in_cycle:
                     continue
@@ -388,7 +396,7 @@ class RotationScheduler:
                     break
                 label = f'{character["character_name"]} • {character["game_state"]}'
                 record_execution_log(instance_id, "Character Rotation", "INFO",
-                    f"Switching to roster item {len(completed_in_cycle)+1}/{len(characters)}: {label}.")
+                    f"Switching to roster item {position}/{len(characters)}: {label}.")
                 switched = switcher.switch_to(
                     instance_id, adb_path, adb_serial,
                     str(character["game_state"]), str(character["character_name"]),
@@ -400,6 +408,11 @@ class RotationScheduler:
                         updated_at=? WHERE instance_id=?""",
                         (character_id, datetime.now(timezone.utc).isoformat(), instance_id))
                 nest_id = "character:" + character_id
+                # A pause requested during the switch leaves this character
+                # active but unfinished; resume will verify it and run its
+                # routines before moving to the next saved roster entry.
+                if stop_event.is_set() or pause_event.is_set():
+                    break
                 enqueue_due_tasks()
                 with connect() as db:
                     task_rows = db.execute("""SELECT id FROM automation_tasks
@@ -457,12 +470,27 @@ class RotationScheduler:
                             WHERE id IN (%s) AND status='completed'""" %
                             ",".join("?" for _ in task_ids), task_ids).fetchone()
                     completed_tasks += int(completed_row["total"] or 0)
+                    with connect() as db:
+                        pending_row = db.execute("""SELECT COUNT(*) AS total FROM automation_tasks
+                            WHERE id IN (%s) AND status IN ('queued','claimed','running')""" %
+                            ",".join("?" for _ in task_ids), task_ids).fetchone()
+                    if int(pending_row["total"] or 0):
+                        # A pause/stop or interrupted task must not advance the
+                        # cursor. The next cycle retries this exact character.
+                        break
+                if stop_event.is_set() or pause_event.is_set():
+                    break
                 completed_in_cycle.add(character_id)
                 completed_order.append(character_id)
+                with self._lock:
+                    self._character_completed[instance_id] = list(completed_order)
                 record_execution_log(instance_id, "Character Rotation", "SUCCESS",
                     f"Finished character {label}; {len(completed_in_cycle)}/{len(characters)} selected character(s) completed in this cycle.")
             if not stop_direct_runtime(instance_id, timeout=25.0):
                 raise RuntimeError("The direct ADB runtime did not stop cleanly at the end of character rotation.")
+            if len(completed_in_cycle) >= len(characters):
+                with self._lock:
+                    self._character_completed.pop(instance_id, None)
             return {
                 "completed_in_cycle": completed_order,
                 "selected_count": len(characters),
