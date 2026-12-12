@@ -179,12 +179,14 @@ class EmulatorScannerParserTests(unittest.TestCase):
                 "emulator-5560 device model:V2218A\\n"
                 "127.0.0.1:5579 device model:Other_Phone\\n"
             )
-            with patch("app.emulator_scanner.WINDOWS_ONLY", True), \\
-                 patch("app.emulator_scanner._scan_ldplayer_filesystem", return_value=([], {})), \\
-                 patch("app.emulator_scanner._find_executables", side_effect=find_executables), \\
-                 patch("app.emulator_scanner._ldplayer_installation_records_with_status", return_value=([managed], {5561}, set())), \\
-                 patch("app.emulator_scanner._provider_managed_records", return_value=([], set(), set())), \\
-                 patch("app.emulator_scanner._run", return_value=adb_output):
+            with (
+                patch("app.emulator_scanner.WINDOWS_ONLY", True),
+                patch("app.emulator_scanner._scan_ldplayer_filesystem", return_value=([], {})),
+                patch("app.emulator_scanner._find_executables", side_effect=find_executables),
+                patch("app.emulator_scanner._ldplayer_installation_records_with_status", return_value=([managed], {5561}, set())),
+                patch("app.emulator_scanner._provider_managed_records", return_value=([], set(), set())),
+                patch("app.emulator_scanner._run", return_value=adb_output),
+            ):
                 rows, _scanned = scan_host_emulators_with_status()
 
         self.assertEqual([row["discovery_key"] for row in rows], ["ldplayer9-3", "adb:127.0.0.1:5579"])
