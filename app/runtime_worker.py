@@ -359,7 +359,7 @@ class DirectADBExecutor:
         center_y=int(region.get("top",0))+int(region.get("height",0))/2
         for marker in inspection.get("regions",[]):
             label=str(marker.get("label") or "").strip().casefold()
-            if not re.search(r"\\b(?:locked|lock|unlock|not\\s+available|coming\\s+soon)\\b",label):
+            if not any(marker in label for marker in ("locked", "lock", "unlock", "not available", "coming soon")):
                 continue
             marker_x=int(marker.get("left",0))+int(marker.get("width",0))/2
             marker_y=int(marker.get("top",0))+int(marker.get("height",0))/2
