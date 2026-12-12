@@ -117,19 +117,6 @@ CATALOG={
 "dark_cavern":("Dark Cavern","World Map & Combat",{"require_confirmation":True,"avoid_premium_purchases":True}),
 "in_game_quiz":("In-Game Quiz","Ants & Troops",{"verified_answer_lookup_only":True,"require_human_confirmation":False,"minimum_ocr_confidence":0.80}),
 "daily_quest":("Daily Quest (Go & Milestone Claim)","Daily & Base",{"worship_personal_cp_rank":True,"boost_resource_output":True,"get_supplies":True,"odyssey":True,"challenge_dark_cavern":True,"challenge_adventure":True,"answer_quiz":True,"harvest_peanut":True,"donate_alliance_tech":True,"help_ally":True,"upgrade_gear_gene_cell":True,"mantis_shop_free_token_items":True,"alliance_shop_free_token_items":True,"dark_cavern_shop_free_token_items":True,"claim_milestone_chests":True,"block_diamond_spend":True,"skip_buy_box":True}),
-"alliance_hub":("Alliance Hub","World Map & Combat",{"help_all_allies":True,"claim_gift_level_red_dot_only":True}),
-"alliance_shop":("Alliance Shop","World Map & Combat",{"free_claims_enabled":True,"coin_purchase_enabled":False,"coin_purchase_item":"T1 Gear Upgrade Material","max_daily_coin_spend":0}),
-"event_center_sweep":("Event Center Red-Dot Sweep","World Map & Combat",{"regular_events_enabled":True,"holiday_events_enabled":True,"upcoming_events_enabled":True,"collect_free_checkins_only":True,"block_diamond_spend":True}),
-"supply_caravan":("Supply Caravan — Auto-Send Surplus to Main","World Map & Combat",{
-    "target_main_nest_name":"",
-    "target_main_nest_coords":"",
-    "keep_food":100000,
-    "keep_leaf":100000,
-    "keep_water":100000,
-    "keep_fungus":100000,
-    "require_idle_march_queue":True,
-    "strict_zero_diamond_spend":True,
-}),
 "mechanical_workshop":("Mechanical Workshop","Ants & Troops",{
     "claim_test_facility_idle_rewards":True,
     "use_free_test_facility_speedups":False,
@@ -159,6 +146,20 @@ CATALOG={
     "skip_animation":True,
     "block_diamond_spend":True,
 }),
+"alliance_hub":("Alliance Hub","World Map & Combat",{"help_all_allies":True,"claim_gift_level_red_dot_only":True}),
+"alliance_shop":("Alliance Shop","World Map & Combat",{"free_claims_enabled":True,"coin_purchase_enabled":False,"coin_purchase_item":"T1 Gear Upgrade Material","max_daily_coin_spend":0}),
+"event_center_sweep":("Event Center Red-Dot Sweep","World Map & Combat",{"regular_events_enabled":True,"holiday_events_enabled":True,"upcoming_events_enabled":True,"collect_free_checkins_only":True,"block_diamond_spend":True}),
+"supply_caravan":("Supply Caravan — Auto-Send Surplus to Main","World Map & Combat",{
+    "target_main_nest_name":"",
+    "target_main_nest_coords":"",
+    "keep_food":100000,
+    "keep_leaf":100000,
+    "keep_water":100000,
+    "keep_fungus":100000,
+    "require_idle_march_queue":True,
+    "strict_zero_diamond_spend":True,
+}),
+
 }
 DEFAULT_EXECUTION_RULES={
     "daily_sleep_window":{"enabled":False,"start_time":"23:00","end_time":"07:00"},
