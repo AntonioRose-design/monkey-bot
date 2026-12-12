@@ -892,7 +892,7 @@ class DirectADBExecutor:
         if level_match is None:
             return None
         current_level = int(level_match.group(1))
-        for _ in range(7):
+        for _ in range(50):
             if current_level == desired_level:
                 break
             direction = "+" if current_level < desired_level else "-"
