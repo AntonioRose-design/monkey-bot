@@ -850,6 +850,78 @@ class DirectADBExecutor:
             raise RuntimeError("Building drawer did not expose an OCR-confirmed building name and Go row.")
         return after
 
+    def _search_world_map_target(
+        self, instance_id: str, routine_key: str, options: dict,
+        adb_path: str, adb_serial: str, taps: list[dict], stop_event=None,
+    ) -> dict | None:
+        """Use the built-in Q/Magnifying Glass map search before fallback panning."""
+        routine = CATALOG[routine_key][0]
+        inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
+        opener = self._best_region(inspection, ("Magnifying Glass", "Q", "Search Bar"))
+        if opener is None:
+            return None
+        inspection = self._tap_verified_region(
+            instance_id, routine, adb_path, adb_serial, inspection, opener, taps, stop_event,
+        )
+        target_key = None
+        if routine_key == "hunt_predator":
+            target_region = self._best_region(inspection, ("Predator Nest", "Predator"))
+            target_key = "Predator Nest"
+        else:
+            target_key = next(
+                (name for name, key in (
+                    ("Food", "resource_food_enabled"),
+                    ("Leaf", "resource_leaf_enabled"),
+                    ("Water", "resource_water_enabled"),
+                    ("Fungus", "resource_fungus_enabled"),
+                ) if options.get(key) is True),
+                None,
+            )
+            if target_key is None:
+                raise RuntimeError("World Map Search: no resource type is enabled.")
+            target_region = self._best_region(inspection, (target_key,))
+        if target_region is None:
+            return None
+        inspection = self._tap_verified_region(
+            instance_id, routine, adb_path, adb_serial, inspection, target_region, taps, stop_event,
+        )
+        desired_level = int(options.get("predator_level", 1) if routine_key == "hunt_predator"
+                             else options.get("preferred_tile_level", 1))
+        level_match = re.search(r"\b(?:Level|Lv\.?)\s*[:#]?\s*([1-7])\b",
+                                str(inspection.get("text") or ""), re.IGNORECASE)
+        if level_match is None:
+            return None
+        current_level = int(level_match.group(1))
+        for _ in range(7):
+            if current_level == desired_level:
+                break
+            direction = "+" if current_level < desired_level else "-"
+            control = self._best_region(inspection, (direction, "Plus" if direction == "+" else "Minus"))
+            if control is None:
+                return None
+            inspection = self._tap_verified_region(
+                instance_id, routine, adb_path, adb_serial, inspection, control, taps, stop_event,
+            )
+            next_match = re.search(r"\b(?:Level|Lv\.?)\s*[:#]?\s*([1-7])\b",
+                                   str(inspection.get("text") or ""), re.IGNORECASE)
+            if next_match is None:
+                return None
+            next_level = int(next_match.group(1))
+            if next_level == current_level:
+                return None
+            current_level = next_level
+        if current_level != desired_level:
+            return None
+        search_button = self._best_region(inspection, ("Search",))
+        if search_button is None or not self._green_button_region(inspection, search_button):
+            return None
+        inspection = self._tap_verified_region(
+            instance_id, routine, adb_path, adb_serial, inspection, search_button, taps, stop_event,
+        )
+        record_execution_log(instance_id, routine, "SUCCESS",
+            f"Built-in World Map Search selected {target_key} at Level {desired_level}.")
+        return inspection
+
     def _navigate_to_building(
         self,
         instance_id: str,
@@ -2470,8 +2542,16 @@ class DirectADBExecutor:
         taps = []
         previous_fingerprint = None
         routed_inspection = None
+        world_search_used = False
+        if routine_key in {"gather_resources", "hunt_predator"}:
+            searched = self._search_world_map_target(
+                instance_id, routine_key, options, adb_path, adb_serial, taps, stop_event,
+            )
+            if searched is not None:
+                routed_inspection = searched
+                world_search_used = True
         building_route = ROUTINE_BUILDING_ROUTES.get(routine_key, ())
-        if building_route:
+        if building_route and not world_search_used:
             if len(building_route) != 1:
                 raise RuntimeError(f"{routine_key} building route requires a dedicated multi-building executor.")
             routed_inspection = self._navigate_to_building(
