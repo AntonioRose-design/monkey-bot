@@ -115,7 +115,11 @@ class AutoHarvesterTests(unittest.TestCase):
             "Gift Center", "Login Box", "Login Gift", "VIP Level", "Obtain Points",
             "VIP Points", "Use", "Queen's Cavern", "Select All", "Auto Use", "Q",
             "Resource Boxes are automatically used during Auto Use", "Magnifying Glass",
-            "Predator Nest", "Search", "Level",
+            "Predator Nest", "Search", "Level", "Bazaar",
+            "Transport Resources", "Transport Cap", "Transport Fee",
+            "Alliance Member", "Transport", "Transport Successful",
+            "Transported", "Amount", "Collect Larvae", "Honor Level",
+            "Mark of Honor", "Not reached",
         ):
             with self.subTest(label=label):
                 self.assertEqual(canonical_button_label(label), label)
