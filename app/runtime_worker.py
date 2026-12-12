@@ -1879,20 +1879,26 @@ class DirectADBExecutor:
     def _event_safe_tap(
         self, instance_id: str, routine: str, adb_path: str, adb_serial: str,
         inspection: dict, region: dict, taps: list[dict], stop_event=None,
+        *, allow_wish_plus: bool = False,
     ) -> dict:
-        from .event_center_suite import BLOCKED_EVENT_LABELS, event_paid_surface_reason
+        from .event_center_suite import (
+            BLOCKED_EVENT_LABELS, event_paid_surface_reason, event_safe_context_text,
+        )
         label = str(region.get("label") or "").strip()
-        if label in BLOCKED_EVENT_LABELS or label in {"+", "＋", "Plus"}:
+        is_wish_slot_plus = allow_wish_plus and label in {"+", "＋", "Plus"}
+        if (label in BLOCKED_EVENT_LABELS and not is_wish_slot_plus) or (label in {"+", "＋", "Plus"} and not is_wish_slot_plus):
             raise RuntimeError(f"Event Center hard block: paid or prohibited control '{label}' was not tapped.")
-        text = str(inspection.get("text") or "")
-        reason = event_paid_surface_reason(text)
+        safe_inspection = dict(inspection)
+        safe_text = event_safe_context_text(str(inspection.get("text") or ""))
+        reason = event_paid_surface_reason(safe_text)
         if reason:
             raise RuntimeError(f"Event Center hard block: {reason}.")
-        if has_diamond_purchase_prompt(text):
+        if has_diamond_purchase_prompt(safe_text):
             raise RuntimeError("Event Center hard block: Diamond/gem purchase surface detected.")
+        safe_inspection["text"] = safe_text
         return self._tap_verified_region(
             instance_id, routine, adb_path, adb_serial,
-            inspection, region, taps, stop_event,
+            safe_inspection, region, taps, stop_event,
         )
 
     def _claim_event_red_dot_milestones(
@@ -1900,17 +1906,18 @@ class DirectADBExecutor:
         inspection: dict, taps: list[dict], stop_event=None, *, max_claims: int = 30,
     ) -> tuple[dict, int]:
         """Claim only red-dot-backed Claim / Claim All / Claim More buttons."""
-        from .event_center_suite import event_paid_surface_reason, normalized_event_claims
+        from .event_center_suite import event_paid_surface_reason, event_safe_context_text, normalized_event_claims
         claimed = 0
         seen_pages: set[str] = set()
         scrolls = 0
         while claimed < max_claims:
             if stop_event is not None and stop_event.is_set():
                 raise RuntimeError("Event Center milestone collection stopped by operator.")
-            reason = event_paid_surface_reason(str(inspection.get("text") or ""))
+            safe_text = event_safe_context_text(str(inspection.get("text") or ""))
+            reason = event_paid_surface_reason(safe_text)
             if reason:
                 raise RuntimeError(f"Event Center hard block: {reason}.")
-            if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+            if has_diamond_purchase_prompt(safe_text):
                 raise RuntimeError("Event Center hard block: Diamond/gem purchase surface detected.")
             eligible = normalized_event_claims(inspection)
             if eligible:
@@ -2241,6 +2248,7 @@ class DirectADBExecutor:
             if plus is not None:
                 inspection = self._event_safe_tap(
                     instance_id, routine, adb_path, adb_serial, inspection, plus, taps, stop_event,
+                    allow_wish_plus=True,
                 )
                 reward = self._best_region(inspection, ("Wish Reward", "Select", "Choose"))
                 if reward is not None:

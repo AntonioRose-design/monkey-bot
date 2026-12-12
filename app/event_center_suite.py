@@ -29,15 +29,30 @@ EVENT_MODULE_NAMES = tuple(event for events in EVENT_MODULES_BY_TAB.values() for
 SAFE_EVENT_CLAIM_LABELS = ("Claim All", "Claim More", "Claim")
 BLOCKED_EVENT_LABELS = frozenset({
     "Advance", "Buy Pack", "Buy", "Purchase", "Unlock", "Top Up",
-    "Make a top-up", "Purchase any pack", "Buy & Use", "Confirm",
+    "Make a top-up", "Purchase any pack", "Buy & Use", "Confirm", "Go",
 })
 EVENT_PAID_SURFACE_PATTERNS = (
-    r"\$\s*\d+(?:\.\d{2})?",
-    r"\b(?:buy\s+pack|make\s+a\s+top[ -]?up|purchase\s+any\s+pack)\b",
     r"\b(?:buy|purchase|spend)\b.{0,45}\b(?:diamonds?|gems?|hammer|attempt)\b",
     r"\b(?:hammer|attempts?)\s*\+\s*\d*\b",
     r"\+\s*(?:hammer|attempts?)\b",
 )
+
+
+def event_safe_context_text(screen_text: str) -> str:
+    """Remove separately displayed paid-pass offer copy from text passed to action guards.
+
+    The corresponding targets remain blocked by label. Diamond purchase prompts
+    are deliberately retained and still stop the action.
+    """
+    text = str(screen_text or "").replace("Lucky Gold Egg Pass", "Lucky Gold Egg")
+    kept = []
+    for line in text.splitlines():
+        if re.search(r"\$\s*\d+(?:\.\d{2})?", line):
+            continue
+        if re.search(r"\b(?:make\s+a\s+top[ -]?up|purchase\s+any\s+pack|buy\s+pack)\b", line, re.IGNORECASE):
+            continue
+        kept.append(line)
+    return "\n".join(kept)
 
 
 def event_paid_surface_reason(screen_text: str) -> str | None:
