@@ -146,6 +146,7 @@ CREATE TABLE IF NOT EXISTS nest_ledger (
  water INTEGER,
  fungus INTEGER,
  diamonds INTEGER,
+ vip_level INTEGER,
  shield_seconds INTEGER,
  daily_quest_points INTEGER,
  daily_quest_total INTEGER NOT NULL DEFAULT 150,
@@ -210,6 +211,9 @@ def connect(db_path: str | Path | None = None) -> Iterator[sqlite3.Connection]:
 def initialize_database(db_path: str | Path | None = None) -> None:
     with connect(db_path) as connection:
         connection.executescript(SCHEMA)
+        ledger_columns = {row['name'] for row in connection.execute('PRAGMA table_info(nest_ledger)')}
+        if 'vip_level' not in ledger_columns:
+            connection.execute('ALTER TABLE nest_ledger ADD COLUMN vip_level INTEGER')
         # Additive migration for databases created before instance heartbeats existed.
         columns = {row['name'] for row in connection.execute('PRAGMA table_info(android_instances)')}
         if 'last_seen_at' not in columns:

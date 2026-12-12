@@ -110,6 +110,10 @@ UNSAFE_EXPLORATION_LABELS = frozenset({
     "Quick Complete", "Speed Up Now", "SVIP Privilege Card", "30-Day SVIP Card",
     "90-Day SVIP Card", "Permanent SVIP Card",
     "500 💎 Speed Up Now", "200 💎 Speed Up Now",
+    "Growth Weekly Pass", "Ant Growth Supply", "Gardener", "Cell Weekly Pass",
+    "Supply Monthly Card", "Golden Monthly Pass", "Silver Weekly Pass",
+    "Subscribe", "Reset", "Replace", "Unequip", "Get Materials",
+    "Quit", "State List", "Global Relocate", "Relocation Rules", "Nest Defense",
 })
 UNSAFE_DAILY_QUEST_ROWS = ("Buy box x1", "Buy box")
 
@@ -263,7 +267,9 @@ MILESTONE_LABELS = {
 MONETIZATION_BLOCK_TERMS = (
     "topup", "rebate", "pass", "$", "buybox", "diamondspend",
     "spenddiamonds", "usegems", "spendgems", "quickcomplete", "speedupnow",
-    "svip", "healnow",
+    "svip", "healnow", "growthweeklypass", "antgrowthsupply", "gardener",
+    "cellweeklypass", "supplymonthlycard", "goldenmonthlypass", "silverweeklypass",
+    "subscribe",
 )
 ALLIANCE_COIN_ITEM_CATALOG = {
     "T1 Gear Upgrade Material": {"price": 1000, "category": "Resource"},
@@ -280,6 +286,28 @@ def is_svip_privilege_card_visible(value: str) -> bool:
         r"|\bpermanent\s+svip\s+card\b",
         raw, re.IGNORECASE,
     ))
+
+
+def is_hard_blocked_game_action(value: str, context: str = "") -> bool:
+    """Final fail-closed blocklist for relocation, officer-only actions and equipment destruction."""
+    raw = str(value or "").strip()
+    normalized = normalize_label(raw)
+    combined = raw + " " + str(context or "")
+    blocked = {
+        "quit", "statelist", "globalrelocate", "relocationrules",
+        "nestdefense", "reset", "replace", "unequip", "getmaterials",
+    }
+    if normalized in blocked:
+        return True
+    # Only the Lure Trap unlock is blocked; active Lure Trap rally Join remains valid.
+    if normalized == "unlock" and re.search(r"(?:lure\s*trap.{0,32}unlock|unlock.{0,32}lure\s*trap)", combined, re.IGNORECASE):
+        return True
+    if (
+        normalized in {"start", "begin", "launch"}
+        and re.search(r"\bnest\s+defense\b", combined, re.IGNORECASE)
+    ):
+        return True
+    return False
 
 
 def is_monetization_blocked(value: str) -> bool:

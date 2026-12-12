@@ -93,6 +93,13 @@ class UIBrainTests(unittest.TestCase):
         self.assertTrue(is_blocked_action("SVIP Privilege Card"))
         self.assertTrue(is_blocked_action("Permanent SVIP Card"))
         self.assertTrue(is_blocked_action("500 💎 Speed Up Now"))
+        for label in ("Growth Weekly Pass", "Ant Growth Supply", "Gardener",
+                      "Cell Weekly Pass", "Supply Monthly Card", "Golden Monthly Pass",
+                      "Silver Weekly Pass", "Subscribe", "Global Relocate",
+                      "State List", "Relocation Rules", "Nest Defense", "Quit",
+                      "Reset", "Replace", "Unequip", "Get Materials"):
+            with self.subTest(label=label):
+                self.assertTrue(is_blocked_action(label))
         self.assertFalse(is_blocked_action("Close X"))
 
     def test_vlm_observations_persist_but_remain_unverified(self):

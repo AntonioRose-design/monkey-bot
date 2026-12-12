@@ -67,6 +67,16 @@ def parse_daily_quest_points(text: str) -> tuple[int | None, int]:
     return (points if 0 <= points <= 150 else None), 150
 
 
+def parse_vip_level(text: str) -> int | None:
+    """Read current VIP level only from an explicit VIP Level label (1–16)."""
+    source = str(text or "")
+    match = re.search(r"\bVIP\s*(?:Level|Lv\.?)\s*[:：#-]?\s*(1[0-6]|[1-9])\b", source, re.IGNORECASE)
+    if not match:
+        return None
+    value = int(match.group(1))
+    return value if 1 <= value <= 16 else None
+
+
 def parse_farm_ocr(text: str) -> dict[str, Any]:
     source = str(text or "")[:8000]
     resources = {
@@ -75,8 +85,10 @@ def parse_farm_ocr(text: str) -> dict[str, Any]:
     }
     shield = parse_shield_seconds(source)
     quest_points, quest_total = parse_daily_quest_points(source)
+    vip_level = parse_vip_level(source)
     return {
         **resources,
+        "vip_level": vip_level,
         "shield_seconds": shield,
         "daily_quest_points": quest_points,
         "daily_quest_total": quest_total,
@@ -111,9 +123,9 @@ def record_nest_ledger(instance_id: str, ocr_text: str, captured_at: str | None 
         last_run_at=last_run_row["last_run_at"] if last_run_row else None
         db.execute(
             """INSERT INTO nest_ledger
-               (instance_id,nest_id,food,leaf,water,fungus,diamonds,shield_seconds,
+               (instance_id,nest_id,food,leaf,water,fungus,diamonds,vip_level,shield_seconds,
                 daily_quest_points,daily_quest_total,last_run_at,captured_at,raw_ocr)
-               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                ON CONFLICT(instance_id) DO UPDATE SET
                 nest_id=excluded.nest_id,
                 food=COALESCE(excluded.food,nest_ledger.food),
@@ -121,6 +133,7 @@ def record_nest_ledger(instance_id: str, ocr_text: str, captured_at: str | None 
                 water=COALESCE(excluded.water,nest_ledger.water),
                 fungus=COALESCE(excluded.fungus,nest_ledger.fungus),
                 diamonds=COALESCE(excluded.diamonds,nest_ledger.diamonds),
+                 vip_level=COALESCE(excluded.vip_level,nest_ledger.vip_level),
                 shield_seconds=COALESCE(excluded.shield_seconds,nest_ledger.shield_seconds),
                 daily_quest_points=COALESCE(excluded.daily_quest_points,nest_ledger.daily_quest_points),
                 daily_quest_total=excluded.daily_quest_total,
@@ -129,7 +142,7 @@ def record_nest_ledger(instance_id: str, ocr_text: str, captured_at: str | None 
                 raw_ocr=excluded.raw_ocr""",
             (
                 instance_id, nest_id, readings["food"], readings["leaf"],
-                readings["water"], readings["fungus"], readings["diamonds"],
+                readings["water"], readings["fungus"], readings["diamonds"], readings["vip_level"],
                 readings["shield_seconds"], readings["daily_quest_points"],
                 readings["daily_quest_total"], last_run_at, captured, readings["raw_ocr"],
             ),

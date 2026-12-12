@@ -12,7 +12,7 @@ from typing import Any
 from .execution_logs import record_execution_log
 from .auto_explorer import (
     has_centered_monetization_modal, has_red_notification_badge,
-    is_monetization_blocked, quiz_option_checkbox_region,
+    is_hard_blocked_game_action, is_monetization_blocked, quiz_option_checkbox_region,
 )
 
 PEACE_SHIELD_DURATIONS = (
@@ -325,6 +325,39 @@ def _open_colony_drawer(executor, instance_id, routine, adb_path, adb_serial, st
                 instance_id, routine, adb_path, adb_serial, inspection, more, taps, stop_event,
             )
     return inspection
+
+
+def _navigate_to_hud_menu(
+    executor, instance_id: str, routine: str, target_labels: tuple[str, ...],
+    adb_path: str, adb_serial: str, taps: list[dict], stop_event,
+    on_page_pattern: str,
+) -> dict:
+    """Open a non-building HUD destination through exact OCR, More or Profile."""
+    inspection = _capture(executor, instance_id, adb_path, adb_serial)
+    if re.search(on_page_pattern, _text(inspection), re.IGNORECASE):
+        return inspection
+    target = executor._best_region(inspection, target_labels)
+    if target is None:
+        more = executor._best_region(inspection, ("More",))
+        if more is not None:
+            inspection = _safe_screen_tap(
+                executor, instance_id, routine, adb_path, adb_serial, inspection, more, taps, stop_event,
+            )
+            target = executor._best_region(inspection, target_labels)
+    if target is None:
+        profile = executor._best_region(inspection, ("Profile", "Avatar", "Commander Profile"))
+        if profile is not None:
+            inspection = _safe_screen_tap(
+                executor, instance_id, routine, adb_path, adb_serial, inspection, profile, taps, stop_event,
+            )
+            target = executor._best_region(inspection, target_labels)
+    if target is None:
+        raise RuntimeError(
+            f"{routine}: no OCR-confirmed HUD / More / Profile route to {', '.join(target_labels)} was visible."
+        )
+    return _safe_screen_tap(
+        executor, instance_id, routine, adb_path, adb_serial, inspection, target, taps, stop_event,
+    )
 
 
 def _navigate_to_colony_target(executor, instance_id, routine, target, adb_path, adb_serial, taps, stop_event):
@@ -1340,6 +1373,206 @@ def execute_snail(executor, instance, options, adb_path, adb_serial, stop_event,
     }
 
 
+def _equipment_materials_are_sufficient(inspection: dict) -> bool:
+    """Require explicit fulfilled material rows; unknown, short or red rows fail closed."""
+    text = _text(inspection)
+    if re.search(r"not enough|insufficient|not reached|shortage|need more|locked", text, re.IGNORECASE):
+        return False
+    evidence = 0
+    for line in text.splitlines():
+        if not re.search(r"spore|fruit|gene|cell|gear|totem|organ|material|resource", line, re.IGNORECASE):
+            continue
+        for match in re.finditer(r"\b(\d[\d,]*)\s*/\s*(\d[\d,]*)\b", line):
+            have, required = int(match.group(1).replace(",", "")), int(match.group(2).replace(",", ""))
+            evidence += 1
+            if have < required:
+                return False
+    for region in inspection.get("regions", []):
+        label = str(region.get("label") or "").strip()
+        if not re.fullmatch(r"\d[\d,]*\s*/\s*\d[\d,]*", label):
+            continue
+        x, y = _region_center(region)
+        try:
+            red, green, blue = inspection["image"].convert("RGB").getpixel((int(x), int(y)))
+        except Exception:
+            return False
+        if red >= 145 and red > green * 1.2 and red > blue * 1.2:
+            return False
+    return evidence > 0
+
+
+def _owned_action_screen(inspection: dict) -> dict:
+    """Remove only named paid-offer text from the modal-level scan; keep OCR targets intact."""
+    safe = dict(inspection)
+    text = _text(inspection)
+    for label in (
+        "Growth Weekly Pass", "Ant Growth Supply", "Gardener", "Cell Weekly Pass",
+        "Supply Monthly Card", "Golden Monthly Pass", "Silver Weekly Pass",
+        "Exclusive VIP Pack", "Buy Now", "Buy & Use",
+    ):
+        text = re.sub(re.escape(label), " ", text, flags=re.IGNORECASE)
+    safe["text"] = text
+    return safe
+
+
+def execute_commander_info(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard):
+    instance_id = str(instance["id"])
+    routine = "Commander Info — Safe Red-Dot Upgrades"
+    taps: list[dict] = []
+    upgraded: list[str] = []
+    skipped: list[dict] = []
+    inspection = _navigate_to_hud_menu(executor, instance_id, routine, ("Commander Info", "Commander"), adb_path, adb_serial, taps, stop_event, r"\b(?:gear|gene|cell|totem|organ)\b")
+    if options.get("safe_red_dot_upgrades_only") is not True or options.get("block_paid_equipment_actions") is not True:
+        raise RuntimeError("Commander equipment upgrades require the locked red-dot / destructive-action safeguards.")
+    blocked = {"Reset", "Replace", "Unequip", "Get Materials"}
+    for tab in options.get("upgrade_tabs", ("Gear", "Gene", "Cell", "Totem", "Organ")):
+        if stop_event is not None and stop_event.is_set():
+            raise RuntimeError("Commander Info upgrade sweep stopped by operator.")
+        tab_region = executor._best_region(inspection, (tab,))
+        if tab_region is None or not has_red_notification_badge(inspection["image"], tab_region):
+            continue
+        inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, tab_region, taps, stop_event)
+        if any(str(item.get("label") or "").strip() in blocked for item in inspection.get("regions", [])):
+            skipped.append({"tab": tab, "reason": "destructive controls visible; tab left untouched"})
+            continue
+        if not _equipment_materials_are_sufficient(inspection):
+            skipped.append({"tab": tab, "reason": "owned requirements not fully verified or a shortage is visible"})
+            continue
+        action = executor._best_region(inspection, ("Upgrade", "Advance"))
+        if action is None or not _green(action, inspection["image"]):
+            skipped.append({"tab": tab, "reason": "no green Upgrade / Advance control"})
+            continue
+        if is_monetization_blocked(str(action.get("label") or "")):
+            skipped.append({"tab": tab, "reason": "paid action blocked"})
+            continue
+        inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, action, taps, stop_event)
+        upgraded.append(tab)
+        if len(upgraded) >= int(options.get("max_red_dot_upgrades_per_run", 1)):
+            break
+        confirm = executor._best_region(inspection, ("Confirm",))
+        if confirm is not None and _green(confirm, inspection["image"]):
+            if _equipment_materials_are_sufficient(inspection) and not diamond_guard(_text(inspection)):
+                inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, confirm, taps, stop_event)
+    return {"executor":"windows_adb_commander_info_red_dot_only","verified":True,
+            "upgraded_tabs":upgraded,"skipped_tabs":skipped,"tap_count":len(taps),"taps":taps,"diamond_spend":0}
+
+
+def execute_specialized_ant(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard):
+    instance_id = str(instance["id"])
+    routine = "Specialized Ant"
+    taps: list[dict] = []
+    opened: list[str] = []
+    upgraded = 0
+    inspection = _navigate_to_hud_menu(executor, instance_id, routine, ("Specialized Ant",), adb_path, adb_serial, taps, stop_event, r"\bspecialized\s+ant\b.{0,80}\b(?:bag|aid|upgrade)\b")
+    if not all(options.get(key) is True for key in ("bag_red_dot_only", "aid_red_dot_only", "owned_materials_only", "block_diamond_spend")):
+        raise RuntimeError("Specialized Ant requires all red-dot-only and owned-material-only locks.")
+    for tab in ("Bag", "Aid"):
+        tab_region = executor._best_region(inspection, (tab,))
+        if tab_region is None or not has_red_notification_badge(inspection["image"], tab_region):
+            continue
+        inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, tab_region, taps, stop_event)
+        opened.append(tab)
+        claim = executor._best_region(inspection, ("Claim", "Collect"))
+        if claim is not None and _green(claim, inspection["image"]):
+            inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, _owned_action_screen(inspection), claim, taps, stop_event)
+    for _ in range(int(options.get("max_owned_upgrades_per_run", 3))):
+        if stop_event is not None and stop_event.is_set():
+            raise RuntimeError("Specialized Ant upgrades stopped by operator.")
+        if diamond_guard(_owned_action_screen(inspection)["text"]):
+            raise RuntimeError("Specialized Ant: purchase prompt detected; no paid action was tapped.")
+        if not _equipment_materials_are_sufficient(inspection):
+            break
+        upgrade = executor._best_region(inspection, ("Upgrade Specialized Ant", "Upgrade"))
+        if upgrade is None or not _green(upgrade, inspection["image"]) or is_monetization_blocked(str(upgrade.get("label") or "")):
+            break
+        inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, _owned_action_screen(inspection), upgrade, taps, stop_event)
+        upgraded += 1
+    return {"executor":"windows_adb_specialized_ant_owned_materials","verified":True,
+            "opened_red_dot_tabs":opened,"upgrades_completed":upgraded,"tap_count":len(taps),"taps":taps,"diamond_spend":0}
+
+
+def execute_gift_center(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard):
+    instance_id = str(instance["id"])
+    routine = "Gift Center — Login Box"
+    taps: list[dict] = []
+    claimed: list[str] = []
+    if options.get("block_paid_passes") is not True:
+        raise RuntimeError("Gift Center paid-pass blocklist must remain enabled.")
+    inspection = _navigate_to_hud_menu(executor, instance_id, routine, ("Gift Center",), adb_path, adb_serial, taps, stop_event, r"\bgift\s+center\b.{0,100}\b(?:login\s+box|login\s+gift)\b")
+    targets = (("Login Box", "claim_login_box"), ("Login Gift", "claim_login_gift"))
+    for _ in range(10):
+        if stop_event is not None and stop_event.is_set():
+            raise RuntimeError("Gift Center sweep stopped by operator.")
+        for target, option in targets:
+            if options.get(option) is not True or target in claimed:
+                continue
+            region = executor._find_same_row_action(inspection, (target,), ("Claim",))
+            if region is None:
+                continue
+            row = _row_context(inspection, region, 0.95)
+            if re.search(r"claimed|received|collected", row, re.IGNORECASE):
+                claimed.append(target + " (already claimed)")
+                continue
+            if is_hard_blocked_game_action(str(region.get("label") or ""), row):
+                continue
+            guarded = _owned_action_screen(inspection)
+            if diamond_guard(guarded["text"]):
+                raise RuntimeError("Gift Center: unrelated purchase confirmation visible; Login Box claim paused.")
+            inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, guarded, region, taps, stop_event)
+            claimed.append(target)
+        if all((not options.get(option, True)) or any(name.startswith(target) for name in claimed)
+               for target, option in targets):
+            break
+        scrolled = executor._safe_swipe_page(instance_id, routine, adb_path, adb_serial, inspection, stop_event)
+        if scrolled is None:
+            break
+        inspection = scrolled
+    return {"executor":"windows_adb_gift_center_login_claims","verified":True,
+            "claimed":claimed,"tap_count":len(taps),"taps":taps,"diamond_spend":0}
+
+
+def parse_owned_vip_points(screen_text: str) -> int | None:
+    text = str(screen_text or "")
+    patterns = (
+        r"(?:VIP\s*)?Points\s*(?:Owned|Available|Balance|Qty)?\s*[:：x]?\s*(\d[\d,]*)",
+        r"Owned\s+VIP\s+Points\s*[:：]?\s*(\d[\d,]*)",
+    )
+    for pattern in patterns:
+        match = re.search(pattern, text, re.IGNORECASE)
+        if match:
+            return int(match.group(1).replace(",", ""))
+    return None
+
+
+def execute_vip_points(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard):
+    instance_id = str(instance["id"])
+    routine = "VIP Points — Owned Items Only"
+    taps: list[dict] = []
+    if options.get("claim_owned_vip_points") is not True or options.get("block_diamond_spend") is not True:
+        raise RuntimeError("VIP Points must remain owned-inventory-only.")
+    inspection = _navigate_to_hud_menu(executor, instance_id, routine, ("VIP",), adb_path, adb_serial, taps, stop_event, r"\bVIP\b.{0,100}\bObtain\s+Points\b")
+    obtain = executor._best_region(inspection, ("Obtain Points",))
+    if obtain is not None:
+        inspection = _safe_screen_tap(
+            executor, instance_id, routine, adb_path, adb_serial,
+            _owned_action_screen(inspection), obtain, taps, stop_event,
+        )
+    count = parse_owned_vip_points(_text(inspection))
+    if count is None or count < 1:
+        return {"executor":"windows_adb_vip_owned_points","verified":True,
+                "skipped":"owned VIP point count not verified or zero","tap_count":len(taps),"taps":taps,"diamond_spend":0}
+    use = executor._best_region(inspection, ("Use",))
+    if use is None or not _green(use, inspection["image"]):
+        return {"executor":"windows_adb_vip_owned_points","verified":True,
+                "skipped":"no green Use button with owned points","owned_points":count,"tap_count":len(taps),"taps":taps,"diamond_spend":0}
+    safe = _owned_action_screen(inspection)
+    if diamond_guard(safe["text"]):
+        raise RuntimeError("VIP Points: unrelated purchase confirmation detected; Use was not tapped.")
+    inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, safe, use, taps, stop_event)
+    return {"executor":"windows_adb_vip_owned_points","verified":True,"owned_points_before":count,"uses":1,
+            "tap_count":len(taps),"taps":taps,"diamond_spend":0}
+
+
 def execute_heal_wounded(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard):
     instance_id = str(instance["id"])
     routine = "Heal Wounded"
@@ -1372,6 +1605,34 @@ def execute_heal_wounded(executor, instance, options, adb_path, adb_serial, stop
     inspection = executor._tap_verified_region(
         instance_id, routine, adb_path, adb_serial, safe_heal, heal, taps, stop_event,
     )
+    # Heal can open an Auto Use modal before the healing queue starts.
+    if re.search(r"auto\s*use|resource\s+boxes\s+are\s+automatically\s+used", _text(inspection), re.IGNORECASE):
+        if options.get("auto_use_bag_resource_boxes") is True:
+            checked = bool(re.search(
+                r"(?:✓|✔|☑)\s*resource\s+boxes|resource\s+boxes[^\n]{0,24}(?:checked|on)",
+                _text(inspection), re.IGNORECASE,
+            ))
+            checkbox = executor._best_region(
+                inspection,
+                ("Resource Boxes are automatically used during Auto Use", "Resource Boxes", "Checkbox"),
+            )
+            if checkbox is None:
+                raise RuntimeError("Healing Pool Auto Use: Bag Resource Boxes checkbox was not OCR-confirmed.")
+            if not checked:
+                inspection = _safe_screen_tap(
+                    executor, instance_id, routine, adb_path, adb_serial, inspection, checkbox, taps, stop_event,
+                )
+                if not re.search(
+                    r"(?:✓|✔|☑)\s*resource\s+boxes|resource\s+boxes[^\n]{0,24}(?:checked|on)",
+                    _text(inspection), re.IGNORECASE,
+                ):
+                    raise RuntimeError("Healing Pool Auto Use: Resource Boxes checked state could not be verified.")
+        ok = executor._best_region(inspection, ("OK",))
+        if ok is None or not _green(ok, inspection["image"]):
+            raise RuntimeError("Healing Pool Auto Use: green OK was not confirmed; modal was not accepted.")
+        inspection = _safe_screen_tap(
+            executor, instance_id, routine, adb_path, adb_serial, inspection, ok, taps, stop_event,
+        )
     if not re.search(r"healing\s*\.\.\.|\bhealing\b", _text(inspection), re.IGNORECASE):
         raise RuntimeError("Healing Pool: Heal did not produce an OCR-confirmed Healing... state.")
     completed = ["start_healing"]
@@ -1389,6 +1650,36 @@ def execute_heal_wounded(executor, instance, options, adb_path, adb_serial, stop
             help_button = max(help_regions, key=lambda item: float(item.get("confidence") or 0))
             inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, help_button, taps, stop_event)
             completed.append("alliance_help")
+    # Queen's Cavern is a separate overflow pool; only enter when it has a red dot
+    # or its own screen explicitly reports wounded troops remaining.
+    if options.get("queen_cavern_enabled") is True:
+        cavern = executor._best_region(inspection, ("Queen's Cavern", "Queens Cavern"))
+        cavern_wounded = bool(re.search(
+            r"queen.?s\s+cavern[^\n]{0,90}(?:wounded\s*[:：]?\s*[1-9]|\b[1-9]\d*\s+wounded)",
+            _text(inspection), re.IGNORECASE,
+        ))
+        if cavern is not None and (has_red_notification_badge(inspection["image"], cavern) or cavern_wounded):
+            inspection = _safe_screen_tap(
+                executor, instance_id, routine, adb_path, adb_serial, inspection, cavern, taps, stop_event,
+            )
+            wounded = re.search(r"(?:wounded|troops)\s*[:：]?\s*([1-9][\d,]*)", _text(inspection), re.IGNORECASE)
+            if wounded:
+                select_all = executor._best_region(inspection, ("Select All",))
+                if select_all is not None:
+                    inspection = _safe_screen_tap(
+                        executor, instance_id, routine, adb_path, adb_serial, inspection, select_all, taps, stop_event,
+                    )
+                    heal_pool = [
+                        item for item in inspection.get("regions", [])
+                        if str(item.get("label") or "").strip() == "Heal"
+                        and _green(item, inspection["image"])
+                        and _bottom_right(item, inspection["image"], 0.55, 0.52)
+                    ]
+                    if heal_pool:
+                        inspection = _safe_screen_tap(
+                            executor, instance_id, routine, adb_path, adb_serial, inspection, heal_pool[0], taps, stop_event,
+                        )
+                        completed.append("queen_cavern_overflow_heal")
     return {
         "executor": "windows_adb_healing_pool_alliance_help",
         "verified": True,
@@ -1862,6 +2153,14 @@ def execute_gameplay_routine(
         return execute_mechanical_workshop(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard)
     if routine_key == "insect_farm":
         return execute_insect_farm(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard)
+    if routine_key == "commander_info":
+        return execute_commander_info(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard)
+    if routine_key == "specialized_ant":
+        return execute_specialized_ant(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard)
+    if routine_key == "gift_center":
+        return execute_gift_center(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard)
+    if routine_key == "vip_points":
+        return execute_vip_points(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard)
     if routine_key == "evolution_cave_legacy":
         return execute_evolution_cave_legacy(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard)
     if routine_key == "evolution_cave_odyssey":

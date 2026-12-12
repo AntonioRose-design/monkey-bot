@@ -37,6 +37,7 @@ from .auto_explorer import (
     has_red_notification_badge,
     has_spend_hazard,
     is_monetization_blocked,
+    is_hard_blocked_game_action,
     is_svip_privilege_card_visible,
     milestone_claim_region,
     normalized_anchor,
@@ -283,6 +284,20 @@ def routine_talent_tree(routine_key: str) -> str | None:
     if routine_key in {"hunt_predator", "host_rally", "join_rally", "arena", "dark_cavern"}:
         return "Combat"
     return None
+
+
+def routine_commander_gear_set(routine_key: str) -> str | None:
+    """Map routine activity to the requested Commander Info gear preset."""
+    return {
+        "building_upgrading": "Builder",
+        "research": "Researcher",
+        "train_ants": "Trainer",
+        "hunt_predator": "Combat",
+        "host_rally": "Combat",
+        "join_rally": "Combat",
+        "arena": "Combat",
+        "dark_cavern": "Combat",
+    }.get(routine_key)
 
 
 def parse_compact_amount(value: str) -> int | None:
@@ -647,7 +662,8 @@ class DirectADBExecutor:
         if routine_key in {
             "snail", "heal_wounded", "dark_cavern", "honey_jar",
             "merchant", "resource_output_boost", "evolution_cave_legacy",
-            "evolution_cave_odyssey",
+            "evolution_cave_odyssey", "commander_info", "specialized_ant",
+            "gift_center", "vip_points",
         }:
             return
         from .ui_brain import NODE_NAMES, brain, traceback_to_nest, navigate_to
@@ -729,7 +745,10 @@ class DirectADBExecutor:
             and region_label.strip().casefold() == "use"
             and bool(inspection.get("_verified_owned_shield_use"))
         )
-        if has_diamond_purchase_prompt(str(inspection.get("text") or "")) and not verified_owned_shield_use:
+        screen_context = str(inspection.get("text") or "")
+        if is_hard_blocked_game_action(region_label, screen_context):
+            raise RuntimeError(f"HARD BLOCK: alliance/state/equipment action {region_label!r} is prohibited.")
+        if has_diamond_purchase_prompt(screen_context) and not verified_owned_shield_use:
             raise RuntimeError("HARD BLOCK: monetization / Diamond spend surface detected; no action was tapped.")
         if is_monetization_blocked(region_label):
             raise RuntimeError(f"HARD BLOCK: monetization control '{region_label}' is never actionable.")
@@ -844,6 +863,95 @@ class DirectADBExecutor:
         if not building_drawer_visible(after["image"].width, after["image"].height, after.get("regions", [])):
             raise RuntimeError("Building drawer did not expose an OCR-confirmed building name and Go row.")
         return after
+
+    def _search_world_map_target(
+        self, instance_id: str, routine_key: str, options: dict,
+        adb_path: str, adb_serial: str, taps: list[dict], stop_event=None,
+    ) -> dict | None:
+        """Use the built-in Q/Magnifying Glass map search before fallback panning."""
+        routine = CATALOG[routine_key][0]
+        inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
+        opener = self._best_region(inspection, ("Magnifying Glass", "Q", "Search Bar"))
+        if opener is None:
+            map_entry = self._best_region(inspection, ("World Map", "Map"))
+            if map_entry is not None:
+                inspection = self._tap_verified_region(
+                    instance_id, routine, adb_path, adb_serial, inspection, map_entry, taps, stop_event,
+                )
+                opener = self._best_region(inspection, ("Magnifying Glass", "Q", "Search Bar"))
+        if opener is None:
+            return None
+        inspection = self._tap_verified_region(
+            instance_id, routine, adb_path, adb_serial, inspection, opener, taps, stop_event,
+        )
+
+        def fallback_to_map() -> None:
+            close = self._best_region(inspection, ("Close X", "Back"))
+            if close is not None:
+                self._tap_verified_region(
+                    instance_id, routine, adb_path, adb_serial, inspection, close, taps, stop_event,
+                )
+            return None
+
+        target_key = None
+        if routine_key == "hunt_predator":
+            target_region = self._best_region(inspection, ("Predator Nest", "Predator"))
+            target_key = "Predator Nest"
+        else:
+            target_key = next(
+                (name for name, key in (
+                    ("Food", "resource_food_enabled"),
+                    ("Leaf", "resource_leaf_enabled"),
+                    ("Water", "resource_water_enabled"),
+                    ("Fungus", "resource_fungus_enabled"),
+                ) if options.get(key) is True),
+                None,
+            )
+            if target_key is None:
+                return fallback_to_map()
+            target_region = self._best_region(inspection, (target_key,))
+        if target_region is None:
+            return fallback_to_map()
+        target_key = str(target_region.get("label") or target_key)
+        inspection = self._tap_verified_region(
+            instance_id, routine, adb_path, adb_serial, inspection, target_region, taps, stop_event,
+        )
+        desired_level = int(options.get("predator_level", 1) if routine_key == "hunt_predator"
+                             else options.get("preferred_tile_level", 1))
+        level_match = re.search(r"\b(?:Level|Lv\.?)\s*[:#]?\s*(1[0-9]|[1-9]|[2-4][0-9]|50)\b",
+                                str(inspection.get("text") or ""), re.IGNORECASE)
+        if level_match is None:
+            return fallback_to_map()
+        current_level = int(level_match.group(1))
+        for _ in range(50):
+            if current_level == desired_level:
+                break
+            direction = "+" if current_level < desired_level else "-"
+            control = self._best_region(inspection, (direction, "Plus" if direction == "+" else "Minus"))
+            if control is None:
+                return fallback_to_map()
+            inspection = self._tap_verified_region(
+                instance_id, routine, adb_path, adb_serial, inspection, control, taps, stop_event,
+            )
+            next_match = re.search(r"\b(?:Level|Lv\.?)\s*[:#]?\s*(1[0-9]|[1-9]|[2-4][0-9]|50)\b",
+                                   str(inspection.get("text") or ""), re.IGNORECASE)
+            if next_match is None:
+                return fallback_to_map()
+            next_level = int(next_match.group(1))
+            if next_level == current_level:
+                return fallback_to_map()
+            current_level = next_level
+        if current_level != desired_level:
+            return fallback_to_map()
+        search_button = self._best_region(inspection, ("Search",))
+        if search_button is None or not self._green_button_region(inspection, search_button):
+            return fallback_to_map()
+        inspection = self._tap_verified_region(
+            instance_id, routine, adb_path, adb_serial, inspection, search_button, taps, stop_event,
+        )
+        record_execution_log(instance_id, routine, "SUCCESS",
+            f"Built-in World Map Search selected {target_key} at Level {desired_level}.")
+        return inspection
 
     def _navigate_to_building(
         self,
@@ -1993,6 +2101,86 @@ class DirectADBExecutor:
             instance_id, adb_path, adb_serial, target, stop_event,
         )
 
+    def _prepare_task_commander_gear(
+        self, task: dict, instance_id: str, adb_path: str, adb_serial: str,
+        routine_key: str, stop_event=None,
+    ) -> list[dict]:
+        """Switch Commander Info gear to the activity-specific unlocked set."""
+        from .automation import safe_options
+        target = routine_commander_gear_set(routine_key)
+        if not target:
+            return []
+        with connect() as db:
+            row = db.execute(
+                "SELECT sub_options_json FROM nest_routine_profiles WHERE nest_id=? AND routine_key='talents'",
+                (task.get("nest_id"),),
+            ).fetchone()
+        try:
+            stored = json.loads(row["sub_options_json"] or "{}") if row else {}
+        except (ValueError, TypeError):
+            stored = {}
+        options = safe_options("talents", stored)
+        if options.get("auto_switch_commander_gear") is not True:
+            return []
+        return self._activate_commander_gear_set(instance_id, adb_path, adb_serial, target, stop_event)
+
+    def _activate_commander_gear_set(
+        self, instance_id: str, adb_path: str, adb_serial: str,
+        target: str, stop_event=None,
+    ) -> list[dict]:
+        """Activate only an OCR-confirmed, unlocked Commander gear set."""
+        routine = "Commander Info — Gear Set"
+        taps: list[dict] = []
+        inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
+        status = ("Active", "Equipped", "Selected", "Current")
+        if self._find_same_row_action(inspection, (target,), status) is not None:
+            return taps
+        if not re.search(r"\bGear\b", str(inspection.get("text") or ""), re.IGNORECASE):
+            menu = self._best_region(inspection, ("Commander Info", "Commander"))
+            if menu is None:
+                opener = self._best_region(inspection, ("More",))
+                if opener is not None:
+                    inspection = self._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, opener, taps, stop_event)
+                    menu = self._best_region(inspection, ("Commander Info", "Commander"))
+            if menu is None:
+                opener = self._best_region(inspection, ("Profile", "Avatar", "Commander Profile"))
+                if opener is not None:
+                    inspection = self._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, opener, taps, stop_event)
+                    menu = self._best_region(inspection, ("Commander Info", "Commander"))
+            if menu is None:
+                raise RuntimeError("Commander gear switch paused: Commander Info was not OCR-confirmed.")
+            inspection = self._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, menu, taps, stop_event)
+        gear = self._best_region(inspection, ("Gear",))
+        if gear is not None:
+            inspection = self._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, gear, taps, stop_event)
+        if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+            raise RuntimeError("Commander gear switch paused at a monetization surface.")
+        if self._find_same_row_action(inspection, (target,), status) is not None:
+            return taps
+        unavailable = self._find_same_row_action(inspection, (target,), ("Locked", "Unlock", "Buy", "Purchase"))
+        if unavailable is not None:
+            raise RuntimeError(f"Commander gear switch paused: {target} preset is locked or paid.")
+        activate = self._find_same_row_action(inspection, (target,), ("Equip", "Use", "Switch", "Apply", "Activate"))
+        if activate is None or not self._green_button_region(inspection, activate):
+            raise RuntimeError(f"Commander gear switch paused: no green unlocked {target} set action was verified.")
+        inspection = self._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, activate, taps, stop_event)
+        if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+            raise RuntimeError("Commander gear switch reached a purchase confirmation; it was not accepted.")
+        if self._find_same_row_action(inspection, (target,), status) is None:
+            raise RuntimeError(f"Commander gear switch could not verify {target} as active.")
+        record_execution_log(instance_id, routine, "SUCCESS", f"Verified {target} Commander gear set active.")
+        return taps
+
+    @staticmethod
+    def _green_button_region(inspection: dict, region: dict) -> bool:
+        try:
+            x = max(0, min(inspection["image"].width - 1, int(region["left"]) + int(region["width"]) // 2))
+            y = max(0, min(inspection["image"].height - 1, int(region["top"]) + int(region["height"]) // 2))
+            red, green, blue = inspection["image"].convert("RGB").getpixel((x, y))[:3]
+            return green >= 80 and green > red * 1.18 and green > blue * 1.08
+        except Exception:
+            return False
+
     def _activate_talent_preset(
         self, instance_id: str, adb_path: str, adb_serial: str,
         target: str, stop_event=None,
@@ -2324,6 +2512,9 @@ class DirectADBExecutor:
         talent_taps=self._prepare_task_talent_tree(
             task, instance_id, adb_path, adb_serial, routine_key, stop_event,
         )
+        gear_taps=self._prepare_task_commander_gear(
+            task, instance_id, adb_path, adb_serial, routine_key, stop_event,
+        )
         try:
             task_payload=json.loads(task.get("payload_json") or "{}")
         except (ValueError,TypeError):
@@ -2344,7 +2535,8 @@ class DirectADBExecutor:
                            "insect_farm","mantis_gathering","snail",
                            "heal_wounded","dark_cavern","honey_jar","merchant",
                            "resource_output_boost","evolution_cave_legacy",
-                           "evolution_cave_odyssey"}:
+                           "evolution_cave_odyssey","commander_info","specialized_ant",
+                           "gift_center","vip_points"}:
             from .gameplay_suite import execute_gameplay_routine
             return execute_gameplay_routine(
                 self,routine_key,instance,options,adb_path,adb_serial,stop_event,has_diamond_purchase_prompt,
@@ -2356,8 +2548,6 @@ class DirectADBExecutor:
             return self._execute_train_ants(task, instance, options, stop_event, adb_path, adb_serial)
         if routine_key == "building_upgrading":
             return self._execute_building_upgrading(task, instance, options, stop_event, adb_path, adb_serial)
-        if routine_key == "snail":
-            return self._execute_snail(task, instance, options, stop_event, adb_path, adb_serial)
         if routine_key == "peanut":
             return self._execute_peanut(task, instance, options, stop_event, adb_path, adb_serial)
         if routine_key == "talents":
@@ -2379,8 +2569,16 @@ class DirectADBExecutor:
         taps = []
         previous_fingerprint = None
         routed_inspection = None
+        world_search_used = False
+        if routine_key in {"gather_resources", "hunt_predator"}:
+            searched = self._search_world_map_target(
+                instance_id, routine_key, options, adb_path, adb_serial, taps, stop_event,
+            )
+            if searched is not None:
+                routed_inspection = searched
+                world_search_used = True
         building_route = ROUTINE_BUILDING_ROUTES.get(routine_key, ())
-        if building_route:
+        if building_route and not world_search_used:
             if len(building_route) != 1:
                 raise RuntimeError(f"{routine_key} building route requires a dedicated multi-building executor.")
             routed_inspection = self._navigate_to_building(
@@ -2443,7 +2641,7 @@ class DirectADBExecutor:
                 raise RuntimeError("Emergency override: shield timer is below the configured floor; outbound marches paused.")
             if routine_key == "gather_resources":
                 self._guard_gather_tile(instance_id, inspection["image"])
-                if step_index > 0 and any(label in {"Gather", "March"} for label in (plan[step_index] if plan and step_index < len(plan) else ())):
+                if world_search_used or (step_index > 0 and any(label in {"Gather", "March"} for label in (plan[step_index] if plan and step_index < len(plan) else ()))):
                     from .gameplay_suite import parse_march_queue
                     queue = parse_march_queue(text)
                     if queue is None:
@@ -2470,7 +2668,7 @@ class DirectADBExecutor:
                 raise RuntimeError("Collection Tile Guard: no explicit empty/unoccupied tile proof; gather was skipped.")
 
             if plan is None:
-                plan = routine_action_plan(routine_key, options, text)
+                plan = [("Gather", "March")] if routine_key == "gather_resources" and world_search_used else routine_action_plan(routine_key, options, text)
                 if routed_inspection is not None and routine_key == "daisy":
                     resource = str(options.get("daisy_resource", "Food"))
                     if resource not in {"Food", "Leaf", "Water", "Fungi"}:
@@ -2503,6 +2701,9 @@ class DirectADBExecutor:
                 if not re.search(r"healing\s+pool|\bfree\b", text, re.IGNORECASE):
                     raise RuntimeError("Healing Pool guard: no visible Healing Pool / Free evidence; heal blocked.")
 
+            if is_hard_blocked_game_action(str(region.get("label") or ""), text):
+                raise RuntimeError(f"HARD BLOCK: alliance/state/equipment action {region.get('label')!r} is prohibited.")
+
             x = int(region["left"]) + int(region["width"]) // 2
             y = int(region["top"]) + int(region["height"]) // 2
             x = max(0, x + self._random.randint(-4, 4))
@@ -2530,9 +2731,8 @@ class DirectADBExecutor:
             record_execution_log(instance_id, CATALOG[routine_key][0], "INFO",
                 f"Screen transition verified after {region['label']}: {previous_fingerprint[:12]}.")
 
-            if routine_key == "gather_resources" and step_index == 0:
-                # A level selector is navigation, not a gather. Continue and
-                # re-check occupancy in the next screenshot before movement.
+            if routine_key == "gather_resources" and step_index == 0 and not world_search_used:
+                # The legacy level selector is navigation, not a gather.
                 continue
 
         if not taps or (plan and len(taps) < len(plan)):

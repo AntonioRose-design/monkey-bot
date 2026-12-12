@@ -13,7 +13,7 @@ from app.auto_explorer import (
     daily_quest_go_region, daily_quest_tasks_to_run, has_buy_box,
     has_centered_monetization_modal, has_local_spend_hazard,
     has_spend_hazard, milestone_claim_region, normalized_anchor,
-    ROUTINE_BUILDING_ROUTES, safe_ocr_region,
+    ROUTINE_BUILDING_ROUTES, safe_ocr_region, is_hard_blocked_game_action,
 )
 
 
@@ -243,6 +243,23 @@ class AutoExplorerTests(unittest.TestCase):
                 self.assertTrue(getattr(explorer, 'is_monetization_blocked', lambda _value: False)(label))
         self.assertFalse(getattr(explorer, 'is_monetization_blocked', lambda _value: True)("Daily Reward"))
         self.assertFalse(getattr(explorer, 'is_monetization_blocked', lambda _value: True)("Alliance Coin 5,000"))
+
+    def test_alliance_relocation_officer_event_and_destructive_controls_are_blocked(self):
+        for label in ("Quit", "State List", "Global Relocate", "Relocation Rules",
+                      "Nest Defense", "Reset", "Replace", "Unequip", "Get Materials"):
+            with self.subTest(label=label):
+                self.assertTrue(is_hard_blocked_game_action(label))
+        self.assertTrue(is_hard_blocked_game_action("Unlock", "Lure Trap"))
+        self.assertTrue(is_hard_blocked_game_action("Start", "Nest Defense available to R5"))
+        self.assertFalse(is_hard_blocked_game_action("Join Rally", "Lure Trap rally is active"))
+        self.assertFalse(is_hard_blocked_game_action("Unlock", "Research upgrade"))
+
+    def test_gift_center_paid_pass_names_are_globally_blocked(self):
+        for label in ("Growth Weekly Pass", "Ant Growth Supply", "Gardener",
+                      "Cell Weekly Pass", "Supply Monthly Card", "Golden Monthly Pass",
+                      "Subscribe", "Silver Weekly Pass"):
+            with self.subTest(label=label):
+                self.assertTrue(explorer.is_monetization_blocked(label))
 
     def test_red_notification_badge_is_required_for_event_tab_sweep(self):
         image = Image.new("RGB", (240, 120), (18, 20, 25))

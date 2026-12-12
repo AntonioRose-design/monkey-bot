@@ -108,9 +108,31 @@ class AutoHarvesterTests(unittest.TestCase):
             with self.subTest(blocked=label):
                 self.assertEqual(canonical_button_label(label), "Spend Block")
 
+    def test_commander_gift_vip_heal_and_relocation_ocr_labels_are_supported(self):
+        for label in (
+            "Commander Info", "Gear", "Gene", "Cell", "Totem", "Organ", "Builder",
+            "Researcher", "Trainer", "Combat", "Specialized Ant", "Bag", "Aid",
+            "Gift Center", "Login Box", "Login Gift", "VIP Level", "Obtain Points",
+            "VIP Points", "Use", "Queen's Cavern", "Select All", "Auto Use", "Q",
+            "Resource Boxes are automatically used during Auto Use", "Magnifying Glass",
+            "Predator Nest", "Search", "Level",
+        ):
+            with self.subTest(label=label):
+                self.assertEqual(canonical_button_label(label), label)
+        for label in (
+            "Growth Weekly Pass", "Ant Growth Supply", "Gardener", "Cell Weekly Pass",
+            "Supply Monthly Card", "Golden Monthly Pass", "Subscribe", "Silver Weekly Pass",
+            "Global Relocate", "State List", "Relocation Rules", "Nest Defense",
+            "Reset", "Replace", "Unequip", "Get Materials",
+        ):
+            with self.subTest(blocked=label):
+                self.assertEqual(canonical_button_label(label), "Spend Block")
+
     def test_ocr_allowlist_contains_exact_alliance_coin_items_and_prices(self):
         self.assertEqual(canonical_button_label("T1 Gear Upgrade Material"), "T1 Gear Upgrade Material")
         self.assertEqual(canonical_button_label("5-min Speed ↑"), "5-min Speed ↑")
+        self.assertEqual(canonical_button_label("Plus"), "+")
+        self.assertEqual(canonical_button_label("Minus"), "-")
         self.assertEqual(canonical_button_label("1,000"), "1,000")
         self.assertEqual(canonical_button_label("2,400"), "2,400")
 

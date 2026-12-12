@@ -140,6 +140,19 @@ EXACT_UI_LABELS = (
     "Victory", "LOSE", "Tap to continue...", "Tap to continue",
     "Deposit", "1-day (7%)", "7-day (7%)", "14-day (20%)", "30-day (50%)",
     "Boost output (1-day)", "1 Boost output (1-day)",
+    "Commander Info", "Gear", "Gene", "Cell", "Totem", "Organ", "Builder",
+    "Researcher", "Trainer", "Combat", "Equip", "Apply", "Advance", "Reset",
+    "Replace", "Unequip", "Get Materials", "Required Materials",
+    "Specialized Ant", "Bag", "Aid", "Spore", "Spores", "Fruit", "Collect",
+    "Gift Center", "Login Box", "Login Gift", "Claimed", "Growth Weekly Pass",
+    "Ant Growth Supply", "Gardener", "Cell Weekly Pass", "Supply Monthly Card",
+    "Golden Monthly Pass", "Subscribe", "Silver Weekly Pass",
+    "VIP", "VIP Level", "Obtain Points", "VIP Points", "Use", "Buy Now",
+    "Exclusive VIP Pack", "Quit", "State List", "Global Relocate",
+    "Relocation Rules", "Nest Defense", "Lure Trap", "Unlock",
+    "Resource Boxes are automatically used during Auto Use", "Auto Use",
+    "Queen's Cavern", "Select All", "Magnifying Glass", "Predator",
+    "Predator Nest", "Search", "Level",
 )
 for _label in EXACT_UI_LABELS:
     CLICKABLE_LABELS[normalize_label(_label)] = _label
@@ -159,6 +172,13 @@ CLICKABLE_LABELS.update({
     "genepass": "Spend Block",
     "buyboxx1": "Spend Block",
     "499": "Spend Block",
+    "growthweeklypass": "Spend Block", "antgrowthsupply": "Spend Block",
+    "gardener": "Spend Block", "cellweeklypass": "Spend Block",
+    "supplymonthlycard": "Spend Block", "goldenmonthlypass": "Spend Block",
+    "silverweeklypass": "Spend Block", "exclusivevippack": "Spend Block",
+    "globalrelocate": "Spend Block", "statelist": "Spend Block",
+    "relocationrules": "Spend Block", "nestdefense": "Spend Block",
+    "q": "Q", "plus": "+", "minus": "-",
     "1000": "1,000",
     "2400": "2,400",
 })
@@ -226,6 +246,8 @@ def canonical_button_label(value: str) -> str | None:
         return "Spend Block"
     if normalized in {"buybox", "buyboxx1"}:
         return "Buy Box"
+    if normalized in {"reset","replace","unequip","getmaterials","quit","statelist","globalrelocate","relocationrules","nestdefense"}:
+        return "Spend Block"
     if is_monetization_blocked(raw):
         return "Spend Block"
     # Preserve exact UI names even when a Daily Quest alias shares the same

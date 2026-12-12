@@ -83,7 +83,7 @@ CATALOG={
 "alliance_tasks":("Alliance Tasks","Daily & Base",{"respect_daily_cap":True}),
 "building_upgrading":("Building Upgrading","Daily & Base",{"building_priority":list(BUILDING_UPGRADE_TARGETS),"auto_follow_queen_prerequisites":True,"require_resource_precheck":True,"block_diamond_instant_upgrade":True}),
 "research":("Research","Daily & Base",{"avoid_premium_speedups":True}),
-"talents":("Talents","Daily & Base",{"use_free_actions_only":True,"talent_path":"Economy","auto_switch_by_task":True,"manual_override_enabled":False,"unlocked_preset_only":True}),
+"talents":("Talents","Daily & Base",{"use_free_actions_only":True,"talent_path":"Economy","auto_switch_by_task":True,"auto_switch_commander_gear":True,"manual_override_enabled":False,"unlocked_preset_only":True}),
 "shield":("Shield","Daily & Base",{
     "auto_shield":False,"auto_shield_below_minutes":30,
     "shield_priority":list(PEACE_SHIELD_DURATIONS),
@@ -95,7 +95,7 @@ CATALOG={
     "superior_free_hatches":1,"hatch_owned_eggs":False,
 }),
 "train_ants":("Train Ants","Ants & Troops",{"avoid_premium_speedups":True,"melee_barracks_enabled":True,"melee_barracks_tier":"Highest Unlocked (Auto)","ranged_barracks_enabled":True,"ranged_barracks_tier":"Highest Unlocked (Auto)","haste_barracks_enabled":True,"haste_barracks_tier":"Highest Unlocked (Auto)","mover_barracks_enabled":True,"mover_barracks_tier":"Highest Unlocked (Auto)"}),
-"heal_wounded":("Heal Wounded","Ants & Troops",{"healing_pool_only":True,"block_diamond_spend":True,"help_alliance_after_heal":True}),
+"heal_wounded":("Heal Wounded","Ants & Troops",{"healing_pool_only":True,"block_diamond_spend":True,"help_alliance_after_heal":True,"auto_use_bag_resource_boxes":True,"queen_cavern_enabled":True}),
 "daisy":("Daisy","Ants & Troops",{"claim_free_rewards_only":True,"daisy_resource":"Food"}),
 "snail":("Snail","Ants & Troops",{
     "claim_available_only":True,"avoid_premium_purchases":True,
@@ -191,6 +191,28 @@ CATALOG={
     "fungus_farm_enabled":True,
     "boost_item_only":True,
     "min_owned_boost_items":1,
+    "block_diamond_spend":True,
+}),
+"commander_info":("Commander Info — Safe Red-Dot Upgrades","Ants & Troops",{
+    "safe_red_dot_upgrades_only":True,
+    "upgrade_tabs":["Gear","Gene","Cell","Totem","Organ"],
+    "max_red_dot_upgrades_per_run":1,
+    "block_paid_equipment_actions":True,
+}),
+"specialized_ant":("Specialized Ant","Ants & Troops",{
+    "bag_red_dot_only":True,
+    "aid_red_dot_only":True,
+    "owned_materials_only":True,
+    "max_owned_upgrades_per_run":3,
+    "block_diamond_spend":True,
+}),
+"gift_center":("Gift Center — Login Box","Daily & Base",{
+    "claim_login_box":True,
+    "claim_login_gift":True,
+    "block_paid_passes":True,
+}),
+"vip_points":("VIP Points — Owned Items Only","Daily & Base",{
+    "claim_owned_vip_points":True,
     "block_diamond_spend":True,
 }),
 "alliance_hub":("Alliance Hub","World Map & Combat",{"help_all_allies":True,"claim_gift_level_red_dot_only":True}),
@@ -303,11 +325,11 @@ class RoutineRule(BaseModel):
     cooldown_hours:int=Field(default=24,ge=0,le=720)
     sub_options:dict[str,Any]=Field(default_factory=dict)
 class RoutineUpdate(BaseModel):
-    routines:list[RoutineRule]=Field(default_factory=list,max_length=39)
+    routines:list[RoutineRule]=Field(default_factory=list,max_length=43)
     execution_rules:dict[str,Any]|None=None
-    routine_order:list[str]|None=Field(default=None,max_length=39)
+    routine_order:list[str]|None=Field(default=None,max_length=43)
 class RoutineOrderUpdate(BaseModel):
-    routine_order:list[str]=Field(min_length=1,max_length=39)
+    routine_order:list[str]=Field(min_length=1,max_length=43)
 class ExecutionRulesUpdate(BaseModel):
     execution_rules:dict[str,Any]
 class RoutineCloneInput(BaseModel):
@@ -321,8 +343,8 @@ class PresetApplyInput(BaseModel):
     preset_id:str=Field(min_length=1,max_length=80)
 class CustomPresetInput(BaseModel):
     label:str=Field(min_length=2,max_length=60)
-    routines:list[RoutineRule]=Field(min_length=1,max_length=39)
-    routine_order:list[str]=Field(min_length=1,max_length=39)
+    routines:list[RoutineRule]=Field(min_length=1,max_length=43)
+    routine_order:list[str]=Field(min_length=1,max_length=43)
     execution_rules:dict[str,Any]
 class ClaimInput(BaseModel):
     agent_id:str=Field(min_length=1,max_length=120)
@@ -530,6 +552,13 @@ def safe_options(key,supplied):
             raise HTTPException(422,"max_exchanges_per_run must be between 1 and 50.")
     if key=="resource_output_boost" and merged["min_owned_boost_items"]!=1:
         raise HTTPException(422,"Resource Output Boost requires at least one owned boost item.")
+    if key=="commander_info":
+        if not 1<=merged["max_red_dot_upgrades_per_run"]<=5:
+            raise HTTPException(422,"Commander Info upgrades per run must be between 1 and 5.")
+        if not merged["upgrade_tabs"] or len(set(merged["upgrade_tabs"]))!=len(merged["upgrade_tabs"]) or any(tab not in {"Gear","Gene","Cell","Totem","Organ"} for tab in merged["upgrade_tabs"]):
+            raise HTTPException(422,"Commander Info upgrade tabs must be unique verified tabs.")
+    if key=="specialized_ant" and not 1<=merged["max_owned_upgrades_per_run"]<=3:
+        raise HTTPException(422,"Specialized Ant upgrades per run must be between 1 and 3.")
     if key=="in_game_quiz" and merged["minimum_ocr_confidence"] < 0.8:
         raise HTTPException(422,"In-Game Quiz minimum OCR confidence must be at least 0.80.")
     if key=="gather_resources" and (merged["collection_tile_guard"] is not True or merged["skip_occupied_tiles"] is not True):
@@ -556,11 +585,15 @@ def safe_options(key,supplied):
         "insect_farm":("block_diamond_spend","skip_animation"),
         "mantis_gathering":("prefer_empty_tiles","block_occupied_limbs"),
         "snail":("claim_available_only","avoid_premium_purchases","claim_foster_milestones"),
-        "heal_wounded":("healing_pool_only","block_diamond_spend","help_alliance_after_heal"),
+        "heal_wounded":("healing_pool_only","block_diamond_spend","help_alliance_after_heal","auto_use_bag_resource_boxes"),
         "dark_cavern":("avoid_premium_purchases","skip_checkbox_required","npc_army_only","clear_completed_trials","repeat_victory_floors"),
         "honey_jar":("claim_matured_deposit","block_svip_card"),
         "merchant":("block_diamond_spend",),
         "resource_output_boost":("boost_item_only","block_diamond_spend"),
+        "commander_info":("safe_red_dot_upgrades_only","block_paid_equipment_actions"),
+        "specialized_ant":("bag_red_dot_only","aid_red_dot_only","owned_materials_only","block_diamond_spend"),
+        "gift_center":("claim_login_box","claim_login_gift","block_paid_passes"),
+        "vip_points":("claim_owned_vip_points","block_diamond_spend"),
         "peanut":("claim_free_rewards_only","block_paid_actions"),
         "building_upgrading":("auto_follow_queen_prerequisites","require_resource_precheck","block_diamond_instant_upgrade"),
         "talents":("use_free_actions_only","unlocked_preset_only"),
