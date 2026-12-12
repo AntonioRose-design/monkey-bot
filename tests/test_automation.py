@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from app.main import app
 from app.runtime_worker import enqueue_due_tasks, parse_reserve_readings
 from app.database import connect
-from app.automation import CATALOG, safe_options, safe_execution_rules, _fast_screen_jpeg, train_ants_barracks
+from app.automation import CATALOG, BUILDING_UPGRADE_TARGETS, safe_options, safe_execution_rules, _fast_screen_jpeg, train_ants_barracks
 from io import BytesIO
 from PIL import Image
 
@@ -118,6 +118,65 @@ class AutomationTests(unittest.TestCase):
         self.assertEqual(by_key["pheromone"]["group"],"Ants & Troops")
         self.assertEqual(by_key["dark_cavern"]["group"],"World Map & Combat")
         self.assertTrue(by_key["in_game_quiz"]["sub_options"]["verified_answer_lookup_only"])
+    def test_ant_legion_exact_building_catalog_and_zero_diamond_guards(self):
+        self.assertEqual(len(BUILDING_UPGRADE_TARGETS), 33)
+        self.assertEqual(len(set(BUILDING_UPGRADE_TARGETS)), 33)
+        self.assertIn("Vault", BUILDING_UPGRADE_TARGETS)
+        self.assertIn("Mechanical Scorpion", BUILDING_UPGRADE_TARGETS)
+        self.assertIn("Beast Den", BUILDING_UPGRADE_TARGETS)
+        building = safe_options("building_upgrading", {})
+        self.assertEqual(building["building_priority"], list(BUILDING_UPGRADE_TARGETS))
+        self.assertTrue(building["auto_follow_queen_prerequisites"])
+        self.assertTrue(building["require_resource_precheck"])
+        self.assertTrue(building["block_diamond_instant_upgrade"])
+        with self.assertRaises(HTTPException):
+            safe_options("building_upgrading", {"building_priority": ["Queen", "Not a Nest Building"]})
+        with self.assertRaises(HTTPException):
+            safe_options("building_upgrading", {"building_priority": ["Queen", "Queen"]})
+        with self.assertRaises(HTTPException):
+            safe_options("building_upgrading", {"block_diamond_instant_upgrade": False})
+
+    def test_talent_task_switching_is_opt_in_to_unlocked_preset_path_and_locked_no_spend(self):
+        talents = safe_options("talents", {})
+        self.assertTrue(talents["auto_switch_by_task"])
+        self.assertTrue(talents["use_free_actions_only"])
+        self.assertTrue(talents["unlocked_preset_only"])
+        self.assertEqual(talents["talent_path"], "Economy")
+        self.assertEqual(safe_options("talents", {"talent_path": "Combat"})["talent_path"], "Combat")
+        with self.assertRaises(HTTPException):
+            safe_options("talents", {"talent_path": "Diamonds"})
+        with self.assertRaises(HTTPException):
+            safe_options("talents", {"unlocked_preset_only": False})
+
+    def test_world_map_controls_validate_resource_selection_levels_and_march_limits(self):
+        gather = safe_options("gather_resources", {})
+        self.assertEqual(gather["preferred_tile_level"], 1)
+        self.assertEqual(gather["max_marches"], 1)
+        self.assertTrue(all(gather[key] for key in (
+            "resource_food_enabled", "resource_leaf_enabled",
+            "resource_water_enabled", "resource_fungus_enabled",
+        )))
+        self.assertEqual(safe_options("gather_resources", {"preferred_tile_level": 7, "max_marches": 5})["max_marches"], 5)
+        with self.assertRaises(HTTPException):
+            safe_options("gather_resources", {"max_marches": 6})
+        with self.assertRaises(HTTPException):
+            safe_options("gather_resources", {"resource_food_enabled": False, "resource_leaf_enabled": False,
+                                             "resource_water_enabled": False, "resource_fungus_enabled": False})
+        mantis = safe_options("mantis_gathering", {"min_mantis_level": 3, "max_mantis_level": 8, "max_marches": 4})
+        self.assertEqual((mantis["min_mantis_level"], mantis["max_mantis_level"], mantis["max_marches"]), (3, 8, 4))
+        with self.assertRaises(HTTPException):
+            safe_options("mantis_gathering", {"min_mantis_level": 9, "max_mantis_level": 8})
+        with self.assertRaises(HTTPException):
+            safe_options("mantis_gathering", {"max_marches": 0})
+        hunt = safe_options("hunt_predator", {"predator_level": 50, "max_marches": 5, "stamina_reserve_floor": 100})
+        self.assertEqual((hunt["predator_level"], hunt["max_marches"], hunt["stamina_reserve_floor"]), (50, 5, 100))
+        with self.assertRaises(HTTPException):
+            safe_options("hunt_predator", {"predator_level": 51})
+        rally = safe_options("host_rally", {"predator_nest_level": 60, "rally_timer": "1 hr"})
+        self.assertEqual((rally["predator_nest_level"], rally["rally_timer"]), (60, "1 hr"))
+        with self.assertRaises(HTTPException):
+            safe_options("host_rally", {"rally_timer": "2 hr"})
+
     def test_alliance_hub_event_sweep_and_shop_defaults_are_safe_and_optional(self):
         self.assertEqual(len(CATALOG), 32)
         self.assertIn("alliance_hub", CATALOG)
