@@ -191,6 +191,14 @@ main{padding:13px;max-width:2100px;margin:0 auto}
 @media(max-width:1330px){.deck{grid-template-columns:minmax(245px,285px) minmax(430px,1fr)}.column.right{grid-column:1/-1;grid-template-columns:1fr 1fr}.column.right .panel:first-child{grid-row:span 2}}
 @media(max-width:900px){.deck{grid-template-columns:1fr}.column.right{grid-column:auto;grid-template-columns:1fr 1fr}.fleet-list,.routine-list{max-height:none}}
 @media(max-width:600px){main{padding:7px}.topbar{padding:0 10px}.brand p{display:none}.top-actions .status-pill{display:none}.column.right{grid-template-columns:1fr}.rules-grid{grid-template-columns:1fr}.fleet-list{max-height:360px}}
+.login-gate{max-width:520px;margin:clamp(28px,7vh,88px) auto;padding:28px;border:1px solid rgba(250,204,21,.28);border-radius:18px;background:radial-gradient(circle at 85% 0%,rgba(250,204,21,.14),transparent 38%),linear-gradient(145deg,#141a24,#080b11 72%);box-shadow:0 28px 90px rgba(0,0,0,.5)}
+.login-mark{display:flex;align-items:center;gap:12px;margin-bottom:24px}.login-mark .brandmark{width:48px;height:48px;font-size:22px}.login-mark strong{display:block;font-size:17px;letter-spacing:.08em;color:#facc15}.login-mark small{color:#a5adbb;letter-spacing:.12em;text-transform:uppercase;font-size:9px}
+.login-gate h2{font-size:26px;line-height:1.15;margin:8px 0;color:#f8fafc}.login-gate p{font-size:12px;line-height:1.65;color:#a8b1c0}.login-gate .login-subtitle{margin:0 0 18px}
+.login-actions{display:grid;gap:9px;margin-top:18px}.login-actions button{min-height:44px;font-size:12px}.login-actions .discord{background:#5865f2;border-color:#7882ff;color:#fff}.login-actions .beta{background:linear-gradient(105deg,#facc15,#eab308);border-color:#facc15;color:#1c1708}.login-divider{display:flex;align-items:center;gap:12px;margin:16px 0;color:#768294;font-size:9px;letter-spacing:.14em;text-transform:uppercase}.login-divider:before,.login-divider:after{content:"";height:1px;flex:1;background:#30394a}
+#betaAccessForm{display:grid;gap:9px;margin-top:13px;padding:13px;border:1px solid #344052;border-radius:10px;background:rgba(4,8,14,.65)}#betaAccessForm input{width:100%;min-height:42px;font-size:13px}#betaAccessForm button{min-height:42px}
+#authStatus{min-height:18px;margin:14px 0 0;color:#eab308;font-size:10px}#authStatus.error{color:#fb7185}
+.login-foot{border-top:1px solid #2a3342;margin-top:20px;padding-top:13px;font-size:9px;color:#64748b;display:flex;justify-content:space-between;gap:12px}
+@media(max-width:600px){.login-gate{margin:18px 10px;padding:20px}.login-gate h2{font-size:22px}.login-foot{flex-direction:column}}
 </style>
 </head>
 <body>
@@ -198,12 +206,23 @@ main{padding:13px;max-width:2100px;margin:0 auto}
  <div class="brand"><div class="brandmark">M</div><div><h1>MonkeyBot Desktop</h1><p>Local Ant Legion control deck • PrimeBot operations</p></div></div>
  <div class="top-actions"><span class="status-pill"><i class="status-dot"></i><span id="connectionState">LOCAL API STARTING</span></span><span class="tag goldtag" id="buildStatus">CHECKING UPDATE</span><span class="tag" id="buildHash">COMMIT —</span><button class="ghost" id="refreshAll">Refresh</button></div>
 </header>
-<div id="loginGate" class="hidden">
- <span class="upper">Desktop session</span><h2>Unlock local control</h2>
- <p class="muted">MonkeyBot Desktop runs on this Windows PC. Its API is bound to 127.0.0.1 only.</p>
- <input id="tokenInput" type="password" autocomplete="off" placeholder="Local desktop access token">
- <button class="primary" id="unlockButton">Unlock Desktop</button>
-</div>
+<section id="loginGate" class="login-gate" aria-labelledby="loginTitle">
+ <div class="login-mark"><div class="brandmark">M</div><div><strong>MONKEYBOT BETA</strong><small>Solar Banana Gold • Deep Obsidian</small></div></div>
+ <span class="upper">Private gameplay test access</span>
+ <h2 id="loginTitle">Sign in to MonkeyBot</h2>
+ <p class="login-subtitle">Authenticate to open the full Ant Legion control suite. All beta features are unlocked for live testing; this is a single 48-hour session.</p>
+ <div class="login-actions">
+  <button type="button" id="discordLogin" class="discord">Sign in with Discord</button>
+  <button type="button" id="showBetaLogin" class="beta">Continue with Beta Access Key</button>
+ </div>
+ <div id="betaAccessForm" class="hidden">
+  <label for="betaAccessKey" class="small">BETA ACCESS KEY</label>
+  <input id="betaAccessKey" type="password" autocomplete="current-password" placeholder="Enter your beta access key">
+  <button type="button" id="betaAccessSubmit" class="primary">Continue with Beta Access Key</button>
+ </div>
+ <p id="authStatus" role="status" aria-live="polite">Secure sign-in • Sessions expire after 48 hours.</p>
+ <div class="login-foot"><span>FULL BETA FEATURE ACCESS</span><span>48-HOUR SESSION</span></div>
+</section>
 <main id="appShell" class="hidden">
  <div class="deck">
   <section class="column left">
@@ -237,7 +256,7 @@ main{padding:13px;max-width:2100px;margin:0 auto}
 
   <section class="column center">
    <article class="panel">
-    <div class="panel-head"><div><span class="upper">02 • MonkeyBot Matrix</span><h2>Script Rules & Automation Profile</h2><p id="profileSubtitle">Select a running fleet slot and linked nest account.</p></div><div class="panel-tools"><span class="tag goldtag" id="routineCount">32 ROUTINES</span><button type="button" id="cloneSettingsSelected">Clone Settings to Selected Nests</button></div></div>
+    <div class="panel-head"><div><span class="upper">02 • MonkeyBot Matrix</span><h2>Script Rules & Automation Profile</h2><p id="profileSubtitle">Select a running fleet slot and linked nest account.</p></div><div class="panel-tools"><span class="tag goldtag" id="routineCount">34 ROUTINES</span><button type="button" id="cloneSettingsSelected">Clone Settings to Selected Nests</button></div></div>
     <div class="panel-body">
      <div class="selected-bar"><strong id="selectedSlotLabel">No slot selected</strong><span class="tag" id="selectedSlotState">STANDBY</span></div>
      <div class="nest-row"><select id="nestSelect"><option value="">Select a nest account</option></select><button class="primary" id="linkNest">Link Nest</button></div>
@@ -323,7 +342,8 @@ main{padding:13px;max-width:2100px;margin:0 auto}
 const byId=function(id){return document.getElementById(id)};
 const esc=function(value){return String(value===null||value===undefined?'':value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'","&#39;")};
 const sleep=function(ms){return new Promise(function(resolve){setTimeout(resolve,ms)})};
-let token=sessionStorage.getItem('monkeyBotApiToken')||'';
+let token=localStorage.getItem('monkeyBotSessionToken')||'';
+let tokenExpiresAt=Number(localStorage.getItem('monkeyBotSessionExpiresAt')||0);
 let instances=[],accounts=[],assignments=[],selectedInstanceId='',selectedNestId='',profile=null;
 let profileKey='',profileScope='instance',centerTab='matrix',screenBusy=false,logBusy=false,galleryBusy=false,harvestActive=false,exploreBusy=false,rotationBusy=false,autoScrollEnabled=true;
 let screenTimer=null,logTimer=null,fleetTimer=null,galleryTimer=null,rotationTimer=null,ledgerTimer=null;
@@ -342,7 +362,7 @@ let logFilterInstanceId=null,lastRenderedLogId=0;
 const renderedLogKeys=new Set();
 let rotationStatus={active:false,paused:false,max_concurrent_slots:3,slots:[]};
 const rotationSelection=new Set();
-const lockedOptions=new Set(['free_hatchery_only','block_diamond_spend','healing_pool_only','claim_available_only','claim_free_rewards_only','respect_daily_cap','block_paid_actions','avoid_premium_purchases','verified_answer_lookup_only','require_human_confirmation','collection_tile_guard','skip_occupied_tiles','exchange_shop_free_token_only','claim_milestone_chests','skip_buy_box','collect_free_checkins_only','require_resource_precheck','block_diamond_instant_upgrade','unlocked_preset_only','use_free_actions_only','prefer_empty_tiles']);
+const lockedOptions=new Set(['free_hatchery_only','block_diamond_spend','healing_pool_only','claim_available_only','claim_free_rewards_only','respect_daily_cap','block_paid_actions','avoid_premium_purchases','verified_answer_lookup_only','require_human_confirmation','collection_tile_guard','skip_occupied_tiles','exchange_shop_free_token_only','claim_milestone_chests','skip_buy_box','collect_free_checkins_only','require_resource_precheck','block_diamond_instant_upgrade','unlocked_preset_only','use_free_actions_only','prefer_empty_tiles','block_occupied_limbs','inventory_shields_only','skip_if_outbound_combat_or_scout','avoid_diamond_spend','free_refresh_only','require_loot_requirements','require_all_seven_map_shards','skip_animation','skip_treasure_animation']);
 
 function toast(message){const box=byId('toast');box.textContent=message;box.style.display='block';clearTimeout(toast.timer);toast.timer=setTimeout(function(){box.style.display='none'},5000)}
 async function api(path,options){
@@ -444,9 +464,22 @@ function selectedNestKey(){const account=assignedAccount();return account?(accou
 function setConnection(value){byId('connectionState').textContent=value;byId('connectionState').previousElementSibling.style.background=value==='LOCAL API ONLINE'?'#facc15':'#fb923c'}
 
 function showApp(){byId('loginGate').classList.add('hidden');byId('appShell').classList.remove('hidden');setConnection('LOCAL API ONLINE')}
-function showLogin(){byId('loginGate').classList.remove('hidden');byId('appShell').classList.add('hidden');setConnection('LOCKED')}
-async function unlock(value){token=value;try{await api('/health');sessionStorage.setItem('monkeyBotApiToken',token);showApp();await refreshAll();startPolling()}catch(error){token='';sessionStorage.removeItem('monkeyBotApiToken');showLogin();toast(error.message)}}
-function bootstrapToken(){const hash=location.hash||'';const params=new URLSearchParams(hash.replace(/^#/,'').replaceAll('&','&'));const fragmentToken=params.get('monkey-bot-token');if(fragmentToken){history.replaceState(null,'',location.pathname+location.search);return fragmentToken}return token}
+function showLogin(message){byId('loginGate').classList.remove('hidden');byId('appShell').classList.add('hidden');setConnection('LOCKED');if(message){byId('authStatus').textContent=message;byId('authStatus').classList.add('error')}}
+async function unlock(value,expiresAt){token=String(value||'');try{const verified=await api('/api/auth/verify');tokenExpiresAt=Number(expiresAt||verified.expires_at*1000);if(!Number.isFinite(tokenExpiresAt)||tokenExpiresAt<=Date.now())throw new Error('Your beta session has expired. Sign in again.');localStorage.setItem('monkeyBotSessionToken',token);localStorage.setItem('monkeyBotSessionExpiresAt',String(tokenExpiresAt));showApp();await refreshAll();startPolling()}catch(error){token='';tokenExpiresAt=0;localStorage.removeItem('monkeyBotSessionToken');localStorage.removeItem('monkeyBotSessionExpiresAt');showLogin(error.message)}}
+function bootstrapSession(){const params=new URLSearchParams((location.hash||'').replace(/^#/,''));
+ const fragmentToken=params.get('monkey-bot-session'),fragmentExpiry=Number(params.get('expires')||0)*1000;
+ if(fragmentToken){history.replaceState(null,'',location.pathname+location.search);return {token:fragmentToken,expiresAt:fragmentExpiry}}
+ if(token&&tokenExpiresAt>Date.now())return {token:token,expiresAt:tokenExpiresAt};
+ token='';tokenExpiresAt=0;localStorage.removeItem('monkeyBotSessionToken');localStorage.removeItem('monkeyBotSessionExpiresAt');return null;
+}
+async function loadAuthOptions(){try{const response=await fetch('/api/auth/options',{cache:'no-store'});const options=await response.json();byId('discordLogin').classList.toggle('hidden',!options.discord_enabled);byId('showBetaLogin').classList.toggle('hidden',!options.beta_key_enabled);if(!options.discord_enabled&&!options.beta_key_enabled)showLogin('Beta sign-in is not configured on this server yet. Set the Discord OAuth credentials or MONKEY_BOT_BETA_ACCESS_KEY.')}catch(error){showLogin('Could not load sign-in options. Confirm the local MonkeyBot service is running.')}}
+async function continueWithBetaKey(){const key=byId('betaAccessKey').value;if(!key){showLogin('Enter your Beta Access Key to continue.');return}
+ byId('betaAccessSubmit').disabled=true;
+ try{const response=await fetch('/api/auth/beta',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({access_key:key})});const result=await response.json().catch(function(){return {}});if(!response.ok)throw new Error(result.detail||'Beta sign-in failed.');await unlock(result.session_token,Number(result.expires_at)*1000)}
+ catch(error){showLogin(error.message)}
+ finally{byId('betaAccessSubmit').disabled=false}
+}
+function startDiscordSignIn(){window.location.assign('/api/auth/discord/start')}
 
 async function refreshDesktopBuild(){
  try{
@@ -473,7 +506,7 @@ async function refreshFleet(){
  byId('fleetTotal').textContent=instances.length;
  byId('fleetRunning').textContent=instances.filter(isRunning).length;
  byId('fleetBots').textContent=instances.filter(function(item){return item.bot_enabled}).length;
- byId('routineCount').textContent='32 ROUTINES';
+ byId('routineCount').textContent='34 ROUTINES';
 }
 function formatDuration(seconds){
  if(seconds===null||seconds===undefined||!Number.isFinite(Number(seconds)))return '—';
@@ -604,11 +637,56 @@ const selectOptions={
  daisy_resource:['Food','Leaf','Water','Fungi'],
  talent_path:['Economy','Combat','Balance'],
  rally_timer:['5 min','15 min','30 min','1 hr'],
+ march_formation_preset:['Preset 1','Preset 2','Preset 3','Preset 4','Auto-Fill'],
+ insect_quality:['All','Common','Rare','Epic','Mythic'],
+ insect_unit:['All','Civil','Melee','Ranged','Haste'],
+ preferred_egg_duration:['2h','4h','8h'],
  max_marches:[1,2,3,4,5],
  building_priority:buildingUpgradeChoices,
  coin_purchase_item:['T1 Gear Upgrade Material','5-min Speed ↑']
 };
 const optionLabels={
+ preferred_tile_level:'Resource Tile Level (Lv. 1–7)',
+ shield_priority:'Peace Shield Priority • type exact order with > separators',
+ auto_shield_below_minutes:'Auto-Bubble when shield has less than (minutes)',
+ march_formation_preset:'March Formation Preset',
+ mantis_cave_floor:'Mantis Cave Floor (Lv. 1–10)',
+ buy_regal_egg_with_wheat:'Optional Regal Egg purchase • 1,000 Wheat only',
+ buy_superior_egg_with_wheat:'Optional Superior Egg purchase • 2,500 Wheat only',
+ claim_daily_reward_chest:'Claim Adventure Daily Reward Chest',
+ claim_exchange_free_speedup:'Claim Adventure free 10-min Speed ↑',
+ challenge_highest_unlocked_stage:'Challenge / Sweep highest unlocked green stage 1x',
+ skip_animation:'Enable Hatchery / Insect Farm Skip Animation • LOCKED',
+ basic_free_hatches:'Basic Hatch daily free attempts (maximum 5)',
+ regal_free_hatches:'Regal Hatch daily free attempts (maximum 1)',
+ superior_free_hatches:'Superior Hatch daily free attempts (maximum 1)',
+ hatch_owned_eggs:'Allow Hatch 10x using owned eggs only',
+ claim_test_facility_idle_rewards:'Claim Test Facility Idle Rewards',
+ use_free_test_facility_speedups:'Use free Test Facility 2-hour Speed ↑ (maximum 3)',
+ claim_permanent_privilege_card_reward:'Claim Privilege Card daily reward • permanent owners only',
+ execute_ready_my_quests:'Execute ready My Quests',
+ allow_super_execute:'Allow Super Execute on ready quests',
+ free_refresh_only:'Free Quest Refresh only • LOCKED',
+ assist_ally_quests:'Assist Ally Quests',
+ max_ally_assists:'Maximum Ally Assists (1–5)',
+ loot_unoccupied_nodes:'Loot only OCR-verified unoccupied dispatch nodes',
+ max_loot_level:'Maximum Loot Node Level (Lv. 1–4)',
+ treasure_excavation:'Treasure Excavation when M1–M7 are owned',
+ skip_treasure_animation:'Skip Treasure Animation • LOCKED',
+ require_loot_requirements:'Require every Loot Requirement checked • LOCKED',
+ require_all_seven_map_shards:'Require M1–M7 shards • LOCKED',
+ collect_all_finished_eggs:'Collect All finished Insect Farm eggs',
+ claim_permanent_hatch_card_reward:'Claim Hatch Card daily reward • permanent owners only',
+ hatch_eggs:'Hatch filtered owned eggs',
+ insect_quality:'Insect Egg Quality',
+ insect_unit:'Insect Unit Type',
+ preferred_egg_duration:'Preferred owned egg duration',
+ visit_helps:'Visit Alliance / Recent for daily egg help',
+ max_visit_helps:'Maximum daily Visit helps (1–50)',
+ inventory_shields_only:'Use only owned shield inventory items • LOCKED',
+ skip_if_outbound_combat_or_scout:'Skip while outbound combat/scout march exists • LOCKED',
+ block_occupied_limbs:'Never deploy on occupied Mantis limbs • LOCKED',
+ avoid_diamond_spend:'Never buy with Diamonds • LOCKED',
  preferred_tile_level:'Resource Tile Level (Lv. 1–7)',
  talent_path:'Manual Talent Preset Override',
  melee_barracks_enabled:'Melee Barracks',
@@ -689,12 +767,13 @@ function optionControl(routine,key,value){
  const label=optionLabels[key]||key.replaceAll('_',' ');
  const locked=lockedOptions.has(key);
  if(typeof value==='boolean')return '<label class="option"><input type="checkbox" data-option="'+esc(key)+'" '+(value?'checked':'')+(locked?' disabled':'')+'> '+esc(label)+(locked?' • LOCKED':'')+'</label>';
+ if(key==='shield_priority'&&Array.isArray(value))return '<label class="option option-wide">'+esc(label)+' <input type="text" data-option="'+esc(key)+'" data-option-list="true" maxlength="420" value="'+esc(value.join(' > '))+'" placeholder="8-Hour Charged Peace Shield > 2-Hour Peace Shield"><small>Use the exact in-game names separated by &gt;. Remove entries you do not want; the charged 8-hour shield is first by default.</small></label>';
  if(Array.isArray(value)&&selectOptions[key])return '<label class="option option-wide">'+esc(label)+' <select data-option="'+esc(key)+'" multiple size="8">'+selectOptions[key].map(function(choice){return '<option value="'+esc(choice)+'" '+(value.indexOf(choice)>=0?'selected':'')+'>'+esc(choice)+'</option>'}).join('')+'</select><small>Use Ctrl/Shift to include buildings. The selected set is processed in the displayed catalog order.</small></label>';
  if(selectOptions[key])return '<label class="option">'+esc(label)+' <select data-option="'+esc(key)+'">'+selectOptions[key].map(function(choice){return '<option value="'+esc(choice)+'" '+(String(choice)===String(value)?'selected':'')+'>'+esc(choice)+'</option>'}).join('')+'</select></label>';
  if(typeof value==='string')return '<label class="option">'+esc(label)+' <input type="text" data-option="'+esc(key)+'" maxlength="120" value="'+esc(value)+'" placeholder="'+esc(key==='target_main_nest_coords'?'X,Y':'Enter main nest name')+'" '+(locked?'disabled':'')+'></label>';
  if(typeof value==='number'){
   const min=key==='preferred_tile_level'||key==='min_mantis_level'||key==='max_mantis_level'||key==='predator_level'||key==='predator_nest_level'?1:(key==='minimum_ocr_confidence'?(routine.routine_key==='in_game_quiz'?0.8:0.5):(key==='max_daily_coin_spend'||key==='stamina_reserve_floor'?0:1));
-  const maxByKey={preferred_tile_level:7,min_mantis_level:10,max_mantis_level:10,predator_level:50,predator_nest_level:60,minimum_ocr_confidence:1,auto_shield_below_minutes:1440,max_daily_coin_spend:100000,stamina_reserve_floor:200};
+  const maxByKey={preferred_tile_level:7,min_mantis_level:10,max_mantis_level:10,mantis_cave_floor:10,predator_level:50,predator_nest_level:60,minimum_ocr_confidence:1,auto_shield_below_minutes:1440,max_daily_coin_spend:100000,stamina_reserve_floor:200,max_ally_assists:5,max_loot_level:4,max_visit_helps:50,basic_free_hatches:5,regal_free_hatches:1,superior_free_hatches:1};
   const max=Object.prototype.hasOwnProperty.call(maxByKey,key)?maxByKey[key]:100;
   const step=key==='minimum_ocr_confidence'?.05:1;
   return '<label class="option">'+esc(label)+' <input type="number" data-option="'+esc(key)+'" min="'+min+'" max="'+max+'" step="'+step+'" value="'+esc(value)+'" '+(locked?'disabled':'')+'></label>';
@@ -800,6 +879,7 @@ function collectProfile(){
   card.querySelectorAll('[data-option]').forEach(function(control){
    const key=control.dataset.option;let value;
    if(control.type==='checkbox')value=control.checked;
+   else if(control.dataset.optionList==='true')value=control.value.split('>').map(function(item){return item.trim()}).filter(Boolean);
    else if(control.multiple)value=Array.from(control.selectedOptions).map(function(option){return option.value});
    else if(control.type==='number'||(control.tagName==='SELECT'&&numericSelectOptions.has(key)))value=Number(control.value);
    else value=control.value;
@@ -1118,7 +1198,7 @@ async function updateExploreStatus(){
  }
  try{
   const status=await api('/api/harvester/explore-status?instance_id='+encodeURIComponent(id));
-  const progress=(status.targets_visited||0)+'/'+(status.targets_total||39)+' visited • '+(status.targets_skipped||0)+' safely skipped';
+  const progress=(status.targets_visited||0)+'/'+(status.targets_total||41)+' visited • '+(status.targets_skipped||0)+' safely skipped';
   if(status.active){
    button.disabled=true;
    byId('exploreStatus').textContent='Exploring '+(status.current_target||'Ant Legion')+' • '+progress;
@@ -1217,7 +1297,10 @@ function setCenterTab(tab){
  byId('matrixPane').classList.toggle('hidden',tab!=='matrix');byId('rulesPane').classList.toggle('hidden',tab!=='rules');
 }
 document.querySelectorAll('[data-center-tab]').forEach(function(button){button.addEventListener('click',function(){setCenterTab(button.dataset.centerTab)})});
-byId('unlockButton').addEventListener('click',function(){unlock(byId('tokenInput').value)});
+byId('discordLogin').addEventListener('click',startDiscordSignIn);
+byId('showBetaLogin').addEventListener('click',function(){byId('betaAccessForm').classList.toggle('hidden');byId('betaAccessKey').focus()});
+byId('betaAccessSubmit').addEventListener('click',continueWithBetaKey);
+byId('betaAccessKey').addEventListener('keydown',function(event){if(event.key==='Enter')continueWithBetaKey()});
 byId('refreshAll').addEventListener('click',function(){refreshAll().then(function(){toast('Desktop data refreshed.')}).catch(function(error){toast(error.message)})});
 byId('scanFleet').addEventListener('click',async function(){try{const result=await api('/api/instances/discover',{method:'POST'});await refreshFleet();toast('Found '+result.discovered+' validated named emulator(s).')}catch(error){toast(error.message)}});
 byId('fleetList').addEventListener('change',function(event){
@@ -1275,9 +1358,9 @@ byId('logs').addEventListener('scroll',function(){
  else if(distance<=32&&!autoScrollEnabled){autoScrollEnabled=true;updateAutoScrollButton()}
 },{passive:true});
 document.addEventListener('visibilitychange',function(){if(!document.hidden){refreshScreen();refreshLogs()}});
-const initialToken=bootstrapToken();
-if(initialToken){token=initialToken;unlock(token)}
-else if(token){unlock(token)}
+loadAuthOptions();
+const initialSession=bootstrapSession();
+if(initialSession)unlock(initialSession.token,initialSession.expiresAt);
 else showLogin();
 </script>
 </body>

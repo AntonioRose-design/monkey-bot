@@ -336,3 +336,23 @@ All admin APIs require Authorization: Bearer token. Host metrics and screen-fram
 The final five catalog entries are Snail, Peanut, Pheromone, Dark Cavern and In-Game Quiz. Dark Cavern tasks require explicit operator confirmation. In-Game Quiz is lookup-only and requires a verified exact match from `app/quiz_answers.json`; it is not OCR or an answer-tapping agent. The current bank is intentionally empty until an Ant META Knowledge Arena export with traceable verified answers is added.
 
 `POST /api/instances/{instance_id}/network-health` accepts an instance-token-authenticated connectivity report. Missing or disconnected network reports keep tasks paused. `GET /api/network/status` exposes healthy / paused / unverified state only; this release does not configure proxies or expose exit IP or region. Set `DISCORD_WEBHOOK_URL` in the host environment to enable critical Discord embeds for shield failures, emulator crashes, and network-guard pauses. The webhook is never returned to the browser.
+
+## Full Ant Legion gameplay suite and beta sign-in
+
+The gameplay Matrix includes OCR-first routines for Peace Shield inventory use, Adventure daily rewards and stage challenge, Basic/Regal/Superior free Hatchery attempts, Mechanical Workshop dispatch tasks, Insect Farm egg and visit help, and Mantis Cave gathering. Live actions are executed by the local Windows ADB runtime only after an exact visible control and a screen transition are verified. Unknown UI states stop safely. The shield selector accepts only the six verified Peace Shield durations and only taps a same-row **Use** action for an explicitly counted owned item; missing inventory logs `NO INVENTORY SHIELD AVAILABLE — DIAMOND PURCHASE BLOCKED`.
+
+March-related routines read the HUD queue as `X/Y` and reject unknown or full queues. The supported unlocked capacity is 1–5 marches. Hunt and rally actions keep their existing confirmation boundary; configured formation presets are saved per routine, but an emulator-specific formation selection is not claimed unless the live screen exposes the selected preset.
+
+### Beta authentication configuration
+
+Set these server environment variables before using the sign-in screen:
+
+- `MONKEY_BOT_SESSION_SECRET`: long, private signing secret used for 48-hour signed beta sessions.
+- `MONKEY_BOT_BETA_ACCESS_KEY`: optional shared Beta Access Key. Store it as a secret; never commit it.
+- Discord OAuth2 is optional: set `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, and `DISCORD_REDIRECT_URI`. Configure the same callback URL in the Discord Developer Portal.
+- `DISCORD_ALLOWED_USER_IDS` is an optional comma-separated allowlist. When empty, any successful Discord identity can sign in.
+- `MONKEY_BOT_AUTH_SUCCESS_REDIRECT` is an optional absolute HTTP(S) URL for handing the Discord sign-in result to a front end such as AccountMaster. Leave it blank to return to the current MonkeyBot origin.
+
+The browser caches a signed session locally until its 48-hour expiry. Authentication unlocks the full beta feature set; it does not apply feature tiers. The generated desktop API token stays on the local server and is no longer passed to the browser in a URL fragment.
+
+Live LDPlayer gameplay was not available to CI. Unit tests cover parser, configuration, session, and API guards; verify the new screen state machines against current emulator screenshots before enabling unattended routines on production nests.

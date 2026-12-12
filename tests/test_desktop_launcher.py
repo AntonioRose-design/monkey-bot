@@ -40,16 +40,15 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         self.assertIn(".loca\\.lt", script)
         self.assertIn("ExecutionPolicy Bypass", (ROOT / "Launch-Monkey-Bot.bat").read_text(encoding="utf-8"))
 
-    def test_native_desktop_launcher_opens_local_loopback_only_and_keeps_token_in_fragment(self):
+    def test_native_desktop_launcher_opens_local_loopback_and_requires_beta_sign_in(self):
         from app.desktop_launcher import BASE_URL, HOST, PORT, desktop_url
 
         self.assertEqual(HOST, "127.0.0.1")
         self.assertEqual(PORT, 8000)
         self.assertEqual(BASE_URL, "http://127.0.0.1:8000")
         url = desktop_url("test-token+/")
-        self.assertTrue(url.startswith(BASE_URL + "/#monkey-bot-token="))
-        self.assertNotIn("test-token", url.split("#", 1)[0])
-        self.assertIn("test-token%2B%2F", url)
+        self.assertEqual(url, BASE_URL + "/")
+        self.assertNotIn("test-token", url)
 
 
     def test_startup_auto_update_reports_new_short_commit_and_runs_ff_only_pull(self):

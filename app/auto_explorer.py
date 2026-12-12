@@ -12,7 +12,7 @@ SAFE_NEST_HUD_TARGETS = (
     "Specialized Ant", "Quests", "Bag", "Mail", "Alliance", "More",
 )
 COLONY_DRAWER_TARGETS = (
-    "Build (0/1)", "Research (0/1)", "Mantis Cave", "Repel Invaders",
+    "Build (0/1)", "Research (0/1)", "Mantis Cave", "Insect Farm", "Repel Invaders",
 )
 ALLIANCE_HUB_TARGETS = (
     "Alliance Territory", "Gift Level", "Alliance War", "Alliance Tech",
@@ -71,6 +71,8 @@ BUILDING_CATALOG = (
     ("Dark Cavern", 1),
     ("Adventure", 1),
     ("Arena", 1),
+    ("Mantis Cave", 1),
+    ("Insect Farm", 1),
 )
 BUILDING_EXPLORATION_TARGETS = tuple(name for name, _limit in BUILDING_CATALOG)
 BUILDING_NAME_ALIASES = {
@@ -88,6 +90,10 @@ ROUTINE_BUILDING_ROUTES = {
     "daisy": ("Daisy",),
     "snail": ("Snail",),
     "peanut": ("Peanut",),
+    "adventure": ("Adventure",),
+    "mantis_gathering": ("Mantis Cave",),
+    "mechanical_workshop": ("Mechanical Scorpion",),
+    "insect_farm": ("Insect Farm",),
     "arena": ("Arena",),
 }
 NEST_BUILDING_NAME_COUNT = len(BUILDING_CATALOG)

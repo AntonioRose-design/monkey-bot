@@ -26,9 +26,11 @@ class DashboardHealthRefreshTests(unittest.TestCase):
 
     def test_desktop_polling_requires_session_token_and_visible_window(self):
         html = (Path(__file__).parents[1] / "app" / "static" / "index.html").read_text(encoding="utf-8")
-        self.assertIn("async function unlock(value)", html)
-        self.assertIn("sessionStorage.setItem('monkeyBotApiToken',token)", html)
+        self.assertIn("async function unlock(value,expiresAt)", html)
+        self.assertIn("localStorage.setItem('monkeyBotSessionToken',token)", html)
         self.assertIn("if(document.hidden)return;", html)
+        self.assertIn("/api/auth/verify", html)
+        self.assertIn("monkeyBotSessionExpiresAt", html)
         self.assertIn("if(logBusy||!token||document.hidden)return;", html)
         self.assertIn("if(galleryBusy||document.hidden)return;", html)
         self.assertIn("document.addEventListener('visibilitychange'", html)
