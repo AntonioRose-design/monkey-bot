@@ -12,6 +12,7 @@ from app.auto_harvester import AutoHarvester, canonical_button_label
 from app.runtime_worker import (
     DirectADBExecutor,
     has_diamond_purchase_prompt,
+    next_sleep_start,
     quiz_question_confidence_ok,
     routine_action_plan,
     shield_timer_seconds,
@@ -149,6 +150,39 @@ class DirectRuntimeSafetyTests(unittest.TestCase):
         self.assertEqual(tier,"T13")
         self.assertEqual(region["label"],"T13")
         self.assertIsNone(executor._training_tier_region(inspection,"T14"))
+
+    def test_next_sleep_start_handles_after_midnight_windows(self):
+        from datetime import datetime, timezone
+        before_midnight=datetime(2026,12,11,23,58,tzinfo=timezone.utc)
+        self.assertEqual(
+            next_sleep_start(before_midnight,"00:02"),
+            datetime(2026,12,12,0,2,tzinfo=timezone.utc),
+        )
+        just_after_midnight=datetime(2026,12,12,0,0,tzinfo=timezone.utc)
+        self.assertEqual(
+            next_sleep_start(just_after_midnight,"00:02"),
+            datetime(2026,12,12,0,2,tzinfo=timezone.utc),
+        )
+        after_start=datetime(2026,12,12,0,5,tzinfo=timezone.utc)
+        self.assertEqual(
+            next_sleep_start(after_start,"00:02"),
+            datetime(2026,12,13,0,2,tzinfo=timezone.utc),
+        )
+
+    def test_pre_sleep_shield_check_is_read_only_and_never_spends(self):
+        from unittest.mock import patch
+        executor=DirectADBExecutor(harvester=object())
+        executor._capture_inspection=lambda *_args: {"text":"Peace Shield expires in 2h"}
+        with patch("app.runtime_worker.record_execution_log") as log:
+            result=executor._execute_pre_sleep_shield_check(
+                {"routine_key":"shield"},{"id":"slot-1"},{},
+                "adb.exe","127.0.0.1:5555",
+            )
+        self.assertTrue(result["verified"])
+        self.assertEqual(result["tap_count"],0)
+        self.assertEqual(result["shield_seconds_remaining"],7200)
+        log.assert_called_once()
+        self.assertNotIn("Diamond",log.call_args.args[-1])
 
     def test_quiz_question_ocr_confidence_uses_configured_floor(self):
         question="Which ant produces water"
