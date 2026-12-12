@@ -8,6 +8,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from .vision_detectors import region_is_in_centered_modal_zone
+
 SAFE_NEST_HUD_TARGETS = (
     "Specialized Ant", "Quests", "Bag", "Mail", "Alliance", "More",
 )
@@ -99,7 +101,7 @@ ROUTINE_BUILDING_ROUTES = {
 NEST_BUILDING_NAME_COUNT = len(BUILDING_CATALOG)
 
 EXPLORE_TARGETS = HUD_EXPLORATION_TARGETS + BUILDING_EXPLORATION_TARGETS
-DRAWER_OPENERS = ("Building", "Construction", "Queue")
+DRAWER_OPENERS = ("Build (0/1)", "Building", "Construction", "Queue")
 RETURN_LABELS = ("Back", "Close X")
 
 UNSAFE_EXPLORATION_LABELS = frozenset({
@@ -120,6 +122,7 @@ ARENA_FREE_ACTION_LABELS = ("Challenge", "Fight", "Battle", "Start", "Join")
 
 EXPLORATION_PATHS = {
     **{label: (label,) for label in SAFE_NEST_HUD_TARGETS},
+    "Daily Quest": ("Quests", "Daily Quest"),
     **{label: ("Alliance", label) for label in ALLIANCE_HUB_TARGETS},
     **{label: ("Alliance", "Alliance Shop", label) for label in ALLIANCE_SHOP_TABS},
     **{label: ("Arena", mode, "Rank Reward", label) for mode in ARENA_MODES
@@ -134,6 +137,7 @@ EXPLORATION_PATHS = {
 
 EXPLORE_TARGETS = tuple(dict.fromkeys((
     *HUD_EXPLORATION_TARGETS,
+    "Daily Quest",
     *COLONY_DRAWER_TARGETS,
     *BUILDING_EXPLORATION_TARGETS,
     *ALLIANCE_HUB_TARGETS,
@@ -466,10 +470,26 @@ def has_spend_hazard(text: str, regions: list[dict[str, Any]]) -> bool:
     return False
 
 
+def has_centered_monetization_modal(
+    image_width: int,
+    image_height: int,
+    regions: list[dict[str, Any]],
+) -> bool:
+    """Detect paid-action OCR evidence inside a centered modal, excluding HUD chrome."""
+    modal_regions = [
+        item for item in regions
+        if region_is_in_centered_modal_zone(image_width, image_height, item)
+    ]
+    if not modal_regions:
+        return False
+    modal_text = " ".join(str(item.get("label") or "") for item in modal_regions)
+    return has_spend_hazard(modal_text, modal_regions)
+
+
 def _overlaps_hazard(
     candidate: dict[str, Any],
     regions: list[dict[str, Any]],
-    margin: int = 8,
+    margin: int = 35,
 ) -> bool:
     left = int(candidate.get("left", 0))
     top = int(candidate.get("top", 0))
@@ -492,6 +512,20 @@ def _overlaps_hazard(
     return False
 
 
+def has_local_spend_hazard(
+    image_width: int,
+    image_height: int,
+    regions: list[dict[str, Any]],
+    target_region: dict[str, Any],
+    *,
+    padding: int = 35,
+) -> bool:
+    """Reject a target only when it overlaps a nearby paid control or a centered purchase modal."""
+    return has_centered_monetization_modal(image_width, image_height, regions) or _overlaps_hazard(
+        target_region, regions, margin=padding,
+    )
+
+
 def safe_ocr_region(
     image_width: int,
     image_height: int,
@@ -500,7 +534,7 @@ def safe_ocr_region(
     minimum_confidence: float = 70.0,
 ) -> dict[str, Any] | None:
     wanted = {normalize_label(label) for label in labels}
-    if has_spend_hazard(" ".join(str(item.get("label") or "") for item in regions), regions):
+    if has_centered_monetization_modal(image_width, image_height, regions):
         return None
     candidates = [
         item for item in regions
