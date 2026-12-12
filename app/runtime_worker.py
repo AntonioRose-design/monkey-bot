@@ -873,6 +873,13 @@ class DirectADBExecutor:
         inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
         opener = self._best_region(inspection, ("Magnifying Glass", "Q", "Search Bar"))
         if opener is None:
+            map_entry = self._best_region(inspection, ("World Map", "Map"))
+            if map_entry is not None:
+                inspection = self._tap_verified_region(
+                    instance_id, routine, adb_path, adb_serial, inspection, map_entry, taps, stop_event,
+                )
+                opener = self._best_region(inspection, ("Magnifying Glass", "Q", "Search Bar"))
+        if opener is None:
             return None
         inspection = self._tap_verified_region(
             instance_id, routine, adb_path, adb_serial, inspection, opener, taps, stop_event,
