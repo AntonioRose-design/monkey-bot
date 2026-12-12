@@ -139,6 +139,8 @@ class AutomationTests(unittest.TestCase):
     def test_talent_task_switching_is_opt_in_to_unlocked_preset_path_and_locked_no_spend(self):
         talents = safe_options("talents", {})
         self.assertTrue(talents["auto_switch_by_task"])
+        self.assertFalse(talents["manual_override_enabled"])
+        self.assertTrue(safe_options("talents", {"manual_override_enabled": True})["manual_override_enabled"])
         self.assertTrue(talents["use_free_actions_only"])
         self.assertTrue(talents["unlocked_preset_only"])
         self.assertEqual(talents["talent_path"], "Economy")
