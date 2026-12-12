@@ -380,6 +380,7 @@ const rotationSelection=new Set();
 let characterRosterByInstance={};
 let selectedCharacterId=null;
 const characterCloneSelection=new Set();
+const expandedCharacterRosters=new Set();
 const lockedOptions=new Set(['free_hatchery_only','block_diamond_spend','healing_pool_only','claim_available_only','claim_free_rewards_only','respect_daily_cap','block_paid_actions','avoid_premium_purchases','verified_answer_lookup_only','require_human_confirmation','collection_tile_guard','skip_occupied_tiles','exchange_shop_free_token_only','claim_milestone_chests','skip_buy_box','collect_free_checkins_only','require_resource_precheck','block_diamond_instant_upgrade','unlocked_preset_only','use_free_actions_only','prefer_empty_tiles','block_occupied_limbs','inventory_shields_only','skip_if_outbound_combat_or_scout','avoid_diamond_spend','free_refresh_only','require_loot_requirements','require_all_seven_map_shards','skip_animation','skip_treasure_animation']);
 
 function toast(message){const box=byId('toast');box.textContent=message;box.style.display='block';clearTimeout(toast.timer);toast.timer=setTimeout(function(){box.style.display='none'},5000)}
@@ -567,6 +568,7 @@ function renderFleet(){
    ?'<button class="stop" data-stop="'+esc(item.id)+'">Stop</button>'
    :'<button class="stop" disabled title="Stop is currently supported for LDPlayer only">Stop</button>';
   const characters=characterRosterByInstance[item.id]||[];
+  const rosterOpen=expandedCharacterRosters.has(item.id)?' open':'';
   const characterRows=characters.map(function(character){
    const identity='character:'+character.id;
    return '<div class="character-row">'+
@@ -577,7 +579,7 @@ function renderFleet(){
     '</div>';
   }).join('');
   const characterPanel=ldplayer
-   ?'<details class="character-roster" data-roster-instance="'+esc(item.id)+'"><summary><span>CHARACTERS • '+characters.length+' DISCOVERED</span><span>EXPAND ▾</span></summary>'+
+   ?'<details class="character-roster" data-roster-instance="'+esc(item.id)+'"'+rosterOpen+'><summary><span>CHARACTERS • '+characters.length+' DISCOVERED</span><span>EXPAND ▾</span></summary>'+
     '<div class="character-tools"><button type="button" data-rescan-characters="'+esc(item.id)+'" '+(!isRunning(item)?'disabled title="Launch Ant Legion before scanning"':'')+'>Re-Scan Characters</button>'+
     '<button type="button" data-character-select-all="'+esc(item.id)+'" '+(!characters.length?'disabled':'')+'>Select All</button>'+
     '<button type="button" data-character-select-none="'+esc(item.id)+'" '+(!characters.length?'disabled':'')+'>None</button></div>'+
@@ -659,7 +661,9 @@ async function selectCharacterProfile(instanceId,characterId){
  const character=(characterRosterByInstance[instanceId]||[]).find(function(item){return item.id===characterId});
  if(!character){toast('Character profile is no longer in the saved roster. Re-scan the slot.');return}
  const old=selectedInstanceId;selectedInstanceId=instanceId;selectedCharacterId=characterId;
+ profileKey='nest|'+instanceId+'|character:'+characterId;
  renderFleet();renderNestControls();renderScreenSelect();
+ profileKey='';
  if(harvestActive&&old&&old!==instanceId){try{await api('/api/harvester/'+encodeURIComponent(old)+'/stop',{method:'POST'})}catch(e){}}
  await loadProfile();await refreshScreen();await refreshLogs();await refreshGallery();updateHarvesterStatus();
  toast('Editing independent profile: '+character.character_name+' • '+character.game_state+'.');
@@ -1406,6 +1410,11 @@ byId('betaAccessSubmit').addEventListener('click',continueWithBetaKey);
 byId('betaAccessKey').addEventListener('keydown',function(event){if(event.key==='Enter')continueWithBetaKey()});
 byId('refreshAll').addEventListener('click',function(){refreshAll().then(function(){toast('Desktop data refreshed.')}).catch(function(error){toast(error.message)})});
 byId('scanFleet').addEventListener('click',async function(){try{const result=await api('/api/instances/discover',{method:'POST'});await refreshFleet();toast('Found '+result.discovered+' validated named emulator(s).')}catch(error){toast(error.message)}});
+byId('fleetList').addEventListener('toggle',function(event){
+ const roster=event.target.closest('[data-roster-instance]');if(!roster)return;
+ if(roster.open)expandedCharacterRosters.add(roster.dataset.rosterInstance);
+ else expandedCharacterRosters.delete(roster.dataset.rosterInstance);
+},true);
 byId('fleetList').addEventListener('change',async function(event){
  const include=event.target.closest('[data-character-include]');
  if(include){
@@ -1442,7 +1451,7 @@ byId('fleetList').addEventListener('click',function(event){
  const launch=event.target.closest('[data-launch]');if(launch){event.stopPropagation();launchAndRun(launch.dataset.launch).catch(function(error){toast(error.message)});return}
  const stop=event.target.closest('[data-stop]');if(stop){event.stopPropagation();stopInstance(stop.dataset.stop);return}
  const card=event.target.closest('[data-select-instance]');
- if(card&&!event.target.closest('button,input,summary,[data-character-roster]'))selectInstance(card.dataset.selectInstance).catch(function(error){toast(error.message)});
+ if(card&&!event.target.closest('button,input,summary,.character-roster'))selectInstance(card.dataset.selectInstance).catch(function(error){toast(error.message)});
 });
 byId('linkNest').addEventListener('click',linkNest);
 byId('saveProfile').addEventListener('click',saveProfile);
