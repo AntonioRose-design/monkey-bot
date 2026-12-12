@@ -694,7 +694,8 @@ function optionControl(routine,key,value){
  if(typeof value==='string')return '<label class="option">'+esc(label)+' <input type="text" data-option="'+esc(key)+'" maxlength="120" value="'+esc(value)+'" placeholder="'+esc(key==='target_main_nest_coords'?'X,Y':'Enter main nest name')+'" '+(locked?'disabled':'')+'></label>';
  if(typeof value==='number'){
   const min=key==='preferred_tile_level'||key==='min_mantis_level'||key==='max_mantis_level'||key==='predator_level'||key==='predator_nest_level'?1:(key==='minimum_ocr_confidence'?(routine.routine_key==='in_game_quiz'?0.8:0.5):(key==='max_daily_coin_spend'||key==='stamina_reserve_floor'?0:1));
-  const max=key==='preferred_tile_level'?7:(key==='min_mantis_level'||key==='max_mantis_level'?10:(key==='predator_level'?50:(key==='predator_nest_level'?60:(key==='minimum_ocr_confidence'?1:(key==='auto_shield_below_minutes'?1440:(key==='max_daily_coin_spend'?100000:(key==='stamina_reserve_floor'?200:100))))));
+  const maxByKey={preferred_tile_level:7,min_mantis_level:10,max_mantis_level:10,predator_level:50,predator_nest_level:60,minimum_ocr_confidence:1,auto_shield_below_minutes:1440,max_daily_coin_spend:100000,stamina_reserve_floor:200};
+  const max=Object.prototype.hasOwnProperty.call(maxByKey,key)?maxByKey[key]:100;
   const step=key==='minimum_ocr_confidence'?.05:1;
   return '<label class="option">'+esc(label)+' <input type="number" data-option="'+esc(key)+'" min="'+min+'" max="'+max+'" step="'+step+'" value="'+esc(value)+'" '+(locked?'disabled':'')+'></label>';
  }
