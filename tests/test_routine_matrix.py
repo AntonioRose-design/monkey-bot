@@ -95,7 +95,47 @@ class RoutineMatrixUpgradeTests(unittest.TestCase):
             self.assertIn("keep_" + resource, bazaar["sub_options"])
 
         building = next(item for item in profile["routines"] if item["routine_key"] == "building_upgrading")
-        self.assertEqual(len(building["sub_options"]["building_priority"]), 35)
+        self.assertEqual(len(building["sub_options"]["building_priority"]), 36)
+        self.assertIn("Odyssey", building["sub_options"]["building_priority"])
+
+    def test_pheromone_exposes_only_explicit_controls_and_migrates_legacy_placeholders(self):
+        from fastapi import HTTPException
+        from app.automation import safe_options
+
+        options = safe_options("pheromone", {
+            "claim_free_rewards_only": False,
+            "respect_daily_cap": False,
+        })
+        self.assertTrue(options["sweep_purple_blue_event_pins"])
+        self.assertTrue(options["complete_combat_tent_flag_encounters"])
+        self.assertTrue(options["respect_stamina_reserve_floor"])
+        self.assertTrue(options["block_diamond_spend"])
+        self.assertNotIn("claim_free_rewards_only", options)
+        self.assertNotIn("respect_daily_cap", options)
+        with self.assertRaises(HTTPException):
+            safe_options("pheromone", {"block_diamond_spend": False})
+
+    def test_research_queue_limit_defaults_to_one_and_allows_second_unlocked_slot(self):
+        from fastapi import HTTPException
+        from app.automation import safe_options
+
+        self.assertEqual(safe_options("research", {})["max_research_queues"], 1)
+        self.assertEqual(safe_options("research", {"max_research_queues": 2})["max_research_queues"], 2)
+        for invalid in (0, 3, True, "2"):
+            with self.subTest(value=invalid):
+                with self.assertRaises(HTTPException):
+                    safe_options("research", {"max_research_queues": invalid})
+        with self.assertRaises(HTTPException):
+            safe_options("research", {"avoid_premium_speedups": False})
+
+    def test_odyssey_is_a_standalone_routine_and_legacy_keeps_its_evolution_cave_label(self):
+        from app.automation import CATALOG, BUILDING_UPGRADE_TARGETS
+
+        self.assertEqual(CATALOG["evolution_cave_legacy"][0], "Evolution Cave — Legacy")
+        self.assertEqual(CATALOG["evolution_cave_odyssey"][0], "Odyssey")
+        self.assertEqual(len(BUILDING_UPGRADE_TARGETS), 36)
+        self.assertIn("Odyssey", BUILDING_UPGRADE_TARGETS)
+        self.assertIn("Evolution Cave", BUILDING_UPGRADE_TARGETS)
 
     def test_bazaar_reserve_floors_reject_negative_and_out_of_range_values(self):
         from fastapi import HTTPException
@@ -227,6 +267,11 @@ class RoutineMatrixUpgradeTests(unittest.TestCase):
         self.assertIn("data-routine-status", html)
         self.assertIn("refreshRoutineStatuses()", html)
         self.assertIn("Button Not Found — Use Teach Mode", html)
+        self.assertIn("Max Research Queues", html)
+        self.assertIn("Sweep Purple & Blue Event Pins", html)
+        self.assertIn("Complete Combat, Tent & Flag Encounters", html)
+        self.assertIn("Respect Stamina Reserve Floor", html)
+        self.assertIn("Select from all 36 nest buildings", html)
 
 
 if __name__ == "__main__":

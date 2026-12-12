@@ -878,7 +878,7 @@ async function loadProfile(){
 
 const troopTierChoices=['Highest Unlocked (Auto)'].concat(Array.from({length:14},function(_v,index){return 'T'+(index+1)}));
 const buildingUpgradeChoices=[
- 'Queen','Research Lab','Evolution Cave','Fortification','Scout Post','Entrance','Vault',
+ 'Queen','Research Lab','Evolution Cave','Odyssey','Fortification','Scout Post','Entrance','Vault',
  'Melee Soldier Habitat','Haste Soldier Habitat','Mover Habitat','Ranged Soldier Habitat',
  'Soldier Habitat','Healing Pool','Nursery','Rally Ground','Alliance Hall','Hatchery',
  'Daisy','Snail','Peanut','Katydid','Mechanical Scorpion','Beast Den','Food Depot',
@@ -886,7 +886,7 @@ const buildingUpgradeChoices=[
  'Adventure','Arena'
 ];
 const buildingUpgradeCategories={
- 'Core & Tech':['Queen','Research Lab','Evolution Cave','Fortification','Scout Post','Entrance','Vault','Alliance Hall'],
+ 'Core & Tech':['Queen','Research Lab','Evolution Cave','Odyssey','Fortification','Scout Post','Entrance','Vault','Alliance Hall'],
  'Troop Habitats & Healing':['Melee Soldier Habitat','Haste Soldier Habitat','Mover Habitat','Ranged Soldier Habitat','Soldier Habitat','Healing Pool','Rally Ground'],
  'Hatchery & Companions':['Nursery','Hatchery','Insect Farm','Daisy','Snail','Peanut','Katydid','Mechanical Scorpion'],
  'Resource Depots & Farms':['Food Depot','Leaf Pile','Juicy Root','Fungus Farm','Honey Jar','Stash','Merchant','Bazaar'],
@@ -911,12 +911,12 @@ function renderBuildingPrioritySelector(value){
  }).join('');
  const hidden='<input type="hidden" data-option="building_priority" data-option-list="true" value="'+esc(selected.join(' > '))+'">';
  return '<div class="building-selector" data-building-selector>'+hidden+
-  '<div class="building-selector-head"><strong>Selected Upgrade Priority • '+selected.length+'/35</strong><div class="building-quick-actions">'+
+  '<div class="building-selector-head"><strong>Selected Upgrade Priority • '+selected.length+'/36</strong><div class="building-quick-actions">'+
   '<button type="button" data-building-action="all">Select All</button><button type="button" data-building-action="clear">Clear</button><button type="button" data-building-action="essentials">Core Essentials</button></div></div>'+
   '<div class="building-priority-strip">'+priority+'</div><div class="building-category-grid">'+categories+'</div>'+
   '<div class="building-safety-note">Auto-Follow Queen Prerequisites stays ON. Before any upgrade, OCR verifies Food, Leaf, Water, Fungus, Queen Blueprint, Battle Badge and Mutant Spore requirements that are visible on the building screen. Diamond instant-upgrades are always blocked.</div></div>';
 }
-const numericSelectOptions=new Set(['max_marches']);
+const numericSelectOptions=new Set(['max_marches','max_research_queues']);
 const selectOptions={
  melee_barracks_tier:troopTierChoices,
  ranged_barracks_tier:troopTierChoices,
@@ -932,6 +932,7 @@ const selectOptions={
  deposit_term:['1-day (7%)','7-day (7%)','14-day (20%)','30-day (50%)'],
  preferred_egg_duration:['2h','4h','8h'],
  max_marches:[1,2,3,4,5],
+ max_research_queues:[1,2],
  building_priority:buildingUpgradeChoices,
  coin_purchase_item:['T1 Gear Upgrade Material','5-min Speed ↑']
 };
@@ -1037,7 +1038,12 @@ const optionLabels={
  haste_barracks_tier:'Haste Barracks Tier',
  mover_barracks_enabled:'Mover Barracks',
  mover_barracks_tier:'Mover Barracks Tier',
- building_priority:'Building Priority • Select from all 35 nest buildings',
+ max_research_queues:'Max Research Queues',
+ avoid_premium_speedups:'Avoid premium speedups • LOCKED',
+ sweep_purple_blue_event_pins:'Sweep Purple & Blue Event Pins',
+ complete_combat_tent_flag_encounters:'Complete Combat, Tent & Flag Encounters',
+ respect_stamina_reserve_floor:'Respect Stamina Reserve Floor',
+ building_priority:'Building Priority • Select from all 36 nest buildings',
  auto_follow_queen_prerequisites:'Auto-Follow Queen Prerequisites • LOCKED',
  require_resource_precheck:'Pre-Check RSS & Special Materials (Blueprint / Battle Badge / Mutant Spore) • LOCKED',
  block_diamond_instant_upgrade:'Never use Diamond instant-upgrade • LOCKED',
@@ -1128,10 +1134,13 @@ const optionLabels={
 };
 function optionControl(routine,key,value){
  if(routine.routine_key==='snail'&&['claim_available_only','avoid_premium_purchases'].includes(key))return '';
+ if(routine.routine_key==='pheromone'&&['claim_free_rewards_only','respect_daily_cap'].includes(key))return '';
  if(routine.routine_key==='peanut'&&['claim_free_rewards_only','block_paid_actions'].includes(key))return '';
  if(routine.routine_key==='talents'&&key==='auto_switch_commander_gear')return '';
- const rawLabel=optionLabels[key]||key.replaceAll('_',' ');
- const locked=lockedOptions.has(key);
+ const rawLabel=(routine.routine_key==='pheromone'&&key==='block_diamond_spend')
+  ? 'Block Diamond spend • LOCKED'
+  : (optionLabels[key]||key.replaceAll('_',' '));
+ const locked=lockedOptions.has(key)||(routine.routine_key==='research'&&key==='avoid_premium_speedups');
  const label=locked?rawLabel.replace(/(?:\s*•\s*LOCKED)+\s*$/i,'')+' • LOCKED':rawLabel;
  if(typeof value==='boolean')return '<label class="option"><input type="checkbox" data-option="'+esc(key)+'" '+(value?'checked':'')+(locked?' disabled':'')+'> '+esc(label)+'</label>';
  if(routine.routine_key==='building_upgrading'&&key==='building_priority')return renderBuildingPrioritySelector(value);

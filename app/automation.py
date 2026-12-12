@@ -58,7 +58,7 @@ TRAIN_ANT_BARRACKS = (
 
 
 BUILDING_UPGRADE_TARGETS = (
-    "Queen", "Research Lab", "Evolution Cave", "Fortification", "Scout Post",
+    "Queen", "Research Lab", "Evolution Cave", "Odyssey", "Fortification", "Scout Post",
     "Entrance", "Vault", "Melee Soldier Habitat", "Haste Soldier Habitat", "Mover Habitat",
     "Ranged Soldier Habitat", "Soldier Habitat", "Healing Pool", "Nursery",
     "Rally Ground", "Alliance Hall", "Hatchery", "Daisy", "Snail", "Peanut",
@@ -82,7 +82,7 @@ CATALOG={
 "quest_rewards":("Quest Rewards","Daily & Base",{"claim_available_only":True}),
 "alliance_tasks":("Alliance Tasks","Daily & Base",{"respect_daily_cap":True}),
 "building_upgrading":("Building Upgrading","Daily & Base",{"building_priority":list(BUILDING_UPGRADE_TARGETS),"auto_follow_queen_prerequisites":True,"require_resource_precheck":True,"block_diamond_instant_upgrade":True,"upgrade_building_honor_level":False}),
-"research":("Research","Daily & Base",{"avoid_premium_speedups":True}),
+"research":("Research","Daily & Base",{"avoid_premium_speedups":True,"max_research_queues":1}),
 "talents":("Talents","Daily & Base",{"use_free_actions_only":True,"talent_path":"Economy","auto_switch_by_task":True,"auto_switch_commander_gear":True,"manual_override_enabled":False,"unlocked_preset_only":True}),
 "shield":("Shield","Daily & Base",{
     "auto_shield":False,"auto_shield_below_minutes":30,
@@ -103,7 +103,12 @@ CATALOG={
     "use_foster_organ":True,"use_foster_fruit":False,"claim_foster_milestones":True,
 }),
 "peanut":("Peanut","Ants & Troops",{"claim_free_rewards_only":True,"block_paid_actions":True,"water_back_visitors_daily":True,"free_water_harvest_enabled":True}),
-"pheromone":("Pheromone","Ants & Troops",{"claim_free_rewards_only":True,"respect_daily_cap":True}),
+"pheromone":("Pheromone","Ants & Troops",{
+    "sweep_purple_blue_event_pins":True,
+    "complete_combat_tent_flag_encounters":True,
+    "respect_stamina_reserve_floor":True,
+    "block_diamond_spend":True,
+}),
 "gather_resources":("Gather Resources","World Map & Combat",{"collection_tile_guard":True,"skip_occupied_tiles":True,"preferred_tile_level":1,"resource_food_enabled":True,"resource_leaf_enabled":True,"resource_water_enabled":True,"resource_fungus_enabled":True,"max_marches":1,"march_formation_preset":"Auto-Fill"}),
 "collect_resources":("Collect Resources","World Map & Combat",{"claim_available_only":True}),
 "mantis_gathering":("Mantis Gathering","World Map & Combat",{"prefer_empty_tiles":True,"min_mantis_level":1,"max_mantis_level":10,"max_marches":1,"mantis_cave_floor":1,"block_occupied_limbs":True}),
@@ -162,7 +167,7 @@ CATALOG={
     "legacy_storage_red_dot_only":True,
     "block_diamond_spend":True,
 }),
-"evolution_cave_odyssey":("Evolution Cave — Odyssey","Ants & Troops",{
+"evolution_cave_odyssey":("Odyssey","Ants & Troops",{
     "auto_mode":True,
     "odyssey_stamina_cap":26,
     "claim_odyssey_reward_chest":True,
@@ -448,6 +453,11 @@ def find_nest(db,nest_id):
 
 def safe_options(key,supplied):
     supplied=dict(supplied or {})
+    if key=="pheromone":
+        # Drop the two retired generic Matrix placeholders. Their safety
+        # behavior is now represented by explicit encounter and paid-action controls.
+        supplied.pop("claim_free_rewards_only",None)
+        supplied.pop("respect_daily_cap",None)
     if key == "train_ants":
         # Convert the former single troop selector into a one-barracks profile.
         # New per-barracks values always take precedence over legacy values.
@@ -491,6 +501,7 @@ def safe_options(key,supplied):
         merged[name]=value
     train_tier_choices={TRAIN_ANT_AUTO_TIER, *(f"T{level}" for level in range(1,15))}
     enum_options={
+        "research": {"max_research_queues": {1, 2}},
         "train_ants": {
             f"{prefix}_barracks_tier": train_tier_choices
             for prefix in ("melee","ranged","haste","mover")
@@ -530,6 +541,8 @@ def safe_options(key,supplied):
             raise HTTPException(422, "Free Alliance Shop claims must remain enabled")
     if key == "in_game_quiz" and merged["require_human_confirmation"] is not False:
         raise HTTPException(422, "Verified exact-match quiz automation must not be downgraded to an unverified answer path")
+    if key=="research" and merged["avoid_premium_speedups"] is not True:
+        raise HTTPException(422,"Research must keep premium speedups disabled.")
     if key=="building_upgrading":
         if (merged["auto_follow_queen_prerequisites"] is not True
                 or merged["require_resource_precheck"] is not True
@@ -648,7 +661,8 @@ def safe_options(key,supplied):
         "building_upgrading":("auto_follow_queen_prerequisites","require_resource_precheck","block_diamond_instant_upgrade"),
         "talents":("use_free_actions_only","unlocked_preset_only"),
         "gather_resources":("collection_tile_guard","skip_occupied_tiles"),
-        "pheromone":("claim_free_rewards_only","respect_daily_cap"),
+        "research":("avoid_premium_speedups",),
+        "pheromone":("block_diamond_spend",),
         "in_game_quiz":("verified_answer_lookup_only",),
         "event_center_sweep":("collect_free_checkins_only","block_diamond_spend"),
         "evolution_cave_legacy":("claim_completed_legacy","resin_production_red_dot_only","legacy_storage_red_dot_only","block_diamond_spend"),

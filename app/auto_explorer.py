@@ -44,6 +44,7 @@ BUILDING_CATALOG = (
     ("Queen", 1),
     ("Research Lab", 1),
     ("Evolution Cave", 1),
+    ("Odyssey", 1),
     ("Fortification", 1),
     ("Scout Post", 1),
     ("Entrance", 1),
@@ -88,6 +89,7 @@ BUILDING_NAME_ALIASES = {
 BUILDING_INSTANCE_LIMITS = dict(BUILDING_CATALOG)
 ROUTINE_BUILDING_ROUTES = {
     "research": ("Research Lab",),
+    "evolution_cave_odyssey": ("Odyssey",),
     "hatch_special_ants": ("Hatchery",),
     "building_upgrading": ("Evolution Cave",),
     "heal_wounded": ("Healing Pool",),

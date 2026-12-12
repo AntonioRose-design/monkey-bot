@@ -30,6 +30,7 @@ from .auto_explorer import (
     DAILY_QUEST_MILESTONES,
     EVENT_CENTER_NAMES,
     EVENT_CENTER_TABS,
+    ROUTINE_BUILDING_ROUTES,
     anchor_to_pixel,
     alliance_coin_purchase_region,
     arena_daily_claim_regions,
@@ -3591,6 +3592,134 @@ class DirectADBExecutor:
         }
 
 
+    @staticmethod
+    def _research_queue_candidates(inspection: dict) -> list[tuple[dict, dict]]:
+        """Return OCR-confirmed same-row research item / Research button pairs."""
+        regions=inspection.get("regions",[])
+        action_labels=("Research","Start Research")
+        normalized_actions={value.casefold() for value in action_labels}
+        left_regions=[
+            item for item in regions
+            if str(item.get("label") or "").strip()
+            and str(item.get("label") or "").strip().casefold() not in normalized_actions
+            and len(str(item.get("label") or "").strip()) >= 3
+            and float(item.get("confidence") or 0) >= 80
+            and not re.search(
+                r"diamond|speed\s*up|quick\s*complete|purchase|research\s*lab|queue\s*[12]",
+                str(item.get("label") or ""),re.IGNORECASE,
+            )
+        ]
+        if not left_regions:
+            return []
+        pairs=_same_row_candidates(
+            inspection["image"].width,inspection["image"].height,regions,
+            tuple(dict.fromkeys(str(item.get("label") or "") for item in left_regions)),
+            action_labels,row_tolerance=34,max_label_width_ratio=0.92,
+        )
+        selected=[]
+        seen=set()
+        for _score,row,action in sorted(pairs,key=lambda item:item[0]):
+            identity=(int(action.get("left",0)),int(action.get("top",0)),
+                      str(row.get("label") or "").strip().casefold())
+            if identity in seen:
+                continue
+            seen.add(identity)
+            selected.append((row,action))
+        return selected
+
+    def _execute_research(
+        self, task: dict, instance: dict, options: dict,
+        adb_path: str, adb_serial: str, stop_event=None,
+    ) -> dict:
+        """Fill up to the configured number of visible Research Lab queues using exact OCR rows."""
+        instance_id=str(instance["id"])
+        routine=CATALOG["research"][0]
+        if options.get("avoid_premium_speedups") is not True:
+            raise RuntimeError("Research requires the premium-speedup guard to remain enabled.")
+        try:
+            queue_limit=int(options.get("max_research_queues",1))
+        except (TypeError,ValueError):
+            raise RuntimeError("Max Research Queues must be 1 or 2.")
+        if queue_limit not in {1,2}:
+            raise RuntimeError("Max Research Queues must be 1 or 2.")
+        taps=[]
+        started=[]
+        inspection=self._navigate_to_building(
+            instance_id,routine,adb_path,adb_serial,"Research Lab",taps,stop_event,
+        )
+        for queue_index in range(queue_limit):
+            if stop_event is not None and stop_event.is_set():
+                raise RuntimeError("Research queue execution stopped by operator.")
+            text=str(inspection.get("text") or "")
+            if has_diamond_purchase_prompt(text):
+                raise RuntimeError("Research stopped at a Diamond/premium surface; no paid action was tapped.")
+            candidates=self._research_queue_candidates(inspection)
+            if not candidates:
+                break
+            selected=None
+            for row,action in candidates:
+                name=str(row.get("label") or "").strip()
+                if name.casefold() not in {item["research"].casefold() for item in started}:
+                    selected=(row,action)
+                    break
+            if selected is None:
+                break
+            row,action=selected
+            research_name=str(row.get("label") or "").strip()
+            action_label=str(action.get("label") or "").strip()
+            if action_label.casefold() not in {"research","start research"}:
+                raise RuntimeError("Research action did not match an approved Research / Start Research control.")
+            if is_monetization_blocked(action_label) or is_hard_blocked_game_action(action_label,text):
+                raise RuntimeError("Research action was blocked by the premium-action guard.")
+            record_execution_log(
+                instance_id,routine,"INFO",
+                f"Starting Research queue {queue_index+1}/{queue_limit}: {research_name}. Premium speedups remain disabled.",
+            )
+            before_fingerprint=inspection.get("fingerprint")
+            inspection=self._tap_verified_region(
+                instance_id,routine,adb_path,adb_serial,inspection,action,taps,stop_event,
+            )
+            after_text=str(inspection.get("text") or "")
+            if has_diamond_purchase_prompt(after_text):
+                raise RuntimeError("Research stopped after the normal Research tap at a Diamond/premium prompt.")
+            if inspection.get("fingerprint")==before_fingerprint:
+                raise RuntimeError(f"Research queue did not transition after starting {research_name}.")
+            after_candidates=self._research_queue_candidates(inspection)
+            same_row_still_actionable=any(
+                str(candidate.get("label") or "").strip().casefold()==research_name.casefold()
+                for candidate,_button in after_candidates
+            )
+            active_evidence=bool(re.search(
+                r"research(?:ing)?[^\n]{0,70}(?:in progress|queue|remaining|\d+\s*[smhd])|"
+                r"(?:queue|slot)\s*[12]\s*[:：-]?\s*(?:researching|in progress|active)",
+                after_text,re.IGNORECASE,
+            ))
+            if same_row_still_actionable and not active_evidence:
+                raise RuntimeError(
+                    f"Research start for {research_name} was not verified; stopping before attempting another queue."
+                )
+            started.append({"research":research_name,"queue":queue_index+1})
+            record_execution_log(
+                instance_id,routine,"SUCCESS",
+                f"Research queue {queue_index+1}/{queue_limit} started: {research_name}.",
+            )
+        if not started:
+            record_execution_log(
+                instance_id,routine,"INFO",
+                f"No OCR-confirmed idle Research action was visible. Configured queue cap: {queue_limit}; no tap was guessed.",
+            )
+        return {
+            "executor":"windows_adb_research_queues",
+            "verified":True,
+            "max_research_queues":queue_limit,
+            "queues_started":len(started),
+            "started_research":started,
+            "tap_count":len(taps),
+            "taps":taps,
+            "diamond_spend":0,
+            "premium_speedups_used":False,
+        }
+
     def _execute_pheromone(
         self, task: dict, instance: dict, options: dict, stop_event,
         adb_path: str, adb_serial: str, rules: dict | None = None,
@@ -3600,8 +3729,11 @@ class DirectADBExecutor:
 
         instance_id = str(instance["id"])
         routine = CATALOG["pheromone"][0]
-        if options.get("claim_free_rewards_only") is not True or options.get("respect_daily_cap") is not True:
-            raise RuntimeError("Pheromone requires its locked free-only and daily-cap safeguards.")
+        if options.get("block_diamond_spend") is not True:
+            raise RuntimeError("Pheromone requires its locked zero-Diamond safeguard.")
+        sweep_pins=options.get("sweep_purple_blue_event_pins") is True
+        complete_encounters=options.get("complete_combat_tent_flag_encounters") is True
+        respect_stamina=options.get("respect_stamina_reserve_floor") is True
         taps: list[dict] = []
         completed: list[dict] = []
         reserve_rules = (rules or {}).get("stamina_ap_reserve", {})
@@ -3609,6 +3741,14 @@ class DirectADBExecutor:
             stamina_floor = max(0, int(reserve_rules.get("min_stamina", 30)))
         except (TypeError, ValueError):
             stamina_floor = 30
+        if not sweep_pins:
+            record_execution_log(instance_id,routine,"INFO","Purple & Blue Pheromone pin sweep is disabled; no map pins were opened.")
+            return {
+                "executor":"windows_adb_pheromone_pin_sweeper","verified":True,
+                "refresh_scope":"current visible 8-hour Pheromone map only",
+                "pins_completed":0,"completed_pins":[],"tap_count":0,"taps":[],
+                "diamond_spend":0,"stamina_reserve_floor":stamina_floor,
+            }
 
         inspection = self._navigate_to_building(
             instance_id, routine, adb_path, adb_serial, "Scout Post", taps, stop_event,
@@ -3633,7 +3773,10 @@ class DirectADBExecutor:
         for pin_number in range(1, 81):
             if stop_event is not None and stop_event.is_set():
                 raise RuntimeError("Pheromone sweep stopped by operator.")
-            pins = detect_pheromone_map_pins(inspection["image"])
+            pins = [
+                item for item in detect_pheromone_map_pins(inspection["image"])
+                if str(item.get("color") or "").casefold() in {"purple","blue"}
+            ]
             if not pins:
                 break
             pin = pins[0]
@@ -3674,7 +3817,8 @@ class DirectADBExecutor:
                 if has_diamond_purchase_prompt(text):
                     raise RuntimeError("Pheromone encounter exposed a Diamond/purchase surface; no confirmation was accepted.")
                 action = None
-                for label in ("Claim", "Explore", "Attack", "March"):
+                encounter_labels=("Claim","Explore","Attack","March","Battle","Fight")
+                for label in encounter_labels:
                     action = self._best_region(inspection, (label,))
                     if action is not None:
                         break
@@ -3688,15 +3832,31 @@ class DirectADBExecutor:
                 action_label = str(action.get("label") or "")
                 if is_monetization_blocked(action_label) or is_hard_blocked_game_action(action_label, text):
                     raise RuntimeError(f"Pheromone action {action_label!r} is blocked by the safety guard.")
-                if action_label in {"Explore", "Attack", "March"}:
-                    stamina = parse_reserve_readings(text).get("stamina")
+                combat_action=action_label in {"Explore","Attack","March","Battle","Fight"}
+                if combat_action and not complete_encounters:
+                    back=self._best_region(inspection,("Back","Close X","X"))
+                    if back is None:
+                        raise RuntimeError(
+                            "Combat, Tent & Flag encounter completion is disabled and no OCR-confirmed Back control was available."
+                        )
+                    inspection=self._tap_verified_region(
+                        instance_id,routine,adb_path,adb_serial,inspection,back,taps,stop_event,
+                    )
+                    resolved=is_pheromone_map(inspection)
+                    if not resolved:
+                        raise RuntimeError("Pheromone encounter could not be safely exited while encounter completion was disabled.")
+                    break
+                if combat_action:
+                    stamina=parse_reserve_readings(text).get("stamina")
                     if stamina is None:
                         raise RuntimeError(
                             "Pheromone stamina encounter paused: the live Stamina value was not OCR-confirmed."
                         )
-                    if stamina <= stamina_floor:
+                    minimum=stamina_floor if respect_stamina else 0
+                    if stamina<=minimum:
                         raise RuntimeError(
-                            f"Pheromone stamina encounter paused: Stamina {stamina} must remain above the reserve floor {stamina_floor}."
+                            f"Pheromone stamina encounter paused: Stamina {stamina} must remain above the "
+                            f"{'reserve floor '+str(stamina_floor) if respect_stamina else 'zero'}."
                         )
                 inspection = self._tap_verified_region(
                     instance_id, routine, adb_path, adb_serial,
@@ -3804,6 +3964,8 @@ class DirectADBExecutor:
             return self._execute_train_ants(task, instance, options, stop_event, adb_path, adb_serial)
         if routine_key == "building_upgrading":
             return self._execute_building_upgrading(task, instance, options, stop_event, adb_path, adb_serial)
+        if routine_key == "research":
+            return self._execute_research(task,instance,options,adb_path,adb_serial,stop_event)
         if routine_key == "peanut":
             return self._execute_peanut(task, instance, options, stop_event, adb_path, adb_serial)
         if routine_key == "talents":

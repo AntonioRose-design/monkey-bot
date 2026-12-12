@@ -164,7 +164,7 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         self.assertNotIn("33-Building Interactive Priority Grid", html)
         titles = {card["title"] for card in notes["cards"]}
         expected = {
-            "35-Building Interactive Priority Grid",
+            "36-Building Interactive Priority Grid",
             "Regular & Holiday Event Center Suite",
             "Bazaar Supply Caravan & Commander Gear Auto-Switcher",
             "Four Barracks • T1–T14",
