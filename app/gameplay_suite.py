@@ -1316,7 +1316,7 @@ def execute_heal_wounded(executor, instance, options, adb_path, adb_serial, stop
     # screen-level guard; the actual target remains a separate green Heal control.
     safe = dict(inspection)
     safe["text"] = re.sub(
-        r"(?im)^.*(?:💎|diamond|gem).{0,45}heal\s+now.*$",
+        r"(?im)^.*heal\s+now.*$",
         " ",
         text,
     )
