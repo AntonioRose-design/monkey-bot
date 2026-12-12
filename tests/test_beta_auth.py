@@ -31,6 +31,7 @@ class BetaAuthTests(unittest.TestCase):
                 "DISCORD_CLIENT_SECRET",
                 "DISCORD_REDIRECT_URI",
                 "MONKEY_BOT_AUTH_ALLOWED_REDIRECTS",
+                "MONKEY_BOT_DESKTOP",
             )
         }
         os.environ["MONKEY_BOT_DB"] = str(Path(self.temp.name) / "beta-auth.sqlite3")
@@ -41,7 +42,7 @@ class BetaAuthTests(unittest.TestCase):
         for key in ("DISCORD_CLIENT_ID", "DISCORD_CLIENT_SECRET", "DISCORD_REDIRECT_URI"):
             os.environ.pop(key, None)
         os.environ["MONKEY_BOT_AUTH_ALLOWED_REDIRECTS"] = "https://accountmaster.pages.dev"
-        self.context = TestClient(app)
+        self.context = TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
         self.client = self.context.__enter__()
 
     def tearDown(self):
@@ -54,7 +55,7 @@ class BetaAuthTests(unittest.TestCase):
         self.temp.cleanup()
 
     def test_beta_key_issues_a_48_hour_all_features_session(self):
-        response = self.client.post("/api/auth/beta", json={"access_key": "test-beta-key"})
+        response = self.client.post("/api/auth/beta-key", json={"access_key": "test-beta-key"})
         self.assertEqual(response.status_code, 200, response.text)
         result = response.json()
         self.assertEqual(result["expires_in"], SESSION_TTL_SECONDS)
@@ -99,12 +100,12 @@ class BetaAuthTests(unittest.TestCase):
         os.environ["DISCORD_CLIENT_SECRET"] = "client-secret"
         os.environ["DISCORD_REDIRECT_URI"] = "https://monkeybot.example/api/auth/discord/callback"
         blocked = self.client.get(
-            "/api/auth/discord/start?return_to=https%3A%2F%2Fevil.example%2F",
+            "/api/auth/discord/login?return_to=https%3A%2F%2Fevil.example%2F",
             follow_redirects=False,
         )
         self.assertEqual(blocked.status_code, 403)
         allowed = self.client.get(
-            "/api/auth/discord/start?return_to=https%3A%2F%2Faccountmaster.pages.dev%2F",
+            "/api/auth/discord/login?return_to=https%3A%2F%2Faccountmaster.pages.dev%2F",
             follow_redirects=False,
         )
         self.assertEqual(allowed.status_code, 302)
@@ -121,6 +122,34 @@ class BetaAuthTests(unittest.TestCase):
         response = self.client.get("/api/auth/options")
         self.assertTrue(response.json()["discord_enabled"])
 
+
+    def test_guest_mode_is_local_desktop_only_and_issues_full_48_hour_session(self):
+        os.environ.pop("MONKEY_BOT_DESKTOP", None)
+        blocked = self.client.post("/api/auth/guest", json={})
+        self.assertEqual(blocked.status_code, 403)
+
+        os.environ["MONKEY_BOT_DESKTOP"] = "1"
+        response = self.client.post("/api/auth/guest", json={})
+        self.assertEqual(response.status_code, 200, response.text)
+        result = response.json()
+        self.assertEqual(result["expires_in"], SESSION_TTL_SECONDS)
+        self.assertEqual(result["features_unlocked"], "all")
+        self.assertEqual(result["provider"], "guest")
+        claims = verify_session_token(result["session_token"])
+        self.assertEqual(claims["provider"], "guest")
+        self.assertEqual(claims["sub"], "local-desktop-guest")
+
+    def test_guest_mode_rejects_non_loopback_clients_even_on_desktop(self):
+        os.environ["MONKEY_BOT_DESKTOP"] = "1"
+        remote = TestClient(app, base_url="http://127.0.0.1", client=("192.0.2.25", 50000))
+        response = remote.post("/api/auth/guest", json={})
+        self.assertEqual(response.status_code, 403)
+
+    def test_desktop_build_metadata_is_public_for_login_screen(self):
+        response = self.client.get("/api/desktop/build")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIn("commit_hash", response.json())
+        self.assertIn("update_status", response.json())
 
 if __name__ == "__main__":
     unittest.main()
