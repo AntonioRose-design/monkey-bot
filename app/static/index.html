@@ -835,14 +835,14 @@ const buildingUpgradeChoices=[
  'Melee Soldier Habitat','Haste Soldier Habitat','Mover Habitat','Ranged Soldier Habitat',
  'Soldier Habitat','Healing Pool','Nursery','Rally Ground','Alliance Hall','Hatchery',
  'Daisy','Snail','Peanut','Katydid','Mechanical Scorpion','Beast Den','Food Depot',
- 'Leaf Pile','Juicy Root','Fungus Farm','Honey Jar','Stash','Merchant','Dark Cavern',
+ 'Leaf Pile','Juicy Root','Fungus Farm','Honey Jar','Stash','Merchant','Bazaar','Insect Farm','Dark Cavern',
  'Adventure','Arena'
 ];
 const buildingUpgradeCategories={
  'Core & Tech':['Queen','Research Lab','Evolution Cave','Fortification','Scout Post','Entrance','Vault','Alliance Hall'],
  'Troop Habitats & Healing':['Melee Soldier Habitat','Haste Soldier Habitat','Mover Habitat','Ranged Soldier Habitat','Soldier Habitat','Healing Pool','Rally Ground'],
- 'Hatchery & Companions':['Nursery','Hatchery','Daisy','Snail','Peanut','Katydid','Mechanical Scorpion'],
- 'Resource Depots & Farms':['Food Depot','Leaf Pile','Juicy Root','Fungus Farm','Honey Jar','Stash','Merchant'],
+ 'Hatchery & Companions':['Nursery','Hatchery','Insect Farm','Daisy','Snail','Peanut','Katydid','Mechanical Scorpion'],
+ 'Resource Depots & Farms':['Food Depot','Leaf Pile','Juicy Root','Fungus Farm','Honey Jar','Stash','Merchant','Bazaar'],
  'Combat & Exploration':['Beast Den','Dark Cavern','Adventure','Arena']
 };
 const buildingCoreEssentials=['Queen','Research Lab','Evolution Cave','Fortification','Scout Post','Entrance','Vault','Alliance Hall'];
@@ -864,7 +864,7 @@ function renderBuildingPrioritySelector(value){
  }).join('');
  const hidden='<input type="hidden" data-option="building_priority" data-option-list="true" value="'+esc(selected.join(' > '))+'">';
  return '<div class="building-selector" data-building-selector>'+hidden+
-  '<div class="building-selector-head"><strong>Selected Upgrade Priority • '+selected.length+'/33</strong><div class="building-quick-actions">'+
+  '<div class="building-selector-head"><strong>Selected Upgrade Priority • '+selected.length+'/35</strong><div class="building-quick-actions">'+
   '<button type="button" data-building-action="all">Select All</button><button type="button" data-building-action="clear">Clear</button><button type="button" data-building-action="essentials">Core Essentials</button></div></div>'+
   '<div class="building-priority-strip">'+priority+'</div><div class="building-category-grid">'+categories+'</div>'+
   '<div class="building-safety-note">Auto-Follow Queen Prerequisites stays ON. Before any upgrade, OCR verifies Food, Leaf, Water, Fungus, Queen Blueprint, Battle Badge and Mutant Spore requirements that are visible on the building screen. Diamond instant-upgrades are always blocked.</div></div>';
@@ -981,10 +981,11 @@ const optionLabels={
  haste_barracks_tier:'Haste Barracks Tier',
  mover_barracks_enabled:'Mover Barracks',
  mover_barracks_tier:'Mover Barracks Tier',
- building_priority:'Building Priority • Select from all 33 nest buildings',
+ building_priority:'Building Priority • Select from all 35 nest buildings',
  auto_follow_queen_prerequisites:'Auto-Follow Queen Prerequisites • LOCKED',
  require_resource_precheck:'Pre-Check RSS & Special Materials (Blueprint / Battle Badge / Mutant Spore) • LOCKED',
  block_diamond_instant_upgrade:'Never use Diamond instant-upgrade • LOCKED',
+ upgrade_building_honor_level:'Upgrade Building Honor Level when both requirements are green',
  auto_switch_by_task:'Auto-Switch Talent Tree by Task',
  manual_override_enabled:'Use Manual Talent Preset Override',
  unlocked_preset_only:'Unlocked Talent Presets / free reset items only • LOCKED',
