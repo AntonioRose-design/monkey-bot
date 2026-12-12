@@ -1914,7 +1914,7 @@ class DirectADBExecutor:
         except (ValueError, TypeError):
             stored = {}
         talent_options = safe_options("talents", stored)
-        if routine_key == "talents":
+        if routine_key == "talents" or talent_options.get("manual_override_enabled") is True:
             target = str(talent_options.get("talent_path", "Economy"))
         elif talent_options.get("auto_switch_by_task") is not True:
             return []
