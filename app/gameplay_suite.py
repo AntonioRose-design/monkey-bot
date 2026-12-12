@@ -475,12 +475,19 @@ def execute_hatchery(executor, instance, options, adb_path, adb_serial, stop_eve
             continue
         inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, region, taps, stop_event)
         _safe(executor, inspection, diamond_guard, routine)
-        free = executor._best_region(inspection, ("Free Hatch",)) if skip_enabled else None
-        remaining = int(options.get(count_key, 0) or 0)
-        if free is not None and remaining > 0:
-            inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, free, taps, stop_event)
-            inspection = _close_modal_if_present(executor, instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event)
-            completed.append(tab)
+        remaining = max(0, min(5, int(options.get(count_key, 0) or 0)))
+        free_attempts = 0
+        if skip_enabled:
+            for _ in range(remaining):
+                free = executor._best_region(inspection, ("Free Hatch",))
+                if free is None:
+                    break
+                inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, free, taps, stop_event)
+                _safe(executor, inspection, diamond_guard, routine)
+                inspection = _close_modal_if_present(executor, instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event)
+                free_attempts += 1
+        if free_attempts:
+            completed.append(f"{tab} • {free_attempts} free attempt(s)")
         elif skip_enabled and options.get("hatch_owned_eggs") is True:
             owned = re.search(r"\bowned\s+eggs?\s*[:=]?\s*(\d+)\b", _text(inspection), re.IGNORECASE)
             hatch_ten = executor._best_region(inspection, ("Hatch 10x", "Hatch 10"))
