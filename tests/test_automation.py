@@ -263,7 +263,7 @@ class AutomationTests(unittest.TestCase):
         url = "/api/instances/" + instance["id"] + "/routines"
         initial = self.client.get(url, headers=self.headers)
         self.assertEqual(initial.status_code, 200, initial.text)
-        self.assertEqual(initial.json()["routine_count"], 31)
+        self.assertEqual(initial.json()["routine_count"], 32)
         self.assertEqual(initial.json()["nest_id"], "instance:" + instance["id"])
 
         saved = self.client.put(url, headers=self.headers, json={"routines": [{
