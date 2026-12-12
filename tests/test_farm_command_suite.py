@@ -214,7 +214,9 @@ class FarmCommandSuiteTests(unittest.TestCase):
         by_key={item["routine_key"]:item for item in applied.json()["routines"]}
         self.assertFalse(by_key["gather_resources"]["enabled"])
         self.assertTrue(by_key["shield"]["enabled"])
-        self.assertTrue(by_key["shield"]["sub_options"]["auto_shield"])
+        self.assertFalse(by_key["shield"]["sub_options"]["auto_shield"])
+        self.assertTrue(applied.json()["execution_rules"]["under_attack_override"]["auto_bubble"])
+        self.assertTrue(applied.json()["execution_rules"]["under_attack_override"]["pause_outbound_marches"])
 
     def test_supply_caravan_keeps_zero_spend_and_idle_queue_guards(self):
         options=safe_options("supply_caravan",{
