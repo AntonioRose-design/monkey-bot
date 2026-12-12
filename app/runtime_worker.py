@@ -2118,11 +2118,13 @@ class DirectADBExecutor:
         if options.get("water_back_visitors_daily") is True:
             visitor = self._best_region(inspection, ("Visitor", "Visitors", "Watering Log", "Visitor Log"))
             if visitor is None:
-                raise RuntimeError("Peanut Water Back paused: no OCR-confirmed visitor/watering log control was visible.")
-            inspection = self._tap_verified_region(
-                instance_id, routine, adb_path, adb_serial, inspection, visitor, taps, stop_event,
-            )
-            for _ in range(25):
+                record_execution_log(instance_id, routine, "WARN",
+                    "Peanut visitor log was not OCR-confirmed; skipped Water Back without tapping an unverified control.")
+            else:
+                inspection = self._tap_verified_region(
+                    instance_id, routine, adb_path, adb_serial, inspection, visitor, taps, stop_event,
+                )
+            for _ in range(25 if visitor is not None else 0):
                 text = str(inspection.get("text") or "")
                 if has_diamond_purchase_prompt(text):
                     raise RuntimeError("HARD BLOCK: monetization prompt detected in Peanut visitor log.")
@@ -2139,11 +2141,12 @@ class DirectADBExecutor:
                 watered_back += 1
         if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
             raise RuntimeError("HARD BLOCK: monetization prompt detected in Peanut menu.")
-        free_action = self._best_region(inspection, ("Free Water", "Harvest", "Harvest Peanut"))
-        if free_action is not None:
-            inspection = self._tap_verified_region(
-                instance_id, routine, adb_path, adb_serial, inspection, free_action, taps, stop_event,
-            )
+        if options.get("free_water_harvest_enabled", True) is True:
+            free_action = self._best_region(inspection, ("Free Water", "Harvest", "Harvest Peanut"))
+            if free_action is not None and not has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+                inspection = self._tap_verified_region(
+                    instance_id, routine, adb_path, adb_serial, inspection, free_action, taps, stop_event,
+                )
         claim = self._best_region(inspection, ("Free Claim",))
         if claim is None:
             claim = self._find_same_row_action(inspection, ("Free",), ("Claim",))
