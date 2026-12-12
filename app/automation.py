@@ -175,6 +175,7 @@ CATALOG={
     "deposit_amount":1000,
     "min_diamond_safety_reserve":2000,
     "claim_matured_deposit":True,
+    "block_svip_card":True,
 }),
 "merchant":("Merchant","Daily & Base",{
     "buy_all_resource_priced_speedups":True,
@@ -563,7 +564,6 @@ def safe_options(key,supplied):
         "talents":("use_free_actions_only","unlocked_preset_only"),
         "gather_resources":("collection_tile_guard","skip_occupied_tiles"),
         "pheromone":("claim_free_rewards_only","respect_daily_cap"),
-        "dark_cavern":("require_confirmation","avoid_premium_purchases"),
         "in_game_quiz":("verified_answer_lookup_only",),
         "event_center_sweep":("collect_free_checkins_only","block_diamond_spend"),
         "evolution_cave_legacy":("claim_completed_legacy","resin_production_red_dot_only","legacy_storage_red_dot_only","block_diamond_spend"),
