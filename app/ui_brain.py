@@ -50,7 +50,11 @@ BLOCKED_ACTION = re.compile(
     r"(?:\$|💎|diamond|gem|top.?up|recharge|purchase|buy|spend|paid|premium|bundle|"
     r"real.?money|payment|subscribe|vip.?pack|growth.?fund|special.?offer|"
     r"svip|quick.?complete|heal.?now|💎.{0,24}speed.?up|"
-    r"(?:💎|diamond).{0,30}boost.?output|boost.?output.{0,30}(?:💎|diamond))",
+    r"(?:💎|diamond).{0,30}boost.?output|boost.?output.{0,30}(?:💎|diamond)|"
+    r"growth.?weekly.?pass|ant.?growth.?supply|cell.?weekly.?pass|"
+    r"supply.?monthly.?card|golden.?monthly.?pass|silver.?weekly.?pass|"
+    r"gardener|subscribe|global.?relocate|state.?list|relocation.?rules|"
+    r"nest.?defense|quit|reset|replace|unequip|get.?materials)",
     re.IGNORECASE,
 )
 OCR_NORMALIZE = re.compile(r"[^a-z0-9]+")
