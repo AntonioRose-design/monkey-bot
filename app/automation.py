@@ -775,9 +775,6 @@ def _build_builtin_preset(profile:dict,preset_id:str)->RoutineUpdate:
     for key in order:
         current=by_key[key]
         options=dict(current["sub_options"])
-        if key=="shield" and preset_id=="kill_event_lockdown":
-            options["auto_shield"]=True
-            options["auto_shield_below_minutes"]=15
         if key=="train_ants":
             for prefix in ("melee","ranged","haste","mover"):
                 options[prefix+"_barracks_enabled"]=True
