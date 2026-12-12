@@ -263,7 +263,7 @@ MILESTONE_LABELS = {
 MONETIZATION_BLOCK_TERMS = (
     "topup", "rebate", "pass", "$", "buybox", "diamondspend",
     "spenddiamonds", "usegems", "spendgems", "quickcomplete", "speedupnow",
-    "svip",
+    "svip", "healnow",
 )
 ALLIANCE_COIN_ITEM_CATALOG = {
     "T1 Gear Upgrade Material": {"price": 1000, "category": "Resource"},
@@ -290,6 +290,7 @@ def is_monetization_blocked(value: str) -> bool:
         any(term in normalized for term in MONETIZATION_BLOCK_TERMS if term != "$")
         or "$" in raw
         or is_svip_privilege_card_visible(raw)
+        or bool(re.search(r"(?:💎|diamond).{0,30}boost\s+output|boost\s+output.{0,30}(?:💎|diamond)", raw, re.IGNORECASE))
         or "💎" in raw and bool(re.search(spend_context, raw))
         or "diamond" in normalized and bool(re.search(spend_context, raw))
     )

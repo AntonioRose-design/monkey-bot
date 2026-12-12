@@ -95,9 +95,13 @@ CATALOG={
     "superior_free_hatches":1,"hatch_owned_eggs":False,
 }),
 "train_ants":("Train Ants","Ants & Troops",{"avoid_premium_speedups":True,"melee_barracks_enabled":True,"melee_barracks_tier":"Highest Unlocked (Auto)","ranged_barracks_enabled":True,"ranged_barracks_tier":"Highest Unlocked (Auto)","haste_barracks_enabled":True,"haste_barracks_tier":"Highest Unlocked (Auto)","mover_barracks_enabled":True,"mover_barracks_tier":"Highest Unlocked (Auto)"}),
-"heal_wounded":("Heal Wounded","Ants & Troops",{"healing_pool_only":True,"block_diamond_spend":True}),
+"heal_wounded":("Heal Wounded","Ants & Troops",{"healing_pool_only":True,"block_diamond_spend":True,"help_alliance_after_heal":True}),
 "daisy":("Daisy","Ants & Troops",{"claim_free_rewards_only":True,"daisy_resource":"Food"}),
-"snail":("Snail","Ants & Troops",{"claim_available_only":True,"avoid_premium_purchases":True,"feed_food":True,"give_water":True,"sun_bask":True}),
+"snail":("Snail","Ants & Troops",{
+    "claim_available_only":True,"avoid_premium_purchases":True,
+    "feed_food":True,"give_water":True,"sun_bask":True,
+    "use_foster_organ":True,"use_foster_fruit":False,"claim_foster_milestones":True,
+}),
 "peanut":("Peanut","Ants & Troops",{"claim_free_rewards_only":True,"block_paid_actions":True,"water_back_visitors_daily":True,"free_water_harvest_enabled":True}),
 "pheromone":("Pheromone","Ants & Troops",{"claim_free_rewards_only":True,"respect_daily_cap":True}),
 "gather_resources":("Gather Resources","World Map & Combat",{"collection_tile_guard":True,"skip_occupied_tiles":True,"preferred_tile_level":1,"resource_food_enabled":True,"resource_leaf_enabled":True,"resource_water_enabled":True,"resource_fungus_enabled":True,"max_marches":1,"march_formation_preset":"Auto-Fill"}),
@@ -114,7 +118,12 @@ CATALOG={
 "arena":("Arena","World Map & Combat",{"queen_legion_war_enabled":True,"specialized_duel_enabled":True,"queen_legion_combat_enabled":False,"exchange_shop_enabled":True,"exchange_shop_free_token_only":True}),
 "rank_rewards":("Rank Rewards","World Map & Combat",{"claim_available_only":True}),
 "showdown_sweep":("Showdown Sweep","World Map & Combat",{"ocr_quest_preflight":True,"minimum_ocr_confidence":0.85}),
-"dark_cavern":("Dark Cavern","World Map & Combat",{"require_confirmation":True,"avoid_premium_purchases":True}),
+"dark_cavern":("Dark Cavern","World Map & Combat",{
+    "require_confirmation":False,"avoid_premium_purchases":True,
+    "skip_checkbox_required":True,"npc_army_only":True,
+    "clear_completed_trials":True,"repeat_victory_floors":True,
+    "max_floors_per_trial":25,
+}),
 "in_game_quiz":("In-Game Quiz","Ants & Troops",{"verified_answer_lookup_only":True,"require_human_confirmation":False,"minimum_ocr_confidence":0.80}),
 "daily_quest":("Daily Quest (Go & Milestone Claim)","Daily & Base",{"worship_personal_cp_rank":True,"boost_resource_output":True,"get_supplies":True,"odyssey":True,"challenge_dark_cavern":True,"challenge_adventure":True,"answer_quiz":True,"harvest_peanut":True,"donate_alliance_tech":True,"help_ally":True,"upgrade_gear_gene_cell":True,"mantis_shop_free_token_items":True,"alliance_shop_free_token_items":True,"dark_cavern_shop_free_token_items":True,"claim_milestone_chests":True,"block_diamond_spend":True,"skip_buy_box":True}),
 "mechanical_workshop":("Mechanical Workshop","Ants & Troops",{
@@ -159,6 +168,30 @@ CATALOG={
     "claim_odyssey_reward_chest":True,
     "never_quick_complete":True,
     "block_svip_card":True,
+}),
+"honey_jar":("Honey Jar","Daily & Base",{
+    "deposit_enabled":False,
+    "deposit_term":"1-day (7%)",
+    "deposit_amount":1000,
+    "min_diamond_safety_reserve":2000,
+    "claim_matured_deposit":True,
+    "block_svip_card":True,
+}),
+"merchant":("Merchant","Daily & Base",{
+    "buy_all_resource_priced_speedups":True,
+    "buy_resource_for_resource_trades":True,
+    "min_resource_reserve_floor":100000,
+    "max_exchanges_per_run":20,
+    "block_diamond_spend":True,
+}),
+"resource_output_boost":("Resource Output Boost","Daily & Base",{
+    "food_depot_enabled":True,
+    "leaf_pile_enabled":True,
+    "juicy_root_enabled":True,
+    "fungus_farm_enabled":True,
+    "boost_item_only":True,
+    "min_owned_boost_items":1,
+    "block_diamond_spend":True,
 }),
 "alliance_hub":("Alliance Hub","World Map & Combat",{"help_all_allies":True,"claim_gift_level_red_dot_only":True}),
 "alliance_shop":("Alliance Shop","World Map & Combat",{"free_claims_enabled":True,"coin_purchase_enabled":False,"coin_purchase_item":"T1 Gear Upgrade Material","max_daily_coin_spend":0}),
@@ -270,11 +303,11 @@ class RoutineRule(BaseModel):
     cooldown_hours:int=Field(default=24,ge=0,le=720)
     sub_options:dict[str,Any]=Field(default_factory=dict)
 class RoutineUpdate(BaseModel):
-    routines:list[RoutineRule]=Field(default_factory=list,max_length=36)
+    routines:list[RoutineRule]=Field(default_factory=list,max_length=39)
     execution_rules:dict[str,Any]|None=None
-    routine_order:list[str]|None=Field(default=None,max_length=36)
+    routine_order:list[str]|None=Field(default=None,max_length=39)
 class RoutineOrderUpdate(BaseModel):
-    routine_order:list[str]=Field(min_length=1,max_length=36)
+    routine_order:list[str]=Field(min_length=1,max_length=39)
 class ExecutionRulesUpdate(BaseModel):
     execution_rules:dict[str,Any]
 class RoutineCloneInput(BaseModel):
@@ -288,8 +321,8 @@ class PresetApplyInput(BaseModel):
     preset_id:str=Field(min_length=1,max_length=80)
 class CustomPresetInput(BaseModel):
     label:str=Field(min_length=2,max_length=60)
-    routines:list[RoutineRule]=Field(min_length=1,max_length=36)
-    routine_order:list[str]=Field(min_length=1,max_length=36)
+    routines:list[RoutineRule]=Field(min_length=1,max_length=39)
+    routine_order:list[str]=Field(min_length=1,max_length=39)
     execution_rules:dict[str,Any]
 class ClaimInput(BaseModel):
     agent_id:str=Field(min_length=1,max_length=120)
@@ -481,6 +514,22 @@ def safe_options(key,supplied):
             raise HTTPException(422,"make_minimum_resin must be between 100 and 100000")
     if key=="evolution_cave_odyssey" and merged["odyssey_stamina_cap"]!=26:
         raise HTTPException(422,"Odyssey stamina cap must remain 26.")
+    if key=="dark_cavern" and not 1<=merged["max_floors_per_trial"]<=50:
+        raise HTTPException(422,"max_floors_per_trial must be between 1 and 50.")
+    if key=="honey_jar":
+        if merged["deposit_term"] not in {"1-day (7%)","7-day (7%)","14-day (20%)","30-day (50%)"}:
+            raise HTTPException(422,"deposit_term is not a supported Honey Jar term.")
+        if not 1000<=merged["deposit_amount"]<=1500:
+            raise HTTPException(422,"Honey Jar deposit_amount must be between 1000 and 1500.")
+        if not 0<=merged["min_diamond_safety_reserve"]<=1_000_000_000:
+            raise HTTPException(422,"min_diamond_safety_reserve must be between 0 and 1000000000.")
+    if key=="merchant":
+        if not 0<=merged["min_resource_reserve_floor"]<=1_000_000_000_000:
+            raise HTTPException(422,"min_resource_reserve_floor must be a non-negative resource reserve.")
+        if not 1<=merged["max_exchanges_per_run"]<=50:
+            raise HTTPException(422,"max_exchanges_per_run must be between 1 and 50.")
+    if key=="resource_output_boost" and merged["min_owned_boost_items"]!=1:
+        raise HTTPException(422,"Resource Output Boost requires at least one owned boost item.")
     if key=="in_game_quiz" and merged["minimum_ocr_confidence"] < 0.8:
         raise HTTPException(422,"In-Game Quiz minimum OCR confidence must be at least 0.80.")
     if key=="gather_resources" and (merged["collection_tile_guard"] is not True or merged["skip_occupied_tiles"] is not True):
@@ -497,8 +546,8 @@ def safe_options(key,supplied):
             raise HTTPException(422,"Supply Caravan must require an idle march queue and hard-block Diamond spending.")
     if key=="hatch_special_ants" and not all(merged[x] for x in ("free_hatchery_only","block_diamond_spend")):
         raise HTTPException(422,"Hatch Special Ants must remain free-only and block diamond spending.")
-    if key=="heal_wounded" and not all(merged[x] for x in ("healing_pool_only","block_diamond_spend")):
-        raise HTTPException(422,"Heal Wounded must use the Healing Pool and block diamond spending.")
+    if key=="heal_wounded" and not all(merged[x] for x in ("healing_pool_only","block_diamond_spend","help_alliance_after_heal")):
+        raise HTTPException(422,"Heal Wounded must use the Healing Pool, alliance Help, and block diamond spending.")
     locked_options={
         "shield":("inventory_shields_only","skip_if_outbound_combat_or_scout"),
         "adventure":("avoid_diamond_spend",),
@@ -506,13 +555,17 @@ def safe_options(key,supplied):
         "mechanical_workshop":("free_refresh_only","require_loot_requirements","require_all_seven_map_shards","block_diamond_spend","skip_treasure_animation"),
         "insect_farm":("block_diamond_spend","skip_animation"),
         "mantis_gathering":("prefer_empty_tiles","block_occupied_limbs"),
-        "snail":("claim_available_only","avoid_premium_purchases"),
+        "snail":("claim_available_only","avoid_premium_purchases","claim_foster_milestones"),
+        "heal_wounded":("healing_pool_only","block_diamond_spend","help_alliance_after_heal"),
+        "dark_cavern":("avoid_premium_purchases","skip_checkbox_required","npc_army_only","clear_completed_trials","repeat_victory_floors"),
+        "honey_jar":("claim_matured_deposit","block_svip_card"),
+        "merchant":("block_diamond_spend",),
+        "resource_output_boost":("boost_item_only","block_diamond_spend"),
         "peanut":("claim_free_rewards_only","block_paid_actions"),
         "building_upgrading":("auto_follow_queen_prerequisites","require_resource_precheck","block_diamond_instant_upgrade"),
         "talents":("use_free_actions_only","unlocked_preset_only"),
         "gather_resources":("collection_tile_guard","skip_occupied_tiles"),
         "pheromone":("claim_free_rewards_only","respect_daily_cap"),
-        "dark_cavern":("require_confirmation","avoid_premium_purchases"),
         "in_game_quiz":("verified_answer_lookup_only",),
         "event_center_sweep":("collect_free_checkins_only","block_diamond_spend"),
         "evolution_cave_legacy":("claim_completed_legacy","resin_production_red_dot_only","legacy_storage_red_dot_only","block_diamond_spend"),
