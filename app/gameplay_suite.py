@@ -322,6 +322,7 @@ def execute_adventure(executor, instance, options, adb_path, adb_serial, stop_ev
         instance_id, routine, adb_path, adb_serial, "Adventure", taps, stop_event,
     )
     _safe(executor, inspection, diamond_guard, routine)
+    completed = []
     if options.get("claim_daily_reward_chest") is True:
         chest = executor._best_region(inspection, ("Daily Reward Chest", "Daily Reward", "Reward Chest"))
         if chest is not None:
@@ -330,6 +331,7 @@ def execute_adventure(executor, instance, options, adb_path, adb_serial, stop_ev
             if claim is not None and not diamond_guard(_text(inspection)):
                 inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, claim, taps, stop_event)
                 inspection = _close_modal_if_present(executor, instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event)
+                completed.append("Adventure Daily Reward")
     if options.get("claim_exchange_free_speedup") is True or options.get("buy_regal_egg_with_wheat") is True or options.get("buy_superior_egg_with_wheat") is True:
         shop = executor._best_region(inspection, ("Adventure Exchange Shop", "Exchange Shop"))
         if shop is not None:
@@ -342,6 +344,7 @@ def execute_adventure(executor, instance, options, adb_path, adb_serial, stop_ev
                 )
                 if speed is not None and re.search(r"Remaining\s*:\s*1\b|1\s*remaining", _text(inspection), re.IGNORECASE):
                     inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, speed, taps, stop_event)
+                    completed.append("Adventure free 10-minute Speed Up")
             # Optional egg purchases are wheat-only and require both a readable balance
             # and the exact item/price row. No premium-currency prompt is ever accepted.
             balance = _wheat_balance(_text(inspection))
@@ -362,6 +365,7 @@ def execute_adventure(executor, instance, options, adb_path, adb_serial, stop_ev
                     inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, buy, taps, stop_event)
                     _safe(executor, inspection, diamond_guard, routine)
                     balance = _wheat_balance(_text(inspection))
+                    completed.append(f"Purchased {item} with verified Wheat")
             inspection = _close_modal_if_present(executor, instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event)
     if options.get("challenge_highest_unlocked_stage") is True:
         stage = _highest_green_stage(inspection)
@@ -372,10 +376,11 @@ def execute_adventure(executor, instance, options, adb_path, adb_serial, stop_ev
                 challenge = executor._best_region(inspection, ("Challenge 1x", "Sweep 1x"))
                 if challenge is not None:
                     inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, challenge, taps, stop_event)
-    if not taps:
-        raise RuntimeError("Adventure exposed no verified daily reward, free shop speedup, wheat purchase, or green unlocked stage action.")
+                    completed.append("Adventure highest green stage challenge/sweep")
+    if not completed:
+        raise RuntimeError("Adventure exposed no verified daily reward claim, free speedup, Wheat exchange, or completed 1x stage challenge.")
     return {"executor": "windows_adb_adventure", "verified": True,
-            "tap_count": len(taps), "taps": taps, "diamond_spend": 0}
+            "completed_actions": completed, "tap_count": len(taps), "taps": taps, "diamond_spend": 0}
 
 
 def _ensure_skip_animation(executor, instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event=None):
@@ -483,6 +488,7 @@ def execute_mechanical_workshop(executor, instance, options, adb_path, adb_seria
                 inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, action, taps, stop_event)
                 completed.append("My Quest Execute")
                 _safe(executor, inspection, diamond_guard, routine)
+                inspection = _close_modal_if_present(executor, instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event)
         if options.get("free_refresh_only") is True:
             refresh = executor._find_same_row_action(inspection, ("Refresh", "Refresh Quest"), ("Free",))
             if refresh is not None:
@@ -540,8 +546,8 @@ def execute_mechanical_workshop(executor, instance, options, adb_path, adb_seria
                 if dig is not None:
                     inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, dig, taps, stop_event)
                     completed.append("Treasure Excavation")
-    if not completed and not taps:
-        raise RuntimeError("Mechanical Workshop exposed no OCR-confirmed free reward, ready quest, loot, assist, or complete shard set.")
+    if not completed:
+        raise RuntimeError("Mechanical Workshop exposed no completed OCR-confirmed idle reward, ready quest, free refresh, assist, loot, or complete shard set.")
     return {"executor": "windows_adb_mechanical_workshop", "verified": True,
             "completed_actions": completed, "tap_count": len(taps), "taps": taps, "diamond_spend": 0}
 
@@ -626,8 +632,8 @@ def execute_insect_farm(executor, instance, options, adb_path, adb_serial, stop_
                 progress = re.search(r"Visit\s*(?:Help|Helps)?\s*[:=]?\s*(\d+)\s*/\s*50", _text(inspection), re.IGNORECASE)
                 if progress and int(progress.group(1)) >= limit:
                     break
-    if not completed and not taps:
-        raise RuntimeError("Insect Farm exposed no OCR-confirmed Collect All, owned egg, Hatch Card, or Visit action.")
+    if not completed:
+        raise RuntimeError("Insect Farm exposed no completed OCR-confirmed Collect All, owned egg hatch, Hatch Card, or Visit help action.")
     return {"executor": "windows_adb_insect_farm", "verified": True,
             "completed_actions": completed, "tap_count": len(taps), "taps": taps, "diamond_spend": 0}
 
@@ -637,6 +643,11 @@ def execute_mantis_gathering(executor, instance, options, adb_path, adb_serial, 
     inspection = _navigate_to_colony_target(
         executor, instance_id, routine, "Mantis Cave", adb_path, adb_serial, taps, stop_event,
     )
+    queue = parse_march_queue(_text(inspection))
+    if queue is None or queue["available_marches"] < 1:
+        raise RuntimeError("Mantis Cave: live March Queue could not verify an available slot; deployment blocked.")
+    record_execution_log(instance_id, routine, "INFO",
+        f"Live March Queue verified {queue['active_marches']}/{queue['max_marches']} before Mantis deployment.")
     floor = int(options.get("mantis_cave_floor", 1))
     if not 1 <= floor <= 10:
         raise RuntimeError("Mantis Cave floor must be between Lv. 1 (Safe) and Lv. 10.")
