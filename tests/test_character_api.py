@@ -145,13 +145,15 @@ class CharacterRosterApiTests(unittest.TestCase):
                 VALUES(?,1,'verified by test',?,?)""",
                 (instance_id, timestamp, timestamp))
 
-        with patch("app.main.refresh_direct_pc_states", return_value={"connected": True}), \\
-             patch("app.main.rotation_scheduler.status", return_value={
-                 "active": False, "slots": [], "instance_ids": [],
-             }), \\
-             patch("app.main.rotation_scheduler.start", return_value={
-                 "active": True, "instance_ids": [instance_id], "slots": [],
-             }) as start_rotation:
+        with (
+            patch("app.main.refresh_direct_pc_states", return_value={"connected": True}),
+            patch("app.main.rotation_scheduler.status", return_value={
+                "active": False, "slots": [], "instance_ids": [],
+            }),
+            patch("app.main.rotation_scheduler.start", return_value={
+                "active": True, "instance_ids": [instance_id], "slots": [],
+            }) as start_rotation,
+        ):
             response = self.client.post(f"/api/instances/{instance_id}/start-bot")
 
         self.assertEqual(response.status_code, 200, response.text)
