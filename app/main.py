@@ -526,7 +526,7 @@ def rescan_instance_characters(instance_id: str):
         previous = db.execute("""SELECT id,game_state,character_name,include_in_rotation
             FROM instance_characters WHERE instance_id=?""", (instance_id,)).fetchall()
         includes = {
-            (row["game_state"].casefold(), row["character_name"].casefold()): bool(row["include_in_rotation"])
+            (row["game_state"], row["character_name"]): bool(row["include_in_rotation"])
             for row in previous
         }
         # A deliberate Re-Scan replaces this roster, while preserving the user's
@@ -536,7 +536,7 @@ def rescan_instance_characters(instance_id: str):
         for card in discovered:
             character_id = character_key(instance_id, card["game_state"], card["character_name"])
             include = includes.get(
-                (card["game_state"].casefold(), card["character_name"].casefold()), True
+                (card["game_state"], card["character_name"]), True
             )
             db.execute("""INSERT INTO instance_characters
                 (id,instance_id,sort_order,game_state,character_name,queen_level,is_active,
