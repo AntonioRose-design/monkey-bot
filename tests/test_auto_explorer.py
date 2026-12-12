@@ -20,13 +20,13 @@ def region(label, left, top, width=50, height=24, confidence=96):
             "height": height, "confidence": confidence}
 
 
+class AutoExplorerTests(unittest.TestCase):
     def test_routine_building_routes_include_evolution_cave_for_building_sweep(self):
         from app.auto_explorer import ROUTINE_BUILDING_ROUTES
         self.assertEqual(ROUTINE_BUILDING_ROUTES["hatch_special_ants"],("Hatchery",))
         self.assertEqual(ROUTINE_BUILDING_ROUTES["research"],("Research Lab",))
         self.assertEqual(ROUTINE_BUILDING_ROUTES["building_upgrading"],("Evolution Cave",))
 
-class AutoExplorerTests(unittest.TestCase):
     def test_exploration_catalog_includes_all_named_buildings(self):
         self.assertEqual(len(BUILDING_EXPLORATION_TARGETS), 32)
         self.assertEqual(len(EXPLORE_TARGETS), len(set(EXPLORE_TARGETS)))
