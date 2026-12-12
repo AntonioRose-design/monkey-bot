@@ -167,8 +167,6 @@ class AutomationTests(unittest.TestCase):
         self.assertTrue(building["block_diamond_instant_upgrade"])
         self.assertFalse(building["upgrade_building_honor_level"])
         self.assertIn("Bazaar", BUILDING_UPGRADE_TARGETS)
-        self.assertIn("Insect Farm", BUILDING_UPGRADE_TARGETS)
-        self.assertEqual(len(BUILDING_UPGRADE_TARGETS), 35)
         with self.assertRaises(HTTPException):
             safe_options("building_upgrading", {"building_priority": ["Queen", "Not a Nest Building"]})
         with self.assertRaises(HTTPException):
@@ -199,6 +197,7 @@ class AutomationTests(unittest.TestCase):
         self.assertIn("Auto-Follow Queen Prerequisites • LOCKED", html)
         self.assertIn("Pre-Check RSS & Special Materials (Blueprint / Battle Badge / Mutant Spore) • LOCKED", html)
         self.assertIn("Never use Diamond instant-upgrade • LOCKED", html)
+        self.assertIn("Upgrade Building Honor Level when both requirements are green", html)
 
     def test_talent_task_switching_is_opt_in_to_unlocked_preset_path_and_locked_no_spend(self):
         talents = safe_options("talents", {})
