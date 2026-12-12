@@ -254,8 +254,9 @@ def execute_shield_inventory(executor, instance, options, adb_path, adb_serial, 
     buff = executor._best_region(inspection, ("Buffs", "Buff", "Bag"))
     if buff is None:
         raise RuntimeError("No OCR-confirmed Buffs / Bag control was visible; Auto-Bubble stopped.")
+    entry_label = str(buff.get("label") or "")
     inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, buff, taps, stop_event)
-    if executor._best_region(inspection, ("Buffs", "Buff")) is None:
+    if entry_label == "Bag" and not any(parse_shield_inventory(_text(inspection)).values()):
         buffs_tab = executor._best_region(inspection, ("Buffs", "Buff"))
         if buffs_tab is not None:
             inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, buffs_tab, taps, stop_event)
