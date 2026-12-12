@@ -819,7 +819,6 @@ def _instance_profile_key(db, instance_id: str, instance_name: str) -> tuple[str
     return key,account
 
 
-@router.post("/api/routines/clone")
 def _resolve_clone_profile(db, profile_id: str) -> tuple[str, dict]:
     value=str(profile_id or "").strip()
     if value.startswith("character:"):
