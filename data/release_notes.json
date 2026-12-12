@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "cards": [
+    {
+      "category": "BUILDING INTELLIGENCE",
+      "title": "35-Building Interactive Priority Grid",
+      "description": "Organize the complete 35-building upgrade queue by category, choose priorities, and apply prerequisite and resource checks before upgrades are attempted."
+    },
+    {
+      "category": "ROTATING EVENT CENTER",
+      "title": "Regular & Holiday Event Center Suite",
+      "description": "Automatically scan rotating events and handle Bug Flipper, Dream Manor, Lucky Gold Egg, Aggression, Food Tussle, Specialized Ant Operation and Strike First, with free-attempt checks, visual matching and red-dot reward collection."
+    },
+    {
+      "category": "COLONY LOGISTICS",
+      "title": "Bazaar Supply Caravan & Commander Gear Auto-Switcher",
+      "description": "Send configured surplus resources to the main nest with the Supply Caravan, and switch Commander gear sets for Builder, Researcher, Trainer and Combat tasks."
+    },
+    {
+      "category": "TROOP TRAINING",
+      "title": "Four Barracks • T1–T14",
+      "description": "Configure Melee, Ranged, Haste and Mover barracks independently and train across the supported troop tiers."
+    },
+    {
+      "category": "MULTI-NEST CONTROL",
+      "title": "Manage Char. Multi-Nest Switcher",
+      "description": "Discover nests through More → Settings → Manage Char., display the character roster in order and switch characters under one running emulator login."
+    },
+    {
+      "category": "SCREEN INTELLIGENCE & SAFETY",
+      "title": "Smart UI Brain & Zero-Diamond Protection",
+      "description": "Use learned screen states, verified navigation and Traceback to Nest recovery, with inventory-first Peace Shield handling and guarded actions that prevent Diamond and paid-purchase spending."
+    }
+  ]
+}

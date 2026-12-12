@@ -353,6 +353,83 @@ def health():
     return {'status': 'ok', 'service': 'monkey-bot-api', 'version': '0.6.0'}
 
 
+RELEASE_NOTES_PATH = Path(__file__).resolve().parents[1] / "data" / "release_notes.json"
+
+
+def _release_note_cards() -> list[dict[str, str]]:
+    """Load the versioned release-card feed from the repository data directory."""
+    try:
+        payload = json.loads(RELEASE_NOTES_PATH.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        logging.getLogger(__name__).warning("Release notes file is missing: %s", RELEASE_NOTES_PATH)
+        return []
+    except (OSError, ValueError, TypeError) as exc:
+        logging.getLogger(__name__).warning("Release notes file could not be read: %s", exc)
+        return []
+    cards = payload.get("cards", []) if isinstance(payload, dict) else []
+    if not isinstance(cards, list):
+        return []
+    validated: list[dict[str, str]] = []
+    for item in cards:
+        if not isinstance(item, dict):
+            continue
+        category = str(item.get("category") or "").strip()[:80]
+        title = str(item.get("title") or "").strip()[:120]
+        description = str(item.get("description") or "").strip()[:1000]
+        if category and title and description:
+            validated.append({
+                "category": category,
+                "title": title,
+                "description": description,
+            })
+    return validated
+
+
+def _latest_git_commits() -> list[dict[str, str]]:
+    """Return the five latest checkout commits without making the API depend on Git."""
+    root = Path(__file__).resolve().parents[1]
+    try:
+        result = subprocess.run(
+            [
+                "git", "log", "-n", "5", "--date=short",
+                "--pretty=format:%h|%ad|%s",
+            ],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=1.5,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        logging.getLogger(__name__).warning("Could not read recent Git commits for What's New: %s", exc)
+        return []
+    if result.returncode != 0:
+        return []
+    commits: list[dict[str, str]] = []
+    for line in result.stdout.splitlines()[:5]:
+        commit_hash, separator, remainder = line.partition("|")
+        date, date_separator, subject = remainder.partition("|")
+        if not separator or not date_separator or not commit_hash.strip():
+            continue
+        commits.append({
+            "hash": commit_hash.strip()[:16],
+            "date": date.strip()[:20],
+            "subject": subject.strip()[:240],
+        })
+    return commits
+
+
+@app.get('/api/release-notes')
+def release_notes():
+    """Serve curated release cards together with the five newest local Git commits."""
+    return {
+        "cards": _release_note_cards(),
+        "commits": _latest_git_commits(),
+    }
+
+
 @app.get('/api/desktop/build')
 def desktop_build():
     """Expose non-secret build metadata, including before the user signs in."""
