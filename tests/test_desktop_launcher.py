@@ -106,6 +106,30 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         self.assertIn("backdrop-filter: none", topbar_rule)
         self.assertIn("backdrop-filter: blur(10px)", card_rule)
 
+    def test_topbar_whats_new_modal_lists_all_recent_gameplay_releases(self):
+        html = (ROOT / "app" / "static" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('id="whatsNewButton"', html)
+        self.assertIn('id="whatsNewModal"', html)
+        self.assertIn("function openWhatsNew()", html)
+        self.assertIn("function closeWhatsNew()", html)
+        for phrase in (
+            "33-Building Interactive Priority Grid",
+            "Four Barracks • T1–T14",
+            "Manage Char. Multi-Nest Switcher",
+            "More → Settings → Manage Char.",
+            "Smart UI Brain & 8-Way World Map Spiral",
+            "Traceback to Nest",
+            "Mechanical Workshop • Insect Farm • Mantis Cave",
+            "Mantis Cave levels",
+            "Katydid Quiz",
+            "three-mode Arena activity",
+            "Snail",
+            "Peanut",
+            "Peace Shield Inventory Manager",
+            "Zero-Diamond Protection",
+        ):
+            self.assertIn(phrase, html)
+
     def test_startup_auto_update_reports_new_short_commit_and_runs_ff_only_pull(self):
         import app.desktop_launcher as launcher
 
