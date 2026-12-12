@@ -263,7 +263,7 @@ MILESTONE_LABELS = {
 MONETIZATION_BLOCK_TERMS = (
     "topup", "rebate", "pass", "$", "buybox", "diamondspend",
     "spenddiamonds", "usegems", "spendgems", "quickcomplete", "speedupnow",
-    "svip", "privilegecard",
+    "svip",
 )
 ALLIANCE_COIN_ITEM_CATALOG = {
     "T1 Gear Upgrade Material": {"price": 1000, "category": "Resource"},
