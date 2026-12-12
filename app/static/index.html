@@ -325,7 +325,8 @@ const sleep=function(ms){return new Promise(function(resolve){setTimeout(resolve
 let token=sessionStorage.getItem('monkeyBotApiToken')||'';
 let instances=[],accounts=[],assignments=[],selectedInstanceId='',selectedNestId='',profile=null;
 let profileKey='',profileScope='instance',centerTab='matrix',screenBusy=false,logBusy=false,galleryBusy=false,harvestActive=false,exploreBusy=false,rotationBusy=false,autoScrollEnabled=true;
-let screenTimer=null,logTimer=null,fleetTimer=null,galleryTimer=null,rotationTimer=null;
+let screenTimer=null,logTimer=null,fleetTimer=null,galleryTimer=null,rotationTimer=null,ledgerTimer=null;
+let ledgerBusy=false,farmPresetBusy=false;
 let lastGalleryRenderSignature='';
 let inspectedScreenFile=null,inspectedInstanceId=null,inspectedNode=null;
 
@@ -457,7 +458,7 @@ async function refreshDesktopBuild(){
   byId('buildHash').textContent='COMMIT —';
  }
 }
-async function refreshAll(){await refreshDesktopBuild();await refreshFleet();await refreshGallery();await refreshScreen();await refreshLogs()}
+async function refreshAll(){await refreshDesktopBuild();await refreshFleet();await refreshGallery();await refreshScreen();await refreshLogs();await refreshFarmLedger();await refreshFarmPresets()}
 async function refreshFleet(){
  const result=await Promise.all([api('/api/instances'),api('/api/accounts'),api('/api/assignments')]);
  instances=result[0].filter(function(item){return String(item.name||'').trim()&&!String(item.provider||'').toLowerCase().includes('(retired)')&&!String(item.name).toLowerCase().includes('ldplayer-')&&!!item.discovery_key});
@@ -603,6 +604,14 @@ const optionLabels={
  haste_barracks_tier:'Haste Barracks Tier',
  mover_barracks_enabled:'Mover Barracks',
  mover_barracks_tier:'Mover Barracks Tier',
+ target_main_nest_name:'Main Nest Name',
+ target_main_nest_coords:'Main Nest Coordinates (X,Y)',
+ keep_food:'Keep at least Food',
+ keep_leaf:'Keep at least Leaf',
+ keep_water:'Keep at least Water',
+ keep_fungus:'Keep at least Fungus',
+ require_idle_march_queue:'Require idle march queue',
+ strict_zero_diamond_spend:'Zero Diamond spending • LOCKED',
  queen_legion_war_enabled:'Queen·Legion War • 3 free daily attempts',
  specialized_duel_enabled:'Specialized Duel • 3 free daily attempts',
  queen_legion_combat_enabled:'Queen·Legion Combat (optional)',
@@ -641,6 +650,7 @@ function optionControl(routine,key,value){
  const locked=lockedOptions.has(key);
  if(typeof value==='boolean')return '<label class="option"><input type="checkbox" data-option="'+esc(key)+'" '+(value?'checked':'')+(locked?' disabled':'')+'> '+esc(label)+(locked?' • LOCKED':'')+'</label>';
  if(selectOptions[key])return '<label class="option">'+esc(label)+' <select data-option="'+esc(key)+'">'+selectOptions[key].map(function(choice){return '<option '+(choice===value?'selected':'')+'>'+esc(choice)+'</option>'}).join('')+'</select></label>';
+ if(typeof value==='string')return '<label class="option">'+esc(label)+' <input type="text" data-option="'+esc(key)+'" maxlength="120" value="'+esc(value)+'" placeholder="'+esc(key==='target_main_nest_coords'?'X,Y':'Enter main nest name')+'" '+(locked?'disabled':'')+'></label>';
  if(typeof value==='number'){
   const min=key==='preferred_tile_level'?1:(key==='minimum_ocr_confidence'?(routine.routine_key==='in_game_quiz'?0.8:0.5):(key==='max_daily_coin_spend'?0:1));
   const max=key==='preferred_tile_level'?7:(key==='minimum_ocr_confidence'?1:(key==='auto_shield_below_minutes'?1440:(key==='max_daily_coin_spend'?100000:100)));
@@ -762,6 +772,111 @@ function collectProfile(){
  });
  return {routines:routines,routine_order:(profile.routine_order||[]).slice(),execution_rules:rules};
 }
+function formatLedgerAmount(value){
+ if(value===null||value===undefined||value==='')return '—';
+ const number=Number(value);return Number.isFinite(number)?number.toLocaleString():'—';
+}
+function renderFarmLedger(data){
+ const rows=(data&&data.entries)||[];
+ byId('ledgerCount').textContent=rows.length+' NESTS';
+ byId('farmLedgerRows').innerHTML=rows.length?rows.map(function(item){
+  const shield=item.shield_seconds===null||item.shield_seconds===undefined?'—':formatDuration(item.shield_seconds);
+  const shieldClass=item.shield_seconds===null||item.shield_seconds===undefined?'':(Number(item.shield_seconds)<900?'shield-critical':Number(item.shield_seconds)<7200?'shield-warn':'');
+  const quest=item.daily_quest_points===null||item.daily_quest_points===undefined?'—':Number(item.daily_quest_points)+' / '+Number(item.daily_quest_total||150);
+  const questDone=Number(item.daily_quest_points||0)>=Number(item.daily_quest_total||150);
+  const name=item.account_label||item.instance_name||item.instance_id;
+  const last=item.last_run_at||item.captured_at;
+  return '<tr><td><strong>'+esc(name)+'</strong><br><span class="small">'+esc(item.instance_name||'')+'</span></td>'+
+   '<td>'+formatLedgerAmount(item.food)+'</td><td>'+formatLedgerAmount(item.leaf)+'</td><td>'+formatLedgerAmount(item.water)+'</td><td>'+formatLedgerAmount(item.fungus)+'</td><td>'+formatLedgerAmount(item.diamonds)+'</td>'+
+   '<td class="'+shieldClass+'">'+esc(shield)+'</td><td class="'+(questDone?'gold':'')+'">'+esc(quest)+(questDone?' ✓':'')+'</td><td>'+esc(last?new Date(last).toLocaleString():'—')+'</td></tr>';
+ }).join(''):'<tr><td colspan="9" style="text-align:center;color:var(--muted)">No ledger readings have been captured yet. A nest must complete an OCR screen inspection first.</td></tr>';
+}
+async function refreshFarmLedger(){
+ if(ledgerBusy||!token||document.hidden)return;
+ ledgerBusy=true;
+ try{
+  const result=await api('/api/farm-ledger');
+  renderFarmLedger(result);
+  byId('ledgerStatus').textContent='Local SQLite • '+(result.count||0)+' nest ledger(s) • updated '+new Date().toLocaleTimeString();
+ }catch(error){byId('ledgerStatus').textContent='Ledger unavailable: '+error.message}
+ finally{ledgerBusy=false}
+}
+async function exportFarmLedgerCsv(){
+ const button=byId('exportFarmLedger');button.disabled=true;
+ try{
+  const response=await fetch('/api/farm-ledger/export',{headers:{'Authorization':'Bearer '+token}});
+  if(!response.ok){const body=await response.json().catch(function(){return {}});throw new Error(body.detail||'CSV export failed.')}
+  const blob=await response.blob(),url=URL.createObjectURL(blob),link=document.createElement('a');
+  link.href=url;link.download='monkeybot-farm-ledger.csv';document.body.appendChild(link);link.click();link.remove();URL.revokeObjectURL(url);
+  toast('Farm Ledger CSV exported.');
+ }catch(error){toast(error.message)}
+ finally{button.disabled=false}
+}
+async function syncFarmLedgerToSwarmHub(){
+ const button=byId('syncFarmLedger');button.disabled=true;
+ try{
+  const result=await api('/api/farm-ledger/sync',{method:'POST',body:JSON.stringify({})});
+  if(!result.synced){toast(result.reason||'Swarm Hub sync is not configured.');byId('ledgerStatus').textContent=result.reason||'Swarm Hub sync is not configured.';return}
+  toast('Farm Ledger synchronized to Swarm Hub • '+result.entry_count+' nest(s).');
+  byId('ledgerStatus').textContent='Swarm Hub sync complete • '+result.entry_count+' nest(s).';
+ }catch(error){toast(error.message)}
+ finally{button.disabled=false}
+}
+async function refreshFarmPresets(){
+ try{
+  const data=await api('/api/routines/presets'),select=byId('farmPresetSelect'),selected=select.value;
+  const items=(data.built_in||[]).concat(data.custom||[]);
+  select.innerHTML='<option value="">Select a Farm Command preset</option>'+items.map(function(item){
+   return '<option value="'+esc(item.preset_id)+'">'+esc(item.label)+(item.custom?' • CUSTOM':'')+'</option>';
+  }).join('');
+  if(items.some(function(item){return item.preset_id===selected}))select.value=selected;
+ }catch(error){byId('profileStatus').textContent='Preset list unavailable: '+error.message}
+}
+async function applyFarmPreset(){
+ if(!profile||!selectedInstanceId){toast('Select a slot and load its Matrix before applying a preset.');return}
+ const presetId=byId('farmPresetSelect').value;if(!presetId){toast('Choose a preset first.');return}
+ const presetLabel=byId('farmPresetSelect').selectedOptions[0].textContent;
+ if(!window.confirm('Apply "'+presetLabel+'" to '+(profile.nest_label||'the selected nest')+'? This replaces its routine toggles, priority order, and Script Rules & Sleep settings.'))return;
+ const button=byId('applyFarmPreset');button.disabled=true;farmPresetBusy=true;
+ try{
+  profile=await api('/api/routines/presets/apply',{method:'POST',body:JSON.stringify({instance_id:selectedInstanceId,preset_id:presetId})});
+  renderRoutines();renderExecutionRules();
+  byId('profileStatus').textContent='Preset applied '+new Date().toLocaleTimeString();
+  toast(presetLabel+' applied and saved for '+profile.nest_label+'.');
+ }catch(error){toast('Preset apply failed: '+error.message)}
+ finally{button.disabled=false;farmPresetBusy=false}
+}
+async function saveCustomFarmPreset(){
+ if(!profile){toast('Load a Matrix profile before saving a custom preset.');return}
+ const label=window.prompt('Name this custom Farm Command preset:');
+ if(!label||!label.trim())return;
+ const payload=collectProfile();
+ try{
+  const result=await api('/api/routines/presets',{method:'POST',body:JSON.stringify({label:label.trim(),routines:payload.routines,routine_order:payload.routine_order,execution_rules:payload.execution_rules})});
+  await refreshFarmPresets();byId('farmPresetSelect').value=result.preset_id;
+  toast('Custom preset saved: '+result.label+'.');
+ }catch(error){toast('Custom preset save failed: '+error.message)}
+}
+async function cloneSettingsToSelectedNests(){
+ if(!selectedInstanceId){toast('Select a source LDPlayer slot first.');return}
+ const targets=Array.from(rotationSelection).filter(function(id){
+  const item=instances.find(function(row){return row.id===id});
+  return item&&item.emulator_engine==='LDPlayer'&&id!==selectedInstanceId;
+ });
+ if(!targets.length){toast('Check one or more destination LDPlayer slots in the fleet list.');return}
+ const source=instances.find(function(item){return item.id===selectedInstanceId});
+ const names=targets.map(function(id){const item=instances.find(function(row){return row.id===id});return item?item.name:id});
+ const summary='Clone '+(profile&&profile.nest_label||source&&source.name||'source slot')+' settings to '+targets.length+' selected nest(s)?\n\n'+names.join('\n')+'\n\nAll 32 routine profiles, cooldowns, priority order, four barracks settings and effective Script Rules & Sleep will be copied.';
+ if(!window.confirm(summary))return;
+ const button=byId('cloneSettingsSelected');button.disabled=true;
+ try{
+  const result=await api('/api/routines/clone',{method:'POST',body:JSON.stringify({source_instance_id:selectedInstanceId,target_instance_ids:targets,confirmed:true})});
+  toast('Cloned '+result.routine_count+' routine profiles to '+result.target_count+' nest(s).');
+  byId('profileStatus').textContent='Cloned settings to '+result.target_count+' selected nests.';
+ }catch(error){toast('Clone failed: '+error.message)}
+ finally{button.disabled=false}
+}
+
 async function saveGlobalExecutionRules(){
  if(!profile){toast('Load a routine profile before saving global rules.');return}
  const payload=collectProfile();
@@ -1042,12 +1157,13 @@ async function refreshGallery(){
  finally{galleryBusy=false}
 }
 function startPolling(){
- if(screenTimer)clearInterval(screenTimer);if(logTimer)clearInterval(logTimer);if(fleetTimer)clearInterval(fleetTimer);
+ if(screenTimer)clearInterval(screenTimer);if(logTimer)clearInterval(logTimer);if(fleetTimer)clearInterval(fleetTimer);if(ledgerTimer)clearInterval(ledgerTimer);
  screenTimer=setInterval(function(){refreshScreen()},400);
  logTimer=setInterval(function(){refreshLogs();updateHarvesterStatus()},2000);
  fleetTimer=setInterval(function(){refreshFleet().catch(function(){});refreshRotationStatus()},6000);
  galleryTimer=setInterval(function(){refreshGallery()},6000);
  rotationTimer=setInterval(function(){refreshRotationStatus()},2000);
+ ledgerTimer=setInterval(function(){refreshFarmLedger()},10000);
 }
 function setCenterTab(tab){
  centerTab=tab;document.querySelectorAll('[data-center-tab]').forEach(function(button){button.classList.toggle('active',button.dataset.centerTab===tab)});
@@ -1071,6 +1187,11 @@ byId('saveProfile').addEventListener('click',saveProfile);
 byId('sortEnabledTop').addEventListener('click',sortEnabledRoutinesToTop);
 byId('saveGlobalOrder').addEventListener('click',saveGlobalRoutineOrder);
 byId('saveGlobalRules').addEventListener('click',saveGlobalExecutionRules);
+byId('cloneSettingsSelected').addEventListener('click',cloneSettingsToSelectedNests);
+byId('applyFarmPreset').addEventListener('click',applyFarmPreset);
+byId('saveCustomFarmPreset').addEventListener('click',saveCustomFarmPreset);
+byId('exportFarmLedger').addEventListener('click',exportFarmLedgerCsv);
+byId('syncFarmLedger').addEventListener('click',syncFarmLedgerToSwarmHub);
 byId('queueSelected').addEventListener('click',queueSelected);
 byId('startRotation').addEventListener('click',startRotation);
 byId('pauseRotation').addEventListener('click',toggleRotationPause);
