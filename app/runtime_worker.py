@@ -2260,11 +2260,20 @@ class DirectADBExecutor:
             task_payload={}
         if routine_key=="shield":
             pre_sleep=task_payload.get("source")=="pre_sleep_sweep"
-            label="Pre-Sleep Shield Check" if pre_sleep else "Shield Watch"
-            return self._execute_pre_sleep_shield_check(
-                task,instance,options,adb_path,adb_serial,routine_label=label,
-                rules=None if pre_sleep else (rules or {}),
-                stop_event=None if pre_sleep else stop_event,
+            if pre_sleep:
+                return self._execute_pre_sleep_shield_check(
+                    task,instance,options,adb_path,adb_serial,
+                    routine_label="Pre-Sleep Shield Check",rules=None,stop_event=None,
+                )
+            from .gameplay_suite import execute_gameplay_routine
+            return execute_gameplay_routine(
+                self,"shield",instance,options,adb_path,adb_serial,stop_event,has_diamond_purchase_prompt,
+            )
+        if routine_key in {"adventure","hatch_special_ants","mechanical_workshop",
+                           "insect_farm","mantis_gathering"}:
+            from .gameplay_suite import execute_gameplay_routine
+            return execute_gameplay_routine(
+                self,routine_key,instance,options,adb_path,adb_serial,stop_event,has_diamond_purchase_prompt,
             )
         if routine_key == "daily_quest":
             return self._execute_daily_quest(task, instance, options, stop_event, adb_path, adb_serial)
@@ -2343,6 +2352,19 @@ class DirectADBExecutor:
                 raise RuntimeError("Emergency override: shield timer is below the configured floor; outbound marches paused.")
             if routine_key == "gather_resources":
                 self._guard_gather_tile(instance_id, inspection["image"])
+                if step_index > 0 and any(label in {"Gather", "March"} for label in (plan[step_index] if plan and step_index < len(plan) else ())):
+                    from .gameplay_suite import parse_march_queue
+                    queue = parse_march_queue(text)
+                    if queue is None:
+                        raise RuntimeError("Live March Queue: could not OCR-confirm active/max march counter (X/5); dispatch blocked.")
+                    configured_cap = max(1, min(5, int(options.get("max_marches", 1))))
+                    if queue["available_marches"] < 1 or configured_cap < 1:
+                        raise RuntimeError("Live March Queue is full; no gathering march was dispatched.")
+                    record_execution_log(
+                        instance_id,CATALOG[routine_key][0],"INFO",
+                        f"Live March Queue verified at {queue['active_marches']}/{queue['max_marches']}; "
+                        f"configured cap {configured_cap}; current run will use one available slot.",
+                    )
 
             if has_diamond_purchase_prompt(text):
                 if self._dismiss_safety_popup(adb_path, adb_serial, instance_id, inspection):
