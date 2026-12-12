@@ -296,12 +296,22 @@ class RotationScheduler:
         due: list[float] = []
         for instance_id in ids:
             with connect() as db:
-                assignment = db.execute("""SELECT COALESCE(NULLIF(a.account_reference,''),a.id) AS nest_id
-                    FROM assignments x JOIN accounts a ON a.id=x.account_id
-                    WHERE x.instance_id=? AND x.released_at IS NULL LIMIT 1""", (instance_id,)).fetchone()
-                profile_key = assignment["nest_id"] if assignment else "instance:" + instance_id
-                rows = db.execute("""SELECT last_run_at,cooldown_hours,routine_key
-                    FROM nest_routine_profiles WHERE nest_id=? AND enabled=1""", (profile_key,)).fetchall()
+                characters = db.execute("""SELECT id FROM instance_characters
+                    WHERE instance_id=? AND include_in_rotation=1 ORDER BY sort_order,id""",
+                    (instance_id,)).fetchall()
+                if characters:
+                    profile_keys = ["character:" + str(item["id"]) for item in characters]
+                    placeholders = ",".join("?" for _ in profile_keys)
+                    rows = db.execute(f"""SELECT last_run_at,cooldown_hours,routine_key
+                        FROM nest_routine_profiles WHERE nest_id IN ({placeholders}) AND enabled=1""",
+                        profile_keys).fetchall()
+                else:
+                    assignment = db.execute("""SELECT COALESCE(NULLIF(a.account_reference,''),a.id) AS nest_id
+                        FROM assignments x JOIN accounts a ON a.id=x.account_id
+                        WHERE x.instance_id=? AND x.released_at IS NULL LIMIT 1""", (instance_id,)).fetchone()
+                    profile_key = assignment["nest_id"] if assignment else "instance:" + instance_id
+                    rows = db.execute("""SELECT last_run_at,cooldown_hours,routine_key
+                        FROM nest_routine_profiles WHERE nest_id=? AND enabled=1""", (profile_key,)).fetchall()
             for row in rows:
                 if row["routine_key"] == "in_game_quiz":
                     continue
