@@ -6,6 +6,7 @@ from app.automation import PEACE_SHIELD_DURATIONS, safe_options
 from app.gameplay_suite import (
     explicit_owned_egg_count,
     has_outbound_combat_or_scout,
+    loot_requirements_verified,
     parse_march_queue,
     parse_reserve_bars,
     parse_shard_inventory,
@@ -93,6 +94,14 @@ class GameplaySuiteParsingTests(unittest.TestCase):
         self.assertEqual(explicit_owned_egg_count("4h owned 2", "4h"), 2)
         self.assertEqual(explicit_owned_egg_count("8h Egg x 0", "8h"), 0)
         self.assertEqual(explicit_owned_egg_count("24h Egg x 10", "24h"), 0)
+
+
+    def test_loot_requirements_must_be_explicitly_all_checked(self):
+        self.assertTrue(loot_requirements_verified("Loot Requirements\\n✓ Power\\n✓ Troop level\\n✓ Dispatch key"))
+        self.assertTrue(loot_requirements_verified("Loot Requirements: 3/3 requirements met"))
+        self.assertFalse(loot_requirements_verified("Loot Requirements\\n✓ Power\\n☐ Troop level"))
+        self.assertFalse(loot_requirements_verified("Loot Requirements\\n✓ Power\\nTroop level"))
+        self.assertFalse(loot_requirements_verified("No requirements shown"))
 
     def test_outbound_combat_or_scout_detection_requires_explicit_context(self):
         self.assertTrue(has_outbound_combat_or_scout("Scout march outbound"))
