@@ -13,8 +13,8 @@ from uuid import NAMESPACE_URL, uuid5
 
 from .process_utils import run_hidden
 
-_STATE_RE = re.compile(r"\bS\s*(\d{2,5})\s*STATE\b|\bSTATE\s*S\s*(\d{2,5})\b", re.I)
-_QUEEN_RE = re.compile(r"\bQUEEN\s*LEVEL\s*[:：]?\s*(\d{1,2})\b", re.I)
+_STATE_RE = re.compile(r"\bS\s*(\d{1,5})\s*STATE\b|\bSTATE\s*S\s*(\d{1,5})\b", re.I)
+_QUEEN_RE = re.compile(r"\bQUEEN\s*LEVEL\s*[:：]?\s*(\d{1,3})\b", re.I)
 _EXCLUDED_NAMES = {
     "manage char", "manage characters", "new character", "queen level",
     "settings", "more", "switch", "confirm", "cancel", "back", "close",
@@ -95,7 +95,9 @@ def _green_check(image, state_line: dict, queen_line: dict | None) -> bool:
         top = max(0, int(state_line["top"]) - 8)
         bottom_anchor = queen_line or state_line
         bottom = min(height, int(bottom_anchor["top"]) + int(bottom_anchor["height"]) + 30)
-        right = min(width, max(75, int(width * 0.22)))
+        # The checkmark may sit at either edge of a character card; inspect
+        # the complete card row rather than assuming a fixed left-side layout.
+        right = width
         if bottom <= top or right <= 0:
             return False
         crop = image.crop((0, top, right, bottom)).convert("RGB")
