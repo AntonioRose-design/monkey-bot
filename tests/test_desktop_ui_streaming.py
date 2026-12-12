@@ -21,6 +21,15 @@ class DesktopStreamingUiTests(unittest.TestCase):
         self.assertIn("/screen?mode=fast",source)
         self.assertIn("refreshScreen()},400)",source)
         self.assertIn("Save Rules as Global Defaults",source)
+        for key in (
+            "melee_barracks_enabled", "melee_barracks_tier",
+            "ranged_barracks_enabled", "ranged_barracks_tier",
+            "haste_barracks_enabled", "haste_barracks_tier",
+            "mover_barracks_enabled", "mover_barracks_tier",
+        ):
+            self.assertIn(key,source)
+        self.assertIn("Highest Unlocked (Auto)",source)
+        self.assertIn("routine.routine_key==='in_game_quiz'?0.8:0.5",source)
 
     def test_manual_scroll_pauses_auto_scroll_and_bottom_reenables_it(self):
         source = (Path(__file__).resolve().parents[1] / "app" / "static" / "index.html").read_text(encoding="utf-8")
