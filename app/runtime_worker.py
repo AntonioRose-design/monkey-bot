@@ -2340,7 +2340,7 @@ class DirectADBExecutor:
                     f"{queue['available_marches']} slot(s) free; configured maximum {configured_cap}.",
                 )
             reserve=(rules or {}).get("stamina_ap_reserve",{})
-            if reserve.get("enabled",True) and routine_key in {"hunt_predator","host_rally","join_rally"}:
+            if reserve.get("enabled",True) and routine_key in {"gather_resources","hunt_predator","host_rally","join_rally"}:
                 readings=parse_reserve_readings(text)
                 minimum_stamina=int(reserve.get("min_stamina",30))
                 if routine_key=="hunt_predator":
