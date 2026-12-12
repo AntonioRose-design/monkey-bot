@@ -104,8 +104,6 @@ CATALOG={
 }),
 "peanut":("Peanut","Ants & Troops",{"claim_free_rewards_only":True,"block_paid_actions":True,"water_back_visitors_daily":True,"free_water_harvest_enabled":True}),
 "pheromone":("Pheromone","Ants & Troops",{
-    "claim_free_rewards_only":True,
-    "respect_daily_cap":True,
     "sweep_purple_blue_event_pins":True,
     "complete_combat_tent_flag_encounters":True,
     "respect_stamina_reserve_floor":True,
