@@ -71,6 +71,8 @@ BUILDING_CATALOG = (
     ("Dark Cavern", 1),
     ("Adventure", 1),
     ("Arena", 1),
+    ("Mantis Cave", 1),
+    ("Insect Farm", 1),
 )
 BUILDING_EXPLORATION_TARGETS = tuple(name for name, _limit in BUILDING_CATALOG)
 BUILDING_NAME_ALIASES = {
