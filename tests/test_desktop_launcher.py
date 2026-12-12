@@ -92,19 +92,34 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         listener.close()
         self.assertTrue(listener.closed)
 
-    def test_login_hero_uses_a_native_full_bleed_img_layer_and_localized_card_glass(self):
+    def test_login_hero_is_crisp_and_login_card_is_opaque_with_no_background_blur(self):
         html = (ROOT / "app" / "static" / "index.html").read_text(encoding="utf-8")
         self.assertIn('<img src="/static/login-hero.avif"', html)
-        self.assertIn("width:100%;height:100%;object-fit:cover;image-rendering:auto;filter:none;", html)
+        self.assertIn('class="login-gate login-card"', html)
+        self.assertIn(
+            "width:100%;height:100%;object-fit:cover;image-rendering:auto;"
+            "filter:contrast(1.04) saturate(1.05);",
+            html,
+        )
         hero_rule = html.split(".login-hero-media img{", 1)[1].split("}", 1)[0]
         topbar_rule = html.split("body.login-mode .topbar{", 1)[1].split("}", 1)[0]
-        card_rule = html.split("body.login-mode .login-gate{", 1)[1].split("}", 1)[0]
+        card_rule = html.split("body.login-mode .login-card{", 1)[1].split("}", 1)[0]
         self.assertIn("object-fit:cover", hero_rule)
         self.assertIn("image-rendering:auto", hero_rule)
-        self.assertIn("filter:none", hero_rule)
+        self.assertIn("filter:contrast(1.04) saturate(1.05)", hero_rule)
         self.assertNotIn("blur(", hero_rule)
         self.assertIn("backdrop-filter: none", topbar_rule)
-        self.assertIn("backdrop-filter: blur(10px)", card_rule)
+        self.assertIn("right:1.4%", card_rule)
+        self.assertIn("bottom:3.2%", card_rule)
+        self.assertIn("width:25.5%", card_rule)
+        self.assertIn("min-width:345px", card_rule)
+        self.assertIn("min-height:415px", card_rule)
+        self.assertIn("background:#0a0e17", card_rule)
+        self.assertIn("border:1px solid rgba(245,197,66,.35)", card_rule)
+        self.assertIn("box-shadow:0 24px 60px rgba(0,0,0,.85)", card_rule)
+        self.assertIn("backdrop-filter:none", card_rule)
+        self.assertIn("-webkit-backdrop-filter:none", card_rule)
+        self.assertNotIn("blur(", card_rule)
 
     def test_topbar_whats_new_modal_lists_all_recent_gameplay_releases(self):
         html = (ROOT / "app" / "static" / "index.html").read_text(encoding="utf-8")
