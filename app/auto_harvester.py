@@ -1212,9 +1212,8 @@ class AutoHarvester:
         time.sleep(.7)
         after_image, after_regions, _saved = self._capture_exploration_frame(worker)
         changed = _fingerprint(after_image) != before
-        return (changed or not require_transition) and not has_spend_hazard(
-            " ".join(str(item.get("label") or "") for item in after_regions),
-            after_regions,
+        return (changed or not require_transition) and not has_centered_monetization_modal(
+            after_image.width, after_image.height, after_regions,
         )
 
     def _navigate_exploration_path(
