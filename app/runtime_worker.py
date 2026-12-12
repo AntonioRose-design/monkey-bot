@@ -2662,7 +2662,7 @@ class DirectRuntimeManager:
                         WHERE instance_id=? AND is_active=1 AND include_in_rotation=1
                         ORDER BY sort_order LIMIT 1""", (instance_id,)).fetchone()
                     selected_roster = db.execute("""SELECT 1 FROM instance_characters
-                        WHERE instance_id=? AND include_in_rotation=1 LIMIT 1""", (instance_id,)).fetchone()
+                        WHERE instance_id=? LIMIT 1""", (instance_id,)).fetchone()
                     assignment = db.execute("""SELECT COALESCE(NULLIF(a.account_reference,''),a.id) AS nest_id
                         FROM assignments x JOIN accounts a ON a.id=x.account_id
                         WHERE x.instance_id=? AND x.released_at IS NULL LIMIT 1""", (instance_id,)).fetchone()
