@@ -34,7 +34,6 @@ BLOCKED_EVENT_LABELS = frozenset({
 EVENT_PAID_SURFACE_PATTERNS = (
     r"\$\s*\d+(?:\.\d{2})?",
     r"\b(?:buy\s+pack|make\s+a\s+top[ -]?up|purchase\s+any\s+pack)\b",
-    r"\b(?:advance|unlock)\b",
     r"\b(?:buy|purchase|spend)\b.{0,45}\b(?:diamonds?|gems?|hammer|attempt)\b",
     r"\b(?:hammer|attempts?)\s*\+\s*\d*\b",
     r"\+\s*(?:hammer|attempts?)\b",
@@ -103,11 +102,19 @@ def parse_stage_number(screen_text: str) -> int | None:
 
 
 def parse_hammer_count(screen_text: str) -> int | None:
-    return parse_owned_counter(screen_text, ("Hammers?", "🔨"))
+    parsed = parse_owned_counter(screen_text, ("Hammers?", "Hammer"))
+    if parsed is not None:
+        return parsed
+    match = re.search(r"🔨\s*[>：:]\s*(\d{1,4})", str(screen_text or ""))
+    return int(match.group(1)) if match else None
 
 
 def parse_key_count(screen_text: str) -> int | None:
-    return parse_owned_counter(screen_text, ("Keys?", "🔑"))
+    parsed = parse_owned_counter(screen_text, ("Keys?", "Key"))
+    if parsed is not None:
+        return parsed
+    match = re.search(r"🔑\s*[>：:]\s*(\d{1,4})", str(screen_text or ""))
+    return int(match.group(1)) if match else None
 
 
 def normalized_event_claims(inspection: dict[str, Any]) -> list[dict[str, Any]]:
@@ -176,13 +183,25 @@ def plan_memory_pair(fingerprints: Iterable[str]) -> list[tuple[int, int]]:
     return [(indexes[0], indexes[1]) for indexes in groups.values()]
 
 
+def tile_signature64(image: Image.Image) -> str:
+    """Combine dHash with a coarse RGB cluster to separate similarly shaped tiles."""
+    crop = image.convert("RGB").resize((8, 8), Image.Resampling.BOX)
+    buckets: dict[tuple[int, int, int], int] = defaultdict(int)
+    for red, green, blue in crop.getdata():
+        key = (red // 64, green // 64, blue // 64)
+        buckets[key] += 1
+    dominant = max(buckets.items(), key=lambda item: item[1])[0]
+    color_code = (dominant[0] << 4) | (dominant[1] << 2) | dominant[2]
+    return dhash64(image) + f"{color_code:02x}"
+
+
 def choose_matching_triple(fingerprints: Iterable[str], tray_count: int, tray_capacity: int = 7) -> tuple[int, int, int] | None:
     """Return only a visible matching triple; isolated additions are never planned."""
     if not 0 <= int(tray_count) <= tray_capacity:
         raise ValueError("Dream Manor tray count is outside the seven-slot limit.")
     groups: dict[str, list[int]] = defaultdict(list)
     for index, value in enumerate(str(x).lower() for x in fingerprints):
-        if re.fullmatch(r"[0-9a-f]{16}", value):
+        if re.fullmatch(r"[0-9a-f]{16}(?:[0-9a-f]{2})?", value):
             groups[value].append(index)
     triples = [indexes[:3] for indexes in groups.values() if len(indexes) >= 3]
     return tuple(triples[0]) if triples else None

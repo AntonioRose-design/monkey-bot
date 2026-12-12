@@ -2169,14 +2169,16 @@ class DirectADBExecutor:
         # visible matching triple, and only with an OCR-confirmed tray count.
         from .event_center_suite import choose_matching_triple, crop_card64, dhash64
         from .vision_detectors import detect_event_card_grid
-        cells = detect_event_card_grid(inspection["image"], rows=5, columns=4)
+        from .event_center_suite import tile_signature64
+        from .vision_detectors import detect_event_tile_regions
+        cells = detect_event_tile_regions(inspection["image"])
         tray_count = parse_tray_count(str(inspection.get("text") or ""))
-        if len(cells) != 20 or tray_count is None:
+        if len(cells) < 3 or tray_count is None:
             return inspection, {
                 "status": "blocked",
-                "reason": "The tile layout and 0–7 tray count were not both verified; no unpaired tile was tapped.",
+                "reason": "A minimum of three consistent board tiles and an OCR-confirmed 0–7 tray count were not both verified.",
             }
-        hashes = [dhash64(crop_card64(inspection["image"], cell)) for cell in cells]
+        hashes = [tile_signature64(crop_card64(inspection["image"], cell)) for cell in cells]
         triple = choose_matching_triple(hashes, tray_count)
         if triple is None:
             free_controls = []
@@ -2190,19 +2192,33 @@ class DirectADBExecutor:
                     instance_id, routine, adb_path, adb_serial, inspection, free_controls[0], taps, stop_event,
                 )
                 return inspection, {"status": "free_recovery_used", "tray_count_before": tray_count}
-            return inspection, {"status": "blocked", "reason": "No verified matching triple was visible; tray unchanged."}
-        # Only click a triple whose three visual fingerprints match exactly.
-        for index in triple:
-            cell = cells[index]
+            return inspection, {"status": "blocked", "reason": "No exact visual triple was present; no unmatched tile was added to the tray."}
+        # Re-detect after every click because a cleared triple changes board geometry.
+        chosen_signature = hashes[triple[0]]
+        clicked = 0
+        for _ in range(3):
+            current_cells = detect_event_tile_regions(inspection["image"])
+            candidate = None
+            for cell in current_cells:
+                signature = tile_signature64(crop_card64(inspection["image"], cell))
+                if signature == chosen_signature:
+                    candidate = cell
+                    break
+            if candidate is None:
+                raise RuntimeError("Dream Manor: matching tile disappeared before its triple was completed.")
             region = {
                 "label": "Dream Manor Matching Tile",
-                "left": cell["left"], "top": cell["top"],
-                "width": cell["width"], "height": cell["height"], "confidence": 100.0,
+                "left": candidate["left"], "top": candidate["top"],
+                "width": candidate["width"], "height": candidate["height"], "confidence": 100.0,
             }
             inspection = self._event_safe_tap(
                 instance_id, routine, adb_path, adb_serial, inspection, region, taps, stop_event,
             )
-        return inspection, {"status": "triple_selected", "triple_indexes": list(triple), "tray_count_before": tray_count}
+            clicked += 1
+            current_tray = parse_tray_count(str(inspection.get("text") or ""))
+            if current_tray is None or current_tray > 7:
+                raise RuntimeError("Dream Manor: tray count became unreadable or exceeded seven slots.")
+        return inspection, {"status": "triple_selected", "tile_clicks": clicked, "tray_count_before": tray_count}
 
     def _run_lucky_gold_egg(
         self, instance_id: str, routine: str, adb_path: str, adb_serial: str,
@@ -2253,6 +2269,26 @@ class DirectADBExecutor:
                 break
         return inspection, {"status": "completed", "hammers_used": cracked, "intro_dismissed": dismissed}
 
+    def _run_lucky_gold_egg_pass(
+        self, instance_id: str, routine: str, adb_path: str, adb_serial: str,
+        inspection: dict, taps: list[dict], stop_event=None,
+    ) -> tuple[dict, dict]:
+        claims = 0
+        visited = []
+        for tab in ("Rewards", "Daily Quests", "Objective"):
+            region = self._best_region(inspection, (tab,))
+            if region is None:
+                continue
+            inspection = self._event_safe_tap(
+                instance_id, routine, adb_path, adb_serial, inspection, region, taps, stop_event,
+            )
+            visited.append(tab)
+            inspection, count = self._claim_event_red_dot_milestones(
+                instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event,
+            )
+            claims += count
+        return inspection, {"status": "completed", "tabs_visited": visited, "claims": claims}
+
     def _run_aggression(
         self, instance_id: str, routine: str, adb_path: str, adb_serial: str,
         inspection: dict, taps: list[dict], stop_event=None,
@@ -2301,6 +2337,7 @@ class DirectADBExecutor:
             "Strike First": self._run_strike_first,
             "Dream Manor": self._run_dream_manor,
             "Lucky Gold Egg": self._run_lucky_gold_egg,
+            "Lucky Gold Egg Pass": self._run_lucky_gold_egg_pass,
             "Aggression": self._run_aggression,
         }
         handler = handlers.get(event_name)

@@ -239,6 +239,69 @@ def detect_pheromone_map_pins(image: Image.Image) -> list[dict[str, Any]]:
     return unique[:80]
 
 
+def detect_event_tile_regions(image: Image.Image) -> list[dict[str, Any]]:
+    """Detect plausible Dream Manor board tiles above the bottom tray.
+
+    No fixed grid is assumed. A candidate set is returned only for compact,
+    near-square cards with a consistent size; controls and the lower tray are
+    excluded by the geometry bounds.
+    """
+    source = _rgb_image(image)
+    try:
+        import cv2
+        import numpy as np
+    except ImportError:
+        return []
+    gray = np.asarray(source.convert("L"), dtype=np.uint8)
+    edges = cv2.Canny(cv2.GaussianBlur(gray, (3, 3), 0), 42, 126)
+    contours, _hierarchy = cv2.findContours(edges, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+    area_total = source.width * source.height
+    found = []
+    for contour in contours:
+        x, y, width, height = cv2.boundingRect(contour)
+        area = width * height
+        ratio = width / max(1, height)
+        if (width < 24 or height < 24 or area < area_total * .001
+                or area > area_total * .055 or not .62 <= ratio <= 1.42):
+            continue
+        if y + height > source.height * .78:
+            continue
+        if x < source.width * .025 or x + width > source.width * .975:
+            continue
+        found.append({
+            "left": int(x), "top": int(y), "width": int(width), "height": int(height),
+            "center_x": x + width / 2, "center_y": y + height / 2,
+            "area": area,
+        })
+    found.sort(key=lambda item: item["area"], reverse=True)
+    unique = []
+    for item in found:
+        if any(
+            abs(item["center_x"] - prior["center_x"]) <= max(6, min(item["width"], prior["width"]) * .22)
+            and abs(item["center_y"] - prior["center_y"]) <= max(6, min(item["height"], prior["height"]) * .22)
+            for prior in unique
+        ):
+            continue
+        unique.append(item)
+    if len(unique) < 3:
+        return []
+    # Reject a noisy contour set rather than turning arbitrary UI boxes into tiles.
+    median_area = float(np.median([item["area"] for item in unique]))
+    consistent = [
+        item for item in unique
+        if median_area * .48 <= item["area"] <= median_area * 1.85
+    ]
+    if len(consistent) < 3 or len(consistent) > 50:
+        return []
+    heights = [item["height"] for item in consistent]
+    if max(heights) > min(heights) * 1.65:
+        return []
+    return [
+        {key: item[key] for key in ("left", "top", "width", "height")}
+        for item in sorted(consistent, key=lambda item: (item["top"], item["left"]))
+    ]
+
+
 def detect_event_card_grid(
     image: Image.Image, *, rows: int = 5, columns: int = 4,
 ) -> list[dict[str, Any]]:
