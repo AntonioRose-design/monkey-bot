@@ -300,9 +300,13 @@ def is_hard_blocked_game_action(value: str, context: str = "") -> bool:
     if normalized in blocked:
         return True
     # Only the Lure Trap unlock is blocked; active Lure Trap rally Join remains valid.
-    if normalized == "unlock" and re.search(r"lure\s*trap", combined, re.IGNORECASE):
+    if normalized == "unlock" and re.search(r"(?:lure\s*trap.{0,32}unlock|unlock.{0,32}lure\s*trap)", combined, re.IGNORECASE):
         return True
-    if re.search(r"\b(?:start|begin|launch)\s+nest\s+defense\b", combined, re.IGNORECASE):
+    if re.search(
+        r"(?:\b(?:start|begin|launch)\s+nest\s+defense\b|"
+        r"\bnest\s+defense\b.{0,32}\b(?:start|begin|launch)\b)",
+        combined, re.IGNORECASE,
+    ):
         return True
     return False
 
