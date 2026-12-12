@@ -29,7 +29,7 @@ EVENT_MODULE_NAMES = tuple(event for events in EVENT_MODULES_BY_TAB.values() for
 SAFE_EVENT_CLAIM_LABELS = ("Claim All", "Claim More", "Claim")
 BLOCKED_EVENT_LABELS = frozenset({
     "Advance", "Buy Pack", "Buy", "Purchase", "Unlock", "Top Up",
-    "Make a top-up", "Purchase any pack", "Buy & Use", "Confirm", "Go",
+    "Make a top-up", "Purchase any pack", "Buy & Use", "Confirm", "Go", "+", "＋", "Plus",
 })
 EVENT_PAID_SURFACE_PATTERNS = (
     r"\b(?:buy|purchase|spend)\b.{0,45}\b(?:diamonds?|gems?|hammer|attempt)\b",
@@ -101,7 +101,7 @@ def parse_owned_counter(screen_text: str, names: Iterable[str]) -> int | None:
 
 def parse_cookie_coordinates(screen_text: str) -> tuple[int, int] | None:
     match = re.search(
-        r"\bCookie\s+Coordinates?\s*[:：]?\s*\(?\s*(\d{1,4})\s*[,，]\s*(\d{1,4})\s*\)?",
+        r"\bCookie\s+Coordinates?\s*[:：]?\s*\(?\s*(\d{1,5})\s*[,，]\s*(\d{1,5})\s*\)?",
         str(screen_text or ""), re.IGNORECASE,
     )
     if not match:
@@ -226,7 +226,8 @@ def parse_tray_count(screen_text: str) -> int | None:
     for pattern in (r"\b(?:tray|slots?)\s*[:：]?\s*(\d)\s*/\s*7\b", r"\b(\d)\s*/\s*7\s*(?:tray|slots?)\b"):
         match = re.search(pattern, text, re.IGNORECASE)
         if match:
-            return int(match.group(1))
+            value = int(match.group(1))
+            return value if 0 <= value <= 7 else None
     return None
 
 
