@@ -357,8 +357,16 @@ def allocate_bazaar_transport(
         available = max(0, balance - floor)
         # Conservatively reserve the fee in the same resource, so no resource can
         # end below its floor even if the game deducts that fee from this row.
-        fee_ratio = 1.0 + float(fee_percent) / 100.0
-        max_payload = math.floor(available / fee_ratio)
+        fee_rate = float(fee_percent)
+        low, high, max_payload = 0, available, 0
+        while low <= high:
+            candidate = (low + high) // 2
+            fee_cost = math.ceil(candidate * fee_rate / 100.0)
+            if candidate + fee_cost <= available:
+                max_payload = candidate
+                low = candidate + 1
+            else:
+                high = candidate - 1
         amount = min(max_payload, remaining_cap)
         allocations[resource] = max(0, amount)
         remaining_cap -= allocations[resource]
@@ -376,7 +384,7 @@ def honor_level_requirements_met(inspection: dict) -> bool:
     ):
         return False
     building = re.search(
-        r"(?:Building\s+Level|Required\s+Building\s+Level|Level\s+Requirement)\s*[:：]?\s*"
+        r"(?:Building\s+(?:Level|Lv\.?)|Required\s+Building\s+(?:Level|Lv\.?)|Level\s+Requirement)\s*[:：]?\s*"
         r"([0-9][0-9,]*)\s*/\s*([0-9][0-9,]*)",
         text, re.IGNORECASE,
     )
@@ -2337,7 +2345,6 @@ class DirectADBExecutor:
         if not re.search(re.escape(target), str(inspection.get("text") or ""), re.IGNORECASE):
             raise RuntimeError("Supply Caravan: selected destination name is not visible after opening transport amounts.")
 
-        from .gameplay_suite import allocate_bazaar_transport
         allocations = allocate_bazaar_transport(balances, floors, cap, fee)
         if not any(allocations.values()):
             return {
