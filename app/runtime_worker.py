@@ -642,10 +642,13 @@ class DirectADBExecutor:
 
     def _brain_preflight(self, instance_id: str, adb_path: str, adb_serial: str, routine_key: str) -> None:
         """Recover unexpected/unknown menus before handing control to a routine."""
-        # These two routines have their own strict OCR navigation and paid-control
-        # filtering; the graph's generic modal block would reject safe free taps
-        # merely because Quick Complete / Speed Up Now are visible in the background.
-        if routine_key in {"evolution_cave_legacy", "evolution_cave_odyssey"}:
+        # These routines use purpose-built OCR state machines for their
+        # building menus, card states, balances and paid-action exclusions.
+        if routine_key in {
+            "snail", "heal_wounded", "dark_cavern", "honey_jar",
+            "merchant", "resource_output_boost", "evolution_cave_legacy",
+            "evolution_cave_odyssey",
+        }:
             return
         from .ui_brain import NODE_NAMES, brain, traceback_to_nest, navigate_to
         target_nodes = {
@@ -2333,8 +2336,10 @@ class DirectADBExecutor:
                 rules=rules,
             )
         if routine_key in {"adventure","hatch_special_ants","mechanical_workshop",
-                           "insect_farm","mantis_gathering",
-                           "evolution_cave_legacy","evolution_cave_odyssey"}:
+                           "insect_farm","mantis_gathering","snail",
+                           "heal_wounded","dark_cavern","honey_jar","merchant",
+                           "resource_output_boost","evolution_cave_legacy",
+                           "evolution_cave_odyssey"}:
             from .gameplay_suite import execute_gameplay_routine
             return execute_gameplay_routine(
                 self,routine_key,instance,options,adb_path,adb_serial,stop_event,has_diamond_purchase_prompt,
