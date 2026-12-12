@@ -112,6 +112,20 @@ CREATE TABLE IF NOT EXISTS automation_tasks (
 );
 CREATE INDEX IF NOT EXISTS automation_tasks_queue ON automation_tasks(status,available_at,created_at);
 CREATE INDEX IF NOT EXISTS automation_tasks_nest ON automation_tasks(nest_id,routine_key,created_at DESC);
+CREATE TABLE IF NOT EXISTS instance_routine_status (
+ instance_id TEXT NOT NULL REFERENCES android_instances(id) ON DELETE CASCADE,
+ routine_key TEXT NOT NULL,
+ nest_id TEXT NOT NULL,
+ status TEXT NOT NULL CHECK(status IN ('queued','running','completed','blocked','failed')),
+ message TEXT NOT NULL DEFAULT '',
+ started_at TEXT,
+ finished_at TEXT,
+ cooldown_until TEXT,
+ updated_at TEXT NOT NULL,
+ PRIMARY KEY(instance_id,routine_key)
+);
+CREATE INDEX IF NOT EXISTS instance_routine_status_updated
+ ON instance_routine_status(instance_id,updated_at DESC);
 CREATE TABLE IF NOT EXISTS host_metrics (
  host_id TEXT PRIMARY KEY REFERENCES compute_hosts(id) ON DELETE CASCADE,
  cpu_percent REAL CHECK(cpu_percent IS NULL OR (cpu_percent >= 0 AND cpu_percent <= 100)),
