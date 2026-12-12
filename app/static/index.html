@@ -1183,8 +1183,8 @@ async function refreshRoutineStatuses(){
   const statuses=data.statuses||{};
   document.querySelectorAll('[data-routine-status]').forEach(function(pill){
    const view=routineStatusView(statuses[pill.dataset.routineStatus]);
-   pill.textContent=view.label;p ill;
-   pill.title=view.title;p ill;
+   pill.textContent=view.label;
+   pill.title=view.title;
    pill.className='routine-status-pill '+view.state;
   });
  }catch(error){}
