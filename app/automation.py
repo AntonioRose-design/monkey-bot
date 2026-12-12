@@ -849,13 +849,16 @@ def clone_routine_settings(payload:RoutineCloneInput):
                 raise HTTPException(422,"The source nest cannot also be a clone destination.")
             target_records.append((target_id,target_key,target_account))
         summary={
+            # Keep the original slot-level response keys for existing clients;
+            # character-aware clients additionally use the *_nest_id fields.
+            "source_instance_id":payload.source_instance_id,
             "source_nest_id":source_id,
             "source_nest":source["nest_label"],
             "routine_count":len(source["routines"]),
             "priority_count":len(source["routine_order"]),
             "execution_rules_included":True,
             "target_count":len(target_records),
-            "targets":[{"nest_id":item[0],"nest_label":item[2]["label"]} for item in target_records],
+            "targets":[{"instance_id":item[0],"nest_id":item[0],"nest_label":item[2]["label"]} for item in target_records],
             "confirmation_required":not payload.confirmed,
         }
         if not payload.confirmed:
@@ -877,6 +880,7 @@ def clone_routine_settings(payload:RoutineCloneInput):
         for target_id,target_key,target_account in target_records:
             cloned=_persist_routine_profile(db,target_key,target_account,update)
             updated.append({
+                "instance_id":target_id,
                 "nest_id":target_id,
                 "nest_label":cloned["nest_label"],
                 "routine_count":cloned["routine_count"],
