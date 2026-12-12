@@ -14,13 +14,14 @@ from PIL import Image
 
 from .database import connect
 from .emulator_scanner import (
-    ANT_LEGION_PACKAGE,
     capture_ldplayer_screen,
     resolve_ldplayer_adb_serial,
 )
 from .execution_logs import record_execution_log
 from .process_utils import run_hidden
 from .ui_brain import dhash, hamming_distance
+
+ANT_LEGION_PACKAGE = "com.global.antgame"
 
 LAUNCHER_PACKAGES = (
     "com.android.launcher",
