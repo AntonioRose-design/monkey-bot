@@ -10,6 +10,8 @@ from app.beta_auth import (
     SESSION_TTL_SECONDS,
     issue_session_token,
     verify_session_token,
+    _oauth_state_cookie,
+    _verify_oauth_state_cookie,
 )
 from app.main import app
 
@@ -28,6 +30,7 @@ class BetaAuthTests(unittest.TestCase):
                 "DISCORD_CLIENT_ID",
                 "DISCORD_CLIENT_SECRET",
                 "DISCORD_REDIRECT_URI",
+                "MONKEY_BOT_AUTH_ALLOWED_REDIRECTS",
             )
         }
         os.environ["MONKEY_BOT_DB"] = str(Path(self.temp.name) / "beta-auth.sqlite3")
@@ -37,6 +40,7 @@ class BetaAuthTests(unittest.TestCase):
         os.environ["MONKEY_BOT_BETA_ACCESS_KEY"] = "test-beta-key"
         for key in ("DISCORD_CLIENT_ID", "DISCORD_CLIENT_SECRET", "DISCORD_REDIRECT_URI"):
             os.environ.pop(key, None)
+        os.environ["MONKEY_BOT_AUTH_ALLOWED_REDIRECTS"] = "https://accountmaster.pages.dev"
         self.context = TestClient(app)
         self.client = self.context.__enter__()
 
@@ -80,6 +84,32 @@ class BetaAuthTests(unittest.TestCase):
             token, _ = issue_session_token("beta-access", "beta")
         with patch("app.beta_auth.time.time", return_value=1000 + SESSION_TTL_SECONDS + 1):
             self.assertIsNone(verify_session_token(token))
+
+    def test_oauth_return_state_is_signed_and_rejects_tampering(self):
+        cookie = _oauth_state_cookie("random-state", "https://accountmaster.pages.dev/")
+        self.assertEqual(
+            _verify_oauth_state_cookie(cookie, "random-state"),
+            "https://accountmaster.pages.dev/",
+        )
+        self.assertIsNone(_verify_oauth_state_cookie(cookie + "x", "random-state"))
+        self.assertIsNone(_verify_oauth_state_cookie(cookie, "different-state"))
+
+    def test_discord_return_to_requires_configured_origin_allowlist(self):
+        os.environ["DISCORD_CLIENT_ID"] = "client-id"
+        os.environ["DISCORD_CLIENT_SECRET"] = "client-secret"
+        os.environ["DISCORD_REDIRECT_URI"] = "https://monkeybot.example/api/auth/discord/callback"
+        blocked = self.client.get(
+            "/api/auth/discord/start?return_to=https%3A%2F%2Fevil.example%2F",
+            follow_redirects=False,
+        )
+        self.assertEqual(blocked.status_code, 403)
+        allowed = self.client.get(
+            "/api/auth/discord/start?return_to=https%3A%2F%2Faccountmaster.pages.dev%2F",
+            follow_redirects=False,
+        )
+        self.assertEqual(allowed.status_code, 302)
+        self.assertIn("discord.com/oauth2/authorize", allowed.headers["location"])
+        self.assertIn("monkeybot_oauth_state=", allowed.headers["set-cookie"])
 
     def test_discord_option_only_appears_when_all_oauth_credentials_exist(self):
         response = self.client.get("/api/auth/options")
