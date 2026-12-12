@@ -25,12 +25,32 @@ from app.gameplay_suite import (
     parse_owned_boost_item_count,
     parse_honey_jar_diamonds,
     parse_honey_jar_amount,
+    parse_owned_vip_points,
+    _equipment_materials_are_sufficient,
     reserve_floor_violations,
     select_owned_shield,
 )
 
 
 class GameplaySuiteParsingTests(unittest.TestCase):
+    def test_owned_vip_points_require_explicit_count_and_equipment_materials_fail_closed(self):
+        self.assertEqual(parse_owned_vip_points("VIP Points: 4"), 4)
+        self.assertEqual(parse_owned_vip_points("Owned VIP Points: 12"), 12)
+        self.assertIsNone(parse_owned_vip_points("VIP Points unavailable"))
+        image = Image.new("RGB", (100, 100), (0, 0, 0))
+        self.assertTrue(_equipment_materials_are_sufficient({
+            "text": "Gear materials 200/200", "image": image, "regions": [],
+        }))
+        self.assertFalse(_equipment_materials_are_sufficient({
+            "text": "Gear materials 2/200", "image": image, "regions": [],
+        }))
+        self.assertFalse(_equipment_materials_are_sufficient({
+            "text": "Gene materials not reached", "image": image, "regions": [],
+        }))
+        self.assertFalse(_equipment_materials_are_sufficient({
+            "text": "Upgrade", "image": image, "regions": [],
+        }))
+
     def test_merchant_prices_reject_diamond_or_mixed_currency_rows(self):
         self.assertEqual(parse_merchant_resource_price("1,200 Food"), ("Food", 1200))
         self.assertEqual(parse_merchant_resource_price("Leaf 2K"), ("Leaf", 2000))
