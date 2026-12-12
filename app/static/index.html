@@ -349,7 +349,7 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
 
   <section class="column center">
    <article class="panel">
-    <div class="panel-head"><div><span class="upper">02 • MonkeyBot Matrix</span><h2>Script Rules & Automation Profile</h2><p id="profileSubtitle">Select a running fleet slot and linked nest account.</p></div><div class="panel-tools"><span class="tag goldtag" id="routineCount">36 ROUTINES</span><button type="button" id="cloneSettingsSelected">Clone Settings to Selected Nests</button></div></div>
+    <div class="panel-head"><div><span class="upper">02 • MonkeyBot Matrix</span><h2>Script Rules & Automation Profile</h2><p id="profileSubtitle">Select a running fleet slot and linked nest account.</p></div><div class="panel-tools"><span class="tag goldtag" id="routineCount">39 ROUTINES</span><button type="button" id="cloneSettingsSelected">Clone Settings to Selected Nests</button></div></div>
     <div class="panel-body">
      <div class="selected-bar"><strong id="selectedSlotLabel">No slot selected</strong><span class="tag" id="selectedSlotState">STANDBY</span></div>
      <div class="nest-row"><select id="nestSelect"><option value="">Select a nest account</option></select><button class="primary" id="linkNest">Link Nest</button></div>
@@ -357,7 +357,7 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
      <div id="matrixPane" style="margin-top:9px">
       <div class="preset-bar"><span class="upper">Farm Preset</span><select id="farmPresetSelect"><option value="">Select a Farm Command preset</option></select><button type="button" class="primary" id="applyFarmPreset">Apply Preset</button><button type="button" id="saveCustomFarmPreset">Save Custom Preset</button></div>
       <div class="matrix-order-tools"><span>Priority order • drag ⋮⋮ or use row controls</span><div><button type="button" id="sortEnabledTop">Sort Enabled to Top</button><button type="button" id="saveGlobalOrder">Save as Global Default</button></div></div>
-      <div id="routineList" class="routine-list"><div class="empty">Select any fleet slot to load its 36 routine profiles.</div></div>
+      <div id="routineList" class="routine-list"><div class="empty">Select any fleet slot to load its 39 routine profiles.</div></div>
      </div>
      <div id="rulesPane" class="hidden" style="margin-top:9px">
       <div class="matrix-order-tools"><span>Global rules apply to profiles without local overrides.</span><div><button type="button" id="saveGlobalRules">Save Rules as Global Defaults</button></div></div>
@@ -478,7 +478,7 @@ let characterRosterByInstance={};
 let selectedCharacterId=null;
 const characterCloneSelection=new Set();
 const expandedCharacterRosters=new Set();
-const lockedOptions=new Set(['free_hatchery_only','block_diamond_spend','healing_pool_only','claim_available_only','claim_free_rewards_only','respect_daily_cap','block_paid_actions','avoid_premium_purchases','verified_answer_lookup_only','require_human_confirmation','collection_tile_guard','skip_occupied_tiles','exchange_shop_free_token_only','claim_milestone_chests','skip_buy_box','collect_free_checkins_only','require_resource_precheck','block_diamond_instant_upgrade','auto_follow_queen_prerequisites','unlocked_preset_only','use_free_actions_only','prefer_empty_tiles','block_occupied_limbs','inventory_shields_only','skip_if_outbound_combat_or_scout','avoid_diamond_spend','free_refresh_only','require_loot_requirements','require_all_seven_map_shards','skip_animation','skip_treasure_animation']);
+const lockedOptions=new Set(['free_hatchery_only','block_diamond_spend','healing_pool_only','claim_available_only','claim_free_rewards_only','respect_daily_cap','block_paid_actions','avoid_premium_purchases','verified_answer_lookup_only','require_human_confirmation','collection_tile_guard','skip_occupied_tiles','exchange_shop_free_token_only','claim_milestone_chests','skip_buy_box','collect_free_checkins_only','require_resource_precheck','block_diamond_instant_upgrade','auto_follow_queen_prerequisites','unlocked_preset_only','use_free_actions_only','prefer_empty_tiles','block_occupied_limbs','inventory_shields_only','skip_if_outbound_combat_or_scout','avoid_diamond_spend','free_refresh_only','claim_foster_milestones','help_alliance_after_heal','skip_checkbox_required','npc_army_only','clear_completed_trials','repeat_victory_floors','block_svip_card','boost_item_only','require_loot_requirements','require_all_seven_map_shards','skip_animation','skip_treasure_animation']);
 
 function toast(message){const box=byId('toast');box.textContent=message;box.style.display='block';clearTimeout(toast.timer);toast.timer=setTimeout(function(){box.style.display='none'},5000)}
 async function api(path,options){
@@ -653,7 +653,7 @@ async function refreshFleet(){
  byId('fleetTotal').textContent=instances.length;
  byId('fleetRunning').textContent=instances.filter(isRunning).length;
  byId('fleetBots').textContent=instances.filter(function(item){return item.bot_enabled}).length;
- byId('routineCount').textContent='36 ROUTINES';
+ byId('routineCount').textContent='39 ROUTINES';
 }
 function formatDuration(seconds){
  if(seconds===null||seconds===undefined||!Number.isFinite(Number(seconds)))return '—';
@@ -759,7 +759,7 @@ function renderNestControls(){
   if(key!==profileKey)loadProfile().catch(function(e){profileKey='';toast('Profile: '+e.message)});
  }else{
   profileKey='';profile=null;
-  byId('routineList').innerHTML='<div class="empty">Select a fleet slot to load its 36 routine profiles.</div>';
+  byId('routineList').innerHTML='<div class="empty">Select a fleet slot to load its 39 routine profiles.</div>';
   byId('executionRules').innerHTML='<div class="empty">Select a fleet slot to load its Script Rules & Sleep settings.</div>';
  }
 }
@@ -882,6 +882,7 @@ const selectOptions={
  march_formation_preset:['Preset 1','Preset 2','Preset 3','Preset 4','Auto-Fill'],
  insect_quality:['All','Common','Rare','Epic','Mythic'],
  insect_unit:['All','Civil','Melee','Ranged','Haste'],
+ deposit_term:['1-day (7%)','7-day (7%)','14-day (20%)','30-day (50%)'],
  preferred_egg_duration:['2h','4h','8h'],
  max_marches:[1,2,3,4,5],
  building_priority:buildingUpgradeChoices,
@@ -925,6 +926,32 @@ const optionLabels={
  preferred_egg_duration:'Preferred owned egg duration',
  visit_helps:'Visit Alliance / Recent for daily egg help',
  max_visit_helps:'Maximum daily Visit helps (1–50)',
+ use_foster_organ:'Use Snail Foster Organ when Free is available',
+ use_foster_fruit:'Allow owned Foster Fruit for Foster 1x',
+ claim_foster_milestones:'Claim unlocked Foster Organ milestones (50 / 100 / 200 / 300) • LOCKED',
+ help_alliance_after_heal:'Tap Alliance Help after Healing Pool starts • LOCKED',
+ skip_checkbox_required:'Require Skip checked before Dark Cavern Attack • LOCKED',
+ npc_army_only:'Dispatch NPC Army only • LOCKED',
+ clear_completed_trials:'Clear active 100/100 trials • LOCKED',
+ repeat_victory_floors:'Repeat floors on VICTORY until LOSE • LOCKED',
+ max_floors_per_trial:'Safety cap per Dark Cavern trial (1–50)',
+ deposit_enabled:'Enable automatic Honey Jar deposits (opt-in)',
+ deposit_term:'Honey Jar deposit term',
+ deposit_amount:'Honey Jar amount (1,000–1,500 Diamonds)',
+ min_diamond_safety_reserve:'Minimum Diamonds to keep in reserve',
+ claim_matured_deposit:'Claim matured Honey Jar principal + interest • LOCKED',
+ block_svip_card:'Always block / close SVIP purchase cards • LOCKED',
+ buy_all_resource_priced_speedups:'Buy resource-priced Merchant Speedups',
+ buy_resource_for_resource_trades:'Buy Merchant resource-for-resource trades',
+ min_resource_reserve_floor:'Minimum remaining reserve per resource',
+ max_exchanges_per_run:'Maximum Merchant exchanges per run (1–50)',
+ food_depot_enabled:'Boost Food Depot output',
+ leaf_pile_enabled:'Boost Leaf Pile output',
+ juicy_root_enabled:'Boost Juicy Root output',
+ fungus_farm_enabled:'Boost Fungus Farm output',
+ boost_item_only:'Use owned boost items only; no Diamonds • LOCKED',
+ min_owned_boost_items:'Minimum owned boost items required (1)',
+ block_diamond_spend:'Block all Diamond boost purchases • LOCKED',
  inventory_shields_only:'Use only owned shield inventory items • LOCKED',
  skip_if_outbound_combat_or_scout:'Skip while outbound combat/scout march exists • LOCKED',
  block_occupied_limbs:'Never deploy on occupied Mantis limbs • LOCKED',
@@ -1015,8 +1042,8 @@ function optionControl(routine,key,value){
  if(selectOptions[key])return '<label class="option">'+esc(label)+' <select data-option="'+esc(key)+'">'+selectOptions[key].map(function(choice){return '<option value="'+esc(choice)+'" '+(String(choice)===String(value)?'selected':'')+'>'+esc(choice)+'</option>'}).join('')+'</select></label>';
  if(typeof value==='string')return '<label class="option">'+esc(label)+' <input type="text" data-option="'+esc(key)+'" maxlength="120" value="'+esc(value)+'" placeholder="'+esc(key==='target_main_nest_coords'?'X,Y':'Enter main nest name')+'" '+(locked?'disabled':'')+'></label>';
  if(typeof value==='number'){
-  const min=key==='preferred_tile_level'||key==='min_mantis_level'||key==='max_mantis_level'||key==='predator_level'||key==='predator_nest_level'?1:(key==='minimum_ocr_confidence'?(routine.routine_key==='in_game_quiz'?0.8:0.5):(key==='max_daily_coin_spend'||key==='stamina_reserve_floor'?0:1));
-  const maxByKey={preferred_tile_level:7,min_mantis_level:10,max_mantis_level:10,mantis_cave_floor:10,predator_level:50,predator_nest_level:60,minimum_ocr_confidence:1,auto_shield_below_minutes:1440,max_daily_coin_spend:100000,stamina_reserve_floor:200,max_ally_assists:5,max_loot_level:4,max_visit_helps:50,basic_free_hatches:5,regal_free_hatches:1,superior_free_hatches:1};
+  const min=key==='preferred_tile_level'||key==='min_mantis_level'||key==='max_mantis_level'||key==='predator_level'||key==='predator_nest_level'||key==='max_floors_per_trial'||key==='max_exchanges_per_run'||key==='min_owned_boost_items'?1:(key==='minimum_ocr_confidence'?(routine.routine_key==='in_game_quiz'?0.8:0.5):(key==='max_daily_coin_spend'||key==='stamina_reserve_floor'||key==='min_resource_reserve_floor'||key==='min_diamond_safety_reserve'?0:(key==='deposit_amount'?1000:1)));
+  const maxByKey={preferred_tile_level:7,min_mantis_level:10,max_mantis_level:10,mantis_cave_floor:10,predator_level:50,predator_nest_level:60,minimum_ocr_confidence:1,auto_shield_below_minutes:1440,max_daily_coin_spend:100000,stamina_reserve_floor:200,max_ally_assists:5,max_loot_level:4,max_visit_helps:50,basic_free_hatches:5,regal_free_hatches:1,superior_free_hatches:1,max_floors_per_trial:50,max_exchanges_per_run:50,min_owned_boost_items:1,deposit_amount:1500,min_diamond_safety_reserve:1000000000,min_resource_reserve_floor:1000000000000};
   const max=Object.prototype.hasOwnProperty.call(maxByKey,key)?maxByKey[key]:100;
   const step=key==='minimum_ocr_confidence'?.05:1;
   return '<label class="option">'+esc(label)+' <input type="number" data-option="'+esc(key)+'" min="'+min+'" max="'+max+'" step="'+step+'" value="'+esc(value)+'" '+(locked?'disabled':'')+'></label>';
