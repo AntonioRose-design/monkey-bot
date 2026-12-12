@@ -53,6 +53,7 @@ class CharacterOCRTests(unittest.TestCase):
         image = Image.new("RGB", (480, 420), (15, 18, 24))
         draw = ImageDraw.Draw(image)
         draw.rectangle((7, 105, 10, 108), fill=(40, 220, 90))
+        draw.rectangle((450, 245, 453, 248), fill=(40, 220, 90))
 
         result = parse_character_cards(data, image.width, image.height, image)
         self.assertTrue(result["has_new_character"])
@@ -65,7 +66,7 @@ class CharacterOCRTests(unittest.TestCase):
             ],
         )
         self.assertTrue(result["cards"][0]["is_active"])
-        self.assertFalse(result["cards"][1]["is_active"])
+        self.assertTrue(result["cards"][1]["is_active"])
         self.assertNotIn("New Character", [card["character_name"] for card in result["cards"]])
 
     def test_character_identity_is_stable_across_rescans(self):
