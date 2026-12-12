@@ -1647,8 +1647,9 @@ class DirectADBExecutor:
     def _execute_pre_sleep_shield_check(
         self, task: dict, instance: dict, options: dict,
         adb_path: str, adb_serial: str,
+        routine_label: str = "Pre-Sleep Shield Check",
     ) -> dict:
-        """Read-only bedtime shield verification; never spends Diamonds or taps."""
+        """Read-only shield verification; never spends Diamonds or taps."""
         instance_id=str(instance["id"])
         inspection=self._capture_inspection(instance_id,adb_path,adb_serial)
         text=str(inspection.get("text") or "")
@@ -1665,10 +1666,10 @@ class DirectADBExecutor:
             raise RuntimeError("Pre-sleep Shield Check could not read the visible shield timer.")
         minutes=remaining//60
         level="WARN" if remaining<=15*60 else "SUCCESS"
-        record_execution_log(instance_id,"Pre-Sleep Shield Check",level,
+        record_execution_log(instance_id,routine_label,level,
             f"Read-only shield check verified {minutes} minute(s) remaining. No control was tapped and no Diamonds were spent.")
         return {
-            "executor":"windows_adb_pre_sleep_shield_check",
+            "executor":"windows_adb_shield_watch",
             "verified":True,
             "shield_seconds_remaining":remaining,
             "tap_count":0,
@@ -1821,8 +1822,11 @@ class DirectADBExecutor:
             task_payload=json.loads(task.get("payload_json") or "{}")
         except (ValueError,TypeError):
             task_payload={}
-        if routine_key=="shield" and task_payload.get("source")=="pre_sleep_sweep":
-            return self._execute_pre_sleep_shield_check(task,instance,options,adb_path,adb_serial)
+        if routine_key=="shield":
+            label="Pre-Sleep Shield Check" if task_payload.get("source")=="pre_sleep_sweep" else "Shield Watch"
+            return self._execute_pre_sleep_shield_check(
+                task,instance,options,adb_path,adb_serial,routine_label=label,
+            )
         if routine_key == "daily_quest":
             return self._execute_daily_quest(task, instance, options, stop_event, adb_path, adb_serial)
         if routine_key == "train_ants":
