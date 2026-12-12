@@ -77,7 +77,7 @@ CATALOG={
 "heal_wounded":("Heal Wounded","Ants & Troops",{"healing_pool_only":True,"block_diamond_spend":True}),
 "daisy":("Daisy","Ants & Troops",{"claim_free_rewards_only":True,"daisy_resource":"Food"}),
 "snail":("Snail","Ants & Troops",{"claim_available_only":True,"avoid_premium_purchases":True,"feed_food":True,"give_water":True,"sun_bask":True}),
-"peanut":("Peanut","Ants & Troops",{"claim_free_rewards_only":True,"block_paid_actions":True,"water_back_visitors_daily":False}),
+"peanut":("Peanut","Ants & Troops",{"claim_free_rewards_only":True,"block_paid_actions":True,"water_back_visitors_daily":True,"free_water_harvest_enabled":True}),
 "pheromone":("Pheromone","Ants & Troops",{"claim_free_rewards_only":True,"respect_daily_cap":True}),
 "gather_resources":("Gather Resources","World Map & Combat",{"collection_tile_guard":True,"skip_occupied_tiles":True,"preferred_tile_level":1,"resource_food_enabled":True,"resource_leaf_enabled":True,"resource_water_enabled":True,"resource_fungus_enabled":True,"max_marches":1}),
 "collect_resources":("Collect Resources","World Map & Combat",{"claim_available_only":True}),
