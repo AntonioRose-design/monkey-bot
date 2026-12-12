@@ -40,7 +40,7 @@ class VisionDetectorTests(unittest.TestCase):
         self.assertLess(pins[0]["center_x"], 500)
 
     def test_event_card_detector_requires_an_exact_4x5_rectangle_grid(self):
-        image = Image.new("RGB", (640, 540), (20, 25, 35))
+        image = Image.new("RGB", (640, 700), (20, 25, 35))
         draw = ImageDraw.Draw(image)
         for row in range(5):
             for col in range(4):

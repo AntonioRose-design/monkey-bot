@@ -2058,14 +2058,8 @@ class DirectADBExecutor:
                 raise RuntimeError("Bug Flipper: a flipped card still matches the face-down back; refusing to cache an unreadable reveal.")
             prior = cache.get(fingerprint)
             if prior is not None and prior != index and prior not in matched:
-                prior_cell = cells[prior]
-                prior_region = {
-                    "label": "Event Card Match", "left": prior_cell["left"], "top": prior_cell["top"],
-                    "width": prior_cell["width"], "height": prior_cell["height"], "confidence": 100.0,
-                }
-                inspection = self._event_safe_tap(
-                    instance_id, routine, adb_path, adb_serial, inspection, prior_region, taps, stop_event,
-                )
+                # The second reveal completes the pair. Re-tapping the first
+                # revealed card could turn it face-down and undo the match.
                 matched.update((prior, index))
                 cache.pop(fingerprint, None)
                 pairs += 1
@@ -2223,16 +2217,10 @@ class DirectADBExecutor:
                             recovered += 1
                             continue
                     break
-                chosen_signature = hashes[triple[0]]
                 selected = 0
-                for _ in range(3):
-                    current_cells = detect_event_tile_regions(inspection["image"])
-                    candidate = next((
-                        cell for cell in current_cells
-                        if tile_signature64(crop_card64(inspection["image"], cell)) == chosen_signature
-                    ), None)
-                    if candidate is None:
-                        raise RuntimeError("Dream Manor: matching tile disappeared before the triple was completed.")
+                # A tile's selection highlight changes its fingerprint, so use
+                # the three verified initial positions for this single triple.
+                for candidate in (cells[index] for index in triple):
                     region = {
                         "label": "Dream Manor Matching Tile",
                         "left": candidate["left"], "top": candidate["top"],
