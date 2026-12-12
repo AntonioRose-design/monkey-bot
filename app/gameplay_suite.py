@@ -288,6 +288,26 @@ def execute_shield_inventory(executor, instance, options, adb_path, adb_serial, 
             "shield_seconds_remaining": renewed, "diamond_spend": 0, "taps": taps}
 
 
+def _wheat_balance(screen_text: str) -> int | None:
+    text = str(screen_text or "")
+    match = re.search(r"\bWheat(?:\s+Balance)?\s*[:：]?\s*([0-9][0-9,]*)\b", text, re.IGNORECASE)
+    if not match:
+        return None
+    try:
+        return int(match.group(1).replace(",", ""))
+    except ValueError:
+        return None
+
+
+def _wheat_price_verified(screen_text: str, item: str, price: int) -> bool:
+    text = str(screen_text or "")
+    amount = f"{price:,}"
+    return bool(
+        re.search(rf"{re.escape(item)}.{{0,45}}{re.escape(amount)}\s*Wheat", text, re.IGNORECASE)
+        or re.search(rf"{re.escape(amount)}\s*Wheat.{{0,45}}{re.escape(item)}", text, re.IGNORECASE)
+    )
+
+
 def execute_adventure(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard):
     instance_id = str(instance["id"]); routine = "Adventure"; taps = []
     inspection = executor._navigate_to_building(
@@ -301,29 +321,68 @@ def execute_adventure(executor, instance, options, adb_path, adb_serial, stop_ev
             claim = executor._best_region(inspection, ("Claim",))
             if claim is not None and not diamond_guard(_text(inspection)):
                 inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, claim, taps, stop_event)
-    if options.get("claim_exchange_free_speedup") is True:
+    if options.get("claim_exchange_free_speedup") is True or options.get("buy_regal_egg_with_wheat") is True or options.get("buy_superior_egg_with_wheat") is True:
         shop = executor._best_region(inspection, ("Adventure Exchange Shop", "Exchange Shop"))
         if shop is not None:
             inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, shop, taps, stop_event)
-            speed = executor._find_same_row_action(
-                inspection, ("10-min Speed ↑", "10 min Speed ↑", "10-minute Speed ↑", "Speed ↑"),
-                ("Free",),
-            )
-            if speed is not None and re.search(r"Remaining\s*:\s*1\b|1\s*remaining", _text(inspection), re.IGNORECASE):
-                inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, speed, taps, stop_event)
+            _safe(executor, inspection, diamond_guard, routine)
+            if options.get("claim_exchange_free_speedup") is True:
+                speed = executor._find_same_row_action(
+                    inspection, ("10-min Speed ↑", "10 min Speed ↑", "10-minute Speed ↑", "Speed ↑"),
+                    ("Free",),
+                )
+                if speed is not None and re.search(r"Remaining\s*:\s*1\b|1\s*remaining", _text(inspection), re.IGNORECASE):
+                    inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, speed, taps, stop_event)
+            # Optional egg purchases are wheat-only and require both a readable balance
+            # and the exact item/price row. No premium-currency prompt is ever accepted.
+            balance = _wheat_balance(_text(inspection))
+            for enabled_key, item, price in (
+                ("buy_regal_egg_with_wheat", "Regal Egg", 1000),
+                ("buy_superior_egg_with_wheat", "Superior Egg", 2500),
+            ):
+                if options.get(enabled_key) is not True:
+                    continue
+                text = _text(inspection)
+                _safe(executor, inspection, diamond_guard, routine)
+                if balance is None or balance < price or not _wheat_price_verified(text, item, price):
+                    record_execution_log(instance_id, routine, "INFO",
+                        f"{item} skipped: exact {price:,} Wheat price and sufficient balance were not both verified.")
+                    continue
+                buy = executor._find_same_row_action(inspection, (item,), ("Buy", "Exchange"))
+                if buy is not None:
+                    inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, buy, taps, stop_event)
+                    _safe(executor, inspection, diamond_guard, routine)
+                    balance = _wheat_balance(_text(inspection))
     if options.get("challenge_highest_unlocked_stage") is True:
         stage = _highest_green_stage(inspection)
         if stage is not None:
             inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, stage, taps, stop_event)
             text = _text(inspection)
-            if re.search(r"\bchallenge\s*1x\b", text, re.IGNORECASE):
-                challenge = executor._best_region(inspection, ("Challenge 1x",))
+            if re.search(r"\b(?:challenge|sweep)\s*1x\b", text, re.IGNORECASE):
+                challenge = executor._best_region(inspection, ("Challenge 1x", "Sweep 1x"))
                 if challenge is not None:
                     inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, challenge, taps, stop_event)
     if not taps:
-        raise RuntimeError("Adventure exposed no verified daily reward, free shop speedup, or green unlocked stage action.")
+        raise RuntimeError("Adventure exposed no verified daily reward, free shop speedup, wheat purchase, or green unlocked stage action.")
     return {"executor": "windows_adb_adventure", "verified": True,
             "tap_count": len(taps), "taps": taps, "diamond_spend": 0}
+
+
+def _ensure_skip_animation(executor, instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event=None):
+    text = _text(inspection)
+    checked = re.search(r"(?:☑|✓|✔)\s*Skip Animation|Skip Animation\s*(?:\[\s*[xX✓✔]\s*\]|☑|✓|✔|checked|on\b)", text, re.IGNORECASE)
+    unchecked = re.search(r"(?:☐|□)\s*Skip Animation|Skip Animation\s*(?:\[\s*\]|☐|□|unchecked|off\b)", text, re.IGNORECASE)
+    if checked:
+        return inspection, True
+    if unchecked:
+        region = executor._best_region(inspection, ("Skip Animation",))
+        if region is not None:
+            after = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, region, taps, stop_event)
+            if re.search(r"(?:☑|✓|✔)\s*Skip Animation|Skip Animation\s*(?:\[\s*[xX✓✔]\s*\]|☑|✓|✔|checked|on\b)", _text(after), re.IGNORECASE):
+                return after, True
+    record_execution_log(instance_id, routine, "WARN",
+        "Skip Animation is not visibly checked; it was not toggled because the checkbox state could not be verified.")
+    return inspection, False
 
 
 def execute_hatchery(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard):
@@ -332,11 +391,10 @@ def execute_hatchery(executor, instance, options, adb_path, adb_serial, stop_eve
         instance_id, routine, adb_path, adb_serial, "Hatchery", taps, stop_event,
     )
     _safe(executor, inspection, diamond_guard, routine)
-    skip = executor._best_region(inspection, ("Skip Animation",))
-    if skip is not None and re.search(r"Skip Animation\s*(?:\[\s*x\s*\]|☑|✓|checked)", _text(inspection), re.IGNORECASE):
-        record_execution_log(instance_id, routine, "INFO", "Skip Animation is visibly enabled.")
-    elif skip is not None:
-        record_execution_log(instance_id, routine, "WARN", "Skip Animation state was not OCR-verifiable; left unchanged.")
+    if options.get("skip_animation") is True:
+        inspection, _skip_enabled = _ensure_skip_animation(
+            executor, instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event,
+        )
     completed = []
     for tab, count_key in (("Basic Hatch", "basic_free_hatches"),
                            ("Regal Hatch", "regal_free_hatches"),
@@ -441,9 +499,13 @@ def execute_mechanical_workshop(executor, instance, options, adb_path, adb_seria
                 if node is not None and re.search(r"\b(?:unoccupied|empty)\b", _text(inspection), re.IGNORECASE):
                     inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, node, taps, stop_event)
                     text = _text(inspection)
-                    checks = len(re.findall(r"✓|✔|☑|checked", text, re.IGNORECASE))
-                    if "Loot Requirements" in text and checks >= 1:
-                        loot = executor._best_region(inspection, ("Loot",))
+                    requirements = text.split("Loot Requirements", 1)[1] if "Loot Requirements" in text else ""
+                    checks = len(re.findall(r"✓|✔|☑|checked", requirements, re.IGNORECASE))
+                    unmet = re.search(r"✗|✘|☐|unchecked|not\s+met|insufficient|missing", requirements, re.IGNORECASE)
+                    if requirements and checks >= 1 and unmet is None:
+                        loot = executor._find_same_row_action(
+                            inspection, ("Loot Requirements", "Requirements Met"), ("Loot",),
+                        )
                         if loot is not None:
                             inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, loot, taps, stop_event)
                             completed.append("Verified dispatch loot")
@@ -452,11 +514,10 @@ def execute_mechanical_workshop(executor, instance, options, adb_path, adb_seria
             inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, treasure, taps, stop_event)
             shards = parse_shard_inventory(_text(inspection))
             if all(shards[f"M{i}"] >= 1 for i in range(1, 8)):
-                skip = executor._best_region(inspection, ("Skip Animation",))
-                if options.get("skip_treasure_animation") is True and skip is not None and re.search(
-                    r"Skip Animation\s*(?:\[\s*x\s*\]|☑|✓|checked)", _text(inspection), re.IGNORECASE,
-                ):
-                    record_execution_log(instance_id, routine, "INFO", "Treasure Skip Animation already enabled.")
+                if options.get("skip_treasure_animation") is True:
+                    inspection, _skip_enabled = _ensure_skip_animation(
+                        executor, instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event,
+                    )
                 dig = executor._best_region(inspection, ("Treasure Excavation",))
                 if dig is not None:
                     inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, dig, taps, stop_event)
@@ -517,9 +578,12 @@ def execute_insect_farm(executor, instance, options, adb_path, adb_serial, stop_
                 region = executor._best_region(inspection, (tab,))
                 if region is not None:
                     inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, region, taps, stop_event)
-                progress = re.search(r"Visit\s*(?:Help|Helps)?\s*[:=]?\s*(\d+)\s*/\s*50", _text(inspection), re.IGNORECASE)
-                current = int(progress.group(1)) if progress else 50
-                for _ in range(max(0, min(50, int(options.get("max_visit_helps", 50)) - current))):
+                limit = max(0, min(50, int(options.get("max_visit_helps", 50))))
+                for _ in range(limit):
+                    progress = re.search(r"Visit\s*(?:Help|Helps)?\s*[:=]?\s*(\d+)\s*/\s*50", _text(inspection), re.IGNORECASE)
+                    current = int(progress.group(1)) if progress else 50
+                    if current >= limit:
+                        break
                     operate = executor._best_region(inspection, ("Operate",))
                     if operate is None:
                         break
@@ -534,7 +598,8 @@ def execute_insect_farm(executor, instance, options, adb_path, adb_serial, stop_
                         inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, back, taps, stop_event)
                     else:
                         break
-                if completed and progress and int(progress.group(1)) >= int(options.get("max_visit_helps", 50)):
+                progress = re.search(r"Visit\s*(?:Help|Helps)?\s*[:=]?\s*(\d+)\s*/\s*50", _text(inspection), re.IGNORECASE)
+                if progress and int(progress.group(1)) >= limit:
                     break
     if not completed and not taps:
         raise RuntimeError("Insect Farm exposed no OCR-confirmed Collect All, owned egg, Hatch Card, or Visit action.")
@@ -550,9 +615,18 @@ def execute_mantis_gathering(executor, instance, options, adb_path, adb_serial, 
     floor = int(options.get("mantis_cave_floor", 1))
     if not 1 <= floor <= 10:
         raise RuntimeError("Mantis Cave floor must be between Lv. 1 (Safe) and Lv. 10.")
-    floor_region = executor._best_region(inspection, (f"Lv. {floor}", f"Lv.{floor}", f"Floor {floor}"))
-    if floor_region is not None:
-        inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, floor_region, taps, stop_event)
+    floor_region = None
+    for _ in range(6):
+        floor_region = executor._best_region(inspection, (f"Lv. {floor}", f"Lv.{floor}", f"Floor {floor}"))
+        if floor_region is not None:
+            break
+        scrolled = executor._safe_swipe_page(instance_id, routine, adb_path, adb_serial, inspection, stop_event)
+        if scrolled is None:
+            break
+        inspection = scrolled
+    if floor_region is None:
+        raise RuntimeError(f"Mantis Cave Lv. {floor}: configured floor was not visible after OCR-grounded scrolling; Enter was not tapped.")
+    inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, floor_region, taps, stop_event)
     enter = executor._best_region(inspection, ("Enter",))
     if enter is None:
         raise RuntimeError(f"Mantis Cave Lv. {floor}: Enter was not OCR-confirmed.")
@@ -567,7 +641,9 @@ def execute_mantis_gathering(executor, instance, options, adb_path, adb_serial, 
                 inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, search, taps, stop_event)
                 continue
         vacant = re.search(r"\b(?:unoccupied|empty limb|vacant limb)\b", text, re.IGNORECASE)
-        deploy = executor._best_region(inspection, ("Deploy", "Gather"))
+        deploy = executor._find_same_row_action(
+            inspection, ("Unoccupied", "Empty Limb", "Vacant Limb"), ("Deploy", "Gather"),
+        ) if vacant else None
         if vacant and deploy is not None:
             inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, deploy, taps, stop_event)
             return {"executor": "windows_adb_mantis_gathering", "verified": True,
