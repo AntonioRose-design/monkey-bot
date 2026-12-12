@@ -61,6 +61,48 @@ class EmulatorDiscoveryApiTests(unittest.TestCase):
         self.assertNotIn("console_path", listed)
         self.assertEqual(listed["ldconsole_path"], str(console))
 
+    def test_discovery_removes_persisted_adb_aliases_for_managed_ldplayer_ports(self):
+        console = self.root / "LDPlayer9" / "ldconsole.exe"
+        console.parent.mkdir()
+        console.write_text("placeholder", encoding="utf-8")
+        managed = {
+            **self._ld_record(console),
+            "discovery_key": "ldplayer9-0",
+            "name": "[LD9] Main Nest",
+            "emulator_index": 0,
+        }
+        adb_aliases = [
+            {
+                "discovery_key": "adb:127.0.0.1:5555", "name": "[ADB] SM G973N",
+                "provider": "ADB", "emulator_engine": "ADB", "emulator_index": None,
+                "adb_port": 5555, "emulator_state": "running", "status": "online",
+                "endpoint": "127.0.0.1:5555", "console_path": None,
+                "adb_status": "device", "adb_message": "Unmanaged ADB row",
+            },
+            {
+                "discovery_key": "adb:emulator-5554", "name": "[ADB] V2218A",
+                "provider": "ADB", "emulator_engine": "ADB", "emulator_index": None,
+                "adb_port": 5555, "emulator_state": "running", "status": "online",
+                "endpoint": "emulator-5554", "console_path": None,
+                "adb_status": "device", "adb_message": "Unmanaged ADB alias",
+            },
+        ]
+        with patch("app.main.WINDOWS_ONLY", True), patch(
+            "app.main.scan_host_emulators_with_status",
+            return_value=([managed, *adb_aliases], {str(console.resolve()).casefold()}),
+        ):
+            seeded = self.client.post("/api/instances/discover")
+        self.assertEqual(seeded.status_code, 200)
+        self.assertEqual(seeded.json()["discovered"], 3)
+        with patch("app.main.WINDOWS_ONLY", True), patch(
+            "app.main.scan_host_emulators_with_status",
+            return_value=([managed], {str(console.resolve()).casefold()}),
+        ):
+            refreshed = self.client.post("/api/instances/discover")
+        self.assertEqual(refreshed.status_code, 200)
+        visible = self.client.get("/api/instances").json()
+        self.assertEqual([row["name"] for row in visible], ["[LD9] Main Nest"])
+
     def test_launch_calls_only_the_discovered_ldplayer_console(self):
         console = self.root / "ldconsole.exe"
         console.write_text("test placeholder", encoding="utf-8")
