@@ -422,8 +422,10 @@ def safe_options(key,supplied):
     if key == "in_game_quiz" and merged["require_human_confirmation"] is not False:
         raise HTTPException(422, "Verified exact-match quiz automation must not be downgraded to an unverified answer path")
     if key=="building_upgrading":
-        if merged["require_resource_precheck"] is not True or merged["block_diamond_instant_upgrade"] is not True:
-            raise HTTPException(422,"Building Upgrades must keep resource pre-check and zero-Diamond instant-upgrade guards locked.")
+        if (merged["auto_follow_queen_prerequisites"] is not True
+                or merged["require_resource_precheck"] is not True
+                or merged["block_diamond_instant_upgrade"] is not True):
+            raise HTTPException(422,"Building Upgrades must keep Queen prerequisite-following, RSS/special-material pre-checks, and zero-Diamond instant-upgrade guards locked.")
     if key=="gather_resources":
         if not 1<=merged["preferred_tile_level"]<=7:
             raise HTTPException(422,"preferred_tile_level must be between 1 and 7")
@@ -487,7 +489,7 @@ def safe_options(key,supplied):
         "mantis_gathering":("prefer_empty_tiles","block_occupied_limbs"),
         "snail":("claim_available_only","avoid_premium_purchases"),
         "peanut":("claim_free_rewards_only","block_paid_actions"),
-        "building_upgrading":("require_resource_precheck","block_diamond_instant_upgrade"),
+        "building_upgrading":("auto_follow_queen_prerequisites","require_resource_precheck","block_diamond_instant_upgrade"),
         "talents":("use_free_actions_only","unlocked_preset_only"),
         "gather_resources":("collection_tile_guard","skip_occupied_tiles"),
         "pheromone":("claim_free_rewards_only","respect_daily_cap"),
