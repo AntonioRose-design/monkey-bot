@@ -76,19 +76,15 @@ def _load_runtime_dotenv() -> None:
             os.environ[key] = parsed_value
 
 
+DEFAULT_DISCORD_REDIRECT_URI = "http://127.0.0.1:8000/api/auth/discord/callback"
+
+
 def _configure_discord_redirect_uri() -> str:
-    """Default to a valid localhost callback when no explicit URI is configured."""
+    """Return the configured callback byte-for-byte, using a stable localhost default."""
     configured = os.getenv("DISCORD_REDIRECT_URI", "").strip()
-    if configured:
-        return configured
-    try:
-        port = int(os.getenv("MONKEY_BOT_PORT", "8000").strip())
-    except (TypeError, ValueError):
-        port = 8000
-    if not 1 <= port <= 65535:
-        port = 8000
-    configured = f"http://127.0.0.1:{port}/api/auth/discord/callback"
-    os.environ["DISCORD_REDIRECT_URI"] = configured
+    if not configured:
+        configured = DEFAULT_DISCORD_REDIRECT_URI
+        os.environ["DISCORD_REDIRECT_URI"] = configured
     return configured
 
 
@@ -1711,5 +1707,7 @@ def activity_summary(account_id: str | None = None, activity_type: str | None = 
         'by_account_and_type': [dict(row) for row in rows],
     }
 
+# Make packaged assets available through an explicit /static URL without removing legacy root paths.
+app.mount('/static', UTF8StaticFiles(directory=Path(__file__).parent / 'static'), name='static-assets')
 # Keep the dashboard mount last so it cannot shadow API routes.
 app.mount('/', UTF8StaticFiles(directory=Path(__file__).parent / 'static', html=True), name='dashboard')

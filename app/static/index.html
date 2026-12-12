@@ -254,11 +254,28 @@ main{padding:13px;max-width:2100px;margin:0 auto}
 #betaAccessForm{display:grid;gap:9px;margin-top:13px;padding:13px;border:1px solid #344052;border-radius:10px;background:rgba(4,8,14,.65)}#betaAccessForm input{width:100%;min-height:42px;font-size:13px}#betaAccessForm button{min-height:42px}
 #authStatus{min-height:18px;margin:14px 0 0;color:#eab308;font-size:10px}#authStatus.error{color:#ffe4a3;background:linear-gradient(110deg,rgba(245,158,11,.16),rgba(120,53,15,.18));border:1px solid rgba(245,158,11,.62);border-radius:8px;padding:9px 10px;box-shadow:0 0 18px rgba(245,158,11,.09)}
 .login-foot{border-top:1px solid #2a3342;margin-top:20px;padding-top:13px;font-size:9px;color:#64748b;display:flex;justify-content:space-between;gap:12px}
-@media(max-width:600px){.login-gate{margin:18px 10px;padding:20px}.login-gate h2{font-size:22px}.login-foot{flex-direction:column}}
+.whats-new-pill{padding:5px 9px;border-radius:999px;border-color:rgba(250,204,21,.5);background:linear-gradient(110deg,rgba(250,204,21,.18),rgba(234,179,8,.07));color:#fde68a;font-size:9px;font-weight:900;white-space:nowrap;letter-spacing:.02em}
+.whats-new-overlay{position:fixed;inset:0;z-index:80;display:grid;place-items:center;padding:18px;background:rgba(2,4,9,.82);backdrop-filter:blur(8px)}
+.whats-new-dialog{width:min(780px,100%);max-height:min(780px,calc(100vh - 36px));overflow:auto;border:1px solid rgba(250,204,21,.4);border-radius:16px;background:radial-gradient(ellipse at 90% 0%,rgba(250,204,21,.1),transparent 38%),linear-gradient(155deg,#161b25,#080b11 72%);box-shadow:0 28px 100px rgba(0,0,0,.72),0 0 44px rgba(250,204,21,.08)}
+.whats-new-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:17px 18px;border-bottom:1px solid rgba(250,204,21,.18)}
+.whats-new-head small{color:#facc15;font-size:8px;font-weight:900;letter-spacing:.16em;text-transform:uppercase}
+.whats-new-head h2{margin:4px 0 2px;color:#f8fafc;font-size:21px}
+.whats-new-head p{margin:0;color:#9ba6b6;font-size:10px}
+.whats-new-head button{width:36px;height:36px;padding:0;font-size:16px}
+.whats-new-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;padding:13px}
+.whats-new-item{min-width:0;padding:11px;border:1px solid #30394a;border-radius:10px;background:rgba(7,11,18,.85)}
+.whats-new-item>span{display:inline-flex;padding:3px 6px;border:1px solid rgba(250,204,21,.3);border-radius:999px;background:rgba(250,204,21,.08);color:#facc15;font-size:8px;font-weight:900;letter-spacing:.08em;text-transform:uppercase}
+.whats-new-item h3{margin:8px 0 4px;color:#f8fafc;font-size:12px}
+.whats-new-item p{margin:0;color:#aab5c5;font-size:10px;line-height:1.55}
+.whats-new-foot{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:11px 14px;border-top:1px solid rgba(148,163,184,.15);color:#768294;font-size:9px}
+.whats-new-foot button{padding:7px 12px}
+@media(max-width:600px){.login-gate{margin:18px 10px;padding:20px}.login-gate h2{font-size:22px}.login-foot{flex-direction:column}.whats-new-grid{grid-template-columns:1fr}.whats-new-overlay{padding:9px}.whats-new-dialog{max-height:calc(100vh - 18px)}.whats-new-foot{align-items:flex-start;flex-direction:column}}
 
 /* Solar Banana Gold / Deep Obsidian beta login hero. */
 body.login-mode{background:#07090e;overflow-x:hidden}
-body.login-mode::before{content:"";position:fixed;inset:0;z-index:-1;background-color:#080b12;background-image:linear-gradient(90deg,rgba(3,5,10,.05),rgba(3,5,10,.12) 52%,rgba(3,5,10,.48)),url('/login-hero.avif'),radial-gradient(circle at 17% 22%,rgba(245,158,11,.34),transparent 34%),linear-gradient(135deg,#080b12 0%,#38240a 54%,#090b12 100%);background-position:center;background-size:cover;background-repeat:no-repeat;image-rendering: high-quality; filter: none; transform: none}
+.login-hero-media{position:fixed;inset:0;z-index:0;overflow:hidden;pointer-events:none;background:#080b12}
+.login-hero-media img{display:block;width:100%;height:100%;object-fit:cover;image-rendering:auto;filter:none;object-position:center}
+body:not(.login-mode) .login-hero-media{display:none}
 body.login-mode .topbar{position:relative;z-index:2;background:linear-gradient(90deg,rgba(5,8,14,.91),rgba(5,8,14,.38));border-bottom:1px solid rgba(245,158,11,.28);backdrop-filter: none; -webkit-backdrop-filter: none}
 body.login-mode .login-gate{position:fixed;z-index:3;right:clamp(16px,3vw,48px);bottom:clamp(16px,3vh,30px);width:min(410px,calc(100vw - 32px));max-height:calc(100vh - 104px);overflow:auto;margin:0;padding:23px 24px;border:1px solid rgba(245,158,11,.55);border-radius:18px;background:linear-gradient(145deg,rgba(15,18,26,.97),rgba(5,7,12,.97));box-shadow:0 24px 80px rgba(0,0,0,.76),0 0 42px rgba(245,158,11,.15);backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px)}
 body.login-mode .login-mark{margin-bottom:15px}body.login-mode .login-mark strong{color:#ffd45a;text-shadow:0 0 18px rgba(245,158,11,.3)}body.login-mode .login-gate h2{font-size:24px}body.login-mode .login-gate .login-subtitle{margin-bottom:12px}
@@ -271,13 +288,14 @@ body.login-mode .login-divider{margin:13px 0 10px;color:#ffd166;letter-spacing:.
 body.login-mode #betaAccessForm{background:rgba(3,5,10,.86);border-color:rgba(139,92,246,.6)}body.login-mode #betaAccessSubmit{background:linear-gradient(105deg,#8b5cf6,#4f46e5);border-color:#a78bfa;color:#fff}
 body.login-mode #authStatus{margin-top:12px;color:#f3ca70;line-height:1.5}body.login-mode #authStatus.error{color:#fda4af}
 body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
-@media(max-width:760px){body.login-mode::before{background-position:38% center}body.login-mode .login-gate{position:relative;right:auto;bottom:auto;margin:18px auto 24px;width:min(94vw,460px);max-height:none}body.login-mode .topbar{padding:8px 12px}body.login-mode .top-actions .status-pill{display:none}}
+@media(max-width:760px){.login-hero-media img{object-position:38% center}body.login-mode .login-gate{position:relative;right:auto;bottom:auto;margin:18px auto 24px;width:min(94vw,460px);max-height:none}body.login-mode .topbar{padding:8px 12px}body.login-mode .top-actions .status-pill{display:none}}
 </style>
 </head>
 <body>
+<div class="login-hero-media" aria-hidden="true"><img src="/static/login-hero.avif" alt="" style="width:100%;height:100%;object-fit:cover;image-rendering:auto;filter:none;"></div>
 <header class="topbar">
  <div class="brand"><div class="brandmark">M</div><div><h1>MonkeyBot Desktop</h1><p>Local Ant Legion control deck • MONKEYBOT OPERATIONS</p></div></div>
- <div class="top-actions"><span class="status-pill"><i class="status-dot"></i><span id="connectionState">LOCAL API STARTING</span></span><span class="tag goldtag" id="buildStatus">CHECKING UPDATE</span><span class="tag" id="buildHash">COMMIT —</span><button class="ghost" id="refreshAll">Refresh</button></div>
+ <div class="top-actions"><span class="status-pill"><i class="status-dot"></i><span id="connectionState">LOCAL API STARTING</span></span><span class="tag goldtag" id="buildStatus">CHECKING UPDATE</span><button class="whats-new-pill" type="button" id="whatsNewButton">What’s New</button><span class="tag" id="buildHash">COMMIT —</span><button class="ghost" id="refreshAll">Refresh</button></div>
 </header>
 <section id="loginGate" class="login-gate" aria-labelledby="loginTitle">
  <div class="login-mark"><div class="brandmark">M</div><div><strong>MONKEYBOT BETA</strong><small>Solar Banana Gold • Deep Obsidian</small></div></div>
@@ -411,6 +429,24 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
    </div>
   </div>
  </div>
+</div>
+
+<div id="whatsNewModal" class="whats-new-overlay hidden" aria-hidden="true">
+ <section class="whats-new-dialog" role="dialog" aria-modal="true" aria-labelledby="whatsNewTitle">
+  <header class="whats-new-head">
+   <div><small>MONKEYBOT DESKTOP • RELEASE NOTES</small><h2 id="whatsNewTitle">What’s New</h2><p>Recent upgrades across the Ant Legion gameplay control suite.</p></div>
+   <button type="button" class="ghost" id="closeWhatsNew" aria-label="Close What’s New">✕</button>
+  </header>
+  <div class="whats-new-grid">
+   <article class="whats-new-item"><span>BUILDING INTELLIGENCE</span><h3>33-Building Interactive Priority Grid</h3><p>Five grouped building categories, gold priority badges, an ordered upgrade queue, Select All, Clear and Core Essentials, with Queen prerequisite-following and RSS / blueprint / special-material pre-checks.</p></article>
+   <article class="whats-new-item"><span>TROOP TRAINING</span><h3>Four Barracks • T1–T14</h3><p>Configure Melee, Ranged, Haste and Mover barracks independently and train across the supported troop tiers.</p></article>
+   <article class="whats-new-item"><span>MULTI-NEST CONTROL</span><h3>Manage Char. Multi-Nest Switcher</h3><p>Scan a running LDPlayer through More → Settings → Manage Char., surface discovered nests in order and switch between characters under one emulator login.</p></article>
+   <article class="whats-new-item"><span>SCREEN & MAP INTELLIGENCE</span><h3>Smart UI Brain & 8-Way World Map Spiral</h3><p>Screen-state graph navigation, Traceback to Nest recovery and bounded spiral exploration across all eight directions.</p></article>
+   <article class="whats-new-item"><span>GAMEPLAY SUITE</span><h3>Mechanical Workshop • Insect Farm • Mantis Cave</h3><p>Dedicated routines for Mechanical Workshop, Insect Farm visits, Mantis Cave levels, Adventure, Hatchery, Katydid Quiz and three-mode Arena activity.</p></article>
+   <article class="whats-new-item"><span>ZERO-DIAMOND PROTECTION</span><h3>Peace Shield Inventory Manager</h3><p>Inventory-first Peace Shield selection and duration priority, with premium instant-upgrade and Diamond spending guarded by fail-closed checks.</p></article>
+  </div>
+  <footer class="whats-new-foot"><span>Solar Banana Gold • Deep Obsidian</span><button type="button" class="primary" id="doneWhatsNew">Done</button></footer>
+ </section>
 </div>
 
 <script>
@@ -570,6 +606,18 @@ function showDiscordAuthErrorFromUrl(){
  const query=params.toString();
  history.replaceState(null,'',location.pathname+(query?'?'+query:''));
  setAuthStatus(message,true);
+}
+function openWhatsNew(){
+ const modal=byId('whatsNewModal');
+ modal.classList.remove('hidden');
+ modal.setAttribute('aria-hidden','false');
+ byId('closeWhatsNew').focus();
+}
+function closeWhatsNew(){
+ const modal=byId('whatsNewModal');
+ modal.classList.add('hidden');
+ modal.setAttribute('aria-hidden','true');
+ byId('whatsNewButton').focus();
 }
 
 async function refreshDesktopBuild(){
@@ -1551,6 +1599,11 @@ function setCenterTab(tab){
 }
 document.querySelectorAll('[data-center-tab]').forEach(function(button){button.addEventListener('click',function(){setCenterTab(button.dataset.centerTab)})});
 byId('discordLogin').addEventListener('click',startDiscordSignIn);
+byId('whatsNewButton').addEventListener('click',openWhatsNew);
+byId('closeWhatsNew').addEventListener('click',closeWhatsNew);
+byId('doneWhatsNew').addEventListener('click',closeWhatsNew);
+byId('whatsNewModal').addEventListener('click',function(event){if(event.target===byId('whatsNewModal'))closeWhatsNew()});
+document.addEventListener('keydown',function(event){if(event.key==='Escape'&&!byId('whatsNewModal').classList.contains('hidden'))closeWhatsNew()});
 byId('showBetaLogin').addEventListener('click',function(){if(!authOptions.beta_key_enabled){setAuthStatus('Beta Access Key is not configured. Use Guest Mode on this desktop or configure MONKEY_BOT_BETA_ACCESS_KEY.',true);return}byId('betaAccessForm').classList.toggle('hidden');byId('betaAccessKey').focus()});
 byId('betaAccessSubmit').addEventListener('click',continueWithBetaKey);
 byId('guestMode').addEventListener('click',continueAsGuest);

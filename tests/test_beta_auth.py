@@ -152,15 +152,22 @@ class BetaAuthTests(unittest.TestCase):
                     "http://127.0.0.1:8007/api/auth/discord/callback",
                 )
 
-    def test_default_discord_callback_uses_selected_local_port(self):
+    def test_default_discord_callback_is_stable_and_does_not_follow_runtime_port(self):
         from app import main as main_module
 
         with patch.dict(os.environ, {"MONKEY_BOT_PORT": "8010"}, clear=False):
             os.environ.pop("DISCORD_REDIRECT_URI", None)
             self.assertEqual(
                 main_module._configure_discord_redirect_uri(),
-                "http://127.0.0.1:8010/api/auth/discord/callback",
+                "http://127.0.0.1:8000/api/auth/discord/callback",
             )
+
+    def test_configured_discord_callback_uri_is_returned_exactly(self):
+        from app import main as main_module
+
+        configured = "https://bot.example.test/api/auth/discord/callback?tenant=monkey"
+        with patch.dict(os.environ, {"DISCORD_REDIRECT_URI": configured}, clear=False):
+            self.assertEqual(main_module._configure_discord_redirect_uri(), configured)
 
     def test_discord_login_configuration_failure_redirects_back_to_login(self):
         os.environ.pop("DISCORD_CLIENT_ID", None)
@@ -185,9 +192,12 @@ class BetaAuthTests(unittest.TestCase):
         from app import main as main_module
         main_module._configure_discord_redirect_uri()
 
+        configured_redirect_uri = os.environ["DISCORD_REDIRECT_URI"]
         started = self.client.get("/api/auth/discord/login", follow_redirects=False)
         self.assertEqual(started.status_code, 302)
-        state = parse_qs(urlparse(started.headers["location"]).query)["state"][0]
+        authorization_query = parse_qs(urlparse(started.headers["location"]).query)
+        self.assertEqual(authorization_query["redirect_uri"], [configured_redirect_uri])
+        state = authorization_query["state"][0]
 
         with patch("app.beta_auth._discord_json", side_effect=[
             {"access_token": "discord-access-token"},
@@ -213,10 +223,16 @@ class BetaAuthTests(unittest.TestCase):
         self.assertEqual(claims["provider"], "discord")
         self.assertEqual(claims["exp"] - claims["iat"], SESSION_TTL_SECONDS)
         self.assertEqual(discord_json.call_count, 2)
+        self.assertEqual(discord_json.call_args_list[0].args[1]["redirect_uri"], configured_redirect_uri)
 
         verified = self.client.get("/api/auth/verify")
         self.assertEqual(verified.status_code, 200, verified.text)
         self.assertTrue(verified.json()["valid"])
+
+    def test_packaged_login_hero_is_served_from_the_static_asset_alias(self):
+        response = self.client.get("/static/login-hero.avif")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIn("image/avif", response.headers.get("content-type", ""))
 
     def test_guest_mode_works_on_loopback_for_uvicorn_without_desktop_flag(self):
         os.environ.pop("MONKEY_BOT_DESKTOP", None)

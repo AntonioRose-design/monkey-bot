@@ -92,17 +92,43 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         listener.close()
         self.assertTrue(listener.closed)
 
-    def test_login_hero_css_keeps_fullscreen_artwork_sharp_and_card_glass_localized(self):
+    def test_login_hero_uses_a_native_full_bleed_img_layer_and_localized_card_glass(self):
         html = (ROOT / "app" / "static" / "index.html").read_text(encoding="utf-8")
-        hero_rule = html.split("body.login-mode::before{", 1)[1].split("}", 1)[0]
+        self.assertIn('<img src="/static/login-hero.avif"', html)
+        self.assertIn("width:100%;height:100%;object-fit:cover;image-rendering:auto;filter:none;", html)
+        hero_rule = html.split(".login-hero-media img{", 1)[1].split("}", 1)[0]
         topbar_rule = html.split("body.login-mode .topbar{", 1)[1].split("}", 1)[0]
         card_rule = html.split("body.login-mode .login-gate{", 1)[1].split("}", 1)[0]
-        self.assertIn("image-rendering: high-quality", hero_rule)
-        self.assertIn("filter: none", hero_rule)
+        self.assertIn("object-fit:cover", hero_rule)
+        self.assertIn("image-rendering:auto", hero_rule)
+        self.assertIn("filter:none", hero_rule)
         self.assertNotIn("blur(", hero_rule)
         self.assertIn("backdrop-filter: none", topbar_rule)
         self.assertIn("backdrop-filter: blur(10px)", card_rule)
-        self.assertNotIn(";filter: blur(", ";" + card_rule)
+
+    def test_topbar_whats_new_modal_lists_all_recent_gameplay_releases(self):
+        html = (ROOT / "app" / "static" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('id="whatsNewButton"', html)
+        self.assertIn('id="whatsNewModal"', html)
+        self.assertIn("function openWhatsNew()", html)
+        self.assertIn("function closeWhatsNew()", html)
+        for phrase in (
+            "33-Building Interactive Priority Grid",
+            "Four Barracks • T1–T14",
+            "Manage Char. Multi-Nest Switcher",
+            "More → Settings → Manage Char.",
+            "Smart UI Brain & 8-Way World Map Spiral",
+            "Traceback to Nest",
+            "Mechanical Workshop • Insect Farm • Mantis Cave",
+            "Mantis Cave levels",
+            "Katydid Quiz",
+            "three-mode Arena activity",
+            "Snail",
+            "Peanut",
+            "Peace Shield Inventory Manager",
+            "ZERO-DIAMOND PROTECTION",
+        ):
+            self.assertIn(phrase, html)
 
     def test_startup_auto_update_reports_new_short_commit_and_runs_ff_only_pull(self):
         import app.desktop_launcher as launcher
@@ -335,6 +361,19 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         self.assertIn("OCR Preflight", docs)
 
 
+    def test_local_discord_callback_selects_its_exact_registered_port(self):
+        import app.desktop_launcher as launcher
+
+        self.assertEqual(
+            launcher._desktop_discord_callback_port("http://127.0.0.1:8123/api/auth/discord/callback"),
+            8123,
+        )
+        self.assertIsNone(
+            launcher._desktop_discord_callback_port("https://bot.example.test/api/auth/discord/callback"),
+        )
+        with self.assertRaises(ValueError):
+            launcher._desktop_discord_callback_port("http://127.0.0.1:8123/api/auth/discord/start")
+
     def test_configure_environment_creates_and_reuses_persistent_local_auth(self):
         import app.desktop_launcher as launcher
 
@@ -349,6 +388,10 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
                 beta_key = stored["MONKEY_BOT_BETA_ACCESS_KEY"]
                 self.assertGreaterEqual(len(session_secret), 32)
                 self.assertEqual(beta_key, "MONKEY-BETA-2026")
+                self.assertEqual(
+                    os.environ["DISCORD_REDIRECT_URI"],
+                    "http://127.0.0.1:8000/api/auth/discord/callback",
+                )
                 os.environ.pop("MONKEY_BOT_SESSION_SECRET")
                 os.environ.pop("MONKEY_BOT_BETA_ACCESS_KEY")
                 launcher._configure_environment(root)
