@@ -2037,7 +2037,9 @@ class DirectADBExecutor:
         background_hash = max(set(initial_hashes), key=initial_hashes.count)
         if initial_hashes.count(background_hash) < 8:
             return inspection, {"status": "blocked", "reason": "The face-down card backs were not visually consistent."}
-        cache: dict[str, int] = {}
+        # Keep the exact 64x64 crop as well as its dHash so each discovered
+        # card identity is represented by both the requested image and hash.
+        cache: dict[str, dict[str, Any]] = {}
         matched: set[int] = set()
         revealed = 0
         pairs = 0
@@ -2053,18 +2055,22 @@ class DirectADBExecutor:
             inspection = self._event_safe_tap(
                 instance_id, routine, adb_path, adb_serial, inspection, region, taps, stop_event,
             )
-            fingerprint = dhash64(crop_card64(inspection["image"], cell))
+            revealed_crop = crop_card64(inspection["image"], cell)
+            fingerprint = dhash64(revealed_crop)
             if fingerprint == background_hash:
                 raise RuntimeError("Bug Flipper: a flipped card still matches the face-down back; refusing to cache an unreadable reveal.")
             prior = cache.get(fingerprint)
-            if prior is not None and prior != index and prior not in matched:
+            if prior is not None and prior["index"] != index and prior["index"] not in matched:
                 # The second reveal completes the pair. Re-tapping the first
                 # revealed card could turn it face-down and undo the match.
-                matched.update((prior, index))
+                matched.update((prior["index"], index))
                 cache.pop(fingerprint, None)
                 pairs += 1
             else:
-                cache[fingerprint] = index
+                cache[fingerprint] = {
+                    "index": index,
+                    "crop": revealed_crop.copy(),
+                }
             revealed += 1
             if len(matched) == 20:
                 break
