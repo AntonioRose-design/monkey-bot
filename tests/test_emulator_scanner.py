@@ -232,10 +232,10 @@ class EmulatorScannerParserTests(unittest.TestCase):
                 return [] if "ldconsole.exe" in names else [adb]
 
             adb_output = (
-                "List of devices attached\\n"
-                "127.0.0.1:5555 device model:SM_G973N\\n"
-                "emulator-5564 device model:V2218A\\n"
-                "127.0.0.1:5599 device model:Independent_Device\\n"
+                "List of devices attached\n"
+                "127.0.0.1:5555 device model:SM_G973N\n"
+                "emulator-5564 device model:V2218A\n"
+                "127.0.0.1:5599 device model:Independent_Device\n"
             )
             with (
                 patch("app.emulator_scanner.WINDOWS_ONLY", True),
