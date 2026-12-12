@@ -84,6 +84,16 @@ CATALOG={
 "alliance_hub":("Alliance Hub","World Map & Combat",{"help_all_allies":True,"claim_gift_level_red_dot_only":True}),
 "alliance_shop":("Alliance Shop","World Map & Combat",{"free_claims_enabled":True,"coin_purchase_enabled":False,"coin_purchase_item":"T1 Gear Upgrade Material","max_daily_coin_spend":0}),
 "event_center_sweep":("Event Center Red-Dot Sweep","World Map & Combat",{"regular_events_enabled":True,"holiday_events_enabled":True,"upcoming_events_enabled":True,"collect_free_checkins_only":True,"block_diamond_spend":True}),
+"supply_caravan":("Supply Caravan — Auto-Send Surplus to Main","World Map & Combat",{
+    "target_main_nest_name":"",
+    "target_main_nest_coords":"",
+    "keep_food":100000,
+    "keep_leaf":100000,
+    "keep_water":100000,
+    "keep_fungus":100000,
+    "require_idle_march_queue":True,
+    "strict_zero_diamond_spend":True,
+}),
 }
 DEFAULT_EXECUTION_RULES={
     "daily_sleep_window":{"enabled":False,"start_time":"23:00","end_time":"07:00"},
@@ -277,6 +287,9 @@ def safe_options(key,supplied):
             if name=="auto_shield_below_minutes" and not 1<=value<=1440: raise HTTPException(422,name+" must be 1–1440")
         if isinstance(default,float):
             if isinstance(value,bool) or not isinstance(value,(float,int)) or not .5<=float(value)<=1: raise HTTPException(422,name+" must be 0.5–1.0")
+        if isinstance(default,str):
+            if not isinstance(value,str) or len(value)>120: raise HTTPException(422,name+" must be text up to 120 characters")
+            value=value.strip()
         merged[name]=value
     train_tier_choices={TRAIN_ANT_AUTO_TIER, *(f"T{level}" for level in range(1,15))}
     enum_options={
@@ -313,6 +326,12 @@ def safe_options(key,supplied):
         raise HTTPException(422,"In-Game Quiz minimum OCR confidence must be at least 0.80.")
     if key=="gather_resources" and (merged["collection_tile_guard"] is not True or merged["skip_occupied_tiles"] is not True):
         raise HTTPException(422,"Gather Resources must keep the occupied-tile safety guard enabled.")
+    if key=="supply_caravan":
+        coords=merged["target_main_nest_coords"]
+        if coords and not re.fullmatch(r"\\s*\\d{1,3}\\s*,\\s*\\d{1,3}\\s*",coords):
+            raise HTTPException(422,"target_main_nest_coords must use X,Y coordinates.")
+        if merged["require_idle_march_queue"] is not True or merged["strict_zero_diamond_spend"] is not True:
+            raise HTTPException(422,"Supply Caravan must require an idle march queue and hard-block Diamond spending.")
     if key=="hatch_special_ants" and not all(merged[x] for x in ("free_hatchery_only","block_diamond_spend")):
         raise HTTPException(422,"Hatch Special Ants must remain free-only and block diamond spending.")
     if key=="heal_wounded" and not all(merged[x] for x in ("healing_pool_only","block_diamond_spend")):
