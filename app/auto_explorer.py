@@ -107,7 +107,7 @@ RETURN_LABELS = ("Back", "Close X")
 UNSAFE_EXPLORATION_LABELS = frozenset({
     "Diamond", "Purchase", "Spend", "Confirm", "Spend Block",
     "Top-up", "Rebate", "Pass", "Dollar Price", "Buy Box",
-    "Quick Complete", "SVIP Privilege Card", "30-Day SVIP Card",
+    "Quick Complete", "Speed Up Now", "SVIP Privilege Card", "30-Day SVIP Card",
     "90-Day SVIP Card", "Permanent SVIP Card",
     "500 💎 Speed Up Now", "200 💎 Speed Up Now",
 })
@@ -262,7 +262,7 @@ MILESTONE_LABELS = {
 # exploration/routine code. Alliance Coin purchases use a separate gated helper.
 MONETIZATION_BLOCK_TERMS = (
     "topup", "rebate", "pass", "$", "buybox", "diamondspend",
-    "spenddiamonds", "usegems", "spendgems", "quickcomplete",
+    "spenddiamonds", "usegems", "spendgems", "quickcomplete", "speedupnow",
     "svip", "privilegecard",
 )
 ALLIANCE_COIN_ITEM_CATALOG = {
