@@ -455,6 +455,8 @@ def run_desktop() -> int:
         PORT, listener = _bind_available_local_port(8000, 8010)
         BASE_URL = f"http://{HOST}:{PORT}"
         os.environ["MONKEY_BOT_PORT"] = str(PORT)
+        if not os.environ.get("DISCORD_REDIRECT_URI", "").strip():
+            os.environ["DISCORD_REDIRECT_URI"] = f"http://{HOST}:{PORT}/api/auth/discord/callback"
         app_url = desktop_url(token)
         logging.info("Local MonkeyBot API selected port %s", PORT)
 
