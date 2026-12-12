@@ -10,7 +10,7 @@ import re
 from typing import Any
 
 from .execution_logs import record_execution_log
-from .auto_explorer import has_red_notification_badge, is_monetization_blocked
+from .auto_explorer import has_red_notification_badge, is_monetization_blocked, quiz_option_checkbox_region
 
 PEACE_SHIELD_DURATIONS = (
     "8-Hour Charged Peace Shield",
@@ -21,12 +21,15 @@ PEACE_SHIELD_DURATIONS = (
     "3-Day Peace Shield",
 )
 _SHIELD_PATTERNS = {
-    "8-Hour Charged Peace Shield": (r"8\s*[- ]?hour\s+charged\s+peace\s+shield",),
-    "2-Hour Peace Shield": (r"2\s*[- ]?hour\s+peace\s+shield",),
-    "8-Hour Peace Shield": (r"(?<!charged\s)8\s*[- ]?hour\s+peace\s+shield",),
-    "10-Hour Peace Shield": (r"10\s*[- ]?hour\s+peace\s+shield",),
-    "24-Hour Peace Shield": (r"24\s*[- ]?hour\s+peace\s+shield",),
-    "3-Day Peace Shield": (r"3\s*[- ]?day\s+peace\s+shield",),
+    "8-Hour Charged Peace Shield": (
+        r"8\s*[- ]?hour\s+charged\s+(?:peace\s+)?shield",
+        r"charged\s+8\s*[- ]?hour\s+(?:peace\s+)?shield",
+    ),
+    "2-Hour Peace Shield": (r"2\s*[- ]?hour\s+(?:peace\s+)?shield",),
+    "8-Hour Peace Shield": (r"(?<!charged\s)8\s*[- ]?hour\s+(?:peace\s+)?shield",),
+    "10-Hour Peace Shield": (r"10\s*[- ]?hour\s+(?:peace\s+)?shield",),
+    "24-Hour Peace Shield": (r"24\s*[- ]?hour\s+(?:peace\s+)?shield",),
+    "3-Day Peace Shield": (r"3\s*[- ]?day\s+(?:peace\s+)?shield",),
 }
 
 
@@ -96,7 +99,12 @@ def parse_shield_inventory(screen_text: str) -> dict[str, int]:
         for line in lines:
             if not any(re.search(pattern, line, re.IGNORECASE) for pattern in patterns):
                 continue
-            quantity = re.search(r"(?:\bx\s*|\bqty\s*[:=]?\s*|\bowned\s*[:=]?\s*)(\d{1,3})\b", line, re.IGNORECASE)
+            quantity = re.search(
+                r"(?:\bx\s*|\bqty\s*[:=]?\s*|\bowned\s*[:=]?\s*)(\d{1,3})\b",
+                line, re.IGNORECASE,
+            )
+            if not quantity:
+                quantity = re.search(r"\b(\d{1,3})\s*/\s*\d{1,3}\b", line)
             if not quantity:
                 quantity = re.search(r"\b(\d{1,3})\s*$", line)
             if quantity:
@@ -371,6 +379,8 @@ def execute_shield_inventory(executor, instance, options, adb_path, adb_serial, 
     use = executor._find_same_row_action(inspection, row_labels, ("Use",))
     if use is None:
         raise RuntimeError(f"{selected} is owned, but its same-row Use button was not OCR-confirmed. No action taken.")
+    if not _green(use, inspection["image"]):
+        raise RuntimeError(f"{selected} is owned, but its Use button was not visibly green; no shield action taken.")
     if re.search(r"\bBuy\s*&\s*Use\b|\bBuy and Use\b", text, re.IGNORECASE):
         raise RuntimeError("Buy & Use surface detected; inventory-only shield use blocked.")
     before = remaining
@@ -1051,6 +1061,685 @@ def execute_evolution_cave_odyssey(executor, instance, options, adb_path, adb_se
     }
 
 
+def _region_center(region: dict) -> tuple[float, float]:
+    return (
+        float(region.get("left", 0)) + float(region.get("width", 0)) / 2,
+        float(region.get("top", 0)) + float(region.get("height", 0)) / 2,
+    )
+
+
+def _bottom_right(region: dict, image, minimum_x: float = 0.55, minimum_y: float = 0.52) -> bool:
+    x, y = _region_center(region)
+    return x >= image.width * minimum_x and y >= image.height * minimum_y
+
+
+def _gold(region: dict, image) -> bool:
+    try:
+        x, y = _region_center(region)
+        red, green, blue = image.convert("RGB").getpixel((
+            max(0, min(image.width - 1, int(x))),
+            max(0, min(image.height - 1, int(y))),
+        ))[:3]
+        return red >= 145 and green >= 85 and red > green * 1.12 and green > blue * 1.25
+    except Exception:
+        return False
+
+
+def _orange(region: dict, image) -> bool:
+    try:
+        x, y = _region_center(region)
+        red, green, blue = image.convert("RGB").getpixel((
+            max(0, min(image.width - 1, int(x))),
+            max(0, min(image.height - 1, int(y))),
+        ))[:3]
+        return red >= 150 and green >= 65 and red > green * 1.20 and green > blue * 1.35
+    except Exception:
+        return False
+
+
+def parse_owned_boost_item_count(screen_text: str) -> int | None:
+    """Read an owned boost-item count only when the OCR ties it to the boost row."""
+    for line in str(screen_text or "").splitlines():
+        if not re.search(r"boost\s+output|resource\s+boost|output\s+boost", line, re.IGNORECASE):
+            continue
+        match = re.search(r"\b(\d{1,4})\s*/\s*1\b", line)
+        if not match:
+            match = re.search(r"\bowned\s*[:=]?\s*(\d{1,4})\b", line, re.IGNORECASE)
+        if match:
+            return max(0, int(match.group(1)))
+    return None
+
+
+def parse_merchant_resource_price(value: str) -> tuple[str, int] | None:
+    """Parse only basic-resource prices; Diamond and unlabelled costs remain unsupported."""
+    raw = str(value or "").strip()
+    match = re.search(
+        r"(?:resource\s+price\s*[:：]?\s*)?([0-9][0-9,.]*(?:\s*[KMB])?)\s*(Food|Leaf|Water|Fungus|Fungi)\b",
+        raw, re.IGNORECASE,
+    )
+    if not match:
+        match = re.search(
+            r"\b(Food|Leaf|Water|Fungus|Fungi)\s*[:：]?\s*([0-9][0-9,.]*(?:\s*[KMB])?)",
+            raw, re.IGNORECASE,
+        )
+        if not match:
+            return None
+        resource, amount = match.group(1), match.group(2)
+    else:
+        amount, resource = match.group(1), match.group(2)
+    try:
+        from .farm_ledger import parse_compact_amount
+        parsed = parse_compact_amount(amount)
+    except Exception:
+        parsed = None
+    if parsed is None or parsed <= 0:
+        return None
+    canonical = "Fungus" if resource.casefold() in {"fungus", "fungi"} else resource.title()
+    return canonical, parsed
+
+
+def parse_honey_jar_amount(screen_text: str) -> int | None:
+    text = str(screen_text or "")
+    patterns = (
+        r"deposit\s+amount\s*[:：]?\s*([0-9][0-9,]*)",
+        r"amount\s+selected\s*[:：]?\s*([0-9][0-9,]*)",
+        r"selected\s+amount\s*[:：]?\s*([0-9][0-9,]*)",
+    )
+    for pattern in patterns:
+        match = re.search(pattern, text, re.IGNORECASE)
+        if match:
+            return int(match.group(1).replace(",", ""))
+    return None
+
+
+def _row_context(inspection: dict, region: dict, horizontal_pad: float = 0.95) -> str:
+    image = inspection["image"]
+    x, y = _region_center(region)
+    row_tolerance = max(24.0, float(region.get("height", 1)) * 2.2)
+    left = max(0.0, x - image.width * horizontal_pad)
+    right = min(float(image.width), x + image.width * 0.08)
+    labels = []
+    for item in inspection.get("regions", []):
+        cx, cy = _region_center(item)
+        if abs(cy - y) <= row_tolerance and left <= cx <= right:
+            labels.append(str(item.get("label") or ""))
+    return " ".join(labels)
+
+
+def _gold_border_present(image, button_region: dict) -> bool:
+    """Find a glowing gold horizontal card edge around the button's row."""
+    try:
+        rgb = image.convert("RGB")
+        width, height = rgb.size
+        _cx, cy = _region_center(button_region)
+        half_height = max(16, int(height * 0.105))
+        y_top = max(0, int(cy) - half_height)
+        y_bottom = min(height - 1, int(cy) + half_height)
+        x_left = max(0, int(button_region.get("left", 0)) - int(width * 0.72))
+        x_right = min(width - 1, int(button_region.get("left", 0)) + int(button_region.get("width", 0)) + int(width * 0.10))
+        if x_right <= x_left:
+            return False
+        span = x_right - x_left + 1
+        hits_top = hits_bottom = 0
+        for x in range(x_left, x_right + 1, max(1, span // 360)):
+            for y, which in ((y_top, 0), (y_bottom, 1)):
+                red, green, blue = rgb.getpixel((x, y))
+                if red >= 145 and green >= 85 and red > green * 1.12 and green > blue * 1.2 and blue <= 135:
+                    if which == 0:
+                        hits_top += 1
+                    else:
+                        hits_bottom += 1
+        required = max(5, int(span / 360 * 3))
+        return hits_top >= required or hits_bottom >= required
+    except Exception:
+        return False
+
+
+def _skip_checkbox_checked(inspection: dict, region: dict | None = None) -> bool:
+    text = _text(inspection)
+    if re.search(r"(?:✓|✔|☑)\s*Skip|\bSkip\s*(?:✓|✔|☑)|\bSkip\s+(?:checked|on)\b", text, re.IGNORECASE):
+        return True
+    if region is None:
+        return False
+    try:
+        image = inspection["image"].convert("RGB")
+        left = max(0, int(region.get("left", 0)) + int(region.get("width", 0)) // 4)
+        top = max(0, int(region.get("top", 0)) + int(region.get("height", 0)) // 4)
+        right = min(image.width, int(region.get("left", 0)) + int(region.get("width", 0)) * 3 // 4)
+        bottom = min(image.height, int(region.get("top", 0)) + int(region.get("height", 0)) * 3 // 4)
+        dark_or_tinted = 0
+        for y in range(top, max(top + 1, bottom)):
+            for x in range(left, max(left + 1, right)):
+                red, green, blue = image.getpixel((x, y))
+                if max(red, green, blue) < 105 or blue > red * 1.45:
+                    dark_or_tinted += 1
+        return dark_or_tinted >= 3
+    except Exception:
+        return False
+
+
+def _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, region, taps, stop_event=None):
+    return executor._tap_verified_region(
+        instance_id, routine, adb_path, adb_serial, inspection, region, taps, stop_event,
+    )
+
+
+def execute_snail(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard):
+    instance_id = str(instance["id"])
+    routine = "Snail"
+    taps: list[dict] = []
+    completed: list[str] = []
+    inspection = executor._navigate_to_building(
+        instance_id, routine, adb_path, adb_serial, "Snail", taps, stop_event,
+    )
+    _safe(executor, inspection, diamond_guard, routine)
+    for option, labels in (
+        ("feed_food", ("Feed Food",)),
+        ("give_water", ("Give Water",)),
+        ("sun_bask", ("Sun", "Bask", "Sun / Bask")),
+    ):
+        if options.get(option) is not True:
+            continue
+        region = executor._best_region(inspection, labels)
+        if region is None or not _green(region, inspection["image"]):
+            continue
+        inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, region, taps, stop_event)
+        completed.append(option)
+
+    if options.get("use_foster_organ") is True:
+        foster = executor._best_region(inspection, ("Foster Organ",))
+        if foster is not None:
+            inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, foster, taps, stop_event)
+            completed.append("open_foster_organ")
+        _safe(executor, inspection, diamond_guard, routine)
+        foster_button = executor._best_region(inspection, ("Foster 1x",))
+        foster_row = _row_context(inspection, foster_button) if foster_button else ""
+        free_available = bool(
+            foster_button is not None
+            and _green(foster_button, inspection["image"])
+            and re.search(r"\bfree\b", foster_row + " " + _text(inspection), re.IGNORECASE)
+        )
+        fruit_count = None
+        for line in _text(inspection).splitlines():
+            if re.search(r"foster\s+fruit", line, re.IGNORECASE):
+                match = re.search(r"(?:x|owned\s*[:：]?|qty\s*[:：]?)\s*(\d+)\b", line, re.IGNORECASE)
+                if match:
+                    fruit_count = int(match.group(1))
+                    break
+        fruit_available = (
+            options.get("use_foster_fruit") is True
+            and fruit_count is not None and fruit_count >= 1
+            and foster_button is not None and _green(foster_button, inspection["image"])
+        )
+        if foster_button is not None and (free_available or fruit_available):
+            inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, foster_button, taps, stop_event)
+            completed.append("foster_organ_free" if free_available else "foster_organ_fruit")
+        elif foster_button is not None and not (free_available or fruit_available):
+            record_execution_log(instance_id, routine, "INFO",
+                "Foster 1x was not used: Free was not visible and no opt-in owned Foster Fruit was verified.")
+
+        if options.get("claim_foster_milestones") is True:
+            for milestone in (50, 100, 200, 300):
+                row = (f"Milestone {milestone}", str(milestone))
+                claim = executor._find_same_row_action(inspection, row, ("Claim", "Chest"))
+                if claim is None:
+                    continue
+                inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, claim, taps, stop_event)
+                completed.append(f"foster_milestone_{milestone}")
+
+    # Existing Snail free daily reward remains available on the main care screen.
+    claim = executor._best_region(inspection, ("Free Claim",))
+    if claim is None:
+        claim = executor._find_same_row_action(inspection, ("Free",), ("Claim",))
+    if claim is not None and not diamond_guard(_text(inspection)):
+        inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, claim, taps, stop_event)
+        completed.append("claim_reward")
+    return {
+        "executor": "windows_adb_snail_foster_organ",
+        "verified": True,
+        "completed_actions": completed,
+        "tap_count": len(taps),
+        "taps": taps,
+        "diamond_spend": 0,
+    }
+
+
+def execute_heal_wounded(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard):
+    instance_id = str(instance["id"])
+    routine = "Heal Wounded"
+    taps: list[dict] = []
+    inspection = executor._navigate_to_building(
+        instance_id, routine, adb_path, adb_serial, "Healing Pool", taps, stop_event,
+    )
+    text = _text(inspection)
+    # Only the explicitly documented paid Heal Now line is excluded from the
+    # screen-level guard; the actual target remains a separate green Heal control.
+    safe = dict(inspection)
+    safe["text"] = re.sub(
+        r"(?im)^.*(?:💎|diamond|gem).{0,45}heal\s+now.*$",
+        " ",
+        text,
+    )
+    if diamond_guard(safe["text"]):
+        raise RuntimeError("Healing Pool: another monetization prompt is visible; Heal was not tapped.")
+    heal_regions = [
+        item for item in inspection.get("regions", [])
+        if str(item.get("label") or "") == "Heal"
+        and _green(item, inspection["image"])
+        and _bottom_right(item, inspection["image"], 0.57, 0.54)
+    ]
+    if not heal_regions:
+        raise RuntimeError("Healing Pool: no green bottom-right Heal button was verified; paid Heal Now remains blocked.")
+    heal = max(heal_regions, key=lambda item: float(item.get("confidence") or 0))
+    safe_heal = dict(inspection)
+    safe_heal["text"] = safe["text"]
+    inspection = executor._tap_verified_region(
+        instance_id, routine, adb_path, adb_serial, safe_heal, heal, taps, stop_event,
+    )
+    if not re.search(r"healing\s*\.\.\.|\bhealing\b", _text(inspection), re.IGNORECASE):
+        raise RuntimeError("Healing Pool: Heal did not produce an OCR-confirmed Healing... state.")
+    completed = ["start_healing"]
+    if options.get("help_alliance_after_heal") is True:
+        help_regions = [
+            item for item in inspection.get("regions", [])
+            if str(item.get("label") or "") in {"Help", "Help All"}
+            and _bottom_right(item, inspection["image"], 0.57, 0.54)
+            and _gold(item, inspection["image"])
+        ]
+        if not help_regions:
+            record_execution_log(instance_id, routine, "WARN",
+                "Healing started, but a gold bottom-right alliance Help button was not verified.")
+        else:
+            help_button = max(help_regions, key=lambda item: float(item.get("confidence") or 0))
+            inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, help_button, taps, stop_event)
+            completed.append("alliance_help")
+    return {
+        "executor": "windows_adb_healing_pool_alliance_help",
+        "verified": True,
+        "completed_actions": completed,
+        "tap_count": len(taps),
+        "taps": taps,
+        "diamond_spend": 0,
+    }
+
+
+def execute_resource_output_boost(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard):
+    instance_id = str(instance["id"])
+    routine = "Resource Output Boost"
+    taps: list[dict] = []
+    boosted: list[str] = []
+    skipped: dict[str, str] = {}
+    buildings = (
+        ("food_depot_enabled", "Food Depot"),
+        ("leaf_pile_enabled", "Leaf Pile"),
+        ("juicy_root_enabled", "Juicy Root"),
+        ("fungus_farm_enabled", "Fungus Farm"),
+    )
+    for enabled_key, building in buildings:
+        if options.get(enabled_key) is not True:
+            continue
+        inspection = executor._navigate_to_building(
+            instance_id, routine, adb_path, adb_serial, building, taps, stop_event,
+        )
+        _safe(executor, inspection, diamond_guard, routine)
+        owned = parse_owned_boost_item_count(_text(inspection))
+        if owned is None or owned < int(options.get("min_owned_boost_items", 1)):
+            skipped[building] = "owned boost-item count was missing or below one"
+        else:
+            candidates = [
+                item for item in inspection.get("regions", [])
+                if re.search(r"boost\s+output.*(?:1\s*[- ]?day|1\s*day)|(?:1\s*[- ]?day|1\s*day).*boost\s+output",
+                             str(item.get("label") or ""), re.IGNORECASE)
+            ]
+            if not candidates:
+                candidates = [
+                    item for item in inspection.get("regions", [])
+                    if str(item.get("label") or "") in {"Boost output (1-day)", "1 Boost output (1-day)"}
+                ]
+            safe_candidates = [
+                item for item in candidates
+                if not is_monetization_blocked(str(item.get("label") or ""))
+                and _green(item, inspection["image"])
+                and _bottom_right(item, inspection["image"], 0.55, 0.52)
+                and not _orange(item, inspection["image"])
+            ]
+            if not safe_candidates:
+                skipped[building] = "green bottom-right item boost control was not verified"
+            else:
+                button = max(safe_candidates, key=lambda item: float(item.get("confidence") or 0))
+                inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, button, taps, stop_event)
+                if not re.search(r"boost\s+output|resource\s+output", _text(inspection), re.IGNORECASE):
+                    record_execution_log(instance_id, routine, "WARN",
+                        f"{building}: boost tap changed the screen but no output-boost confirmation was visible.")
+                else:
+                    boosted.append(building)
+        # Return to the nest before navigating to the next resource building.
+        back = executor._best_region(inspection, ("Back", "Close X"))
+        if back is not None:
+            inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, back, taps, stop_event)
+        elif building != buildings[-1][1]:
+            raise RuntimeError(f"{building}: no OCR-confirmed Back / Close X; stopped before navigating to another building.")
+    return {
+        "executor": "windows_adb_resource_output_item_only",
+        "verified": True,
+        "boosted_buildings": boosted,
+        "skipped_buildings": skipped,
+        "tap_count": len(taps),
+        "taps": taps,
+        "diamond_spend": 0,
+    }
+
+
+def execute_merchant(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard):
+    instance_id = str(instance["id"])
+    routine = "Merchant"
+    taps: list[dict] = []
+    from .farm_ledger import parse_farm_ocr
+    nest_screen = _capture(executor, instance_id, adb_path, adb_serial)
+    balances = {
+        name: parse_farm_ocr(_text(nest_screen)).get(key)
+        for name, key in (("Food", "food"), ("Leaf", "leaf"), ("Water", "water"), ("Fungus", "fungus"))
+    }
+    inspection = executor._navigate_to_building(
+        instance_id, routine, adb_path, adb_serial, "Merchant", taps, stop_event,
+    )
+    if re.search(r"\b(?:info|information|merchant notice)\b", _text(inspection), re.IGNORECASE):
+        dismiss = executor._best_region(inspection, ("OK", "Close X"))
+        if dismiss is not None:
+            inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, dismiss, taps, stop_event)
+    exchanges = 0
+    spent: dict[str, int] = {name: 0 for name in balances}
+    seen: set[str] = set()
+    floor = int(options.get("min_resource_reserve_floor", 100000))
+    max_exchanges = int(options.get("max_exchanges_per_run", 20))
+    for page in range(12):
+        page_exchanged = False
+        for price_region in inspection.get("regions", []):
+            parsed = parse_merchant_resource_price(str(price_region.get("label") or ""))
+            if parsed is None:
+                continue
+            resource, price = parsed
+            exchange = executor._find_same_row_action(
+                inspection, (str(price_region.get("label") or ""),), ("Exchange",),
+            )
+            if exchange is None or not _green(exchange, inspection["image"]):
+                continue
+            row_text = _row_context(inspection, exchange, 0.98)
+            key = re.sub(r"\s+", " ", row_text.casefold()).strip()
+            if not key or key in seen:
+                continue
+            is_speedup = bool(re.search(r"speed\s*[- ]?up|speedup|acceleration", row_text, re.IGNORECASE))
+            other_resource = any(
+                re.search(rf"\b{re.escape(name)}\b", row_text, re.IGNORECASE)
+                for name in ("Food", "Leaf", "Water", "Fungus", "Fungi")
+                if name.casefold() != resource.casefold()
+            )
+            is_trade = other_resource or bool(re.search(r"resource\s+trade|trade\s+offer", row_text, re.IGNORECASE))
+            if is_speedup and options.get("buy_all_resource_priced_speedups") is not True:
+                continue
+            if not is_speedup and (not is_trade or options.get("buy_resource_for_resource_trades") is not True):
+                continue
+            balance = balances.get(resource)
+            if balance is None:
+                skipped_reason = "current resource balance could not be OCR-verified"
+                record_execution_log(instance_id, routine, "WARN", f"{resource} offer skipped: {skipped_reason}.")
+                seen.add(key)
+                continue
+            if balance - price < floor:
+                record_execution_log(instance_id, routine, "INFO",
+                    f"{resource} offer skipped: {balance:,} - {price:,} would cross reserve floor {floor:,}.")
+                seen.add(key)
+                continue
+            if is_monetization_blocked(str(exchange.get("label") or "")):
+                continue
+            inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, exchange, taps, stop_event)
+            balances[resource] = balance - price
+            spent[resource] += price
+            exchanges += 1
+            seen.add(key)
+            page_exchanged = True
+            if exchanges >= max_exchanges:
+                break
+            refreshed = parse_farm_ocr(_text(inspection))
+            for name, key_name in (("Food", "food"), ("Leaf", "leaf"), ("Water", "water"), ("Fungus", "fungus")):
+                refreshed_value = refreshed.get(key_name)
+                if refreshed_value is not None:
+                    balances[name] = min(int(balances[name] if balances[name] is not None else refreshed_value), int(refreshed_value))
+            break
+        if exchanges >= max_exchanges:
+            break
+        if page_exchanged:
+            continue
+        scrolled = executor._safe_swipe_page(instance_id, routine, adb_path, adb_serial, inspection, stop_event)
+        if scrolled is None:
+            break
+        inspection = scrolled
+    return {
+        "executor": "windows_adb_merchant_resource_exchange",
+        "verified": True,
+        "exchanges_completed": exchanges,
+        "resource_spend": spent,
+        "remaining_resource_balances": balances,
+        "reserve_floor": floor,
+        "tap_count": len(taps),
+        "taps": taps,
+        "diamond_spend": 0,
+    }
+
+
+def execute_honey_jar(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard):
+    instance_id = str(instance["id"])
+    routine = "Honey Jar"
+    taps: list[dict] = []
+    from .farm_ledger import parse_farm_ocr
+    nest_screen = _capture(executor, instance_id, adb_path, adb_serial)
+    nest_diamonds = parse_farm_ocr(_text(nest_screen)).get("diamonds")
+    inspection = executor._navigate_to_building(
+        instance_id, routine, adb_path, adb_serial, "Honey Jar", taps, stop_event,
+    )
+    completed: list[str] = []
+    text = _text(inspection)
+    if options.get("claim_matured_deposit") is True and re.search(
+        r"matured|ready\s+to\s+claim|deposit\s+complete|principal\s+\+\s*interest",
+        text, re.IGNORECASE,
+    ):
+        claim = executor._best_region(inspection, ("Claim",))
+        if claim is not None:
+            inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, claim, taps, stop_event)
+            completed.append("claim_matured_deposit")
+            text = _text(inspection)
+    if options.get("deposit_enabled") is not True:
+        return {
+            "executor": "windows_adb_honey_jar",
+            "verified": True,
+            "completed_actions": completed,
+            "skipped": "Honey Jar deposit is disabled",
+            "tap_count": len(taps),
+            "taps": taps,
+            "diamond_spend": 0,
+        }
+    if re.search(r"active\s+deposit|time\s+remaining|matures\s+in|days?\s+remaining", text, re.IGNORECASE):
+        return {"executor": "windows_adb_honey_jar", "verified": True,
+                "completed_actions": completed, "skipped": "an active deposit is still running",
+                "tap_count": len(taps), "taps": taps, "diamond_spend": 0}
+    balance = parse_farm_ocr(text).get("diamonds")
+    if balance is None:
+        balance = nest_diamonds
+    amount = int(options.get("deposit_amount", 1000))
+    reserve = int(options.get("min_diamond_safety_reserve", 2000))
+    if balance is None:
+        return {"executor": "windows_adb_honey_jar", "verified": True,
+                "completed_actions": completed, "skipped": "Diamond balance could not be OCR-verified",
+                "tap_count": len(taps), "taps": taps, "diamond_spend": 0}
+    if balance - amount < reserve:
+        return {"executor": "windows_adb_honey_jar", "verified": True,
+                "completed_actions": completed,
+                "skipped": f"deposit would reduce Diamonds below the {reserve:,} safety reserve",
+                "diamond_balance": balance, "deposit_amount": amount,
+                "tap_count": len(taps), "taps": taps, "diamond_spend": 0}
+
+    term = str(options.get("deposit_term", "1-day (7%)"))
+    term_aliases = {
+        "1-day (7%)": ("1-day (7%)", "1 Day 7%", "1 Day"),
+        "7-day (7%)": ("7-day (7%)", "7 Day 7%", "7 Days"),
+        "14-day (20%)": ("14-day (20%)", "14 Day 20%", "14 Days"),
+        "30-day (50%)": ("30-day (50%)", "30 Day 50%", "30 Days"),
+    }
+    term_region = executor._best_region(inspection, term_aliases[term])
+    if term_region is None:
+        raise RuntimeError(f"Honey Jar: selected deposit term '{term}' was not OCR-confirmed.")
+    if not _green(term_region, inspection["image"]):
+        inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, term_region, taps, stop_event)
+    amount_now = parse_honey_jar_amount(_text(inspection))
+    if amount_now != amount:
+        endpoints = [
+            item for item in inspection.get("regions", [])
+            if str(item.get("label") or "").replace(",", "").strip() in {"1000", "1500"}
+        ]
+        low = next((item for item in endpoints if str(item.get("label") or "").replace(",", "").strip() == "1000"), None)
+        high = next((item for item in endpoints if str(item.get("label") or "").replace(",", "").strip() == "1500"), None)
+        if low is None or high is None:
+            raise RuntimeError("Honey Jar: slider endpoints 1,000 and 1,500 were not both OCR-confirmed; deposit skipped.")
+        low_x, low_y = _region_center(low)
+        high_x, high_y = _region_center(high)
+        if abs(low_y - high_y) > max(30, inspection["image"].height * 0.05) or high_x <= low_x:
+            raise RuntimeError("Honey Jar: slider endpoint geometry was not a single horizontal track.")
+        fraction = (amount - 1000) / 500
+        slider_x = round(low_x + (high_x - low_x) * fraction)
+        slider_y = round((low_y + high_y) / 2)
+        slider_region = {
+            "label": "Deposit Amount Slider",
+            "left": max(0, slider_x - 8),
+            "top": max(0, slider_y - 8),
+            "width": 16,
+            "height": 16,
+            "confidence": 100.0,
+        }
+        inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, slider_region, taps, stop_event)
+        amount_now = parse_honey_jar_amount(_text(inspection))
+    if amount_now != amount:
+        raise RuntimeError(f"Honey Jar: selected amount could not be verified as {amount:,}; deposit skipped.")
+    if diamond_guard(_text(inspection)):
+        raise RuntimeError("Honey Jar: a separate Diamond purchase prompt was detected; deposit was blocked.")
+    deposit = executor._best_region(inspection, ("Deposit",))
+    if deposit is None or not _green(deposit, inspection["image"]) or not _bottom_right(deposit, inspection["image"], 0.55, 0.52):
+        raise RuntimeError("Honey Jar: no green bottom-right Deposit button was verified.")
+    inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, deposit, taps, stop_event)
+    after_balance = parse_farm_ocr(_text(inspection)).get("diamonds")
+    if not re.search(r"active\s+deposit|deposit\s+successful|deposit\s+complete|interest", _text(inspection), re.IGNORECASE):
+        raise RuntimeError("Honey Jar: Deposit was tapped but an active deposit confirmation was not OCR-verified.")
+    if after_balance is not None and after_balance > balance - amount:
+        raise RuntimeError("Honey Jar: Diamond balance did not confirm the configured deposit amount.")
+    completed.append(f"deposit_{term}_{amount}")
+    return {
+        "executor": "windows_adb_honey_jar",
+        "verified": True,
+        "completed_actions": completed,
+        "deposit_term": term,
+        "deposit_amount": amount,
+        "diamond_balance_before": balance,
+        "diamond_balance_after": after_balance,
+        "minimum_reserve": reserve,
+        "diamond_spend": amount,
+        "tap_count": len(taps),
+        "taps": taps,
+    }
+
+
+def execute_dark_cavern(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard):
+    instance_id = str(instance["id"])
+    routine = "Dark Cavern"
+    taps: list[dict] = []
+    completed: list[str] = []
+    inspection = executor._navigate_to_building(
+        instance_id, routine, adb_path, adb_serial, "Dark Cavern", taps, stop_event,
+    )
+    _safe(executor, inspection, diamond_guard, routine)
+    max_floors = int(options.get("max_floors_per_trial", 25))
+    for _trial in range(7):
+        active_clear = [
+            item for item in inspection.get("regions", [])
+            if str(item.get("label") or "") == "Clear Cave"
+            and _gold_border_present(inspection["image"], item)
+            and re.search(r"\b100\s*/\s*100\b", _row_context(inspection, item, 0.85) + " " + _text(inspection), re.IGNORECASE)
+        ] if options.get("clear_completed_trials") is True else []
+        if active_clear:
+            clear = max(active_clear, key=lambda item: float(item.get("confidence") or 0))
+            inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, clear, taps, stop_event)
+            completed.append("clear_completed_trial")
+            continue
+
+        active_cavern = [
+            item for item in inspection.get("regions", [])
+            if str(item.get("label") or "") == "Dark Cavern"
+            and _region_center(item)[0] >= inspection["image"].width * 0.55
+            and _gold_border_present(inspection["image"], item)
+        ]
+        if not active_cavern:
+            break
+        cavern = max(active_cavern, key=lambda item: float(item.get("confidence") or 0))
+        inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, cavern, taps, stop_event)
+        completed.append("open_active_dark_cavern_trial")
+        lost = False
+        floor_count = 0
+        while floor_count < max_floors:
+            _safe(executor, inspection, diamond_guard, routine)
+            skip_checked = _skip_checkbox_checked(inspection)
+            if not skip_checked and options.get("skip_checkbox_required") is True:
+                skip_checkbox = quiz_option_checkbox_region(
+                    inspection["image"].width, inspection["image"].height,
+                    inspection.get("regions", []), "Skip",
+                )
+                if skip_checkbox is None:
+                    skip_checkbox = executor._best_region(inspection, ("Checkbox",))
+                if skip_checkbox is None:
+                    raise RuntimeError("Dark Cavern: Skip checkbox was not OCR-confirmed; Attack is blocked.")
+                inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, skip_checkbox, taps, stop_event)
+                if not _skip_checkbox_checked(inspection):
+                    raise RuntimeError("Dark Cavern: Skip checked state could not be verified after toggling; Attack is blocked.")
+            attack = executor._best_region(inspection, ("Attack",))
+            if attack is None:
+                raise RuntimeError("Dark Cavern: no OCR-confirmed Attack control was visible.")
+            inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, attack, taps, stop_event)
+            dispatch = executor._find_same_row_action(
+                inspection, ("NPC Army", "NPC"), ("Dispatch",),
+            )
+            if dispatch is None or options.get("npc_army_only") is not True:
+                raise RuntimeError("Dark Cavern: NPC Army same-row Dispatch was not verified; no other troop type is dispatched.")
+            inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, dispatch, taps, stop_event)
+            floor_count += 1
+            result_text = _text(inspection)
+            if re.search(r"\bVICTORY\b", result_text, re.IGNORECASE):
+                completed.append(f"victory_floor_{floor_count}")
+                if options.get("repeat_victory_floors") is not True:
+                    break
+                continue_button = executor._best_region(inspection, ("Tap to continue...", "Tap to continue", "Continue"))
+                if continue_button is None:
+                    raise RuntimeError("Dark Cavern: Victory was seen but Tap to continue was not OCR-confirmed.")
+                inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, continue_button, taps, stop_event)
+                continue
+            if re.search(r"\bLOSE\b", result_text, re.IGNORECASE):
+                continue_button = executor._best_region(inspection, ("Tap to continue...", "Tap to continue", "Continue"))
+                if continue_button is None:
+                    raise RuntimeError("Dark Cavern: LOSE was seen but Tap to continue was not OCR-confirmed.")
+                inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, continue_button, taps, stop_event)
+                completed.append(f"lose_after_{floor_count}_floor(s)")
+                lost = True
+                break
+            raise RuntimeError("Dark Cavern: result screen was neither VICTORY nor LOSE; no repeat action was attempted.")
+        if not lost:
+            # A capped trial is left on its current verified screen, never looped indefinitely.
+            break
+    return {
+        "executor": "windows_adb_dark_cavern_dynamic_trials",
+        "verified": True,
+        "completed_actions": completed,
+        "tap_count": len(taps),
+        "taps": taps,
+        "diamond_spend": 0,
+    }
+
+
 def execute_gameplay_routine(
     executor, routine_key: str, instance: dict, options: dict,
     adb_path: str, adb_serial: str, stop_event=None, diamond_guard=None, rules=None,
@@ -1060,6 +1749,18 @@ def execute_gameplay_routine(
         diamond_guard = lambda text: bool(re.search(r"\b(?:Buy\s*&\s*Use|Buy and Use|Diamond purchase|Gem purchase|Top Up)\b", text, re.IGNORECASE))
     if routine_key == "shield":
         return execute_shield_inventory(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard)
+    if routine_key == "snail":
+        return execute_snail(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard)
+    if routine_key == "heal_wounded":
+        return execute_heal_wounded(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard)
+    if routine_key == "dark_cavern":
+        return execute_dark_cavern(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard)
+    if routine_key == "honey_jar":
+        return execute_honey_jar(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard)
+    if routine_key == "merchant":
+        return execute_merchant(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard)
+    if routine_key == "resource_output_boost":
+        return execute_resource_output_boost(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard)
     if routine_key == "adventure":
         return execute_adventure(executor, instance, options, adb_path, adb_serial, stop_event, diamond_guard)
     if routine_key == "hatch_special_ants":
