@@ -240,7 +240,7 @@ class AutomationTests(unittest.TestCase):
             safe_options("alliance_shop", {"max_daily_coin_spend": -1})
 
     def test_evolution_cave_routines_have_locked_f2p_defaults_and_verified_limits(self):
-        self.assertEqual(len(CATALOG), 36)
+        self.assertEqual(len(CATALOG), 39)
         legacy = safe_options("evolution_cave_legacy", {})
         self.assertTrue(legacy["claim_completed_legacy"])
         self.assertEqual(legacy["make_minimum_resin"], 100)
@@ -299,7 +299,7 @@ class AutomationTests(unittest.TestCase):
             safe_options("resource_output_boost", {"block_diamond_spend": False})
 
     def test_arena_and_daily_quest_defaults_and_locked_spend_guards(self):
-        self.assertEqual(len(CATALOG), 36)
+        self.assertEqual(len(CATALOG), 39)
         arena = safe_options("arena", {})
         self.assertTrue(arena["queen_legion_war_enabled"])
         self.assertTrue(arena["specialized_duel_enabled"])
@@ -317,7 +317,7 @@ class AutomationTests(unittest.TestCase):
             safe_options("daily_quest", {"skip_buy_box": False})
 
     def test_four_barracks_options_and_quiz_ocr_confidence_are_validated(self):
-        self.assertEqual(len(CATALOG), 36)
+        self.assertEqual(len(CATALOG), 39)
         train_defaults = safe_options("train_ants", {})
         self.assertEqual(
             train_ants_barracks(train_defaults),
