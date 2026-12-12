@@ -224,11 +224,8 @@ def routine_action_plan(routine_key: str, options: dict, screen_text: str = "") 
             return None
         return [("Free Hatch", "Free")]
     if routine_key == "train_ants":
-        tier = str(options.get("troop_tier", "T1"))
-        troop_type = str(options.get("troop_type", "Melee"))
-        if not re.fullmatch(r"T(?:[1-9]|1[0-4])", tier) or troop_type not in {"Melee", "Ranged", "Haste", "Mover"}:
-            return None
-        return [("Train",), (tier,), (troop_type,), ("Train",)]
+        # Train Ants has a dedicated OCR-first multi-barracks executor below.
+        return None
     if routine_key == "shield":
         if options.get("auto_shield") is not True:
             return None
@@ -362,7 +359,7 @@ class DirectADBExecutor:
         center_y=int(region.get("top",0))+int(region.get("height",0))/2
         for marker in inspection.get("regions",[]):
             label=str(marker.get("label") or "").strip().casefold()
-            if label not in {"locked","lock","unlock","not available","coming soon"}:
+            if not re.search(r"\\b(?:locked|lock|unlock|not\\s+available|coming\\s+soon)\\b",label):
                 continue
             marker_x=int(marker.get("left",0))+int(marker.get("width",0))/2
             marker_y=int(marker.get("top",0))+int(marker.get("height",0))/2
