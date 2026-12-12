@@ -2709,6 +2709,7 @@ class DirectADBExecutor:
                         honor_upgrade = self._best_region(after, ("Upgrade",))
                         if (
                             honor_upgrade is None
+                            or float(honor_upgrade.get("confidence") or 0) < 85
                             or not self._green_button_region(after, honor_upgrade)
                             or is_monetization_blocked(str(honor_upgrade.get("label") or ""))
                             or self._find_same_row_action(after, ("Upgrade",), ("Diamond", "Buy", "Instant Upgrade")) is not None
