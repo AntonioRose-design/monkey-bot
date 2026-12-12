@@ -67,6 +67,16 @@ def parse_daily_quest_points(text: str) -> tuple[int | None, int]:
     return (points if 0 <= points <= 150 else None), 150
 
 
+def parse_vip_level(text: str) -> int | None:
+    """Read current VIP level only from an explicit VIP Level label (1–16)."""
+    source = str(text or "")
+    match = re.search(r"\bVIP\s*(?:Level|Lv\.?)\s*[:：#-]?\s*(1[0-6]|[1-9])\b", source, re.IGNORECASE)
+    if not match:
+        return None
+    value = int(match.group(1))
+    return value if 1 <= value <= 16 else None
+
+
 def parse_farm_ocr(text: str) -> dict[str, Any]:
     source = str(text or "")[:8000]
     resources = {
@@ -75,8 +85,10 @@ def parse_farm_ocr(text: str) -> dict[str, Any]:
     }
     shield = parse_shield_seconds(source)
     quest_points, quest_total = parse_daily_quest_points(source)
+    vip_level = parse_vip_level(source)
     return {
         **resources,
+        "vip_level": vip_level,
         "shield_seconds": shield,
         "daily_quest_points": quest_points,
         "daily_quest_total": quest_total,
