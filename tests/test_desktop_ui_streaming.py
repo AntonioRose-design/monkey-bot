@@ -35,11 +35,11 @@ class DesktopStreamingUiTests(unittest.TestCase):
         source=(Path(__file__).resolve().parents[1]/"app"/"static"/"index.html").read_text(encoding="utf-8")
         for value in (
             "Clone Settings to Selected Nests",
+            "cloneSettingsToSelectedNests",
             "farmPresetSelect",
-            "Standard Daily Farm",
-            "Ace Ant — Hatch & Evolution Day",
-            "Ace Ant — Troop Training Day",
-            "Kill Event (KE) — Lockdown & Shield Watch",
+            "refreshFarmPresets",
+            "applyFarmPreset",
+            "saveCustomFarmPreset",
             "Farm Ledger & Shield Watch",
             "Export CSV",
             "Sync to Swarm Hub",
