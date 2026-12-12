@@ -2891,6 +2891,8 @@ class DirectADBExecutor:
         """Send only verified Bazaar surplus to an exact configured Main Nest."""
         instance_id = str(instance["id"])
         routine = "Bazaar — Resource Transport Caravan"
+        if options.get("auto_read_bazaar_transport_terms") is not True:
+            raise RuntimeError("Auto-Read Bazaar Transport Cap & Tax % must remain enabled; Bazaar transport is blocked.")
         if options.get("strict_zero_diamond_spend") is not True:
             raise RuntimeError("Bazaar — Resource Transport Caravan is hard-locked to zero Diamond spending.")
         if options.get("require_idle_march_queue") is not True:
