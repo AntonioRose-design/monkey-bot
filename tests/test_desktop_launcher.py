@@ -94,11 +94,12 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
 
     def test_login_hero_is_crisp_and_login_card_is_opaque_with_no_background_blur(self):
         html = (ROOT / "app" / "static" / "index.html").read_text(encoding="utf-8")
-        self.assertIn('<img src="/static/login-hero.avif"', html)
+        self.assertIn('<img src="/static/login-hero.png?v=99"', html)
+        self.assertNotIn("login-hero.avif", html)
         self.assertIn('class="login-gate login-card"', html)
         self.assertIn(
             "width:100%;height:100%;object-fit:contain;background:#07090e;image-rendering:auto;"
-            "filter:contrast(1.04) saturate(1.05);",
+            "filter:none;",
             html,
         )
         hero_rule = html.split(".login-hero-media img{", 1)[1].split("}", 1)[0]
@@ -107,7 +108,9 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         self.assertIn("object-fit:contain", hero_rule)
         self.assertIn("background:#07090e", hero_rule)
         self.assertIn("image-rendering:auto", hero_rule)
-        self.assertIn("filter:contrast(1.04) saturate(1.05)", hero_rule)
+        self.assertIn("filter:none", hero_rule)
+        self.assertNotIn("contrast(", hero_rule)
+        self.assertNotIn("saturate(", hero_rule)
         self.assertNotIn("blur(", hero_rule)
         self.assertIn("backdrop-filter: none", topbar_rule)
         self.assertIn("right:1.5%", card_rule)
