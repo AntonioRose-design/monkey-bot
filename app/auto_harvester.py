@@ -178,6 +178,7 @@ CLICKABLE_LABELS.update({
     "silverweeklypass": "Spend Block", "exclusivevippack": "Spend Block",
     "globalrelocate": "Spend Block", "statelist": "Spend Block",
     "relocationrules": "Spend Block", "nestdefense": "Spend Block",
+    "plus": "+", "minus": "-",
     "1000": "1,000",
     "2400": "2,400",
 })
