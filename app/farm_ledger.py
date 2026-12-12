@@ -104,6 +104,11 @@ def record_nest_ledger(instance_id: str, ocr_text: str, captured_at: str | None 
         if not instance:
             return {"recorded": False, "reason": "instance_not_found"}
         nest_id = nest_key_for_instance(db, instance_id, instance["name"])
+        last_run_row=db.execute(
+            "SELECT MAX(last_run_at) AS last_run_at FROM nest_routine_profiles WHERE nest_id=?",
+            (nest_id,),
+        ).fetchone()
+        last_run_at=last_run_row["last_run_at"] if last_run_row else None
         db.execute(
             """INSERT INTO nest_ledger
                (instance_id,nest_id,food,leaf,water,fungus,diamonds,shield_seconds,
@@ -119,13 +124,14 @@ def record_nest_ledger(instance_id: str, ocr_text: str, captured_at: str | None 
                 shield_seconds=COALESCE(excluded.shield_seconds,nest_ledger.shield_seconds),
                 daily_quest_points=COALESCE(excluded.daily_quest_points,nest_ledger.daily_quest_points),
                 daily_quest_total=excluded.daily_quest_total,
-                last_run_at=excluded.captured_at,captured_at=excluded.captured_at,
+                last_run_at=COALESCE(excluded.last_run_at,nest_ledger.last_run_at),
+                captured_at=excluded.captured_at,
                 raw_ocr=excluded.raw_ocr""",
             (
                 instance_id, nest_id, readings["food"], readings["leaf"],
                 readings["water"], readings["fungus"], readings["diamonds"],
                 readings["shield_seconds"], readings["daily_quest_points"],
-                readings["daily_quest_total"], captured, captured, readings["raw_ocr"],
+                readings["daily_quest_total"], last_run_at, captured, readings["raw_ocr"],
             ),
         )
         row = db.execute(
