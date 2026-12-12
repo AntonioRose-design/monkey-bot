@@ -2041,7 +2041,7 @@ class DirectADBExecutor:
         status = ("Active", "Equipped", "Selected", "Current")
         if self._find_same_row_action(inspection, (target,), status) is not None:
             return taps
-        if not re.search(r"commander\\s*info|commander", str(inspection.get("text") or ""), re.IGNORECASE):
+        if not re.search(r"commander\s*info|commander", str(inspection.get("text") or ""), re.IGNORECASE):
             menu = self._best_region(inspection, ("Commander Info", "Commander"))
             if menu is None:
                 more = self._best_region(inspection, ("More",))
