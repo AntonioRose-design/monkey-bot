@@ -201,9 +201,9 @@ def repository_root() -> Path:
     return Path(__file__).resolve().parents[1]
 
 
-def desktop_url(token: str) -> str:
-    """Keep the one-session bearer token in the URL fragment, never in HTTP requests."""
-    return f"{BASE_URL}/#monkey-bot-token={quote(token, safe='')}"
+def desktop_url(token: str = "") -> str:
+    """Open the desktop at the beta sign-in gate; never disclose the API token to the page."""
+    return f"{BASE_URL}/"
 
 
 def _configure_environment(root: Path) -> str:
