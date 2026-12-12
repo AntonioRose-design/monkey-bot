@@ -40,10 +40,6 @@ class VisionDetectorTests(unittest.TestCase):
         self.assertLess(pins[0]["center_x"], 500)
 
     def test_event_card_detector_requires_an_exact_4x5_rectangle_grid(self):
-        try:
-            import cv2  # noqa: F401
-        except ImportError:
-            self.skipTest("OpenCV is optional; event board recognition fails closed without it.")
         image = Image.new("RGB", (640, 540), (20, 25, 35))
         draw = ImageDraw.Draw(image)
         for row in range(5):
