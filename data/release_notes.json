@@ -3,8 +3,8 @@
   "cards": [
     {
       "category": "BUILDING INTELLIGENCE",
-      "title": "35-Building Interactive Priority Grid",
-      "description": "Organize the complete 35-building upgrade queue by category, choose priorities, and apply prerequisite and resource checks before upgrades are attempted."
+      "title": "36-Building Interactive Priority Grid",
+      "description": "Organize the complete 36-building upgrade queue by category, including standalone Odyssey alongside the Evolution Cave (Legacy) building. Choose priorities and apply prerequisite and resource checks before upgrades are attempted."
     },
     {
       "category": "ROTATING EVENT CENTER",
@@ -45,6 +45,21 @@
       "category": "LIVE CALIBRATION",
       "title": "Per-Instance Live Routine Status Pills",
       "description": "Each routine header shows its latest slot-specific result, including Completed, On Cooldown and Needs Teach states. Results and diagnostics persist in SQLite per LDPlayer instance."
+    },
+    {
+      "category": "RESEARCH LAB",
+      "title": "Dual Research Queue Support",
+      "description": "Configure Max Research Queues to 1 or 2 per nest. The second slot is only used when it is unlocked and its separate Research action is visibly idle; premium speedups remain disabled."
+    },
+    {
+      "category": "SCOUT POST",
+      "title": "Pheromone Purple & Blue Event Pin Sweep",
+      "description": "Choose whether to sweep Purple & Blue Event Pins, complete Combat, Tent & Flag encounters and respect the stamina reserve floor. Diamond spending remains locked off."
+    },
+    {
+      "category": "BUILDING INTELLIGENCE",
+      "title": "Standalone Odyssey Building",
+      "description": "Odyssey is treated as its own nest building and has a separate upgrade-priority entry. Evolution Cave — Legacy remains grouped with the Evolution Cave building."
     }
   ]
 }
