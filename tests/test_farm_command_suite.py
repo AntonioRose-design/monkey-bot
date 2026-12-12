@@ -229,6 +229,8 @@ class FarmCommandSuiteTests(unittest.TestCase):
         self.assertEqual(options["target_main_nest_name"],"Main Nest")
         with self.assertRaises(Exception):
             safe_options("supply_caravan",{"target_main_nest_coords":"North Gate"})
+        with self.assertRaises(Exception):
+            safe_options("supply_caravan",{"keep_food":-1})
 
 
 if __name__=="__main__":
