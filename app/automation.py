@@ -480,6 +480,8 @@ def safe_options(key,supplied):
         if isinstance(default,bool) and not isinstance(value,bool): raise HTTPException(422,name+" must be boolean")
         if isinstance(default,int) and not isinstance(default,bool):
             if isinstance(value,bool) or not isinstance(value,int): raise HTTPException(422,name+" must be integer")
+            if key=="supply_caravan" and name in {"keep_food","keep_leaf","keep_water","keep_fungus"} and not 0<=value<=1_000_000_000_000:
+                raise HTTPException(422,name+" must be between 0 and 1,000,000,000,000")
             if name=="auto_shield_below_minutes" and not 1<=value<=1440: raise HTTPException(422,name+" must be 1–1440")
         if isinstance(default,float):
             if isinstance(value,bool) or not isinstance(value,(float,int)) or not .5<=float(value)<=1: raise HTTPException(422,name+" must be 0.5–1.0")
