@@ -217,7 +217,7 @@ class EvolutionCaveRoutineTests(unittest.TestCase):
         ]
         executor = EvolutionCaveFakeExecutor(screens)
         result = execute_evolution_cave_legacy(
-            executor, {"id": "test"}, safe_options("evolution_cave_odyssey", {}), "adb", "emulator-5554",
+            executor, {"id": "test"}, safe_options("evolution_cave_legacy", {}), "adb", "emulator-5554",
             None, lambda text: False,
         )
         self.assertEqual(executor.actions, ["Legacy"])
@@ -249,7 +249,7 @@ class EvolutionCaveRoutineTests(unittest.TestCase):
         ]
         executor = EvolutionCaveFakeExecutor(screens)
         result = execute_evolution_cave_odyssey(
-            executor, {"id": "test"}, {}, "adb", "emulator-5554",
+            executor, {"id": "test"}, safe_options("evolution_cave_odyssey", {}), "adb", "emulator-5554",
             None, lambda text: False,
         )
         self.assertEqual(executor.actions, [
