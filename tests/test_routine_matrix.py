@@ -97,6 +97,20 @@ class RoutineMatrixUpgradeTests(unittest.TestCase):
         building = next(item for item in profile["routines"] if item["routine_key"] == "building_upgrading")
         self.assertEqual(len(building["sub_options"]["building_priority"]), 35)
 
+    def test_bazaar_reserve_floors_reject_negative_and_out_of_range_values(self):
+        from fastapi import HTTPException
+        from app.automation import safe_options
+
+        self.assertEqual(safe_options("supply_caravan", {"keep_food": 0})["keep_food"], 0)
+        self.assertEqual(
+            safe_options("supply_caravan", {"keep_fungus": 1_000_000_000_000})["keep_fungus"],
+            1_000_000_000_000,
+        )
+        for invalid in (-1, 1_000_000_000_001, True, "100"):
+            with self.subTest(value=invalid):
+                with self.assertRaises(HTTPException):
+                    safe_options("supply_caravan", {"keep_food": invalid})
+
     def test_run_now_queues_only_selected_routine_and_persists_execution_result(self):
         instance_id = self.create_online_ldplayer()
         with patch("app.runtime_worker.run_direct_routine_once", return_value={
