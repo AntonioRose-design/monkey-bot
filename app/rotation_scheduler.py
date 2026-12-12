@@ -353,19 +353,20 @@ class RotationScheduler:
 
     def _run_character_roster(
         self, instance_id: str, row, characters: list[dict], adb_path: str,
-        adb_serial: str, stop_event: threading.Event, pause_event: threading.Event,
+        adb_serial: str, adb_port: int, stop_event: threading.Event, pause_event: threading.Event,
     ) -> dict:
         """Run each included character once, top-to-bottom, before advancing."""
         from .main import harvester
         switcher = CharacterSwitcher()
         completed_in_cycle: set[str] = set()
+        completed_order: list[str] = []
         completed_tasks = 0
         watchdog_started = False
         console_path = str(row["console_path"])
         index = int(row["emulator_index"])
         try:
             try:
-                harvester.start(instance_id, console_path, index, _adb_port_from_serial(adb_serial), interval_seconds=2.0)
+                harvester.start(instance_id, console_path, index, adb_port, interval_seconds=2.0)
             except Exception as exc:
                 record_execution_log(instance_id, "Auto-Capture & Learn", "WARN",
                     f"Automatic template harvesting could not start: {exc}")
@@ -415,7 +416,7 @@ class RotationScheduler:
                 except (ValueError, TypeError):
                     char_rules = safe_execution_rules({})
                 max_minutes = int(char_rules.get("rotation_limits", {}).get("max_minutes", 30))
-                max_seconds = max(60, min(180, max_minutes)) * 60
+                max_seconds = max(5, min(180, max_minutes)) * 60
                 task_ids = [item["id"] for item in task_rows]
                 if task_ids:
                     runtime = start_direct_runtime(instance_id)
@@ -454,12 +455,13 @@ class RotationScheduler:
                             ",".join("?" for _ in task_ids), task_ids).fetchone()
                     completed_tasks += int(completed_row["total"] or 0)
                 completed_in_cycle.add(character_id)
+                completed_order.append(character_id)
                 record_execution_log(instance_id, "Character Rotation", "SUCCESS",
                     f"Finished character {label}; {len(completed_in_cycle)}/{len(characters)} selected character(s) completed in this cycle.")
             if not stop_direct_runtime(instance_id, timeout=25.0):
                 raise RuntimeError("The direct ADB runtime did not stop cleanly at the end of character rotation.")
             return {
-                "completed_in_cycle": list(completed_in_cycle),
+                "completed_in_cycle": completed_order,
                 "selected_count": len(characters),
                 "completed_count": len(completed_in_cycle),
                 "completed_tasks": completed_tasks,
@@ -565,7 +567,7 @@ class RotationScheduler:
                 record_execution_log(instance_id, "Character Rotation", "INFO",
                     f"Starting ordered roster cycle with {len(characters)} selected character(s), top-to-bottom.")
                 roster_result = self._run_character_roster(
-                    instance_id, row, characters, adb_path, adb_serial, stop_event, pause_event,
+                    instance_id, row, characters, adb_path, adb_serial, adb_port, stop_event, pause_event,
                 )
                 _close_ok = stop_direct_runtime(instance_id, timeout=25.0)
                 if not _close_ok:
