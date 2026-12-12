@@ -28,7 +28,7 @@ class AutoExplorerTests(unittest.TestCase):
         self.assertEqual(ROUTINE_BUILDING_ROUTES["building_upgrading"],("Evolution Cave",))
 
     def test_exploration_catalog_includes_all_named_buildings(self):
-        self.assertEqual(len(BUILDING_EXPLORATION_TARGETS), 33)
+        self.assertEqual(len(BUILDING_EXPLORATION_TARGETS), 35)
         self.assertEqual(len(EXPLORE_TARGETS), len(set(EXPLORE_TARGETS)))
         self.assertTrue(set(COLONY_DRAWER_TARGETS).issubset(set(EXPLORE_TARGETS)))
         self.assertTrue(set(ALLIANCE_HUB_TARGETS).issubset(set(EXPLORE_TARGETS)))
