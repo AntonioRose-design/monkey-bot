@@ -167,7 +167,7 @@ main{padding:13px;max-width:2100px;margin:0 auto}
 .brain-outbound span{padding:5px 6px;background:#151e2b;border:1px solid #2a3546;border-radius:6px}
 @media(max-width:760px){.brain-modal-body{grid-template-columns:1fr}.brain-modal{max-height:96vh}.brain-inspector{padding:6px}}
 
-.logs{display:grid;gap:4px;max-height:min(44vh,440px);min-height:180px;overflow:auto;overscroll-behavior:contain;scroll-behavior:smooth;scrollbar-width:thin;font:9px/1.4 Consolas,"SFMono-Regular",monospace}
+.farm-ledger{margin-top:12px}.farm-ledger summary{cursor:pointer;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 13px;color:var(--gold);font-weight:900}.farm-ledger summary::-webkit-details-marker{display:none}.farm-ledger-body{padding:0 12px 12px}.ledger-scroll{overflow:auto;max-height:380px;border:1px solid #293344;border-radius:8px}.ledger-table{width:100%;border-collapse:collapse;min-width:760px;font-size:9px}.ledger-table th,.ledger-table td{padding:7px 8px;text-align:right;border-bottom:1px solid #263142;white-space:nowrap}.ledger-table th:first-child,.ledger-table td:first-child{text-align:left}.ledger-table th{position:sticky;top:0;background:#131b27;color:var(--muted);z-index:1}.shield-warn{color:#fbbf24;font-weight:900}.shield-critical{color:#fb7185;font-weight:950}.ledger-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}.ledger-actions button{font-size:9px}.preset-bar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:0 0 8px;padding:8px;border:1px solid #293344;border-radius:8px;background:#101722}.preset-bar select{min-width:180px;flex:1;font-size:10px}.preset-bar button{font-size:9px;padding:6px 8px}.clone-source-note{font-size:9px;color:var(--muted)}\n.logs{display:grid;gap:4px;max-height:min(44vh,440px);min-height:180px;overflow:auto;overscroll-behavior:contain;scroll-behavior:smooth;scrollbar-width:thin;font:9px/1.4 Consolas,"SFMono-Regular",monospace}
 .log-line{display:grid;grid-template-columns:65px 48px minmax(0,1fr);gap:6px;padding:5px 6px;border-radius:5px;background:#0a0e15;border-left:2px solid #64748b}
 .log-line time{color:var(--dim)}
 .log-line b{color:#cbd5e1}
@@ -210,7 +210,7 @@ main{padding:13px;max-width:2100px;margin:0 auto}
     <div class="panel-head"><div><span class="upper">01 • Fleet Control</span><h2>Universal Emulator Fleet</h2><p>LDPlayer • BlueStacks 5 • MEmu • Nox • ADB devices</p></div><div class="panel-tools"><button id="scanFleet">Scan PC</button></div></div>
     <div class="kpis"><div class="kpi"><small>Named slots</small><strong id="fleetTotal">—</strong></div><div class="kpi"><small>Running</small><strong id="fleetRunning">—</strong></div><div class="kpi"><small>Bot active</small><strong id="fleetBots">—</strong></div></div>
     <div class="panel-body">
-     <div class="selected-bar"><span class="small">Check slots to add them to the unattended queue</span><span class="tag goldtag">31 SLOTS SUPPORTED</span></div>
+     <div class="selected-bar"><span class="small">Check LDPlayer slots for rotation and profile cloning</span><span class="tag goldtag">39 FARM SLOTS</span></div>
      <div class="rotation-controls">
       <label class="slot-stepper"><span>Max Concurrent Slots (1–6)</span><input id="maxConcurrentSlots" type="number" min="1" max="6" step="1" value="3"></label>
       <button class="primary" id="startRotation">Start Rotation Queue</button>
@@ -222,18 +222,29 @@ main{padding:13px;max-width:2100px;margin:0 auto}
      <div class="notice">Direct ADB runs locally on this Windows PC. Ambiguous controls, premium prompts, unverified gathering tiles, and human-confirmation routines are blocked rather than guessed.</div>
     </div>
    </article>
+   <details class="panel farm-ledger" id="farmLedgerDrawer">
+    <summary><span>Farm Ledger & Shield Watch</span><span class="tag goldtag" id="ledgerCount">OCR WAITING</span></summary>
+    <div class="farm-ledger-body">
+     <div class="small">Latest OCR readings per nest • refreshed automatically during active routines.</div>
+     <div class="ledger-scroll" style="margin-top:8px">
+      <table class="ledger-table"><thead><tr><th>Nest / Slot</th><th>Food</th><th>Leaf</th><th>Water</th><th>Fungus</th><th>Diamonds</th><th>Peace Shield</th><th>Daily Quest</th><th>Last Run / OCR</th></tr></thead><tbody id="farmLedgerRows"><tr><td colspan="9" style="text-align:center;color:var(--muted)">No ledger readings have been captured yet.</td></tr></tbody></table>
+     </div>
+     <div class="ledger-actions"><button id="exportFarmLedger">Export CSV</button><button class="primary" id="syncFarmLedger">Sync to Swarm Hub</button><span class="small" id="ledgerStatus">Live OCR readings are stored locally in SQLite.</span></div>
+    </div>
+   </details>
   </section>
 
   <section class="column center">
    <article class="panel">
-    <div class="panel-head"><div><span class="upper">02 • MonkeyBot Matrix</span><h2>Script Rules & Automation Profile</h2><p id="profileSubtitle">Select a running fleet slot and linked nest account.</p></div><div class="panel-tools"><span class="tag goldtag" id="routineCount">31 ROUTINES</span></div></div>
+    <div class="panel-head"><div><span class="upper">02 • MonkeyBot Matrix</span><h2>Script Rules & Automation Profile</h2><p id="profileSubtitle">Select a running fleet slot and linked nest account.</p></div><div class="panel-tools"><span class="tag goldtag" id="routineCount">32 ROUTINES</span><button type="button" id="cloneSettingsSelected">Clone Settings to Selected Nests</button></div></div>
     <div class="panel-body">
      <div class="selected-bar"><strong id="selectedSlotLabel">No slot selected</strong><span class="tag" id="selectedSlotState">STANDBY</span></div>
      <div class="nest-row"><select id="nestSelect"><option value="">Select a nest account</option></select><button class="primary" id="linkNest">Link Nest</button></div>
      <div class="tabs"><button class="tab active" data-center-tab="matrix">MonkeyBot Matrix</button><button class="tab" data-center-tab="rules">Script Rules & Sleep</button></div>
      <div id="matrixPane" style="margin-top:9px">
+      <div class="preset-bar"><span class="upper">Farm Preset</span><select id="farmPresetSelect"><option value="">Select a Farm Command preset</option></select><button type="button" class="primary" id="applyFarmPreset">Apply Preset</button><button type="button" id="saveCustomFarmPreset">Save Custom Preset</button></div>
       <div class="matrix-order-tools"><span>Priority order • drag ⋮⋮ or use row controls</span><div><button type="button" id="sortEnabledTop">Sort Enabled to Top</button><button type="button" id="saveGlobalOrder">Save as Global Default</button></div></div>
-      <div id="routineList" class="routine-list"><div class="empty">Select any fleet slot to load its 31 routine profiles.</div></div>
+      <div id="routineList" class="routine-list"><div class="empty">Select any fleet slot to load its 32 routine profiles.</div></div>
      </div>
      <div id="rulesPane" class="hidden" style="margin-top:9px">
       <div class="matrix-order-tools"><span>Global rules apply to profiles without local overrides.</span><div><button type="button" id="saveGlobalRules">Save Rules as Global Defaults</button></div></div>
@@ -460,7 +471,7 @@ async function refreshFleet(){
  byId('fleetTotal').textContent=instances.length;
  byId('fleetRunning').textContent=instances.filter(isRunning).length;
  byId('fleetBots').textContent=instances.filter(function(item){return item.bot_enabled}).length;
- byId('routineCount').textContent='31 ROUTINES';
+ byId('routineCount').textContent='32 ROUTINES';
 }
 function formatDuration(seconds){
  if(seconds===null||seconds===undefined||!Number.isFinite(Number(seconds)))return '—';
