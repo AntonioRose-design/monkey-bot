@@ -1553,7 +1553,10 @@ def execute_vip_points(executor, instance, options, adb_path, adb_serial, stop_e
     inspection = _navigate_to_hud_menu(executor, instance_id, routine, ("VIP",), adb_path, adb_serial, taps, stop_event, r"\bVIP\b.{0,100}\bObtain\s+Points\b")
     obtain = executor._best_region(inspection, ("Obtain Points",))
     if obtain is not None:
-        inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, obtain, taps, stop_event)
+        inspection = _safe_screen_tap(
+            executor, instance_id, routine, adb_path, adb_serial,
+            _owned_action_screen(inspection), obtain, taps, stop_event,
+        )
     count = parse_owned_vip_points(_text(inspection))
     if count is None or count < 1:
         return {"executor":"windows_adb_vip_owned_points","verified":True,
