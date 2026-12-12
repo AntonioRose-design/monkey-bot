@@ -271,11 +271,14 @@ class EvolutionCaveFakeExecutor:
         self.screens = screens
         self.index = 0
         self.actions = []
+        self.building_targets = []
 
     def _inspection(self):
         return self.screens[self.index]
 
     def _navigate_to_building(self, *_args):
+        if len(_args) >= 5:
+            self.building_targets.append(_args[4])
         return self._inspection()
 
     def _best_region(self, inspection, labels):
@@ -354,7 +357,6 @@ class EvolutionCaveRoutineTests(unittest.TestCase):
             {"label": "500 💎 Speed Up Now", "left": 70, "top": 12, "width": 25, "height": 8},
         ]
         screens = [
-            _evolution_screen("Evolution Cave", [{"label": "Odyssey", "left": 5, "top": 70, "width": 20, "height": 10}]),
             _evolution_screen("Odyssey", [{"label": "Start", "left": 40, "top": 75, "width": 20, "height": 10}]),
             _evolution_screen("Stamina 1/26", [
                 {"label": "Auto", "left": 82, "top": 10, "width": 10, "height": 8},
@@ -377,8 +379,9 @@ class EvolutionCaveRoutineTests(unittest.TestCase):
             executor, {"id": "test"}, safe_options("evolution_cave_odyssey", {}), "adb", "emulator-5554",
             None, has_diamond_purchase_prompt,
         )
+        self.assertEqual(executor.building_targets, ["Odyssey"])
         self.assertEqual(executor.actions, [
-            "Odyssey", "Start", "Auto", "Odyssey", "Odyssey Reward", "Claim",
+            "Start", "Auto", "Odyssey", "Odyssey Reward", "Claim",
         ])
         self.assertNotIn("Quick Complete", executor.actions)
         self.assertNotIn("500 💎 Speed Up Now", executor.actions)
