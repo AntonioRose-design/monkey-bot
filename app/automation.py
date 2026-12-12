@@ -409,7 +409,7 @@ def quiz_question_similarity(left: str, right: str) -> float:
     b=normalize_quiz_text(right)
     if not a or not b:
         return 0.0
-    if a==b:
+    if a==b or a in b or b in a:
         return 1.0
     sequence=SequenceMatcher(None,a,b,autojunk=False).ratio()
     left_tokens=set(a.split())
