@@ -370,10 +370,10 @@ def execute_shield_inventory(executor, instance, options, adb_path, adb_serial, 
         if buffs_tab is not None:
             inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, buffs_tab, taps, stop_event)
     text = _text(inspection)
-    if has_centered_monetization_modal(
-        inspection["image"].width, inspection["image"].height, inspection.get("regions", []),
-    ):
-        raise RuntimeError("Shield inventory is covered by a purchase modal; owned shield use was stopped.")
+    # The inventory itself may show Diamond Buy & Use offers for unowned cards.
+    # Do not abort the whole page for those offers: selection below requires an owned
+    # shield and its exact same-row green Use control, while overlapping spend regions
+    # are rejected by the row matcher.
     inventory = parse_shield_inventory(text)
     selected = select_owned_shield(options.get("shield_priority", list(PEACE_SHIELD_DURATIONS)), inventory)
     if selected is None:
