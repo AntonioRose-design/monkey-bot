@@ -182,7 +182,7 @@ class DirectRuntimeSafetyTests(unittest.TestCase):
         self.assertEqual(result["tap_count"],0)
         self.assertEqual(result["shield_seconds_remaining"],7200)
         log.assert_called_once()
-        self.assertNotIn("Diamond",log.call_args.args[-1])
+        self.assertIn("No control was tapped",log.call_args.args[-1])
 
     def test_quiz_question_ocr_confidence_uses_configured_floor(self):
         question="Which ant produces water"
