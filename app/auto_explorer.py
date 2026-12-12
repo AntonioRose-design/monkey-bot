@@ -44,6 +44,7 @@ BUILDING_CATALOG = (
     ("Fortification", 1),
     ("Scout Post", 1),
     ("Entrance", 1),
+    ("Vault", 1),
     ("Melee Soldier Habitat", 1),
     ("Haste Soldier Habitat", 1),
     ("Mover Habitat", 1),
