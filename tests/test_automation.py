@@ -110,7 +110,7 @@ class AutomationTests(unittest.TestCase):
 
     def test_catalog_contains_all_28_safe_defaults(self):
         result=self.client.get("/api/nests/nest-1/routines",headers=self.headers)
-        self.assertEqual(result.status_code,200);self.assertEqual(result.json()["routine_count"],34)
+        self.assertEqual(result.status_code,200);self.assertEqual(result.json()["routine_count"],36)
         by_key={x["routine_key"]:x for x in result.json()["routines"]}
         self.assertTrue(by_key["gather_resources"]["sub_options"]["collection_tile_guard"])
         self.assertEqual(by_key["snail"]["group"],"Ants & Troops")
@@ -212,9 +212,11 @@ class AutomationTests(unittest.TestCase):
             safe_options("host_rally", {"rally_timer": "2 hr"})
 
     def test_alliance_hub_event_sweep_and_shop_defaults_are_safe_and_optional(self):
-        self.assertEqual(len(CATALOG), 34)
+        self.assertEqual(len(CATALOG), 36)
         self.assertEqual(list(CATALOG).index("mechanical_workshop") + 1, 29)
         self.assertEqual(list(CATALOG).index("insect_farm") + 1, 30)
+        self.assertEqual(list(CATALOG).index("evolution_cave_legacy") + 1, 31)
+        self.assertEqual(list(CATALOG).index("evolution_cave_odyssey") + 1, 32)
         self.assertIn("alliance_hub", CATALOG)
         self.assertIn("alliance_shop", CATALOG)
         self.assertIn("event_center_sweep", CATALOG)
@@ -234,8 +236,37 @@ class AutomationTests(unittest.TestCase):
         with self.assertRaises(HTTPException):
             safe_options("alliance_shop", {"max_daily_coin_spend": -1})
 
+    def test_evolution_cave_routines_have_locked_f2p_defaults_and_verified_limits(self):
+        self.assertEqual(len(CATALOG), 36)
+        legacy = safe_options("evolution_cave_legacy", {})
+        self.assertTrue(legacy["claim_completed_legacy"])
+        self.assertEqual(legacy["make_minimum_resin"], 100)
+        self.assertTrue(legacy["resin_production_red_dot_only"])
+        self.assertTrue(legacy["legacy_storage_red_dot_only"])
+        self.assertTrue(legacy["block_diamond_spend"])
+        with self.assertRaises(HTTPException):
+            safe_options("evolution_cave_legacy", {"make_minimum_resin": 99})
+        with self.assertRaises(HTTPException):
+            safe_options("evolution_cave_legacy", {"block_diamond_spend": False})
+
+        odyssey = safe_options("evolution_cave_odyssey", {})
+        self.assertTrue(odyssey["auto_mode"])
+        self.assertEqual(odyssey["odyssey_stamina_cap"], 26)
+        self.assertTrue(odyssey["claim_odyssey_reward_chest"])
+        self.assertTrue(odyssey["never_quick_complete"])
+        self.assertTrue(odyssey["block_svip_card"])
+        for unsafe in (
+            {"auto_mode": False},
+            {"claim_odyssey_reward_chest": False},
+            {"never_quick_complete": False},
+            {"block_svip_card": False},
+            {"odyssey_stamina_cap": 25},
+        ):
+            with self.subTest(unsafe=unsafe), self.assertRaises(HTTPException):
+                safe_options("evolution_cave_odyssey", unsafe)
+
     def test_arena_and_daily_quest_defaults_and_locked_spend_guards(self):
-        self.assertEqual(len(CATALOG), 34)
+        self.assertEqual(len(CATALOG), 36)
         arena = safe_options("arena", {})
         self.assertTrue(arena["queen_legion_war_enabled"])
         self.assertTrue(arena["specialized_duel_enabled"])
@@ -253,7 +284,7 @@ class AutomationTests(unittest.TestCase):
             safe_options("daily_quest", {"skip_buy_box": False})
 
     def test_four_barracks_options_and_quiz_ocr_confidence_are_validated(self):
-        self.assertEqual(len(CATALOG), 34)
+        self.assertEqual(len(CATALOG), 36)
         train_defaults = safe_options("train_ants", {})
         self.assertEqual(
             train_ants_barracks(train_defaults),
@@ -327,14 +358,14 @@ class AutomationTests(unittest.TestCase):
         url="/api/instances/"+instance["id"]+"/routines"
         initial=self.client.get(url,headers=self.headers)
         self.assertEqual(initial.status_code,200,initial.text)
-        self.assertEqual(initial.json()["routine_count"],34)
+        self.assertEqual(initial.json()["routine_count"],36)
         self.assertEqual(initial.json()["nest_id"],"instance:"+instance["id"])
         with connect() as db:
             persisted=db.execute("SELECT COUNT(*) AS total FROM nest_routine_profiles WHERE nest_id=?",
                                   ("instance:"+instance["id"],)).fetchone()["total"]
             rules=db.execute("SELECT COUNT(*) AS total FROM nest_execution_rules WHERE nest_id=?",
                              ("instance:"+instance["id"],)).fetchone()["total"]
-        self.assertEqual(persisted,34)
+        self.assertEqual(persisted,36)
         self.assertEqual(rules,1)
         saved=self.client.put(url,headers=self.headers,json={"routines":[{
             "routine_key":"daily_login_rewards","enabled":True,"cooldown_hours":6,"sub_options":{}
@@ -358,7 +389,7 @@ class AutomationTests(unittest.TestCase):
         url = "/api/instances/" + instance["id"] + "/routines"
         initial = self.client.get(url, headers=self.headers)
         self.assertEqual(initial.status_code, 200, initial.text)
-        self.assertEqual(initial.json()["routine_count"], 34)
+        self.assertEqual(initial.json()["routine_count"], 36)
         self.assertEqual(initial.json()["nest_id"], "instance:" + instance["id"])
 
         saved = self.client.put(url, headers=self.headers, json={"routines": [{
