@@ -119,7 +119,7 @@ class AutomationTests(unittest.TestCase):
         self.assertEqual(by_key["dark_cavern"]["group"],"World Map & Combat")
         self.assertTrue(by_key["in_game_quiz"]["sub_options"]["verified_answer_lookup_only"])
     def test_alliance_hub_event_sweep_and_shop_defaults_are_safe_and_optional(self):
-        self.assertEqual(len(CATALOG), 31)
+        self.assertEqual(len(CATALOG), 32)
         self.assertIn("alliance_hub", CATALOG)
         self.assertIn("alliance_shop", CATALOG)
         self.assertIn("event_center_sweep", CATALOG)
