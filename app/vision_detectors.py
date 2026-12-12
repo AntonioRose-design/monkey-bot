@@ -239,6 +239,88 @@ def detect_pheromone_map_pins(image: Image.Image) -> list[dict[str, Any]]:
     return unique[:80]
 
 
+def detect_event_card_grid(
+    image: Image.Image, *, rows: int = 5, columns: int = 4,
+) -> list[dict[str, Any]]:
+    """Return a regular card grid only when image contours prove every cell.
+
+    This intentionally returns an empty list without OpenCV or when spacing,
+    dimensions, row counts, or column counts are ambiguous.
+    """
+    source = _rgb_image(image)
+    try:
+        import cv2
+        import numpy as np
+    except ImportError:
+        return []
+    gray = np.asarray(source.convert("L"), dtype=np.uint8)
+    blurred = cv2.GaussianBlur(gray, (3, 3), 0)
+    edges = cv2.Canny(blurred, 48, 144)
+    contours, _hierarchy = cv2.findContours(edges, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+    image_area = source.width * source.height
+    candidates = []
+    for contour in contours:
+        x, y, width, height = cv2.boundingRect(contour)
+        area = width * height
+        ratio = width / max(1, height)
+        if (width < 24 or height < 24 or area < image_area * .0015
+                or area > image_area * .065 or not .48 <= ratio <= 1.48):
+            continue
+        if x <= 2 or y <= 2 or x + width >= source.width - 2 or y + height >= source.height - 2:
+            continue
+        candidates.append({
+            "left": int(x), "top": int(y), "width": int(width), "height": int(height),
+            "center_x": x + width / 2, "center_y": y + height / 2,
+            "area": area,
+        })
+    # Prefer the largest outer rectangle and suppress nested edge contours.
+    candidates.sort(key=lambda item: item["area"], reverse=True)
+    unique = []
+    for item in candidates:
+        if any(
+            abs(item["center_x"] - prior["center_x"]) <= max(6, min(item["width"], prior["width"]) * .22)
+            and abs(item["center_y"] - prior["center_y"]) <= max(6, min(item["height"], prior["height"]) * .22)
+            for prior in unique
+        ):
+            continue
+        unique.append(item)
+    if len(unique) < rows * columns:
+        return []
+    median_height = float(np.median([item["height"] for item in unique]))
+    row_tolerance = max(6.0, median_height * .42)
+    ordered = sorted(unique, key=lambda item: (item["center_y"], item["center_x"]))
+    row_groups: list[list[dict[str, Any]]] = []
+    for item in ordered:
+        target = next((group for group in row_groups
+                       if abs(float(np.median([cell["center_y"] for cell in group])) - item["center_y"]) <= row_tolerance), None)
+        if target is None:
+            row_groups.append([item])
+        else:
+            target.append(item)
+    valid_rows = [group for group in row_groups if len(group) == columns]
+    if len(valid_rows) != rows:
+        return []
+    valid_rows.sort(key=lambda group: float(np.median([item["center_y"] for item in group])))
+    flattened = []
+    for group in valid_rows:
+        group.sort(key=lambda item: item["center_x"])
+        widths = [item["width"] for item in group]
+        heights = [item["height"] for item in group]
+        if max(widths) > min(widths) * 1.35 or max(heights) > min(heights) * 1.35:
+            return []
+        centers = [item["center_x"] for item in group]
+        gaps = [centers[index + 1] - centers[index] for index in range(columns - 1)]
+        if gaps and min(gaps) <= 0:
+            return []
+        if gaps and max(gaps) > min(gaps) * 1.55:
+            return []
+        flattened.extend(group)
+    return [
+        {key: item[key] for key in ("left", "top", "width", "height")}
+        for item in flattened
+    ]
+
+
 def detect_red_dots(image: Image.Image) -> list[dict[str, Any]]:
     """Detect small crimson notification dots even when no text is present."""
     regions = _components(
