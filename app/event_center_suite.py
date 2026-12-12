@@ -26,6 +26,16 @@ EVENT_HANDLER_KEYS = {
     "Aggression": "aggression",
 }
 EVENT_MODULE_NAMES = tuple(event for events in EVENT_MODULES_BY_TAB.values() for event in events)
+EVENT_OPTION_KEYS = {
+    "Specialized Ant Operation": "specialized_ant_operation_enabled",
+    "Bug Flipper": "bug_flipper_enabled",
+    "Food Tussle": "food_tussle_enabled",
+    "Strike First": "strike_first_enabled",
+    "Dream Manor": "dream_manor_enabled",
+    "Lucky Gold Egg": "lucky_gold_egg_pass_enabled",
+    "Lucky Gold Egg Pass": "lucky_gold_egg_pass_enabled",
+    "Aggression": "aggression_enabled",
+}
 SAFE_EVENT_CLAIM_LABELS = ("Claim All", "Claim More", "Claim")
 BLOCKED_EVENT_LABELS = frozenset({
     "Advance", "Buy Pack", "Buy", "Purchase", "Unlock", "Top Up",
@@ -233,3 +243,16 @@ def parse_tray_count(screen_text: str) -> int | None:
 
 def event_handler_for(name: str) -> str | None:
     return EVENT_HANDLER_KEYS.get(str(name or "").strip())
+
+
+def event_module_enabled(name: str, options: dict[str, Any]) -> bool:
+    """Respect the Matrix checkbox before opening an individual event card.
+
+    Unknown/legacy event names preserve their existing behavior, while the
+    seven configured toggles gate all eight event handler names (Egg + Pass
+    intentionally share one user-facing checkbox).
+    """
+    option_key = EVENT_OPTION_KEYS.get(str(name or "").strip())
+    if option_key is None:
+        return True
+    return isinstance(options, dict) and options.get(option_key, True) is True

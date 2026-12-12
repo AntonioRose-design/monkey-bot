@@ -2478,7 +2478,10 @@ class DirectADBExecutor:
         self, task: dict, instance: dict, options: dict, stop_event,
         adb_path: str, adb_serial: str,
     ) -> dict:
-        from .event_center_suite import EVENT_MODULES_BY_TAB, event_handler_for
+        from .event_center_suite import (
+            EVENT_MODULES_BY_TAB, EVENT_OPTION_KEYS, event_handler_for,
+            event_module_enabled,
+        )
         instance_id = str(instance["id"])
         routine = CATALOG["event_center_sweep"][0]
         taps: list[dict] = []
@@ -2515,6 +2518,17 @@ class DirectADBExecutor:
             for event_name in names:
                 if stop_event is not None and stop_event.is_set():
                     raise RuntimeError("Event Center rotating suite stopped by operator.")
+                if not event_module_enabled(event_name, options):
+                    results[event_name] = {
+                        "status": "disabled",
+                        "reason": "This event's Matrix checkbox is off; its event card and handler were skipped.",
+                        "option_key": EVENT_OPTION_KEYS.get(event_name),
+                    }
+                    record_execution_log(
+                        instance_id, routine, "INFO",
+                        f"{event_name}: skipped because its individual Matrix checkbox is disabled.",
+                    )
+                    continue
                 event_region = self._best_region(inspection, (event_name,))
                 if event_region is None:
                     continue

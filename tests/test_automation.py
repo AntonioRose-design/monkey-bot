@@ -332,6 +332,34 @@ class AutomationTests(unittest.TestCase):
         with self.assertRaises(HTTPException):
             safe_options("alliance_shop", {"max_daily_coin_spend": -1})
 
+    def test_event_center_exposes_seven_independent_matrix_toggles_and_keeps_beast_den(self):
+        profile = self.client.get("/api/nests/nest-1/routines", headers=self.headers).json()
+        event = next(item for item in profile["routines"] if item["routine_key"] == "event_center_sweep")
+        self.assertEqual(event["label"], "Regular & Holiday Events (Event Center)")
+        self.assertEqual(event["group"], "Regular & Holiday Events")
+        defaults = safe_options("event_center_sweep", {})
+        toggles = (
+            "specialized_ant_operation_enabled", "bug_flipper_enabled",
+            "food_tussle_enabled", "strike_first_enabled", "dream_manor_enabled",
+            "lucky_gold_egg_pass_enabled", "aggression_enabled",
+        )
+        self.assertTrue(all(defaults[key] is True for key in toggles))
+        for key in toggles:
+            self.assertFalse(safe_options("event_center_sweep", {key: False})[key])
+            with self.subTest(option=key):
+                response = self.client.put("/api/nests/nest-1/routines", headers=self.headers, json={
+                    "routines": [{"routine_key": "event_center_sweep", "enabled": True,
+                                  "cooldown_hours": 24, "sub_options": {key: False}}],
+                })
+                self.assertEqual(response.status_code, 200, response.text)
+                stored = next(item for item in response.json()["routines"]
+                              if item["routine_key"] == "event_center_sweep")
+                self.assertIs(stored["sub_options"][key], False)
+        notes = json.loads((Path(__file__).resolve().parents[1] / "data" / "release_notes.json").read_text(encoding="utf-8"))
+        beast = next(card for card in notes["cards"] if card["category"] == "BEAST DEN")
+        self.assertIn("Matrix routine", beast["description"])
+        self.assertIn("Beast Den", beast["title"])
+
     def test_evolution_cave_routines_have_locked_f2p_defaults_and_verified_limits(self):
         self.assertEqual(len(CATALOG), 44)
         legacy = safe_options("evolution_cave_legacy", {})

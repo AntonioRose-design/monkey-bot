@@ -5,7 +5,9 @@ from PIL import Image, ImageDraw
 from app.event_center_suite import (
     BLOCKED_EVENT_LABELS,
     EVENT_MODULES_BY_TAB,
+    EVENT_OPTION_KEYS,
     event_handler_for,
+    event_module_enabled,
     event_paid_surface_reason,
     event_safe_context_text,
     parse_attempts_left,
@@ -35,6 +37,23 @@ class EventCenterSuiteTests(unittest.TestCase):
         )
         for event in EVENT_MODULES_BY_TAB["Regular Events"] + EVENT_MODULES_BY_TAB["Holiday Events"]:
             self.assertIsNotNone(event_handler_for(event))
+
+    def test_each_event_name_uses_its_own_matrix_option_and_egg_pass_share_one_toggle(self):
+        self.assertEqual(len(EVENT_OPTION_KEYS), 8)
+        option_names = set(EVENT_OPTION_KEYS.values())
+        self.assertEqual(len(option_names), 7)
+        defaults = {key: True for key in option_names}
+        for event_name in EVENT_MODULES_BY_TAB["Regular Events"] + EVENT_MODULES_BY_TAB["Holiday Events"]:
+            self.assertTrue(event_module_enabled(event_name, defaults), event_name)
+            option_key = EVENT_OPTION_KEYS[event_name]
+            disabled = dict(defaults)
+            disabled[option_key] = False
+            self.assertFalse(event_module_enabled(event_name, disabled), event_name)
+        self.assertEqual(
+            EVENT_OPTION_KEYS["Lucky Gold Egg"],
+            EVENT_OPTION_KEYS["Lucky Gold Egg Pass"],
+        )
+        self.assertTrue(event_module_enabled("Legacy Rotating Event", {}))
 
     def test_free_attempt_and_stage_parsers_are_explicit_and_bounded(self):
         self.assertEqual(parse_free_attempts("Free 5/5"), {"remaining": 5, "maximum": 5})
