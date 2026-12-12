@@ -97,14 +97,15 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         self.assertIn('<img src="/static/login-hero.avif"', html)
         self.assertIn('class="login-gate login-card"', html)
         self.assertIn(
-            "width:100%;height:100%;object-fit:cover;image-rendering:auto;"
+            "width:100%;height:100%;object-fit:contain;background:#07090e;image-rendering:auto;"
             "filter:contrast(1.04) saturate(1.05);",
             html,
         )
         hero_rule = html.split(".login-hero-media img{", 1)[1].split("}", 1)[0]
         topbar_rule = html.split("body.login-mode .topbar{", 1)[1].split("}", 1)[0]
         card_rule = html.split("body.login-mode .login-card{", 1)[1].split("}", 1)[0]
-        self.assertIn("object-fit:cover", hero_rule)
+        self.assertIn("object-fit:contain", hero_rule)
+        self.assertIn("background:#07090e", hero_rule)
         self.assertIn("image-rendering:auto", hero_rule)
         self.assertIn("filter:contrast(1.04) saturate(1.05)", hero_rule)
         self.assertNotIn("blur(", hero_rule)
