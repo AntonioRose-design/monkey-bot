@@ -34,11 +34,13 @@ class BetaAuthTests(unittest.TestCase):
                 "DISCORD_REDIRECT_URI",
                 "MONKEY_BOT_AUTH_ALLOWED_REDIRECTS",
                 "MONKEY_BOT_DESKTOP",
+                "MONKEY_BOT_PORT",
             )
         }
         os.environ["MONKEY_BOT_DB"] = str(Path(self.temp.name) / "beta-auth.sqlite3")
         os.environ.pop("MONKEY_BOT_API_TOKEN", None)
         os.environ["MONKEY_BOT_AUTOMATION_SCHEDULER"] = "0"
+        os.environ.pop("MONKEY_BOT_PORT", None)
         os.environ["MONKEY_BOT_SESSION_SECRET"] = "test-session-signing-secret-at-least-32-bytes"
         os.environ["MONKEY_BOT_BETA_ACCESS_KEY"] = "test-beta-key"
         for key in ("DISCORD_CLIENT_ID", "DISCORD_CLIENT_SECRET", "DISCORD_REDIRECT_URI"):
@@ -105,7 +107,9 @@ class BetaAuthTests(unittest.TestCase):
             "/api/auth/discord/login?return_to=https%3A%2F%2Fevil.example%2F",
             follow_redirects=False,
         )
-        self.assertEqual(blocked.status_code, 403)
+        self.assertEqual(blocked.status_code, 302)
+        self.assertEqual(urlparse(blocked.headers["location"]).path, "/")
+        self.assertIn("auth_error=", blocked.headers["location"])
         allowed = self.client.get(
             "/api/auth/discord/login?return_to=https%3A%2F%2Faccountmaster.pages.dev%2F",
             follow_redirects=False,
