@@ -5,6 +5,7 @@ from PIL import Image
 from fastapi import HTTPException
 
 from app.automation import PEACE_SHIELD_DURATIONS, safe_options
+from app.runtime_worker import has_diamond_purchase_prompt
 from app.gameplay_suite import (
     explicit_owned_egg_count,
     has_outbound_combat_or_scout,
@@ -34,6 +35,7 @@ class GameplaySuiteParsingTests(unittest.TestCase):
         self.assertEqual(parse_odyssey_stamina("Stamina 26/26"), 26)
         self.assertIsNone(parse_odyssey_stamina("Stamina unknown"))
         self.assertIsNone(parse_odyssey_stamina("Stamina 27/26"))
+        self.assertIsNone(parse_odyssey_stamina("Unrelated counter 18/26"))
 
     def test_peace_shields_are_the_six_verified_durations_with_charged_eight_hour_first(self):
         self.assertEqual(
@@ -250,7 +252,7 @@ class EvolutionCaveRoutineTests(unittest.TestCase):
         executor = EvolutionCaveFakeExecutor(screens)
         result = execute_evolution_cave_odyssey(
             executor, {"id": "test"}, safe_options("evolution_cave_odyssey", {}), "adb", "emulator-5554",
-            None, lambda text: False,
+            None, has_diamond_purchase_prompt,
         )
         self.assertEqual(executor.actions, [
             "Odyssey", "Start", "Auto", "Odyssey", "Odyssey Reward", "Claim",
