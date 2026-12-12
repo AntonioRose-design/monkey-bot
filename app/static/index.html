@@ -79,6 +79,36 @@ main{padding:13px;max-width:2100px;margin:0 auto}
 .character-row button{font-size:8px;padding:4px 6px}
 .character-row .clone-check{font-size:8px;color:#94a3b8;white-space:nowrap}
 .character-empty{padding:8px;text-align:center;color:#94a3b8;font-size:8px}
+.character-roster-head{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;border:1px solid rgba(250,204,21,.2);background:#0a0e15;border-radius:8px;padding:6px 8px}
+.character-roster-head>span{font-size:9px;font-weight:900;color:#facc15;letter-spacing:.05em}
+.character-roster-head>button{font-size:9px;padding:6px 9px;border-color:rgba(250,204,21,.38);background:rgba(250,204,21,.09);color:#fde68a}
+.character-roster-head details{position:relative;margin-left:auto}
+.character-roster-head .character-expand{font-size:9px;padding:4px 7px;border:1px solid #303a4c;border-radius:6px;color:#cbd5e1;cursor:pointer;list-style:none}
+.character-roster-head .character-expand::-webkit-details-marker{display:none}
+.character-roster-head details[open] .character-expand{color:#facc15;border-color:rgba(250,204,21,.45)}
+.character-roster-content{position:absolute;right:0;top:calc(100% + 6px);z-index:12;width:min(420px,calc(100vw - 52px));padding:8px;border:1px solid #394458;border-radius:9px;background:#0a0e15;box-shadow:0 16px 35px rgba(0,0,0,.55)}
+.character-roster-content .character-tools{padding:0 0 7px}
+.character-roster-content .character-list{max-height:320px;padding:0}
+.building-selector{grid-column:1/-1;display:grid;gap:11px;padding:12px;border:1px solid rgba(250,204,21,.22);border-radius:10px;background:linear-gradient(155deg,rgba(26,24,17,.74),rgba(7,11,17,.95))}
+.building-selector-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.building-selector-head strong{font-size:10px;color:#fde68a;letter-spacing:.08em;text-transform:uppercase}
+.building-quick-actions{display:flex;gap:5px;flex-wrap:wrap}
+.building-quick-actions button{font-size:9px;padding:5px 8px}
+.building-quick-actions button[data-building-action="essentials"]{border-color:rgba(250,204,21,.48);color:#facc15}
+.building-priority-strip{display:flex;gap:5px;flex-wrap:wrap;padding:8px;border:1px solid #303a4c;border-radius:8px;background:rgba(4,7,12,.82);min-height:39px}
+.building-priority-item{display:flex;align-items:center;gap:4px;padding:3px 4px 3px 7px;border:1px solid rgba(250,204,21,.45);border-radius:7px;background:rgba(250,204,21,.11);color:#ffe7a3;font-size:9px}
+.building-priority-item b{color:#facc15;font-variant-numeric:tabular-nums}
+.building-priority-item button{font-size:9px;line-height:1;padding:3px 5px;background:rgba(5,8,13,.55);border-color:#554821}
+.building-priority-empty{font-size:9px;color:#94a3b8;padding:3px}
+.building-category-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.building-category{min-width:0;padding:8px;border:1px solid #283345;border-radius:8px;background:rgba(10,14,21,.9)}
+.building-category h4{margin:0 0 7px;color:#cbd5e1;font-size:9px;letter-spacing:.07em;text-transform:uppercase}
+.building-pill-list{display:flex;gap:5px;flex-wrap:wrap}
+.building-pill{display:inline-flex;align-items:center;gap:5px;border-radius:20px;padding:5px 8px;font-size:9px;font-weight:750;background:#171f2c;border-color:#344153;color:#cbd5e1}
+.building-pill.selected{background:linear-gradient(110deg,#facc15,#d69b13);border-color:#ffe17a;color:#17140a;box-shadow:0 0 12px rgba(250,204,21,.13)}
+.building-pill .building-rank{font-size:8px;font-weight:950}
+.building-safety-note{font-size:9px;line-height:1.5;color:#d6c28a;border-top:1px solid rgba(250,204,21,.15);padding-top:8px}
+@media(max-width:640px){.building-category-grid{grid-template-columns:1fr}.character-roster-head{align-items:flex-start}.character-roster-head details{margin-left:auto}}
 
 .selected-bar{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:9px}
 .rotation-controls{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:8px 0}
@@ -732,6 +762,37 @@ const buildingUpgradeChoices=[
  'Leaf Pile','Juicy Root','Fungus Farm','Honey Jar','Stash','Merchant','Dark Cavern',
  'Adventure','Arena'
 ];
+const buildingUpgradeCategories={
+ 'Core & Tech':['Queen','Research Lab','Evolution Cave','Fortification','Scout Post','Entrance','Vault','Alliance Hall'],
+ 'Troop Habitats & Healing':['Melee Soldier Habitat','Haste Soldier Habitat','Mover Habitat','Ranged Soldier Habitat','Soldier Habitat','Healing Pool','Rally Ground'],
+ 'Hatchery & Companions':['Nursery','Hatchery','Daisy','Snail','Peanut','Katydid','Mechanical Scorpion'],
+ 'Resource Depots & Farms':['Food Depot','Leaf Pile','Juicy Root','Fungus Farm','Honey Jar','Stash','Merchant'],
+ 'Combat & Exploration':['Beast Den','Dark Cavern','Adventure','Arena']
+};
+const buildingCoreEssentials=['Queen','Research Lab','Evolution Cave','Fortification','Scout Post','Entrance','Vault','Alliance Hall'];
+function renderBuildingPrioritySelector(value){
+ const selected=(Array.isArray(value)?value:[]).filter(function(name,index,array){return buildingUpgradeChoices.includes(name)&&array.indexOf(name)===index});
+ const priority=selected.length?selected.map(function(name,index){
+  const encoded=esc(name);
+  return '<div class="building-priority-item"><b>#'+(index+1)+'</b><span>'+encoded+'</span>'+
+   '<button type="button" data-building-action="up" data-building-name="'+encoded+'" '+(index===0?'disabled':'')+' aria-label="Move '+encoded+' up">↑</button>'+
+   '<button type="button" data-building-action="down" data-building-name="'+encoded+'" '+(index===selected.length-1?'disabled':'')+' aria-label="Move '+encoded+' down">↓</button>'+
+   '<button type="button" data-building-action="remove" data-building-name="'+encoded+'" aria-label="Remove '+encoded+'">×</button></div>';
+ }).join(''):'<span class="building-priority-empty">No buildings selected • choose one or use Core Essentials.</span>';
+ const categories=Object.keys(buildingUpgradeCategories).map(function(category){
+  const pills=buildingUpgradeCategories[category].map(function(name){
+   const rank=selected.indexOf(name),active=rank>=0;
+   return '<button type="button" class="building-pill '+(active?'selected':'')+'" data-building-action="toggle" data-building-name="'+esc(name)+'"><span>'+esc(name)+'</span>'+(active?'<span class="building-rank">#'+(rank+1)+'</span>':'')+'</button>';
+  }).join('');
+  return '<section class="building-category"><h4>'+esc(category)+'</h4><div class="building-pill-list">'+pills+'</div></section>';
+ }).join('');
+ const hidden='<input type="hidden" data-option="building_priority" data-option-list="true" value="'+esc(selected.join(' > '))+'">';
+ return '<div class="building-selector" data-building-selector>'+hidden+
+  '<div class="building-selector-head"><strong>Selected Upgrade Priority • '+selected.length+'/33</strong><div class="building-quick-actions">'+
+  '<button type="button" data-building-action="all">Select All</button><button type="button" data-building-action="clear">Clear</button><button type="button" data-building-action="essentials">Core Essentials</button></div></div>'+
+  '<div class="building-priority-strip">'+priority+'</div><div class="building-category-grid">'+categories+'</div>'+
+  '<div class="building-safety-note">Auto-Follow Queen Prerequisites stays ON. Before any upgrade, OCR verifies Food, Leaf, Water, Fungus, Queen Blueprint, Battle Badge and Mutant Spore requirements that are visible on the building screen. Diamond instant-upgrades are always blocked.</div></div>';
+}
 const numericSelectOptions=new Set(['max_marches']);
 const selectOptions={
  melee_barracks_tier:troopTierChoices,
