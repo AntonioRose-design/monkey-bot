@@ -95,7 +95,7 @@ class CharacterOCRTests(unittest.TestCase):
     def test_manage_char_matches_single_line_ocr_variants(self):
         switcher = CharacterSwitcher(sleeper=lambda _seconds: None)
         image = Image.new("RGB", (800, 600), (10, 12, 18))
-        for label in ("Manage Char.", "Manage Char", "Manage Characters"):
+        for label in ("Manage Char.", "Manage Char", "Manage Character", "Manage Characters"):
             with self.subTest(label=label):
                 result = switcher._manage_char_ocr_region({
                     "image": image,

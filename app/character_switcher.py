@@ -292,7 +292,7 @@ class CharacterSwitcher:
             line for line in inspection.get("lines", [])
             if float(line.get("confidence") or 0) >= self.confidence_floor
         ]
-        exact_labels = {"managechar", "managecharacters"}
+        exact_labels = {"managechar", "managecharacter", "managecharacters"}
         exact = [line for line in lines if _norm(str(line.get("text") or "")) in exact_labels]
         if len(exact) > 1:
             raise RuntimeError(
