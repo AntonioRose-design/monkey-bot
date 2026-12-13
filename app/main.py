@@ -1129,6 +1129,12 @@ def start_instance_bot(instance_id: str):
         db.execute("UPDATE android_instances SET bot_enabled=1,updated_at=? WHERE id=?", (ts, instance_id))
         profiles = db.execute("SELECT * FROM nest_routine_profiles WHERE nest_id=? AND enabled=1", (profile_nest_id,)).fetchall()
         routine_order = routine_order_for_profile(db, profile_nest_id)
+        intent_row = db.execute(
+            "SELECT intent_id FROM commander_intent_settings WHERE scope_id=?", (instance_id,)
+        ).fetchone()
+        if intent_row:
+            from .commander_intent import intent_priority_order
+            routine_order = intent_priority_order(intent_row["intent_id"], routine_order)
         order_index = {key:index for index,key in enumerate(routine_order)}
         profiles = sorted(profiles, key=lambda row: order_index.get(row['routine_key'], len(order_index)))
         queued = []
