@@ -196,6 +196,26 @@ CREATE TABLE IF NOT EXISTS execution_logs (
 );
 CREATE INDEX IF NOT EXISTS execution_logs_recent ON execution_logs(id DESC);
 CREATE INDEX IF NOT EXISTS execution_logs_instance_level ON execution_logs(instance_id,level,id DESC);
+CREATE TABLE IF NOT EXISTS commander_intent_settings (
+ scope_id TEXT PRIMARY KEY,
+ intent_id TEXT NOT NULL DEFAULT 'manual',
+ updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS event_intelligence_state (
+ instance_id TEXT NOT NULL REFERENCES android_instances(id) ON DELETE CASCADE,
+ event_name TEXT NOT NULL,
+ tab_name TEXT NOT NULL,
+ status TEXT NOT NULL,
+ reason TEXT NOT NULL DEFAULT '',
+ reset_at TEXT,
+ remaining_seconds INTEGER,
+ progress TEXT,
+ enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
+ observed_at TEXT NOT NULL,
+ PRIMARY KEY(instance_id,event_name)
+);
+CREATE INDEX IF NOT EXISTS event_intelligence_reset
+ ON event_intelligence_state(instance_id,reset_at,status);
 """
 def database_path() -> Path:
     return Path(os.environ.get('MONKEY_BOT_DB', str(DEFAULT_DB_PATH))).expanduser()
