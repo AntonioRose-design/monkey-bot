@@ -369,7 +369,8 @@ class VisionIntelligence:
             "blocked": bool(overlay["blocked"] or ambiguous or state == "unknown" or screen_confidence < self.SCREEN_MINIMUM),
             "reason": reason,
             "recognition_breakdown": {
-                "ocr_status": "available" if regions or text else "unavailable_or_empty",
+                "ocr_status": "available" if regions or text else ("ready_no_text" if _tesseract_command() else "unavailable_or_empty"),
+                "tesseract_executable": _tesseract_command(),
                 "ocr_region_count": len(regions),
                 "screen_brain_state": brain_state,
                 "screen_brain_confidence": round(brain_conf, 4),
