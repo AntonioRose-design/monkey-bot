@@ -173,7 +173,7 @@ class ResourceGuardianTests(unittest.TestCase):
         assert summary["last_action"] == "hunt_predator • Attack"
 
 
-    def test_resource_guardian_hard_locks_and_numeric_limits_are_validated():
+    def test_resource_guardian_hard_locks_and_numeric_limits_are_validated(self):
         for field in ("enabled", "block_diamonds", "require_cost_estimates"):
             with self.assertRaises(Exception):
                 safe_execution_rules({"resource_guardian": {field: False}})

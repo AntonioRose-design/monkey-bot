@@ -76,7 +76,7 @@ NAVIGATION_EDGE_LABELS = {
     "beast den", "odyssey", "evolution cave", "mechanical workshop",
     "insect farm", "mantis cave", "merchant", "bazaar", "dark cavern",
     "healing pool", "scout post", "pheromone", "daily quest", "event",
-    "home", "nest", "queen", "menu", "settings",
+    "home", "nest", "queen", "menu", "settings", "go",
 }
 BLOCKED_ACTION = re.compile(
     r"(?:\$|💎|diamond|gem|top.?up|recharge|purchase|buy|spend|paid|premium|bundle|"

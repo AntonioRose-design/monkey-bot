@@ -42,7 +42,8 @@ class ResourceGuardianRuntimeTests(unittest.TestCase):
         image = Image.new("RGB", (640, 360), (14, 18, 25))
         region = {"label": "Go", "left": 510, "top": 300, "width": 70, "height": 30, "confidence": 98}
         inspection = {
-            "image": image, "text": "Queen Quests Go", "regions": [
+            "image": image, "fingerprint": "before-frame",
+            "text": "Queen Quests Go", "regions": [
                 {"label": "Queen", "left": 12, "top": 18, "width": 60, "height": 20, "confidence": 98},
                 {"label": "Quests", "left": 90, "top": 18, "width": 62, "height": 20, "confidence": 96},
                 region,
