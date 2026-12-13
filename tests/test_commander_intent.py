@@ -1,3 +1,4 @@
+import json
 import unittest
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
@@ -21,8 +22,9 @@ class Cursor:
 
 
 class PlannerDB:
-    def __init__(self, stamina="Stamina 150/200", food=250000, events=None):
+    def __init__(self, stamina="Stamina 150/200", food=250000, events=None, guardian_food_floor=0):
         self.events = events or []
+        self.guardian_food_floor = guardian_food_floor
         self.profiles = [
             {"routine_key": "daily_login_rewards", "enabled": 1, "sub_options_json": "{}",
              "cooldown_hours": 0, "last_run_at": None},
@@ -42,6 +44,10 @@ class PlannerDB:
         if "FROM nest_routine_profiles" in sql:
             return Cursor(self.profiles)
         if "FROM nest_execution_rules" in sql:
+            if self.guardian_food_floor:
+                return Cursor([{"execution_rules_json": json.dumps({
+                    "resource_guardian": {"enabled": True, "min_food": self.guardian_food_floor}
+                })}])
             return Cursor([])
         if "FROM nest_ledger" in sql:
             return Cursor([self.ledger])
@@ -110,6 +116,17 @@ class CommanderIntentTests(unittest.TestCase):
         skipped = {item["routine_key"]: item["reason"] for item in plan["skipped"]}
         self.assertIn("building_upgrading", skipped)
         self.assertIn("Food", skipped["building_upgrading"])
+
+    def test_resource_guardian_floor_is_preflighted_for_all_goals(self):
+        db = PlannerDB(food=90000, guardian_food_floor=100000)
+        with patch("app.commander_intent.routine_order_for_profile",
+                   return_value=["building_upgrading", "daily_login_rewards", "event_center_sweep"]):
+            plan = build_execution_plan(db, "slot-1", "nest-1", "daily_objectives")
+        skipped = {item["routine_key"]: item["reason"] for item in plan["skipped"]}
+        self.assertIn("building_upgrading", skipped)
+        self.assertIn("Resource Guardian", skipped["building_upgrading"])
+        self.assertEqual(plan["resources"]["food"], 90000)
+        self.assertEqual(plan["resource_reserve_floors"]["food"], 100000)
 
 
 if __name__ == "__main__":
