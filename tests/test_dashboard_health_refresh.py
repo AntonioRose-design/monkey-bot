@@ -14,6 +14,9 @@ class DashboardHealthRefreshTests(unittest.TestCase):
         self.assertIn("async function refreshFleetCommand()", html)
         self.assertIn("async function refreshEventIntelligence()", html)
         self.assertIn("async function refreshCommanderPlan()", html)
+        self.assertIn('data-event-intelligence-inline', html)
+        self.assertIn('Regular &amp; Holiday Event Objectives', html)
+        self.assertIn('intent-plan-blocker', html)
         self.assertIn("rotationTimer=setInterval(function(){refreshRotationStatus()},2000)", html)
         self.assertIn("document.addEventListener('visibilitychange'", html)
 
