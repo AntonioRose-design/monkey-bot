@@ -115,6 +115,10 @@ class VisionIntelligenceV4Tests(unittest.TestCase):
         far_diamond = box("💎", 270, 110, 25, 24)
         safe = safe_tap_point(target, 500, 400, [target, far_diamond])
         self.assertTrue(safe["safe"], safe)
+        engine_safe = VisionIntelligenceV4().safe_tap_point(
+            target, 500, 400, [target, far_diamond],
+        )
+        self.assertTrue(engine_safe["safe"], engine_safe)
         self.assertGreaterEqual(safe["x"], 124)
         self.assertLessEqual(safe["x"], 196)
         self.assertGreaterEqual(safe["y"], 116)
@@ -154,7 +158,9 @@ class VisionIntelligenceV4Tests(unittest.TestCase):
         self.assertTrue(popup["interruption"])
         wrong = engine.verify_transition("world_map", "combat_dispatch", "nest_overview", 0.94)
         self.assertTrue(wrong["unexpected"])
-        uncertain = engine.verify_transition("world_map", "unknown", "nest_overview", 0.0)
+        # Passive / generic same-scene observation remains uncertain, not a
+        # successful transition. A named destination (e.g. world_map) is strict.
+        uncertain = engine.verify_transition("same_scene", "unknown", "nest_overview", 0.0)
         self.assertTrue(uncertain["uncertain"])
         self.assertFalse(uncertain["unexpected"])
 

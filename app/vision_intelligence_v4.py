@@ -279,7 +279,7 @@ def classify_semantic_scene(
     if EVENT_RE.search(combined):
         add("event_minigame", 0.80 + (0.06 if zones["center"] >= 2 else 0.0), "event/minigame/stage OCR")
     if NEST_RE.search(combined):
-        add("nest_overview", 0.58 + (0.10 if zones["top"] >= 2 else 0.0), "nest/queen/resource HUD OCR")
+        add("nest_overview", 0.70 + min(0.12, zones["top"] * 0.025), "nest/queen/resource HUD OCR")
     if BUILDING_DETAIL_RE.search(combined):
         add("nest_overview", 0.82, "building detail/upgrade screen OCR")
     if len(items) >= 8 and zones["center"] >= 3 and not any(scores[s] >= 0.75 for s in INTERRUPTION_SCENES):
@@ -519,6 +519,19 @@ def safe_tap_point(
             hazards.append(_rect(item, image_width, image_height))
         except (TypeError, ValueError):
             continue
+
+    # Keep the entire clickable target box at least one safety buffer away
+    # from currency controls. A centered point may look clear while the target
+    # itself physically overlaps an adjacent Diamond / purchase hitbox.
+    for hazard_left, hazard_top, hazard_right, hazard_bottom in hazards:
+        dx = max(hazard_left - right, left - hazard_right, 0.0)
+        dy = max(hazard_top - bottom, top - hazard_bottom, 0.0)
+        box_clearance = math.hypot(dx, dy)
+        if box_clearance < float(safety_buffer):
+            return {
+                "safe": False, "reason": "currency_danger_within_safety_buffer",
+                "nearest_danger_distance": round(box_clearance, 2),
+            }
 
     center_x, center_y = (x_min + x_max) / 2.0, (y_min + y_max) / 2.0
     candidates = []
@@ -773,6 +786,22 @@ class VisionIntelligenceV4:
             "confidence": round(_clamp(actual_confidence), 4),
             "action": "intercept_popup" if interruption else ("traceback_to_nest" if unexpected else "continue"),
         }
+
+    @staticmethod
+    def safe_tap_point(
+        region: dict[str, Any],
+        image_width: int,
+        image_height: int,
+        danger_regions: list[dict[str, Any]] | None = None,
+        *,
+        edge_inset: float = 0.20,
+        safety_buffer: float = 30.0,
+    ) -> dict[str, Any]:
+        """Shared class-level facade used by runtime, Auto-Explore and X-Ray."""
+        return safe_tap_point(
+            region, image_width, image_height, danger_regions,
+            edge_inset=edge_inset, safety_buffer=safety_buffer,
+        )
 
     def safe_dismiss_candidates(
         self,
