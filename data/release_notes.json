@@ -60,6 +60,16 @@
       "category": "BUILDING INTELLIGENCE",
       "title": "Standalone Odyssey Building",
       "description": "Odyssey is treated as its own nest building and has a separate upgrade-priority entry. Evolution Cave — Legacy remains grouped with the Evolution Cave building."
+    },
+    {
+      "category": "SCREEN INTELLIGENCE & SAFETY",
+      "title": "Vision Intelligence 2.0",
+      "description": "Combines OCR confidence, harvested button templates, proportional HUD evidence and screen-state graph nodes into a fail-closed recognition pipeline. Loading screens, system dialogs and interrupted navigation block blind taps; every selected or skipped target records its recognition breakdown, with deterministic screenshot-state replay regression coverage."
+    },
+    {
+      "category": "RESOURCE & SPENDING SAFETY",
+      "title": "Centralized Resource Guardian",
+      "description": "A single pre-action policy gate audits every verified routine tap. Diamonds and Buy & Use stay hard-blocked; stamina/AP allowances, reserve floors, Food/Leaf/Water/Fungus estimates, inventory-only Peace Shields, free/item speedups and per-run Bag Resource Box limits are enforced and summarized in Script Rules & Sleep."
     }
   ]
 }

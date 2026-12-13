@@ -26,6 +26,11 @@ class UIBrainTests(unittest.TestCase):
             "nest_hud", "daily_quest", "arena_hub", "arena_legion_war",
             "arena_specialized_duel", "alliance_hub", "alliance_shop",
             "katydid_quiz", "event_center", "hatchery", "world_map",
+            "building_hub", "research_lab", "scout_post", "combat",
+            "shield_inventory", "beast_den", "evolution_cave", "odyssey",
+            "mechanical_workshop", "insect_farm", "mantis_cave", "adventure",
+            "merchant", "gift_center", "specialized_ant", "snail", "vip_points",
+            "dark_cavern", "healing_pool", "loading_screen", "system_dialog",
             "unknown_popup",
         })
 

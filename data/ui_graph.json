@@ -1,6 +1,298 @@
 {
   "version": 1,
   "updated_at": null,
-  "nodes": {},
+  "nodes": {
+    "nest_hud": {
+      "anchors": [
+        "queen",
+        "nest",
+        "colony",
+        "quests",
+        "alliance",
+        "bag",
+        "mail"
+      ],
+      "screen_type": "nest_hud"
+    },
+    "daily_quest": {
+      "anchors": [
+        "daily quest",
+        "daily tasks",
+        "quest rewards",
+        "claim all",
+        "activity points"
+      ],
+      "screen_type": "menu"
+    },
+    "arena_hub": {
+      "anchors": [
+        "arena",
+        "challenge",
+        "rank reward",
+        "daily challenge"
+      ],
+      "screen_type": "event"
+    },
+    "arena_legion_war": {
+      "anchors": [
+        "legion war",
+        "war season",
+        "war ranking"
+      ],
+      "screen_type": "event"
+    },
+    "arena_specialized_duel": {
+      "anchors": [
+        "specialized duel",
+        "duel opponent",
+        "opponent"
+      ],
+      "screen_type": "combat"
+    },
+    "alliance_hub": {
+      "anchors": [
+        "alliance tech",
+        "alliance territory",
+        "alliance member",
+        "alliance hub"
+      ],
+      "screen_type": "menu"
+    },
+    "alliance_shop": {
+      "anchors": [
+        "alliance shop",
+        "alliance coin",
+        "weekly discount",
+        "shop stock"
+      ],
+      "screen_type": "shop"
+    },
+    "katydid_quiz": {
+      "anchors": [
+        "katydid",
+        "quiz question",
+        "quiz answer"
+      ],
+      "screen_type": "event"
+    },
+    "event_center": {
+      "anchors": [
+        "event center",
+        "regular events",
+        "holiday events",
+        "upcoming events"
+      ],
+      "screen_type": "event"
+    },
+    "hatchery": {
+      "anchors": [
+        "hatchery",
+        "ant egg",
+        "incubate",
+        "egg hatching"
+      ],
+      "screen_type": "building"
+    },
+    "world_map": {
+      "anchors": [
+        "world map",
+        "coordinates",
+        "gather resources",
+        "tile level",
+        "search bar"
+      ],
+      "screen_type": "world_map"
+    },
+    "building_hub": {
+      "anchors": [
+        "building list",
+        "building management",
+        "construction",
+        "upgrade building",
+        "buildings"
+      ],
+      "screen_type": "building"
+    },
+    "research_lab": {
+      "anchors": [
+        "research lab",
+        "research queue",
+        "start research",
+        "research available"
+      ],
+      "screen_type": "building"
+    },
+    "scout_post": {
+      "anchors": [
+        "scout post",
+        "pheromone",
+        "scout event",
+        "scouting"
+      ],
+      "screen_type": "building"
+    },
+    "combat": {
+      "anchors": [
+        "battle formation",
+        "troop formation",
+        "combat report",
+        "march queue",
+        "attack target"
+      ],
+      "screen_type": "combat"
+    },
+    "shield_inventory": {
+      "anchors": [
+        "peace shield",
+        "shield inventory",
+        "8-hour charged",
+        "2-hour peace shield"
+      ],
+      "screen_type": "inventory"
+    },
+    "beast_den": {
+      "anchors": [
+        "beast den",
+        "beast quest",
+        "assist exploration record",
+        "pet food"
+      ],
+      "screen_type": "building"
+    },
+    "evolution_cave": {
+      "anchors": [
+        "evolution cave",
+        "cavern floor",
+        "cave challenge"
+      ],
+      "screen_type": "building"
+    },
+    "odyssey": {
+      "anchors": [
+        "odyssey",
+        "odyssey expedition",
+        "odyssey floor"
+      ],
+      "screen_type": "building"
+    },
+    "mechanical_workshop": {
+      "anchors": [
+        "mechanical workshop",
+        "workshop",
+        "mechanical parts"
+      ],
+      "screen_type": "building"
+    },
+    "insect_farm": {
+      "anchors": [
+        "insect farm",
+        "insect egg",
+        "hatch insect"
+      ],
+      "screen_type": "building"
+    },
+    "mantis_cave": {
+      "anchors": [
+        "mantis cave",
+        "mantis gathering"
+      ],
+      "screen_type": "building"
+    },
+    "adventure": {
+      "anchors": [
+        "adventure",
+        "stage challenge",
+        "daily reward chest"
+      ],
+      "screen_type": "event"
+    },
+    "merchant": {
+      "anchors": [
+        "merchant",
+        "bazaar",
+        "resource transport",
+        "transport cap"
+      ],
+      "screen_type": "shop"
+    },
+    "gift_center": {
+      "anchors": [
+        "gift center",
+        "free gift",
+        "gift pack"
+      ],
+      "screen_type": "menu"
+    },
+    "specialized_ant": {
+      "anchors": [
+        "specialized ant",
+        "ant skill",
+        "specialized operation"
+      ],
+      "screen_type": "building"
+    },
+    "snail": {
+      "anchors": [
+        "snail",
+        "foster organ",
+        "foster fruit"
+      ],
+      "screen_type": "building"
+    },
+    "vip_points": {
+      "anchors": [
+        "vip points",
+        "vip level",
+        "vip benefits"
+      ],
+      "screen_type": "menu"
+    },
+    "dark_cavern": {
+      "anchors": [
+        "dark cavern",
+        "cavern energy",
+        "cavern exploration"
+      ],
+      "screen_type": "combat"
+    },
+    "healing_pool": {
+      "anchors": [
+        "healing pool",
+        "wounded ants",
+        "heal wounded"
+      ],
+      "screen_type": "building"
+    },
+    "loading_screen": {
+      "anchors": [
+        "loading",
+        "please wait",
+        "connecting",
+        "reconnecting",
+        "synchronizing"
+      ],
+      "screen_type": "overlay"
+    },
+    "system_dialog": {
+      "anchors": [
+        "android system",
+        "system ui",
+        "not responding",
+        "usb debugging",
+        "choose an app"
+      ],
+      "screen_type": "overlay"
+    },
+    "unknown_popup": {
+      "anchors": [
+        "reconnect",
+        "connection lost",
+        "network error",
+        "tap to continue",
+        "try again"
+      ],
+      "screen_type": "overlay"
+    }
+  },
   "edges": []
 }
