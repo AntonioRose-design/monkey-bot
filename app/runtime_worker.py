@@ -2630,6 +2630,16 @@ class DirectADBExecutor:
                         "reason": "This event's Matrix checkbox is off; its event card and handler were skipped.",
                         "option_key": EVENT_OPTION_KEYS.get(event_name),
                     }
+                    try:
+                        from .event_intelligence import observe_event
+                        observe_event(
+                            instance_id, event_name, tab, "",
+                            {"status": "disabled", "reason": "Individual Matrix checkbox is disabled."},
+                            enabled=False,
+                        )
+                    except Exception as event_error:
+                        log.debug("Disabled event state skipped for %s/%s: %s",
+                                  instance_id, event_name, event_error)
                     record_execution_log(
                         instance_id, routine, "INFO",
                         f"{event_name}: skipped because its individual Matrix checkbox is disabled.",
@@ -2651,7 +2661,23 @@ class DirectADBExecutor:
                         event_name, instance_id, routine, adb_path, adb_serial,
                         inspection, taps, stop_event,
                     )
-                except RuntimeError:
+                except RuntimeError as event_error:
+                    event_reason = str(event_error)
+                    if "resource guardian" in event_reason.casefold() or "reserve floor" in event_reason.casefold():
+                        try:
+                            from .event_intelligence import observe_event
+                            event_text = " ".join(
+                                str(region.get("label") or "") for region in inspection.get("regions", [])
+                            )
+                            event_text = " ".join((str(inspection.get("text") or ""), event_text))
+                            observe_event(
+                                instance_id, event_name, tab, event_text,
+                                {"status": "resource_blocked", "reason": event_reason},
+                                enabled=event_module_enabled(event_name, options),
+                            )
+                        except Exception as event_record_error:
+                            log.debug("Blocked event state could not be persisted for %s/%s: %s",
+                                      instance_id, event_name, event_record_error)
                     raise
                 detail = dict(detail or {})
                 inspection, event_claims = self._claim_event_red_dot_milestones(
@@ -2662,6 +2688,19 @@ class DirectADBExecutor:
                 detail["additional_red_dot_claims"] = event_claims
                 detail["handler"] = handler_key
                 results[event_name] = detail
+                try:
+                    from .event_intelligence import observe_event
+                    event_text = " ".join(
+                        str(region.get("label") or "") for region in inspection.get("regions", [])
+                    )
+                    event_text = " ".join((str(inspection.get("text") or ""), event_text))
+                    observe_event(
+                        instance_id, event_name, tab, event_text, detail,
+                        enabled=event_module_enabled(event_name, options),
+                    )
+                except Exception as event_error:
+                    log.debug("Event Intelligence observation skipped for %s/%s: %s",
+                              instance_id, event_name, event_error)
                 record_execution_log(
                     instance_id, routine, "INFO",
                     f"{event_name}: {detail.get('status', 'scanned')}; "
@@ -4483,16 +4522,23 @@ class DirectRuntimeManager:
                     WHERE id=? AND status='claimed'""",(datetime.now(timezone.utc).isoformat(),task_id))
             record_execution_log(instance_id,task_name,"INFO",
                 "Run Now executing this routine only on the selected LDPlayer slot.")
-            result=self.executor.execute(
-                context["task"],context["instance"],context["options"],
-                stop_event,context.get("rules"),
-            )
+            from .fleet_command import instance_screen_lock
+            with instance_screen_lock(instance_id):
+                result=self.executor.execute(
+                    context["task"],context["instance"],context["options"],
+                    stop_event,context.get("rules"),
+                )
             _finish_direct_task(task_id,context,result)
             record_execution_log(instance_id,task_name,"SUCCESS",
                 "Run Now completed this single-routine test; "+str((result or {}).get("reason") or "execution result persisted.")[:500])
         except Exception as exc:
             _block_direct_task(task_id,str(exc),apply_cooldown=False)
             record_execution_log(instance_id,task_name,"WARN",f"Run Now blocked: {exc}"[:900])
+            try:
+                from .fleet_command import recover_slot_after_navigation_failure
+                recover_slot_after_navigation_failure(instance_id, str(exc))
+            except Exception as recovery_error:
+                log.debug("Run Now slot recovery failed for %s: %s", instance_id, recovery_error)
         finally:
             with self._lock:
                 current=self._workers.get(instance_id)
@@ -4601,6 +4647,48 @@ class DirectRuntimeManager:
                     if candidates:
                         order = routine_order_for_profile(db, nest_id)
                         rank = {key: index for index, key in enumerate(order)}
+                        try:
+                            intent_row = db.execute(
+                                "SELECT intent_id FROM commander_intent_settings WHERE scope_id=?",
+                                (instance_id,),
+                            ).fetchone()
+                            intent_id = intent_row["intent_id"] if intent_row else "manual"
+                            from .commander_intent import build_execution_plan
+                            intent_plan = build_execution_plan(db, instance_id, nest_id, intent_id)
+                            planned_rank = {
+                                item["routine_key"]: index
+                                for index, item in enumerate(intent_plan["runnable"])
+                            }
+                            skipped_keys = {
+                                item["routine_key"] for item in intent_plan["skipped"]
+                            }
+                            kept = []
+                            for candidate in candidates:
+                                try:
+                                    candidate_payload = json.loads(candidate["payload_json"] or "{}")
+                                except (ValueError, TypeError):
+                                    candidate_payload = {}
+                                source = candidate_payload.get("source")
+                                # Explicit single-routine tests and the configured
+                                # pre-sleep sweep keep their existing operator intent.
+                                if source in {"matrix_run_now", "pre_sleep_sweep"}:
+                                    kept.append(candidate)
+                                elif candidate["routine_key"] not in skipped_keys:
+                                    kept.append(candidate)
+                            candidates = kept
+                            if intent_id == "manual" and not intent_plan.get("event_reset_urgent"):
+                                planned_rank = rank
+                            else:
+                                for key, value in rank.items():
+                                    planned_rank.setdefault(key, len(planned_rank) + value)
+                            rank = planned_rank
+                        except Exception as plan_error:
+                            log.error("Commander Intent preflight unavailable for %s; holding queued work: %s",
+                                      instance_id, plan_error)
+                            # An unavailable prerequisite/reserve evaluation is
+                            # never permission to dispatch the unfiltered queue.
+                            candidates = []
+                            rank = {}
                         def _task_priority(item):
                             try:
                                 task_payload=json.loads(item["payload_json"] or "{}")
@@ -4613,7 +4701,7 @@ class DirectRuntimeManager:
                                 return (0,sweep_rank.get(item["routine_key"],2),item["created_at"],item["id"])
                             return (1,rank.get(item["routine_key"],len(rank)),item["created_at"],item["id"])
                         ordered_candidates = sorted(candidates, key=_task_priority)
-                        task = ordered_candidates[0]
+                        task = ordered_candidates[0] if ordered_candidates else None
                     else:
                         task = None
                 for sweep_key in bedtime_events:
@@ -4695,10 +4783,12 @@ class DirectRuntimeManager:
                         continue
                     try:
                         task_started = time.monotonic()
-                        result = self.executor.execute(
-                            context["task"], context["instance"], context["options"],
-                            stop_event, context.get("rules"),
-                        )
+                        from .fleet_command import instance_screen_lock
+                        with instance_screen_lock(instance_id):
+                            result = self.executor.execute(
+                                context["task"], context["instance"], context["options"],
+                                stop_event, context.get("rules"),
+                            )
                         _finish_direct_task(task["id"], context, result)
                         active_runtime += max(0.0, time.monotonic() - task_started)
                         fatigue = context.get("rules", {}).get("fatigue_micro_breaks", {})
@@ -4722,6 +4812,11 @@ class DirectRuntimeManager:
                         _block_direct_task(task["id"], str(exc), apply_cooldown=not stop_event.is_set())
                         record_execution_log(instance_id, CATALOG[context["task"]["routine_key"]][0],
                                              "WARN", f"Direct ADB routine blocked: {exc}")
+                        try:
+                            from .fleet_command import recover_slot_after_navigation_failure
+                            recover_slot_after_navigation_failure(instance_id, str(exc))
+                        except Exception as recovery_error:
+                            log.debug("Slot recovery failed for %s: %s", instance_id, recovery_error)
                 else:
                     stop_event.wait(2.0)
             except Exception as exc:
