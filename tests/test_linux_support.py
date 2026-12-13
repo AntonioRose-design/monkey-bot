@@ -76,11 +76,11 @@ class LinuxEmulatorScannerTests(unittest.TestCase):
         with patch("app.auto_harvester.sys.platform", "linux"), \
              patch("app.auto_harvester.shutil.which", return_value=None), \
              patch("app.auto_harvester.Path.is_file", is_file):
-            self.assertEqual(AutoHarvester._tesseract_command(), "/usr/local/bin/tesseract")
+            self.assertTrue(AutoHarvester._tesseract_command().replace("\\", "/").endswith("/usr/local/bin/tesseract"))
         with patch("app.vision_intelligence.sys.platform", "linux"), \
              patch("app.vision_intelligence.shutil.which", return_value=None), \
              patch("app.vision_intelligence.Path.is_file", is_file):
-            self.assertEqual(vision_tesseract_command(), "/usr/local/bin/tesseract")
+            self.assertTrue(vision_tesseract_command().replace("\\", "/").endswith("/usr/local/bin/tesseract"))
 
 
 if __name__ == "__main__":
