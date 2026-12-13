@@ -4683,8 +4683,12 @@ class DirectRuntimeManager:
                                     planned_rank.setdefault(key, len(planned_rank) + value)
                             rank = planned_rank
                         except Exception as plan_error:
-                            log.warning("Commander Intent preflight unavailable for %s: %s",
-                                        instance_id, plan_error)
+                            log.error("Commander Intent preflight unavailable for %s; holding queued work: %s",
+                                      instance_id, plan_error)
+                            # An unavailable prerequisite/reserve evaluation is
+                            # never permission to dispatch the unfiltered queue.
+                            candidates = []
+                            rank = {}
                         def _task_priority(item):
                             try:
                                 task_payload=json.loads(item["payload_json"] or "{}")
