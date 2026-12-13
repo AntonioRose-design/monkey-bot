@@ -93,3 +93,67 @@ class ResourceGuardianRuntimeTests(unittest.TestCase):
         summary = guardian.audit_summary("nest-1")
         assert summary["allowed"] == 1
         assert summary["denied"] == 0
+
+
+    def test_nest_hud_safe_navigation_ignores_screen_wide_diamond_and_topup_words(self):
+        executor = DirectADBExecutor(harvester=object(), sleeper=lambda _seconds: None)
+        region = {
+            "label": "More", "left": 550, "top": 280,
+            "width": 54, "height": 34, "confidence": 98,
+        }
+        inspection = {
+            "text": "Diamonds: 25,000\\nTop-up\\nBuy",
+            "regions": [region],
+            "vision_intelligence_v4": {"scene": "nest_overview", "confidence": 0.96},
+        }
+        after = {**inspection, "text": "Event Center"}
+        with patch.object(executor, "_tap_verified_region", return_value=after) as tap:
+            result = executor._navigate_sequence(
+                "slot-1", "Auto-Explore", "adb.exe", "127.0.0.1:5555",
+                inspection, ("More",), [],
+            )
+        tap.assert_called_once()
+        self.assertEqual(result["text"], "Event Center")
+
+    def test_verified_nest_hud_tap_ignores_remote_diamond_and_event_markers(self):
+        executor, vision, guardian = _executor(self.tmp_path)
+        image = Image.new("RGB", (640, 360), (14, 18, 25))
+        target = {
+            "label": "More", "left": 510, "top": 270,
+            "width": 70, "height": 34, "confidence": 98,
+        }
+        regions = [
+            target,
+            {"label": "Diamond", "left": 520, "top": 10, "width": 64, "height": 20, "confidence": 98},
+            {"label": "Top-up", "left": 565, "top": 75, "width": 56, "height": 22, "confidence": 96},
+            {"label": "Buy", "left": 12, "top": 140, "width": 35, "height": 22, "confidence": 96},
+        ]
+        inspection = {
+            "image": image, "fingerprint": "before-frame",
+            "text": "Diamonds: 25,000\\nTop-up\\nBuy", "regions": regions,
+            "vision_intelligence_v4": {"scene": "nest_overview", "confidence": 0.96},
+            "vision_intelligence": {
+                "screen_state": "nest_hud", "screen_confidence": 98,
+                "blocked": False, "ambiguous": False, "overlay": {"blocked": False},
+                "screen_candidates": [], "candidate_controls": [],
+            },
+        }
+        after = {**inspection, "fingerprint": "after-frame", "text": "Nest HUD"}
+        executor._capture_inspection = lambda *_args: after
+        with patch.object(executor.vision_intelligence, "assess_tap", return_value={
+            "allowed": True, "decision": "ALLOW", "reason": "verified safe navigation target",
+        }), patch.object(executor.vision_intelligence, "audit_decision"), \
+             patch.object(executor, "_tap") as tap, \
+             patch.object(executor, "_guard_incoming_attack"), \
+             patch.object(executor, "_record_brain_transition"), \
+             patch("app.runtime_worker.record_execution_log"):
+            result = executor._tap_verified_region(
+                "slot-1", "Event Center Sweep", "adb.exe", "127.0.0.1:5555",
+                inspection, target, [], threading.Event(),
+            )
+        tap.assert_called_once()
+        self.assertEqual(result["fingerprint"], "after-frame")
+        summary = guardian.audit_summary("nest-1")
+        self.assertEqual(summary["allowed"], 1)
+        self.assertEqual(summary["denied"], 0)
+
