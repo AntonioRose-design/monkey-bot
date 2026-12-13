@@ -903,7 +903,13 @@ class DirectADBExecutor:
                     "screen_state": analysis.get("screen_state"),
                     "screen_confidence": analysis.get("screen_confidence"),
                 }
-                self.resource_guardian.record_threat_alert(instance_id, reason, details)
+                threat_scope_id = str(
+                    (self._resource_guardian_context.get(instance_id) or {}).get("scope_id")
+                    or f"instance:{instance_id}"
+                )
+                self.resource_guardian.record_threat_alert(
+                    instance_id, reason, details, scope_id=threat_scope_id,
+                )
                 shield_result = self._trigger_inventory_shield_on_threat(
                     instance_id, adb_path, adb_serial,
                 )
