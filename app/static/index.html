@@ -580,7 +580,7 @@ let characterRosterByInstance={};
 let selectedCharacterId=null;
 const characterCloneSelection=new Set();
 const expandedCharacterRosters=new Set();
-let fleetCommandBusy=false,eventIntelBusy=false,commanderPlanBusy=false;
+let fleetCommandBusy=false,eventIntelBusy=false,commanderPlanBusy=false,commanderIntentDirty=false;
 let fleetCommandData={instances:[],counts:{}},eventIntelData=null,commanderPlanData=null;
 const lockedOptions=new Set(['strict_zero_diamond_spend','require_idle_march_queue','safe_red_dot_upgrades_only','block_paid_equipment_actions','bag_red_dot_only','aid_red_dot_only','owned_materials_only','block_paid_passes','auto_use_bag_resource_boxes','free_hatchery_only','block_diamond_spend','healing_pool_only','claim_available_only','claim_free_rewards_only','respect_daily_cap','block_paid_actions','avoid_premium_purchases','verified_answer_lookup_only','require_human_confirmation','collection_tile_guard','skip_occupied_tiles','exchange_shop_free_token_only','claim_milestone_chests','skip_buy_box','collect_free_checkins_only','require_resource_precheck','block_diamond_instant_upgrade','auto_follow_queen_prerequisites','unlocked_preset_only','use_free_actions_only','prefer_empty_tiles','block_occupied_limbs','inventory_shields_only','skip_if_outbound_combat_or_scout','avoid_diamond_spend','free_refresh_only','claim_foster_milestones','help_alliance_after_heal','skip_checkbox_required','npc_army_only','clear_completed_trials','repeat_victory_floors','block_svip_card','boost_item_only','require_loot_requirements','require_all_seven_map_shards','skip_animation','skip_treasure_animation','pets_blue_badge_only','pets_food_balance_required','skip_locked_pet_slot','contain_red_dot_only','skip_executing_quests','skip_insufficient_attempts','never_cancel_quest','never_tap_energy_plus']);
 
@@ -821,7 +821,7 @@ async function refreshCommanderPlan(){
  commanderPlanBusy=true;
  try{
   commanderPlanData=await api('/api/commander-intent/preview?instance_id='+encodeURIComponent(selectedInstanceId));
-  const select=byId('commanderIntentSelect');if(select&&select.value!==commanderPlanData.intent_id)select.value=commanderPlanData.intent_id;
+  const select=byId('commanderIntentSelect');if(select&&!commanderIntentDirty&&select.value!==commanderPlanData.intent_id)select.value=commanderPlanData.intent_id;
   const runnable=Array.isArray(commanderPlanData.runnable)?commanderPlanData.runnable:[],skipped=Array.isArray(commanderPlanData.skipped)?commanderPlanData.skipped:[];
   const steps=runnable.slice(0,8).map(function(item){return '<span class="intent-step">'+item.step+'. '+esc(item.label)+'</span>'}).join('');
   byId('executionPlanPreview').innerHTML='<strong>'+esc(commanderPlanData.intent_label)+'</strong> • '+esc(commanderPlanData.preview_text||('Running '+runnable.length+' routines • Skipping '+skipped.length))+
@@ -835,6 +835,7 @@ async function applyCommanderIntent(){
  const button=byId('applyCommanderIntent');button.disabled=true;
  try{
   commanderPlanData=await api('/api/commander-intent/apply',{method:'POST',body:JSON.stringify({instance_id:selectedInstanceId,intent_id:byId('commanderIntentSelect').value})});
+  commanderIntentDirty=false;
   toast('Commander Intent applied: '+commanderPlanData.intent_label+'.');await refreshCommanderPlan();
  }catch(error){toast('Commander Intent could not be applied: '+error.message)}
  finally{button.disabled=false}
@@ -2061,6 +2062,7 @@ byId('fleetCommandRows').addEventListener('click',function(event){
  if(button){setFleetCommandAction(button.dataset.fleetInstance,button.dataset.fleetAction,button)}
 });
 byId('commanderIntentSelect').addEventListener('change',function(){
+ commanderIntentDirty=true;
  byId('executionPlanPreview').textContent='Selected goal: '+byId('commanderIntentSelect').selectedOptions[0].text+'. Apply Goal to save and preview this plan.';
 });
 byId('whatsNewButton').addEventListener('click',openWhatsNew);
