@@ -323,6 +323,9 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
 .intent-plan-preview strong{color:var(--text)}
 .intent-plan-preview .intent-plan-steps{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px}
 .intent-plan-preview .intent-step{border:1px solid var(--line);border-radius:20px;padding:3px 7px;font-size:9px;color:var(--text)}
+.intent-plan-resources{margin-top:7px;color:var(--muted);font-size:9px}
+.intent-plan-blockers{display:grid;gap:4px;margin-top:7px}
+.intent-plan-blocker{font-size:9px;color:#fed7aa;border-left:2px solid rgba(251,146,60,.55);padding:2px 7px}
 .event-intelligence-card{margin:9px 0;padding:10px;border:1px solid rgba(103,213,237,.18);border-radius:10px;background:rgba(103,213,237,.035)}
 .event-intelligence-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px}
 .event-intelligence-inline{margin-top:9px;padding:9px;border:1px solid rgba(103,213,237,.18);border-radius:8px;background:rgba(103,213,237,.035)}
@@ -835,9 +838,20 @@ async function refreshCommanderPlan(){
   const select=byId('commanderIntentSelect');if(select&&!commanderIntentDirty&&select.value!==commanderPlanData.intent_id)select.value=commanderPlanData.intent_id;
   const runnable=Array.isArray(commanderPlanData.runnable)?commanderPlanData.runnable:[],skipped=Array.isArray(commanderPlanData.skipped)?commanderPlanData.skipped:[];
   const steps=runnable.slice(0,8).map(function(item){return '<span class="intent-step">'+item.step+'. '+esc(item.label)+'</span>'}).join('');
+  const resources=commanderPlanData.resources||{},floors=commanderPlanData.resource_reserve_floors||{};
+  const resourceLine=commanderPlanData.resource_guardian_enabled?
+   '<div class="intent-plan-resources">Guardian balances • '+['food','leaf','water','fungus'].map(function(key){
+    const value=resources[key]===null||resources[key]===undefined?'Unverified':Number(resources[key]).toLocaleString();
+    return key[0].toUpperCase()+key.slice(1)+' '+value+' / floor '+Number(floors[key]||0).toLocaleString();
+   }).join(' • ')+'</div>':'';
+  const blockers=skipped.filter(function(item){return item.reason!=='Disabled in the Matrix.'}).slice(0,3);
+  const blockerMarkup=blockers.length?'<div class="intent-plan-blockers">'+blockers.map(function(item){
+   return '<div class="intent-plan-blocker">'+esc(item.label)+': '+esc(item.reason)+'</div>';
+  }).join('')+'</div>':'';
   byId('executionPlanPreview').innerHTML='<strong>'+esc(commanderPlanData.intent_label)+'</strong> • '+esc(commanderPlanData.preview_text||('Running '+runnable.length+' routines • Skipping '+skipped.length))+
    (commanderPlanData.event_reset_urgent?' • <span class="gold">EVENT RESET PRIORITY</span>':'')+
-   (steps?'<div class="intent-plan-steps">'+steps+(runnable.length>8?'<span class="intent-step">+'+(runnable.length-8)+' more</span>':'')+'</div>':'');
+   (steps?'<div class="intent-plan-steps">'+steps+(runnable.length>8?'<span class="intent-step">+'+(runnable.length-8)+' more</span>':'')+'</div>':'')+
+   resourceLine+blockerMarkup;
  }catch(error){byId('executionPlanPreview').textContent='Execution plan unavailable: '+error.message}
  finally{commanderPlanBusy=false}
 }
