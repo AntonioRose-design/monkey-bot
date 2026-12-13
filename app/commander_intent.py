@@ -333,15 +333,18 @@ def build_execution_plan(
     for index, item in enumerate(runnable, start=1):
         item["step"] = index
 
+    disabled_count = sum(1 for item in skipped if item.get("reason") == "Disabled in the Matrix.")
     cooldown_count = sum(1 for item in skipped if item.get("reason") == "Cooldown")
     reserve_count = sum(1 for item in skipped if any(
         signal in item.get("reason", "").lower()
         for signal in ("reserve", "stamina", "guardian", "unverified")
     ))
+    prerequisite_count = max(0, len(skipped) - disabled_count - cooldown_count - reserve_count)
     label = settings["label"]
     summary_text = (
         f"Running {len(runnable)} routines • Skipping {len(skipped)} "
-        f"({cooldown_count} on cooldown / {reserve_count} on reserve or unverified readings)"
+        f"({disabled_count} disabled / {cooldown_count} cooldown / "
+        f"{reserve_count} reserve or unverified / {prerequisite_count} other blockers)"
     )
     return {
         "instance_id": instance_id,
@@ -359,8 +362,10 @@ def build_execution_plan(
         "summary": {
             "runnable_count": len(runnable),
             "skipped_count": len(skipped),
+            "disabled_count": disabled_count,
             "cooldown_count": cooldown_count,
             "reserve_count": reserve_count,
+            "prerequisite_count": prerequisite_count,
             "incomplete_event_count": len(incomplete_events),
         },
         "preview_text": summary_text,
