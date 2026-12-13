@@ -2630,6 +2630,16 @@ class DirectADBExecutor:
                         "reason": "This event's Matrix checkbox is off; its event card and handler were skipped.",
                         "option_key": EVENT_OPTION_KEYS.get(event_name),
                     }
+                    try:
+                        from .event_intelligence import observe_event
+                        observe_event(
+                            instance_id, event_name, tab, "",
+                            {"status": "disabled", "reason": "Individual Matrix checkbox is disabled."},
+                            enabled=False,
+                        )
+                    except Exception as event_error:
+                        log.debug("Disabled event state skipped for %s/%s: %s",
+                                  instance_id, event_name, event_error)
                     record_execution_log(
                         instance_id, routine, "INFO",
                         f"{event_name}: skipped because its individual Matrix checkbox is disabled.",
