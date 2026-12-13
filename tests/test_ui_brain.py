@@ -158,6 +158,28 @@ class UIBrainTests(unittest.TestCase):
         self.assertIn("nest_hud", reloaded.graph()["nodes"])
         self.assertEqual(reloaded.shortest_path("nest_hud", "daily_quest")[0]["tap_label"], "Quests")
 
+    def test_ui_graph_route_rejects_spending_dispatch_and_routine_actions(self):
+        image = Image.new("RGB", (320, 180), "black")
+        region = {"label": "March", "left": 200, "top": 100, "width": 50, "height": 20, "confidence": 99}
+        for label in ("March", "Attack", "Gather", "Start Research", "Upgrade", "Use", "Speed Up"):
+            with self.subTest(label=label), self.assertRaises(RuntimeError):
+                _execute_edge(
+                    "adb.exe", "127.0.0.1:5555", image,
+                    {"tap_label": label, "from_node": "world_map", "to_node": "nest_hud"},
+                    [dict(region, label=label)],
+                )
+
+    def test_ui_graph_route_allows_menu_navigation_controls(self):
+        image = Image.new("RGB", (320, 180), "black")
+        region = {"label": "Quests", "left": 200, "top": 100, "width": 50, "height": 20, "confidence": 99}
+        with patch("app.ui_brain._adb_tap") as tap:
+            _execute_edge(
+                "adb.exe", "127.0.0.1:5555", image,
+                {"tap_label": "Quests", "from_node": "nest_hud", "to_node": "daily_quest"},
+                [region],
+            )
+        tap.assert_called_once()
+
     def test_visible_monetization_ocr_blocks_other_graph_actions(self):
         image = Image.new("RGB", (320, 180), "black")
         regions = [

@@ -68,6 +68,16 @@ NODE_ANCHORS: dict[str, tuple[str, ...]] = {
 }
 NODE_NAMES = tuple(NODE_ANCHORS)
 SAFE_BACK_LABELS = {"close x", "close", "back", "x", "android back", "keycode back"}
+NAVIGATION_EDGE_LABELS = {
+    "more", "building", "construction", "queue", "world map", "map",
+    "research lab", "event center", "quests", "quest", "alliance", "arena",
+    "hatchery", "bag", "mail", "profile", "buffs", "buff",
+    "gift center", "specialized ant", "vip", "vip points", "snail",
+    "beast den", "odyssey", "evolution cave", "mechanical workshop",
+    "insect farm", "mantis cave", "merchant", "bazaar", "dark cavern",
+    "healing pool", "scout post", "pheromone", "daily quest", "event",
+    "home", "nest", "queen", "menu", "settings",
+}
 BLOCKED_ACTION = re.compile(
     r"(?:\$|💎|diamond|gem|top.?up|recharge|purchase|buy|spend|paid|premium|bundle|"
     r"real.?money|payment|subscribe|vip.?pack|growth.?fund|special.?offer|"
@@ -664,7 +674,13 @@ def _execute_edge(
     label = str(edge.get("tap_label", ""))
     if is_blocked_action(label):
         raise RuntimeError("Blocked by the Zero-Diamond / Zero-Monetization action guard.")
-    is_dismissal = label.casefold() in SAFE_BACK_LABELS
+    normalized_label = re.sub(r"\s+", " ", label.casefold()).strip()
+    if normalized_label not in SAFE_BACK_LABELS and normalized_label not in NAVIGATION_EDGE_LABELS:
+        raise RuntimeError(
+            f"UI Brain learned route refused non-navigation action {label!r}; "
+            "spending, dispatch, healing, boost and routine controls must use the central pre-action gate."
+        )
+    is_dismissal = normalized_label in SAFE_BACK_LABELS
     visible_monetization = any(
         is_blocked_action(str(region.get("label", "")))
         for region in regions
@@ -764,7 +780,7 @@ def navigate_to(instance_id: str, target_node: str) -> dict[str, Any]:
     identified = brain.identify_image(image, raw)
     current = identified["node_id"]
     recovered = None
-    if current in {"unknown", "unknown_popup"} or identified["confidence"] < 55:
+    if current in {"unknown", "unknown_popup", "loading_screen", "system_dialog"} or identified["confidence"] < 55:
         recovered = traceback_to_nest(instance_id, max_hops=5)
         if not recovered.get("recovered"):
             return {"success": False, "reason": "traceback_to_nest_failed", "traceback": recovered}
@@ -792,7 +808,7 @@ def navigate_to(instance_id: str, target_node: str) -> dict[str, Any]:
         image = _screen_from_bytes(raw)
         before = brain.identify_image(image, raw)
         regions, _text, _status = _ocr_scan(image)
-        if before["node_id"] == "unknown_popup" or before["confidence"] < 55:
+        if before["node_id"] in {"unknown", "unknown_popup", "loading_screen", "system_dialog"} or before["confidence"] < 55:
             recovered = traceback_to_nest(instance_id, max_hops=5)
             return {"success": False, "reason": "unexpected_screen_traceback_attempted", "traceback": recovered, "steps": executed}
         try:
