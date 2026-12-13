@@ -36,6 +36,9 @@ from .rotation_scheduler import rotation_scheduler
 from .ui_brain import router as ui_brain_router
 from .beta_auth import DEFAULT_BETA_ACCESS_KEY, router as beta_auth_router, is_authorized_bearer
 from .character_switcher import CharacterSwitcher, character_key
+from .commander_intent import router as commander_intent_router
+from .event_intelligence import router as event_intelligence_router
+from .fleet_command import router as fleet_command_router
 
 
 _STARTUP_DISCOVERY_ATTEMPTED = False
@@ -174,6 +177,9 @@ app = FastAPI(title='Monkey Bot API', version='0.6.0')
 app.include_router(automation_router)
 app.include_router(ui_brain_router)
 app.include_router(beta_auth_router)
+app.include_router(commander_intent_router)
+app.include_router(event_intelligence_router)
+app.include_router(fleet_command_router)
 
 @app.middleware('http')
 async def require_api_token(request: Request, call_next):
