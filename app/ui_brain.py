@@ -370,9 +370,13 @@ class UIBrain:
         with self._lock:
             node = dict(self._nodes.get(node_id, {}))
             node.setdefault("node_id", node_id)
+            target_ratio = width / height
             landmarks = [dict(item) for item in node.get("spatial_landmarks", [])
-                         if isinstance(item, dict)
-                         and str(item.get("label", "")).casefold() != label.casefold()]
+                         if not (
+                             isinstance(item, dict)
+                             and str(item.get("label", "")).casefold() == label.casefold()
+                             and abs(float(item.get("aspect_ratio") or 0) - target_ratio) <= 0.02
+                         )]
             landmarks.append(record)
             node["spatial_landmarks"] = landmarks[-500:]
             node["updated_at"] = _utc_now()

@@ -139,6 +139,17 @@ class VisionIntelligenceV3Tests(unittest.TestCase):
         self.assertTrue(frozen["freeze_detected"])
         self.assertEqual(frozen["temporal_state"], "Frozen")
 
+    def test_frame_buffer_samples_at_half_second_intervals(self):
+        engine = VisionIntelligenceV3()
+        dark = Image.new("RGB", (320, 180), "black")
+        bright = Image.new("RGB", (320, 180), "white")
+        engine.observe_frame("slot-sample", dark, now=0.0)
+        skipped = engine.observe_frame("slot-sample", bright, now=0.2)
+        self.assertEqual(skipped["frame_count"], 1)
+        sampled = engine.observe_frame("slot-sample", bright, now=0.5)
+        self.assertEqual(sampled["frame_count"], 2)
+        self.assertEqual(sampled["temporal_state"], "Transitioning")
+
     def test_static_frame_without_armed_action_is_not_called_emulator_freeze(self):
         engine = VisionIntelligenceV3(freeze_timeout_seconds=3)
         frame = Image.new("RGB", (320, 180), "black")

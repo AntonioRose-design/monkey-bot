@@ -93,8 +93,18 @@ class UIBrainTests(unittest.TestCase):
         self.graph.record_node("healing_pool", "0123456789abcdef", 92, ["healing pool"], 1280, 720)
         second = self.graph.graph()["nodes"]["healing_pool"]["spatial_landmarks"]
         self.assertEqual(second[0]["x_pct"], 0.62)
+        portrait_variant = dict(landmark)
+        portrait_variant.update({
+            "x_pct": 0.58, "y_pct": 0.69,
+            "screen_width": 1024, "screen_height": 768,
+            "aspect_ratio": round(1024 / 768, 6),
+        })
+        self.graph.record_spatial_landmark("healing_pool", portrait_variant)
+        variants = self.graph.graph()["nodes"]["healing_pool"]["spatial_landmarks"]
+        self.assertEqual(len(variants), 2)
+        self.assertEqual({round(item["aspect_ratio"], 2) for item in variants}, {1.33, 1.78})
         reloaded = UIBrain(self.graph.graph_path, self.graph.db_path)
-        self.assertEqual(reloaded.graph()["nodes"]["healing_pool"]["spatial_landmarks"][0]["label"], "Heal Now")
+        self.assertEqual(len(reloaded.graph()["nodes"]["healing_pool"]["spatial_landmarks"]), 2)
 
     def test_taught_action_rejects_blocked_paid_or_destructive_labels(self):
         with self.assertRaisesRegex(ValueError, "invalid"):

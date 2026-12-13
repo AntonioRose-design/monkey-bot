@@ -25,6 +25,7 @@ from .database import database_path
 router = APIRouter(prefix="/api/vision-intelligence-v3", tags=["vision-intelligence-v3"])
 
 FRAME_BUFFER_SIZE = 3
+FRAME_SAMPLE_INTERVAL_SECONDS = 0.45
 MAX_LAYOUT_SHIFT = 0.12
 RESOLUTION_ASPECT_TOLERANCE = 0.02
 FREEZE_WATCHDOG_SECONDS = 12.0
@@ -439,6 +440,14 @@ class VisionIntelligenceV3:
         reduced = image.convert("RGB").resize((64, 64), Image.Resampling.BILINEAR)
         with self._lock:
             frames = self._frames.setdefault(key, deque(maxlen=FRAME_BUFFER_SIZE))
+            if frames and timestamp - float(frames[-1]["at"]) < FRAME_SAMPLE_INTERVAL_SECONDS:
+                return dict(self._state.get(key) or {
+                    "instance_id": key, "confidence_pct": 0.0,
+                    "active_screen_state": str(screen_state or "unknown"),
+                    "temporal_state": "Stable", "frame_count": len(frames),
+                    "last_verified_action": "No verified action yet",
+                    "tactical": {"incoming_attack": False, "opportunistic_candidates": []},
+                })
             delta = _pixel_delta(frames[-1]["image"], reduced) if frames else 0.0
             if frames and delta >= MOTION_DELTA_THRESHOLD:
                 motion_at = timestamp
@@ -572,8 +581,13 @@ class VisionIntelligenceV3:
             if not isinstance(records, list):
                 records = []
                 node["spatial_landmarks"] = records
+            target_ratio = float(landmark.get("aspect_ratio") or (
+                float(landmark.get("screen_width", 0)) / max(1, int(landmark.get("screen_height", 1)))
+            ))
             records[:] = [item for item in records if not (
-                isinstance(item, dict) and str(item.get("label", "")).casefold() == str(landmark["label"]).casefold()
+                isinstance(item, dict)
+                and str(item.get("label", "")).casefold() == str(landmark["label"]).casefold()
+                and abs(float(item.get("aspect_ratio") or 0) - target_ratio) <= RESOLUTION_ASPECT_TOLERANCE
             )]
             records.append(dict(landmark))
             node["updated_at"] = _utc_now()
@@ -672,14 +686,20 @@ class VisionIntelligenceV3:
                 graph = {}
         node = (graph.get("nodes") or {}).get(str(node_id), {})
         landmarks = node.get("spatial_landmarks", []) if isinstance(node, dict) else []
-        landmark = next((item for item in landmarks if isinstance(item, dict)
-                         and str(item.get("label", "")).casefold() == str(label).casefold()), None)
-        if not landmark:
+        label_landmarks = [
+            item for item in landmarks if isinstance(item, dict)
+            and str(item.get("label", "")).casefold() == str(label).casefold()
+        ]
+        if not label_landmarks:
             return {"healed": False, "reason": "landmark_not_found"}
-        if not resolution_matches(
-            int(landmark.get("screen_width", 0)), int(landmark.get("screen_height", 0)),
-            image.width, image.height,
-        ):
+        landmark = next((
+            item for item in label_landmarks
+            if resolution_matches(
+                int(item.get("screen_width", 0)), int(item.get("screen_height", 0)),
+                image.width, image.height,
+            )
+        ), None)
+        if not landmark:
             return {"healed": False, "reason": "resolution_not_matched"}
         old_x, old_y = float(landmark.get("x_pct", -1)), float(landmark.get("y_pct", -1))
         candidates = []
