@@ -9,6 +9,9 @@ from __future__ import annotations
 
 import json
 import re
+import os
+import sys
+import shutil
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -16,6 +19,20 @@ from typing import Any
 from PIL import Image
 
 from .database import connect, database_path
+
+def _tesseract_command() -> str | None:
+    """Resolve the system OCR executable, including standard Linux package paths."""
+    configured = os.environ.get("TESSERACT_CMD", "").strip()
+    if configured and Path(configured).is_file():
+        return configured
+    discovered = shutil.which("tesseract.exe") or shutil.which("tesseract")
+    if discovered:
+        return discovered
+    if sys.platform.startswith("linux"):
+        return next((str(path) for path in (Path("/usr/bin/tesseract"), Path("/usr/local/bin/tesseract")) if path.is_file()), None)
+    return None
+
+
 
 
 SCREEN_ANCHORS: dict[str, tuple[str, ...]] = {
