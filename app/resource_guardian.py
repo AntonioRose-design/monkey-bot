@@ -186,7 +186,15 @@ class ResourceGuardian:
         reserve = dict(rules.get("stamina_ap_reserve") or {})
         action = str(action_label or "").strip()
         action_lower = action.casefold()
-        context = f"{action} {screen_text}"
+        scene = str((inspection.get("vision_intelligence_v4") or {}).get("scene") or "unknown")
+        legacy_state = str((inspection.get("vision_intelligence") or {}).get("screen_state") or "")
+        is_nest_overview = scene == "nest_overview" or (
+            scene == "unknown" and legacy_state == "nest_hud"
+        )
+        # The DirectADBExecutor applies a 25px target-local hazard check and a
+        # centered purchase-modal check before issuing the tap. Remote Nest HUD
+        # balance/event copy must not be concatenated into this action context.
+        context = action if is_nest_overview else f"{action} {screen_text}"
         context_lower = context.casefold()
         verified_shield = inspection.get("_verified_owned_shield_use")
         usage = self._usage_for(instance_id)

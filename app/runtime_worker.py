@@ -43,6 +43,7 @@ from .auto_explorer import (
     free_token_claim_region,
     has_red_notification_badge,
     has_spend_hazard,
+    has_local_spend_hazard,
     is_monetization_blocked,
     is_hard_blocked_game_action,
     is_svip_privilege_card_visible,
@@ -551,6 +552,32 @@ def has_diamond_purchase_prompt(screen_text: str) -> bool:
         r"|(?:\b(?:diamonds?|gems?)\b.{0,44}\b(?:buy|purchase|spend|cost|pay|confirm|use)\b)|💎.{0,28}(?:buy|purchase|spend|confirm)|(?:buy|purchase|spend|cost|pay|confirm|use).{0,28}💎",
         text,
     ))
+
+
+def _inspection_scene(inspection: dict) -> str:
+    """Return the semantic scene, with the legacy Nest HUD label as a safe fallback."""
+    scene = str((inspection.get("vision_intelligence_v4") or {}).get("scene") or "unknown")
+    legacy_state = str((inspection.get("vision_intelligence") or {}).get("screen_state") or "")
+    if scene == "unknown" and legacy_state == "nest_hud":
+        return "nest_overview"
+    return scene
+
+
+def target_has_monetization_hazard(
+    screen_scene: str,
+    screen_text: str,
+    image: Any,
+    regions: list[dict],
+    target_region: dict,
+) -> bool:
+    """Use target-local spend checks on Nest HUDs; retain full-screen blocking elsewhere."""
+    if screen_scene != "nest_overview":
+        return has_diamond_purchase_prompt(screen_text)
+    if image is None or not getattr(image, "width", 0) or not getattr(image, "height", 0):
+        return True
+    return has_local_spend_hazard(
+        image.width, image.height, regions or [], target_region, padding=25,
+    )
 
 
 def alliance_coin_spent_today(instance_id: str, now: datetime | None = None) -> int:
@@ -1365,6 +1392,8 @@ class DirectADBExecutor:
             "rules": safe_execution_rules({}), "options": {},
         }
         image = inspection.get("image")
+        source_v4 = inspection.get("vision_intelligence_v4") or {}
+        source_scene = _inspection_scene(inspection)
         analysis = inspection.get("vision_intelligence")
         if not isinstance(analysis, dict):
             try:
@@ -1409,8 +1438,17 @@ class DirectADBExecutor:
             raise RuntimeError(f"Resource Guardian blocked {region_label!r}: {guardian_decision['reason']}")
         if is_hard_blocked_game_action(region_label, screen_context):
             raise RuntimeError(f"HARD BLOCK: alliance/state/equipment action {region_label!r} is prohibited.")
-        if has_diamond_purchase_prompt(screen_context) and not verified_owned_shield_use:
-            raise RuntimeError("HARD BLOCK: monetization / Diamond spend surface detected; no action was tapped.")
+        if (
+            target_has_monetization_hazard(
+                source_scene, screen_context, image,
+                inspection.get("regions") or [], region,
+            )
+            and not verified_owned_shield_use
+        ):
+            raise RuntimeError(
+                "HARD BLOCK: monetization marker overlaps the target or a centered purchase modal "
+                "is present; no action was tapped."
+            )
         if is_monetization_blocked(region_label):
             raise RuntimeError(f"HARD BLOCK: monetization control '{region_label}' is never actionable.")
         if image is None:
@@ -1423,8 +1461,6 @@ class DirectADBExecutor:
         )
         if not defensive_shield_path:
             self._guard_incoming_attack(instance_id, image)
-        source_v4 = inspection.get("vision_intelligence_v4") or {}
-        source_scene = str(source_v4.get("scene") or "unknown")
         expected_v4_scene = self.vision_intelligence_v4.expected_scene_for_action(
             region_label, source_scene, explicit=expected_scene,
         )
@@ -2346,7 +2382,10 @@ class DirectADBExecutor:
         for label in labels:
             if stop_event is not None and stop_event.is_set():
                 raise RuntimeError(f"{routine} navigation stopped by operator.")
-            if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+            if (
+                _inspection_scene(inspection) != "nest_overview"
+                and has_diamond_purchase_prompt(str(inspection.get("text") or ""))
+            ):
                 raise RuntimeError("HARD BLOCK: monetization screen detected during navigation.")
             region = self._best_region(inspection, (label,))
             if region is None:
