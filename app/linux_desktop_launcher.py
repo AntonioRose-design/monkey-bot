@@ -33,6 +33,8 @@ def _wait_for_api(base_url: str, timeout: float = 25.0) -> None:
 
 def run_desktop() -> int:
     os.chdir(ROOT)
+    from .desktop_launcher import _load_dotenv_environment
+    _load_dotenv_environment(ROOT)
     os.environ.setdefault("MONKEY_BOT_DB", str(ROOT / "data" / "monkey-bot.sqlite3"))
     os.environ.setdefault("MONKEY_BOT_DESKTOP", "1")
     os.environ.setdefault("MONKEY_BOT_DIRECT_RUNTIME", "1")
