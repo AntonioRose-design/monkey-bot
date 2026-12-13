@@ -3,6 +3,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from app.auto_harvester import AutoHarvester
+from app.vision_intelligence import _tesseract_command as vision_tesseract_command
 from app.emulator_scanner import (
     _scan_linux_emulators_with_status,
     connect_adb_device,
@@ -66,6 +68,19 @@ class LinuxEmulatorScannerTests(unittest.TestCase):
             connect_adb_device("192.168.1.10;rm -rf /:5555")
         with self.assertRaises(ValueError):
             connect_adb_device("192.168.1.10:70000")
+
+    def test_harvester_and_vision_resolve_linux_tesseract_paths(self):
+        def is_file(path):
+            return str(path) == "/usr/local/bin/tesseract"
+
+        with patch("app.auto_harvester.sys.platform", "linux"), \
+             patch("app.auto_harvester.shutil.which", return_value=None), \
+             patch("app.auto_harvester.Path.is_file", is_file):
+            self.assertEqual(AutoHarvester._tesseract_command(), "/usr/local/bin/tesseract")
+        with patch("app.vision_intelligence.sys.platform", "linux"), \
+             patch("app.vision_intelligence.shutil.which", return_value=None), \
+             patch("app.vision_intelligence.Path.is_file", is_file):
+            self.assertEqual(vision_tesseract_command(), "/usr/local/bin/tesseract")
 
 
 if __name__ == "__main__":
