@@ -207,7 +207,10 @@ class ResourceGuardianRuntimeTests(unittest.TestCase):
                 "screen_candidates": [], "candidate_controls": [],
             },
         }
-        after = {**inspection, "fingerprint": "drawer-after", "text": "Event Center"}
+        after = {
+            **inspection, "fingerprint": "drawer-after", "text": "Event Center",
+            "vision_intelligence_v4": {"scene": "event_minigame", "confidence": 0.96},
+        }
         executor._capture_inspection = lambda *_args: after
         with patch.object(executor.vision_intelligence, "assess_tap", return_value={
             "allowed": True, "decision": "ALLOW", "reason": "verified safe navigation target",
