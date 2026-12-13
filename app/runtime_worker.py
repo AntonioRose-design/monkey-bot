@@ -2,13 +2,20 @@
 import asyncio
 import json
 import logging
+import math
 import os
 import re
 from datetime import datetime,timedelta,timezone
 from uuid import uuid4
+from typing import Any
 from .database import connect
 from .network_guard import refresh_direct_pc_states
 from .execution_logs import record_execution_log
+from .event_center_suite import event_paid_surface_reason
+from .event_phase_sync import (
+    phase_for_routine, parse_colony_action_banner, select_phase_eligible_tasks,
+)
+from .emulator_scanner import find_adb_for_console, resolve_ldplayer_adb_serial
 from .automation import CATALOG, safe_execution_rules, routine_order_for_profile, lookup_verified_quiz_entry, normalize_quiz_text, train_ants_barracks
 from .auto_explorer import (
     ALLIANCE_COIN_ITEM_CATALOG,
@@ -24,6 +31,7 @@ from .auto_explorer import (
     DAILY_QUEST_MILESTONES,
     EVENT_CENTER_NAMES,
     EVENT_CENTER_TABS,
+    ROUTINE_BUILDING_ROUTES,
     anchor_to_pixel,
     alliance_coin_purchase_region,
     arena_daily_claim_regions,
@@ -36,7 +44,10 @@ from .auto_explorer import (
     free_token_claim_region,
     has_red_notification_badge,
     has_spend_hazard,
+    has_local_spend_hazard,
     is_monetization_blocked,
+    is_hard_blocked_game_action,
+    is_svip_privilege_card_visible,
     milestone_claim_region,
     normalized_anchor,
     parse_alliance_coin_balance,
@@ -227,7 +238,7 @@ def shield_timer_seconds(screen_text: str) -> int | None:
 
 def routine_action_plan(routine_key: str, options: dict, screen_text: str = "") -> list[tuple[str, ...]] | None:
     # Stateful navigation routines use their dedicated OCR-first executors below.
-    if routine_key in {"arena", "daily_quest"}:
+    if routine_key in {"arena", "daily_quest", "beast_den"}:
         return None
     if routine_key in {"daily_login_rewards", "base_rewards", "quest_rewards",
                        "alliance_tasks", "collect_resources", "rank_rewards"}:
@@ -284,6 +295,20 @@ def routine_talent_tree(routine_key: str) -> str | None:
     return None
 
 
+def routine_commander_gear_set(routine_key: str) -> str | None:
+    """Map routine activity to the requested Commander Info gear preset."""
+    return {
+        "building_upgrading": "Builder",
+        "research": "Researcher",
+        "train_ants": "Trainer",
+        "hunt_predator": "Combat",
+        "host_rally": "Combat",
+        "join_rally": "Combat",
+        "arena": "Combat",
+        "dark_cavern": "Combat",
+    }.get(routine_key)
+
+
 def parse_compact_amount(value: str) -> int | None:
     """Parse OCR amounts such as 125, 1.2K, 3.4M, and 2B."""
     match = re.fullmatch(r"\s*([0-9][0-9,]*(?:\.\d+)?)\s*([KMB]?)\s*", str(value or ""), re.IGNORECASE)
@@ -295,6 +320,129 @@ def parse_compact_amount(value: str) -> int | None:
         return None
     multiplier = {"": 1, "K": 1_000, "M": 1_000_000, "B": 1_000_000_000}[match.group(2).upper()]
     return int(number * multiplier)
+
+
+def parse_bazaar_transport_terms(screen_text: str) -> dict | None:
+    """Parse the Bazaar's explicit transport cap and fee percentage."""
+    text = str(screen_text or "")
+    cap_match = re.search(
+        r"\bTransport\s+Cap\s*[:：]?\s*([0-9][0-9,]*(?:\.\d+)?\s*[KMB]?)\b",
+        text, re.IGNORECASE,
+    )
+    fee_match = re.search(
+        r"\bTransport\s+Fee\s*[:：]?\s*([0-9]+(?:\.\d+)?)\s*%",
+        text, re.IGNORECASE,
+    )
+    if fee_match is None:
+        fee_match = re.search(
+            r"\bTransport\s+Fee\s*%\s*[:：]?\s*([0-9]+(?:\.[0-9]+)?)\b",
+            text, re.IGNORECASE,
+        )
+    if not cap_match or not fee_match:
+        return None
+    cap = parse_compact_amount(cap_match.group(1))
+    try:
+        fee = float(fee_match.group(1))
+    except ValueError:
+        return None
+    if cap is None or cap <= 0 or not 0 <= fee <= 100:
+        return None
+    return {"transport_cap": cap, "transport_fee_percent": fee}
+
+
+def allocate_bazaar_transport(
+    balances: dict[str, int | None], reserve_floors: dict[str, int],
+    transport_cap: int, fee_percent: float,
+) -> dict[str, int]:
+    """Allocate deterministic surplus only, respecting both cap and fee-adjusted floors."""
+    if transport_cap <= 0 or not 0 <= float(fee_percent) <= 100:
+        raise ValueError("Bazaar transport cap or fee percentage is invalid.")
+    resources = ("food", "leaf", "water", "fungus")
+    # Validate the complete four-resource snapshot before allocating. Do not let
+    # an early resource consuming the total cap hide a missing later balance or
+    # invalid reserve floor.
+    validated: dict[str, tuple[int, int]] = {}
+    for resource in resources:
+        balance = balances.get(resource)
+        floor = reserve_floors.get(resource)
+        if isinstance(balance, bool) or not isinstance(balance, int) or balance < 0:
+            raise ValueError(f"Bazaar needs a verified non-negative integer {resource} balance.")
+        if isinstance(floor, bool) or not isinstance(floor, int) or floor < 0:
+            raise ValueError(f"Bazaar {resource} reserve floor is invalid.")
+        validated[resource] = (balance, floor)
+
+    allocations = {resource: 0 for resource in resources}
+    remaining_cap = int(transport_cap)
+    for resource in resources:
+        balance, floor = validated[resource]
+        available = max(0, balance - floor)
+        # Conservatively reserve the fee in the same resource, so no resource can
+        # end below its floor even if the game deducts that fee from this row.
+        fee_rate = float(fee_percent)
+        low, high, max_payload = 0, available, 0
+        while low <= high:
+            candidate = (low + high) // 2
+            fee_cost = math.ceil(candidate * fee_rate / 100.0)
+            if candidate + fee_cost <= available:
+                max_payload = candidate
+                low = candidate + 1
+            else:
+                high = candidate - 1
+        amount = min(max_payload, remaining_cap)
+        allocations[resource] = max(0, amount)
+        remaining_cap -= allocations[resource]
+        if remaining_cap <= 0:
+            break
+    return allocations
+
+
+def honor_level_requirements_met(inspection: dict) -> bool:
+    """Require explicit met Building Level and Mark of Honor ratios, both green."""
+    text = str(inspection.get("text") or "")
+    if re.search(
+        r"\(not\s+reached\)|not\s+reached|insufficient|shortage|not\s+enough|need\s+more|locked",
+        text, re.IGNORECASE,
+    ):
+        return False
+    building = re.search(
+        r"(?:Building\s+(?:Level|Lv\.?)|Required\s+Building\s+(?:Level|Lv\.?)|Level\s+Requirement)\s*[:：]?\s*"
+        r"([0-9][0-9,]*)\s*/\s*([0-9][0-9,]*)",
+        text, re.IGNORECASE,
+    )
+    honor = re.search(
+        r"Mark\s+of\s+Honor\s*[:：]?\s*([0-9][0-9,]*)\s*/\s*([0-9][0-9,]*)",
+        text, re.IGNORECASE,
+    )
+    if not building or not honor:
+        return False
+    pairs = []
+    for match in (building, honor):
+        have, need = (int(match.group(i).replace(",", "")) for i in (1, 2))
+        if need <= 0 or have < need:
+            return False
+        pairs.append((have, need))
+    image = inspection.get("image")
+    regions = inspection.get("regions", [])
+    if image is None:
+        return False
+    for pair in pairs:
+        candidates = []
+        for region in regions:
+            value = re.fullmatch(r"\s*([0-9][0-9,]*)\s*/\s*([0-9][0-9,]*)\s*", str(region.get("label") or ""))
+            if value and (int(value.group(1).replace(",", "")), int(value.group(2).replace(",", ""))) == pair:
+                candidates.append(region)
+        if len(candidates) != 1:
+            return False
+        region = candidates[0]
+        x = max(0, min(image.width - 1, int(region.get("left", 0)) + int(region.get("width", 0)) // 2))
+        y = max(0, min(image.height - 1, int(region.get("top", 0)) + int(region.get("height", 0)) // 2))
+        try:
+            red, green, blue = image.convert("RGB").getpixel((x, y))[:3]
+        except Exception:
+            return False
+        if not (green >= 80 and green > red * 1.15 and green > blue * 1.08):
+            return False
+    return True
 
 
 def parse_upgrade_resource_requirements(screen_text: str) -> dict:
@@ -407,6 +555,37 @@ def has_diamond_purchase_prompt(screen_text: str) -> bool:
     ))
 
 
+def _inspection_scene(inspection: dict) -> str:
+    """Return the semantic scene, with the legacy Nest HUD label as a safe fallback."""
+    scene = str((inspection.get("vision_intelligence_v4") or {}).get("scene") or "unknown")
+    legacy_state = str((inspection.get("vision_intelligence") or {}).get("screen_state") or "")
+    if scene == "unknown" and legacy_state == "nest_hud":
+        return "nest_overview"
+    return scene
+
+
+def _is_nest_hud_scene(screen_scene: str) -> bool:
+    """Nest HUD navigation includes the semantic side drawer opened from the Nest."""
+    return str(screen_scene or "unknown") in {"nest_overview", "left_drawer_open"}
+
+
+def target_has_monetization_hazard(
+    screen_scene: str,
+    screen_text: str,
+    image: Any,
+    regions: list[dict],
+    target_region: dict,
+) -> bool:
+    """Use target-local spend checks on Nest HUD/drawer; retain full-screen blocking elsewhere."""
+    if not _is_nest_hud_scene(screen_scene):
+        return has_diamond_purchase_prompt(screen_text)
+    if image is None or not getattr(image, "width", 0) or not getattr(image, "height", 0):
+        return True
+    return has_local_spend_hazard(
+        image.width, image.height, regions or [], target_region, padding=25,
+    )
+
+
 def alliance_coin_spent_today(instance_id: str, now: datetime | None = None) -> int:
     """Sum successful Alliance Coin shop purchase logs for this instance and UTC day."""
     current = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
@@ -445,7 +624,17 @@ class DirectADBExecutor:
         random_source=None,
     ):
         from .auto_harvester import AutoHarvester
+        from .vision_intelligence import VisionIntelligence
+        from .resource_guardian import ResourceGuardian
+        from .vision_intelligence_v3 import vision_v3
+        from .vision_intelligence_v4 import vision_intelligence_v4
         self.harvester = harvester or AutoHarvester()
+        self.vision_intelligence = VisionIntelligence()
+        self.vision_intelligence_v3 = vision_v3
+        self.vision_intelligence_v4 = vision_intelligence_v4
+        self.resource_guardian = ResourceGuardian()
+        self._resource_guardian_context = {}
+        self._opportunistic_last: dict[tuple[str, str], float] = {}
         self._sleep = sleeper
         self._random = random_source or random.Random()
 
@@ -468,9 +657,11 @@ class DirectADBExecutor:
 
     def _best_region(self, inspection: dict, labels: tuple[str, ...]) -> dict | None:
         choices = []
+        matching = []
         for region in inspection.get("regions", []):
             if region.get("label") not in labels:
                 continue
+            matching.append(region)
             confidence = float(region.get("confidence") or 0)
             template_score = region.get("template_score")
             if confidence < LABEL_CONFIDENCE_MINIMUM and (
@@ -479,10 +670,45 @@ class DirectADBExecutor:
                 continue
             choices.append(region)
         if not choices:
+            # Preserve the exact weak candidate and recognition breakdown when
+            # the legacy OCR/template floor prevents it from reaching the tap gate.
+            instance_id = inspection.get("_instance_id")
+            analysis = inspection.get("vision_intelligence")
+            if matching and instance_id and isinstance(analysis, dict):
+                weak = max(
+                    matching,
+                    key=lambda item: (
+                        float(item.get("template_score") or 0),
+                        float(item.get("confidence") or 0),
+                    ),
+                )
+                reason = "target_candidate_below_verified_control_threshold"
+                self.vision_intelligence.audit_decision(
+                    str(instance_id), analysis, weak, "DENY", reason,
+                    {
+                        "requested_labels": list(labels),
+                        "minimum_ocr_confidence": LABEL_CONFIDENCE_MINIMUM,
+                        "minimum_template_score": TEMPLATE_CONFIDENCE_MINIMUM,
+                    },
+                )
+                record_execution_log(
+                    str(instance_id), "Vision Intelligence", "WARN",
+                    f"Skipped {weak.get('label')!r}: OCR {weak.get('confidence', 0)}%, "
+                    f"template {weak.get('template_score')}; requested labels {labels}. "
+                    f"Screen={analysis.get('screen_state')} ({analysis.get('screen_confidence')}); "
+                    "no tap was issued.",
+                )
             return None
+        for item in choices:
+            item["_vision_v4_match"] = self.vision_intelligence_v4.choose_match_method(
+                item,
+                str((inspection.get("vision_intelligence_v4") or {}).get("scene") or "unknown"),
+            )
         return max(
             choices,
             key=lambda item: (
+                float((item.get("_vision_v4_match") or {}).get("reliability") or 0.5),
+                float((item.get("_vision_v4_match") or {}).get("score") or 0),
                 float(item.get("template_score") or 0),
                 float(item.get("confidence") or 0),
             ),
@@ -517,34 +743,354 @@ class DirectADBExecutor:
                 return tier,region
         return None
 
+    def _dismiss_svip_privilege_card(
+        self, instance_id: str, adb_path: str, adb_serial: str | int, inspection: dict,
+    ) -> dict:
+        """Mark a privilege card as an interruption; never tap through it."""
+        record_execution_log(
+            instance_id, "Monetization Guard", "WARN",
+            "SVIP Privilege Card detected; automatic dismissal is disabled pending safe traceback.",
+        )
+        return inspection
+
     def _dismiss_safety_popup(self, adb_path: str, adb_serial: str | int, instance_id: str, inspection: dict) -> bool:
         text = str(inspection.get("text") or "")
-        if has_diamond_purchase_prompt(text):
-            record_execution_log(instance_id, "Popup Safety", "WARN",
-                "Monetization screen detected; left it untouched.")
+        labels = [str(item.get("label") or "") for item in inspection.get("regions", [])]
+        if is_svip_privilege_card_visible(" ".join([text, *labels])):
+            reason = "SVIP Privilege Card detected; no automatic dismissal tap was attempted."
+        elif has_diamond_purchase_prompt(text):
+            reason = "Monetization/Diamond surface detected; left it untouched."
+        elif inspection.get("vision_intelligence", {}).get("overlay", {}).get("blocked"):
+            reason = "Vision Intelligence detected an overlay; traceback recovery is required."
+        else:
             return False
-        warning_visible = bool(re.search(
-            r"network error|connection lost|reconnect|notice|popup|announcement|confirm|purchase|diamond|gem|buy|spend",
-            text, re.IGNORECASE,
-        ))
-        close_region = self._best_region(inspection, ("Close X",))
-        back_region = self._best_region(inspection, ("Back",)) if warning_visible else None
-        region = close_region or back_region
-        if not region:
-            return False
-        x = int(region["left"]) + int(region["width"]) // 2
-        y = int(region["top"]) + int(region["height"]) // 2
-        x += self._random.randint(-4, 4)
-        y += self._random.randint(-4, 4)
-        self._tap(adb_path, adb_serial, x, y)
-        record_execution_log(instance_id, "Popup Safety", "WARN",
-            f"Dismissed a detected safety popup using {region['label']} at ({x},{y}).")
-        self._sleep(self._random.uniform(0.8, 2.2))
-        return True
+        record_execution_log(instance_id, "Popup Safety", "WARN", reason)
+        return False
+
+    def _trigger_inventory_shield_on_threat(
+        self, instance_id: str, adb_path: str, adb_serial: str,
+    ) -> dict:
+        """Use only a profile-enabled, owned inventory shield before emergency lockdown."""
+        context = self._resource_guardian_context.get(instance_id) or {}
+        rules = context.get("rules") or {}
+        override = dict(rules.get("under_attack_override") or {})
+        if not (
+            override.get("enabled") is True
+            and override.get("auto_bubble") is True
+            and override.get("pause_outbound_marches") is True
+        ):
+            return {"attempted": False, "reason": "inventory shield override is disabled"}
+        scope_id = str(context.get("scope_id") or f"instance:{instance_id}")
+        try:
+            with connect() as db:
+                row = db.execute(
+                    """SELECT enabled,sub_options_json FROM nest_routine_profiles
+                       WHERE nest_id=? AND routine_key='shield'""", (scope_id,)
+                ).fetchone()
+            if not row or not row["enabled"]:
+                return {"attempted": False, "reason": "Shield routine is not enabled for this nest"}
+            from .automation import safe_options
+            try:
+                saved_options = json.loads(row["sub_options_json"] or "{}")
+            except (ValueError, TypeError):
+                saved_options = {}
+            shield_options = safe_options("shield", saved_options)
+            if (
+                shield_options.get("auto_shield") is not True
+                or shield_options.get("inventory_shields_only") is not True
+            ):
+                return {"attempted": False, "reason": "inventory-only Auto-Bubble is not enabled"}
+            previous = self._resource_guardian_context.get(instance_id)
+            self._resource_guardian_context[instance_id] = {
+                "scope_id": scope_id, "routine_key": "shield",
+                "rules": rules, "options": shield_options,
+            }
+            try:
+                from .gameplay_suite import execute_shield_inventory
+                result = execute_shield_inventory(
+                    self, {"id": instance_id}, shield_options,
+                    adb_path, adb_serial, None, has_diamond_purchase_prompt,
+                )
+                record_execution_log(
+                    instance_id, "Vision 3.0 Inventory Shield",
+                    "SUCCESS" if result.get("verified") and result.get("diamond_spend", 0) == 0 else "WARN",
+                    f"Threat response: {result.get('shield_item_used') or result.get('skipped') or 'attempt completed'}; "
+                    "premium currency spend=0.",
+                )
+                return {"attempted": True, **result}
+            finally:
+                if previous is None:
+                    self._resource_guardian_context.pop(instance_id, None)
+                else:
+                    self._resource_guardian_context[instance_id] = previous
+        except Exception as exc:
+            record_execution_log(
+                instance_id, "Vision 3.0 Inventory Shield", "WARN",
+                f"Inventory-only shield response was not verified: {str(exc)[:300]}. No premium spend was attempted.",
+            )
+            return {"attempted": True, "verified": False, "reason": str(exc)[:300]}
+
+    def _run_opportunistic_actions(
+        self, instance_id: str, adb_path: str, adb_serial: str,
+        stop_event: threading.Event | None = None,
+    ) -> dict:
+        """Tap one verified free help/harvest candidate only after a routine is complete."""
+        if stop_event is not None and stop_event.is_set():
+            return {"tapped": False, "reason": "runtime is stopping"}
+        try:
+            inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
+            analysis = inspection.get("vision_intelligence") or {}
+            temporal = inspection.get("vision_intelligence_v3") or {}
+            screen_text = str(inspection.get("text") or "")
+            scene = _inspection_scene(inspection)
+            if (
+                analysis.get("screen_state") != "nest_hud"
+                or analysis.get("blocked")
+                or (analysis.get("overlay") or {}).get("blocked")
+                or temporal.get("temporal_state") != "Stable"
+                or (
+                    not _is_nest_hud_scene(scene)
+                    and has_diamond_purchase_prompt(screen_text)
+                )
+            ):
+                return {"tapped": False, "reason": "Nest HUD is not stable and unobstructed"}
+            tactical = temporal.get("tactical") or {}
+            for candidate in tactical.get("opportunistic_candidates", []):
+                label = str(candidate.get("label") or "").strip()
+                kind = str(candidate.get("kind") or "")
+                if kind not in {"alliance_help", "nest_harvest"}:
+                    continue
+                allowed_labels = (
+                    {"help", "alliance help", "assist alliance", "help all"}
+                    if kind == "alliance_help"
+                    else {"collect", "harvest", "free collect", "gather bubble", "claim resource"}
+                )
+                if label.casefold() not in allowed_labels:
+                    continue
+                cooldown_key = (str(instance_id), label.casefold())
+                now_mono = time.monotonic()
+                if now_mono - self._opportunistic_last.get(cooldown_key, 0.0) < 60.0:
+                    continue
+                region = self._best_region(inspection, (label,))
+                if region is None:
+                    # OCR may split the visual phrase into one-word boxes; tap
+                    # only the exact visible action word, never an inferred box.
+                    word_labels = (
+                        ("Help", "Assist") if kind == "alliance_help"
+                        else ("Collect", "Harvest", "Claim", "Gather")
+                    )
+                    region = self._best_region(inspection, word_labels)
+                if region is None:
+                    continue
+                if target_has_monetization_hazard(
+                    scene, screen_text, inspection.get("image"),
+                    inspection.get("regions") or [], region,
+                ):
+                    continue
+                after = self._tap_verified_region(
+                    instance_id, "Opportunistic Free Collect",
+                    adb_path, adb_serial, inspection, region, [], stop_event,
+                    require_transition=True,
+                )
+                self._opportunistic_last[cooldown_key] = now_mono
+                record_execution_log(
+                    instance_id, "Vision 3.0 Opportunistic Collect", "SUCCESS",
+                    f"Verified free {kind.replace('_', ' ')} action: {label}. "
+                    "Executed after the routine's planned path completed.",
+                )
+                return {"tapped": True, "kind": kind, "label": label,
+                        "screen_state_after": (after.get("vision_intelligence") or {}).get("screen_state")}
+            return {"tapped": False, "reason": "no verified free Nest HUD candidate"}
+        except Exception as exc:
+            record_execution_log(
+                instance_id, "Vision 3.0 Opportunistic Collect", "INFO",
+                f"Skipped optional free collect; current routine result was preserved: {str(exc)[:240]}",
+            )
+            return {"tapped": False, "reason": str(exc)[:240]}
 
     def _capture_inspection(self, instance_id: str, adb_path: str, adb_serial: str) -> dict:
         png = self.harvester._capture_png(adb_path, adb_serial)
         inspection = self.harvester.inspect_live_frame(instance_id, png)
+        inspection["_instance_id"] = str(instance_id)
+        try:
+            from .ui_brain import brain
+            identified = brain.classify(inspection["image"], inspection.get("regions", []))
+            analysis = self.vision_intelligence.analyze(
+                inspection.get("image"), inspection.get("regions", []),
+                str(inspection.get("text") or ""), graph=brain.graph(), brained=identified,
+            )
+            inspection["screen_identification"] = identified
+            inspection["vision_intelligence"] = analysis
+            v4_scene = self.vision_intelligence_v4.classify(
+                instance_id, inspection.get("image"), inspection.get("regions", []),
+                str(inspection.get("text") or ""),
+            )
+            self.vision_intelligence_v4.annotate_landmark_scores(
+                inspection.get("image"), inspection.get("regions", []),
+                brain.graph(), str(v4_scene.get("scene") or "unknown"),
+            )
+            inspection["vision_intelligence_v4"] = v4_scene
+            if (
+                v4_scene.get("scene") in {"modal_dialog", "reconnect_or_loading", "monetization_overlay"}
+                and float(v4_scene.get("confidence") or 0) >= 0.68
+            ):
+                overlay = analysis.setdefault("overlay", {})
+                overlay.update({
+                    "v4_interruption": str(v4_scene.get("scene")),
+                    "unexpected_popup": True,
+                    "blocked": True,
+                })
+                analysis["blocked"] = True
+                analysis["reason"] = "vision_v4_interruption:" + str(v4_scene.get("scene"))
+        except Exception as exc:
+            inspection["vision_intelligence"] = {
+                "screen_state": "unknown", "screen_confidence": 0.0,
+                "screen_candidates": [], "candidate_controls": [],
+                "overlay": {"blocked": True, "recognition_error": type(exc).__name__},
+                "ambiguous": True, "blocked": True,
+                "reason": "vision_intelligence_unavailable",
+                "recognition_breakdown": {"error": str(exc)[:300]},
+            }
+        analysis = inspection.get("vision_intelligence", {})
+        try:
+            temporal = self.vision_intelligence_v3.observe_frame(
+                instance_id, inspection.get("image"), inspection.get("regions", []),
+                str(inspection.get("text") or ""),
+                screen_state=str(analysis.get("screen_state") or "unknown"),
+                confidence=float(analysis.get("screen_confidence") or 0),
+                active=True,
+            )
+            inspection["vision_intelligence_v3"] = temporal
+            if temporal.get("freeze_detected"):
+                message = (
+                    "Vision Intelligence 3.0 freeze/deadlock: three-frame pixel delta stayed "
+                    f"below threshold for {self.vision_intelligence_v3.freeze_timeout_seconds:.1f}s."
+                )
+                record_execution_log(instance_id, "Vision Intelligence 3.0", "ERROR", message)
+                raise RuntimeError(message)
+            tactical = temporal.get("tactical") or {}
+            if tactical.get("newly_detected"):
+                reason = str(tactical.get("reason") or "incoming attack visual detected")
+                details = {
+                    "priority": tactical.get("priority"), "border": tactical.get("border"),
+                    "screen_state": analysis.get("screen_state"),
+                    "screen_confidence": analysis.get("screen_confidence"),
+                }
+                threat_scope_id = str(
+                    (self._resource_guardian_context.get(instance_id) or {}).get("scope_id")
+                    or f"instance:{instance_id}"
+                )
+                self.resource_guardian.record_threat_alert(
+                    instance_id, reason, details, scope_id=threat_scope_id,
+                )
+                shield_result = self._trigger_inventory_shield_on_threat(
+                    instance_id, adb_path, adb_serial,
+                )
+                details["inventory_shield"] = {
+                    "attempted": bool(shield_result.get("attempted")),
+                    "verified": bool(shield_result.get("verified")),
+                    "reason": shield_result.get("reason") or shield_result.get("skipped"),
+                    "item": shield_result.get("shield_item_used"),
+                }
+                _pause_outbound_for_emergency(
+                    instance_id, f"Vision Intelligence 3.0 Tactical Radar: {reason}.",
+                )
+                record_execution_log(
+                    instance_id, "Vision Intelligence 3.0 Tactical Radar", "WARN",
+                    f"High-priority incoming threat detected; inventory-only shield response "
+                    f"{'verified' if shield_result.get('verified') else 'not verified/skipped'}; "
+                    f"outbound work paused. Details={json.dumps(details, ensure_ascii=False, default=str)[:500]}",
+                )
+                raise RuntimeError(
+                    "Vision Intelligence 3.0 Tactical Radar: incoming attack detected; "
+                    "outbound actions were paused for safety."
+                )
+        except RuntimeError:
+            raise
+        except Exception as exc:
+            log.debug("Vision Intelligence 3.0 frame observation skipped for %s: %s", instance_id, exc)
+        # Seed missing graph anchors once from high-confidence OCR on a known screen.
+        # This stores descriptive geometry only; it does not authorize any tap.
+        if not analysis.get("blocked") and float(analysis.get("screen_confidence") or 0) >= 0.76:
+            try:
+                from .ui_brain import brain
+                learned = self.vision_intelligence_v3.learn_known_screen_anchors(
+                    str(analysis.get("screen_state") or ""), inspection.get("image"),
+                    inspection.get("regions", []), brain=brain,
+                )
+                if learned.get("learned"):
+                    record_execution_log(
+                        instance_id, "Vision Intelligence 3.0", "INFO",
+                        f"Spatial memory seeded {learned['learned']} known anchors on "
+                        f"{analysis.get('screen_state')}: {', '.join(learned['labels'][:12])}.",
+                    )
+            except Exception as exc:
+                log.debug("Vision Intelligence 3.0 anchor bootstrap skipped for %s: %s", instance_id, exc)
+        # Try to heal only landmarks belonging to the currently recognized UI node.
+        # Guardian evaluates the calibration action first; no coordinate is changed on DENY.
+        if not analysis.get("blocked"):
+            try:
+                from .ui_brain import brain
+                nodes = brain.graph().get("nodes", {})
+                active_node = nodes.get(str(analysis.get("screen_state") or ""), {})
+                landmarks = active_node.get("spatial_landmarks", []) if isinstance(active_node, dict) else []
+                context = self._resource_guardian_context.get(instance_id, {})
+                for landmark in landmarks:
+                    if not isinstance(landmark, dict) or not str(landmark.get("label") or "").strip():
+                        continue
+                    label = str(landmark["label"])
+                    guardian = self.resource_guardian.evaluate_action(
+                        instance_id=instance_id,
+                        scope_id=str(context.get("scope_id") or f"instance:{instance_id}"),
+                        routine_key="vision_layout_calibration",
+                        routine_label="Vision 3.0 Layout Calibration",
+                        action_label=f"Calibrate UI landmark {label}",
+                        screen_text=str(inspection.get("text") or ""),
+                        inspection=inspection,
+                        rules=context.get("rules") or safe_execution_rules({}),
+                        options=context.get("options") or {},
+                    )
+                    if not guardian.get("allowed"):
+                        continue
+                    healed = self.vision_intelligence_v3.heal_landmark(
+                        str(analysis.get("screen_state")), label, inspection.get("image"),
+                        inspection.get("regions", []), guardian_approved=True, brain=brain,
+                    )
+                    if healed.get("healed"):
+                        record_execution_log(
+                            instance_id, "Vision Intelligence 3.0", "INFO",
+                            f"Vision 3.0 Self-Healed Layout Shift: {label} "
+                            f"({healed['old']['x_pct']:.4f},{healed['old']['y_pct']:.4f}) → "
+                            f"({healed['new']['x_pct']:.4f},{healed['new']['y_pct']:.4f}); "
+                            f"confidence={healed['confidence']:.3f}.",
+                        )
+                        break
+            except Exception as exc:
+                log.debug("Vision Intelligence 3.0 layout healing skipped for %s: %s", instance_id, exc)
+        if analysis.get("blocked"):
+            skipped = {"label": "(screen-state gate)", "left": None, "top": None, "width": None, "height": None}
+            reason = str(analysis.get("reason") or "screen_state_not_confident")
+            self.vision_intelligence.audit_decision(
+                str(instance_id), analysis, skipped, "DENY", reason,
+                {"tap_skipped": True, "reason": reason},
+            )
+            record_execution_log(
+                str(instance_id), "Vision Intelligence", "WARN",
+                f"Screen action gate paused: state={analysis.get('screen_state')} "
+                f"confidence={analysis.get('screen_confidence')}; reason={reason}; "
+                f"breakdown={json.dumps(analysis.get('recognition_breakdown', {}), ensure_ascii=False)}",
+            )
+        if inspection.get("vision_intelligence", {}).get("overlay", {}).get("blocked"):
+            # Traceback preflight owns overlay recovery; never auto-dismiss through it here.
+            return inspection
+        labels = [str(item.get("label") or "") for item in inspection.get("regions", [])]
+        if is_svip_privilege_card_visible(" ".join([str(inspection.get("text") or ""), *labels])):
+            analysis = inspection.setdefault("vision_intelligence", {})
+            overlay = analysis.setdefault("overlay", {})
+            overlay.update({"unexpected_popup": True, "blocked": True})
+            analysis.update({"blocked": True, "reason": "svip_privilege_card_overlay"})
+            self._dismiss_svip_privilege_card(instance_id, adb_path, adb_serial, inspection)
+            return inspection
         # The same Tesseract pass powers the farm scorecard; never recapture
         # or block a safe routine if ledger parsing/storage has a transient error.
         try:
@@ -600,8 +1146,158 @@ class DirectADBExecutor:
         except Exception as exc:
             log.debug("UI Brain transition capture skipped for %s: %s", instance_id, exc)
 
+    def _intercept_v4_popup(
+        self,
+        instance_id: str,
+        routine_label: str,
+        adb_path: str,
+        adb_serial: str,
+        inspection: dict,
+        *,
+        expected_scene: str | None = None,
+        taps: list[dict] | None = None,
+    ) -> dict:
+        """Dismiss only verified safe popup controls, otherwise traceback to a clean nest."""
+        from .vision_intelligence_v4 import SCENE_NODE
+        v4 = inspection.get("vision_intelligence_v4") or {}
+        scene = str(v4.get("scene") or "unknown")
+        if scene not in {"modal_dialog", "reconnect_or_loading", "monetization_overlay"}:
+            return inspection
+
+        plan = self.vision_intelligence_v4.planned_transition(instance_id) or {}
+        target_scene = (
+            expected_scene
+            or plan.get("expected_scene")
+            or self.vision_intelligence_v4.last_stable_scene(instance_id)
+            or "nest_overview"
+        )
+        source_scene = str(plan.get("source_scene") or self.vision_intelligence_v4.last_stable_scene(instance_id) or "unknown")
+        record_execution_log(
+            instance_id, "Vision Intelligence 4.0", "WARN",
+            f"Autonomous Popup Interception: {scene} detected ({float(v4.get('confidence') or 0):.0%}); "
+            f"target scene={target_scene}. Only Close X / Cancel / Back can be considered.",
+        )
+
+        image = inspection.get("image")
+        regions = inspection.get("regions") or []
+        if image is not None:
+            candidates = self.vision_intelligence_v4.safe_dismiss_candidates(
+                regions, image.width, image.height,
+            )
+        else:
+            candidates = []
+        context = self._resource_guardian_context.get(instance_id) or {
+            "scope_id": f"instance:{instance_id}",
+            "routine_key": "vision_popup_interceptor",
+            "rules": safe_execution_rules({}), "options": {},
+        }
+        for candidate in candidates:
+            label = str(candidate.get("label") or "").strip()
+            # Evaluate the dismissal as a navigation-only action. The complete live
+            # frame remains available to V4's currency-buffer check, while the
+            # Guardian receives only the safe control to avoid classifying the
+            # popup's underlying offer text as the action being requested.
+            guardian_inspection = {
+                "image": image, "text": "", "regions": [dict(candidate)],
+            }
+            guardian = self.resource_guardian.evaluate_action(
+                instance_id=instance_id,
+                scope_id=str(context.get("scope_id") or f"instance:{instance_id}"),
+                routine_key="vision_popup_interceptor",
+                routine_label="Vision Intelligence 4.0 Popup Interceptor",
+                action_label=label,
+                screen_text="",
+                inspection=guardian_inspection,
+                rules=context.get("rules") or safe_execution_rules({}),
+                options=context.get("options") or {},
+            )
+            if not guardian.get("allowed"):
+                record_execution_log(
+                    instance_id, "Vision Intelligence 4.0", "WARN",
+                    f"Popup dismissal {label!r} was withheld by Resource Guardian: {guardian.get('reason')}.",
+                )
+                continue
+            safe = self.vision_intelligence_v4.safe_tap_point(
+                candidate, image.width, image.height, regions,
+                edge_inset=0.20, safety_buffer=30.0,
+            )
+            if not safe.get("safe"):
+                continue
+            x, y = int(safe["x"]), int(safe["y"])
+            self._tap(adb_path, adb_serial, x, y)
+            if taps is not None:
+                taps.append({
+                    "label": label, "x": x, "y": y,
+                    "x_pct": x / max(1, image.width),
+                    "y_pct": y / max(1, image.height),
+                    "confidence": float(candidate.get("confidence") or 0),
+                    "popup_interception": True,
+                })
+            self._sleep(0.45)
+            after = self._capture_inspection(instance_id, adb_path, adb_serial)
+            after_v4 = after.get("vision_intelligence_v4") or {}
+            verification = self.vision_intelligence_v4.verify_transition(
+                str(target_scene), str(after_v4.get("scene") or "unknown"),
+                source_scene, float(after_v4.get("confidence") or 0),
+            )
+            if not verification.get("unexpected"):
+                method = "OCR"
+                node = SCENE_NODE.get(scene, "unknown_popup")
+                self.vision_intelligence_v4.record_tap_outcome(node, candidate, method, True)
+                after["_v4_popup_intercepted"] = True
+                record_execution_log(
+                    instance_id, "Vision Intelligence 4.0", "SUCCESS",
+                    f"Autonomous Popup Interception cleared {scene} with {label}; "
+                    f"verified scene={after_v4.get('scene')} ({float(after_v4.get('confidence') or 0):.0%}).",
+                )
+                return after
+            if after_v4.get("scene") in {"modal_dialog", "reconnect_or_loading", "monetization_overlay"}:
+                # Do not cycle through several adjacent close/cancel boxes. One
+                # verified dismissal attempt is the limit for this interruption.
+                break
+
+        record_execution_log(
+            instance_id, "Vision Intelligence 4.0", "WARN",
+            "No safe dismissal produced the predicted scene; invoking Traceback to Nest recovery.",
+        )
+        try:
+            from .ui_brain import traceback_to_nest
+            recovery = traceback_to_nest(instance_id, max_hops=5)
+        except Exception as exc:
+            recovery = {"recovered": False, "reason": str(exc)[:180]}
+        if recovery.get("recovered"):
+            restored = self._capture_inspection(instance_id, adb_path, adb_serial)
+            restored_v4 = restored.get("vision_intelligence_v4") or {}
+            restored_node = (restored.get("screen_identification") or {}).get("node_id")
+            restored_confidence = float(restored_v4.get("confidence") or 0)
+            verified_nest = (
+                restored_v4.get("scene") == "nest_overview" and restored_confidence >= 0.55
+            ) or (
+                restored_node == "nest_hud"
+                and float((restored.get("screen_identification") or {}).get("confidence") or 0) >= 55
+            )
+            if verified_nest:
+                restored["_v4_recovered_to_nest"] = True
+                record_execution_log(
+                    instance_id, "Vision Intelligence 4.0", "SUCCESS",
+                    "Traceback to Nest recovered and verified the nest overview after an interruption.",
+                )
+                return restored
+        raise RuntimeError(
+            "Vision Intelligence 4.0: popup/reconnect interruption could not be safely dismissed "
+            "or verified at the nest; the routine was stopped."
+        )
+
     def _brain_preflight(self, instance_id: str, adb_path: str, adb_serial: str, routine_key: str) -> None:
         """Recover unexpected/unknown menus before handing control to a routine."""
+        # These routines use purpose-built OCR state machines for their
+        # building menus, card states, balances and paid-action exclusions.
+        special_state_machine = routine_key in {
+            "snail", "heal_wounded", "dark_cavern", "honey_jar",
+            "merchant", "resource_output_boost", "evolution_cave_legacy",
+            "evolution_cave_odyssey", "commander_info", "specialized_ant",
+            "gift_center", "vip_points", "beast_den",
+        }
         from .ui_brain import NODE_NAMES, brain, traceback_to_nest, navigate_to
         target_nodes = {
             "daily_quest": "daily_quest",
@@ -612,6 +1308,9 @@ class DirectADBExecutor:
             "event_center_sweep": "event_center",
             "hatch_special_ants": "hatchery",
             "gather_resources": "world_map",
+            "building_upgrading": "building_hub",
+            "research": "research_lab",
+            "pheromone": "scout_post",
         }
         target_node = target_nodes.get(routine_key)
         expected = {
@@ -623,13 +1322,28 @@ class DirectADBExecutor:
             "event_center_sweep": {"nest_hud", "event_center"},
             "hatch_special_ants": {"nest_hud", "hatchery"},
             "gather_resources": {"nest_hud", "world_map"},
+            "building_upgrading": {"nest_hud", "building_hub"},
+            "research": {"nest_hud", "research_lab"},
+            "pheromone": {"nest_hud", "scout_post", "world_map"},
         }.get(routine_key, {"nest_hud"})
         inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
+        inspection = self._intercept_v4_popup(
+            instance_id, CATALOG[routine_key][0], adb_path, adb_serial, inspection,
+            expected_scene="nest_overview",
+        )
         identified = brain.classify(inspection["image"], inspection["regions"])
         node = identified["node_id"]
+        if special_state_machine:
+            vision = inspection.get("vision_intelligence", {})
+            overlay = vision.get("overlay", {}) if isinstance(vision, dict) else {}
+            if not vision.get("blocked") and not overlay.get("blocked"):
+                return
+        vision = inspection.get("vision_intelligence", {})
+        overlay = vision.get("overlay", {}) if isinstance(vision, dict) else {}
         unexpected = (
             node not in NODE_NAMES or identified["confidence"] < 55
-            or node == "unknown_popup" or node not in expected
+            or node in {"unknown_popup", "loading_screen", "system_dialog"}
+            or bool(overlay.get("blocked")) or bool(vision.get("blocked")) or node not in expected
         )
         if not unexpected:
             if target_node and node == "nest_hud" and brain.shortest_path("nest_hud", target_node):
@@ -654,8 +1368,12 @@ class DirectADBExecutor:
             )
         restored = self._capture_inspection(instance_id, adb_path, adb_serial)
         verified = brain.classify(restored["image"], restored["regions"])
-        if verified["node_id"] != "nest_hud" or verified["confidence"] < 55:
-            raise RuntimeError("Smart UI Brain traceback did not verify the nest HUD; routine stopped.")
+        restored_vision = restored.get("vision_intelligence", {})
+        if (
+            verified["node_id"] != "nest_hud" or verified["confidence"] < 55
+            or restored_vision.get("blocked")
+        ):
+            raise RuntimeError("Smart UI Brain / Vision Intelligence traceback did not verify a clean nest HUD; routine stopped.")
         record_execution_log(
             instance_id, CATALOG[routine_key][0], "SUCCESS",
             "Smart UI Brain recovered to a verified nest HUD before routine execution.",
@@ -672,46 +1390,315 @@ class DirectADBExecutor:
         taps: list[dict],
         stop_event: threading.Event | None = None,
         require_transition: bool = True,
+        expected_scene: str | None = None,
     ) -> dict:
+        from .vision_intelligence_v4 import SCENE_NODE
         if stop_event is not None and stop_event.is_set():
             raise RuntimeError("Direct execution stopped by operator.")
-        if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
-            raise RuntimeError("HARD BLOCK: monetization / Diamond spend surface detected; no action was tapped.")
         region_label = str(region.get("label") or "")
+        verified_owned_shield_use = (
+            routine_label == "Shield"
+            and region_label.strip().casefold() == "use"
+            and bool(inspection.get("_verified_owned_shield_use"))
+        )
+        screen_context = str(inspection.get("text") or "")
+        context = self._resource_guardian_context.get(instance_id) or {
+            "scope_id": f"instance:{instance_id}",
+            "routine_key": "shield" if routine_label.casefold() == "shield" else re.sub(r"[^a-z0-9]+", "_", routine_label.casefold()).strip("_"),
+            "rules": safe_execution_rules({}), "options": {},
+        }
+        image = inspection.get("image")
+        source_v4 = inspection.get("vision_intelligence_v4") or {}
+        # Keep transition prediction bound to Vision 4.0's actual scene state.
+        # The legacy Nest fallback is for spend-scope decisions only.
+        source_scene = str(source_v4.get("scene") or "unknown")
+        screen_scene = _inspection_scene(inspection)
+        analysis = inspection.get("vision_intelligence")
+        if not isinstance(analysis, dict):
+            try:
+                from .ui_brain import brain
+                identified = brain.classify(image, inspection.get("regions", []))
+                analysis = self.vision_intelligence.analyze(
+                    image, inspection.get("regions", []), screen_context,
+                    graph=brain.graph(), brained=identified,
+                )
+            except Exception as exc:
+                analysis = {
+                    "screen_state": "unknown", "screen_confidence": 0.0,
+                    "overlay": {"blocked": True}, "ambiguous": True, "blocked": True,
+                    "reason": "vision_intelligence_unavailable",
+                    "recognition_breakdown": {"error": str(exc)[:300]},
+                    "screen_candidates": [], "candidate_controls": [],
+                }
+        vision_decision = self.vision_intelligence.assess_tap(analysis, region)
+        guardian_decision = self.resource_guardian.evaluate_action(
+            instance_id=instance_id, scope_id=context["scope_id"],
+            routine_key=context["routine_key"], routine_label=routine_label,
+            action_label=region_label, screen_text=screen_context,
+            inspection=inspection, rules=context["rules"], options=context["options"],
+        )
+        self.vision_intelligence.audit_decision(
+            instance_id, analysis, region,
+            vision_decision["decision"], vision_decision["reason"],
+            {"resource_guardian": guardian_decision},
+        )
+        record_execution_log(
+            instance_id, "Resource Guardian", guardian_decision["decision"],
+            f"{routine_label} • {region_label}: {guardian_decision['reason']} "
+            f"Before={json.dumps(guardian_decision.get('before', {}), ensure_ascii=False)} "
+            f"After={json.dumps(guardian_decision.get('after', {}), ensure_ascii=False)}",
+        )
+        if not vision_decision["allowed"]:
+            raise RuntimeError(
+                f"Vision Intelligence blocked {region_label!r}: {vision_decision['reason']}; "
+                f"screen={analysis.get('screen_state')} ({analysis.get('screen_confidence', 0)})."
+            )
+        if not guardian_decision["allowed"]:
+            raise RuntimeError(f"Resource Guardian blocked {region_label!r}: {guardian_decision['reason']}")
+        if is_hard_blocked_game_action(region_label, screen_context):
+            raise RuntimeError(f"HARD BLOCK: alliance/state/equipment action {region_label!r} is prohibited.")
+        if (
+            target_has_monetization_hazard(
+                screen_scene, screen_context, image,
+                inspection.get("regions") or [], region,
+            )
+            and not verified_owned_shield_use
+        ):
+            raise RuntimeError(
+                "HARD BLOCK: monetization marker overlaps the target or a centered purchase modal "
+                "is present; no action was tapped."
+            )
         if is_monetization_blocked(region_label):
             raise RuntimeError(f"HARD BLOCK: monetization control '{region_label}' is never actionable.")
-        image = inspection["image"]
-        self._guard_incoming_attack(instance_id, image)
+        if image is None:
+            raise RuntimeError("Vision Intelligence has no screenshot image for tap verification.")
+        defensive_shield_path = bool(
+            routine_label.strip().casefold() == "shield"
+            and context.get("routine_key") == "shield"
+            and context.get("options", {}).get("auto_shield") is True
+            and context.get("options", {}).get("inventory_shields_only") is True
+        )
+        if not defensive_shield_path:
+            self._guard_incoming_attack(instance_id, image)
+        expected_v4_scene = self.vision_intelligence_v4.expected_scene_for_action(
+            region_label, source_scene, explicit=expected_scene,
+        )
+        self.vision_intelligence_v4.record_planned_transition(
+            instance_id, region_label, source_scene, expected_v4_scene,
+        )
         anchor = normalized_anchor(region, image.width, image.height)
         if anchor is None:
             raise RuntimeError("OCR target had no valid normalized tap anchor.")
-        x, y = anchor_to_pixel(anchor, image.width, image.height)
-        x = max(0, min(image.width - 1, x + self._random.randint(-3, 3)))
-        y = max(0, min(image.height - 1, y + self._random.randint(-3, 3)))
+        method_choice = self.vision_intelligence_v4.choose_match_method(region, source_scene)
+        tap_region = self.vision_intelligence_v4.target_region_for_method(
+            region, str(method_choice.get("method") or "OCR"), image.width, image.height,
+        )
+        safe_point = self.vision_intelligence_v4.safe_tap_point(
+            tap_region, image.width, image.height, inspection.get("regions", []),
+            edge_inset=0.20, safety_buffer=30.0,
+        )
+        if not safe_point.get("safe"):
+            raise RuntimeError(
+                "Vision Intelligence 4.0 withheld the tap: "
+                + str(safe_point.get("reason") or "safe interior target unavailable")
+            )
+        x, y = int(safe_point["x"]), int(safe_point["y"])
+        region["_vision_v4_match"] = method_choice
+        self.vision_intelligence_v3.arm_watchdog(instance_id)
         self._tap(adb_path, adb_serial, x, y)
+        safe_x_pct = x / max(1, image.width)
+        safe_y_pct = y / max(1, image.height)
         taps.append({
             "label": str(region.get("label") or ""),
             "x": x,
             "y": y,
-            "x_pct": anchor["x_pct"],
-            "y_pct": anchor["y_pct"],
+            "x_pct": safe_x_pct,
+            "y_pct": safe_y_pct,
             "confidence": float(region.get("confidence") or 0),
+            "match_method": method_choice.get("method"),
+            "expected_scene": expected_v4_scene,
+            "safe_inset": 0.20,
+            "safety_buffer_px": 30,
         })
         record_execution_log(
             instance_id, routine_label, "INFO",
-            f"OCR-confirmed tap: {region.get('label')} at normalized "
-            f"({anchor['x_pct']:.4f}, {anchor['y_pct']:.4f}).",
+            f"Vision 4.0 verified tap candidate: {region.get('label')} at safe interior "
+            f"({safe_point.get('x_float'):.2f}, {safe_point.get('y_float'):.2f}); "
+            f"method={method_choice.get('method')}, expected scene={expected_v4_scene}.",
         )
-        self._sleep(self._random.uniform(0.7, 1.2))
+        self._sleep(0.45)
         after = self._capture_inspection(instance_id, adb_path, adb_serial)
+        temporal = after.get("vision_intelligence_v3") or {}
+        if temporal.get("temporal_state") == "Transitioning":
+            # Keep the first post-tap verification inside the 1.5-second window.
+            self._sleep(max(0.6, min(1.0, float(temporal.get("wait_seconds") or 0.6))))
+            after = self._capture_inspection(instance_id, adb_path, adb_serial)
+        verification = self.vision_intelligence_v3.verify_post_tap(
+            image, after.get("image"),
+            overlay_blocked=bool((after.get("vision_intelligence") or {}).get("overlay", {}).get("blocked")),
+        )
+        changed = bool(
+            verification.get("verified")
+            or after.get("fingerprint") != inspection.get("fingerprint")
+        )
+        after_v4 = after.get("vision_intelligence_v4") or {}
+        v4_transition = self.vision_intelligence_v4.verify_transition(
+            expected_v4_scene, str(after_v4.get("scene") or "unknown"),
+            source_scene, float(after_v4.get("confidence") or 0),
+        )
+        if v4_transition.get("interruption"):
+            after = self._intercept_v4_popup(
+                instance_id, routine_label, adb_path, adb_serial, after,
+                expected_scene=expected_v4_scene, taps=taps,
+            )
+            after_v4 = after.get("vision_intelligence_v4") or {}
+            v4_transition = self.vision_intelligence_v4.verify_transition(
+                expected_v4_scene, str(after_v4.get("scene") or "unknown"),
+                source_scene, float(after_v4.get("confidence") or 0),
+            )
+        if v4_transition.get("unexpected"):
+            self.vision_intelligence_v4.record_tap_outcome(
+                SCENE_NODE.get(source_scene, "unknown"), region,
+                str(method_choice.get("method") or "OCR"), False,
+            )
+            try:
+                from .ui_brain import traceback_to_nest
+                recovery = traceback_to_nest(instance_id, max_hops=5)
+            except Exception as exc:
+                recovery = {"recovered": False, "reason": str(exc)[:180]}
+            if recovery.get("recovered"):
+                record_execution_log(
+                    instance_id, "Vision Intelligence 4.0", "WARN",
+                    f"Unexpected scene after {region_label}: expected {expected_v4_scene}, "
+                    f"observed {after_v4.get('scene')}; Traceback to Nest was attempted.",
+                )
+            self.vision_intelligence_v3.disarm_watchdog(instance_id)
+            raise RuntimeError(
+                f"Vision Intelligence 4.0: unexpected destination scene after {region_label}; "
+                f"expected={expected_v4_scene}, actual={after_v4.get('scene')}. "
+                "Routine stopped rather than continuing on an unpredicted screen."
+            )
+        if require_transition and not changed:
+            retry_region = self._best_region(after, (region_label,)) if not (
+                (after.get("vision_intelligence") or {}).get("blocked")
+            ) else None
+            guardian_retry = {"allowed": False, "reason": "no_retry_candidate"}
+            vision_retry = {"allowed": False, "reason": "no_retry_candidate"}
+            if retry_region is not None:
+                guardian_retry = self.resource_guardian.evaluate_action(
+                    instance_id=instance_id, scope_id=context["scope_id"],
+                    routine_key=context["routine_key"], routine_label=routine_label,
+                    action_label=str(retry_region.get("label") or ""),
+                    screen_text=str(after.get("text") or ""),
+                    inspection=after, rules=context["rules"], options=context["options"],
+                )
+                vision_retry = self.vision_intelligence.assess_tap(
+                    after.get("vision_intelligence") or {}, retry_region,
+                )
+            retry_safe = self.vision_intelligence_v3.retry_is_safe(
+                region_label,
+                guardian_allowed=bool(guardian_retry.get("allowed") and vision_retry.get("allowed")),
+                same_control_visible=retry_region is not None,
+                after_blocked=bool(
+                    (after.get("vision_intelligence") or {}).get("blocked")
+                    or (after.get("vision_intelligence") or {}).get("overlay", {}).get("blocked")
+                ),
+            )
+            if retry_safe:
+                retry_anchor = normalized_anchor(retry_region, after["image"].width, after["image"].height)
+                retry_method_choice = self.vision_intelligence_v4.choose_match_method(
+                    retry_region, str((after.get("vision_intelligence_v4") or {}).get("scene") or source_scene),
+                )
+                retry_tap_region = self.vision_intelligence_v4.target_region_for_method(
+                    retry_region, str(retry_method_choice.get("method") or "OCR"),
+                    after["image"].width, after["image"].height,
+                )
+                retry_safe_point = self.vision_intelligence_v4.safe_tap_point(
+                    retry_tap_region, after["image"].width, after["image"].height,
+                    after.get("regions", []), edge_inset=0.20, safety_buffer=30.0,
+                )
+                if retry_anchor is not None and retry_safe_point.get("safe"):
+                    retry_x, retry_y = int(retry_safe_point["x"]), int(retry_safe_point["y"])
+                    self.vision_intelligence_v3.arm_watchdog(instance_id)
+                    self._tap(adb_path, adb_serial, retry_x, retry_y)
+                    taps.append({
+                        "label": region_label, "x": retry_x, "y": retry_y,
+                        "x_pct": retry_x / max(1, after["image"].width),
+                        "y_pct": retry_y / max(1, after["image"].height),
+                        "confidence": float(retry_region.get("confidence") or 0),
+                        "match_method": retry_method_choice.get("method"),
+                        "safe_inset": 0.20, "safety_buffer_px": 30,
+                        "retry": True,
+                    })
+                    method_choice = retry_method_choice
+                    retry_region["_vision_v4_match"] = retry_method_choice
+                    self._sleep(0.45)
+                    retried = self._capture_inspection(instance_id, adb_path, adb_serial)
+                    retried_v4 = retried.get("vision_intelligence_v4") or {}
+                    retry_transition = self.vision_intelligence_v4.verify_transition(
+                        expected_v4_scene, str(retried_v4.get("scene") or "unknown"),
+                        source_scene, float(retried_v4.get("confidence") or 0),
+                    )
+                    if retry_transition.get("interruption"):
+                        retried = self._intercept_v4_popup(
+                            instance_id, routine_label, adb_path, adb_serial, retried,
+                            expected_scene=expected_v4_scene, taps=taps,
+                        )
+                        retried_v4 = retried.get("vision_intelligence_v4") or {}
+                        retry_transition = self.vision_intelligence_v4.verify_transition(
+                            expected_v4_scene, str(retried_v4.get("scene") or "unknown"),
+                            source_scene, float(retried_v4.get("confidence") or 0),
+                        )
+                    if retry_transition.get("unexpected"):
+                        self.vision_intelligence_v4.record_tap_outcome(
+                            SCENE_NODE.get(source_scene, "unknown"), retry_region,
+                            str(method_choice.get("method") or "OCR"), False,
+                        )
+                        self.vision_intelligence_v3.disarm_watchdog(instance_id)
+                        raise RuntimeError(
+                            f"Vision Intelligence 4.0: retry landed on unexpected scene "
+                            f"{retried_v4.get('scene')} instead of {expected_v4_scene}."
+                        )
+                    second_verification = self.vision_intelligence_v3.verify_post_tap(
+                        image, retried.get("image"),
+                        overlay_blocked=bool((retried.get("vision_intelligence") or {}).get("overlay", {}).get("blocked")),
+                    )
+                    changed = bool(
+                        second_verification.get("verified")
+                        or retried.get("fingerprint") != inspection.get("fingerprint")
+                    )
+                    after = retried
+                    if not changed:
+                        self.vision_intelligence_v3.disarm_watchdog(instance_id)
+                        raise RuntimeError(
+                            f"Vision Intelligence 3.0: {region_label} remained unchanged after one guarded retry; "
+                            "routine stopped without another tap."
+                        )
+                else:
+                    self.vision_intelligence_v3.disarm_watchdog(instance_id)
+                    reason = (retry_safe_point.get("reason") if retry_anchor is not None else "retry_anchor_unavailable")
+                    raise RuntimeError(
+                        "Vision Intelligence 4.0: refined retry target failed the safe-interior / "
+                        f"30px currency buffer check ({reason})."
+                    )
+            else:
+                self.vision_intelligence_v3.disarm_watchdog(instance_id)
+                raise RuntimeError(
+                    f"Vision Intelligence 3.0: no verified state transition after {region_label}; "
+                    "retry was withheld because the action was not a safe idempotent navigation control."
+                )
         self._record_brain_transition(
             instance_id, inspection, after, region_label,
-            anchor.get("x_pct"), anchor.get("y_pct"),
+            safe_x_pct, safe_y_pct,
         )
-        if require_transition and after["fingerprint"] == inspection["fingerprint"]:
-            raise RuntimeError(
-                f"Screen did not change after tapping {region.get('label')}; stopping without repeating the action."
-            )
+        self.vision_intelligence_v3.record_verified_action(
+            instance_id, region_label,
+            str((after.get("vision_intelligence") or {}).get("screen_state") or ""),
+        )
+        self.vision_intelligence_v4.record_tap_outcome(
+            SCENE_NODE.get(source_scene, "unknown"), region,
+            str(method_choice.get("method") or "OCR"), True,
+        )
         return after
 
     def _tap_named(
@@ -766,6 +1753,87 @@ class DirectADBExecutor:
                              "Scrolled the OCR-verified content lane to reveal more entries.")
         return after
 
+    def _drag_verified_cells(
+        self,
+        instance_id: str,
+        routine_label: str,
+        adb_path: str,
+        adb_serial: str,
+        inspection: dict,
+        source: dict,
+        target: dict,
+        taps: list[dict],
+        stop_event: threading.Event | None = None,
+    ) -> dict:
+        """Drag between two in-bounds, image-derived grid-cell centers and verify the result."""
+        if stop_event is not None and stop_event.is_set():
+            raise RuntimeError("Direct execution stopped by operator.")
+        image = inspection.get("image")
+        if image is None or not hasattr(image, "width") or not hasattr(image, "height"):
+            raise RuntimeError("Society Simulation drag requires a captured screen image.")
+        if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+            raise RuntimeError("HARD BLOCK: monetization / Diamond spend surface detected before drag.")
+        self._guard_incoming_attack(instance_id, image, stop_event)
+
+        def center(cell: dict) -> tuple[int, int]:
+            try:
+                x = round(float(cell["center_x"]))
+                y = round(float(cell["center_y"]))
+            except (KeyError, TypeError, ValueError) as exc:
+                raise RuntimeError("Society Simulation cell has no verified center coordinates.") from exc
+            if not (0 <= x < image.width and 0 <= y < image.height):
+                raise RuntimeError("Society Simulation drag target falls outside the captured screen.")
+            if not cell.get("occupied") is True or not cell.get("signature"):
+                raise RuntimeError("Society Simulation drag requires two verified occupied item cells.")
+            return x, y
+
+        source_x, source_y = center(source)
+        target_x, target_y = center(target)
+        if source_x == target_x and source_y == target_y:
+            raise RuntimeError("Society Simulation drag source and target are identical.")
+        serial = str(adb_serial).strip()
+        if not serial:
+            raise RuntimeError("Society Simulation drag requires a confirmed ADB serial.")
+        result = run_hidden(
+            [
+                adb_path, "-s", serial, "shell", "input", "swipe",
+                str(source_x), str(source_y), str(target_x), str(target_y), "450",
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=8,
+            check=False,
+            creationflags=self._quiet_flags(),
+        )
+        if result.returncode != 0:
+            raise RuntimeError(
+                (result.stderr or result.stdout or "ADB Society Simulation drag failed.").strip()[:250]
+            )
+        self._sleep(0.75)
+        after = self._capture_inspection(instance_id, adb_path, adb_serial)
+        if after.get("fingerprint") == inspection.get("fingerprint"):
+            raise RuntimeError(
+                "Society Simulation board did not change after the verified merge gesture; stopping."
+            )
+        taps.append({
+            "label": "Society Simulation Merge",
+            "gesture": "drag",
+            "source": {"x": source_x, "y": source_y},
+            "target": {"x": target_x, "y": target_y},
+            "source_signature": str(source.get("signature")),
+            "target_signature": str(target.get("signature")),
+        })
+        self._record_brain_transition(
+            instance_id, inspection, after, "Society Simulation Merge",
+        )
+        record_execution_log(
+            instance_id, routine_label, "INFO",
+            f"Dragged matching adjacent board items from ({source_x},{source_y}) to ({target_x},{target_y}); screen transition verified.",
+        )
+        return after
+
     def _open_building_drawer(
         self,
         instance_id: str,
@@ -791,6 +1859,95 @@ class DirectADBExecutor:
         if not building_drawer_visible(after["image"].width, after["image"].height, after.get("regions", [])):
             raise RuntimeError("Building drawer did not expose an OCR-confirmed building name and Go row.")
         return after
+
+    def _search_world_map_target(
+        self, instance_id: str, routine_key: str, options: dict,
+        adb_path: str, adb_serial: str, taps: list[dict], stop_event=None,
+    ) -> dict | None:
+        """Use the built-in Q/Magnifying Glass map search before fallback panning."""
+        routine = CATALOG[routine_key][0]
+        inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
+        opener = self._best_region(inspection, ("Magnifying Glass", "Q", "Search Bar"))
+        if opener is None:
+            map_entry = self._best_region(inspection, ("World Map", "Map"))
+            if map_entry is not None:
+                inspection = self._tap_verified_region(
+                    instance_id, routine, adb_path, adb_serial, inspection, map_entry, taps, stop_event,
+                )
+                opener = self._best_region(inspection, ("Magnifying Glass", "Q", "Search Bar"))
+        if opener is None:
+            return None
+        inspection = self._tap_verified_region(
+            instance_id, routine, adb_path, adb_serial, inspection, opener, taps, stop_event,
+        )
+
+        def fallback_to_map() -> None:
+            close = self._best_region(inspection, ("Close X", "Back"))
+            if close is not None:
+                self._tap_verified_region(
+                    instance_id, routine, adb_path, adb_serial, inspection, close, taps, stop_event,
+                )
+            return None
+
+        target_key = None
+        if routine_key == "hunt_predator":
+            target_region = self._best_region(inspection, ("Predator Nest", "Predator"))
+            target_key = "Predator Nest"
+        else:
+            target_key = next(
+                (name for name, key in (
+                    ("Food", "resource_food_enabled"),
+                    ("Leaf", "resource_leaf_enabled"),
+                    ("Water", "resource_water_enabled"),
+                    ("Fungus", "resource_fungus_enabled"),
+                ) if options.get(key) is True),
+                None,
+            )
+            if target_key is None:
+                return fallback_to_map()
+            target_region = self._best_region(inspection, (target_key,))
+        if target_region is None:
+            return fallback_to_map()
+        target_key = str(target_region.get("label") or target_key)
+        inspection = self._tap_verified_region(
+            instance_id, routine, adb_path, adb_serial, inspection, target_region, taps, stop_event,
+        )
+        desired_level = int(options.get("predator_level", 1) if routine_key == "hunt_predator"
+                             else options.get("preferred_tile_level", 1))
+        level_match = re.search(r"\b(?:Level|Lv\.?)\s*[:#]?\s*(1[0-9]|[1-9]|[2-4][0-9]|50)\b",
+                                str(inspection.get("text") or ""), re.IGNORECASE)
+        if level_match is None:
+            return fallback_to_map()
+        current_level = int(level_match.group(1))
+        for _ in range(50):
+            if current_level == desired_level:
+                break
+            direction = "+" if current_level < desired_level else "-"
+            control = self._best_region(inspection, (direction, "Plus" if direction == "+" else "Minus"))
+            if control is None:
+                return fallback_to_map()
+            inspection = self._tap_verified_region(
+                instance_id, routine, adb_path, adb_serial, inspection, control, taps, stop_event,
+            )
+            next_match = re.search(r"\b(?:Level|Lv\.?)\s*[:#]?\s*(1[0-9]|[1-9]|[2-4][0-9]|50)\b",
+                                   str(inspection.get("text") or ""), re.IGNORECASE)
+            if next_match is None:
+                return fallback_to_map()
+            next_level = int(next_match.group(1))
+            if next_level == current_level:
+                return fallback_to_map()
+            current_level = next_level
+        if current_level != desired_level:
+            return fallback_to_map()
+        search_button = self._best_region(inspection, ("Search",))
+        if search_button is None or not self._green_button_region(inspection, search_button):
+            return fallback_to_map()
+        inspection = self._tap_verified_region(
+            instance_id, routine, adb_path, adb_serial, inspection, search_button, taps, stop_event,
+        )
+        record_execution_log(instance_id, routine, "SUCCESS",
+            f"Built-in World Map Search selected {target_key} at Level {desired_level}.")
+        return inspection
 
     def _navigate_to_building(
         self,
@@ -991,7 +2148,10 @@ class DirectADBExecutor:
         shop_items_claimed = 0
         pending = list(daily_quest_tasks_to_run(options))
         inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
-        if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+        if (
+            not _is_nest_hud_scene(_inspection_scene(inspection))
+            and has_diamond_purchase_prompt(str(inspection.get("text") or ""))
+        ):
             raise RuntimeError("HARD BLOCK: Diamond spend prompt detected before Daily Quest navigation.")
         inspection = self._ensure_daily_quest_page(
             instance_id, adb_path, adb_serial, inspection, taps, stop_event,
@@ -1017,14 +2177,20 @@ class DirectADBExecutor:
                     continue
                 # Buy Box is never on the enabled task catalog. Diamond prompts
                 # are checked again immediately before the Go tap.
-                if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+                if (
+                    not _is_nest_hud_scene(_inspection_scene(inspection))
+                    and has_diamond_purchase_prompt(str(inspection.get("text") or ""))
+                ):
                     raise RuntimeError("HARD BLOCK: Diamond spend prompt detected; no Go control was tapped.")
                 inspection = self._tap_verified_region(
                     instance_id, routine_label, adb_path, adb_serial,
                     inspection, region, taps, stop_event,
                 )
                 found_on_page = True
-                if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+                if (
+                    not _is_nest_hud_scene(_inspection_scene(inspection))
+                    and has_diamond_purchase_prompt(str(inspection.get("text") or ""))
+                ):
                     raise RuntimeError("HARD BLOCK: Go opened a Diamond spend prompt; automation stopped safely.")
                 claimed_shop = 0
                 if quest_task.get("shop"):
@@ -1244,7 +2410,10 @@ class DirectADBExecutor:
         for label in labels:
             if stop_event is not None and stop_event.is_set():
                 raise RuntimeError(f"{routine} navigation stopped by operator.")
-            if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+            if (
+                not _is_nest_hud_scene(_inspection_scene(inspection))
+                and has_diamond_purchase_prompt(str(inspection.get("text") or ""))
+            ):
                 raise RuntimeError("HARD BLOCK: monetization screen detected during navigation.")
             region = self._best_region(inspection, (label,))
             if region is None:
@@ -1586,81 +2755,693 @@ class DirectADBExecutor:
             "taps": taps,
         }
 
+    def _event_safe_tap(
+        self, instance_id: str, routine: str, adb_path: str, adb_serial: str,
+        inspection: dict, region: dict, taps: list[dict], stop_event=None,
+        *, allow_wish_plus: bool = False, allow_intro_confirm: bool = False,
+    ) -> dict:
+        from .event_center_suite import (
+            BLOCKED_EVENT_LABELS, event_paid_surface_reason, event_safe_context_text,
+        )
+        label = str(region.get("label") or "").strip()
+        raw_text = str(inspection.get("text") or "")
+        is_wish_slot_plus = allow_wish_plus and label in {"+", "＋", "Plus"} and "Wish Reward" in raw_text
+        is_intro_confirm = allow_intro_confirm and label == "Confirm" and re.search(r"\bIntro\b", raw_text, re.IGNORECASE)
+        if ((label in BLOCKED_EVENT_LABELS and not (is_wish_slot_plus or is_intro_confirm))
+                or (label in {"+", "＋", "Plus"} and not is_wish_slot_plus)):
+            raise RuntimeError(f"Event Center hard block: paid or prohibited control '{label}' was not tapped.")
+        safe_inspection = dict(inspection)
+        safe_text = event_safe_context_text(str(inspection.get("text") or ""))
+        if not _is_nest_hud_scene(_inspection_scene(inspection)):
+            reason = event_paid_surface_reason(safe_text)
+            if reason:
+                raise RuntimeError(f"Event Center hard block: {reason}.")
+            if has_diamond_purchase_prompt(safe_text):
+                raise RuntimeError("Event Center hard block: Diamond/gem purchase surface detected.")
+        # On the Nest HUD, ambient balance/event copy is not a purchase prompt.
+        # The verified tap gate still rejects target-local spend markers/modals.
+        safe_inspection["text"] = safe_text
+        return self._tap_verified_region(
+            instance_id, routine, adb_path, adb_serial,
+            safe_inspection, region, taps, stop_event,
+        )
+
+    def _claim_event_red_dot_milestones(
+        self, instance_id: str, routine: str, adb_path: str, adb_serial: str,
+        inspection: dict, taps: list[dict], stop_event=None, *, max_claims: int = 30,
+    ) -> tuple[dict, int]:
+        """Claim only red-dot-backed Claim / Claim All / Claim More buttons."""
+        from .event_center_suite import event_paid_surface_reason, event_safe_context_text, normalized_event_claims
+        claimed = 0
+        seen_pages: set[str] = set()
+        scrolls = 0
+        while claimed < max_claims:
+            if stop_event is not None and stop_event.is_set():
+                raise RuntimeError("Event Center milestone collection stopped by operator.")
+            safe_text = event_safe_context_text(str(inspection.get("text") or ""))
+            if not _is_nest_hud_scene(_inspection_scene(inspection)):
+                reason = event_paid_surface_reason(safe_text)
+                if reason:
+                    raise RuntimeError(f"Event Center hard block: {reason}.")
+                if has_diamond_purchase_prompt(safe_text):
+                    raise RuntimeError("Event Center hard block: Diamond/gem purchase surface detected.")
+            eligible = normalized_event_claims(inspection)
+            if eligible:
+                inspection = self._event_safe_tap(
+                    instance_id, routine, adb_path, adb_serial,
+                    inspection, eligible[0], taps, stop_event,
+                )
+                claimed += 1
+                continue
+            fingerprint = str(inspection.get("fingerprint") or "")
+            if not fingerprint or fingerprint in seen_pages or scrolls >= 8:
+                break
+            seen_pages.add(fingerprint)
+            scrolled = self._safe_swipe_page(
+                instance_id, routine, adb_path, adb_serial, inspection, stop_event,
+            )
+            if scrolled is None:
+                break
+            inspection = scrolled
+            scrolls += 1
+        return inspection, claimed
+
+    def _run_specialized_ant_operation(
+        self, instance_id: str, routine: str, adb_path: str, adb_serial: str,
+        inspection: dict, taps: list[dict], stop_event=None,
+    ) -> tuple[dict, dict]:
+        from .event_center_suite import parse_free_attempts
+        actions = {"challenges": 0, "personal_claims": 0}
+        counters = parse_free_attempts(str(inspection.get("text") or ""))
+        if counters is None:
+            return inspection, {"status": "blocked", "reason": "Free X/5 counter was not OCR-confirmed.", **actions}
+        previous = counters["remaining"]
+        while previous > 0:
+            if stop_event is not None and stop_event.is_set():
+                raise RuntimeError("Specialized Ant Operation stopped by operator.")
+            challenge = self._best_region(inspection, ("Challenge",))
+            if challenge is None:
+                raise RuntimeError("Specialized Ant Operation: free attempts remain, but Challenge was not visible.")
+            inspection = self._event_safe_tap(
+                instance_id, routine, adb_path, adb_serial, inspection, challenge, taps, stop_event,
+            )
+            # Deploy only rows explicitly marked Deployable. No unknown ant or paid
+            # refresh control is selected.
+            deploy_count = 0
+            for _ in range(8):
+                deployable = self._best_region(inspection, ("Deployable",))
+                if deployable is None:
+                    break
+                inspection = self._event_safe_tap(
+                    instance_id, routine, adb_path, adb_serial, inspection, deployable, taps, stop_event,
+                )
+                deploy_count += 1
+            battle = self._best_region(inspection, ("Battle", "Start Battle", "Fight"))
+            if battle is None:
+                raise RuntimeError(
+                    "Specialized Ant Operation: no OCR-confirmed Battle control appeared after Deployable selections."
+                )
+            inspection = self._event_safe_tap(
+                instance_id, routine, adb_path, adb_serial, inspection, battle, taps, stop_event,
+            )
+            actions["challenges"] += 1
+            # Close only an explicit result/continue control; do not dismiss unknown dialogs.
+            for _ in range(4):
+                text = str(inspection.get("text") or "")
+                if re.search(r"\b(?:victory|battle complete|result)\b", text, re.IGNORECASE):
+                    proceed = self._best_region(inspection, ("Continue", "Confirm", "Back", "Close X"))
+                    if proceed is not None:
+                        inspection = self._event_safe_tap(
+                            instance_id, routine, adb_path, adb_serial, inspection, proceed, taps, stop_event,
+                        )
+                break
+            counters = parse_free_attempts(str(inspection.get("text") or ""))
+            if counters is None:
+                raise RuntimeError("Specialized Ant Operation: Free X/5 counter disappeared after battle; stopping.")
+            current = counters["remaining"]
+            if current >= previous:
+                raise RuntimeError("Specialized Ant Operation: free-attempt counter did not decrease; stopping to avoid repeats.")
+            previous = current
+        personal = self._best_region(inspection, ("Personal",))
+        if personal is not None:
+            from .auto_explorer import has_red_notification_badge
+            if has_red_notification_badge(inspection["image"], personal):
+                inspection = self._event_safe_tap(
+                    instance_id, routine, adb_path, adb_serial, inspection, personal, taps, stop_event,
+                )
+                inspection, count = self._claim_event_red_dot_milestones(
+                    instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event,
+                )
+                actions["personal_claims"] += count
+        return inspection, {"status": "completed", **actions, "free_remaining": previous}
+
+    def _run_bug_flipper(
+        self, instance_id: str, routine: str, adb_path: str, adb_serial: str,
+        inspection: dict, taps: list[dict], stop_event=None,
+    ) -> tuple[dict, dict]:
+        from .event_center_suite import crop_card64, dhash64, parse_stage_number
+        from .vision_detectors import detect_event_card_grid
+        stage = parse_stage_number(str(inspection.get("text") or ""))
+        text = str(inspection.get("text") or "")
+        if stage is None:
+            return inspection, {"status": "blocked", "reason": "The current Bug Flipper stage (1–4) was not OCR-confirmed."}
+        start = self._best_region(inspection, ("Start",))
+        if start is not None:
+            inspection = self._event_safe_tap(
+                instance_id, routine, adb_path, adb_serial, inspection, start, taps, stop_event,
+            )
+        board_text = str(inspection.get("text") or "")
+        if not re.search(r"\b4\s*[x×]\s*5\b|\b20\s*cards?\b", board_text, re.IGNORECASE):
+            return inspection, {"status": "blocked", "reason": "The 4×5/20-card board label was not visible after Start."}
+        cells = detect_event_card_grid(inspection["image"], rows=5, columns=4)
+        if len(cells) != 20:
+            return inspection, {"status": "blocked", "reason": "A unique 4×5 card grid could not be visually verified; no card was tapped."}
+        initial_hashes = [dhash64(crop_card64(inspection["image"], cell)) for cell in cells]
+        background_hash = max(set(initial_hashes), key=initial_hashes.count)
+        if initial_hashes.count(background_hash) < 8:
+            return inspection, {"status": "blocked", "reason": "The face-down card backs were not visually consistent."}
+        # Keep the exact 64x64 crop as well as its dHash so each discovered
+        # card identity is represented by both the requested image and hash.
+        cache: dict[str, dict[str, Any]] = {}
+        matched: set[int] = set()
+        revealed = 0
+        pairs = 0
+        for index, cell in enumerate(cells):
+            if index in matched:
+                continue
+            if stop_event is not None and stop_event.is_set():
+                raise RuntimeError("Bug Flipper solver stopped by operator.")
+            region = {
+                "label": "Event Card", "left": cell["left"], "top": cell["top"],
+                "width": cell["width"], "height": cell["height"], "confidence": 100.0,
+            }
+            inspection = self._event_safe_tap(
+                instance_id, routine, adb_path, adb_serial, inspection, region, taps, stop_event,
+            )
+            revealed_crop = crop_card64(inspection["image"], cell)
+            fingerprint = dhash64(revealed_crop)
+            if fingerprint == background_hash:
+                raise RuntimeError("Bug Flipper: a flipped card still matches the face-down back; refusing to cache an unreadable reveal.")
+            prior = cache.get(fingerprint)
+            if prior is not None and prior["index"] != index and prior["index"] not in matched:
+                # The second reveal completes the pair. Re-tapping the first
+                # revealed card could turn it face-down and undo the match.
+                matched.update((prior["index"], index))
+                cache.pop(fingerprint, None)
+                pairs += 1
+            else:
+                cache[fingerprint] = {
+                    "index": index,
+                    "crop": revealed_crop.copy(),
+                }
+            revealed += 1
+            if len(matched) == 20:
+                break
+        return inspection, {
+            "status": "completed" if pairs == 10 else "partial",
+            "stage": stage, "pairs_cleared": pairs, "cards_revealed": revealed,
+            "remaining_pairs": 10 - pairs,
+        }
+
+    def _run_food_tussle(
+        self, instance_id: str, routine: str, adb_path: str, adb_serial: str,
+        inspection: dict, taps: list[dict], stop_event=None,
+    ) -> tuple[dict, dict]:
+        from .event_center_suite import parse_attempts_left, parse_cookie_coordinates
+        attempts = parse_attempts_left(str(inspection.get("text") or ""))
+        coordinates = parse_cookie_coordinates(str(inspection.get("text") or ""))
+        if attempts is None or attempts <= 0 or coordinates is None:
+            return inspection, {"status": "blocked", "reason": "Attempts left and Cookie Coordinates were not both verified."}
+        steal = self._best_region(inspection, ("Steal",))
+        if steal is None:
+            return inspection, {"status": "blocked", "reason": "Event-page Steal control was not OCR-confirmed."}
+        inspection = self._event_safe_tap(
+            instance_id, routine, adb_path, adb_serial, inspection, steal, taps, stop_event,
+        )
+        if "Cookie" not in str(inspection.get("text") or "") or parse_attempts_left(str(inspection.get("text") or "")) is None:
+            raise RuntimeError("Food Tussle: the World Map Cookie popup and attempts counter were not confirmed.")
+        map_steal = self._best_region(inspection, ("Steal",))
+        if map_steal is None:
+            raise RuntimeError("Food Tussle: the Cookie popup has no OCR-confirmed Steal button.")
+        inspection = self._event_safe_tap(
+            instance_id, routine, adb_path, adb_serial, inspection, map_steal, taps, stop_event,
+        )
+        preset = self._best_region(inspection, ("MELEE",))
+        if preset is None:
+            preset = self._best_region(inspection, ("Preset 1",))
+        if preset is None:
+            preset = self._best_region(inspection, ("Auto-Fill",))
+        if preset is None:
+            raise RuntimeError("Food Tussle: neither MELEE nor a verified fallback formation preset was visible.")
+        inspection = self._event_safe_tap(
+            instance_id, routine, adb_path, adb_serial, inspection, preset, taps, stop_event,
+        )
+        dispatch = self._best_region(inspection, ("Dispatch",))
+        if dispatch is None:
+            raise RuntimeError("Food Tussle: Dispatch was not OCR-confirmed after troop formation selection.")
+        if not re.search(r"\b1\s*min(?:ute)?\b", str(inspection.get("text") or ""), re.IGNORECASE):
+            raise RuntimeError("Food Tussle: the expected fixed 1-minute dispatch time was not OCR-confirmed.")
+        inspection = self._event_safe_tap(
+            instance_id, routine, adb_path, adb_serial, inspection, dispatch, taps, stop_event,
+        )
+        return inspection, {
+            "status": "dispatched", "attempts_left_before": attempts,
+            "cookie_coordinates": coordinates, "formation": str(preset.get("label") or ""),
+        }
+
+    def _run_strike_first(
+        self, instance_id: str, routine: str, adb_path: str, adb_serial: str,
+        inspection: dict, taps: list[dict], stop_event=None,
+    ) -> tuple[dict, dict]:
+        claims = 0
+        visited = []
+        entry = self._best_region(inspection, ("Alliance Pts Reward", "Alliance Points Reward"))
+        if entry is not None:
+            inspection = self._event_safe_tap(
+                instance_id, routine, adb_path, adb_serial, inspection, entry, taps, stop_event,
+            )
+        for phase in range(1, 11):
+            if stop_event is not None and stop_event.is_set():
+                raise RuntimeError("Strike First phase sweep stopped by operator.")
+            label = f"Phase {phase}"
+            region = self._best_region(inspection, (label,))
+            if region is None:
+                scrolled = self._safe_swipe_page(
+                    instance_id, routine, adb_path, adb_serial, inspection, stop_event,
+                )
+                if scrolled is not None:
+                    inspection = scrolled
+                    region = self._best_region(inspection, (label,))
+            if region is None:
+                continue
+            inspection = self._event_safe_tap(
+                instance_id, routine, adb_path, adb_serial, inspection, region, taps, stop_event,
+            )
+            visited.append(phase)
+            inspection, count = self._claim_event_red_dot_milestones(
+                instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event,
+            )
+            claims += count
+            while True:
+                free_claim = self._best_region(inspection, ("Claim",))
+                if free_claim is None or not self._green_button_region(inspection, free_claim):
+                    break
+                inspection = self._event_safe_tap(
+                    instance_id, routine, adb_path, adb_serial, inspection, free_claim, taps, stop_event,
+                )
+                claims += 1
+            back = self._best_region(inspection, ("Back", "Close X"))
+            if back is not None and self._best_region(inspection, ("Phase 1", "Phase 2", "Phase 3", "Phase 4", "Phase 5", "Phase 6", "Phase 7", "Phase 8", "Phase 9", "Phase 10")) is None:
+                inspection = self._event_safe_tap(
+                    instance_id, routine, adb_path, adb_serial, inspection, back, taps, stop_event,
+                )
+        return inspection, {"status": "completed", "phases_visited": visited, "claims": claims}
+
+    def _run_dream_manor(
+        self, instance_id: str, routine: str, adb_path: str, adb_serial: str,
+        inspection: dict, taps: list[dict], stop_event=None,
+    ) -> tuple[dict, dict]:
+        from .event_center_suite import parse_free_attempts, parse_tray_count, choose_matching_triple, crop_card64, tile_signature64
+        from .vision_detectors import detect_event_tile_regions
+        free = parse_free_attempts(str(inspection.get("text") or ""))
+        if free is None or free["remaining"] <= 0:
+            return inspection, {"status": "blocked", "reason": "Free attempt counter was missing or zero."}
+        rounds = 0
+        triple_count = 0
+        recovered = 0
+        previous_free = free["remaining"]
+        while previous_free > 0 and rounds < 5:
+            start = self._best_region(inspection, ("Start",))
+            if start is None:
+                if rounds == 0:
+                    return inspection, {"status": "blocked", "reason": "Dream Manor Start control was not verified."}
+                break
+            inspection = self._event_safe_tap(
+                instance_id, routine, adb_path, adb_serial, inspection, start, taps, stop_event,
+            )
+            round_triples = 0
+            for _move in range(40):
+                if stop_event is not None and stop_event.is_set():
+                    raise RuntimeError("Dream Manor solver stopped by operator.")
+                board_text = str(inspection.get("text") or "")
+                if re.search(r"\b(?:victory|completed|manor complete)\b", board_text, re.IGNORECASE):
+                    break
+                cells = detect_event_tile_regions(inspection["image"])
+                tray_count = parse_tray_count(board_text)
+                if len(cells) < 3 or tray_count is None:
+                    break
+                hashes = [tile_signature64(crop_card64(inspection["image"], cell)) for cell in cells]
+                triple = choose_matching_triple(hashes, tray_count)
+                if triple is None:
+                    if tray_count >= 5 and re.search(r"\bFree\b", board_text, re.IGNORECASE):
+                        free_button = next((
+                            self._best_region(inspection, (label,))
+                            for label in ("Free Discard", "Free Withdraw", "Free Refresh")
+                            if self._best_region(inspection, (label,)) is not None
+                        ), None)
+                        if free_button is not None:
+                            inspection = self._event_safe_tap(
+                                instance_id, routine, adb_path, adb_serial, inspection, free_button, taps, stop_event,
+                            )
+                            recovered += 1
+                            continue
+                    break
+                selected = 0
+                # A tile's selection highlight changes its fingerprint, so use
+                # the three verified initial positions for this single triple.
+                for candidate in (cells[index] for index in triple):
+                    region = {
+                        "label": "Dream Manor Matching Tile",
+                        "left": candidate["left"], "top": candidate["top"],
+                        "width": candidate["width"], "height": candidate["height"], "confidence": 100.0,
+                    }
+                    inspection = self._event_safe_tap(
+                        instance_id, routine, adb_path, adb_serial, inspection, region, taps, stop_event,
+                    )
+                    selected += 1
+                    current_tray = parse_tray_count(str(inspection.get("text") or ""))
+                    if current_tray is None or current_tray > 7:
+                        raise RuntimeError("Dream Manor: tray count became unreadable or exceeded seven slots.")
+                if selected != 3:
+                    break
+                round_triples += 1
+                triple_count += 1
+            # The game must return to a free-attempt page before another Start.
+            current_free = parse_free_attempts(str(inspection.get("text") or ""))
+            if current_free is None:
+                break
+            if current_free["remaining"] >= previous_free:
+                break
+            previous_free = current_free["remaining"]
+            rounds += 1
+            if previous_free <= 0:
+                break
+        return inspection, {
+            "status": "completed" if previous_free == 0 else "partial",
+            "rounds_started": rounds, "triples_cleared": triple_count,
+            "free_discards_or_withdrawals": recovered, "free_remaining": previous_free,
+        }
+
+    def _run_lucky_gold_egg(
+        self, instance_id: str, routine: str, adb_path: str, adb_serial: str,
+        inspection: dict, taps: list[dict], stop_event=None,
+    ) -> tuple[dict, dict]:
+        from .event_center_suite import parse_hammer_count
+        dismissed = 0
+        if re.search(r"\bIntro\b", str(inspection.get("text") or ""), re.IGNORECASE):
+            close = self._best_region(inspection, ("Confirm", "Close X", "X"))
+            if close is not None:
+                inspection = self._event_safe_tap(
+                    instance_id, routine, adb_path, adb_serial, inspection, close, taps, stop_event,
+                    allow_intro_confirm=True,
+                )
+                dismissed += 1
+        wish = self._best_region(inspection, ("Wish Reward",))
+        if wish is not None and re.search(r"\b(?:empty|select|choose)\b", str(inspection.get("text") or ""), re.IGNORECASE):
+            plus = self._find_same_row_action(
+                inspection, ("Wish Reward",), ("+", "Plus"), row_tolerance=44,
+            )
+            if plus is not None:
+                inspection = self._event_safe_tap(
+                    instance_id, routine, adb_path, adb_serial, inspection, plus, taps, stop_event,
+                    allow_wish_plus=True,
+                )
+                reward = self._best_region(inspection, ("Wish Reward", "Select", "Choose"))
+                if reward is not None:
+                    inspection = self._event_safe_tap(
+                        instance_id, routine, adb_path, adb_serial, inspection, reward, taps, stop_event,
+                    )
+        skip_text = str(inspection.get("text") or "")
+        if re.search(r"Skip Animation.{0,24}(?:unchecked|off|\[ \])", skip_text, re.IGNORECASE):
+            skip_label = self._best_region(inspection, ("Skip Animation",))
+            if skip_label is not None:
+                inspection = self._event_safe_tap(
+                    instance_id, routine, adb_path, adb_serial, inspection, skip_label, taps, stop_event,
+                )
+        hammers = parse_hammer_count(str(inspection.get("text") or ""))
+        cracked = 0
+        if hammers is None:
+            return inspection, {"status": "partial", "reason": "Owned Hammer count was not OCR-confirmed.", "intro_dismissed": dismissed}
+        for _ in range(min(10, hammers)):
+            if stop_event is not None and stop_event.is_set():
+                raise RuntimeError("Lucky Gold Egg sweep stopped by operator.")
+            egg = self._best_region(inspection, ("Uncracked Egg", "Gold Egg"))
+            if egg is None:
+                break
+            inspection = self._event_safe_tap(
+                instance_id, routine, adb_path, adb_serial, inspection, egg, taps, stop_event,
+            )
+            next_count = parse_hammer_count(str(inspection.get("text") or ""))
+            if next_count is None or next_count >= hammers:
+                raise RuntimeError("Lucky Gold Egg: hammer count did not decrease after the egg tap; stopping.")
+            cracked += 1
+            hammers = next_count
+            if hammers <= 0:
+                break
+        return inspection, {"status": "completed", "hammers_used": cracked, "intro_dismissed": dismissed}
+
+    def _run_lucky_gold_egg_pass(
+        self, instance_id: str, routine: str, adb_path: str, adb_serial: str,
+        inspection: dict, taps: list[dict], stop_event=None,
+    ) -> tuple[dict, dict]:
+        claims = 0
+        visited = []
+        for tab in ("Rewards", "Daily Quests", "Objective"):
+            region = self._best_region(inspection, (tab,))
+            if region is None:
+                continue
+            inspection = self._event_safe_tap(
+                instance_id, routine, adb_path, adb_serial, inspection, region, taps, stop_event,
+            )
+            visited.append(tab)
+            inspection, count = self._claim_event_red_dot_milestones(
+                instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event,
+            )
+            claims += count
+        return inspection, {"status": "completed", "tabs_visited": visited, "claims": claims}
+
+    def _run_aggression(
+        self, instance_id: str, routine: str, adb_path: str, adb_serial: str,
+        inspection: dict, taps: list[dict], stop_event=None,
+    ) -> tuple[dict, dict]:
+        from .event_center_suite import parse_key_count
+        claims = 0
+        visited = []
+        for tab in ("Quest", "Daily Quest", "Advanced Quest", "Reward"):
+            region = self._best_region(inspection, (tab,))
+            if region is None:
+                continue
+            if tab in {"Daily Quest", "Advanced Quest", "Reward"} and not any(
+                str(item.get("label") or "") == tab for item in inspection.get("regions", [])
+            ):
+                continue
+            inspection = self._event_safe_tap(
+                instance_id, routine, adb_path, adb_serial, inspection, region, taps, stop_event,
+            )
+            visited.append(tab)
+            inspection, count = self._claim_event_red_dot_milestones(
+                instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event,
+            )
+            claims += count
+        keys = parse_key_count(str(inspection.get("text") or ""))
+        if keys is not None and keys > 0:
+            chest = self._best_region(inspection, ("Aggression Chest", "Chest"))
+            if chest is not None:
+                inspection = self._event_safe_tap(
+                    instance_id, routine, adb_path, adb_serial, inspection, chest, taps, stop_event,
+                )
+                open_button = self._best_region(inspection, ("Open",))
+                if open_button is not None:
+                    inspection = self._event_safe_tap(
+                        instance_id, routine, adb_path, adb_serial, inspection, open_button, taps, stop_event,
+                    )
+        return inspection, {"status": "completed", "tabs_visited": visited, "claims": claims, "keys_owned": keys}
+
+    def _run_event_center_module(
+        self, event_name: str, instance_id: str, routine: str, adb_path: str,
+        adb_serial: str, inspection: dict, taps: list[dict], stop_event=None,
+    ) -> tuple[dict, dict]:
+        handlers = {
+            "Specialized Ant Operation": self._run_specialized_ant_operation,
+            "Bug Flipper": self._run_bug_flipper,
+            "Food Tussle": self._run_food_tussle,
+            "Strike First": self._run_strike_first,
+            "Dream Manor": self._run_dream_manor,
+            "Lucky Gold Egg": self._run_lucky_gold_egg,
+            "Lucky Gold Egg Pass": self._run_lucky_gold_egg_pass,
+            "Aggression": self._run_aggression,
+        }
+        handler = handlers.get(event_name)
+        if handler is None:
+            return inspection, {"status": "scan_only", "reason": "No event-specific action handler is registered."}
+        return handler(instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event)
+
     def _execute_event_center_sweep(
         self, task: dict, instance: dict, options: dict, stop_event,
         adb_path: str, adb_serial: str,
     ) -> dict:
+        from .event_center_suite import (
+            EVENT_MODULES_BY_TAB, EVENT_OPTION_KEYS, event_handler_for,
+            event_module_enabled,
+        )
         instance_id = str(instance["id"])
         routine = CATALOG["event_center_sweep"][0]
         taps: list[dict] = []
         inspected_tabs: list[str] = []
         visited_events: list[str] = []
+        results: dict[str, dict] = {}
         claims = 0
         inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
         if not self._has_label(inspection, ("Event Center", *EVENT_CENTER_TABS)):
             inspection = self._navigate_sequence(
-                instance_id, routine, adb_path, adb_serial,
-                inspection, ("More", "Event Center"), taps, stop_event,
+                instance_id, routine, adb_path, adb_serial, inspection,
+                ("More", "Event Center"), taps, stop_event,
             )
-        tab_options = {
-            "Regular Events": "regular_events_enabled",
-            "Holiday Events": "holiday_events_enabled",
-            "Upcoming Events": "upcoming_events_enabled",
-        }
-        for tab, option_key in tab_options.items():
+
+        for tab in ("Regular Events", "Holiday Events"):
             if stop_event is not None and stop_event.is_set():
-                raise RuntimeError("Event Center sweep stopped by operator.")
+                raise RuntimeError("Event Center rotating suite stopped by operator.")
+            option_key = "regular_events_enabled" if tab == "Regular Events" else "holiday_events_enabled"
             if options.get(option_key, True) is not True:
                 continue
             tab_region = self._best_region(inspection, (tab,))
-            if tab_region is None or not has_red_notification_badge(inspection["image"], tab_region):
+            if tab_region is None:
+                record_execution_log(instance_id, routine, "INFO", f"{tab}: tab label was not visible; skipped.")
                 continue
-            inspection = self._tap_verified_region(
-                instance_id, routine, adb_path, adb_serial,
-                inspection, tab_region, taps, stop_event,
+            inspection = self._event_safe_tap(
+                instance_id, routine, adb_path, adb_serial, inspection,
+                tab_region, taps, stop_event,
             )
             inspected_tabs.append(tab)
-            for event_name in EVENT_CENTER_NAMES:
-                event_region = self._best_region(inspection, (event_name,))
-                if event_region is None or not has_red_notification_badge(inspection["image"], event_region):
+            names = list(EVENT_MODULES_BY_TAB.get(tab, ()))
+            # Preserve the pre-existing rotating event catalog when those legacy
+            # entries are visible in either tab.
+            names.extend(name for name in EVENT_CENTER_NAMES if name not in names)
+            for event_name in names:
+                if stop_event is not None and stop_event.is_set():
+                    raise RuntimeError("Event Center rotating suite stopped by operator.")
+                if not event_module_enabled(event_name, options):
+                    results[event_name] = {
+                        "status": "disabled",
+                        "reason": "This event's Matrix checkbox is off; its event card and handler were skipped.",
+                        "option_key": EVENT_OPTION_KEYS.get(event_name),
+                    }
+                    try:
+                        from .event_intelligence import observe_event
+                        observe_event(
+                            instance_id, event_name, tab, "",
+                            {"status": "disabled", "reason": "Individual Matrix checkbox is disabled."},
+                            enabled=False,
+                        )
+                    except Exception as event_error:
+                        log.debug("Disabled event state skipped for %s/%s: %s",
+                                  instance_id, event_name, event_error)
+                    record_execution_log(
+                        instance_id, routine, "INFO",
+                        f"{event_name}: skipped because its individual Matrix checkbox is disabled.",
+                    )
                     continue
-                inspection = self._tap_verified_region(
+                event_region = self._best_region(inspection, (event_name,))
+                if event_region is None:
+                    continue
+                # An exact known event title is sufficient to identify an active
+                # module. Individual rewards still require their own red-dot proof.
+                inspection = self._event_safe_tap(
                     instance_id, routine, adb_path, adb_serial,
                     inspection, event_region, taps, stop_event,
                 )
                 visited_events.append(event_name)
-                for _ in range(8):
-                    if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
-                        raise RuntimeError("HARD BLOCK: monetization screen detected in Event Center.")
-                    claim = self._find_same_row_action(
-                        inspection,
-                        ("Free", "Daily Check-In", "Check-In", "Check In"),
-                        ("Claim", "Check-In", "Check In", "Get"),
-                        row_tolerance=40,
+                handler_key = event_handler_for(event_name)
+                try:
+                    inspection, detail = self._run_event_center_module(
+                        event_name, instance_id, routine, adb_path, adb_serial,
+                        inspection, taps, stop_event,
                     )
-                    if claim is None:
-                        break
-                    inspection = self._tap_verified_region(
-                        instance_id, routine, adb_path, adb_serial,
-                        inspection, claim, taps, stop_event,
-                    )
-                    claims += 1
-                inspection = self._tap_back_once(
+                except RuntimeError as event_error:
+                    event_reason = str(event_error)
+                    if "resource guardian" in event_reason.casefold() or "reserve floor" in event_reason.casefold():
+                        try:
+                            from .event_intelligence import observe_event
+                            event_text = " ".join(
+                                str(region.get("label") or "") for region in inspection.get("regions", [])
+                            )
+                            event_text = " ".join((str(inspection.get("text") or ""), event_text))
+                            observe_event(
+                                instance_id, event_name, tab, event_text,
+                                {"status": "resource_blocked", "reason": event_reason},
+                                enabled=event_module_enabled(event_name, options),
+                            )
+                        except Exception as event_record_error:
+                            log.debug("Blocked event state could not be persisted for %s/%s: %s",
+                                      instance_id, event_name, event_record_error)
+                    raise
+                detail = dict(detail or {})
+                inspection, event_claims = self._claim_event_red_dot_milestones(
                     instance_id, routine, adb_path, adb_serial,
                     inspection, taps, stop_event,
-                ) or inspection
+                )
+                claims += event_claims
+                detail["additional_red_dot_claims"] = event_claims
+                detail["handler"] = handler_key
+                results[event_name] = detail
+                try:
+                    from .event_intelligence import observe_event
+                    event_text = " ".join(
+                        str(region.get("label") or "") for region in inspection.get("regions", [])
+                    )
+                    event_text = " ".join((str(inspection.get("text") or ""), event_text))
+                    observe_event(
+                        instance_id, event_name, tab, event_text, detail,
+                        enabled=event_module_enabled(event_name, options),
+                    )
+                except Exception as event_error:
+                    log.debug("Event Intelligence observation skipped for %s/%s: %s",
+                              instance_id, event_name, event_error)
+                record_execution_log(
+                    instance_id, routine, "INFO",
+                    f"{event_name}: {detail.get('status', 'scanned')}; "
+                    f"{detail.get('reason', 'event module checked')}."
+                )
+                back_region = self._best_region(inspection, ("Back", "Close X"))
+                if back_region is None:
+                    raise RuntimeError(
+                        f"{event_name}: no OCR-confirmed Back / Close X control was visible after its event pass."
+                    )
+                inspection = self._event_safe_tap(
+                    instance_id, routine, adb_path, adb_serial,
+                    inspection, back_region, taps, stop_event,
+                )
+                if not self._has_label(inspection, (tab, "Regular Events", "Holiday Events")):
+                    # A tab can re-render after returning. Reopen only via visible controls.
+                    event_center = self._best_region(inspection, ("Event Center",))
+                    if event_center is not None:
+                        inspection = self._event_safe_tap(
+                            instance_id, routine, adb_path, adb_serial,
+                            inspection, event_center, taps, stop_event,
+                        )
+                    tab_region = self._best_region(inspection, (tab,))
+                    if tab_region is None:
+                        raise RuntimeError(f"Event Center could not be restored to {tab} after {event_name}.")
+                    inspection = self._event_safe_tap(
+                        instance_id, routine, adb_path, adb_serial,
+                        inspection, tab_region, taps, stop_event,
+                    )
         record_execution_log(
             instance_id, routine, "SUCCESS",
-            f"Event Center red-dot pass: {len(inspected_tabs)} tab(s), {len(visited_events)} event(s), {claims} free/check-in claim(s).",
+            f"Rotating Event Center pass: {len(inspected_tabs)} tab(s), "
+            f"{len(visited_events)} event module(s), {claims} red-dot claim(s).",
         )
         return {
-            "executor": "windows_adb_event_center",
+            "executor": "windows_adb_event_center_rotating_suite",
             "verified": True,
             "tabs_inspected": inspected_tabs,
             "events_visited": visited_events,
-            "free_claims": claims,
+            "event_results": results,
+            "red_dot_claims": claims,
             "tap_count": len(taps),
             "taps": taps,
+            "diamond_spend": 0,
+            "dollar_spend": 0,
         }
 
     def _execute_arena(
@@ -1859,59 +3640,328 @@ class DirectADBExecutor:
             "taps":taps,
         }
 
+    @staticmethod
+    def _bazaar_row_center(region: dict) -> tuple[float, float]:
+        return (
+            float(region.get("left", 0)) + float(region.get("width", 0)) / 2,
+            float(region.get("top", 0)) + float(region.get("height", 0)) / 2,
+        )
+
+    def _bazaar_amount_field(self, inspection: dict, resource: str) -> dict | None:
+        """Find one unambiguous editable numeric value to the right of its resource label."""
+        aliases = {
+            "food": {"food"},
+            "leaf": {"leaf"},
+            "water": {"water"},
+            "fungus": {"fungus", "fungi"},
+        }
+        wanted = aliases[resource]
+        labels = [
+            item for item in inspection.get("regions", [])
+            if re.sub(r"[^a-z0-9]", "", str(item.get("label") or "").casefold()) in wanted
+        ]
+        if len(labels) != 1:
+            return None
+        label = labels[0]
+        label_x, label_y = self._bazaar_row_center(label)
+        tolerance = max(22.0, float(label.get("height", 1)) * 2.0)
+        numeric = []
+        for item in inspection.get("regions", []):
+            value = str(item.get("label") or "").strip()
+            if not re.fullmatch(r"[0-9][0-9,]*", value):
+                continue
+            center_x, center_y = self._bazaar_row_center(item)
+            if center_x > label_x and abs(center_y - label_y) <= tolerance:
+                numeric.append(item)
+        if len(numeric) != 1:
+            return None
+        return numeric[0]
+
+    def _set_bazaar_resource_amount(
+        self, instance_id: str, adb_path: str, adb_serial: str,
+        inspection: dict, resource: str, amount: int,
+        taps: list[dict], stop_event=None,
+    ) -> dict:
+        """Replace a verified numeric field using digits only, then OCR-verify the exact value."""
+        if isinstance(amount, bool) or not isinstance(amount, int) or amount < 0:
+            raise RuntimeError(f"Bazaar {resource}: allocation is not a safe non-negative integer.")
+        field = self._bazaar_amount_field(inspection, resource)
+        if field is None:
+            raise RuntimeError(f"Bazaar {resource}: unique editable amount field was not OCR-confirmed.")
+        # Focus only the numeric control paired with this resource; never type a
+        # name, arbitrary phrase, or action command into the game.
+        self._tap_verified_region(
+            instance_id, "Bazaar — Resource Transport Caravan", adb_path, adb_serial,
+            inspection, field, taps, stop_event, require_transition=False,
+        )
+        serial = str(adb_serial).strip() if isinstance(adb_serial, str) else f"127.0.0.1:{int(adb_serial)}"
+        commands = (
+            [adb_path, "-s", serial, "shell", "input", "keyevent", "123"],
+            [adb_path, "-s", serial, "shell", "input", "keyevent", *("67" for _ in range(20))],
+            [adb_path, "-s", serial, "shell", "input", "text", str(amount)],
+        )
+        for command in commands:
+            result = run_hidden(
+                command, capture_output=True, text=True, encoding="utf-8",
+                errors="replace", timeout=8, check=False,
+            )
+            if result.returncode != 0:
+                raise RuntimeError(
+                    f"Bazaar {resource}: numeric amount input failed: "
+                    + (result.stderr or result.stdout or "ADB input error").strip()[:220]
+                )
+        # Dismiss the on-screen numeric keyboard before OCR-verifying the row;
+        # this avoids confusing keyboard digits with adjacent resource fields.
+        result = run_hidden(
+            [adb_path, "-s", serial, "shell", "input", "keyevent", "4"],
+            capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=8, check=False,
+        )
+        if result.returncode != 0:
+            raise RuntimeError(f"Bazaar {resource}: keyboard dismissal failed; dispatch blocked.")
+        updated = self._capture_inspection(instance_id, adb_path, adb_serial)
+        verified_field = self._bazaar_amount_field(updated, resource)
+        if verified_field is None or parse_compact_amount(str(verified_field.get("label") or "")) != amount:
+            raise RuntimeError(f"Bazaar {resource}: value changed or the amount form closed when dismissing the keyboard.")
+        return updated
+
     def _execute_supply_caravan(
         self, task: dict, instance: dict, options: dict,
         adb_path: str, adb_serial: str,
     ) -> dict:
-        """Validate surplus/idle-queue preconditions without guessing transport UI taps."""
-        instance_id=str(instance["id"])
+        """Send only verified Bazaar surplus to an exact configured Main Nest."""
+        instance_id = str(instance["id"])
+        routine = "Bazaar — Resource Transport Caravan"
+        if options.get("auto_read_bazaar_transport_terms") is not True:
+            raise RuntimeError("Auto-Read Bazaar Transport Cap & Tax % must remain enabled; Bazaar transport is blocked.")
         if options.get("strict_zero_diamond_spend") is not True:
-            raise RuntimeError("Supply Caravan is hard-locked to zero Diamond spending.")
+            raise RuntimeError("Bazaar — Resource Transport Caravan is hard-locked to zero Diamond spending.")
         if options.get("require_idle_march_queue") is not True:
-            raise RuntimeError("Supply Caravan requires a verified idle march queue.")
-        target=str(options.get("target_main_nest_name") or "").strip()
-        coords=str(options.get("target_main_nest_coords") or "").strip()
-        if not target or not re.fullmatch(r"\d{1,3}\s*,\s*\d{1,3}",coords):
-            raise RuntimeError("Configure the Main Nest name and exact X,Y coordinates before enabling Supply Caravan.")
-        inspection=self._capture_inspection(instance_id,adb_path,adb_serial)
-        text=str(inspection.get("text") or "")
-        if has_diamond_purchase_prompt(text):
-            raise RuntimeError("HARD BLOCK: Diamond/premium surface detected; Supply Caravan stopped.")
+            raise RuntimeError("Bazaar — Resource Transport Caravan requires a verified idle march queue.")
+        target = str(options.get("target_main_nest_name") or "").strip()
+        coords = str(options.get("target_main_nest_coords") or "").strip()
+        if not target:
+            raise RuntimeError("Configure the exact Main Nest name before enabling Bazaar — Resource Transport Caravan.")
+        if coords and not re.fullmatch(r"\d{1,3}\s*,\s*\d{1,3}", coords):
+            raise RuntimeError("Bazaar — Resource Transport Caravan optional coordinates must use exact X,Y format.")
+
+        # Preflight current balances and an entirely idle march queue before
+        # entering Bazaar. Missing OCR never defaults to zero.
+        hud = self._capture_inspection(instance_id, adb_path, adb_serial)
+        hud_text = str(hud.get("text") or "")
+        if has_diamond_purchase_prompt(hud_text):
+            raise RuntimeError("HARD BLOCK: Diamond/premium surface detected; Bazaar — Resource Transport Caravan stopped.")
         from .farm_ledger import parse_farm_ocr
-        readings=parse_farm_ocr(text)
-        floors={
-            "food":int(options["keep_food"]),
-            "leaf":int(options["keep_leaf"]),
-            "water":int(options["keep_water"]),
-            "fungus":int(options["keep_fungus"]),
+        from .gameplay_suite import parse_march_queue
+        readings = parse_farm_ocr(hud_text)
+        queue = parse_march_queue(hud_text)
+        if queue is None:
+            raise RuntimeError("Bazaar — Resource Transport Caravan requires a live OCR March Queue counter (X/5).")
+        if queue["active_marches"] != 0 or queue["available_marches"] != queue["max_marches"]:
+            raise RuntimeError(
+                f"Bazaar — Resource Transport Caravan paused: March Queue is {queue['active_marches']}/{queue['max_marches']}; "
+                "all march slots must be idle before transport."
+            )
+        floors = {
+            "food": int(options["keep_food"]),
+            "leaf": int(options["keep_leaf"]),
+            "water": int(options["keep_water"]),
+            "fungus": int(options["keep_fungus"]),
         }
-        missing=[resource for resource in floors if readings.get(resource) is None]
+        missing = [resource for resource in floors if readings.get(resource) is None]
         if missing:
-            raise RuntimeError("Supply Caravan needs fresh OCR totals for: "+", ".join(missing)+".")
-        surplus={
-            resource:max(0,int(readings[resource])-floor)
-            for resource,floor in floors.items()
-        }
+            raise RuntimeError("Bazaar — Resource Transport Caravan needs fresh OCR totals for: " + ", ".join(missing) + ".")
+        balances = {resource: int(readings[resource]) for resource in floors}
+        surplus = {resource: max(0, balances[resource] - floors[resource]) for resource in floors}
         if not any(surplus.values()):
             return {
-                "executor":"windows_adb_supply_caravan_guard",
-                "verified":True,
-                "dispatched":False,
-                "reason":"All resource balances are at or below their reserve floors.",
-                "surplus":surplus,
-                "tap_count":0,
-                "taps":[],
+                "executor": "windows_adb_bazaar_supply_caravan",
+                "verified": True,
+                "dispatched": False,
+                "reason": "All resource balances are at or below their reserve floors.",
+                "surplus": surplus,
+                "tap_count": 0,
+                "taps": [],
+                "diamond_spend": 0,
             }
-        # The active game build's troop transport selection, resource amount
-        # fields, and destination confirmation have not been safely learned yet.
-        # Never infer their coordinates or reuse a Gather/March control.
-        record_execution_log(instance_id,"Supply Caravan","WARN",
-            f"Verified surplus for {target} at {coords}, but no validated Transport → destination → amount confirmation path is available. No march was sent and no Diamonds were spent.")
-        raise RuntimeError(
-            "Supply Caravan found surplus but blocked dispatch: the Transport destination, "
-            "resource amount fields, and final Send confirmation must be OCR-verified for this game build. "
-            "No tap or Diamond spend was attempted."
+
+        taps: list[dict] = []
+        inspection = self._navigate_to_building(
+            instance_id, routine, adb_path, adb_serial, "Bazaar", taps, None,
         )
+        if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+            raise RuntimeError("HARD BLOCK: Bazaar displayed a Diamond/premium purchase surface.")
+        terms = parse_bazaar_transport_terms(str(inspection.get("text") or ""))
+        if terms is None:
+            raise RuntimeError("Bazaar must visibly show both Transport Cap and Transport Fee %; transport blocked.")
+        cap = int(terms["transport_cap"])
+        fee = float(terms["transport_fee_percent"])
+        transport_resources = self._best_region(inspection, ("Transport Resources",))
+        if (
+            transport_resources is None
+            or not self._green_button_region(inspection, transport_resources)
+            or self._bazaar_row_center(transport_resources)[1] < inspection["image"].height * 0.55
+        ):
+            raise RuntimeError("Bazaar: green bottom-right Transport Resources button was not verified.")
+        inspection = self._tap_verified_region(
+            instance_id, routine, adb_path, adb_serial, inspection,
+            transport_resources, taps, None,
+        )
+        if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+            raise RuntimeError("HARD BLOCK: transport chooser exposed a Diamond/premium surface.")
+
+        # The target member must be an exact name match, not a partial OCR match.
+        name_key = re.sub(r"\s+", " ", target).strip().casefold()
+        if not any(
+            re.sub(r"\s+", " ", str(item.get("label") or "")).strip().casefold() == name_key
+            for item in inspection.get("regions", [])
+        ):
+            member_tab = self._best_region(inspection, ("Alliance Member",))
+            if member_tab is not None:
+                inspection = self._tap_verified_region(
+                    instance_id, routine, adb_path, adb_serial, inspection,
+                    member_tab, taps, None,
+                )
+        destination_transport = None
+        destination_pages = 0
+        while destination_pages < 20:
+            exact_members = [
+                item for item in inspection.get("regions", [])
+                if re.sub(r"\s+", " ", str(item.get("label") or "")).strip().casefold() == name_key
+            ]
+            if len(exact_members) > 1:
+                raise RuntimeError("Bazaar — Resource Transport Caravan: exact Main Nest name appears more than once; destination is ambiguous.")
+            if exact_members:
+                if coords:
+                    coordinate_pattern=r"(?<!\d)"+re.escape(re.sub(r"\s+","",coords))+r"(?!\d)"
+                    coordinate_regions=[
+                        item for item in inspection.get("regions",[])
+                        if re.search(coordinate_pattern,re.sub(r"\s+","",str(item.get("label") or "")))
+                    ]
+                    if len(coordinate_regions)!=1:
+                        raise RuntimeError("Bazaar: optional Main Nest coordinates were not uniquely OCR-confirmed in the Alliance Member list.")
+                    name_x,name_y=self._bazaar_row_center(exact_members[0])
+                    coord_x,coord_y=self._bazaar_row_center(coordinate_regions[0])
+                    row_tolerance=max(24.0,float(exact_members[0].get("height",1))*2.0,
+                                      float(coordinate_regions[0].get("height",1))*2.0)
+                    if abs(coord_y-name_y)>row_tolerance:
+                        raise RuntimeError("Bazaar: supplied Main Nest X,Y coordinates do not match the exact target's Alliance Member row.")
+                destination_transport = self._find_same_row_action(
+                    inspection, (str(exact_members[0].get("label") or ""),), ("Transport",),
+                )
+                if (
+                    destination_transport is None
+                    or not self._green_button_region(inspection, destination_transport)
+                    or self._bazaar_row_center(destination_transport)[0] < inspection["image"].width * 0.55
+                ):
+                    raise RuntimeError("Bazaar — Resource Transport Caravan: target ally's same-row green Transport button was not verified.")
+                break
+            scrolled = self._safe_swipe_page(instance_id, routine, adb_path, adb_serial, inspection, None)
+            if scrolled is None:
+                break
+            inspection = scrolled
+            destination_pages += 1
+            if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+                raise RuntimeError("HARD BLOCK: a Diamond/premium surface appeared while paging Alliance Members.")
+        if destination_transport is None:
+            raise RuntimeError(f"Bazaar — Resource Transport Caravan: exact Main Nest '{target}' was not found in the Alliance Member list.")
+        inspection = self._tap_verified_region(
+            instance_id, routine, adb_path, adb_serial, inspection,
+            destination_transport, taps, None,
+        )
+        if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+            raise RuntimeError("HARD BLOCK: target transport screen exposed a Diamond/premium surface.")
+        if not re.search(re.escape(target), str(inspection.get("text") or ""), re.IGNORECASE):
+            raise RuntimeError("Bazaar — Resource Transport Caravan: selected destination name is not visible after opening transport amounts.")
+
+        allocations = allocate_bazaar_transport(balances, floors, cap, fee)
+        if not any(allocations.values()):
+            return {
+                "executor": "windows_adb_bazaar_supply_caravan",
+                "verified": True,
+                "dispatched": False,
+                "reason": "No surplus remained after the Transport Cap and fee-adjusted reserve floors.",
+                "surplus": surplus,
+                "transport_cap": cap,
+                "transport_fee_percent": fee,
+                "allocations": allocations,
+                "tap_count": len(taps),
+                "taps": taps,
+                "diamond_spend": 0,
+            }
+
+        # Populate all four rows (including zeros) so a prefilled amount cannot
+        # silently transport more than the configured surplus/cap allocation.
+        for resource in ("food", "leaf", "water", "fungus"):
+            if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+                raise RuntimeError("HARD BLOCK: a purchase prompt appeared while entering transport amounts.")
+            inspection = self._set_bazaar_resource_amount(
+                instance_id, adb_path, adb_serial, inspection,
+                resource, allocations[resource], taps, None,
+            )
+        if not re.search(re.escape(target), str(inspection.get("text") or ""), re.IGNORECASE):
+            raise RuntimeError("Bazaar — Resource Transport Caravan: selected Main Nest name disappeared before dispatch.")
+        if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+            raise RuntimeError("HARD BLOCK: transport amount screen contains a Diamond/premium prompt.")
+
+        # Re-read every amount immediately before dispatch; all fields must match
+        # the approved payload and the post-fee totals must remain above floors.
+        for resource, expected in allocations.items():
+            field = self._bazaar_amount_field(inspection, resource)
+            if field is None or parse_compact_amount(str(field.get("label") or "")) != expected:
+                raise RuntimeError(f"Bazaar — Resource Transport Caravan: final {resource} amount changed or could not be verified.")
+            fee_cost = math.ceil(expected * fee / 100.0)
+            if balances[resource] - expected - fee_cost < floors[resource]:
+                raise RuntimeError(f"Bazaar — Resource Transport Caravan: {resource} would fall below its reserve after the fee.")
+
+        final_buttons = [
+            item for item in inspection.get("regions", [])
+            if str(item.get("label") or "").strip() == "Transport"
+            and self._green_button_region(inspection, item)
+            and self._bazaar_row_center(item)[1] >= inspection["image"].height * 0.55
+        ]
+        if len(final_buttons) != 1:
+            raise RuntimeError("Bazaar — Resource Transport Caravan: a unique green bottom-right final Transport button was not verified.")
+        record_execution_log(
+            instance_id, routine, "INFO",
+            f"Dispatching verified Bazaar surplus to exact Main Nest '{target}'; cap {cap:,}, fee {fee:g}%, "
+            f"allocations {allocations}.",
+        )
+        inspection = self._tap_verified_region(
+            instance_id, routine, adb_path, adb_serial, inspection,
+            final_buttons[0], taps, None,
+        )
+        final_text = str(inspection.get("text") or "")
+        if not re.search(
+            r"\b(?:transport\s+successful|transported\s+successfully|successfully\s+transported|transport\s+complete)\b",
+            final_text, re.IGNORECASE,
+        ):
+            record_execution_log(
+                instance_id, routine, "WARN",
+                "Final Transport was tapped once with verified amounts, but the game did not expose an explicit success confirmation. "
+                "Do not retry until the current transport status is inspected.",
+            )
+            raise RuntimeError("Bazaar — Resource Transport Caravan: final dispatch was attempted once but no explicit transport-success confirmation was visible.")
+        record_execution_log(
+            instance_id, routine, "SUCCESS",
+            f"Transported verified Bazaar surplus to '{target}' with no Diamond spend.",
+        )
+        return {
+            "executor": "windows_adb_bazaar_supply_caravan",
+            "verified": True,
+            "dispatched": True,
+            "target_main_nest_name": target,
+            "target_main_nest_coords": coords or None,
+            "transport_cap": cap,
+            "transport_fee_percent": fee,
+            "balances_before": balances,
+            "reserve_floors": floors,
+            "surplus": surplus,
+            "allocations": allocations,
+            "tap_count": len(taps),
+            "taps": taps,
+            "diamond_spend": 0,
+        }
 
     def _prepare_task_talent_tree(
         self, task: dict, instance_id: str, adb_path: str, adb_serial: str,
@@ -1939,6 +3989,86 @@ class DirectADBExecutor:
         return self._activate_talent_preset(
             instance_id, adb_path, adb_serial, target, stop_event,
         )
+
+    def _prepare_task_commander_gear(
+        self, task: dict, instance_id: str, adb_path: str, adb_serial: str,
+        routine_key: str, stop_event=None,
+    ) -> list[dict]:
+        """Switch Commander Info gear to the activity-specific unlocked set."""
+        from .automation import safe_options
+        target = routine_commander_gear_set(routine_key)
+        if not target:
+            return []
+        with connect() as db:
+            row = db.execute(
+                "SELECT sub_options_json FROM nest_routine_profiles WHERE nest_id=? AND routine_key='commander_info'",
+                (task.get("nest_id"),),
+            ).fetchone()
+        try:
+            stored = json.loads(row["sub_options_json"] or "{}") if row else {}
+        except (ValueError, TypeError):
+            stored = {}
+        options = safe_options("commander_info", stored)
+        if options.get("auto_switch_commander_gear") is not True:
+            return []
+        return self._activate_commander_gear_set(instance_id, adb_path, adb_serial, target, stop_event)
+
+    def _activate_commander_gear_set(
+        self, instance_id: str, adb_path: str, adb_serial: str,
+        target: str, stop_event=None,
+    ) -> list[dict]:
+        """Activate only an OCR-confirmed, unlocked Commander gear set."""
+        routine = "Commander Info — Gear Set"
+        taps: list[dict] = []
+        inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
+        status = ("Active", "Equipped", "Selected", "Current")
+        if self._find_same_row_action(inspection, (target,), status) is not None:
+            return taps
+        if not re.search(r"\bGear\b", str(inspection.get("text") or ""), re.IGNORECASE):
+            menu = self._best_region(inspection, ("Commander Info", "Commander"))
+            if menu is None:
+                opener = self._best_region(inspection, ("More",))
+                if opener is not None:
+                    inspection = self._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, opener, taps, stop_event)
+                    menu = self._best_region(inspection, ("Commander Info", "Commander"))
+            if menu is None:
+                opener = self._best_region(inspection, ("Profile", "Avatar", "Commander Profile"))
+                if opener is not None:
+                    inspection = self._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, opener, taps, stop_event)
+                    menu = self._best_region(inspection, ("Commander Info", "Commander"))
+            if menu is None:
+                raise RuntimeError("Commander gear switch paused: Commander Info was not OCR-confirmed.")
+            inspection = self._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, menu, taps, stop_event)
+        gear = self._best_region(inspection, ("Gear",))
+        if gear is not None:
+            inspection = self._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, gear, taps, stop_event)
+        if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+            raise RuntimeError("Commander gear switch paused at a monetization surface.")
+        if self._find_same_row_action(inspection, (target,), status) is not None:
+            return taps
+        unavailable = self._find_same_row_action(inspection, (target,), ("Locked", "Unlock", "Buy", "Purchase"))
+        if unavailable is not None:
+            raise RuntimeError(f"Commander gear switch paused: {target} preset is locked or paid.")
+        activate = self._find_same_row_action(inspection, (target,), ("Equip", "Use", "Switch", "Apply", "Activate"))
+        if activate is None or not self._green_button_region(inspection, activate):
+            raise RuntimeError(f"Commander gear switch paused: no green unlocked {target} set action was verified.")
+        inspection = self._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, activate, taps, stop_event)
+        if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+            raise RuntimeError("Commander gear switch reached a purchase confirmation; it was not accepted.")
+        if self._find_same_row_action(inspection, (target,), status) is None:
+            raise RuntimeError(f"Commander gear switch could not verify {target} as active.")
+        record_execution_log(instance_id, routine, "SUCCESS", f"Verified {target} Commander gear set active.")
+        return taps
+
+    @staticmethod
+    def _green_button_region(inspection: dict, region: dict) -> bool:
+        try:
+            x = max(0, min(inspection["image"].width - 1, int(region["left"]) + int(region["width"]) // 2))
+            y = max(0, min(inspection["image"].height - 1, int(region["top"]) + int(region["height"]) // 2))
+            red, green, blue = inspection["image"].convert("RGB").getpixel((x, y))[:3]
+            return green >= 80 and green > red * 1.18 and green > blue * 1.08
+        except Exception:
+            return False
 
     def _activate_talent_preset(
         self, instance_id: str, adb_path: str, adb_serial: str,
@@ -2018,6 +4148,7 @@ class DirectADBExecutor:
             raise RuntimeError("Building Upgrades requires a non-empty exact building priority list.")
         taps: list[dict] = []
         upgraded: list[str] = []
+        honor_upgraded: list[str] = []
         skipped: list[dict] = []
         for building in selected:
             if stop_event is not None and stop_event.is_set():
@@ -2068,6 +4199,48 @@ class DirectADBExecutor:
             upgraded.append(building)
             record_execution_log(instance_id, CATALOG["building_upgrading"][0], "SUCCESS",
                 f"{building}: resource/material pre-check passed and the OCR-confirmed normal Upgrade control was tapped.")
+            if options.get("upgrade_building_honor_level") is True:
+                honor_tab = self._best_region(after, ("Honor Level",))
+                if honor_tab is not None:
+                    after = self._tap_verified_region(
+                        instance_id, CATALOG["building_upgrading"][0], adb_path, adb_serial,
+                        after, honor_tab, taps, stop_event,
+                    )
+                    honor_text = str(after.get("text") or "")
+                    if has_diamond_purchase_prompt(honor_text):
+                        raise RuntimeError(f"{building}: Honor Level displayed a Diamond/premium prompt; stopped.")
+                    if not honor_level_requirements_met(after):
+                        skipped.append({
+                            "building": building,
+                            "honor_level": "skipped",
+                            "reason": "Building Level and Mark of Honor were not both explicitly green and met.",
+                        })
+                        record_execution_log(instance_id, CATALOG["building_upgrading"][0], "INFO",
+                            f"{building}: Honor Level skipped; Building Level / Mark of Honor requirements were not both green and met.")
+                    else:
+                        honor_upgrade = self._best_region(after, ("Upgrade",))
+                        if (
+                            honor_upgrade is None
+                            or float(honor_upgrade.get("confidence") or 0) < 85
+                            or not self._green_button_region(after, honor_upgrade)
+                            or is_monetization_blocked(str(honor_upgrade.get("label") or ""))
+                            or self._find_same_row_action(after, ("Upgrade",), ("Diamond", "Buy", "Instant Upgrade")) is not None
+                        ):
+                            skipped.append({
+                                "building": building,
+                                "honor_level": "skipped",
+                                "reason": "No independently verified green Honor Level Upgrade control.",
+                            })
+                        else:
+                            after = self._tap_verified_region(
+                                instance_id, CATALOG["building_upgrading"][0], adb_path, adb_serial,
+                                after, honor_upgrade, taps, stop_event,
+                            )
+                            if has_diamond_purchase_prompt(str(after.get("text") or "")):
+                                raise RuntimeError(f"{building}: Honor Level upgrade reached a purchase prompt; no confirmation was accepted.")
+                            honor_upgraded.append(building)
+                            record_execution_log(instance_id, CATALOG["building_upgrading"][0], "SUCCESS",
+                                f"{building}: Honor Level Upgrade tapped after green Building Level and Mark of Honor verification.")
             back = self._best_region(after, ("Back", "Close X"))
             if back is not None:
                 self._tap_verified_region(
@@ -2080,6 +4253,7 @@ class DirectADBExecutor:
             "executor": "windows_adb_building_upgrade",
             "verified": True,
             "upgraded_buildings": upgraded,
+            "honor_level_upgraded_buildings": honor_upgraded,
             "skipped_buildings": skipped,
             "tap_count": len(taps),
             "taps": taps,
@@ -2257,9 +4431,335 @@ class DirectADBExecutor:
             "taps":taps,
         }
 
+
+    @staticmethod
+    def _research_queue_candidates(inspection: dict) -> list[tuple[dict, dict]]:
+        """Return OCR-confirmed same-row research item / Research button pairs."""
+        regions=inspection.get("regions",[])
+        action_labels=("Research","Start Research")
+        normalized_actions={value.casefold() for value in action_labels}
+        left_regions=[
+            item for item in regions
+            if str(item.get("label") or "").strip()
+            and str(item.get("label") or "").strip().casefold() not in normalized_actions
+            and len(str(item.get("label") or "").strip()) >= 3
+            and float(item.get("confidence") or 0) >= 80
+            and not re.search(
+                r"diamond|speed\s*up|quick\s*complete|purchase|research\s*lab|queue\s*[12]",
+                str(item.get("label") or ""),re.IGNORECASE,
+            )
+        ]
+        if not left_regions:
+            return []
+        pairs=_same_row_candidates(
+            inspection["image"].width,inspection["image"].height,regions,
+            tuple(dict.fromkeys(str(item.get("label") or "") for item in left_regions)),
+            action_labels,row_tolerance=34,max_label_width_ratio=0.92,
+        )
+        selected=[]
+        seen=set()
+        for _score,row,action in sorted(pairs,key=lambda item:item[0]):
+            identity=(int(action.get("left",0)),int(action.get("top",0)),
+                      str(row.get("label") or "").strip().casefold())
+            if identity in seen:
+                continue
+            seen.add(identity)
+            selected.append((row,action))
+        return selected
+
+    def _execute_research(
+        self, task: dict, instance: dict, options: dict,
+        adb_path: str, adb_serial: str, stop_event=None,
+    ) -> dict:
+        """Fill up to the configured number of visible Research Lab queues using exact OCR rows."""
+        instance_id=str(instance["id"])
+        routine=CATALOG["research"][0]
+        if options.get("avoid_premium_speedups") is not True:
+            raise RuntimeError("Research requires the premium-speedup guard to remain enabled.")
+        try:
+            queue_limit=int(options.get("max_research_queues",1))
+        except (TypeError,ValueError):
+            raise RuntimeError("Max Research Queues must be 1 or 2.")
+        if queue_limit not in {1,2}:
+            raise RuntimeError("Max Research Queues must be 1 or 2.")
+        taps=[]
+        started=[]
+        inspection=self._navigate_to_building(
+            instance_id,routine,adb_path,adb_serial,"Research Lab",taps,stop_event,
+        )
+        for queue_index in range(queue_limit):
+            if stop_event is not None and stop_event.is_set():
+                raise RuntimeError("Research queue execution stopped by operator.")
+            text=str(inspection.get("text") or "")
+            if has_diamond_purchase_prompt(text):
+                raise RuntimeError("Research stopped at a Diamond/premium surface; no paid action was tapped.")
+            candidates=self._research_queue_candidates(inspection)
+            if not candidates:
+                break
+            selected=None
+            for row,action in candidates:
+                name=str(row.get("label") or "").strip()
+                if name.casefold() not in {item["research"].casefold() for item in started}:
+                    selected=(row,action)
+                    break
+            if selected is None:
+                break
+            row,action=selected
+            research_name=str(row.get("label") or "").strip()
+            action_label=str(action.get("label") or "").strip()
+            if action_label.casefold() not in {"research","start research"}:
+                raise RuntimeError("Research action did not match an approved Research / Start Research control.")
+            if is_monetization_blocked(action_label) or is_hard_blocked_game_action(action_label,text):
+                raise RuntimeError("Research action was blocked by the premium-action guard.")
+            record_execution_log(
+                instance_id,routine,"INFO",
+                f"Starting Research queue {queue_index+1}/{queue_limit}: {research_name}. Premium speedups remain disabled.",
+            )
+            before_fingerprint=inspection.get("fingerprint")
+            inspection=self._tap_verified_region(
+                instance_id,routine,adb_path,adb_serial,inspection,action,taps,stop_event,
+            )
+            after_text=str(inspection.get("text") or "")
+            if has_diamond_purchase_prompt(after_text):
+                raise RuntimeError("Research stopped after the normal Research tap at a Diamond/premium prompt.")
+            if inspection.get("fingerprint")==before_fingerprint:
+                raise RuntimeError(f"Research queue did not transition after starting {research_name}.")
+            after_candidates=self._research_queue_candidates(inspection)
+            same_row_still_actionable=any(
+                str(candidate.get("label") or "").strip().casefold()==research_name.casefold()
+                for candidate,_button in after_candidates
+            )
+            active_evidence=bool(re.search(
+                r"research(?:ing)?[^\n]{0,70}(?:in progress|queue|remaining|\d+\s*[smhd])|"
+                r"(?:queue|slot)\s*[12]\s*[:：-]?\s*(?:researching|in progress|active)",
+                after_text,re.IGNORECASE,
+            ))
+            if same_row_still_actionable and not active_evidence:
+                raise RuntimeError(
+                    f"Research start for {research_name} was not verified; stopping before attempting another queue."
+                )
+            started.append({"research":research_name,"queue":queue_index+1})
+            record_execution_log(
+                instance_id,routine,"SUCCESS",
+                f"Research queue {queue_index+1}/{queue_limit} started: {research_name}.",
+            )
+        if not started:
+            record_execution_log(
+                instance_id,routine,"INFO",
+                f"No OCR-confirmed idle Research action was visible. Configured queue cap: {queue_limit}; no tap was guessed.",
+            )
+        return {
+            "executor":"windows_adb_research_queues",
+            "verified":True,
+            "max_research_queues":queue_limit,
+            "queues_started":len(started),
+            "started_research":started,
+            "tap_count":len(taps),
+            "taps":taps,
+            "diamond_spend":0,
+            "premium_speedups_used":False,
+        }
+
+    def _execute_pheromone(
+        self, task: dict, instance: dict, options: dict, stop_event,
+        adb_path: str, adb_serial: str, rules: dict | None = None,
+    ) -> dict:
+        """Sweep this refresh's visible Scout Post Pheromone pins using visual and OCR proof."""
+        from .vision_detectors import detect_pheromone_map_pins
+
+        instance_id = str(instance["id"])
+        routine = CATALOG["pheromone"][0]
+        if options.get("block_diamond_spend") is not True:
+            raise RuntimeError("Pheromone requires its locked zero-Diamond safeguard.")
+        sweep_pins=options.get("sweep_purple_blue_event_pins") is True
+        complete_encounters=options.get("complete_combat_tent_flag_encounters") is True
+        respect_stamina=options.get("respect_stamina_reserve_floor") is True
+        taps: list[dict] = []
+        completed: list[dict] = []
+        reserve_rules = (rules or {}).get("stamina_ap_reserve", {})
+        try:
+            stamina_floor = max(0, int(reserve_rules.get("min_stamina", 30)))
+        except (TypeError, ValueError):
+            stamina_floor = 30
+        if not sweep_pins:
+            record_execution_log(instance_id,routine,"INFO","Purple & Blue Pheromone pin sweep is disabled; no map pins were opened.")
+            return {
+                "executor":"windows_adb_pheromone_pin_sweeper","verified":True,
+                "refresh_scope":"current visible 8-hour Pheromone map only",
+                "pins_completed":0,"completed_pins":[],"tap_count":0,"taps":[],
+                "diamond_spend":0,"stamina_reserve_floor":stamina_floor,
+            }
+
+        inspection = self._navigate_to_building(
+            instance_id, routine, adb_path, adb_serial, "Scout Post", taps, stop_event,
+        )
+        scout_button = self._best_region(inspection, ("Pheromone",))
+        if scout_button is None:
+            raise RuntimeError("Scout Post did not expose an OCR-confirmed Pheromone button.")
+        inspection = self._tap_verified_region(
+            instance_id, routine, adb_path, adb_serial,
+            inspection, scout_button, taps, stop_event,
+        )
+
+        map_pattern = r"\bpheromone\s+lv\.?\s*[0-9ivx]+\b"
+        def is_pheromone_map(current: dict) -> bool:
+            return bool(re.search(map_pattern, str(current.get("text") or ""), re.IGNORECASE))
+
+        if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+            raise RuntimeError("Pheromone stopped at a Diamond/purchase surface; no paid control was tapped.")
+        if not is_pheromone_map(inspection):
+            raise RuntimeError("Pheromone map was not confirmed by its visible Pheromone Lv.X label.")
+
+        for pin_number in range(1, 81):
+            if stop_event is not None and stop_event.is_set():
+                raise RuntimeError("Pheromone sweep stopped by operator.")
+            pins = [
+                item for item in detect_pheromone_map_pins(inspection["image"])
+                if str(item.get("color") or "").casefold() in {"purple","blue"}
+            ]
+            if not pins:
+                break
+            pin = pins[0]
+            center_x = float(pin["center_x"])
+            center_y = float(pin["center_y"])
+            radius = float(pin.get("radius") or 12)
+            if any(
+                ((center_x - item["center_x"]) ** 2 + (center_y - item["center_y"]) ** 2) ** .5
+                <= max(12.0, min(radius, item["radius"]) * .70)
+                for item in completed
+            ):
+                raise RuntimeError(
+                    "A previously handled Pheromone pin is still visible; sweep paused rather than tapping it twice."
+                )
+            pin_region = {
+                "label": "Pheromone Event Pin",
+                "left": int(pin["left"]),
+                "top": int(pin["top"]),
+                "width": int(pin["width"]),
+                "height": int(pin["height"]),
+                "confidence": 100.0,
+                "visual_kind": pin.get("kind"),
+                "visual_color": pin.get("color"),
+            }
+            inspection = self._tap_verified_region(
+                instance_id, routine, adb_path, adb_serial,
+                inspection, pin_region, taps, stop_event,
+            )
+            if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+                raise RuntimeError("Pheromone encounter opened a purchase prompt; the encounter was left untouched.")
+
+            encounter_actions: list[str] = []
+            resolved = False
+            for _encounter_step in range(4):
+                if stop_event is not None and stop_event.is_set():
+                    raise RuntimeError("Pheromone encounter stopped by operator.")
+                text = str(inspection.get("text") or "")
+                if has_diamond_purchase_prompt(text):
+                    raise RuntimeError("Pheromone encounter exposed a Diamond/purchase surface; no confirmation was accepted.")
+                action = None
+                encounter_labels=("Claim","Explore","Attack","March","Battle","Fight")
+                for label in encounter_labels:
+                    action = self._best_region(inspection, (label,))
+                    if action is not None:
+                        break
+                if action is None:
+                    if encounter_actions and is_pheromone_map(inspection):
+                        resolved = True
+                        break
+                    raise RuntimeError(
+                        "Pheromone pin opened without an OCR-confirmed Claim, Explore, Attack, or March action; no guessed tap was made."
+                    )
+                action_label = str(action.get("label") or "")
+                if is_monetization_blocked(action_label) or is_hard_blocked_game_action(action_label, text):
+                    raise RuntimeError(f"Pheromone action {action_label!r} is blocked by the safety guard.")
+                combat_action=action_label in {"Explore","Attack","March","Battle","Fight"}
+                if combat_action and not complete_encounters:
+                    back=self._best_region(inspection,("Back","Close X","X"))
+                    if back is None:
+                        raise RuntimeError(
+                            "Combat, Tent & Flag encounter completion is disabled and no OCR-confirmed Back control was available."
+                        )
+                    inspection=self._tap_verified_region(
+                        instance_id,routine,adb_path,adb_serial,inspection,back,taps,stop_event,
+                    )
+                    resolved=is_pheromone_map(inspection)
+                    if not resolved:
+                        raise RuntimeError("Pheromone encounter could not be safely exited while encounter completion was disabled.")
+                    break
+                if combat_action:
+                    stamina=parse_reserve_readings(text).get("stamina")
+                    if stamina is None:
+                        raise RuntimeError(
+                            "Pheromone stamina encounter paused: the live Stamina value was not OCR-confirmed."
+                        )
+                    minimum=stamina_floor if respect_stamina else 0
+                    if stamina<=minimum:
+                        raise RuntimeError(
+                            f"Pheromone stamina encounter paused: Stamina {stamina} must remain above the "
+                            f"{'reserve floor '+str(stamina_floor) if respect_stamina else 'zero'}."
+                        )
+                inspection = self._tap_verified_region(
+                    instance_id, routine, adb_path, adb_serial,
+                    inspection, action, taps, stop_event,
+                )
+                encounter_actions.append(action_label)
+                if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+                    raise RuntimeError("Pheromone encounter reached a Diamond/purchase prompt; it was not accepted.")
+            if not resolved:
+                if encounter_actions and is_pheromone_map(inspection):
+                    resolved = True
+                else:
+                    raise RuntimeError(
+                        "Pheromone encounter did not return to the confirmed map after its visible free/stamina actions."
+                    )
+
+            completed.append({
+                "center_x": center_x,
+                "center_y": center_y,
+                "radius": radius,
+                "color": str(pin.get("color") or "unknown"),
+                "actions": encounter_actions,
+            })
+            record_execution_log(
+                instance_id, routine, "SUCCESS",
+                f"Pheromone pin {pin_number} ({pin.get('color', 'unknown')}) completed using: "
+                f"{', '.join(encounter_actions)}.",
+            )
+            refreshed_pins = detect_pheromone_map_pins(inspection["image"])
+            if any(
+                ((float(item["center_x"]) - center_x) ** 2
+                 + (float(item["center_y"]) - center_y) ** 2) ** .5
+                <= max(12.0, min(radius, float(item.get("radius") or 12)) * .70)
+                for item in refreshed_pins
+            ):
+                raise RuntimeError(
+                    "The completed Pheromone pin remains active on the map; sweep paused to prevent duplicate encounter use."
+                )
+        else:
+            raise RuntimeError("Pheromone sweep reached its 80-pin safety cap before the map was clear.")
+
+        return {
+            "executor": "windows_adb_pheromone_pin_sweeper",
+            "verified": True,
+            "refresh_scope": "current visible 8-hour Pheromone map only",
+            "pins_completed": len(completed),
+            "completed_pins": completed,
+            "tap_count": len(taps),
+            "taps": taps,
+            "diamond_spend": 0,
+            "stamina_reserve_floor": stamina_floor,
+        }
+
     def execute(self, task: dict, instance: dict, options: dict, stop_event: threading.Event | None = None, rules: dict | None = None) -> dict:
         instance_id = str(instance["id"])
         routine_key = str(task["routine_key"])
+        policy_rules = safe_execution_rules(rules or {})
+        scope_id = str(task.get("nest_id") or f"instance:{instance_id}")
+        self._resource_guardian_context[instance_id] = {
+            "scope_id": scope_id, "routine_key": routine_key,
+            "rules": policy_rules, "options": dict(options or {}),
+        }
+        self.resource_guardian.begin_run(instance_id)
         adb_path = find_adb_for_console(str(instance["console_path"]))
         adb_serial = resolve_ldplayer_adb_serial(
             str(instance["console_path"]), int(instance["emulator_index"]),
@@ -2271,10 +4771,17 @@ class DirectADBExecutor:
         talent_taps=self._prepare_task_talent_tree(
             task, instance_id, adb_path, adb_serial, routine_key, stop_event,
         )
+        gear_taps=self._prepare_task_commander_gear(
+            task, instance_id, adb_path, adb_serial, routine_key, stop_event,
+        )
         try:
             task_payload=json.loads(task.get("payload_json") or "{}")
         except (ValueError,TypeError):
             task_payload={}
+        if routine_key=="pheromone":
+            return self._execute_pheromone(
+                task, instance, options, stop_event, adb_path, adb_serial, rules,
+            )
         if routine_key=="shield":
             pre_sleep=task_payload.get("source")=="pre_sleep_sweep"
             if pre_sleep:
@@ -2288,7 +4795,11 @@ class DirectADBExecutor:
                 rules=rules,
             )
         if routine_key in {"adventure","hatch_special_ants","mechanical_workshop",
-                           "insect_farm","mantis_gathering"}:
+                           "insect_farm","mantis_gathering","snail",
+                           "heal_wounded","dark_cavern","honey_jar","merchant",
+                           "resource_output_boost","evolution_cave_legacy",
+                           "evolution_cave_odyssey","commander_info","specialized_ant",
+                           "gift_center","vip_points","beast_den"}:
             from .gameplay_suite import execute_gameplay_routine
             return execute_gameplay_routine(
                 self,routine_key,instance,options,adb_path,adb_serial,stop_event,has_diamond_purchase_prompt,
@@ -2300,8 +4811,8 @@ class DirectADBExecutor:
             return self._execute_train_ants(task, instance, options, stop_event, adb_path, adb_serial)
         if routine_key == "building_upgrading":
             return self._execute_building_upgrading(task, instance, options, stop_event, adb_path, adb_serial)
-        if routine_key == "snail":
-            return self._execute_snail(task, instance, options, stop_event, adb_path, adb_serial)
+        if routine_key == "research":
+            return self._execute_research(task,instance,options,adb_path,adb_serial,stop_event)
         if routine_key == "peanut":
             return self._execute_peanut(task, instance, options, stop_event, adb_path, adb_serial)
         if routine_key == "talents":
@@ -2323,8 +4834,16 @@ class DirectADBExecutor:
         taps = []
         previous_fingerprint = None
         routed_inspection = None
+        world_search_used = False
+        if routine_key in {"gather_resources", "hunt_predator"}:
+            searched = self._search_world_map_target(
+                instance_id, routine_key, options, adb_path, adb_serial, taps, stop_event,
+            )
+            if searched is not None:
+                routed_inspection = searched
+                world_search_used = True
         building_route = ROUTINE_BUILDING_ROUTES.get(routine_key, ())
-        if building_route:
+        if building_route and not world_search_used:
             if len(building_route) != 1:
                 raise RuntimeError(f"{routine_key} building route requires a dedicated multi-building executor.")
             routed_inspection = self._navigate_to_building(
@@ -2338,8 +4857,13 @@ class DirectADBExecutor:
             if step_index == 0 and routed_inspection is not None:
                 inspection = routed_inspection
             else:
-                png = self.harvester._capture_png(adb_path, adb_serial)
-                inspection = self.harvester.inspect_live_frame(instance_id, png)
+                inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
+            vision = inspection.get("vision_intelligence", {})
+            if vision.get("blocked"):
+                self._brain_preflight(instance_id, adb_path, adb_serial, routine_key)
+                raise RuntimeError(
+                    "Vision Intelligence detected an interrupted screen; traceback was attempted and this routine was stopped."
+                )
             text = str(inspection.get("text") or "")
             if routine_key in {"gather_resources","hunt_predator","host_rally","join_rally"}:
                 from .gameplay_suite import parse_march_queue
@@ -2387,7 +4911,7 @@ class DirectADBExecutor:
                 raise RuntimeError("Emergency override: shield timer is below the configured floor; outbound marches paused.")
             if routine_key == "gather_resources":
                 self._guard_gather_tile(instance_id, inspection["image"])
-                if step_index > 0 and any(label in {"Gather", "March"} for label in (plan[step_index] if plan and step_index < len(plan) else ())):
+                if world_search_used or (step_index > 0 and any(label in {"Gather", "March"} for label in (plan[step_index] if plan and step_index < len(plan) else ()))):
                     from .gameplay_suite import parse_march_queue
                     queue = parse_march_queue(text)
                     if queue is None:
@@ -2401,12 +4925,15 @@ class DirectADBExecutor:
                         f"configured cap {configured_cap}; current run will use one available slot.",
                     )
 
-            if has_diamond_purchase_prompt(text):
-                if self._dismiss_safety_popup(adb_path, adb_serial, instance_id, inspection):
-                    continue
-                raise RuntimeError("HARD BLOCK: diamond/gem purchase confirmation detected; no purchase control was tapped.")
+            if (
+                not _is_nest_hud_scene(_inspection_scene(inspection))
+                and has_diamond_purchase_prompt(text)
+            ):
+                record_execution_log(instance_id, "Popup Safety", "WARN",
+                    "Diamond/purchase prompt detected mid-routine; no automatic close or purchase tap was attempted.")
+                raise RuntimeError("HARD BLOCK: Diamond/purchase prompt detected; routine stopped without interacting with the prompt.")
             if self._dismiss_safety_popup(adb_path, adb_serial, instance_id, inspection):
-                continue
+                raise RuntimeError("Popup Safety: unexpected screen detected; routine stopped for safe manual recovery.")
 
             # Gather is the only tile-moving routine. It requires a visible,
             # explicit Empty / Unoccupied marker and rejects Occupied.
@@ -2414,7 +4941,7 @@ class DirectADBExecutor:
                 raise RuntimeError("Collection Tile Guard: no explicit empty/unoccupied tile proof; gather was skipped.")
 
             if plan is None:
-                plan = routine_action_plan(routine_key, options, text)
+                plan = [("Gather", "March")] if routine_key == "gather_resources" and world_search_used else routine_action_plan(routine_key, options, text)
                 if routed_inspection is not None and routine_key == "daisy":
                     resource = str(options.get("daisy_resource", "Food"))
                     if resource not in {"Food", "Leaf", "Water", "Fungi"}:
@@ -2447,36 +4974,20 @@ class DirectADBExecutor:
                 if not re.search(r"healing\s+pool|\bfree\b", text, re.IGNORECASE):
                     raise RuntimeError("Healing Pool guard: no visible Healing Pool / Free evidence; heal blocked.")
 
-            x = int(region["left"]) + int(region["width"]) // 2
-            y = int(region["top"]) + int(region["height"]) // 2
-            x = max(0, x + self._random.randint(-4, 4))
-            y = max(0, y + self._random.randint(-4, 4))
-            self._tap(adb_path, adb_serial, x, y)
-            taps.append({"label": region["label"], "x": x, "y": y, "confidence": region["confidence"],
-                         "template_score": region.get("template_score")})
-            record_execution_log(instance_id, CATALOG[routine_key][0], "INFO",
-                f"ADB tap {len(taps)}: {region['label']} at ({x},{y}); OCR {region['confidence']}%, "
-                f"template {region.get('template_score') if region.get('template_score') is not None else 'not yet harvested'}.")
-            pacing=(rules or {}).get("action_pacing",{})
-            pace_min=float(pacing.get("min_seconds",0.8));pace_max=float(pacing.get("max_seconds",2.2))
-            self._sleep(self._random.uniform(pace_min,pace_max))
+            if is_hard_blocked_game_action(str(region.get("label") or ""), text):
+                raise RuntimeError(f"HARD BLOCK: alliance/state/equipment action {region.get('label')!r} is prohibited.")
 
-            after_png = self.harvester._capture_png(adb_path, adb_serial)
-            after = self.harvester.inspect_live_frame(instance_id, after_png)
-            anchor = normalized_anchor(region, inspection["image"].width, inspection["image"].height) or {}
-            self._record_brain_transition(
-                instance_id, inspection, after, str(region.get("label") or ""),
-                anchor.get("x_pct"), anchor.get("y_pct"),
+            inspection = self._tap_verified_region(
+                instance_id, CATALOG[routine_key][0], adb_path, adb_serial,
+                inspection, region, taps, stop_event,
             )
-            if after["fingerprint"] == inspection["fingerprint"]:
-                raise RuntimeError(f"Screen did not change after tapping {region['label']}; stopping without marking routine complete.")
+            after = inspection
             previous_fingerprint = after["fingerprint"]
             record_execution_log(instance_id, CATALOG[routine_key][0], "INFO",
                 f"Screen transition verified after {region['label']}: {previous_fingerprint[:12]}.")
 
-            if routine_key == "gather_resources" and step_index == 0:
-                # A level selector is navigation, not a gather. Continue and
-                # re-check occupancy in the next screenshot before movement.
+            if routine_key == "gather_resources" and step_index == 0 and not world_search_used:
+                # The legacy level selector is navigation, not a gather.
                 continue
 
         if not taps or (plan and len(taps) < len(plan)):
@@ -2496,10 +5007,16 @@ def _claim_direct_task(task_id: str, agent_id: str) -> dict | None:
         task = db.execute("SELECT * FROM automation_tasks WHERE id=?", (task_id,)).fetchone()
         if not task or task["status"] != "queued":
             return None
+        try:
+            task_payload=json.loads(task["payload_json"] or "{}")
+        except (ValueError,TypeError):
+            task_payload={}
+        manual_test=task_payload.get("source")=="matrix_run_now"
+        pre_sleep_task=task_payload.get("source")=="pre_sleep_sweep"
         instance = db.execute("""SELECT * FROM android_instances WHERE id=?""", (task["instance_id"],)).fetchone()
-        if not instance or instance["status"] != "online" or not instance["bot_enabled"]:
+        if not instance or instance["status"] != "online" or (not instance["bot_enabled"] and not manual_test):
             db.execute("UPDATE automation_tasks SET status='blocked',last_error=?,updated_at=? WHERE id=?",
-                       ("Desktop executor requires an online, bot-enabled LDPlayer slot.", ts, task_id))
+                       ("Desktop executor requires an online LDPlayer slot; ordinary automation also requires Bot enabled.", ts, task_id))
             return None
         network = db.execute("SELECT connected,checked_at FROM network_guard_states WHERE instance_id=?",
                              (task["instance_id"],)).fetchone()
@@ -2509,20 +5026,15 @@ def _claim_direct_task(task_id: str, agent_id: str) -> dict | None:
             db.execute("UPDATE automation_tasks SET status='blocked',last_error=?,updated_at=? WHERE id=?",
                        ("Network Guard is not freshly verified; direct ADB input blocked.", ts, task_id))
             return None
-        try:
-            task_payload=json.loads(task["payload_json"] or "{}")
-        except (ValueError,TypeError):
-            task_payload={}
-        pre_sleep_task=task_payload.get("source")=="pre_sleep_sweep"
         pre_sleep_shield_check=pre_sleep_task and task["routine_key"]=="shield"
         profile = db.execute("SELECT * FROM nest_routine_profiles WHERE nest_id=? AND routine_key=?",
                              (task["nest_id"], task["routine_key"])).fetchone()
-        if not profile or (not profile["enabled"] and not pre_sleep_shield_check):
+        if not profile or (not profile["enabled"] and not pre_sleep_shield_check and not manual_test):
             db.execute("UPDATE automation_tasks SET status='blocked',last_error=?,updated_at=? WHERE id=?",
                        ("Routine is disabled or its profile is missing.", ts, task_id))
             return None
         last = parse(profile["last_run_at"])
-        if (not pre_sleep_task and last
+        if (not pre_sleep_task and not manual_test and last
                 and current < last + timedelta(hours=int(profile["cooldown_hours"]))):
             db.execute("UPDATE automation_tasks SET status='blocked',last_error=?,updated_at=? WHERE id=?",
                        ("Routine cooldown has not elapsed.", ts, task_id))
@@ -2545,6 +5057,15 @@ def _claim_direct_task(task_id: str, agent_id: str) -> dict | None:
         db.execute("""UPDATE automation_tasks SET status='claimed',claimed_by=?,claimed_at=?,
             lease_expires_at=?,attempt_count=attempt_count+1,updated_at=? WHERE id=?""",
             (agent_id, ts, lease, ts, task_id))
+        if manual_test:
+            db.execute("""INSERT INTO instance_routine_status
+                (instance_id,routine_key,nest_id,status,message,started_at,finished_at,cooldown_until,updated_at)
+                VALUES(?,?,?,'running','Manual Matrix test is running.',?,NULL,NULL,?)
+                ON CONFLICT(instance_id,routine_key) DO UPDATE SET
+                  nest_id=excluded.nest_id,status='running',message=excluded.message,
+                  started_at=excluded.started_at,finished_at=NULL,cooldown_until=NULL,
+                  updated_at=excluded.updated_at""",
+                (task["instance_id"],task["routine_key"],task["nest_id"],ts,ts))
         return {"task": dict(task), "instance": dict(instance), "options": options, "rules": rules}
 
 
@@ -2567,12 +5088,30 @@ def _finish_direct_task(task_id: str, context: dict, result: dict) -> None:
         db.execute("""UPDATE nest_routine_profiles SET last_run_at=?,last_status='completed',updated_at=?
             WHERE nest_id=? AND routine_key=?""",
             (ts, ts, task["nest_id"], task["routine_key"]))
+        profile=db.execute("""SELECT cooldown_hours FROM nest_routine_profiles
+            WHERE nest_id=? AND routine_key=?""",(task["nest_id"],task["routine_key"])).fetchone()
+        cooldown_until=(datetime.now(timezone.utc)+timedelta(hours=int(profile["cooldown_hours"]))).isoformat() if profile else None
+        status_message=str((result or {}).get("reason") or "Routine completed and verified.")[:900]
+        prior=db.execute("""SELECT started_at FROM instance_routine_status
+            WHERE instance_id=? AND routine_key=?""",(context["instance"]["id"],task["routine_key"])).fetchone()
+        db.execute("""INSERT INTO instance_routine_status
+            (instance_id,routine_key,nest_id,status,message,started_at,finished_at,cooldown_until,updated_at)
+            VALUES(?,?,?,'completed',?,?,?,?,?)
+            ON CONFLICT(instance_id,routine_key) DO UPDATE SET
+              nest_id=excluded.nest_id,status='completed',message=excluded.message,
+              started_at=COALESCE(instance_routine_status.started_at,excluded.started_at),
+              finished_at=excluded.finished_at,cooldown_until=excluded.cooldown_until,
+              updated_at=excluded.updated_at""",
+            (context["instance"]["id"],task["routine_key"],task["nest_id"],status_message,
+             prior["started_at"] if prior and prior["started_at"] else ts,ts,cooldown_until,ts))
 
 
 def _block_direct_task(task_id: str, error: str, apply_cooldown: bool = True) -> None:
     ts = datetime.now(timezone.utc).isoformat()
     with connect() as db:
-        task = db.execute("SELECT nest_id,routine_key FROM automation_tasks WHERE id=?", (task_id,)).fetchone()
+        task = db.execute(
+            "SELECT nest_id,routine_key,instance_id FROM automation_tasks WHERE id=?", (task_id,)
+        ).fetchone()
         db.execute("""UPDATE automation_tasks SET status='blocked',last_error=?,claimed_by=NULL,
             claimed_at=NULL,lease_expires_at=NULL,updated_at=? WHERE id=?""",
             (str(error)[:1000], ts, task_id))
@@ -2580,6 +5119,22 @@ def _block_direct_task(task_id: str, error: str, apply_cooldown: bool = True) ->
             db.execute("""UPDATE nest_routine_profiles SET last_run_at=?,last_status='blocked',updated_at=?
                 WHERE nest_id=? AND routine_key=?""",
                 (ts, ts, task["nest_id"], task["routine_key"]))
+        if task and task["instance_id"]:
+            profile=db.execute("""SELECT cooldown_hours FROM nest_routine_profiles
+                WHERE nest_id=? AND routine_key=?""",(task["nest_id"],task["routine_key"])).fetchone()
+            cooldown_until=(datetime.now(timezone.utc)+timedelta(hours=int(profile["cooldown_hours"]))).isoformat() if profile and apply_cooldown else None
+            prior=db.execute("""SELECT started_at FROM instance_routine_status
+                WHERE instance_id=? AND routine_key=?""",(task["instance_id"],task["routine_key"])).fetchone()
+            db.execute("""INSERT INTO instance_routine_status
+                (instance_id,routine_key,nest_id,status,message,started_at,finished_at,cooldown_until,updated_at)
+                VALUES(?,?,?,'blocked',?,?,?,?,?)
+                ON CONFLICT(instance_id,routine_key) DO UPDATE SET
+                  nest_id=excluded.nest_id,status='blocked',message=excluded.message,
+                  started_at=COALESCE(instance_routine_status.started_at,excluded.started_at),
+                  finished_at=excluded.finished_at,cooldown_until=excluded.cooldown_until,
+                  updated_at=excluded.updated_at""",
+                (task["instance_id"],task["routine_key"],task["nest_id"],str(error)[:900],
+                 prior["started_at"] if prior and prior["started_at"] else ts,ts,cooldown_until,ts))
 
 
 def _pause_outbound_for_emergency(instance_id: str, reason: str, stop_event=None) -> None:
@@ -2625,6 +5180,70 @@ class DirectRuntimeManager:
             thread.start()
         return {"instance_id": instance_id, "active": True, "mode": "windows_adb"}
 
+    def run_once(self, instance_id: str, task_id: str) -> dict:
+        """Execute exactly one queued Matrix test, or prioritize it in an active slot worker."""
+        if not self.enabled():
+            return {"instance_id":instance_id,"active":False,"mode":"agent_queue","queued":True}
+        with connect() as db:
+            slot=db.execute("""SELECT emulator_engine,emulator_index,console_path,status
+                FROM android_instances WHERE id=?""",(instance_id,)).fetchone()
+        if not slot or slot["emulator_engine"]!="LDPlayer" or slot["emulator_index"] is None or not slot["console_path"]:
+            return {"instance_id":instance_id,"active":False,"mode":"agent_queue","queued":True}
+        with self._lock:
+            current=self._workers.get(instance_id)
+            if current and current[1].is_alive():
+                return {"instance_id":instance_id,"active":True,"mode":"windows_adb","queued":True,"task_id":task_id}
+            stop_event=threading.Event()
+            thread=threading.Thread(
+                target=self._run_once,args=(instance_id,task_id,stop_event),
+                name=f"monkey-run-once-{instance_id[:8]}",daemon=True,
+            )
+            self._workers[instance_id]=(stop_event,thread)
+            thread.start()
+        return {"instance_id":instance_id,"active":True,"mode":"windows_adb","queued":False,"task_id":task_id}
+
+    def _run_once(self, instance_id: str, task_id: str, stop_event: threading.Event) -> None:
+        agent_id=f"{DIRECT_EXECUTOR_AGENT}:{socket.gethostname()}:matrix-run-now"
+        task_name="Matrix Run Now"
+        context=None
+        try:
+            context=_claim_direct_task(task_id,agent_id)
+            if not context:
+                with connect() as db:
+                    row=db.execute("SELECT routine_key,last_error FROM automation_tasks WHERE id=?",(task_id,)).fetchone()
+                reason=(row["last_error"] if row else None) or "Run Now could not claim the selected routine."
+                _block_direct_task(task_id,reason,apply_cooldown=False)
+                record_execution_log(instance_id,task_name,"WARN",reason)
+                return
+            task_name=CATALOG[context["task"]["routine_key"]][0]
+            with connect() as db:
+                db.execute("""UPDATE automation_tasks SET status='running',updated_at=?
+                    WHERE id=? AND status='claimed'""",(datetime.now(timezone.utc).isoformat(),task_id))
+            record_execution_log(instance_id,task_name,"INFO",
+                "Run Now executing this routine only on the selected LDPlayer slot.")
+            from .fleet_command import instance_screen_lock
+            with instance_screen_lock(instance_id):
+                result=self.executor.execute(
+                    context["task"],context["instance"],context["options"],
+                    stop_event,context.get("rules"),
+                )
+            _finish_direct_task(task_id,context,result)
+            record_execution_log(instance_id,task_name,"SUCCESS",
+                "Run Now completed this single-routine test; "+str((result or {}).get("reason") or "execution result persisted.")[:500])
+        except Exception as exc:
+            _block_direct_task(task_id,str(exc),apply_cooldown=False)
+            record_execution_log(instance_id,task_name,"WARN",f"Run Now blocked: {exc}"[:900])
+            try:
+                from .fleet_command import recover_slot_after_navigation_failure
+                recover_slot_after_navigation_failure(instance_id, str(exc))
+            except Exception as recovery_error:
+                log.debug("Run Now slot recovery failed for %s: %s", instance_id, recovery_error)
+        finally:
+            with self._lock:
+                current=self._workers.get(instance_id)
+                if current and current[1] is threading.current_thread():
+                    self._workers.pop(instance_id,None)
+
     def stop(self, instance_id: str, timeout: float = 25.0) -> bool:
         with self._lock:
             worker = self._workers.get(instance_id)
@@ -2652,13 +5271,18 @@ class DirectRuntimeManager:
         agent_id = f"{DIRECT_EXECUTOR_AGENT}:{socket.gethostname()}"
         active_runtime = 0.0
         next_break_after = None
+        last_phase_notice_key = None
+        last_phase_notice_at = 0.0
         record_execution_log(instance_id, "Direct ADB Runtime", "INFO",
                              "Windows host-side runtime worker started; no external Android agent is required.")
         while not stop_event.is_set():
             try:
                 bedtime_events = []
+                ordered_candidates = []
                 with connect() as db:
-                    instance = db.execute("SELECT bot_enabled,status FROM android_instances WHERE id=?",
+                    instance = db.execute(
+                        "SELECT bot_enabled,status,emulator_engine,emulator_index,console_path,endpoint "
+                        "FROM android_instances WHERE id=?",
                                           (instance_id,)).fetchone()
                     active_character = db.execute("""SELECT id FROM instance_characters
                         WHERE instance_id=? AND is_active=1 AND include_in_rotation=1
@@ -2716,32 +5340,141 @@ class DirectRuntimeManager:
                     if sleep_active:
                         candidates = []
                     else:
-                        candidates = db.execute("""SELECT id,routine_key,nest_id,created_at FROM automation_tasks
+                        candidates = db.execute("""SELECT id,routine_key,nest_id,created_at,payload_json FROM automation_tasks
                             WHERE instance_id=? AND nest_id=? AND status='queued' AND available_at<=?""",
                             (instance_id, nest_id, datetime.now(timezone.utc).isoformat())).fetchall()
                     if candidates:
                         order = routine_order_for_profile(db, nest_id)
                         rank = {key: index for index, key in enumerate(order)}
+                        try:
+                            intent_row = db.execute(
+                                "SELECT intent_id FROM commander_intent_settings WHERE scope_id=?",
+                                (instance_id,),
+                            ).fetchone()
+                            intent_id = intent_row["intent_id"] if intent_row else "manual"
+                            from .commander_intent import build_execution_plan
+                            intent_plan = build_execution_plan(db, instance_id, nest_id, intent_id)
+                            planned_rank = {
+                                item["routine_key"]: index
+                                for index, item in enumerate(intent_plan["runnable"])
+                            }
+                            skipped_keys = {
+                                item["routine_key"] for item in intent_plan["skipped"]
+                            }
+                            kept = []
+                            for candidate in candidates:
+                                try:
+                                    candidate_payload = json.loads(candidate["payload_json"] or "{}")
+                                except (ValueError, TypeError):
+                                    candidate_payload = {}
+                                source = candidate_payload.get("source")
+                                # Explicit single-routine tests and the configured
+                                # pre-sleep sweep keep their existing operator intent.
+                                if source in {"matrix_run_now", "pre_sleep_sweep"}:
+                                    kept.append(candidate)
+                                elif candidate["routine_key"] not in skipped_keys:
+                                    kept.append(candidate)
+                            candidates = kept
+                            if intent_id == "manual" and not intent_plan.get("event_reset_urgent"):
+                                planned_rank = rank
+                            else:
+                                for key, value in rank.items():
+                                    planned_rank.setdefault(key, len(planned_rank) + value)
+                            rank = planned_rank
+                        except Exception as plan_error:
+                            log.error("Commander Intent preflight unavailable for %s; holding queued work: %s",
+                                      instance_id, plan_error)
+                            # An unavailable prerequisite/reserve evaluation is
+                            # never permission to dispatch the unfiltered queue.
+                            candidates = []
+                            rank = {}
                         def _task_priority(item):
                             try:
                                 task_payload=json.loads(item["payload_json"] or "{}")
                             except (ValueError,TypeError):
                                 task_payload={}
+                            if task_payload.get("source")=="matrix_run_now":
+                                return (0,-1,item["created_at"],item["id"])
                             if task_payload.get("source")=="pre_sleep_sweep":
                                 sweep_rank={"gather_resources":0,"shield":1}
                                 return (0,sweep_rank.get(item["routine_key"],2),item["created_at"],item["id"])
                             return (1,rank.get(item["routine_key"],len(rank)),item["created_at"],item["id"])
-                        task = sorted(candidates, key=_task_priority)[0]
+                        ordered_candidates = sorted(candidates, key=_task_priority)
+                        task = ordered_candidates[0] if ordered_candidates else None
                     else:
                         task = None
                 for sweep_key in bedtime_events:
                     record_execution_log(instance_id, "Pre-Sleep Bedtime Sweep", "INFO",
                         f"Queued the final {sweep_key} check before the configured sleep window.")
-                if not instance or not instance["bot_enabled"] or instance["status"] != "online":
+                if not instance or instance["status"] != "online":
+                    break
+                manual_task=False
+                if task:
+                    try:
+                        task_payload=json.loads(task.get("payload_json") or "{}")
+                    except (ValueError,TypeError):
+                        task_payload={}
+                    manual_task=task_payload.get("source")=="matrix_run_now"
+                if not instance["bot_enabled"] and not manual_task:
                     break
                 if sleep_active:
                     stop_event.wait(5.0)
                     continue
+                if (
+                    task and rules.get("sync_colony_action_phase") is True
+                    and any(phase_for_routine(item["routine_key"]) for item in ordered_candidates)
+                ):
+                    banner = None
+                    capture_error = None
+                    try:
+                        if (
+                            not instance or instance["emulator_engine"] != "LDPlayer"
+                            or instance["emulator_index"] is None or not instance["console_path"]
+                        ):
+                            raise RuntimeError("A confirmed LDPlayer ADB screen is required for Colony Action OCR.")
+                        adb_path = find_adb_for_console(str(instance["console_path"]))
+                        adb_serial = resolve_ldplayer_adb_serial(
+                            str(instance["console_path"]), int(instance["emulator_index"]),
+                            adb_path=adb_path, known_serial=instance["endpoint"],
+                        )
+                        phase_inspection = self.executor._capture_inspection(
+                            instance_id, adb_path, adb_serial,
+                        )
+                        banner = parse_colony_action_banner(phase_inspection)
+                    except Exception as exc:
+                        capture_error = str(exc)[:180]
+
+                    eligible = select_phase_eligible_tasks(ordered_candidates, banner)
+                    if eligible:
+                        task = eligible[0]
+                        last_phase_notice_key = None
+                    else:
+                        gated = next(
+                            (item for item in ordered_candidates if phase_for_routine(item["routine_key"])),
+                            None,
+                        )
+                        expected = phase_for_routine(gated["routine_key"]) if gated else "known Colony Action"
+                        active = banner.get("phase") if banner else None
+                        if capture_error:
+                            reason = f"screen/OCR unavailable ({capture_error})"
+                        elif not banner:
+                            reason = "top-right Colony Action banner was missing, ambiguous, or unreadable"
+                        else:
+                            reason = f"active phase is {active}, not {expected}"
+                        notice_key = (expected, active, bool(capture_error), reason)
+                        now_mono = time.monotonic()
+                        if notice_key != last_phase_notice_key or now_mono - last_phase_notice_at >= 60:
+                            record_execution_log(
+                                instance_id, "Colony Action Phase Sync", "INFO",
+                                f"Holding phase-dependent routine(s): waiting for {expected}. {reason}. "
+                                "Tasks remain queued; non-phase routines may continue.",
+                            )
+                            last_phase_notice_key = notice_key
+                            last_phase_notice_at = now_mono
+                        task = None
+                        wait_seconds = banner.get("poll_seconds", 8) if banner else 8
+                        stop_event.wait(max(2, min(30, int(wait_seconds))))
+                        continue
                 if task:
                     context = _claim_direct_task(task["id"], agent_id)
                     if not context:
@@ -2749,10 +5482,27 @@ class DirectRuntimeManager:
                         continue
                     try:
                         task_started = time.monotonic()
-                        result = self.executor.execute(
-                            context["task"], context["instance"], context["options"],
-                            stop_event, context.get("rules"),
-                        )
+                        from .fleet_command import instance_screen_lock
+                        with instance_screen_lock(instance_id):
+                            result = self.executor.execute(
+                                context["task"], context["instance"], context["options"],
+                                stop_event, context.get("rules"),
+                            )
+                            if isinstance(result, dict) and result.get("verified"):
+                                try:
+                                    opportunistic_adb = find_adb_for_console(str(context["instance"]["console_path"]))
+                                    opportunistic_serial = resolve_ldplayer_adb_serial(
+                                        str(context["instance"]["console_path"]),
+                                        int(context["instance"]["emulator_index"]),
+                                        adb_path=opportunistic_adb,
+                                        known_serial=context["instance"].get("endpoint"),
+                                    )
+                                    self.executor._run_opportunistic_actions(
+                                        instance_id, opportunistic_adb, opportunistic_serial, stop_event,
+                                    )
+                                except Exception as opportunistic_error:
+                                    log.debug("Optional Vision 3.0 collect pass skipped for %s: %s",
+                                              instance_id, opportunistic_error)
                         _finish_direct_task(task["id"], context, result)
                         active_runtime += max(0.0, time.monotonic() - task_started)
                         fatigue = context.get("rules", {}).get("fatigue_micro_breaks", {})
@@ -2776,6 +5526,14 @@ class DirectRuntimeManager:
                         _block_direct_task(task["id"], str(exc), apply_cooldown=not stop_event.is_set())
                         record_execution_log(instance_id, CATALOG[context["task"]["routine_key"]][0],
                                              "WARN", f"Direct ADB routine blocked: {exc}")
+                        if "Vision Intelligence 3.0 Tactical Radar" not in str(exc):
+                            try:
+                                from .fleet_command import recover_slot_after_navigation_failure
+                                recover_slot_after_navigation_failure(instance_id, str(exc))
+                            except Exception as recovery_error:
+                                log.debug("Slot recovery failed for %s: %s", instance_id, recovery_error)
+                        else:
+                            log.info("Skipping navigation recovery for %s: incoming threat already paused outbound work.", instance_id)
                 else:
                     stop_event.wait(2.0)
             except Exception as exc:
@@ -2790,6 +5548,10 @@ direct_runtime_manager = DirectRuntimeManager()
 
 def start_direct_runtime(instance_id: str) -> dict:
     return direct_runtime_manager.start(instance_id)
+
+
+def run_direct_routine_once(instance_id: str, task_id: str) -> dict:
+    return direct_runtime_manager.run_once(instance_id, task_id)
 
 
 def stop_direct_runtime(instance_id: str, timeout: float = 25.0) -> bool:

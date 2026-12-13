@@ -29,9 +29,10 @@ ARENA_RANK_TABS = ("Rank Reward", "Daily Challenge", "Daily Reward")
 ARENA_CHALLENGE_MULTIPLIERS = (1, 2, 4, 6, 8)
 EVENT_CENTER_TABS = ("Regular Events", "Holiday Events", "Upcoming Events")
 EVENT_CENTER_NAMES = (
-    "Specialized Ant Operation", "Global Ace Ant", "Elite Tournament",
-    "Break Through", "Garden Mayhem", "Jester's Showtime",
-    "Advent Calendar Gift Box", "Lucky Carnival", "Aggression", "Gala Shop",
+    "Specialized Ant Operation", "Bug Flipper", "Food Tussle", "Strike First",
+    "Dream Manor", "Lucky Gold Egg", "Lucky Gold Egg Pass", "Aggression",
+    "Global Ace Ant", "Elite Tournament", "Break Through", "Garden Mayhem",
+    "Jester's Showtime", "Advent Calendar Gift Box", "Lucky Carnival", "Gala Shop",
 )
 HUD_EXPLORATION_TARGETS = (
     "World Map", *SAFE_NEST_HUD_TARGETS, "Events", "Event Center",
@@ -43,6 +44,7 @@ BUILDING_CATALOG = (
     ("Queen", 1),
     ("Research Lab", 1),
     ("Evolution Cave", 1),
+    ("Odyssey", 1),
     ("Fortification", 1),
     ("Scout Post", 1),
     ("Entrance", 1),
@@ -70,6 +72,7 @@ BUILDING_CATALOG = (
     ("Honey Jar", 1),
     ("Stash", 1),
     ("Merchant", 1),
+    ("Bazaar", 1),
     ("Dark Cavern", 1),
     ("Adventure", 1),
     ("Arena", 1),
@@ -86,6 +89,7 @@ BUILDING_NAME_ALIASES = {
 BUILDING_INSTANCE_LIMITS = dict(BUILDING_CATALOG)
 ROUTINE_BUILDING_ROUTES = {
     "research": ("Research Lab",),
+    "evolution_cave_odyssey": ("Odyssey",),
     "hatch_special_ants": ("Hatchery",),
     "building_upgrading": ("Evolution Cave",),
     "heal_wounded": ("Healing Pool",),
@@ -101,12 +105,22 @@ ROUTINE_BUILDING_ROUTES = {
 NEST_BUILDING_NAME_COUNT = len(BUILDING_CATALOG)
 
 EXPLORE_TARGETS = HUD_EXPLORATION_TARGETS + BUILDING_EXPLORATION_TARGETS
-DRAWER_OPENERS = ("Build (0/1)", "Building", "Construction", "Queue")
+DRAWER_OPENERS = ("Build", "Construct", "Build (0/1)", "Building", "Construction", "Queue")
+STANDARD_NAVIGATION_LABELS = frozenset({
+    "war", "speed", "speed ↑", "resource", "shop", "alliance", "quests", "more",
+})
 RETURN_LABELS = ("Back", "Close X")
 
 UNSAFE_EXPLORATION_LABELS = frozenset({
     "Diamond", "Purchase", "Spend", "Confirm", "Spend Block",
     "Top-up", "Rebate", "Pass", "Dollar Price", "Buy Box",
+    "Quick Complete", "Speed Up Now", "SVIP Privilege Card", "30-Day SVIP Card",
+    "90-Day SVIP Card", "Permanent SVIP Card",
+    "500 💎 Speed Up Now", "200 💎 Speed Up Now",
+    "Growth Weekly Pass", "Ant Growth Supply", "Gardener", "Cell Weekly Pass",
+    "Supply Monthly Card", "Golden Monthly Pass", "Silver Weekly Pass",
+    "Subscribe", "Reset", "Replace", "Unequip", "Get Materials",
+    "Quit", "State List", "Global Relocate", "Relocation Rules", "Nest Defense",
 })
 UNSAFE_DAILY_QUEST_ROWS = ("Buy box x1", "Buy box")
 
@@ -259,7 +273,10 @@ MILESTONE_LABELS = {
 # exploration/routine code. Alliance Coin purchases use a separate gated helper.
 MONETIZATION_BLOCK_TERMS = (
     "topup", "rebate", "pass", "$", "buybox", "diamondspend",
-    "spenddiamonds", "usegems", "spendgems",
+    "spenddiamonds", "usegems", "spendgems", "quickcomplete", "speedupnow",
+    "svip", "healnow", "growthweeklypass", "antgrowthsupply", "gardener",
+    "cellweeklypass", "supplymonthlycard", "goldenmonthlypass", "silverweeklypass",
+    "subscribe",
 )
 ALLIANCE_COIN_ITEM_CATALOG = {
     "T1 Gear Upgrade Material": {"price": 1000, "category": "Resource"},
@@ -267,14 +284,53 @@ ALLIANCE_COIN_ITEM_CATALOG = {
 }
 
 
+def is_svip_privilege_card_visible(value: str) -> bool:
+    """Recognize the F2P-blocked SVIP purchase card and its named durations."""
+    raw = str(value or "")
+    return bool(re.search(
+        r"\bsvip\s+privilege\s+card\b"
+        r"|\b(?:30|90)\s*[- ]?day\s+svip\s+card\b"
+        r"|\bpermanent\s+svip\s+card\b",
+        raw, re.IGNORECASE,
+    ))
+
+
+def is_hard_blocked_game_action(value: str, context: str = "") -> bool:
+    """Final fail-closed blocklist for relocation, officer-only actions and equipment destruction."""
+    raw = str(value or "").strip()
+    normalized = normalize_label(raw)
+    combined = raw + " " + str(context or "")
+    blocked = {
+        "quit", "statelist", "globalrelocate", "relocationrules",
+        "nestdefense", "reset", "replace", "unequip", "getmaterials",
+    }
+    if normalized in blocked:
+        return True
+    # Only the Lure Trap unlock is blocked; active Lure Trap rally Join remains valid.
+    if normalized == "unlock" and re.search(r"(?:lure\s*trap.{0,32}unlock|unlock.{0,32}lure\s*trap)", combined, re.IGNORECASE):
+        return True
+    if (
+        normalized in {"start", "begin", "launch"}
+        and re.search(r"\bnest\s+defense\b", combined, re.IGNORECASE)
+    ):
+        return True
+    return False
+
+
 def is_monetization_blocked(value: str) -> bool:
-    normalized = normalize_label(value)
-    raw = str(value or "").casefold()
+    raw_value = str(value or "").strip()
+    if normalize_label(raw_value) in {normalize_label(item) for item in STANDARD_NAVIGATION_LABELS}:
+        return False
+    normalized = normalize_label(raw_value)
+    raw = raw_value.casefold()
+    spend_context = r"buy|purchase|spend|use|cost|confirm|speed\s*up"
     return (
         any(term in normalized for term in MONETIZATION_BLOCK_TERMS if term != "$")
         or "$" in raw
-        or "💎" in raw and bool(re.search(r"buy|purchase|spend|use|cost|confirm", raw))
-        or "diamond" in normalized and bool(re.search(r"buy|purchase|spend|use|cost|confirm", raw))
+        or is_svip_privilege_card_visible(raw)
+        or bool(re.search(r"(?:💎|diamond).{0,30}boost\s+output|boost\s+output.{0,30}(?:💎|diamond)", raw, re.IGNORECASE))
+        or "💎" in raw and bool(re.search(spend_context, raw))
+        or "diamond" in normalized and bool(re.search(spend_context, raw))
     )
 
 
@@ -475,7 +531,7 @@ def has_centered_monetization_modal(
     image_height: int,
     regions: list[dict[str, Any]],
 ) -> bool:
-    """Detect paid-action OCR evidence inside a centered modal, excluding HUD chrome."""
+    """Require corroborating purchase/pass evidence inside the central dialog zone."""
     modal_regions = [
         item for item in regions
         if region_is_in_centered_modal_zone(image_width, image_height, item)
@@ -483,20 +539,52 @@ def has_centered_monetization_modal(
     if not modal_regions:
         return False
     modal_text = " ".join(str(item.get("label") or "") for item in modal_regions)
-    return has_spend_hazard(modal_text, modal_regions)
+    normalized = normalize_label(modal_text)
+    labels = {normalize_label(str(item.get("label") or "")) for item in modal_regions}
+    explicit_spend_block = "spendblock" in labels
+    has_buy_action = bool(re.search(
+        r"\b(?:buy|purchase|confirm|subscribe|checkout|recharge|top[\s-]*up)\b",
+        modal_text, re.IGNORECASE,
+    ))
+    has_pass_offer = bool(re.search(
+        r"\b(?:pass|svip|monthly\s+card|weekly\s+card)\b",
+        modal_text, re.IGNORECASE,
+    ))
+    has_price_or_currency = (
+        "$" in modal_text or "💎" in modal_text
+        or bool(re.search(r"\b(?:diamond|diamonds|gems?|price|cost)\b", modal_text, re.I))
+    )
+    # A lone HUD/tab word such as "Pass", "Shop" or "War" is not a modal.
+    return bool(
+        explicit_spend_block
+        or (has_buy_action and has_price_or_currency)
+        or (has_pass_offer and has_buy_action)
+    )
+
+
+def _is_local_spend_marker(value: str) -> bool:
+    raw = str(value or "").strip()
+    normalized = normalize_label(raw)
+    if raw in {"$", "💎"} or normalized == "spendblock":
+        return True
+    return bool(re.search(
+        r"\b(?:buy|purchase|top[\s-]*up|diamond|diamonds|gem|gems)\b",
+        raw, re.IGNORECASE,
+    ))
 
 
 def _overlaps_hazard(
     candidate: dict[str, Any],
     regions: list[dict[str, Any]],
-    margin: int = 35,
+    margin: int = 25,
 ) -> bool:
+    """Only paid markers inside the target's own padded box count as local hazards."""
     left = int(candidate.get("left", 0))
     top = int(candidate.get("top", 0))
     right = left + int(candidate.get("width", 0))
     bottom = top + int(candidate.get("height", 0))
     for hazard in regions:
-        if str(hazard.get("label") or "") not in UNSAFE_EXPLORATION_LABELS:
+        if not _is_local_spend_marker(str(hazard.get("label") or "")):
             continue
         hazard_left = int(hazard.get("left", 0)) - margin
         hazard_top = int(hazard.get("top", 0)) - margin
@@ -518,11 +606,22 @@ def has_local_spend_hazard(
     regions: list[dict[str, Any]],
     target_region: dict[str, Any],
     *,
-    padding: int = 35,
+    padding: int = 25,
 ) -> bool:
     """Reject a target only when it overlaps a nearby paid control or a centered purchase modal."""
     return has_centered_monetization_modal(image_width, image_height, regions) or _overlaps_hazard(
         target_region, regions, margin=padding,
+    )
+
+
+def building_drawer_opener_region(
+    image_width: int,
+    image_height: int,
+    regions: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Find the left-side Build/Construct drawer control from live OCR."""
+    return safe_ocr_region(
+        image_width, image_height, regions, DRAWER_OPENERS,
     )
 
 

@@ -21,8 +21,62 @@ from app.runtime_worker import (
     parse_compact_amount,
     parse_upgrade_resource_requirements,
     building_upgrade_precheck,
+    routine_commander_gear_set,
+    parse_bazaar_transport_terms,
+    allocate_bazaar_transport,
+    honor_level_requirements_met,
 )
 from app.rotation_scheduler import RotationScheduler
+
+
+class BazaarAndHonorRequirementTests(unittest.TestCase):
+    def test_bazaar_transport_terms_require_explicit_cap_and_fee(self):
+        self.assertEqual(
+            parse_bazaar_transport_terms("Transport Cap: 2.5M\nTransport Fee: 5%"),
+            {"transport_cap": 2500000, "transport_fee_percent": 5.0},
+        )
+        self.assertEqual(
+            parse_bazaar_transport_terms("Transport Cap: 2.5M\nTransport Fee %: 5"),
+            {"transport_cap": 2500000, "transport_fee_percent": 5.0},
+        )
+        self.assertIsNone(parse_bazaar_transport_terms("Cap 2.5M\nFee 5%"))
+        self.assertIsNone(parse_bazaar_transport_terms("Transport Cap: 0\nTransport Fee: 5%"))
+        self.assertIsNone(parse_bazaar_transport_terms("Transport Cap: 2M\nTransport Fee: 105%"))
+
+    def test_bazaar_allocation_obeys_total_cap_and_fee_adjusted_reserve_floors(self):
+        balances = {"food": 1000, "leaf": 900, "water": 800, "fungus": 700}
+        floors = {"food": 500, "leaf": 500, "water": 600, "fungus": 600}
+        allocations = allocate_bazaar_transport(balances, floors, 600, 10)
+        self.assertEqual(allocations, {"food": 454, "leaf": 146, "water": 0, "fungus": 0})
+        self.assertLessEqual(sum(allocations.values()), 600)
+        for resource, amount in allocations.items():
+            self.assertGreaterEqual(balances[resource] - amount - int((amount * 10 + 99) // 100), floors[resource])
+        with self.assertRaises(ValueError):
+            allocate_bazaar_transport({**balances, "water": None}, floors, 600, 10)
+
+    def test_honor_level_requires_both_green_met_building_and_mark_of_honor_rows(self):
+        from PIL import Image
+        image = Image.new("RGB", (120, 100), (0, 0, 0))
+        image.putpixel((20, 20), (30, 180, 40))
+        image.putpixel((80, 20), (30, 180, 40))
+        inspection = {
+            "text": "Building Level 20/20\nMark of Honor 200/200",
+            "image": image,
+            "regions": [
+                {"label": "20/20", "left": 10, "top": 10, "width": 20, "height": 20},
+                {"label": "200/200", "left": 70, "top": 10, "width": 20, "height": 20},
+            ],
+        }
+        # Match the OCR value labels while keeping separate positions for the two requirements.
+        inspection["regions"][0]["label"] = "20/20"
+        inspection["regions"][1]["label"] = "200/200"
+        self.assertTrue(honor_level_requirements_met(inspection))
+        self.assertFalse(honor_level_requirements_met({**inspection, "text": "Building Level 2/20\nMark of Honor 200/200"}))
+        self.assertFalse(honor_level_requirements_met({**inspection, "text": "Building Level 20/20 (Not reached)\nMark of Honor 200/200"}))
+        red_image = Image.new("RGB", (120, 100), (0, 0, 0))
+        red_image.putpixel((20, 20), (200, 20, 20))
+        red_image.putpixel((80, 20), (30, 180, 40))
+        self.assertFalse(honor_level_requirements_met({**inspection, "image": red_image}))
 
 
 class DirectRuntimeSafetyTests(unittest.TestCase):
@@ -142,6 +196,70 @@ class DirectRuntimeSafetyTests(unittest.TestCase):
             with self.subTest(routine=key):
                 self.assertEqual(routine_talent_tree(key), "Combat")
         self.assertIsNone(routine_talent_tree("daily_login_rewards"))
+
+    def test_commander_gear_set_mapping_matches_four_requested_activity_groups(self):
+        self.assertEqual(routine_commander_gear_set("building_upgrading"), "Builder")
+        self.assertEqual(routine_commander_gear_set("research"), "Researcher")
+        self.assertEqual(routine_commander_gear_set("train_ants"), "Trainer")
+        for key in ("hunt_predator", "host_rally", "join_rally", "arena", "dark_cavern"):
+            self.assertEqual(routine_commander_gear_set(key), "Combat")
+        self.assertIsNone(routine_commander_gear_set("daily_login_rewards"))
+
+    def test_world_map_builtin_search_selects_target_level_and_green_search_before_fallback(self):
+        from PIL import Image
+        from app.runtime_worker import DirectADBExecutor
+
+        image = Image.new("RGB", (100, 100), (20, 20, 20))
+
+        class FakeSearchExecutor:
+            _search_world_map_target = DirectADBExecutor._search_world_map_target
+
+            def __init__(self):
+                self.index = 0
+                self.actions = []
+                self.screens = [
+                    {"text": "World Map", "regions": [{"label": "Magnifying Glass"}]},
+                    {"text": "Search Resource Level 1", "regions": [{"label": "Food"}]},
+                    {"text": "Food Level 1", "regions": [
+                        {"label": "Food"}, {"label": "+"}, {"label": "Search"},
+                    ]},
+                    {"text": "Food Level 2", "regions": [
+                        {"label": "Food"}, {"label": "+"}, {"label": "Search"},
+                    ]},
+                    {"text": "Empty Unoccupied Food Tile Level 2", "regions": [{"label": "Gather"}]},
+                ]
+
+            def _capture_inspection(self, *_args):
+                screen = self.screens[self.index]
+                return {**screen, "image": image, "fingerprint": str(self.index)}
+
+            def _best_region(self, inspection, labels):
+                for label in labels:
+                    for region in inspection.get("regions", []):
+                        if region.get("label") == label:
+                            return region
+                return None
+
+            def _tap_verified_region(self, _instance, _routine, _adb, _serial, _inspection, region, taps, _stop):
+                self.actions.append(region["label"])
+                taps.append({"label": region["label"]})
+                self.index += 1
+                return self._capture_inspection()
+
+            def _green_button_region(self, _inspection, _region):
+                return True
+
+        executor = FakeSearchExecutor()
+        taps = []
+        with patch("app.runtime_worker.record_execution_log"):
+            result = executor._search_world_map_target(
+                "test", "gather_resources",
+                {"resource_food_enabled": True, "preferred_tile_level": 2},
+                "adb", "emulator-5554", taps,
+            )
+        self.assertIsNotNone(result)
+        self.assertEqual(executor.actions, ["Magnifying Glass", "Food", "+", "Search"])
+        self.assertEqual(result["text"], "Empty Unoccupied Food Tile Level 2")
 
     def test_compact_upgrade_amount_parser_handles_kmb_and_rejects_ambiguous_values(self):
         self.assertEqual(parse_compact_amount("1.2K"), 1200)

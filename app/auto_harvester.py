@@ -5,6 +5,7 @@ import app.process_utils  # noqa: F401  # Install the Windows-wide silent Popen 
 
 import hashlib
 import json
+import logging
 import os
 import random
 import re
@@ -43,17 +44,21 @@ from .auto_explorer import (
     SAFE_NEST_HUD_TARGETS,
     UNSAFE_EXPLORATION_LABELS,
     anchor_to_pixel,
+    building_drawer_opener_region,
     building_drawer_visible,
     building_go_region,
     has_centered_monetization_modal,
     has_local_spend_hazard,
     has_red_notification_badge,
     is_monetization_blocked,
+    is_svip_privilege_card_visible,
     normalize_label,
     normalized_anchor,
     safe_ocr_region,
 )
 from .process_utils import run_hidden
+
+logger = logging.getLogger(__name__)
 
 CLICKABLE_LABELS = {
     "free": "Free",
@@ -63,6 +68,7 @@ CLICKABLE_LABELS = {
     "gather": "Gather",
     "search": "Search",
     "march": "March",
+    "explore": "Explore",
     "shield": "Shield",
     "heal": "Heal",
     "help": "Help",
@@ -127,9 +133,45 @@ EXACT_UI_LABELS = (
     *ARENA_RANK_TABS,
     *EVENT_CENTER_TABS,
     *EVENT_CENTER_NAMES,
-    "Event Center", "Quiz", "Hostile", "Irrelevant", "Symbiotic",
+    "Event Center", "Build", "Construct", "Manage Char.", "Manage Char", "Manage Characters",
+    "Quiz", "Hostile", "Irrelevant", "Symbiotic",
     "OK", "Checkbox", "Daily Reward", "Daily Challenge",
+    "Claim All", "Claim More", "Deployable", "Deploy", "Battle", "Start Battle",
+    "Stage 1", "Stage 2", "Stage 3", "Stage 4", "4x5", "Bug Flipper",
+    "Food Tussle", "Cookie", "Cookie Coordinates", "Attempts left", "MELEE",
+    "Preset 1", "Auto-Fill", "Steal", "Strike First", "Alliance Pts Reward",
+    "Dream Manor", "Free Discard", "Free Withdraw", "Free Refresh",
+    "Lucky Gold Egg", "Lucky Gold Egg Pass", "Wish Reward", "Hammers", "Hammer",
+    "Egg", "Gold Egg", "Skip Animation", "Aggression", "Daily Quest",
+    "Advanced Quest", "Quest", "Reward", "Keys", "Open", "Objective", "Rewards",
+    "Daily Quest", "Advanced Quest", "Quest", "Reward", "Rewards", "Daily Quests", "Objective", "Phase 1", "Phase 2", "Phase 3", "Phase 4", "Phase 5", "Phase 6", "Phase 7", "Phase 8", "Phase 9", "Phase 10", "Alliance Pts Reward", "Alliance Points Reward",
+
     "T1 Gear Upgrade Material", "5-min Speed ↑",
+    "Legacy", "Odyssey", "Common", "Exclusively", "Make",
+    "Resin Production", "Legacy Storage", "Auto", "Start",
+    "Produce", "Start Production", "Odyssey Reward",
+    "Foster Organ", "Foster 1x", "Foster Fruit", "Milestone 50",
+    "Milestone 100", "Milestone 200", "Milestone 300",
+    "Clear Cave", "Skip", "Attack", "Explore", "Dispatch", "NPC Army",
+    "Victory", "LOSE", "Tap to continue...", "Tap to continue",
+    "Deposit", "1-day (7%)", "7-day (7%)", "14-day (20%)", "30-day (50%)",
+    "Boost output (1-day)", "1 Boost output (1-day)",
+    "Commander Info", "Gear", "Gene", "Cell", "Totem", "Organ", "Builder",
+    "Researcher", "Trainer", "Combat", "Equip", "Apply", "Advance", "Reset",
+    "Replace", "Unequip", "Get Materials", "Required Materials",
+    "Specialized Ant", "Bag", "Aid", "Spore", "Spores", "Fruit", "Collect",
+    "Gift Center", "Login Box", "Login Gift", "Claimed", "Growth Weekly Pass",
+    "Ant Growth Supply", "Gardener", "Cell Weekly Pass", "Supply Monthly Card",
+    "Golden Monthly Pass", "Subscribe", "Silver Weekly Pass",
+    "VIP", "VIP Level", "Obtain Points", "VIP Points", "Use", "Buy Now",
+    "Exclusive VIP Pack", "Quit", "State List", "Global Relocate",
+    "Relocation Rules", "Nest Defense", "Lure Trap", "Unlock",
+    "Resource Boxes are automatically used during Auto Use", "Auto Use",
+    "Queen's Cavern", "Select All", "Magnifying Glass", "Predator",
+    "Predator Nest", "Search", "Level",
+    "Bazaar", "Transport Resources", "Transport Cap", "Transport Fee",
+    "Alliance Member", "Transport", "Transport Successful", "Transported",
+    "Amount", "Collect Larvae", "Honor Level", "Mark of Honor", "Not reached",
 )
 for _label in EXACT_UI_LABELS:
     CLICKABLE_LABELS[normalize_label(_label)] = _label
@@ -149,6 +191,13 @@ CLICKABLE_LABELS.update({
     "genepass": "Spend Block",
     "buyboxx1": "Spend Block",
     "499": "Spend Block",
+    "growthweeklypass": "Spend Block", "antgrowthsupply": "Spend Block",
+    "gardener": "Spend Block", "cellweeklypass": "Spend Block",
+    "supplymonthlycard": "Spend Block", "goldenmonthlypass": "Spend Block",
+    "silverweeklypass": "Spend Block", "exclusivevippack": "Spend Block",
+    "globalrelocate": "Spend Block", "statelist": "Spend Block",
+    "relocationrules": "Spend Block", "nestdefense": "Spend Block",
+    "q": "Q", "plus": "+", "minus": "-",
     "1000": "1,000",
     "2400": "2,400",
 })
@@ -206,8 +255,18 @@ for _milestone in DAILY_QUEST_MILESTONES:
 def canonical_button_label(value: str) -> str | None:
     raw = str(value or "").strip()
     normalized = re.sub(r"[^a-z0-9]", "", raw.casefold())
+    resource_price = re.fullmatch(
+        r"([0-9][0-9,.]*(?:\s*[KMB])?)\s*(Food|Leaf|Water|Fungus|Fungi)",
+        raw, re.IGNORECASE,
+    )
+    if resource_price:
+        return "Resource Price: " + resource_price.group(1).strip() + " " + resource_price.group(2).title()
+    if re.search(r"(?:💎|diamond).{0,30}boost\s+output|boost\s+output.{0,30}(?:💎|diamond)", raw, re.IGNORECASE):
+        return "Spend Block"
     if normalized in {"buybox", "buyboxx1"}:
         return "Buy Box"
+    if normalized in {"reset","replace","unequip","getmaterials","quit","statelist","globalrelocate","relocationrules","nestdefense"}:
+        return "Spend Block"
     if is_monetization_blocked(raw):
         return "Spend Block"
     # Preserve exact UI names even when a Daily Quest alias shares the same
@@ -705,18 +764,23 @@ class AutoHarvester:
         candidates = [root / "Tesseract-OCR" / "tesseract.exe" for root in roots]
         return next((str(path) for path in candidates if path.is_file()), None)
 
-    def _ocr_scan(self, image: Image.Image) -> tuple[list[dict[str, Any]], str, str]:
+    def _ocr_scan(self, image: Image.Image, *, include_words: bool = False):
+        def result(regions, full_text, status, words=None):
+            if include_words:
+                return regions, full_text, status, list(words or [])
+            return regions, full_text, status
+
         try:
             import pytesseract
             from pytesseract import Output
         except ImportError:
-            return [], "", "pytesseract_not_installed"
+            return result([], "", "pytesseract_not_installed")
 
         command = self._tesseract_command()
         if command:
             pytesseract.pytesseract.tesseract_cmd = command
         else:
-            return [], "", "tesseract_executable_not_found"
+            return result([], "", "tesseract_executable_not_found")
 
         try:
             # Ant Legion's stylized labels are small and low-contrast. OCR at 2x
@@ -735,7 +799,7 @@ class AutoHarvester:
                 output_type=Output.DICT,
             )
         except Exception as exc:
-            return [], "", f"ocr_unavailable: {str(exc)[:180]}"
+            return result([], "", f"ocr_unavailable: {str(exc)[:180]}")
 
         words: list[dict[str, Any]] = []
         grouped: dict[tuple[int, int, int], list[dict[str, Any]]] = {}
@@ -799,7 +863,7 @@ class AutoHarvester:
             add_detection(canonical_button_label(phrase), group)
 
         full_text = " ".join(item["text"] for item in words)
-        return detections, full_text, "available"
+        return result(detections, full_text, "available", words)
 
     def _ocr_regions(self, image: Image.Image) -> tuple[list[dict[str, Any]], str]:
         regions, _full_text, status = self._ocr_scan(image)
@@ -817,47 +881,37 @@ class AutoHarvester:
         except Exception as exc:
             raise RuntimeError("Captured screen image could not be decoded.") from exc
 
-        regions, full_text, ocr_status = self._ocr_scan(image)
+        regions, full_text, ocr_status, raw_regions = self._ocr_scan(image, include_words=True)
         for region in regions:
             region["template_score"] = self._template_score(instance_id, image, region)
         return {
             "image": image,
             "regions": regions,
+            "raw_regions": raw_regions[:500],
             "text": full_text,
             "ocr_status": ocr_status,
             "fingerprint": _fingerprint(image),
         }
 
     def _template_score(self, instance_id: str, image: Image.Image, region: dict[str, Any]) -> float | None:
-        from PIL import ImageChops, ImageOps, ImageStat
-
+        """Score harvested OCR crops with Vision 4.0 CLAHE edge pyramids."""
         label = str(region.get("label") or "")
         label_slug = re.sub(r"[^a-z0-9]+", "_", label.casefold()).strip("_")
         # Screen buckets are global, so templates must be reusable across emulator slots.
         templates = sorted(self.buttons_dir.glob(f"*_{label_slug}_*.png"))
         if not templates:
             return None
-        pad_x = max(8, int(region["width"] * 0.22))
-        pad_y = max(8, int(region["height"] * 0.35))
-        left = max(0, int(region["left"]) - pad_x)
-        top = max(0, int(region["top"]) - pad_y)
-        right = min(image.width, int(region["left"]) + int(region["width"]) + pad_x)
-        bottom = min(image.height, int(region["top"]) + int(region["height"]) + pad_y)
-        if right <= left or bottom <= top:
-            return None
-        live = image.crop((left, top, right, bottom)).convert("L")
-        live = ImageOps.fit(live, (64, 64), method=Image.Resampling.LANCZOS)
-        best = 0.0
+        from .vision_intelligence_v4 import multi_scale_pyramid_match
+        best = {"score": 0.0, "scale": None, "method": "Template", "path": None}
         for path in templates[-20:]:
-            try:
-                with Image.open(path) as opened:
-                    template = ImageOps.fit(opened.convert("L"), (64, 64), method=Image.Resampling.LANCZOS)
-                difference = ImageChops.difference(live, template)
-                score = 1.0 - (sum(ImageStat.Stat(difference).mean) / (255.0 * len(ImageStat.Stat(difference).mean)))
-                best = max(best, score)
-            except (OSError, ValueError):
-                continue
-        return round(best, 3) if templates else None
+            result = multi_scale_pyramid_match(image, region, path)
+            if float(result.get("score") or 0) > float(best["score"]):
+                best = {**result, "path": path.name}
+        if best.get("path"):
+            region["template_file"] = str(best["path"])
+            region["template_scale"] = best.get("scale")
+            region["template_method"] = "CLAHE edge pyramid"
+        return round(float(best["score"]), 4) if templates else None
 
     def _process_frame(
         self,
@@ -1169,15 +1223,54 @@ class AutoHarvester:
         if target not in EXPLORE_TARGETS and target not in COLONY_DRAWER_TARGETS:return None
         return safe_ocr_region(image.width,image.height,regions,(target,))
 
-    def _tap_explore_target(self,adb_path:str,serial:str,image:Image.Image,regions:list[dict[str,Any]],target:str)->bool:
-        region=building_go_region(image.width,image.height,regions,target) if target in BUILDING_EXPLORATION_TARGETS else self._safe_target_region(image,regions,target)
-        if region is None or has_local_spend_hazard(image.width,image.height,regions,region):return False
-        anchor=normalized_anchor(region,image.width,image.height)
-        if anchor is None:return False
-        x,y=anchor_to_pixel(anchor,image.width,image.height)
-        x=max(0,min(image.width-1,x+random.randint(-4,4)))
-        y=max(0,min(image.height-1,y+random.randint(-4,4)))
-        self._send_adb_input(adb_path,serial,"tap",str(x),str(y));return True
+    def _tap_explore_target(self, adb_path: str, serial: str, image: Image.Image,
+                            regions: list[dict[str, Any]], target: str) -> bool:
+        """Tap a building Go control with V4 interior geometry and scene prediction."""
+        from io import BytesIO
+        from .vision_intelligence_v4 import classify_semantic_scene, vision_intelligence_v4
+        region = (
+            building_go_region(image.width, image.height, regions, target)
+            if target in BUILDING_EXPLORATION_TARGETS
+            else self._safe_target_region(image, regions, target)
+        )
+        if region is None or has_local_spend_hazard(image.width, image.height, regions, region):
+            return False
+        source_scene = classify_semantic_scene(image, regions)["scene"]
+        expected = vision_intelligence_v4.expected_scene_for_action(
+            target, source_scene, explicit="same_scene",
+        )
+        safe = vision_intelligence_v4.safe_tap_point(
+            region, image.width, image.height, regions,
+            edge_inset=0.20, safety_buffer=30.0,
+        )
+        if not safe.get("safe"):
+            return False
+        x, y = int(safe["x"]), int(safe["y"])
+        vision_intelligence_v4.record_planned_transition(
+            "auto-explore:" + str(serial), target, source_scene, expected,
+        )
+        self._send_adb_input(adb_path, serial, "tap", str(x), str(y))
+        time.sleep(0.45)
+        try:
+            raw = self._capture_png(adb_path, serial)
+            with Image.open(BytesIO(raw)) as opened:
+                opened.load()
+                after_image = opened.convert("RGB")
+        except Exception as exc:
+            logger.warning(
+                "Auto-Explore stopped after %s because the post-tap frame could not be verified: %s",
+                target, type(exc).__name__,
+            )
+            return False
+        after_regions, after_text, _status = self._ocr_scan(after_image)
+        after_scene = vision_intelligence_v4.classify(
+            "auto-explore:" + str(serial), after_image, after_regions, after_text,
+        )
+        verification = vision_intelligence_v4.verify_transition(
+            expected, str(after_scene.get("scene") or "unknown"),
+            source_scene, float(after_scene.get("confidence") or 0),
+        )
+        return not verification.get("unexpected") and not verification.get("interruption")
 
     def _tap_exploration_region(
         self,
@@ -1201,20 +1294,53 @@ class AutoHarvester:
             return False
         if require_red_dot and not has_red_notification_badge(image, region):
             return False
-        anchor = normalized_anchor(region, image.width, image.height)
-        if anchor is None:
+        from .vision_intelligence_v4 import classify_semantic_scene, vision_intelligence_v4
+        source_scene = classify_semantic_scene(image, regions)["scene"]
+        explicit = "same_scene" if label in BUILDING_EXPLORATION_TARGETS else None
+        expected_scene = vision_intelligence_v4.expected_scene_for_action(
+            label, source_scene, explicit=explicit,
+        )
+        safe = vision_intelligence_v4.safe_tap_point(
+            region, image.width, image.height, regions,
+            edge_inset=0.20, safety_buffer=30.0,
+        )
+        if not safe.get("safe"):
             return False
         before = _fingerprint(image)
-        x, y = anchor_to_pixel(anchor, image.width, image.height)
+        x, y = int(safe["x"]), int(safe["y"])
+        vision_intelligence_v4.record_planned_transition(
+            worker.instance_id, label, source_scene, expected_scene,
+        )
         self._send_adb_input(
             worker.adb_path, worker.adb_serial, "tap", str(x), str(y),
         )
         time.sleep(.7)
         after_image, after_regions, _saved = self._capture_exploration_frame(worker)
-        changed = _fingerprint(after_image) != before
-        return (changed or not require_transition) and not has_centered_monetization_modal(
-            after_image.width, after_image.height, after_regions,
+        after_scene = classify_semantic_scene(after_image, after_regions)
+        transition = vision_intelligence_v4.verify_transition(
+            expected_scene, str(after_scene.get("scene") or "unknown"),
+            source_scene, float(after_scene.get("confidence") or 0),
         )
+        if transition.get("interruption") or (
+            transition.get("unexpected")
+            and (require_transition or not transition.get("uncertain"))
+        ):
+            message = (
+                f"Auto-Explore stopped after {label}: expected {expected_scene}, "
+                f"observed {after_scene.get('scene')}; no further tap was issued."
+            )
+            try:
+                record_execution_log(
+                    worker.instance_id, "Vision Intelligence 4.0", "WARN", message,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Could not persist Vision Intelligence 4.0 stop record: %s",
+                    type(exc).__name__,
+                )
+            return False
+        changed = _fingerprint(after_image) != before
+        return (changed or not require_transition)
 
     def _navigate_exploration_path(
         self,
@@ -1274,7 +1400,7 @@ class AutoHarvester:
     def _open_building_drawer(self,worker:_ExplorationWorker)->bool:
         image,regions,_saved=self._capture_exploration_frame(worker)
         if building_drawer_visible(image.width,image.height,regions):return True
-        opener=safe_ocr_region(image.width,image.height,regions,DRAWER_OPENERS)
+        opener=building_drawer_opener_region(image.width,image.height,regions)
         if opener is None:opener=building_go_region(image.width,image.height,regions,"Queen")
         if opener is None:return False
         anchor=normalized_anchor(opener,image.width,image.height)
@@ -1349,7 +1475,39 @@ class AutoHarvester:
                 image = opened.convert("RGB")
         except Exception as exc:
             raise RuntimeError("Captured exploration screen could not be decoded.") from exc
-        regions, _full_text, ocr_status = self._ocr_scan(image)
+        regions, full_text, ocr_status = self._ocr_scan(image)
+        if is_svip_privilege_card_visible(full_text):
+            close = max(
+                (item for item in regions
+                 if str(item.get("label") or "") == "Close X"
+                 and float(item.get("confidence") or 0) >= 70.0),
+                key=lambda item: float(item.get("confidence") or 0),
+                default=None,
+            )
+            if close is None:
+                record_execution_log(worker.instance_id, "Monetization Guard", "WARN",
+                    "SVIP Privilege Card detected in Auto-Explore without a verified Close X; navigation stopped.")
+                raise RuntimeError("SVIP Privilege Card detected; no OCR-confirmed Close X was available.")
+            anchor = normalized_anchor(close, image.width, image.height)
+            if anchor is None:
+                raise RuntimeError("SVIP Privilege Card Close X did not have a valid OCR tap anchor.")
+            x, y = anchor_to_pixel(anchor, image.width, image.height)
+            self._send_adb_input(worker.adb_path, worker.adb_serial, "tap", str(x), str(y))
+            time.sleep(0.35)
+            png = self._capture_png(worker.adb_path, worker.adb_serial)
+            try:
+                with Image.open(BytesIO(png)) as opened:
+                    opened.load()
+                    image = opened.convert("RGB")
+            except Exception as exc:
+                raise RuntimeError("Screen could not be decoded after closing the SVIP card.") from exc
+            regions, full_text, ocr_status = self._ocr_scan(image)
+            if is_svip_privilege_card_visible(full_text):
+                record_execution_log(worker.instance_id, "Monetization Guard", "WARN",
+                    "SVIP Privilege Card remained visible after Close X; Auto-Explore stopped.")
+                raise RuntimeError("SVIP Privilege Card remained visible after Close X.")
+            record_execution_log(worker.instance_id, "Monetization Guard", "SUCCESS",
+                "Closed SVIP Privilege Card using its OCR-confirmed Close X only.")
         saved = self._process_frame(
             worker.instance_id, png, regions_override=regions,
             ocr_status_override=ocr_status,

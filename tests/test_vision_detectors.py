@@ -4,7 +4,9 @@ from PIL import Image, ImageDraw
 
 from app.vision_detectors import (
     detect_green_actions, detect_incoming_attack_border, detect_occupied_tiles,
+    detect_pheromone_map_pins, detect_event_card_grid, detect_event_tile_regions,
     detect_red_dots, region_is_in_centered_modal_zone, tile_is_unoccupied,
+    detect_pet_food_bag_badges, detect_society_simulation_cells,
 )
 
 
@@ -17,6 +19,80 @@ class VisionDetectorTests(unittest.TestCase):
         self.assertFalse(region_is_in_centered_modal_zone(960, 540, topbar))
         self.assertFalse(region_is_in_centered_modal_zone(960, 540, side_event))
         self.assertFalse(region_is_in_centered_modal_zone(0, 540, centered))
+
+    def test_pheromone_pin_detector_finds_blue_and_purple_circular_map_pins(self):
+        image = Image.new("RGB", (640, 360), (20, 25, 35))
+        draw = ImageDraw.Draw(image)
+        draw.ellipse((280, 175, 310, 205), fill=(40, 110, 230))
+        draw.ellipse((390, 220, 420, 250), fill=(170, 60, 220))
+        pins = detect_pheromone_map_pins(image)
+        self.assertEqual({item["color"] for item in pins}, {"blue", "purple"})
+        self.assertTrue(all(item["kind"] == "pheromone_map_pin" for item in pins))
+
+    def test_pheromone_pin_detector_ignores_info_and_level_hud_overlays(self):
+        image = Image.new("RGB", (640, 360), (20, 25, 35))
+        draw = ImageDraw.Draw(image)
+        draw.ellipse((280, 175, 310, 205), fill=(40, 110, 230))
+        draw.ellipse((590, 12, 620, 42), fill=(40, 110, 230))
+        draw.ellipse((30, 320, 60, 350), fill=(170, 60, 220))
+        pins = detect_pheromone_map_pins(image)
+        self.assertEqual(len(pins), 1)
+        self.assertGreater(pins[0]["center_x"], 100)
+        self.assertLess(pins[0]["center_x"], 500)
+
+    def test_event_card_detector_requires_an_exact_4x5_rectangle_grid(self):
+        image = Image.new("RGB", (640, 700), (20, 25, 35))
+        draw = ImageDraw.Draw(image)
+        for row in range(5):
+            for col in range(4):
+                left = 70 + col * 130
+                top = 35 + row * 95
+                draw.rounded_rectangle((left, top, left + 82, top + 62), radius=5, outline=(230, 230, 230), width=3)
+        cells = detect_event_card_grid(image, rows=5, columns=4)
+        self.assertEqual(len(cells), 20)
+        tiles = detect_event_tile_regions(image)
+        self.assertGreaterEqual(len(tiles), 20)
+
+    def test_pet_food_badge_detector_finds_only_lower_strip_owned_pet_badges(self):
+        image = Image.new("RGB", (640, 720), (18, 24, 34))
+        draw = ImageDraw.Draw(image)
+        draw.ellipse((90, 620, 120, 646), fill=(18, 82, 240))
+        draw.ellipse((260, 620, 290, 646), fill=(18, 82, 240))
+        draw.ellipse((590, 620, 620, 646), fill=(18, 82, 240))  # locked far-right slot
+        draw.ellipse((400, 90, 430, 120), fill=(18, 82, 240))   # non-pet HUD icon
+        badges = detect_pet_food_bag_badges(image)
+        self.assertEqual(len(badges), 2)
+        self.assertTrue(all(item["kind"] == "pet_food_bag_badge" for item in badges))
+        self.assertTrue(all(item["label"] == "Pet Food Bag Badge" for item in badges))
+        self.assertTrue(all(item["center_y"] > 500 for item in badges))
+        self.assertTrue(all(item["center_x"] < 565 for item in badges))
+
+    def test_society_simulation_detector_returns_exact_7_by_9_cells_and_tile_signatures(self):
+        image = Image.new("RGB", (900, 700), (22, 28, 35))
+        draw = ImageDraw.Draw(image)
+        bounds = {"left": 20, "top": 35, "width": 855, "height": 630}
+        cell_w = bounds["width"] / 9
+        cell_h = bounds["height"] / 7
+        pattern = [
+            (235, 80, 45), (32, 185, 210), (210, 190, 42),
+            (80, 200, 90), (180, 70, 210), (34, 120, 230),
+        ]
+        for row, column in ((0, 0), (0, 1)):
+            left = bounds["left"] + round(column * cell_w)
+            top = bounds["top"] + round(row * cell_h)
+            right = bounds["left"] + round((column + 1) * cell_w)
+            bottom = bounds["top"] + round((row + 1) * cell_h)
+            draw.rectangle((left + 8, top + 8, right - 8, bottom - 8), fill=(28, 34, 43))
+            for index, color in enumerate(pattern):
+                x1 = left + 15 + index * 11
+                draw.rectangle((x1, top + 18, x1 + 7, bottom - 18), fill=color)
+        cells = detect_society_simulation_cells(image, bounds)
+        self.assertEqual(len(cells), 63)
+        occupied = [cell for cell in cells if cell["occupied"]]
+        self.assertEqual({(cell["row"], cell["column"]) for cell in occupied},
+                         {(0, 0), (0, 1)})
+        self.assertEqual(occupied[0]["signature"], occupied[1]["signature"])
+        self.assertIsNone(next(cell for cell in cells if cell["row"] == 3 and cell["column"] == 4)["signature"])
 
     def test_red_dot_detector_finds_badge_without_text(self):
         image = Image.new("RGB", (640, 360), (20, 25, 35))

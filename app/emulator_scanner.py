@@ -571,7 +571,7 @@ def _adb_port_from_serial(serial: str | None) -> int | None:
     """Extract the host-side port represented by a confirmed ADB serial."""
     if not serial:
         return None
-    tcp = re.fullmatch(r"127\.0\.0\.1:(\d{1,5})", str(serial))
+    tcp = re.fullmatch(r"(?:127\.0\.0\.1|localhost):(\d{1,5})", str(serial), re.IGNORECASE)
     emulator = re.fullmatch(r"emulator-(\d{1,5})", str(serial))
     raw = tcp.group(1) if tcp else (
         str(int(emulator.group(1)) + 1) if emulator else None

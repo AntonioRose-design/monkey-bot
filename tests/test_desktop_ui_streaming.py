@@ -1,3 +1,4 @@
+import json
 import unittest
 from pathlib import Path
 
@@ -52,6 +53,58 @@ class DesktopStreamingUiTests(unittest.TestCase):
             "target_main_nest_coords",
         ):
             self.assertIn(value,source)
+
+    def test_commander_gear_switch_checkbox_is_only_exposed_in_commander_info(self):
+        source=(Path(__file__).resolve().parents[1]/"app"/"static"/"index.html").read_text(encoding="utf-8")
+        self.assertIn("auto_switch_commander_gear", source)
+        self.assertIn("Auto-Switch Commander Gear Set by Task", source)
+        self.assertIn("routine.routine_key==='talents'&&key==='auto_switch_commander_gear')return ''", source)
+
+    def test_locked_option_suffix_is_normalized_to_exactly_one_badge(self):
+        source=(Path(__file__).resolve().parents[1]/"app"/"static"/"index.html").read_text(encoding="utf-8")
+        self.assertIn("rawLabel.replace(/(?:\\s*•\\s*LOCKED)+\\s*$/i,'')+' • LOCKED'", source)
+        self.assertIn("const locked=lockedOptions.has(key)", source)
+
+    def test_whats_new_lists_all_seven_rotating_event_modules_from_release_feed(self):
+        root = Path(__file__).resolve().parents[1]
+        source = (root / "app" / "static" / "index.html").read_text(encoding="utf-8")
+        notes = json.loads((root / "data" / "release_notes.json").read_text(encoding="utf-8"))
+        event_card = next(
+            card for card in notes["cards"]
+            if card["title"] == "Regular & Holiday Event Center Suite"
+        )
+        self.assertIn('id="whatsNewGrid"', source)
+        self.assertIn("api('/api/release-notes'", source)
+        self.assertIn("function renderWhatsNew(feed)", source)
+        self.assertNotIn("ROTATING EVENT CENTER", source)
+        for name in (
+            "Bug Flipper", "Dream Manor", "Lucky Gold Egg", "Aggression",
+            "Food Tussle", "Specialized Ant Operation", "Strike First",
+        ):
+            self.assertIn(name, event_card["description"])
+
+    def test_matrix_event_center_checkbox_labels_are_all_visible_and_individually_configurable(self):
+        root = Path(__file__).resolve().parents[1]
+        source = (root / "app" / "static" / "index.html").read_text(encoding="utf-8")
+        notes = json.loads((root / "data" / "release_notes.json").read_text(encoding="utf-8"))
+        for key, label in (
+            ("specialized_ant_operation_enabled", "Specialized Ant Operation (Free 5/5 Boss + Personal)"),
+            ("bug_flipper_enabled", "Bug Flipper (Stages 1–4 Auto-Solver)"),
+            ("food_tussle_enabled", "Food Tussle (Cookie Steal 5x — MELEE Preset)"),
+            ("strike_first_enabled", "Strike First (Alliance Pts Reward Phases 1–10)"),
+            ("dream_manor_enabled", "Dream Manor (Free 5/5 Triple-Match Solver)"),
+            ("lucky_gold_egg_pass_enabled", "Lucky Gold Egg + Pass (Free Hammers & Claims)"),
+            ("aggression_enabled", "Aggression (Quest + Reward Claim All & Free Keys)"),
+        ):
+            self.assertIn(key, source)
+            self.assertIn(label, source)
+        catalog = (root / "app" / "automation.py").read_text(encoding="utf-8")
+        self.assertIn('"Regular & Holiday Events"', catalog)
+        self.assertIn('"Regular & Holiday Events (Event Center)"', catalog)
+        event_card = next(card for card in notes["cards"] if card["title"] == "Regular & Holiday Event Center Suite")
+        self.assertIn("individually selectable Matrix checkboxes", event_card["description"])
+        beast_card = next(card for card in notes["cards"] if card["category"] == "BEAST DEN")
+        self.assertIn("Matrix routine", beast_card["description"])
 
     def test_manual_scroll_pauses_auto_scroll_and_bottom_reenables_it(self):
         source = (Path(__file__).resolve().parents[1] / "app" / "static" / "index.html").read_text(encoding="utf-8")

@@ -8,7 +8,8 @@ from __future__ import annotations
 import re
 import subprocess
 import time
-from typing import Any
+from pathlib import Path
+from typing import Any, Callable
 from uuid import NAMESPACE_URL, uuid5
 
 from .process_utils import run_hidden
@@ -198,9 +199,18 @@ def parse_character_cards(data: dict[str, Any], width: int, height: int, image=N
 class CharacterSwitcher:
     """OCR-first LDPlayer controller for Ant Legion's Manage Char. screen."""
 
-    def __init__(self, sleeper=time.sleep, confidence_floor: float = 72.0):
+    def __init__(
+        self,
+        sleeper=time.sleep,
+        confidence_floor: float = 72.0,
+        *,
+        template_dir: str | Path | None = None,
+        template_scorer: Callable[[Any, dict[str, Any], list[Path]], float | None] | None = None,
+    ):
         self._sleep = sleeper
         self.confidence_floor = float(confidence_floor)
+        self.template_dir = Path(template_dir).expanduser() if template_dir else None
+        self._template_scorer = template_scorer
 
     @staticmethod
     def _adb(adb_path: str, adb_serial: str, *args: str, timeout: int = 12):
@@ -250,14 +260,17 @@ class CharacterSwitcher:
         except Exception as exc:
             raise RuntimeError(f"Character OCR could not inspect the live screen: {str(exc)[:180]}") from exc
 
-    def _tap_line(self, adb_path: str, adb_serial: str, inspection: dict, line: dict, action: str) -> dict:
+    def _tap_line(
+        self, adb_path: str, adb_serial: str, inspection: dict, line: dict,
+        action: str, *, settle_seconds: float = 0.65,
+    ) -> dict:
         if float(line.get("confidence") or 0) < self.confidence_floor:
             raise RuntimeError(f"{action} stopped: OCR confidence was below the safety threshold.")
         image = inspection["image"]
         x = max(0, min(image.width - 1, int(line["left"]) + int(line["width"]) // 2))
         y = max(0, min(image.height - 1, int(line["top"]) + int(line["height"]) // 2))
         self._adb(adb_path, adb_serial, "shell", "input", "tap", str(x), str(y), timeout=8)
-        self._sleep(0.65)
+        self._sleep(max(0.0, float(settle_seconds)))
         return self._capture("character-switch", adb_path, adb_serial)
 
     def _exact_line(self, inspection: dict, labels: tuple[str, ...]) -> dict:
@@ -272,6 +285,335 @@ class CharacterSwitcher:
                 f"Character navigation stopped: expected one unambiguous OCR control ({', '.join(labels)}), found {len(matches)}."
             )
         return matches[0]
+
+    def _manage_char_ocr_region(self, inspection: dict) -> dict[str, Any] | None:
+        """Match common Manage Char OCR variants, including two nearby partial tokens."""
+        lines = [
+            line for line in inspection.get("lines", [])
+            if float(line.get("confidence") or 0) >= self.confidence_floor
+        ]
+        exact_labels = {"managechar", "managecharacter", "managecharacters"}
+        exact = [line for line in lines if _norm(str(line.get("text") or "")) in exact_labels]
+        if len(exact) > 1:
+            raise RuntimeError(
+                "Character navigation stopped: expected one unambiguous Manage Char. control, "
+                f"found {len(exact)} exact OCR matches."
+            )
+        if exact:
+            return dict(exact[0])
+
+        manage_tokens = [line for line in lines if _norm(str(line.get("text") or "")) == "manage"]
+        character_tokens = [
+            line for line in lines
+            if _norm(str(line.get("text") or "")) in {"char", "character", "characters"}
+        ]
+        image = inspection.get("image")
+        image_width = int(getattr(image, "width", 0) or 0)
+        image_height = int(getattr(image, "height", 0) or 0)
+        pairs: list[dict[str, Any]] = []
+        for manage in manage_tokens:
+            for character in character_tokens:
+                ml, mt = int(manage.get("left", 0)), int(manage.get("top", 0))
+                mw, mh = int(manage.get("width", 0)), int(manage.get("height", 0))
+                cl, ct = int(character.get("left", 0)), int(character.get("top", 0))
+                cw, ch = int(character.get("width", 0)), int(character.get("height", 0))
+                mcx, mcy = ml + mw / 2, mt + mh / 2
+                ccx, ccy = cl + cw / 2, ct + ch / 2
+                horizontal_gap = max(0, max(ml, cl) - min(ml + mw, cl + cw))
+                vertical_gap = max(0, max(mt, ct) - min(mt + mh, ct + ch))
+                max_horizontal_gap = max(36, round(image_width * 0.10))
+                max_vertical_gap = max(30, round(image_height * 0.075))
+                if (
+                    abs(mcx - ccx) > max(48, round(image_width * 0.18))
+                    or abs(mcy - ccy) > max(38, round(image_height * 0.12))
+                    or horizontal_gap > max_horizontal_gap
+                    or vertical_gap > max_vertical_gap
+                ):
+                    continue
+                left, top = min(ml, cl), min(mt, ct)
+                right, bottom = max(ml + mw, cl + cw), max(mt + mh, ct + ch)
+                pairs.append({
+                    "text": "Manage " + str(character.get("text") or "Char"),
+                    "confidence": min(
+                        float(manage.get("confidence") or 0),
+                        float(character.get("confidence") or 0),
+                    ),
+                    "left": left, "top": top,
+                    "width": max(1, right-left), "height": max(1, bottom-top),
+                })
+        if len(pairs) > 1:
+            raise RuntimeError(
+                "Character navigation stopped: Manage and Char/Character OCR tokens "
+                f"formed {len(pairs)} possible controls."
+            )
+        return pairs[0] if pairs else None
+
+    def _harvested_templates(self, label: str) -> list[Path]:
+        """Return safe, recent harvested templates for one normalized control label."""
+        template_dir = self.template_dir
+        if template_dir is None:
+            try:
+                from .auto_harvester import AutoHarvester
+                template_dir = AutoHarvester().buttons_dir
+            except Exception:
+                return []
+        if not template_dir.is_dir() or template_dir.is_symlink():
+            return []
+        slug = re.sub(r"[^a-z0-9]+", "_", label.casefold()).strip("_")
+        root = template_dir.resolve()
+        return sorted(
+            path for path in template_dir.glob(f"*_{slug}_*.png")
+            if path.is_file() and not path.is_symlink() and path.resolve().parent == root
+        )[-20:]
+
+    def _template_control(
+        self,
+        inspection: dict,
+        label: str,
+        candidates: list[dict[str, Any]],
+    ) -> dict[str, Any] | None:
+        """Find one unambiguous Vision 4.0 template match among candidate icon anchors."""
+        image = inspection.get("image")
+        if image is None or image.width < 160 or image.height < 160:
+            return None
+        templates = self._harvested_templates(label)
+        if not templates:
+            return None
+
+        scored: list[tuple[float, dict[str, Any]]] = []
+        for candidate in candidates:
+            region = {**candidate, "label": label, "confidence": 0.0}
+            try:
+                if self._template_scorer is not None:
+                    score = self._template_scorer(image, region, templates)
+                    template_path = None
+                else:
+                    from .vision_intelligence_v4 import multi_scale_pyramid_match
+                    best = {"score": 0.0, "path": None}
+                    for path in templates:
+                        match = multi_scale_pyramid_match(image, region, path)
+                        if float(match.get("score") or 0.0) > float(best["score"]):
+                            best = {**match, "path": path.name}
+                    score = best["score"]
+                    template_path = best["path"]
+                if score is None:
+                    continue
+                score = float(score)
+            except (OSError, TypeError, ValueError, RuntimeError):
+                continue
+            region["template_score"] = round(score, 4)
+            region["confidence"] = round(score * 100.0, 2)
+            if template_path:
+                region["template_file"] = str(template_path)
+                region["template_method"] = "CLAHE edge pyramid"
+            scored.append((score, region))
+
+        scored.sort(key=lambda item: item[0], reverse=True)
+        if not scored or scored[0][0] < 0.80:
+            return None
+        if len(scored) > 1 and scored[0][0] - scored[1][0] < 0.055:
+            return None
+        return scored[0][1]
+
+    @staticmethod
+    def _candidate_at_anchor(
+        image,
+        label: str,
+        x_pct: float,
+        y_pct: float,
+        *,
+        width_pct: float = 0.12,
+        height_pct: float = 0.08,
+    ) -> dict[str, Any]:
+        width = max(18, round(image.width * width_pct))
+        height = max(14, round(image.height * height_pct))
+        center_x = round(image.width * x_pct)
+        center_y = round(image.height * y_pct)
+        left = max(0, min(image.width - width, center_x - width // 2))
+        top = max(0, min(image.height - height, center_y - height // 2))
+        return {
+            "label": label, "left": left, "top": top,
+            "width": width, "height": height,
+        }
+
+    def _more_control(self, inspection: dict) -> dict[str, Any]:
+        """Resolve the Nest HUD More control by OCR, Vision 4.0 template, then HUD anchor."""
+        matches = [
+            line for line in inspection.get("lines", [])
+            if _norm(str(line.get("text") or "")) == "more"
+            and float(line.get("confidence") or 0) >= self.confidence_floor
+        ]
+        if len(matches) > 1:
+            raise RuntimeError(
+                "Character navigation stopped: expected one unambiguous More control, "
+                f"found {len(matches)} OCR matches."
+            )
+        if matches:
+            return dict(matches[0])
+
+        image = inspection.get("image")
+        if image is None or image.width < 160 or image.height < 160:
+            raise RuntimeError("Character navigation stopped: no valid Nest HUD image for the More icon.")
+        candidate = self._candidate_at_anchor(
+            image, "More", 0.935, 0.955, width_pct=0.12, height_pct=0.10,
+        )
+        matched = self._template_control(inspection, "More", [candidate])
+        if matched is not None:
+            return matched
+
+        # The icon is a fixed navigation affordance on the verified Nest HUD.
+        # Use a two-pixel target so _tap_line's center is exactly the specified anchor.
+        x = max(0, min(image.width - 2, round(image.width * 0.935)))
+        y = max(0, min(image.height - 2, round(image.height * 0.955)))
+        return {
+            "text": "More", "label": "More", "confidence": 100.0,
+            "left": x - (x > 0), "top": y - (y > 0),
+            "width": 2, "height": 2, "match_method": "fixed_nest_hud_anchor",
+        }
+
+    def _settings_control(self, inspection: dict) -> dict[str, Any]:
+        """Verify the More drawer exposes Settings before its control can be tapped."""
+        matches = [
+            line for line in inspection.get("lines", [])
+            if _norm(str(line.get("text") or "")) == "settings"
+            and float(line.get("confidence") or 0) >= self.confidence_floor
+        ]
+        if len(matches) > 1:
+            raise RuntimeError(
+                "Character navigation stopped: expected one unambiguous Settings control, "
+                f"found {len(matches)} OCR matches."
+            )
+        if matches:
+            return dict(matches[0])
+
+        image = inspection.get("image")
+        if image is not None and image.width >= 160 and image.height >= 160:
+            candidates = [
+                self._candidate_at_anchor(
+                    image, "Settings", x, y,
+                    width_pct=0.12, height_pct=0.07,
+                )
+                for y in (0.18, 0.35, 0.52, 0.69, 0.86)
+                for x in (0.10, 0.30, 0.50, 0.70, 0.90)
+            ]
+            matched = self._template_control(inspection, "Settings", candidates)
+            if matched is not None:
+                return matched
+        raise RuntimeError(
+            "Character navigation stopped: the More drawer did not expose one verified "
+            "Settings control by OCR or harvested Vision 4.0 icon template."
+        )
+
+    def _manage_char_template_region(self, inspection: dict) -> dict[str, Any] | None:
+        """Fallback to harvested Manage Char templates within the Settings tile grid."""
+        image = inspection.get("image")
+        if image is None or image.width < 160 or image.height < 160:
+            return None
+        settings_headers = [
+            line for line in inspection.get("lines", [])
+            if _norm(str(line.get("text") or "")) == "settings"
+            and float(line.get("confidence") or 0) >= 45.0
+            and int(line.get("top", 0)) <= image.height * 0.42
+        ]
+        if not settings_headers:
+            return None
+        # The Settings title is the proportional anchor for the menu's tile grid.
+        settings_header = min(settings_headers, key=lambda item: int(item.get("top", 0)))
+        content_top = max(
+            round(image.height * 0.13),
+            int(settings_header.get("top", 0)) + int(settings_header.get("height", 0)) + round(image.height * 0.025),
+        )
+        content_bottom = round(image.height * 0.94)
+        if content_bottom - content_top < image.height * 0.25:
+            return None
+
+        template_dir = self.template_dir
+        if template_dir is None:
+            try:
+                from .auto_harvester import AutoHarvester
+                template_dir = AutoHarvester().buttons_dir
+            except Exception:
+                return None
+        if not template_dir.is_dir() or template_dir.is_symlink():
+            return None
+        templates = sorted({
+            *template_dir.glob("*manage_char*.png"),
+            *template_dir.glob("*manage_character*.png"),
+        })[-20:]
+        if not templates:
+            return None
+
+        from PIL import ImageChops, ImageOps, ImageStat
+        from .vision_intelligence_v3 import perceptual_dhash
+
+        scored: list[tuple[float, dict[str, Any]]] = []
+        for columns in (3, 4, 2):
+            cell_width = image.width / columns
+            for rows in (3, 4, 5):
+                cell_height = (content_bottom - content_top) / rows
+                for row in range(rows):
+                    for column in range(columns):
+                        left = round(column * cell_width + cell_width * 0.19)
+                        top = round(content_top + row * cell_height + cell_height * 0.56)
+                        width = max(28, round(cell_width * 0.62))
+                        height = max(16, round(cell_height * 0.24))
+                        region = {
+                            "label": "Manage Char.", "left": left, "top": top,
+                            "width": min(width, image.width-left),
+                            "height": min(height, image.height-top),
+                        }
+                        if region["width"] < 12 or region["height"] < 10:
+                            continue
+                        if self._template_scorer is not None:
+                            score = self._template_scorer(image, region, templates)
+                        else:
+                            pad_x = max(8, int(region["width"] * 0.22))
+                            pad_y = max(8, int(region["height"] * 0.35))
+                            crop = image.crop((
+                                max(0, left-pad_x), max(0, top-pad_y),
+                                min(image.width, left+region["width"]+pad_x),
+                                min(image.height, top+region["height"]+pad_y),
+                            )).convert("L")
+                            live = ImageOps.fit(crop, (64, 64), method=Image.Resampling.LANCZOS)
+                            score = 0.0
+                            for template_path in templates:
+                                try:
+                                    with Image.open(template_path) as opened:
+                                        template = ImageOps.fit(
+                                            opened.convert("L"), (64, 64),
+                                            method=Image.Resampling.LANCZOS,
+                                        )
+                                    difference = ImageChops.difference(live, template)
+                                    means = ImageStat.Stat(difference).mean
+                                    pixel_score = 1.0 - sum(means) / (255.0 * len(means))
+                                    live_hash = int(perceptual_dhash(live), 16)
+                                    template_hash = int(perceptual_dhash(template), 16)
+                                    hash_score = 1.0 - (live_hash ^ template_hash).bit_count() / 64.0
+                                    score = max(score, 0.72 * pixel_score + 0.28 * hash_score)
+                                except (OSError, ValueError):
+                                    continue
+                        if score is not None:
+                            region["confidence"] = round(float(score) * 100.0, 2)
+                            region["template_score"] = round(float(score), 4)
+                            scored.append((float(score), region))
+        scored.sort(key=lambda item: item[0], reverse=True)
+        if not scored or scored[0][0] < 0.80:
+            return None
+        if len(scored) > 1 and scored[0][0] - scored[1][0] < 0.055:
+            return None
+        return scored[0][1]
+
+    def _manage_char_control(self, inspection: dict) -> dict[str, Any]:
+        control = self._manage_char_ocr_region(inspection)
+        if control is not None:
+            return control
+        control = self._manage_char_template_region(inspection)
+        if control is not None:
+            return control
+        raise RuntimeError(
+            "Character navigation stopped: expected one unambiguous OCR or harvested-template "
+            "control (Manage Char., Manage Char, Manage + Char/Character), found 0."
+        )
 
     def _looks_like_hud(self, inspection: dict) -> bool:
         labels = {_norm(line["text"]) for line in inspection.get("lines", [])}
@@ -295,11 +637,17 @@ class CharacterSwitcher:
         inspection = self._capture("character-switch", adb_path, adb_serial)
         if not self._looks_like_hud(inspection):
             inspection = self._return_to_hud(adb_path, adb_serial)
-        more = self._exact_line(inspection, ("More",))
-        inspection = self._tap_line(adb_path, adb_serial, inspection, more, "More")
-        settings = self._exact_line(inspection, ("Settings",))
-        inspection = self._tap_line(adb_path, adb_serial, inspection, settings, "Settings")
-        manage = self._exact_line(inspection, ("Manage Char.", "Manage Char"))
+        more = self._more_control(inspection)
+        inspection = self._tap_line(
+            adb_path, adb_serial, inspection, more, "More", settle_seconds=1.0,
+        )
+        # Do not assume the icon tap opened the drawer: Settings must now be
+        # visible through OCR or a sufficiently strong harvested icon match.
+        settings = self._settings_control(inspection)
+        inspection = self._tap_line(
+            adb_path, adb_serial, inspection, settings, "Settings", settle_seconds=1.0,
+        )
+        manage = self._manage_char_control(inspection)
         inspection = self._tap_line(adb_path, adb_serial, inspection, manage, "Manage Char.")
         if not any(_norm(line["text"]) in {"newcharacter", "queenlevel"} or _state_number(line["text"])
                    for line in inspection["lines"]):

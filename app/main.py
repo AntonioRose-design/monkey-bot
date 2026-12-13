@@ -36,6 +36,11 @@ from .rotation_scheduler import rotation_scheduler
 from .ui_brain import router as ui_brain_router
 from .beta_auth import DEFAULT_BETA_ACCESS_KEY, router as beta_auth_router, is_authorized_bearer
 from .character_switcher import CharacterSwitcher, character_key
+from .commander_intent import router as commander_intent_router
+from .event_intelligence import router as event_intelligence_router
+from .fleet_command import router as fleet_command_router
+from .vision_intelligence_v3 import router as vision_intelligence_v3_router
+from .vision_intelligence_v4 import router as vision_intelligence_v4_router
 
 
 _STARTUP_DISCOVERY_ATTEMPTED = False
@@ -174,6 +179,11 @@ app = FastAPI(title='Monkey Bot API', version='0.6.0')
 app.include_router(automation_router)
 app.include_router(ui_brain_router)
 app.include_router(beta_auth_router)
+app.include_router(commander_intent_router)
+app.include_router(event_intelligence_router)
+app.include_router(fleet_command_router)
+app.include_router(vision_intelligence_v3_router)
+app.include_router(vision_intelligence_v4_router)
 
 @app.middleware('http')
 async def require_api_token(request: Request, call_next):
@@ -353,6 +363,83 @@ def health():
     return {'status': 'ok', 'service': 'monkey-bot-api', 'version': '0.6.0'}
 
 
+RELEASE_NOTES_PATH = Path(__file__).resolve().parents[1] / "data" / "release_notes.json"
+
+
+def _release_note_cards() -> list[dict[str, str]]:
+    """Load the versioned release-card feed from the repository data directory."""
+    try:
+        payload = json.loads(RELEASE_NOTES_PATH.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        logging.getLogger(__name__).warning("Release notes file is missing: %s", RELEASE_NOTES_PATH)
+        return []
+    except (OSError, ValueError, TypeError) as exc:
+        logging.getLogger(__name__).warning("Release notes file could not be read: %s", exc)
+        return []
+    cards = payload.get("cards", []) if isinstance(payload, dict) else []
+    if not isinstance(cards, list):
+        return []
+    validated: list[dict[str, str]] = []
+    for item in cards:
+        if not isinstance(item, dict):
+            continue
+        category = str(item.get("category") or "").strip()[:80]
+        title = str(item.get("title") or "").strip()[:120]
+        description = str(item.get("description") or "").strip()[:1000]
+        if category and title and description:
+            validated.append({
+                "category": category,
+                "title": title,
+                "description": description,
+            })
+    return validated
+
+
+def _latest_git_commits() -> list[dict[str, str]]:
+    """Return the five latest checkout commits without making the API depend on Git."""
+    root = Path(__file__).resolve().parents[1]
+    try:
+        result = subprocess.run(
+            [
+                "git", "log", "-n", "5", "--date=short",
+                "--pretty=format:%h|%ad|%s",
+            ],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=1.5,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        logging.getLogger(__name__).warning("Could not read recent Git commits for What's New: %s", exc)
+        return []
+    if result.returncode != 0:
+        return []
+    commits: list[dict[str, str]] = []
+    for line in result.stdout.splitlines()[:5]:
+        commit_hash, separator, remainder = line.partition("|")
+        date, date_separator, subject = remainder.partition("|")
+        if not separator or not date_separator or not commit_hash.strip():
+            continue
+        commits.append({
+            "hash": commit_hash.strip()[:16],
+            "date": date.strip()[:20],
+            "subject": subject.strip()[:240],
+        })
+    return commits
+
+
+@app.get('/api/release-notes')
+def release_notes():
+    """Serve curated release cards together with the five newest local Git commits."""
+    return {
+        "cards": _release_note_cards(),
+        "commits": _latest_git_commits(),
+    }
+
+
 @app.get('/api/desktop/build')
 def desktop_build():
     """Expose non-secret build metadata, including before the user signs in."""
@@ -508,6 +595,77 @@ def discover_and_register_instances():
                      record.get('emulator_index'), record.get('adb_port'),
                      record['emulator_state'], record.get('console_path'),
                      record.get('adb_status', 'unknown'), record.get('adb_message', '')))
+
+        # A persisted standalone ADB row can survive after its transport becomes
+        # manager-owned (for example the SM_G973N / V2218A aliases). Retire or
+        # remove those stale rows using confirmed console + ADB port aliases.
+        managed_transport_ports: set[int] = set()
+        for record in discovered:
+            engine = str(record.get("emulator_engine") or record.get("provider") or "").casefold()
+            if engine == "adb":
+                continue
+            raw_port = record.get("adb_port")
+            if raw_port is not None and str(raw_port).isdigit():
+                port = int(raw_port)
+                if 1 <= port <= 65535:
+                    managed_transport_ports.add(port)
+            endpoint = str(record.get("endpoint") or "").strip()
+            tcp = re.fullmatch(r"(?:127\.0\.0\.1|localhost):(\d{1,5})", endpoint, re.IGNORECASE)
+            emulator = re.fullmatch(r"emulator-(\d{1,5})", endpoint, re.IGNORECASE)
+            if tcp:
+                managed_transport_ports.add(int(tcp.group(1)))
+            elif emulator:
+                console_port = int(emulator.group(1))
+                managed_transport_ports.update((console_port, console_port + 1))
+            raw_index = record.get("emulator_index")
+            if engine in {"ldplayer", "bluestacks", "memu", "nox"} and raw_index is not None:
+                try:
+                    index = int(raw_index)
+                except (TypeError, ValueError):
+                    index = -1
+                if index >= 0:
+                    console_port = 5554 + index * 2
+                    managed_transport_ports.update((console_port, console_port + 1))
+
+        if managed_transport_ports:
+            stale_adb_rows = db.execute("""SELECT id,name,endpoint,adb_port FROM android_instances
+                WHERE provider='ADB' AND discovery_key LIKE 'adb:%'""").fetchall()
+            for stale in stale_adb_rows:
+                alias_ports = set()
+                if stale["adb_port"] is not None:
+                    try:
+                        alias_ports.add(int(stale["adb_port"]))
+                    except (TypeError, ValueError):
+                        pass
+                endpoint = str(stale["endpoint"] or "").strip()
+                tcp = re.fullmatch(r"(?:127\.0\.0\.1|localhost):(\d{1,5})", endpoint, re.IGNORECASE)
+                emulator = re.fullmatch(r"emulator-(\d{1,5})", endpoint, re.IGNORECASE)
+                if tcp:
+                    alias_ports.add(int(tcp.group(1)))
+                elif emulator:
+                    alias_ports.add(int(emulator.group(1)) + 1)
+                if not alias_ports.intersection(managed_transport_ports):
+                    continue
+                references = db.execute(
+                    'SELECT COUNT(*) AS total FROM assignments WHERE instance_id=?',
+                    (stale["id"],)
+                ).fetchone()["total"]
+                if references:
+                    db.execute(
+                        """UPDATE assignments SET released_at=COALESCE(released_at,?)
+                           WHERE instance_id=? AND released_at IS NULL""",
+                        (checked_at, stale["id"])
+                    )
+                    db.execute(
+                        """UPDATE android_instances SET name=?,provider='ADB (retired)',
+                           status='offline',emulator_state='stopped',discovery_key=NULL,
+                           bot_enabled=0,adb_status='unknown',
+                           adb_message='Standalone ADB alias is now represented by a managed emulator slot.',
+                           updated_at=? WHERE id=?""",
+                        (f"[Retired] {stale['name']}", checked_at, stale["id"])
+                    )
+                else:
+                    db.execute('DELETE FROM android_instances WHERE id=?', (stale["id"],))
 
         # Retire stale manager-owned rows only after their own manager was scanned
         # successfully, or when the referenced launcher file is definitely gone.
@@ -975,6 +1133,12 @@ def start_instance_bot(instance_id: str):
         db.execute("UPDATE android_instances SET bot_enabled=1,updated_at=? WHERE id=?", (ts, instance_id))
         profiles = db.execute("SELECT * FROM nest_routine_profiles WHERE nest_id=? AND enabled=1", (profile_nest_id,)).fetchall()
         routine_order = routine_order_for_profile(db, profile_nest_id)
+        intent_row = db.execute(
+            "SELECT intent_id FROM commander_intent_settings WHERE scope_id=?", (instance_id,)
+        ).fetchone()
+        if intent_row:
+            from .commander_intent import intent_priority_order
+            routine_order = intent_priority_order(intent_row["intent_id"], routine_order)
         order_index = {key:index for index,key in enumerate(routine_order)}
         profiles = sorted(profiles, key=lambda row: order_index.get(row['routine_key'], len(order_index)))
         queued = []

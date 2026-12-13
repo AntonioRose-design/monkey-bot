@@ -112,6 +112,20 @@ CREATE TABLE IF NOT EXISTS automation_tasks (
 );
 CREATE INDEX IF NOT EXISTS automation_tasks_queue ON automation_tasks(status,available_at,created_at);
 CREATE INDEX IF NOT EXISTS automation_tasks_nest ON automation_tasks(nest_id,routine_key,created_at DESC);
+CREATE TABLE IF NOT EXISTS instance_routine_status (
+ instance_id TEXT NOT NULL REFERENCES android_instances(id) ON DELETE CASCADE,
+ routine_key TEXT NOT NULL,
+ nest_id TEXT NOT NULL,
+ status TEXT NOT NULL CHECK(status IN ('queued','running','completed','blocked','failed')),
+ message TEXT NOT NULL DEFAULT '',
+ started_at TEXT,
+ finished_at TEXT,
+ cooldown_until TEXT,
+ updated_at TEXT NOT NULL,
+ PRIMARY KEY(instance_id,routine_key)
+);
+CREATE INDEX IF NOT EXISTS instance_routine_status_updated
+ ON instance_routine_status(instance_id,updated_at DESC);
 CREATE TABLE IF NOT EXISTS host_metrics (
  host_id TEXT PRIMARY KEY REFERENCES compute_hosts(id) ON DELETE CASCADE,
  cpu_percent REAL CHECK(cpu_percent IS NULL OR (cpu_percent >= 0 AND cpu_percent <= 100)),
@@ -146,6 +160,7 @@ CREATE TABLE IF NOT EXISTS nest_ledger (
  water INTEGER,
  fungus INTEGER,
  diamonds INTEGER,
+ vip_level INTEGER,
  shield_seconds INTEGER,
  daily_quest_points INTEGER,
  daily_quest_total INTEGER NOT NULL DEFAULT 150,
@@ -181,6 +196,26 @@ CREATE TABLE IF NOT EXISTS execution_logs (
 );
 CREATE INDEX IF NOT EXISTS execution_logs_recent ON execution_logs(id DESC);
 CREATE INDEX IF NOT EXISTS execution_logs_instance_level ON execution_logs(instance_id,level,id DESC);
+CREATE TABLE IF NOT EXISTS commander_intent_settings (
+ scope_id TEXT PRIMARY KEY,
+ intent_id TEXT NOT NULL DEFAULT 'manual',
+ updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS event_intelligence_state (
+ instance_id TEXT NOT NULL REFERENCES android_instances(id) ON DELETE CASCADE,
+ event_name TEXT NOT NULL,
+ tab_name TEXT NOT NULL,
+ status TEXT NOT NULL,
+ reason TEXT NOT NULL DEFAULT '',
+ reset_at TEXT,
+ remaining_seconds INTEGER,
+ progress TEXT,
+ enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
+ observed_at TEXT NOT NULL,
+ PRIMARY KEY(instance_id,event_name)
+);
+CREATE INDEX IF NOT EXISTS event_intelligence_reset
+ ON event_intelligence_state(instance_id,reset_at,status);
 """
 def database_path() -> Path:
     return Path(os.environ.get('MONKEY_BOT_DB', str(DEFAULT_DB_PATH))).expanduser()
@@ -210,6 +245,9 @@ def connect(db_path: str | Path | None = None) -> Iterator[sqlite3.Connection]:
 def initialize_database(db_path: str | Path | None = None) -> None:
     with connect(db_path) as connection:
         connection.executescript(SCHEMA)
+        ledger_columns = {row['name'] for row in connection.execute('PRAGMA table_info(nest_ledger)')}
+        if 'vip_level' not in ledger_columns:
+            connection.execute('ALTER TABLE nest_ledger ADD COLUMN vip_level INTEGER')
         # Additive migration for databases created before instance heartbeats existed.
         columns = {row['name'] for row in connection.execute('PRAGMA table_info(android_instances)')}
         if 'last_seen_at' not in columns:

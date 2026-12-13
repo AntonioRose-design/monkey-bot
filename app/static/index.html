@@ -52,7 +52,7 @@ main{padding:13px;max-width:2100px;margin:0 auto}
 .kpi small{display:block;color:var(--muted);font-size:9px}
 .kpi strong{display:block;font-size:18px;line-height:1.25;color:var(--gold);font-variant-numeric:tabular-nums}
 .fleet-list{display:grid;gap:7px;max-height:calc(100vh - 285px);overflow:auto;padding-right:2px}
-.fleet-card{border:1px solid #293344;background:#0b1018;border-radius:9px;padding:9px;display:grid;gap:7px;cursor:pointer}
+.fleet-card{border:1px solid #293344;background:#0b1018;border-radius:9px;padding:9px;display:grid;gap:7px;cursor:pointer;overflow:visible;height:auto;box-sizing:border-box;min-width:0}
 .fleet-card.selected{border-color:rgba(250,204,21,.8);box-shadow:inset 0 0 0 1px rgba(250,204,21,.12),0 0 20px rgba(250,204,21,.05)}
 .fleet-note{font-size:9px;line-height:1.45;color:#fed7aa;border:1px solid rgba(251,146,60,.25);background:rgba(251,146,60,.055);border-radius:7px;padding:6px 7px;overflow-wrap:anywhere}
 .fleet-top{display:flex;align-items:flex-start;gap:7px}
@@ -87,7 +87,7 @@ main{padding:13px;max-width:2100px;margin:0 auto}
 .character-roster-head .character-expand{font-size:9px;padding:4px 7px;border:1px solid #303a4c;border-radius:6px;color:#cbd5e1;cursor:pointer;list-style:none}
 .character-roster-head .character-expand::-webkit-details-marker{display:none}
 .character-roster-head details[open] .character-expand{color:#facc15;border-color:rgba(250,204,21,.45)}
-.character-roster-content{position:absolute;right:0;top:calc(100% + 6px);z-index:12;width:min(420px,calc(100vw - 52px));padding:8px;border:1px solid #394458;border-radius:9px;background:#0a0e15;box-shadow:0 16px 35px rgba(0,0,0,.55)}
+.character-roster-content{position:relative;right:auto;top:auto;z-index:12;width:100%;height:auto;box-sizing:border-box;padding:10px;border:1px solid #394458;border-radius:9px;background:#0a0e15;box-shadow:0 16px 35px rgba(0,0,0,.55);min-width:0}
 .character-roster-content .character-tools{padding:0 0 7px}
 .character-roster-content .character-list{max-height:320px;padding:0}
 .character-roster-head{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;border:1px solid rgba(250,204,21,.2);background:#0a0e15;border-radius:8px;padding:6px 8px}
@@ -97,7 +97,7 @@ main{padding:13px;max-width:2100px;margin:0 auto}
 .character-roster-head .character-expand{font-size:9px;padding:4px 7px;border:1px solid #303a4c;border-radius:6px;color:#cbd5e1;cursor:pointer;list-style:none}
 .character-roster-head .character-expand::-webkit-details-marker{display:none}
 .character-roster-head details[open] .character-expand{color:#facc15;border-color:rgba(250,204,21,.45)}
-.character-roster-content{position:absolute;right:0;top:calc(100% + 6px);z-index:12;width:min(420px,calc(100vw - 52px));padding:8px;border:1px solid #394458;border-radius:9px;background:#0a0e15;box-shadow:0 16px 35px rgba(0,0,0,.55)}
+.character-roster-content{position:relative;right:auto;top:auto;z-index:12;width:100%;height:auto;box-sizing:border-box;padding:10px;border:1px solid #394458;border-radius:9px;background:#0a0e15;box-shadow:0 16px 35px rgba(0,0,0,.55);min-width:0}
 .character-roster-content .character-tools{padding:0 0 7px}
 .character-roster-content .character-list{max-height:320px;padding:0}
 .building-selector{grid-column:1/-1;display:grid;gap:11px;padding:12px;border:1px solid rgba(250,204,21,.22);border-radius:10px;background:linear-gradient(155deg,rgba(26,24,17,.74),rgba(7,11,17,.95))}
@@ -140,7 +140,16 @@ main{padding:13px;max-width:2100px;margin:0 auto}
 .tab{padding:7px 10px;font-size:10px;background:#0a0e15;color:var(--muted)}
 .tab.active{background:var(--goldwash);border-color:rgba(250,204,21,.42);color:var(--gold)}
 .matrix-order-tools{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:0 0 8px;padding:7px 8px;border:1px solid #293344;border-radius:8px;background:#101722;color:var(--muted);font-size:9px}
-.matrix-order-tools>div{display:flex;gap:5px;flex-wrap:wrap}
+.matrix-order-tools>div{display:flex;gap:5px;flex-wrap:wrap;align-items:center}
+.routine-search{width:min(250px,52vw);min-height:28px;padding:5px 8px;font-size:10px}
+.routine-order-tools .routine-run-now{min-width:auto;padding:4px 8px;font-size:8px;white-space:nowrap;border-color:#475569;color:#f8fafc}
+.routine-order-tools .routine-run-now:disabled{opacity:.55;cursor:wait}
+.routine-status-pill{display:inline-flex;align-items:center;width:max-content;max-width:100%;padding:2px 6px;border:1px solid #334155;border-radius:999px;background:#131c2a;color:#94a3b8;font-size:8px;line-height:1.3;white-space:nowrap}
+.routine-status-pill.ok{border-color:rgba(34,197,94,.35);background:rgba(34,197,94,.08);color:#86efac}
+.routine-status-pill.cooldown{border-color:rgba(148,163,184,.35);background:rgba(148,163,184,.08);color:#cbd5e1}
+.routine-status-pill.needs-teach,.routine-status-pill.blocked{border-color:rgba(251,191,36,.45);background:rgba(251,191,36,.08);color:#fcd34d}
+.routine-status-pill.running{border-color:rgba(56,189,248,.45);background:rgba(56,189,248,.08);color:#7dd3fc}
+@media(max-width:720px){.routine-search{width:100%;max-width:none}.matrix-order-tools>div{width:100%}.routine-order-tools{gap:2px}.routine-order-tools button{min-width:23px;padding:4px}.routine-order-tools .routine-run-now{min-width:auto;padding:4px 6px}}
 .matrix-order-tools button,.routine-order-tools button{padding:4px 7px;font-size:9px;background:#182231;border:1px solid #334155;color:#dbeafe}
 .routine-list{display:grid;gap:7px;max-height:calc(100vh - 300px);overflow:auto;padding-right:2px}
 .routine-group{display:flex;align-items:center;justify-content:space-between;padding:8px 2px 3px;color:var(--gold);font-weight:900;font-size:9px;text-transform:uppercase;letter-spacing:.13em}
@@ -172,8 +181,34 @@ main{padding:13px;max-width:2100px;margin:0 auto}
 .screen-select{width:100%}
 .screen-frame{background:#020408;border:1px solid #30394a;border-radius:9px;min-height:190px;display:grid;place-items:center;overflow:hidden;position:relative}
 .screen-frame img{display:block;max-width:100%;max-height:390px;object-fit:contain}
+.vision-xray-layer{position:absolute;inset:0;width:100%;height:100%;z-index:3;pointer-events:none;display:none;overflow:visible}
+.screen-frame.xray-on .vision-xray-layer{display:block}
+.screen-frame.xray-on{border-color:rgba(34,197,94,.55);box-shadow:0 0 0 1px rgba(34,197,94,.12),0 0 18px rgba(34,197,94,.08)}
+.vision-xray-safe{stroke:#22c55e;fill:rgba(34,197,94,.08)}
+.vision-xray-landmark{stroke:#facc15;fill:rgba(250,204,21,.09)}
+.vision-xray-blocked{stroke:#ef4444;fill:rgba(239,68,68,.12)}
+.vision-xray-unverified{stroke:#94a3b8;fill:rgba(148,163,184,.04)}
+.vision-xray-label{font:700 11px "Segoe UI",Arial,sans-serif;paint-order:stroke;stroke:#080c12;stroke-width:3px;stroke-linejoin:round;fill:#f8fafc}
+.vision-xray-hud{font-size:9px;color:#86efac;letter-spacing:.06em;text-transform:uppercase}
+.screen-frame.teach-mode img{cursor:crosshair}
+.teach-prompt{position:absolute;z-index:5;left:8px;right:8px;bottom:8px;display:grid;gap:7px;padding:10px;border:1px solid rgba(250,204,21,.58);border-radius:9px;background:rgba(8,12,19,.97);box-shadow:0 12px 32px rgba(0,0,0,.6);text-align:left}
+.teach-prompt-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.teach-prompt-head strong{font-size:10px;color:var(--gold)}
+.teach-prompt-head small{font-size:8px;color:var(--muted)}
+.teach-prompt input{width:100%;min-height:34px;font-size:11px}
+.teach-suggestions{display:flex;flex-wrap:wrap;gap:5px}
+.teach-suggestions button{font-size:8px;padding:5px 7px}
+.teach-prompt-actions{display:flex;justify-content:flex-end;gap:6px}
+.teach-prompt-actions button{font-size:9px;padding:6px 9px}
+#teachModeToggle[aria-pressed=true]{border-color:rgba(250,204,21,.65);background:var(--goldwash);color:var(--gold)}
 .screen-placeholder{padding:26px 18px;text-align:center;color:var(--muted);font-size:10px}
 .screen-caption{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--muted);font-size:9px}
+.vision-v3-hud{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:8px 0;padding:8px;border:1px solid rgba(56,189,248,.22);border-radius:8px;background:linear-gradient(115deg,rgba(9,19,31,.9),rgba(15,20,32,.92))}
+.vision-v3-hud>div{min-width:0;padding:3px 5px;border-right:1px solid rgba(148,163,184,.14)}
+.vision-v3-hud>div:last-child{border-right:0}
+.vision-v3-hud small{display:block;font-size:8px;letter-spacing:.09em;color:var(--muted);text-transform:uppercase}
+.vision-v3-hud strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;color:#bae6fd;margin-top:3px}
+@media(max-width:520px){.vision-v3-hud{grid-template-columns:repeat(2,minmax(0,1fr))}.vision-v3-hud>div:nth-child(2){border-right:0}}
 .harvest-row{display:flex;align-items:center;justify-content:space-between;gap:9px;flex-wrap:wrap;padding:9px;border:1px solid #33323a;background:rgba(250,204,21,.04);border-radius:9px}
 .harvest-row strong{display:block;font-size:10px;color:var(--gold)}
 .harvest-row small{display:block;color:var(--muted);font-size:9px;margin-top:2px}
@@ -268,6 +303,14 @@ main{padding:13px;max-width:2100px;margin:0 auto}
 .whats-new-item h3{margin:8px 0 4px;color:#f8fafc;font-size:12px}
 .whats-new-item p{margin:0;color:#aab5c5;font-size:10px;line-height:1.55}
 .whats-new-foot{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:11px 14px;border-top:1px solid rgba(148,163,184,.15);color:#768294;font-size:9px}
+.whats-new-commit-wrap{padding:0 13px 13px}
+.whats-new-commit-heading{margin:0 0 7px;color:#facc15;font-size:8px;font-weight:900;letter-spacing:.16em}
+.whats-new-commits{display:grid;gap:6px}
+.whats-new-commit{display:grid;grid-template-columns:68px 1fr auto;gap:9px;align-items:center;padding:8px 10px;border:1px solid #30394a;border-radius:8px;background:rgba(7,11,18,.72);min-width:0}
+.whats-new-commit code{color:#facc15;font-size:10px;font-weight:800}
+.whats-new-commit strong{display:block;color:#e2e8f0;font-size:10px;min-width:0;overflow-wrap:anywhere}
+.whats-new-commit time{color:#8491a4;font-size:9px;white-space:nowrap}
+
 .whats-new-foot button{padding:7px 12px}
 @media(max-width:600px){.login-gate{margin:18px 10px;padding:20px}.login-gate h2{font-size:22px}.login-foot{flex-direction:column}.whats-new-grid{grid-template-columns:1fr}.whats-new-overlay{padding:9px}.whats-new-dialog{max-height:calc(100vh - 18px)}.whats-new-foot{align-items:flex-start;flex-direction:column}}
 
@@ -289,6 +332,58 @@ body.login-mode #betaAccessForm{background:rgba(3,5,10,.86);border-color:rgba(13
 body.login-mode #authStatus{margin-top:12px;color:#f3ca70;line-height:1.5}body.login-mode #authStatus.error{color:#fda4af}
 body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
 @media(max-width:760px){.login-hero-media img{object-position:38% center}body.login-mode .login-card{position:relative;right:auto;bottom:auto;margin:18px auto 24px;width:min(94vw,460px);min-width:0;min-height:0;max-height:none}body.login-mode .topbar{padding:8px 12px}body.login-mode .top-actions .status-pill{display:none}}
+.intent-command-bar{display:grid;grid-template-columns:auto minmax(190px,1fr) auto;align-items:center;gap:8px;margin:9px 0;padding:10px;border:1px solid rgba(250,204,21,.23);border-radius:10px;background:linear-gradient(110deg,rgba(250,204,21,.07),rgba(103,213,237,.035))}
+.intent-command-bar strong{font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--gold)}
+.intent-plan-preview{margin:0 0 9px;padding:9px 11px;border:1px solid var(--line);border-radius:8px;background:rgba(8,12,18,.72);color:var(--muted);font-size:11px}
+.intent-plan-preview strong{color:var(--text)}
+.intent-plan-preview .intent-plan-steps{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px}
+.intent-plan-preview .intent-step{border:1px solid var(--line);border-radius:20px;padding:3px 7px;font-size:9px;color:var(--text)}
+.intent-plan-resources{margin-top:7px;color:var(--muted);font-size:9px}
+.intent-plan-blockers{display:grid;gap:4px;margin-top:7px}
+.intent-plan-blocker{font-size:9px;color:#fed7aa;border-left:2px solid rgba(251,146,60,.55);padding:2px 7px}
+.event-intelligence-card{margin:9px 0;padding:10px;border:1px solid rgba(103,213,237,.18);border-radius:10px;background:rgba(103,213,237,.035)}
+.event-intelligence-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px}
+.event-intelligence-inline{margin-top:9px;padding:9px;border:1px solid rgba(103,213,237,.18);border-radius:8px;background:rgba(103,213,237,.035)}
+.event-intelligence-inline>strong{display:block;margin-bottom:7px;color:var(--cyan);font-size:9px;letter-spacing:.1em;text-transform:uppercase}
+.event-intelligence-inline .event-intelligence-list{grid-template-columns:repeat(2,minmax(0,1fr))}
+.event-intelligence-inline .event-intelligence-item{padding:6px}
+.event-intelligence-head strong{font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--cyan)}
+.event-intelligence-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.event-intelligence-item{min-width:0;padding:7px 8px;border:1px solid var(--line);border-radius:7px;background:rgba(6,9,14,.55)}
+.event-intelligence-item strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px}
+.event-intelligence-item small{display:block;margin-top:3px;color:var(--muted);font-size:9px}
+.event-state{display:inline-flex;margin-top:4px;border-radius:20px;padding:2px 6px;font-size:8px;font-weight:850;letter-spacing:.04em;border:1px solid var(--line);color:var(--muted)}
+.event-state.completed{color:#a7f3d0;border-color:rgba(52,211,153,.3)}
+.event-state.progress{color:var(--cyan);border-color:rgba(103,213,237,.3)}
+.event-state.blocked{color:#fca5a5;border-color:rgba(251,113,133,.32)}
+.event-state.locked,.event-state.disabled{color:var(--dim)}
+.event-state.awaiting{color:var(--gold)}
+.fleet-command-drawer{margin-top:10px;overflow:hidden}
+.fleet-command-drawer>summary{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 13px;cursor:pointer;list-style:none;font-weight:850}
+.fleet-command-drawer>summary::-webkit-details-marker{display:none}
+.fleet-command-body{padding:0 10px 11px}
+.fleet-command-toolbar{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:2px 0 8px}
+.fleet-command-scroll{overflow-x:auto;border:1px solid var(--line);border-radius:8px}
+.fleet-command-table{width:100%;min-width:710px;border-collapse:collapse;font-size:10px}
+.fleet-command-table th,.fleet-command-table td{padding:8px;text-align:left;border-bottom:1px solid rgba(42,51,66,.75);vertical-align:middle}
+.fleet-command-table th{background:#141b26;color:var(--muted);font-size:8px;letter-spacing:.1em;text-transform:uppercase}
+.fleet-command-table tr:last-child td{border-bottom:0}
+.fleet-command-table .fleet-name{font-weight:850;color:var(--text)}
+.fleet-command-table .fleet-sub{display:block;margin-top:2px;color:var(--dim);font-size:8px}
+.fleet-command-status{font-weight:850;color:var(--cyan)}
+.fleet-command-status.paused{color:var(--gold)}
+.fleet-command-status.cooldown{color:var(--orange)}
+.fleet-health{font-weight:850}
+.fleet-health.normal{color:#a7f3d0}
+.fleet-health.attention{color:#fca5a5}
+.fleet-health.recovered{color:var(--cyan)}
+.fleet-command-action{white-space:nowrap;padding:5px 8px;font-size:9px}
+.whats-event-status{margin:12px 0;padding:11px;border:1px solid rgba(103,213,237,.22);border-radius:10px;background:rgba(103,213,237,.035)}
+.whats-event-status h3{margin:0 0 6px;font-size:11px;color:var(--cyan)}
+.whats-event-status p{margin:0 0 8px;font-size:9px;color:var(--muted)}
+.whats-event-chips{display:flex;flex-wrap:wrap;gap:5px}
+.whats-event-chips span{font-size:9px;border:1px solid var(--line);border-radius:20px;padding:3px 7px;color:var(--text)}
+@media(max-width:680px){.intent-command-bar{grid-template-columns:1fr}.event-intelligence-list{grid-template-columns:1fr}.fleet-command-toolbar{align-items:flex-start;flex-direction:column}}
 </style>
 </head>
 <body>
@@ -332,6 +427,16 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
      </div>
      <div id="rotationSummary" class="rotation-summary">Rotation queue is idle. Select one or more LDPlayer instances above.</div>
      <div id="fleetList" class="fleet-list"><div class="empty">Connect to the local API to scan named emulator instances.</div></div>
+      <details class="panel fleet-command-drawer" id="fleetCommandDrawer">
+       <summary><span>Nest Fleet Command</span><span class="tag goldtag" id="fleetCommandCount">FLEET STATUS</span></summary>
+       <div class="fleet-command-body">
+        <div class="fleet-command-toolbar"><span class="small" id="fleetCommandSummary">Live slot health and individual controls.</span><button type="button" class="stop" id="fleetEmergencyPause">Global Emergency Pause</button></div>
+        <div class="fleet-command-scroll"><table class="fleet-command-table">
+         <thead><tr><th>Nest / Instance</th><th>Status</th><th>Current Task</th><th>Health</th><th>Last Successful Action</th><th>Controls</th></tr></thead>
+         <tbody id="fleetCommandRows"><tr><td colspan="6" class="small">Waiting for live fleet telemetry…</td></tr></tbody>
+        </table></div>
+       </div>
+      </details>
      <div class="notice">Direct ADB runs locally on this Windows PC. Ambiguous controls, premium prompts, unverified gathering tiles, and human-confirmation routines are blocked rather than guessed.</div>
     </div>
    </article>
@@ -349,15 +454,34 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
 
   <section class="column center">
    <article class="panel">
-    <div class="panel-head"><div><span class="upper">02 • MonkeyBot Matrix</span><h2>Script Rules & Automation Profile</h2><p id="profileSubtitle">Select a running fleet slot and linked nest account.</p></div><div class="panel-tools"><span class="tag goldtag" id="routineCount">34 ROUTINES</span><button type="button" id="cloneSettingsSelected">Clone Settings to Selected Nests</button></div></div>
+    <div class="panel-head"><div><span class="upper">02 • MonkeyBot Matrix</span><h2>Script Rules & Automation Profile</h2><p id="profileSubtitle">Select a running fleet slot and linked nest account.</p></div><div class="panel-tools"><span class="tag goldtag" id="routineCount">43 ROUTINES</span><button type="button" id="cloneSettingsSelected">Clone Settings to Selected Nests</button></div></div>
     <div class="panel-body">
      <div class="selected-bar"><strong id="selectedSlotLabel">No slot selected</strong><span class="tag" id="selectedSlotState">STANDBY</span></div>
      <div class="nest-row"><select id="nestSelect"><option value="">Select a nest account</option></select><button class="primary" id="linkNest">Link Nest</button></div>
      <div class="tabs"><button class="tab active" data-center-tab="matrix">MonkeyBot Matrix</button><button class="tab" data-center-tab="rules">Script Rules & Sleep</button></div>
      <div id="matrixPane" style="margin-top:9px">
       <div class="preset-bar"><span class="upper">Farm Preset</span><select id="farmPresetSelect"><option value="">Select a Farm Command preset</option></select><button type="button" class="primary" id="applyFarmPreset">Apply Preset</button><button type="button" id="saveCustomFarmPreset">Save Custom Preset</button></div>
-      <div class="matrix-order-tools"><span>Priority order • drag ⋮⋮ or use row controls</span><div><button type="button" id="sortEnabledTop">Sort Enabled to Top</button><button type="button" id="saveGlobalOrder">Save as Global Default</button></div></div>
-      <div id="routineList" class="routine-list"><div class="empty">Select any fleet slot to load its 32 routine profiles.</div></div>
+       <div class="intent-command-bar">
+        <strong>Commander Intent</strong>
+        <select id="commanderIntentSelect" aria-label="Commander Intent goal">
+         <option value="manual">Manual Priority Queue</option>
+         <option value="daily_objectives">Complete All Daily Objectives</option>
+         <option value="colony_action">Maximize Colony Action Phase</option>
+         <option value="stamina_reserve">Keep 100+ Stamina Reserve</option>
+         <option value="eligible_research">Finish Eligible Research</option>
+         <option value="building_upgrades">Prioritize Building Upgrades</option>
+         <option value="event_before_reset">Complete Active Event Objectives Before Reset</option>
+         <option value="resource_reserve">Preserve Resource Reserve</option>
+        </select>
+        <button type="button" class="primary" id="applyCommanderIntent">Apply Goal</button>
+       </div>
+       <div class="intent-plan-preview" id="executionPlanPreview" aria-live="polite">Select a nest to preview the conflict-free routine plan.</div>
+       <section class="event-intelligence-card">
+        <div class="event-intelligence-head"><strong>Event Intelligence • Regular & Holiday</strong><span class="tag" id="eventIntelligenceCount">AWAITING SCAN</span></div>
+        <div class="event-intelligence-list" id="eventIntelligenceSummary"><div class="small">Active event objectives and reset countdowns will appear after a live Event Center scan.</div></div>
+       </section>
+      <div class="matrix-order-tools"><span>Priority order • drag ⋮⋮ or use row controls</span><div><input type="search" id="routineSearch" class="routine-search" placeholder="Filter / Search Routines..." aria-label="Filter or search routines"><button type="button" id="sortEnabledTop">Sort Enabled to Top</button><button type="button" id="saveGlobalOrder">Save as Global Default</button></div></div>
+      <div id="routineList" class="routine-list"><div class="empty">Select any fleet slot to load its 44 routine profiles.</div></div>
      </div>
      <div id="rulesPane" class="hidden" style="margin-top:9px">
       <div class="matrix-order-tools"><span>Global rules apply to profiles without local overrides.</span><div><button type="button" id="saveGlobalRules">Save Rules as Global Defaults</button></div></div>
@@ -374,11 +498,17 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
 
   <section class="column right">
    <article class="panel">
-    <div class="panel-head"><div><span class="upper">03 • Jungle Vision Relay</span><h2>Live ADB Screen Mirror</h2><p>Automatic refresh from a selected running LDPlayer slot.</p></div><span class="tag goldtag">1.5 SEC</span></div>
+    <div class="panel-head"><div><span class="upper">03 • Jungle Vision Relay</span><h2>Live ADB Screen Mirror</h2><p>Automatic refresh from a selected running LDPlayer slot.</p></div><div class="panel-tools"><button type="button" id="teachModeToggle" class="ghost" aria-pressed="false">TEACH MODE: OFF</button><button type="button" id="visionXrayToggle" class="ghost" aria-pressed="false">VISION X-RAY: OFF</button><span class="tag goldtag">1.5 SEC</span></div></div>
     <div class="panel-body screen-panel">
      <select id="screenInstance" class="screen-select"><option value="">Select running instance</option></select>
      <div class="screen-frame" id="screenFrame"><div class="screen-placeholder">Launch a named emulator to stream its live ADB screen here.</div></div>
      <div class="screen-caption"><span id="screenState">SCREEN STANDBY</span><span id="screenTime">—</span></div>
+     <div class="vision-v3-hud" id="visionV3Hud" aria-live="polite">
+      <div><small>Confidence</small><strong id="visionV3Confidence">—</strong></div>
+      <div><small>Active Screen</small><strong id="visionV3Screen">Unknown</strong></div>
+      <div><small>Temporal State</small><strong id="visionV3Temporal">Stable</strong></div>
+      <div><small>Last Verified Action</small><strong id="visionV3Action">None yet</strong></div>
+     </div>
      <div class="harvest-row"><div><strong>Auto-Capture & Learn Screens</strong><small id="harvestStatus">Screens are saved only when a unique layout is detected.</small></div><div class="harvest-controls"><button type="button" id="exploreMenus">Auto-Explore Menus & Buildings</button><label class="switch"><input type="checkbox" id="harvestToggle"> ON</label></div></div>
      <div class="explore-status" id="exploreStatus">Select a running LDPlayer slot to explore menu tabs and colony buildings.</div>
      <div class="brain-meta-card">
@@ -434,17 +564,17 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
 <div id="whatsNewModal" class="whats-new-overlay hidden" aria-hidden="true">
  <section class="whats-new-dialog" role="dialog" aria-modal="true" aria-labelledby="whatsNewTitle">
   <header class="whats-new-head">
-   <div><small>MONKEYBOT DESKTOP • RELEASE NOTES</small><h2 id="whatsNewTitle">What’s New</h2><p>Recent upgrades across the Ant Legion gameplay control suite.</p></div>
+   <div><small>MONKEYBOT DESKTOP • RELEASE NOTES</small><h2 id="whatsNewTitle">What’s New</h2><p>Latest curated releases and the five newest commits in this checkout.</p></div>
    <button type="button" class="ghost" id="closeWhatsNew" aria-label="Close What’s New">✕</button>
   </header>
-  <div class="whats-new-grid">
-   <article class="whats-new-item"><span>BUILDING INTELLIGENCE</span><h3>33-Building Interactive Priority Grid</h3><p>Five grouped building categories, gold priority badges, an ordered upgrade queue, Select All, Clear and Core Essentials, with Queen prerequisite-following and RSS / blueprint / special-material pre-checks.</p></article>
-   <article class="whats-new-item"><span>TROOP TRAINING</span><h3>Four Barracks • T1–T14</h3><p>Configure Melee, Ranged, Haste and Mover barracks independently and train across the supported troop tiers.</p></article>
-   <article class="whats-new-item"><span>MULTI-NEST CONTROL</span><h3>Manage Char. Multi-Nest Switcher</h3><p>Scan a running LDPlayer through More → Settings → Manage Char., surface discovered nests in order and switch between characters under one emulator login.</p></article>
-   <article class="whats-new-item"><span>SCREEN & MAP INTELLIGENCE</span><h3>Smart UI Brain & 8-Way World Map Spiral</h3><p>Screen-state graph navigation, Traceback to Nest recovery and bounded spiral exploration across all eight directions.</p></article>
-   <article class="whats-new-item"><span>GAMEPLAY SUITE</span><h3>Mechanical Workshop • Insect Farm • Mantis Cave</h3><p>Dedicated routines for Mechanical Workshop, Insect Farm visits, Mantis Cave levels, Adventure, Hatchery, Katydid Quiz and three-mode Arena activity.</p></article>
-   <article class="whats-new-item"><span>ZERO-DIAMOND PROTECTION</span><h3>Peace Shield Inventory Manager</h3><p>Inventory-first Peace Shield selection and duration priority, with premium instant-upgrade and Diamond spending guarded by fail-closed checks.</p></article>
+  <div class="whats-new-grid" id="whatsNewGrid" aria-live="polite">
+   <article class="whats-new-item"><p>Loading release notes…</p></article>
   </div>
+  <section class="whats-event-status" id="whatsNewEventStatus"><h3>Live Event Objective Intelligence</h3><p>Event completion and reset states load when a fleet nest is selected.</p></section>
+   <section class="whats-new-commit-wrap" aria-label="Latest Git commits">
+   <div class="whats-new-commit-heading">LATEST 5 GIT COMMITS</div>
+   <div class="whats-new-commits" id="whatsNewCommits" aria-live="polite"><p class="small">Loading commit history…</p></div>
+  </section>
   <footer class="whats-new-foot"><span>Solar Banana Gold • Deep Obsidian</span><button type="button" class="primary" id="doneWhatsNew">Done</button></footer>
  </section>
 </div>
@@ -458,7 +588,7 @@ let token=localStorage.getItem('monkeyBotSessionToken')||'';
 let tokenExpiresAt=Number(localStorage.getItem('monkeyBotSessionExpiresAt')||0);
 let instances=[],accounts=[],assignments=[],selectedInstanceId='',selectedNestId='',profile=null;
 let profileKey='',profileScope='instance',centerTab='matrix',screenBusy=false,logBusy=false,galleryBusy=false,harvestActive=false,exploreBusy=false,rotationBusy=false,autoScrollEnabled=true;
-let screenTimer=null,logTimer=null,fleetTimer=null,galleryTimer=null,rotationTimer=null,ledgerTimer=null;
+let screenTimer=null,logTimer=null,fleetTimer=null,galleryTimer=null,rotationTimer=null,ledgerTimer=null,routineStatusTimer=null,visionHudTimer=null;
 let ledgerBusy=false,farmPresetBusy=false;
 let lastGalleryRenderSignature='';
 let inspectedScreenFile=null,inspectedInstanceId=null,inspectedNode=null;
@@ -478,7 +608,9 @@ let characterRosterByInstance={};
 let selectedCharacterId=null;
 const characterCloneSelection=new Set();
 const expandedCharacterRosters=new Set();
-const lockedOptions=new Set(['free_hatchery_only','block_diamond_spend','healing_pool_only','claim_available_only','claim_free_rewards_only','respect_daily_cap','block_paid_actions','avoid_premium_purchases','verified_answer_lookup_only','require_human_confirmation','collection_tile_guard','skip_occupied_tiles','exchange_shop_free_token_only','claim_milestone_chests','skip_buy_box','collect_free_checkins_only','require_resource_precheck','block_diamond_instant_upgrade','auto_follow_queen_prerequisites','unlocked_preset_only','use_free_actions_only','prefer_empty_tiles','block_occupied_limbs','inventory_shields_only','skip_if_outbound_combat_or_scout','avoid_diamond_spend','free_refresh_only','require_loot_requirements','require_all_seven_map_shards','skip_animation','skip_treasure_animation']);
+let fleetCommandBusy=false,eventIntelBusy=false,commanderPlanBusy=false,commanderIntentDirty=false;
+let fleetCommandData={instances:[],counts:{}},eventIntelData=null,commanderPlanData=null;
+const lockedOptions=new Set(['strict_zero_diamond_spend','require_idle_march_queue','safe_red_dot_upgrades_only','block_paid_equipment_actions','bag_red_dot_only','aid_red_dot_only','owned_materials_only','block_paid_passes','auto_use_bag_resource_boxes','free_hatchery_only','block_diamond_spend','healing_pool_only','claim_available_only','claim_free_rewards_only','respect_daily_cap','block_paid_actions','avoid_premium_purchases','verified_answer_lookup_only','require_human_confirmation','collection_tile_guard','skip_occupied_tiles','exchange_shop_free_token_only','claim_milestone_chests','skip_buy_box','collect_free_checkins_only','require_resource_precheck','block_diamond_instant_upgrade','auto_follow_queen_prerequisites','unlocked_preset_only','use_free_actions_only','prefer_empty_tiles','block_occupied_limbs','inventory_shields_only','skip_if_outbound_combat_or_scout','avoid_diamond_spend','free_refresh_only','claim_foster_milestones','help_alliance_after_heal','skip_checkbox_required','npc_army_only','clear_completed_trials','repeat_victory_floors','block_svip_card','boost_item_only','require_loot_requirements','require_all_seven_map_shards','skip_animation','skip_treasure_animation','pets_blue_badge_only','pets_food_balance_required','skip_locked_pet_slot','contain_red_dot_only','skip_executing_quests','skip_insufficient_attempts','never_cancel_quest','never_tap_energy_plus']);
 
 function toast(message){const box=byId('toast');box.textContent=message;box.style.display='block';clearTimeout(toast.timer);toast.timer=setTimeout(function(){box.style.display='none'},5000)}
 async function api(path,options){
@@ -582,7 +714,7 @@ function setConnection(value){byId('connectionState').textContent=value;byId('co
 function showApp(){document.body.classList.remove('login-mode');byId('loginGate').classList.add('hidden');byId('appShell').classList.remove('hidden');setConnection('LOCAL API ONLINE')}
 function setAuthStatus(message,isError){byId('authStatus').textContent=message||'';byId('authStatus').classList.toggle('error',!!isError)}
 function showLogin(message){document.body.classList.add('login-mode');byId('loginGate').classList.remove('hidden');byId('appShell').classList.add('hidden');setConnection('LOCKED');if(message)setAuthStatus(message,true)}
-async function unlock(value,expiresAt){token=String(value||'');try{const verified=await api('/api/auth/verify');tokenExpiresAt=Number(expiresAt||verified.expires_at*1000);if(!Number.isFinite(tokenExpiresAt)||tokenExpiresAt<=Date.now())throw new Error('Your beta session has expired. Sign in again.');localStorage.setItem('monkeyBotSessionToken',token);localStorage.setItem('monkeyBotSessionExpiresAt',String(tokenExpiresAt));showApp();await refreshAll();startPolling()}catch(error){token='';tokenExpiresAt=0;localStorage.removeItem('monkeyBotSessionToken');localStorage.removeItem('monkeyBotSessionExpiresAt');showLogin(error.message)}}
+async function unlock(value,expiresAt){token=String(value||'');try{const verified=await api('/api/auth/verify');tokenExpiresAt=Number(expiresAt||verified.expires_at*1000);if(!Number.isFinite(tokenExpiresAt)||tokenExpiresAt<=Date.now())throw new Error('Your beta session has expired. Sign in again.');localStorage.setItem('monkeyBotSessionToken',token);localStorage.setItem('monkeyBotSessionExpiresAt',String(tokenExpiresAt));showApp();refreshWhatsNew();await refreshAll();startPolling()}catch(error){token='';tokenExpiresAt=0;localStorage.removeItem('monkeyBotSessionToken');localStorage.removeItem('monkeyBotSessionExpiresAt');showLogin(error.message)}}
 function bootstrapSession(){const params=new URLSearchParams((location.hash||'').replace(/^#/,''));
  const fragmentToken=params.get('monkey-bot-session'),fragmentExpiry=Number(params.get('expires')||0)*1000;
  if(fragmentToken){history.replaceState(null,'',location.pathname+location.search);return {token:fragmentToken,expiresAt:fragmentExpiry}}
@@ -607,11 +739,31 @@ function showDiscordAuthErrorFromUrl(){
  history.replaceState(null,'',location.pathname+(query?'?'+query:''));
  setAuthStatus(message,true);
 }
+function renderWhatsNew(feed){
+ const cards=Array.isArray(feed&&feed.cards)?feed.cards:[];
+ const commits=Array.isArray(feed&&feed.commits)?feed.commits.slice(0,5):[];
+ byId('whatsNewGrid').innerHTML=cards.length?cards.map(function(card){
+  return '<article class="whats-new-item"><span>'+esc(card.category||'RELEASE')+'</span><h3>'+esc(card.title||'Update')+'</h3><p>'+esc(card.description||'')+'</p></article>';
+ }).join(''):'<article class="whats-new-item"><p>No curated release notes are available in this checkout.</p></article>';
+ byId('whatsNewCommits').innerHTML=commits.length?commits.map(function(commit){
+  return '<div class="whats-new-commit"><code>'+esc(commit.hash||'')+'</code><strong>'+esc(commit.subject||'Commit')+'</strong><time>'+esc(commit.date||'')+'</time></div>';
+ }).join(''):'<p class="small">Git commit history is unavailable in this checkout.</p>';
+}
+async function refreshWhatsNew(){
+ try{
+  const feed=await api('/api/release-notes',{cache:'no-store'});
+  renderWhatsNew(feed);
+ }catch(error){
+  byId('whatsNewGrid').innerHTML='<article class="whats-new-item"><p>'+esc(error.message||'Could not load release notes.')+'</p></article>';
+  byId('whatsNewCommits').innerHTML='<p class="small">Commit history could not be loaded.</p>';
+ }
+}
 function openWhatsNew(){
  const modal=byId('whatsNewModal');
  modal.classList.remove('hidden');
  modal.setAttribute('aria-hidden','false');
  byId('closeWhatsNew').focus();
+ refreshWhatsNew();
 }
 function closeWhatsNew(){
  const modal=byId('whatsNewModal');
@@ -633,7 +785,120 @@ async function refreshDesktopBuild(){
   byId('buildHash').textContent='COMMIT —';
  }
 }
-async function refreshAll(){await refreshDesktopBuild();await refreshFleet();await refreshGallery();await refreshScreen();await refreshLogs();await refreshFarmLedger();await refreshFarmPresets()}
+async function refreshAll(){await refreshDesktopBuild();await refreshFleet();await refreshFleetCommand();await refreshEventIntelligence();await refreshCommanderPlan();await refreshGallery();await refreshScreen();await refreshLogs();await refreshFarmLedger();await refreshFarmPresets()}
+async function refreshFleetCommand(){
+ if(fleetCommandBusy||!token||document.hidden)return;
+ fleetCommandBusy=true;
+ try{fleetCommandData=await api('/api/fleet/status');renderFleetCommand()}
+ catch(error){byId('fleetCommandSummary').textContent='Fleet telemetry unavailable: '+error.message}
+ finally{fleetCommandBusy=false}
+}
+function renderFleetCommand(){
+ const list=Array.isArray(fleetCommandData&&fleetCommandData.instances)?fleetCommandData.instances:[];
+ const counts=fleetCommandData&&fleetCommandData.counts||{};
+ byId('fleetCommandCount').textContent=list.length+' NESTS';
+ byId('fleetCommandSummary').textContent=(counts.running||0)+' Running • '+(counts.paused||0)+' Paused • '+(counts.idle||0)+' Idle • '+(counts.cooldown||0)+' Cooldown • '+(counts.attention||0)+' Attention';
+ byId('fleetCommandRows').innerHTML=list.length?list.map(function(item){
+  const statusClass=String(item.status||'idle').toLowerCase(),healthClass=String(item.health||'normal').toLowerCase();
+  const canResume=item.emulator_status==='online',action=item.bot_enabled?'pause':'resume',actionLabel=item.bot_enabled?'Pause':'Resume';
+  const disabled=!item.bot_enabled&&!canResume;
+  return '<tr><td><span class="fleet-name">'+esc(item.name)+'</span><span class="fleet-sub">'+esc(item.instance_id)+'</span></td>'+
+   '<td><span class="fleet-command-status '+esc(statusClass)+'">'+esc(item.status)+'</span></td>'+
+   '<td>'+esc(item.current_task||'—')+'</td>'+
+   '<td><span class="fleet-health '+esc(healthClass)+'">'+esc(item.health)+'</span><span class="fleet-sub">'+esc(item.health_reason||'')+'</span></td>'+
+   '<td>'+esc(item.last_successful_action||'—')+'</td>'+
+   '<td><button type="button" class="fleet-command-action '+(action==='pause'?'stop':'')+'" data-fleet-action="'+action+'" data-fleet-instance="'+esc(item.instance_id)+'" '+(disabled?'disabled':'')+'>'+actionLabel+'</button></td></tr>';
+ }).join(''):'<tr><td colspan="6" class="small">No registered nests are available.</td></tr>';
+}
+async function refreshEventIntelligence(){
+ if(eventIntelBusy||!token||!selectedInstanceId||document.hidden)return;
+ eventIntelBusy=true;
+ try{eventIntelData=await api('/api/event-intelligence?instance_id='+encodeURIComponent(selectedInstanceId));renderEventIntelligence()}
+ catch(error){byId('eventIntelligenceSummary').innerHTML='<div class="small">Event Intelligence unavailable: '+esc(error.message)+'</div>'}
+ finally{eventIntelBusy=false}
+}
+function eventStateClass(status){
+ const value=String(status||'').toLowerCase();
+ if(value==='completed')return 'completed';
+ if(value==='in progress'||value==='available / incomplete')return 'progress';
+ if(value==='blocked by resource guardian')return 'blocked';
+ if(value==='locked')return 'locked';
+ if(value==='disabled in matrix')return 'disabled';
+ return 'awaiting';
+}
+function eventObjectiveMarkup(){
+ if(!eventIntelData)return '<div class="small">No live Event Center scan is available for this nest yet.</div>';
+ const items=Array.isArray(eventIntelData.events)?eventIntelData.events:[];
+ return items.map(function(item){
+  const status=String(item.status||'Awaiting live scan');
+  const reset=item.remaining_seconds===null||item.remaining_seconds===undefined?'Reset unknown':'Reset '+formatDuration(item.remaining_seconds);
+  return '<div class="event-intelligence-item"><strong>'+esc(item.event_name)+'</strong><span class="event-state '+eventStateClass(status)+'">'+esc(status)+'</span><small>'+esc(reset)+(item.progress?' • '+esc(item.progress):'')+'</small></div>';
+ }).join('');
+}
+function renderEventIntelligence(){
+ const summary=eventIntelData&&eventIntelData.summary||{};
+ byId('eventIntelligenceCount').textContent=eventIntelData?
+  (summary.completed||0)+' DONE • '+(summary.in_progress||0)+' ACTIVE • '+(summary.resource_blocked||0)+' BLOCKED':'AWAITING SCAN';
+ const markup=eventObjectiveMarkup();
+ byId('eventIntelligenceSummary').innerHTML=markup;
+ document.querySelectorAll('[data-event-intelligence-inline]').forEach(function(root){root.querySelector('.event-intelligence-list').innerHTML=markup});
+ renderWhatsNewEventStatus();
+}
+function renderWhatsNewEventStatus(){
+ const root=byId('whatsNewEventStatus');if(!root)return;
+ if(!eventIntelData){root.innerHTML='<h3>Live Event Objective Intelligence</h3><p>Select a nest and complete an Event Center scan to populate objective states and reset timers.</p>';return}
+ const summary=eventIntelData.summary||{},items=Array.isArray(eventIntelData.events)?eventIntelData.events:[];
+ root.innerHTML='<h3>Live Event Objective Intelligence</h3><p>'+esc(selectedInstanceId||'Selected nest')+' • '+(summary.completed||0)+' Completed • '+(summary.in_progress||0)+' In Progress • '+(summary.resource_blocked||0)+' Blocked by Resource Guardian • '+(summary.locked||0)+' Locked</p>'+
+  '<div class="whats-event-chips">'+items.map(function(item){return '<span>'+esc(item.event_name)+': '+esc(item.status||'Awaiting live scan')+'</span>'}).join('')+'</div>';
+}
+async function refreshCommanderPlan(){
+ if(commanderPlanBusy||!token||!selectedInstanceId||document.hidden)return;
+ commanderPlanBusy=true;
+ try{
+  commanderPlanData=await api('/api/commander-intent/preview?instance_id='+encodeURIComponent(selectedInstanceId));
+  const select=byId('commanderIntentSelect');if(select&&!commanderIntentDirty&&select.value!==commanderPlanData.intent_id)select.value=commanderPlanData.intent_id;
+  const runnable=Array.isArray(commanderPlanData.runnable)?commanderPlanData.runnable:[],skipped=Array.isArray(commanderPlanData.skipped)?commanderPlanData.skipped:[];
+  const steps=runnable.slice(0,8).map(function(item){return '<span class="intent-step">'+item.step+'. '+esc(item.label)+'</span>'}).join('');
+  const resources=commanderPlanData.resources||{},floors=commanderPlanData.resource_reserve_floors||{};
+  const resourceLine=commanderPlanData.resource_guardian_enabled?
+   '<div class="intent-plan-resources">Guardian balances • '+['food','leaf','water','fungus'].map(function(key){
+    const value=resources[key]===null||resources[key]===undefined?'Unverified':Number(resources[key]).toLocaleString();
+    return key[0].toUpperCase()+key.slice(1)+' '+value+' / floor '+Number(floors[key]||0).toLocaleString();
+   }).join(' • ')+'</div>':'';
+  const blockers=skipped.filter(function(item){return item.reason!=='Disabled in the Matrix.'}).slice(0,3);
+  const blockerMarkup=blockers.length?'<div class="intent-plan-blockers">'+blockers.map(function(item){
+   return '<div class="intent-plan-blocker">'+esc(item.label)+': '+esc(item.reason)+'</div>';
+  }).join('')+'</div>':'';
+  byId('executionPlanPreview').innerHTML='<strong>'+esc(commanderPlanData.intent_label)+'</strong> • '+esc(commanderPlanData.preview_text||('Running '+runnable.length+' routines • Skipping '+skipped.length))+
+   (commanderPlanData.event_reset_urgent?' • <span class="gold">EVENT RESET PRIORITY</span>':'')+
+   (steps?'<div class="intent-plan-steps">'+steps+(runnable.length>8?'<span class="intent-step">+'+(runnable.length-8)+' more</span>':'')+'</div>':'')+
+   resourceLine+blockerMarkup;
+ }catch(error){byId('executionPlanPreview').textContent='Execution plan unavailable: '+error.message}
+ finally{commanderPlanBusy=false}
+}
+async function applyCommanderIntent(){
+ if(!selectedInstanceId){toast('Select a fleet slot before applying Commander Intent.');return}
+ const button=byId('applyCommanderIntent');button.disabled=true;
+ try{
+  commanderPlanData=await api('/api/commander-intent/apply',{method:'POST',body:JSON.stringify({instance_id:selectedInstanceId,intent_id:byId('commanderIntentSelect').value})});
+  commanderIntentDirty=false;
+  toast('Commander Intent applied: '+commanderPlanData.intent_label+'.');await refreshCommanderPlan();
+ }catch(error){toast('Commander Intent could not be applied: '+error.message)}
+ finally{button.disabled=false}
+}
+async function setFleetCommandAction(instanceId,action,button){
+ button.disabled=true;
+ try{await api('/api/fleet/'+encodeURIComponent(instanceId)+'/'+action,{method:'POST'});toast(action==='pause'?'Nest paused.':'Nest resume requested.');await refreshFleet();await refreshFleetCommand();await refreshRotationStatus()}
+ catch(error){toast('Fleet control failed: '+error.message)}
+ finally{button.disabled=false}
+}
+async function emergencyPauseFleet(){
+ if(!window.confirm('Pause automation across every registered nest? Running emulators will remain open.'))return;
+ const button=byId('fleetEmergencyPause');button.disabled=true;
+ try{const result=await api('/api/fleet/emergency-pause',{method:'POST'});toast('Global Emergency Pause • '+(result.paused_instance_ids||[]).length+' nest(s) disabled.');await refreshFleet();await refreshFleetCommand();await refreshRotationStatus()}
+ catch(error){toast('Emergency Pause failed: '+error.message)}
+ finally{button.disabled=false}
+}
 async function refreshFleet(){
  const result=await Promise.all([api('/api/instances'),api('/api/accounts'),api('/api/assignments'),api('/api/characters')]);
  instances=result[0].filter(function(item){return String(item.name||'').trim()&&!String(item.provider||'').toLowerCase().includes('(retired)')&&!String(item.name).toLowerCase().includes('ldplayer-')&&!!item.discovery_key});
@@ -653,7 +918,7 @@ async function refreshFleet(){
  byId('fleetTotal').textContent=instances.length;
  byId('fleetRunning').textContent=instances.filter(isRunning).length;
  byId('fleetBots').textContent=instances.filter(function(item){return item.bot_enabled}).length;
- byId('routineCount').textContent='34 ROUTINES';
+ byId('routineCount').textContent='43 ROUTINES';
 }
 function formatDuration(seconds){
  if(seconds===null||seconds===undefined||!Number.isFinite(Number(seconds)))return '—';
@@ -759,7 +1024,7 @@ function renderNestControls(){
   if(key!==profileKey)loadProfile().catch(function(e){profileKey='';toast('Profile: '+e.message)});
  }else{
   profileKey='';profile=null;
-  byId('routineList').innerHTML='<div class="empty">Select a fleet slot to load its 32 routine profiles.</div>';
+  byId('routineList').innerHTML='<div class="empty">Select a fleet slot to load its 43 routine profiles.</div>';
   byId('executionRules').innerHTML='<div class="empty">Select a fleet slot to load its Script Rules & Sleep settings.</div>';
  }
 }
@@ -831,18 +1096,18 @@ async function loadProfile(){
 
 const troopTierChoices=['Highest Unlocked (Auto)'].concat(Array.from({length:14},function(_v,index){return 'T'+(index+1)}));
 const buildingUpgradeChoices=[
- 'Queen','Research Lab','Evolution Cave','Fortification','Scout Post','Entrance','Vault',
+ 'Queen','Research Lab','Evolution Cave','Odyssey','Fortification','Scout Post','Entrance','Vault',
  'Melee Soldier Habitat','Haste Soldier Habitat','Mover Habitat','Ranged Soldier Habitat',
  'Soldier Habitat','Healing Pool','Nursery','Rally Ground','Alliance Hall','Hatchery',
  'Daisy','Snail','Peanut','Katydid','Mechanical Scorpion','Beast Den','Food Depot',
- 'Leaf Pile','Juicy Root','Fungus Farm','Honey Jar','Stash','Merchant','Dark Cavern',
+ 'Leaf Pile','Juicy Root','Fungus Farm','Honey Jar','Stash','Merchant','Bazaar','Insect Farm','Dark Cavern',
  'Adventure','Arena'
 ];
 const buildingUpgradeCategories={
- 'Core & Tech':['Queen','Research Lab','Evolution Cave','Fortification','Scout Post','Entrance','Vault','Alliance Hall'],
+ 'Core & Tech':['Queen','Research Lab','Evolution Cave','Odyssey','Fortification','Scout Post','Entrance','Vault','Alliance Hall'],
  'Troop Habitats & Healing':['Melee Soldier Habitat','Haste Soldier Habitat','Mover Habitat','Ranged Soldier Habitat','Soldier Habitat','Healing Pool','Rally Ground'],
- 'Hatchery & Companions':['Nursery','Hatchery','Daisy','Snail','Peanut','Katydid','Mechanical Scorpion'],
- 'Resource Depots & Farms':['Food Depot','Leaf Pile','Juicy Root','Fungus Farm','Honey Jar','Stash','Merchant'],
+ 'Hatchery & Companions':['Nursery','Hatchery','Insect Farm','Daisy','Snail','Peanut','Katydid','Mechanical Scorpion'],
+ 'Resource Depots & Farms':['Food Depot','Leaf Pile','Juicy Root','Fungus Farm','Honey Jar','Stash','Merchant','Bazaar'],
  'Combat & Exploration':['Beast Den','Dark Cavern','Adventure','Arena']
 };
 const buildingCoreEssentials=['Queen','Research Lab','Evolution Cave','Fortification','Scout Post','Entrance','Vault','Alliance Hall'];
@@ -864,12 +1129,12 @@ function renderBuildingPrioritySelector(value){
  }).join('');
  const hidden='<input type="hidden" data-option="building_priority" data-option-list="true" value="'+esc(selected.join(' > '))+'">';
  return '<div class="building-selector" data-building-selector>'+hidden+
-  '<div class="building-selector-head"><strong>Selected Upgrade Priority • '+selected.length+'/33</strong><div class="building-quick-actions">'+
+  '<div class="building-selector-head"><strong>Selected Upgrade Priority • '+selected.length+'/36</strong><div class="building-quick-actions">'+
   '<button type="button" data-building-action="all">Select All</button><button type="button" data-building-action="clear">Clear</button><button type="button" data-building-action="essentials">Core Essentials</button></div></div>'+
   '<div class="building-priority-strip">'+priority+'</div><div class="building-category-grid">'+categories+'</div>'+
   '<div class="building-safety-note">Auto-Follow Queen Prerequisites stays ON. Before any upgrade, OCR verifies Food, Leaf, Water, Fungus, Queen Blueprint, Battle Badge and Mutant Spore requirements that are visible on the building screen. Diamond instant-upgrades are always blocked.</div></div>';
 }
-const numericSelectOptions=new Set(['max_marches']);
+const numericSelectOptions=new Set(['max_marches','max_research_queues']);
 const selectOptions={
  melee_barracks_tier:troopTierChoices,
  ranged_barracks_tier:troopTierChoices,
@@ -882,12 +1147,38 @@ const selectOptions={
  march_formation_preset:['Preset 1','Preset 2','Preset 3','Preset 4','Auto-Fill'],
  insect_quality:['All','Common','Rare','Epic','Mythic'],
  insect_unit:['All','Civil','Melee','Ranged','Haste'],
+ deposit_term:['1-day (7%)','7-day (7%)','14-day (20%)','30-day (50%)'],
  preferred_egg_duration:['2h','4h','8h'],
  max_marches:[1,2,3,4,5],
+ max_research_queues:[1,2],
  building_priority:buildingUpgradeChoices,
  coin_purchase_item:['T1 Gear Upgrade Material','5-min Speed ↑']
 };
 const optionLabels={
+  target_main_nest_name:'Target Main Nest Name',
+  target_main_nest_coords:'Main Nest Coordinates (X,Y) • OPTIONAL',
+  keep_food:'Keep at least X Food',
+  keep_leaf:'Keep at least X Leaf',
+  keep_water:'Keep at least X Water',
+  keep_fungus:'Keep at least X Fungus',
+  auto_read_bazaar_transport_terms:'Auto-Read Bazaar Transport Cap & Tax %',
+  strict_zero_diamond_spend:'Zero Diamond spend • LOCKED',
+  require_idle_march_queue:'Require an idle march queue • LOCKED',
+  auto_switch_commander_gear:'Auto-Switch Commander Gear Set by Task (Builder / Researcher / Trainer / Combat)',
+  safe_red_dot_upgrades_only:'Upgrade only Commander tabs with a red dot • LOCKED',
+  max_red_dot_upgrades_per_run:'Maximum Commander red-dot upgrades per run (1–5)',
+  block_paid_equipment_actions:'Never Reset / Replace / Unequip / Get Materials • LOCKED',
+  bag_red_dot_only:'Open Specialized Ant Bag only when a red dot appears • LOCKED',
+  aid_red_dot_only:'Open Specialized Ant Aid only when a red dot appears • LOCKED',
+  owned_materials_only:'Upgrade with owned spores / fruit only • LOCKED',
+  max_owned_upgrades_per_run:'Maximum Specialized Ant upgrades per run (1–3)',
+  claim_login_box:'Claim Login Box only',
+  claim_login_gift:'Claim Login Gift only',
+  block_paid_passes:'Block all paid Gift Center passes • LOCKED',
+  claim_owned_vip_points:'Use owned VIP points only',
+  auto_use_bag_resource_boxes:'Auto-use Bag Resource Boxes during Heal • LOCKED',
+  queen_cavern_enabled:'Check Queen’s Cavern overflow when wounded remain',
+
  preferred_tile_level:'Resource Tile Level (Lv. 1–7)',
  shield_priority:'Peace Shield Priority • type exact order with > separators',
  auto_shield_below_minutes:'Auto-Bubble when shield has less than (minutes)',
@@ -925,6 +1216,32 @@ const optionLabels={
  preferred_egg_duration:'Preferred owned egg duration',
  visit_helps:'Visit Alliance / Recent for daily egg help',
  max_visit_helps:'Maximum daily Visit helps (1–50)',
+ use_foster_organ:'Use Snail Foster Organ when Free is available',
+ use_foster_fruit:'Allow owned Foster Fruit for Foster 1x',
+ claim_foster_milestones:'Claim unlocked Foster Organ milestones (50 / 100 / 200 / 300) • LOCKED',
+ help_alliance_after_heal:'Tap Alliance Help after Healing Pool starts • LOCKED',
+ skip_checkbox_required:'Require Skip checked before Dark Cavern Attack • LOCKED',
+ npc_army_only:'Dispatch NPC Army only • LOCKED',
+ clear_completed_trials:'Clear active 100/100 trials • LOCKED',
+ repeat_victory_floors:'Repeat floors on VICTORY until LOSE • LOCKED',
+ max_floors_per_trial:'Safety cap per Dark Cavern trial (1–50)',
+ deposit_enabled:'Enable automatic Honey Jar deposits (opt-in)',
+ deposit_term:'Honey Jar deposit term',
+ deposit_amount:'Honey Jar amount (1,000–1,500 Diamonds)',
+ min_diamond_safety_reserve:'Minimum Diamonds to keep in reserve',
+ claim_matured_deposit:'Claim matured Honey Jar principal + interest • LOCKED',
+ block_svip_card:'Always block / close SVIP purchase cards • LOCKED',
+ buy_all_resource_priced_speedups:'Buy resource-priced Merchant Speedups',
+ buy_resource_for_resource_trades:'Buy Merchant resource-for-resource trades',
+ min_resource_reserve_floor:'Minimum remaining reserve per resource',
+ max_exchanges_per_run:'Maximum Merchant exchanges per run (1–50)',
+ food_depot_enabled:'Boost Food Depot output',
+ leaf_pile_enabled:'Boost Leaf Pile output',
+ juicy_root_enabled:'Boost Juicy Root output',
+ fungus_farm_enabled:'Boost Fungus Farm output',
+ boost_item_only:'Use owned boost items only; no Diamonds • LOCKED',
+ min_owned_boost_items:'Minimum owned boost items required (1)',
+ block_diamond_spend:'Block all Diamond boost purchases • LOCKED',
  inventory_shields_only:'Use only owned shield inventory items • LOCKED',
  skip_if_outbound_combat_or_scout:'Skip while outbound combat/scout march exists • LOCKED',
  block_occupied_limbs:'Never deploy on occupied Mantis limbs • LOCKED',
@@ -939,10 +1256,16 @@ const optionLabels={
  haste_barracks_tier:'Haste Barracks Tier',
  mover_barracks_enabled:'Mover Barracks',
  mover_barracks_tier:'Mover Barracks Tier',
- building_priority:'Building Priority • Select from all 33 nest buildings',
+ max_research_queues:'Max Research Queues',
+ avoid_premium_speedups:'Avoid premium speedups • LOCKED',
+ sweep_purple_blue_event_pins:'Sweep Purple & Blue Event Pins',
+ complete_combat_tent_flag_encounters:'Complete Combat, Tent & Flag Encounters',
+ respect_stamina_reserve_floor:'Respect Stamina Reserve Floor',
+ building_priority:'Building Priority • Select from all 36 nest buildings',
  auto_follow_queen_prerequisites:'Auto-Follow Queen Prerequisites • LOCKED',
  require_resource_precheck:'Pre-Check RSS & Special Materials (Blueprint / Battle Badge / Mutant Spore) • LOCKED',
  block_diamond_instant_upgrade:'Never use Diamond instant-upgrade • LOCKED',
+ upgrade_building_honor_level:'Upgrade Building Honor Level when both requirements are green',
  auto_switch_by_task:'Auto-Switch Talent Tree by Task',
  manual_override_enabled:'Use Manual Talent Preset Override',
  unlocked_preset_only:'Unlocked Talent Presets / free reset items only • LOCKED',
@@ -970,6 +1293,23 @@ const optionLabels={
  keep_fungus:'Keep at least Fungus',
  require_idle_march_queue:'Require idle march queue',
  strict_zero_diamond_spend:'Zero Diamond spending • LOCKED',
+ pets_feed_hungry_pets:'Pets • Feed hungry owned pets',
+ beasts_execute_quest:'Beasts • Execute idle Beast quests',
+ assist_exploration_record:'Assist Exploration • Record / Claim All',
+ contain_free_daily:'Contain • red-dot Free Daily Pull only',
+ society_simulation_enabled:'Society Simulation • optional 7×9 Merge Board (OFF by default)',
+ pets_blue_badge_only:'Select only owned pets with a blue Pet Food bag badge • LOCKED',
+ pets_food_balance_required:'Feed only when available Pet Food meets or exceeds required food • LOCKED',
+ skip_locked_pet_slot:'Never select locked ? / Diamond pet slots • LOCKED',
+ contain_red_dot_only:'Open Contain only when its red dot is visible • LOCKED',
+ skip_executing_quests:'Skip Beasts already Executing Quest • LOCKED',
+ skip_insufficient_attempts:'Skip Beasts with Insufficient Attempts • LOCKED',
+ never_cancel_quest:'Never tap Cancel Quest • LOCKED',
+ never_tap_energy_plus:'Never tap the Energy + control • LOCKED',
+ max_pet_feeds_per_run:'Maximum owned pets to feed per run (1–12)',
+ max_beast_quests_per_run:'Maximum idle Beast quests to dispatch per run (1–10)',
+ max_society_generator_spawns:'Maximum Society Simulation Generator spawns per run (1–30)',
+ max_society_merges_per_run:'Maximum adjacent Society Simulation merges per run (1–50)',
  queen_legion_war_enabled:'Queen·Legion War • 3 free daily attempts',
  specialized_duel_enabled:'Specialized Duel • 3 free daily attempts',
  queen_legion_combat_enabled:'Queen·Legion Combat (optional)',
@@ -998,30 +1338,96 @@ const optionLabels={
  coin_purchase_enabled:'Allow one configured Alliance Coin purchase',
  coin_purchase_item:'Alliance Coin item (allowlist only)',
  max_daily_coin_spend:'Maximum daily Alliance Coin spend',
- regular_events_enabled:'Sweep Regular Events tab when red dot appears',
- holiday_events_enabled:'Sweep Holiday Events tab when red dot appears',
+ specialized_ant_operation_enabled:'Specialized Ant Operation (Free 5/5 Boss + Personal)',
+ bug_flipper_enabled:'Bug Flipper (Stages 1–4 Auto-Solver)',
+ food_tussle_enabled:'Food Tussle (Cookie Steal 5x — MELEE Preset)',
+ strike_first_enabled:'Strike First (Alliance Pts Reward Phases 1–10)',
+ dream_manor_enabled:'Dream Manor (Free 5/5 Triple-Match Solver)',
+ lucky_gold_egg_pass_enabled:'Lucky Gold Egg + Pass (Free Hammers & Claims)',
+ aggression_enabled:'Aggression (Quest + Reward Claim All & Free Keys)',
+ regular_events_enabled:'Enable Regular Events tab',
+ holiday_events_enabled:'Enable Holiday Events tab',
  upcoming_events_enabled:'Sweep Upcoming Events tab when red dot appears',
  collect_free_checkins_only:'Collect free daily check-ins only • LOCKED'
 };
 function optionControl(routine,key,value){
  if(routine.routine_key==='snail'&&['claim_available_only','avoid_premium_purchases'].includes(key))return '';
+ if(routine.routine_key==='pheromone'&&['claim_free_rewards_only','respect_daily_cap'].includes(key))return '';
  if(routine.routine_key==='peanut'&&['claim_free_rewards_only','block_paid_actions'].includes(key))return '';
- const label=optionLabels[key]||key.replaceAll('_',' ');
- const locked=lockedOptions.has(key);
- if(typeof value==='boolean')return '<label class="option"><input type="checkbox" data-option="'+esc(key)+'" '+(value?'checked':'')+(locked?' disabled':'')+'> '+esc(label)+(locked?' • LOCKED':'')+'</label>';
+ if(routine.routine_key==='talents'&&key==='auto_switch_commander_gear')return '';
+ const rawLabel=(routine.routine_key==='pheromone'&&key==='block_diamond_spend')
+  ? 'Block Diamond spend • LOCKED'
+  : (optionLabels[key]||key.replaceAll('_',' '));
+ const locked=lockedOptions.has(key)||(routine.routine_key==='research'&&key==='avoid_premium_speedups');
+ const label=locked?rawLabel.replace(/(?:\s*•\s*LOCKED)+\s*$/i,'')+' • LOCKED':rawLabel;
+ if(typeof value==='boolean')return '<label class="option"><input type="checkbox" data-option="'+esc(key)+'" '+(value?'checked':'')+(locked?' disabled':'')+'> '+esc(label)+'</label>';
  if(routine.routine_key==='building_upgrading'&&key==='building_priority')return renderBuildingPrioritySelector(value);
   if(key==='shield_priority'&&Array.isArray(value))return '<label class="option option-wide">'+esc(label)+' <input type="text" data-option="'+esc(key)+'" data-option-list="true" maxlength="420" value="'+esc(value.join(' > '))+'" placeholder="8-Hour Charged Peace Shield > 2-Hour Peace Shield"><small>Use the exact in-game names separated by &gt;. Remove entries you do not want; the charged 8-hour shield is first by default.</small></label>';
  if(Array.isArray(value)&&selectOptions[key])return '<label class="option option-wide">'+esc(label)+' <select data-option="'+esc(key)+'" multiple size="8">'+selectOptions[key].map(function(choice){return '<option value="'+esc(choice)+'" '+(value.indexOf(choice)>=0?'selected':'')+'>'+esc(choice)+'</option>'}).join('')+'</select><small>Use Ctrl/Shift to include buildings. The selected set is processed in the displayed catalog order.</small></label>';
  if(selectOptions[key])return '<label class="option">'+esc(label)+' <select data-option="'+esc(key)+'">'+selectOptions[key].map(function(choice){return '<option value="'+esc(choice)+'" '+(String(choice)===String(value)?'selected':'')+'>'+esc(choice)+'</option>'}).join('')+'</select></label>';
  if(typeof value==='string')return '<label class="option">'+esc(label)+' <input type="text" data-option="'+esc(key)+'" maxlength="120" value="'+esc(value)+'" placeholder="'+esc(key==='target_main_nest_coords'?'X,Y':'Enter main nest name')+'" '+(locked?'disabled':'')+'></label>';
  if(typeof value==='number'){
-  const min=key==='preferred_tile_level'||key==='min_mantis_level'||key==='max_mantis_level'||key==='predator_level'||key==='predator_nest_level'?1:(key==='minimum_ocr_confidence'?(routine.routine_key==='in_game_quiz'?0.8:0.5):(key==='max_daily_coin_spend'||key==='stamina_reserve_floor'?0:1));
-  const maxByKey={preferred_tile_level:7,min_mantis_level:10,max_mantis_level:10,mantis_cave_floor:10,predator_level:50,predator_nest_level:60,minimum_ocr_confidence:1,auto_shield_below_minutes:1440,max_daily_coin_spend:100000,stamina_reserve_floor:200,max_ally_assists:5,max_loot_level:4,max_visit_helps:50,basic_free_hatches:5,regal_free_hatches:1,superior_free_hatches:1};
+  const min=key==='preferred_tile_level'||key==='min_mantis_level'||key==='max_mantis_level'||key==='predator_level'||key==='predator_nest_level'||key==='max_floors_per_trial'||key==='max_exchanges_per_run'||key==='min_owned_boost_items'?1:(key==='minimum_ocr_confidence'?(routine.routine_key==='in_game_quiz'?0.8:0.5):(key==='max_daily_coin_spend'||key==='stamina_reserve_floor'||key==='min_resource_reserve_floor'||key==='min_diamond_safety_reserve'||key==='keep_food'||key==='keep_leaf'||key==='keep_water'||key==='keep_fungus'?0:(key==='deposit_amount'?1000:1)));
+  const maxByKey={keep_food:1000000000000,keep_leaf:1000000000000,keep_water:1000000000000,keep_fungus:1000000000000,max_pet_feeds_per_run:12,max_beast_quests_per_run:10,max_society_generator_spawns:30,max_society_merges_per_run:50,max_red_dot_upgrades_per_run:5,max_owned_upgrades_per_run:3,preferred_tile_level:7,min_mantis_level:10,max_mantis_level:10,mantis_cave_floor:10,predator_level:50,predator_nest_level:60,minimum_ocr_confidence:1,auto_shield_below_minutes:1440,max_daily_coin_spend:100000,stamina_reserve_floor:200,max_ally_assists:5,max_loot_level:4,max_visit_helps:50,basic_free_hatches:5,regal_free_hatches:1,superior_free_hatches:1,max_floors_per_trial:50,max_exchanges_per_run:50,min_owned_boost_items:1,deposit_amount:1500,min_diamond_safety_reserve:1000000000,min_resource_reserve_floor:1000000000000};
   const max=Object.prototype.hasOwnProperty.call(maxByKey,key)?maxByKey[key]:100;
   const step=key==='minimum_ocr_confidence'?.05:1;
   return '<label class="option">'+esc(label)+' <input type="number" data-option="'+esc(key)+'" min="'+min+'" max="'+max+'" step="'+step+'" value="'+esc(value)+'" '+(locked?'disabled':'')+'></label>';
  }
  return '';
+}
+
+function formatRoutineElapsed(value){
+ const date=value?new Date(value):null;if(!date||Number.isNaN(date.getTime()))return '';
+ const seconds=Math.max(0,Math.floor((Date.now()-date.getTime())/1000));
+ if(seconds<60)return 'just now';
+ if(seconds<3600)return Math.floor(seconds/60)+'m ago';
+ if(seconds<86400)return Math.floor(seconds/3600)+'h ago';
+ return Math.floor(seconds/86400)+'d ago';
+}
+function routineStatusView(item){
+ if(!item)return {label:'Not tested',state:'idle',title:'No execution result recorded for this LDPlayer slot.'};
+ const message=String(item.message||'');
+ const normalized=message.toLowerCase();
+ if(item.status==='queued')return {label:'◷ Queued',state:'running',title:message||'Routine test queued.'};
+ if(item.status==='running')return {label:'● Running',state:'running',title:message||'Routine is executing.'};
+ if(item.status==='completed'){
+  const cooldown=item.cooldown_until?new Date(item.cooldown_until).getTime():0;
+  if(cooldown>Date.now())return {label:'⏸ On Cooldown',state:'cooldown',title:message+' • cooldown until '+new Date(item.cooldown_until).toLocaleString()};
+  return {label:'✓ Completed '+formatRoutineElapsed(item.finished_at),state:'ok',title:message||'Last routine execution completed.'};
+ }
+ if(item.status==='blocked'||item.status==='failed'){
+  const needsTeach=/(button|control|template|region|label|target).{0,60}(not found|missing|not visible|not detected|unreadable|ambiguous)|(not found|missing|not visible|not detected).{0,60}(button|control|template|region|label)/.test(normalized);
+  return needsTeach
+   ? {label:'⚠ Needs Teach',state:'needs-teach',title:'Button Not Found — Use Teach Mode: '+message}
+   : {label:'⚠ Blocked',state:'blocked',title:message||'Routine test was blocked by a safety or readiness check.'};
+ }
+ return {label:'Not tested',state:'idle',title:message||'No execution result recorded for this LDPlayer slot.'};
+}
+async function refreshRoutineStatuses(){
+ if(!selectedInstanceId)return;
+ try{
+  const data=await api('/api/instances/'+encodeURIComponent(selectedInstanceId)+'/routine-status');
+  const statuses=data.statuses||{};
+  document.querySelectorAll('[data-routine-status]').forEach(function(pill){
+   const view=routineStatusView(statuses[pill.dataset.routineStatus]);
+   pill.textContent=view.label;
+   pill.title=view.title;
+   pill.className='routine-status-pill '+view.state;
+  });
+ }catch(error){}
+}
+async function runRoutineNow(routineKey,button){
+ if(!selectedInstanceId){toast('Select an online LDPlayer slot before running a single-routine test.');return}
+ const label=button?button.textContent:'Run Now ▶';
+ if(button){button.disabled=true;button.textContent='Queueing…'}
+ try{
+  const result=await api('/api/routines/'+encodeURIComponent(routineKey)+'/run-now',{
+   method:'POST',body:JSON.stringify({instance_id:selectedInstanceId})
+  });
+  toast(result.message||'Single-routine test queued.');
+  await refreshRoutineStatuses();refreshLogs();
+ }catch(error){toast('Run Now failed: '+error.message)}
+ finally{if(button){button.disabled=false;button.textContent=label}}
 }
 
 function moveRoutine(key,direction){
@@ -1045,11 +1451,19 @@ function renderRoutines(){
  const order=current.filter(function(key){return !!byKey[key]});
  profile.routines.forEach(function(item){if(order.indexOf(item.routine_key)<0)order.push(item.routine_key)});
  profile.routine_order=order;
- root.innerHTML=order.map(function(key){
+ const query=(byId('routineSearch').value||'').trim().toLowerCase();
+ const visibleOrder=order.filter(function(key){
+  const item=byKey[key];
+  const searchable=[item.label,item.group,key,JSON.stringify(item.sub_options||{})].join(' ').replaceAll('_',' ').toLowerCase();
+  return !query||searchable.includes(query);
+ });
+ root.innerHTML=visibleOrder.length?visibleOrder.map(function(key){
   const item=byKey[key];const options=Object.keys(item.sub_options||{}).map(function(optionKey){return optionControl(item,optionKey,item.sub_options[optionKey])}).join('');
-  return '<article class="routine-card" data-routine-card="'+esc(item.routine_key)+'"><div class="routine-head"><span class="drag-handle" draggable="true" data-drag-handle title="Drag to reorder" aria-label="Drag to reorder">⋮⋮</span><div class="routine-title"><strong>'+esc(item.label)+'</strong><small>'+esc(item.group)+' • PRIORITY '+(order.indexOf(key)+1)+'</small></div><div class="routine-order-tools"><button type="button" data-order-top="'+esc(key)+'" title="Move to Top" aria-label="Move to Top">⤒</button><button type="button" data-order-up="'+esc(key)+'" title="Move Up" aria-label="Move Up">↑</button><button type="button" data-order-down="'+esc(key)+'" title="Move Down" aria-label="Move Down">↓</button></div><label class="toggle"><input type="checkbox" data-enabled '+(item.enabled?'checked':'')+'> '+(item.enabled?'ON':'OFF')+'</label></div><div class="routine-options">'+options+'</div><div class="cooldown"><span>Cooldown</span><input data-cooldown type="number" min="0" max="720" value="'+esc(item.cooldown_hours)+'"><span>hours</span><span class="tag">'+esc(item.cooldown_state||'Ready')+'</span></div></article>';
- }).join('');
+  return '<article class="routine-card" data-routine-card="'+esc(item.routine_key)+'"><div class="routine-head"><span class="drag-handle" draggable="true" data-drag-handle title="Drag to reorder" aria-label="Drag to reorder">⋮⋮</span><div class="routine-title"><strong>'+esc(item.label)+'</strong><small>'+esc(item.group)+' • PRIORITY '+(order.indexOf(key)+1)+'</small><span class="routine-status-pill idle" data-routine-status="'+esc(item.routine_key)+'" title="No execution result recorded for this LDPlayer slot.">Not tested</span></div><div class="routine-order-tools"><button type="button" data-order-top="'+esc(key)+'" title="Move to Top" aria-label="Move to Top">⤒</button><button type="button" data-order-up="'+esc(key)+'" title="Move Up" aria-label="Move Up">↑</button><button type="button" data-order-down="'+esc(key)+'" title="Move Down" aria-label="Move Down">↓</button><button type="button" class="routine-run-now" data-run-now="'+esc(key)+'" title="Run only this routine on the selected LDPlayer slot">Run Now ▶</button></div><label class="toggle"><input type="checkbox" data-enabled '+(item.enabled?'checked':'')+'> '+(item.enabled?'ON':'OFF')+'</label></div><div class="routine-options">'+options+'</div><div class="cooldown"><span>Cooldown</span><input data-cooldown type="number" min="0" max="720" value="'+esc(item.cooldown_hours)+'"><span>hours</span><span class="tag">'+esc(item.cooldown_state||'Ready')+'</span></div>'+(item.routine_key==='event_center_sweep'?'<div class="event-intelligence-inline" data-event-intelligence-inline><strong>Regular &amp; Holiday Event Objectives</strong><div class="event-intelligence-list">'+eventObjectiveMarkup()+'</div></div>':'')+'</article>';
+ }).join(''):'<div class="empty">No routines match this search. Try a building name, activity, or keyword.</div>';
  root.onclick=function(event){
+     const runButton=event.target.closest('[data-run-now]');
+   if(runButton){runRoutineNow(runButton.dataset.runNow,runButton);return}
      const buildingButton=event.target.closest('[data-building-action]');
    if(buildingButton){
     const card=buildingButton.closest('[data-routine-card]');
@@ -1100,6 +1514,7 @@ function renderExecutionRules(){
  const rules=profile.execution_rules||{};
  const sleepRules=rules.daily_sleep_window||{},rest=rules.periodic_rest_break||{},pacing=rules.action_pacing||{};
  const attack=rules.under_attack_override||{},reserve=rules.stamina_ap_reserve||{},fatigue=rules.fatigue_micro_breaks||{},rotation=rules.rotation_limits||{},bedtime=rules.pre_sleep_sweep||{};
+ const guardian=rules.resource_guardian||{},guardianAudit=profile.resource_guardian_audit||{},dispatchAllowances=guardian.routine_allowances||{};
  byId('executionRules').innerHTML=
  '<section class="rule-card"><h3>Daily Sleep Window</h3><label class="rule-line"><span>Enable sleep window</span><input type="checkbox" data-rule="daily_sleep_window.enabled" '+(sleepRules.enabled?'checked':'')+'></label>'+
  '<label class="rule-line"><span>Sleep starts</span><input type="time" data-rule="daily_sleep_window.start_time" value="'+esc(sleepRules.start_time||'23:00')+'"></label>'+
@@ -1107,6 +1522,7 @@ function renderExecutionRules(){
  '<section class="rule-card"><h3>Periodic Rest</h3><label class="rule-line"><span>Enable breaks</span><input type="checkbox" data-rule="periodic_rest_break.enabled" '+(rest.enabled?'checked':'')+'></label>'+
  '<label class="rule-line"><span>Rest minutes</span><input type="number" min="1" max="180" data-rule="periodic_rest_break.rest_minutes" value="'+esc(rest.rest_minutes||15)+'"></label>'+
  '<label class="rule-line"><span>Every hours</span><input type="number" min="1" max="24" data-rule="periodic_rest_break.every_hours" value="'+esc(rest.every_hours||4)+'"></label></section>'+
+ '<section class="rule-card"><h3>Colony Action Phase Sync</h3><label class="rule-line"><span>Sync Speedups &amp; Hatching to Colony Action Phase</span><input type="checkbox" data-rule="sync_colony_action_phase" '+(rules.sync_colony_action_phase?'checked':'')+'></label><small>Phase-gated work waits for a matching OCR-confirmed top-right Colony Action banner. Unknown or off-phase events do not consume speedups or eggs; unrelated routines can continue.</small></section>'+
  '<section class="rule-card"><h3>Safety Rules</h3>'+[
   ['always_wake_for_shield','Always wake for Shield'],
   ['block_all_diamond_confirmation_prompts','Block diamond spend prompts'],
@@ -1117,10 +1533,39 @@ function renderExecutionRules(){
  '<label class="rule-line"><span>Shield floor (minutes)</span><input type="number" min="1" max="60" data-rule="under_attack_override.shield_threshold_minutes" value="'+esc(attack.shield_threshold_minutes||15)+'"></label>'+
  '<label class="rule-line"><span>Try verified free inventory shield</span><input type="checkbox" data-rule="under_attack_override.auto_bubble" '+(attack.auto_bubble?'checked':'')+'></label>'+
  '<label class="rule-line"><span>Pause outbound marches</span><input type="checkbox" data-rule="under_attack_override.pause_outbound_marches" checked disabled></label></section>'+
- '<section class="rule-card"><h3>Stamina / AP Reserve Floors</h3><label class="rule-line"><span>Enable reserve checks</span><input type="checkbox" data-rule="stamina_ap_reserve.enabled" '+(reserve.enabled!==false?'checked':'')+'></label>'+
+ '<section class="rule-card"><h3>Stamina / AP Reserve Floors</h3><label class="rule-line"><span>Global reserve protection • LOCKED ON</span><input type="checkbox" data-rule="stamina_ap_reserve.enabled" checked disabled></label>'+
  '<label class="rule-line"><span>Minimum Stamina Reserve</span><input type="range" min="0" max="200" step="1" data-rule="stamina_ap_reserve.min_stamina" value="'+esc(reserve.min_stamina===undefined?30:reserve.min_stamina)+'"><output data-rule-value="stamina_ap_reserve.min_stamina">'+esc(reserve.min_stamina===undefined?30:reserve.min_stamina)+'</output></label>'+
  '<label class="rule-line"><span>Minimum AP Reserve</span><input type="range" min="0" max="200" step="1" data-rule="stamina_ap_reserve.min_ap" value="'+esc(reserve.min_ap===undefined?20:reserve.min_ap)+'"><output data-rule-value="stamina_ap_reserve.min_ap">'+esc(reserve.min_ap===undefined?20:reserve.min_ap)+'</output></label><small>Hunt and rally claims require verified stamina/AP values in agent preflight.</small></section>'+
- '<section class="rule-card"><h3>Workload Rest Breaks</h3><label class="rule-line"><span>Enable micro-breaks</span><input type="checkbox" data-rule="fatigue_micro_breaks.enabled" '+(fatigue.enabled!==false?'checked':'')+'></label>'+
+ '<section class="rule-card"><h3>Resource Guardian Policy &amp; Audit Summary</h3>'+
+ '<p>One pre-action policy gate protects spending, reserves, dispatches and inventory use across every routine.</p>'+
+ '<label class="rule-line"><span>Central policy gate • LOCKED ON</span><input type="checkbox" data-rule="resource_guardian.enabled" checked disabled></label>'+
+ '<label class="rule-line"><span>Diamonds • BLOCKED unconditionally</span><input type="checkbox" data-rule="resource_guardian.block_diamonds" checked disabled></label>'+
+ '<label class="rule-line"><span>Require OCR cost estimates • LOCKED</span><input type="checkbox" data-rule="resource_guardian.require_cost_estimates" checked disabled></label>'+
+ '<label class="rule-line"><span>Allow verified free speedups</span><input type="checkbox" data-rule="resource_guardian.allow_free_speedups" '+(guardian.allow_free_speedups!==false?'checked':'')+'></label>'+
+ '<label class="rule-line"><span>Allow owned inventory speedups</span><input type="checkbox" data-rule="resource_guardian.allow_item_speedups" '+(guardian.allow_item_speedups!==false?'checked':'')+'></label>'+
+ '<label class="rule-line"><span>Allow verified owned healing items</span><input type="checkbox" data-rule="resource_guardian.allow_item_healing" '+(guardian.allow_item_healing!==false?'checked':'')+'></label>'+
+ '<label class="rule-line"><span>Allow Bag Resource Boxes</span><input type="checkbox" data-rule="resource_guardian.allow_resource_boxes" '+(guardian.allow_resource_boxes!==false?'checked':'')+'></label>'+
+ '<label class="rule-line"><span>Maximum Resource Boxes per routine run</span><input type="number" min="0" max="20" data-rule="resource_guardian.max_resource_boxes_per_run" value="'+esc(guardian.max_resource_boxes_per_run===undefined?3:guardian.max_resource_boxes_per_run)+'"></label>'+
+ '<label class="rule-line"><span>Stamina allowance per run</span><input type="number" min="0" max="500" data-rule="resource_guardian.max_stamina_per_run" value="'+esc(guardian.max_stamina_per_run===undefined?40:guardian.max_stamina_per_run)+'"></label>'+
+ '<label class="rule-line"><span>AP allowance fallback per run</span><input type="number" min="0" max="500" data-rule="resource_guardian.max_ap_per_run" value="'+esc(guardian.max_ap_per_run===undefined?20:guardian.max_ap_per_run)+'"></label>'+
+ '<h4>Per-routine dispatch allowances • Stamina / AP</h4>'+
+ [
+  ['gather_resources','Gather Resources',40,0],['hunt_predator','Hunt Predator',30,0],
+  ['host_rally','Host Rally',20,0],['join_rally','Join Rally',20,0],
+  ['dark_cavern','Dark Cavern',0,20],['pheromone','Pheromone',20,0]
+ ].map(function(pair){
+  const value=dispatchAllowances[pair[0]]||{};
+  const stamina=value.stamina===undefined?pair[2]:value.stamina,ap=value.ap===undefined?pair[3]:value.ap;
+  return '<label class="rule-line"><span>'+pair[1]+'</span><span><input aria-label="'+pair[1]+' stamina allowance" type="number" min="0" max="500" data-rule="resource_guardian.routine_allowances.'+pair[0]+'.stamina" value="'+esc(stamina)+'"> <input aria-label="'+pair[1]+' AP allowance" type="number" min="0" max="500" data-rule="resource_guardian.routine_allowances.'+pair[0]+'.ap" value="'+esc(ap)+'"></span></label>';
+ }).join('')+
+ '<label class="rule-line"><span>Minimum Food reserve</span><input type="number" min="0" max="1000000000000" data-rule="resource_guardian.min_food" value="'+esc(guardian.min_food||0)+'"></label>'+
+ '<label class="rule-line"><span>Minimum Leaf reserve</span><input type="number" min="0" max="1000000000000" data-rule="resource_guardian.min_leaf" value="'+esc(guardian.min_leaf||0)+'"></label>'+
+ '<label class="rule-line"><span>Minimum Water reserve</span><input type="number" min="0" max="1000000000000" data-rule="resource_guardian.min_water" value="'+esc(guardian.min_water||0)+'"></label>'+
+ '<label class="rule-line"><span>Minimum Fungus reserve</span><input type="number" min="0" max="1000000000000" data-rule="resource_guardian.min_fungus" value="'+esc(guardian.min_fungus||0)+'"></label>'+
+ '<p>Peace Shields: configured inventory duration priority is honored; only verified owned-item Use is allowed. Buy &amp; Use is blocked.</p>'+
+ '<div class="rule-line"><span>Last 24 hours • '+esc(guardianAudit.allowed||0)+' ALLOW / '+esc(guardianAudit.denied||0)+' DENY / '+esc(guardianAudit.total||0)+' decisions</span><strong>'+esc(guardianAudit.last_decision||'NO DECISIONS')+'</strong></div>'+
+ '<div class="small">Last action: '+esc(guardianAudit.last_action||'—')+'</div><div class="small">Reason: '+esc(guardianAudit.last_reason||'No Resource Guardian decisions recorded yet.')+'</div>'+
+ '</section><section class="rule-card"><h3>Workload Rest Breaks</h3><label class="rule-line"><span>Enable micro-breaks</span><input type="checkbox" data-rule="fatigue_micro_breaks.enabled" '+(fatigue.enabled!==false?'checked':'')+'></label>'+
  '<label class="rule-line"><span>Active work minimum (minutes)</span><input type="number" min="45" max="75" data-rule="fatigue_micro_breaks.min_active_minutes" value="'+esc(fatigue.min_active_minutes||45)+'"></label>'+
  '<label class="rule-line"><span>Active work maximum (minutes)</span><input type="number" min="45" max="75" data-rule="fatigue_micro_breaks.max_active_minutes" value="'+esc(fatigue.max_active_minutes||75)+'"></label>'+
  '<label class="rule-line"><span>Break minimum (minutes)</span><input type="number" min="3" max="8" data-rule="fatigue_micro_breaks.min_rest_minutes" value="'+esc(fatigue.min_rest_minutes||3)+'"></label>'+
@@ -1394,6 +1839,127 @@ async function stopRotation(){
  catch(error){toast(error.message)}
 }
 
+let teachModeEnabled=false;
+let teachPoint=null;
+let visionXrayEnabled=false;
+let visionXrayBusy=false;
+let visionXrayTimer=null;
+let lastVisionXraySignature='';
+const VISION_XRAY_COLORS={safe:'#22c55e',landmark:'#facc15',blocked:'#ef4444',unverified:'#94a3b8'};
+function setVisionXray(enabled){
+ visionXrayEnabled=!!enabled;
+ const button=byId('visionXrayToggle');
+ button.textContent='VISION X-RAY: '+(visionXrayEnabled?'ON':'OFF');
+ button.setAttribute('aria-pressed',String(visionXrayEnabled));
+ button.classList.toggle('goldtag',visionXrayEnabled);
+ byId('screenFrame').classList.toggle('xray-on',visionXrayEnabled);
+ if(!visionXrayEnabled){
+  const layer=byId('screenFrame').querySelector('.vision-xray-layer');
+  if(layer)layer.replaceChildren();
+  lastVisionXraySignature='';
+ }else{
+  refreshVisionXray();
+ }
+}
+function renderVisionXray(data){
+ const frame=byId('screenFrame');
+ let svg=frame.querySelector('.vision-xray-layer');
+ if(!svg){
+  svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  svg.setAttribute('class','vision-xray-layer');
+  svg.setAttribute('aria-hidden','true');
+  frame.appendChild(svg);
+ }
+ const width=Math.max(1,Number(data.width)||1),height=Math.max(1,Number(data.height)||1);
+ svg.setAttribute('viewBox','0 0 '+width+' '+height);
+ svg.setAttribute('preserveAspectRatio','xMidYMid meet');
+ svg.replaceChildren();
+ (Array.isArray(data.boxes)?data.boxes:[]).forEach(function(item){
+  const x=Number(item.left)||0,y=Number(item.top)||0,w=Math.max(1,Number(item.width)||1),h=Math.max(1,Number(item.height)||1);
+  const kind=VISION_XRAY_COLORS[item.kind]?item.kind:'unverified',color=VISION_XRAY_COLORS[kind];
+  const rect=document.createElementNS('http://www.w3.org/2000/svg','rect');
+  rect.setAttribute('x',String(x));rect.setAttribute('y',String(y));rect.setAttribute('width',String(w));rect.setAttribute('height',String(h));
+  rect.setAttribute('rx','3');rect.setAttribute('stroke',color);rect.setAttribute('stroke-width',kind==='blocked'?'2.5':'2');
+  rect.setAttribute('fill',color);rect.setAttribute('fill-opacity',kind==='blocked'?'0.16':'0.09');
+  const title=document.createElementNS('http://www.w3.org/2000/svg','title');
+  title.textContent=String(item.label||'')+' • '+Number(item.confidence||0).toFixed(1)+'% • '+kind;
+  rect.appendChild(title);svg.appendChild(rect);
+  const text=document.createElementNS('http://www.w3.org/2000/svg','text');
+  text.setAttribute('class','vision-xray-label');text.setAttribute('x',String(x));text.setAttribute('y',String(Math.max(12,y-4)));
+  text.textContent=String(item.label||'').slice(0,34)+' '+Number(item.confidence||0).toFixed(0)+'%';
+  svg.appendChild(text);
+ });
+ byId('visionV3Screen').dataset.v4Scene=String(data.scene||'unknown');
+ byId('visionV3Screen').title='Vision 4.0 semantic scene: '+String(data.scene||'unknown')+' ('+Number(data.scene_confidence||0)*100+'%)';
+ byId('screenState').dataset.visionXray=String(data.scene||'unknown');
+}
+async function refreshVisionXray(){
+ if(!visionXrayEnabled||!token||visionXrayBusy||document.hidden)return;
+ const instanceId=byId('screenInstance').value||selectedInstanceId;
+ if(!instanceId){const layer=byId('screenFrame').querySelector('.vision-xray-layer');if(layer)layer.replaceChildren();return}
+ visionXrayBusy=true;
+ try{
+  const response=await fetch('/api/vision-intelligence-v4/xray?instance_id='+encodeURIComponent(instanceId),{
+   headers:{'Authorization':'Bearer '+token},cache:'no-store'
+  });
+  if(!response.ok)throw new Error('Vision X-Ray returned '+response.status);
+  const data=await response.json();
+  if(visionXrayEnabled)renderVisionXray(data);
+ }catch(error){
+  byId('screenState').title='Vision X-Ray unavailable: '+error.message;
+ }finally{visionXrayBusy=false}
+}
+const TEACH_ACTION_SUGGESTIONS=["Transport","Foster 1x","Queen's Cavern","Clear Cave","Collect Larvae","Heal","Help","March","Claim"];
+function closeTeachPrompt(){
+ const prompt=byId('teachPrompt');
+ if(prompt)prompt.remove();
+ teachPoint=null;
+}
+function setTeachMode(enabled){
+ teachModeEnabled=!!enabled;
+ const button=byId('teachModeToggle');
+ button.textContent='TEACH MODE: '+(teachModeEnabled?'ON':'OFF');
+ button.setAttribute('aria-pressed',String(teachModeEnabled));
+ byId('screenFrame').classList.toggle('teach-mode',teachModeEnabled);
+ if(!teachModeEnabled)closeTeachPrompt();
+}
+function openTeachPrompt(event,image){
+ const rect=image.getBoundingClientRect();
+ if(!rect.width||!rect.height)return;
+ const xPct=Math.max(0,Math.min(1,(event.clientX-rect.left)/rect.width));
+ const yPct=Math.max(0,Math.min(1,(event.clientY-rect.top)/rect.height));
+ closeTeachPrompt();
+ teachPoint={instance_id:byId('screenInstance').value||selectedInstanceId,x_pct:xPct,y_pct:yPct};
+ if(!teachPoint.instance_id){teachPoint=null;toast('Select a running LDPlayer slot before teaching a button.');return}
+ const prompt=document.createElement('div');
+ prompt.id='teachPrompt';prompt.className='teach-prompt';prompt.setAttribute('role','dialog');
+ prompt.innerHTML='<div class="teach-prompt-head"><strong>Teach this screen point</strong><small>'+Math.round(xPct*10000)/100+'% • '+Math.round(yPct*10000)/100+'%</small></div>'+
+  '<input id="teachActionName" maxlength="60" placeholder="Action / Button Name" autocomplete="off">'+
+  '<div class="teach-suggestions">'+TEACH_ACTION_SUGGESTIONS.map(function(label){return '<button type="button" class="ghost" data-teach-pick="'+esc(label)+'">'+esc(label)+'</button>'}).join('')+'</div>'+
+  '<div class="teach-prompt-actions"><button type="button" class="ghost" data-teach-cancel>Cancel</button><button type="button" class="primary" data-teach-save>Save Template</button></div>';
+ byId('screenFrame').appendChild(prompt);
+ const input=byId('teachActionName');input.focus();
+ input.addEventListener('keydown',function(keyEvent){if(keyEvent.key==='Enter'){keyEvent.preventDefault();saveTeachAction()}});
+}
+async function saveTeachAction(){
+ const input=byId('teachActionName'),point=teachPoint;
+ const label=input?input.value.trim():'';
+ if(!point||!label){toast('Enter an Action / Button Name first.');return}
+ const save=byId('teachPrompt').querySelector('[data-teach-save]');
+ save.disabled=true;save.textContent='Saving…';
+ try{
+  const result=await api('/api/ui-brain/teach',{method:'POST',body:JSON.stringify({
+   instance_id:point.instance_id,label:label,x_pct:point.x_pct,y_pct:point.y_pct
+  })});
+  closeTeachPrompt();
+  byId('brainStatus').textContent='Taught '+label+' • '+result.template_size.join('×')+' template • screen node '+result.action.node_id;
+  toast('Saved '+label+' to UI Brain and Harvest Library.');
+  await refreshGallery();
+ }catch(error){
+  if(save){save.disabled=false;save.textContent='Save Template'}
+  toast('Teach Mode save failed: '+error.message);
+ }
+}
 async function refreshScreen(){
  if(document.hidden)return;
  const id=byId('screenInstance').value||selectedInstanceId;const item=instances.find(function(row){return row.id===id});
@@ -1407,7 +1973,10 @@ async function refreshScreen(){
  screenBusy=true;
  try{
   const frame=await api('/api/instances/'+encodeURIComponent(id)+'/screen?mode=fast');
-  byId('screenFrame').innerHTML='<img alt="Live LDPlayer ADB screen" src="data:'+esc(frame.mime_type)+';base64,'+frame.frame_base64+'">';
+  const frameSource='data:'+esc(frame.mime_type)+';base64,'+frame.frame_base64;
+  let mirror=byId('screenFrame').querySelector('img');
+  if(!mirror){mirror=document.createElement('img');mirror.alt='Live LDPlayer ADB screen';byId('screenFrame').prepend(mirror)}
+  if(mirror.src!==frameSource)mirror.src=frameSource;
   byId('screenState').textContent='LIVE • '+esc(frame.screen_state||'running');
   byId('screenTime').textContent=frame.captured_at?new Date(frame.captured_at).toLocaleTimeString():'—';
  }catch(error){byId('screenState').textContent='SCREEN ERROR';if(!byId('screenFrame').querySelector('img'))byId('screenFrame').innerHTML='<div class="screen-placeholder">'+esc(error.message)+'</div>'}
@@ -1584,11 +2153,38 @@ async function refreshGallery(){
  }catch(error){byId('harvestDirectory').textContent='Library refresh unavailable: '+error.message}
  finally{galleryBusy=false}
 }
+async function refreshVisionV3Hud(){
+ if(!token)return;
+ const instanceId=byId('screenInstance').value||selectedInstanceId;
+ if(!instanceId){
+  byId('visionV3Confidence').textContent='—';
+  byId('visionV3Screen').textContent='Unknown';
+  byId('visionV3Temporal').textContent='Stable';
+  byId('visionV3Action').textContent='None yet';
+  return;
+ }
+ try{
+  const response=await fetch('/api/vision-intelligence-v3/status?instance_id='+encodeURIComponent(instanceId),{
+   headers:{'Authorization':'Bearer '+token},cache:'no-store'
+  });
+  if(!response.ok)return;
+  const data=await response.json();
+  byId('visionV3Confidence').textContent=(Number(data.confidence_pct||0).toFixed(1))+'%';
+  byId('visionV3Screen').textContent=String(data.active_screen_state||'unknown').replaceAll('_',' ');
+  byId('visionV3Temporal').textContent=data.temporal_state||'Stable';
+  byId('visionV3Action').textContent=data.last_verified_action||'None yet';
+  byId('visionV3Hud').dataset.state=data.temporal_state||'Stable';
+ }catch(error){}
+}
 function startPolling(){
- if(screenTimer)clearInterval(screenTimer);if(logTimer)clearInterval(logTimer);if(fleetTimer)clearInterval(fleetTimer);if(ledgerTimer)clearInterval(ledgerTimer);
+ if(screenTimer)clearInterval(screenTimer);if(logTimer)clearInterval(logTimer);if(fleetTimer)clearInterval(fleetTimer);if(ledgerTimer)clearInterval(ledgerTimer);if(routineStatusTimer)clearInterval(routineStatusTimer);if(visionHudTimer)clearInterval(visionHudTimer);if(visionXrayTimer)clearInterval(visionXrayTimer);
  screenTimer=setInterval(function(){refreshScreen()},400);
+ visionHudTimer=setInterval(refreshVisionV3Hud,1500);
+ visionXrayTimer=setInterval(refreshVisionXray,1500);
+ refreshVisionV3Hud();
  logTimer=setInterval(function(){refreshLogs();updateHarvesterStatus()},2000);
- fleetTimer=setInterval(function(){refreshFleet().catch(function(){});refreshRotationStatus()},6000);
+ routineStatusTimer=setInterval(function(){refreshRoutineStatuses()},2000);
+ fleetTimer=setInterval(function(){refreshFleet().catch(function(){});refreshFleetCommand();refreshEventIntelligence();refreshCommanderPlan();refreshRotationStatus()},6000);
  galleryTimer=setInterval(function(){refreshGallery()},6000);
  rotationTimer=setInterval(function(){refreshRotationStatus()},2000);
  ledgerTimer=setInterval(function(){refreshFarmLedger()},10000);
@@ -1599,6 +2195,16 @@ function setCenterTab(tab){
 }
 document.querySelectorAll('[data-center-tab]').forEach(function(button){button.addEventListener('click',function(){setCenterTab(button.dataset.centerTab)})});
 byId('discordLogin').addEventListener('click',startDiscordSignIn);
+byId('applyCommanderIntent').addEventListener('click',applyCommanderIntent);
+byId('fleetEmergencyPause').addEventListener('click',emergencyPauseFleet);
+byId('fleetCommandRows').addEventListener('click',function(event){
+ const button=event.target.closest('[data-fleet-action]');
+ if(button){setFleetCommandAction(button.dataset.fleetInstance,button.dataset.fleetAction,button)}
+});
+byId('commanderIntentSelect').addEventListener('change',function(){
+ commanderIntentDirty=true;
+ byId('executionPlanPreview').textContent='Selected goal: '+byId('commanderIntentSelect').selectedOptions[0].text+'. Apply Goal to save and preview this plan.';
+});
 byId('whatsNewButton').addEventListener('click',openWhatsNew);
 byId('closeWhatsNew').addEventListener('click',closeWhatsNew);
 byId('doneWhatsNew').addEventListener('click',closeWhatsNew);
@@ -1658,6 +2264,7 @@ byId('fleetList').addEventListener('click',function(event){
 });
 byId('linkNest').addEventListener('click',linkNest);
 byId('saveProfile').addEventListener('click',saveProfile);
+byId('routineSearch').addEventListener('input',renderRoutines);
 byId('sortEnabledTop').addEventListener('click',sortEnabledRoutinesToTop);
 byId('saveGlobalOrder').addEventListener('click',saveGlobalRoutineOrder);
 byId('saveGlobalRules').addEventListener('click',saveGlobalExecutionRules);
@@ -1670,7 +2277,22 @@ byId('queueSelected').addEventListener('click',queueSelected);
 byId('startRotation').addEventListener('click',startRotation);
 byId('pauseRotation').addEventListener('click',toggleRotationPause);
 byId('stopRotation').addEventListener('click',stopRotation);
-byId('screenInstance').addEventListener('change',function(event){if(event.target.value)selectInstance(event.target.value).catch(function(error){toast(error.message)})});
+byId('screenInstance').addEventListener('change',function(event){refreshVisionV3Hud();if(event.target.value){closeTeachPrompt();selectInstance(event.target.value).catch(function(error){toast(error.message)})}});
+byId('teachModeToggle').addEventListener('click',function(){setTeachMode(!teachModeEnabled)});
+byId('visionXrayToggle').addEventListener('click',function(){setVisionXray(!visionXrayEnabled)});
+byId('screenFrame').addEventListener('click',function(event){
+ if(event.target.closest('.teach-prompt')){
+  const pick=event.target.closest('[data-teach-pick]');
+  if(pick){const input=byId('teachActionName');input.value=pick.dataset.teachPick;input.focus();return}
+  if(event.target.closest('[data-teach-cancel]')){closeTeachPrompt();return}
+  if(event.target.closest('[data-teach-save]')){saveTeachAction();return}
+  return;
+ }
+ if(!teachModeEnabled)return;
+ const image=event.target.closest('img');
+ if(!image||!image.naturalWidth){toast('Wait for a live ADB screen image before teaching.');return}
+ openTeachPrompt(event,image);
+});
 byId('harvestToggle').addEventListener('change',function(event){toggleHarvest(event.target.checked)});
 byId('exploreMenus').addEventListener('click',startAutoExplore);
 byId('refreshGallery').addEventListener('click',refreshGallery);

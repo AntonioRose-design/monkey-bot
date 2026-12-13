@@ -58,13 +58,13 @@ TRAIN_ANT_BARRACKS = (
 
 
 BUILDING_UPGRADE_TARGETS = (
-    "Queen", "Research Lab", "Evolution Cave", "Fortification", "Scout Post",
+    "Queen", "Research Lab", "Evolution Cave", "Odyssey", "Fortification", "Scout Post",
     "Entrance", "Vault", "Melee Soldier Habitat", "Haste Soldier Habitat", "Mover Habitat",
     "Ranged Soldier Habitat", "Soldier Habitat", "Healing Pool", "Nursery",
     "Rally Ground", "Alliance Hall", "Hatchery", "Daisy", "Snail", "Peanut",
     "Katydid", "Mechanical Scorpion", "Beast Den", "Food Depot", "Leaf Pile",
-    "Juicy Root", "Fungus Farm", "Honey Jar", "Stash", "Merchant", "Dark Cavern",
-    "Adventure", "Arena",
+    "Juicy Root", "Fungus Farm", "Honey Jar", "Stash", "Merchant", "Bazaar",
+    "Insect Farm", "Dark Cavern", "Adventure", "Arena",
 )
 
 def train_ants_barracks(options: dict) -> list[tuple[str, str, str]]:
@@ -81,9 +81,9 @@ CATALOG={
 "base_rewards":("Base Rewards","Daily & Base",{"claim_available_only":True}),
 "quest_rewards":("Quest Rewards","Daily & Base",{"claim_available_only":True}),
 "alliance_tasks":("Alliance Tasks","Daily & Base",{"respect_daily_cap":True}),
-"building_upgrading":("Building Upgrading","Daily & Base",{"building_priority":list(BUILDING_UPGRADE_TARGETS),"auto_follow_queen_prerequisites":True,"require_resource_precheck":True,"block_diamond_instant_upgrade":True}),
-"research":("Research","Daily & Base",{"avoid_premium_speedups":True}),
-"talents":("Talents","Daily & Base",{"use_free_actions_only":True,"talent_path":"Economy","auto_switch_by_task":True,"manual_override_enabled":False,"unlocked_preset_only":True}),
+"building_upgrading":("Building Upgrading","Daily & Base",{"building_priority":list(BUILDING_UPGRADE_TARGETS),"auto_follow_queen_prerequisites":True,"require_resource_precheck":True,"block_diamond_instant_upgrade":True,"upgrade_building_honor_level":False}),
+"research":("Research","Daily & Base",{"avoid_premium_speedups":True,"max_research_queues":1}),
+"talents":("Talents","Daily & Base",{"use_free_actions_only":True,"talent_path":"Economy","auto_switch_by_task":True,"auto_switch_commander_gear":True,"manual_override_enabled":False,"unlocked_preset_only":True}),
 "shield":("Shield","Daily & Base",{
     "auto_shield":False,"auto_shield_below_minutes":30,
     "shield_priority":list(PEACE_SHIELD_DURATIONS),
@@ -95,11 +95,20 @@ CATALOG={
     "superior_free_hatches":1,"hatch_owned_eggs":False,
 }),
 "train_ants":("Train Ants","Ants & Troops",{"avoid_premium_speedups":True,"melee_barracks_enabled":True,"melee_barracks_tier":"Highest Unlocked (Auto)","ranged_barracks_enabled":True,"ranged_barracks_tier":"Highest Unlocked (Auto)","haste_barracks_enabled":True,"haste_barracks_tier":"Highest Unlocked (Auto)","mover_barracks_enabled":True,"mover_barracks_tier":"Highest Unlocked (Auto)"}),
-"heal_wounded":("Heal Wounded","Ants & Troops",{"healing_pool_only":True,"block_diamond_spend":True}),
+"heal_wounded":("Heal Wounded","Ants & Troops",{"healing_pool_only":True,"block_diamond_spend":True,"help_alliance_after_heal":True,"auto_use_bag_resource_boxes":True,"queen_cavern_enabled":True}),
 "daisy":("Daisy","Ants & Troops",{"claim_free_rewards_only":True,"daisy_resource":"Food"}),
-"snail":("Snail","Ants & Troops",{"claim_available_only":True,"avoid_premium_purchases":True,"feed_food":True,"give_water":True,"sun_bask":True}),
+"snail":("Snail","Ants & Troops",{
+    "claim_available_only":True,"avoid_premium_purchases":True,
+    "feed_food":True,"give_water":True,"sun_bask":True,
+    "use_foster_organ":True,"use_foster_fruit":False,"claim_foster_milestones":True,
+}),
 "peanut":("Peanut","Ants & Troops",{"claim_free_rewards_only":True,"block_paid_actions":True,"water_back_visitors_daily":True,"free_water_harvest_enabled":True}),
-"pheromone":("Pheromone","Ants & Troops",{"claim_free_rewards_only":True,"respect_daily_cap":True}),
+"pheromone":("Pheromone","Ants & Troops",{
+    "sweep_purple_blue_event_pins":True,
+    "complete_combat_tent_flag_encounters":True,
+    "respect_stamina_reserve_floor":True,
+    "block_diamond_spend":True,
+}),
 "gather_resources":("Gather Resources","World Map & Combat",{"collection_tile_guard":True,"skip_occupied_tiles":True,"preferred_tile_level":1,"resource_food_enabled":True,"resource_leaf_enabled":True,"resource_water_enabled":True,"resource_fungus_enabled":True,"max_marches":1,"march_formation_preset":"Auto-Fill"}),
 "collect_resources":("Collect Resources","World Map & Combat",{"claim_available_only":True}),
 "mantis_gathering":("Mantis Gathering","World Map & Combat",{"prefer_empty_tiles":True,"min_mantis_level":1,"max_mantis_level":10,"max_marches":1,"mantis_cave_floor":1,"block_occupied_limbs":True}),
@@ -114,7 +123,12 @@ CATALOG={
 "arena":("Arena","World Map & Combat",{"queen_legion_war_enabled":True,"specialized_duel_enabled":True,"queen_legion_combat_enabled":False,"exchange_shop_enabled":True,"exchange_shop_free_token_only":True}),
 "rank_rewards":("Rank Rewards","World Map & Combat",{"claim_available_only":True}),
 "showdown_sweep":("Showdown Sweep","World Map & Combat",{"ocr_quest_preflight":True,"minimum_ocr_confidence":0.85}),
-"dark_cavern":("Dark Cavern","World Map & Combat",{"require_confirmation":True,"avoid_premium_purchases":True}),
+"dark_cavern":("Dark Cavern","World Map & Combat",{
+    "require_confirmation":False,"avoid_premium_purchases":True,
+    "skip_checkbox_required":True,"npc_army_only":True,
+    "clear_completed_trials":True,"repeat_victory_floors":True,
+    "max_floors_per_trial":25,
+}),
 "in_game_quiz":("In-Game Quiz","Ants & Troops",{"verified_answer_lookup_only":True,"require_human_confirmation":False,"minimum_ocr_confidence":0.80}),
 "daily_quest":("Daily Quest (Go & Milestone Claim)","Daily & Base",{"worship_personal_cp_rank":True,"boost_resource_output":True,"get_supplies":True,"odyssey":True,"challenge_dark_cavern":True,"challenge_adventure":True,"answer_quiz":True,"harvest_peanut":True,"donate_alliance_tech":True,"help_ally":True,"upgrade_gear_gene_cell":True,"mantis_shop_free_token_items":True,"alliance_shop_free_token_items":True,"dark_cavern_shop_free_token_items":True,"claim_milestone_chests":True,"block_diamond_spend":True,"skip_buy_box":True}),
 "mechanical_workshop":("Mechanical Workshop","Ants & Troops",{
@@ -146,18 +160,113 @@ CATALOG={
     "skip_animation":True,
     "block_diamond_spend":True,
 }),
+"evolution_cave_legacy":("Evolution Cave — Legacy","Ants & Troops",{
+    "claim_completed_legacy":True,
+    "make_minimum_resin":100,
+    "resin_production_red_dot_only":True,
+    "legacy_storage_red_dot_only":True,
+    "block_diamond_spend":True,
+}),
+"evolution_cave_odyssey":("Odyssey","Ants & Troops",{
+    "auto_mode":True,
+    "odyssey_stamina_cap":26,
+    "claim_odyssey_reward_chest":True,
+    "never_quick_complete":True,
+    "block_svip_card":True,
+}),
+"honey_jar":("Honey Jar","Daily & Base",{
+    "deposit_enabled":False,
+    "deposit_term":"1-day (7%)",
+    "deposit_amount":1000,
+    "min_diamond_safety_reserve":2000,
+    "claim_matured_deposit":True,
+    "block_svip_card":True,
+}),
+"merchant":("Merchant","Daily & Base",{
+    "buy_all_resource_priced_speedups":True,
+    "buy_resource_for_resource_trades":True,
+    "min_resource_reserve_floor":100000,
+    "max_exchanges_per_run":20,
+    "block_diamond_spend":True,
+}),
+"resource_output_boost":("Resource Output Boost","Daily & Base",{
+    "food_depot_enabled":True,
+    "leaf_pile_enabled":True,
+    "juicy_root_enabled":True,
+    "fungus_farm_enabled":True,
+    "boost_item_only":True,
+    "min_owned_boost_items":1,
+    "block_diamond_spend":True,
+}),
+"commander_info":("Commander Info — Safe Red-Dot Upgrades","Ants & Troops",{
+    "safe_red_dot_upgrades_only":True,
+    "upgrade_tabs":["Gear","Gene","Cell","Totem","Organ"],
+    "max_red_dot_upgrades_per_run":1,
+    "auto_switch_commander_gear":True,
+    "block_paid_equipment_actions":True,
+}),
+"specialized_ant":("Specialized Ant","Ants & Troops",{
+    "bag_red_dot_only":True,
+    "aid_red_dot_only":True,
+    "owned_materials_only":True,
+    "max_owned_upgrades_per_run":3,
+    "block_diamond_spend":True,
+}),
+"gift_center":("Gift Center — Login Box","Daily & Base",{
+    "claim_login_box":True,
+    "claim_login_gift":True,
+    "block_paid_passes":True,
+}),
+"vip_points":("VIP Points — Owned Items Only","Daily & Base",{
+    "claim_owned_vip_points":True,
+    "block_diamond_spend":True,
+}),
 "alliance_hub":("Alliance Hub","World Map & Combat",{"help_all_allies":True,"claim_gift_level_red_dot_only":True}),
 "alliance_shop":("Alliance Shop","World Map & Combat",{"free_claims_enabled":True,"coin_purchase_enabled":False,"coin_purchase_item":"T1 Gear Upgrade Material","max_daily_coin_spend":0}),
-"event_center_sweep":("Event Center Red-Dot Sweep","World Map & Combat",{"regular_events_enabled":True,"holiday_events_enabled":True,"upcoming_events_enabled":True,"collect_free_checkins_only":True,"block_diamond_spend":True}),
-"supply_caravan":("Supply Caravan — Auto-Send Surplus to Main","World Map & Combat",{
+"event_center_sweep":("Regular & Holiday Events (Event Center)","Regular & Holiday Events",{
+    "regular_events_enabled":True,
+    "holiday_events_enabled":True,
+    "upcoming_events_enabled":True,
+    "specialized_ant_operation_enabled":True,
+    "bug_flipper_enabled":True,
+    "food_tussle_enabled":True,
+    "strike_first_enabled":True,
+    "dream_manor_enabled":True,
+    "lucky_gold_egg_pass_enabled":True,
+    "aggression_enabled":True,
+    "collect_free_checkins_only":True,
+    "block_diamond_spend":True,
+}),
+"supply_caravan":("Bazaar — Resource Transport Caravan","World Map & Combat",{
     "target_main_nest_name":"",
     "target_main_nest_coords":"",
     "keep_food":100000,
     "keep_leaf":100000,
     "keep_water":100000,
     "keep_fungus":100000,
+    "auto_read_bazaar_transport_terms":True,
     "require_idle_march_queue":True,
     "strict_zero_diamond_spend":True,
+}),
+"beast_den":("Beast Den","Ants & Troops",{
+    "pets_feed_hungry_pets":True,
+    "beasts_execute_quest":True,
+    "assist_exploration_record":True,
+    "contain_free_daily":True,
+    "society_simulation_enabled":False,
+    "pets_blue_badge_only":True,
+    "pets_food_balance_required":True,
+    "skip_locked_pet_slot":True,
+    "contain_red_dot_only":True,
+    "skip_executing_quests":True,
+    "skip_insufficient_attempts":True,
+    "never_cancel_quest":True,
+    "block_diamond_spend":True,
+    "never_tap_energy_plus":True,
+    "max_pet_feeds_per_run":8,
+    "max_beast_quests_per_run":5,
+    "max_society_generator_spawns":10,
+    "max_society_merges_per_run":12,
 }),
 
 }
@@ -171,9 +280,25 @@ DEFAULT_EXECUTION_RULES={
     "strict_occupied_tile_guard":True,
     "under_attack_override":{"enabled":True,"shield_threshold_minutes":15,"auto_bubble":False,"pause_outbound_marches":True},
     "stamina_ap_reserve":{"enabled":True,"min_stamina":30,"min_ap":20},
+    "resource_guardian":{
+        "enabled":True,"block_diamonds":True,"require_cost_estimates":True,
+        "allow_free_speedups":True,"allow_item_speedups":True,"allow_item_healing":True,
+        "allow_resource_boxes":True,"max_resource_boxes_per_run":3,
+        "max_stamina_per_run":40,"max_ap_per_run":20,
+        "routine_allowances":{
+            "gather_resources":{"stamina":40,"ap":0},
+            "hunt_predator":{"stamina":30,"ap":0},
+            "host_rally":{"stamina":20,"ap":0},
+            "join_rally":{"stamina":20,"ap":0},
+            "dark_cavern":{"stamina":0,"ap":20},
+            "pheromone":{"stamina":20,"ap":0},
+        },
+        "min_food":0,"min_leaf":0,"min_water":0,"min_fungus":0,
+    },
     "fatigue_micro_breaks":{"enabled":True,"min_active_minutes":45,"max_active_minutes":75,"min_rest_minutes":3,"max_rest_minutes":8},
     "rotation_limits":{"max_minutes":30,"smart_fast_rotate":True},
     "pre_sleep_sweep":{"enabled":True,"lead_minutes":5},
+    "sync_colony_action_phase":False,
 }
 
 def safe_execution_rules(supplied):
@@ -183,6 +308,9 @@ def safe_execution_rules(supplied):
     if unknown:
         raise HTTPException(422,"Unsupported execution rule(s): "+", ".join(sorted(unknown)))
     merged={key:(dict(value) if isinstance(value,dict) else value) for key,value in DEFAULT_EXECUTION_RULES.items()}
+    merged["resource_guardian"]["routine_allowances"]={
+        key:dict(value) for key,value in DEFAULT_EXECUTION_RULES["resource_guardian"]["routine_allowances"].items()
+    }
     for key,value in supplied.items():
         default=DEFAULT_EXECUTION_RULES[key]
         if isinstance(default,dict):
@@ -191,7 +319,20 @@ def safe_execution_rules(supplied):
             extra=set(value)-set(default)
             if extra:
                 raise HTTPException(422,"Unsupported "+key+" option(s): "+", ".join(sorted(extra)))
-            merged[key].update(value)
+            if key=="resource_guardian" and "routine_allowances" in value:
+                supplied_allowances=value["routine_allowances"]
+                if not isinstance(supplied_allowances,dict):
+                    raise HTTPException(422,"resource_guardian.routine_allowances must be an object")
+                merged[key].update({name:setting for name,setting in value.items() if name!="routine_allowances"})
+                for routine,settings in supplied_allowances.items():
+                    if routine not in merged[key]["routine_allowances"] or not isinstance(settings,dict):
+                        raise HTTPException(422,"Unsupported resource_guardian routine allowance: "+str(routine))
+                    extra_allowance_keys=set(settings)-{"stamina","ap"}
+                    if extra_allowance_keys:
+                        raise HTTPException(422,"Unsupported resource_guardian allowance field(s): "+", ".join(sorted(extra_allowance_keys)))
+                    merged[key]["routine_allowances"][routine].update(settings)
+            else:
+                merged[key].update(value)
         else:
             merged[key]=value
     sleep=merged["daily_sleep_window"]
@@ -218,7 +359,7 @@ def safe_execution_rules(supplied):
         pacing[field]=float(value)
     if pacing["min_seconds"]>pacing["max_seconds"]:
         raise HTTPException(422,"action_pacing.min_seconds cannot exceed max_seconds")
-    for key in ("auto_dismiss_popups_and_reconnect","block_all_diamond_confirmation_prompts","strict_occupied_tile_guard"):
+    for key in ("auto_dismiss_popups_and_reconnect","block_all_diamond_confirmation_prompts","strict_occupied_tile_guard","sync_colony_action_phase"):
         if not isinstance(merged[key],bool):
             raise HTTPException(422,key+" must be boolean")
     if merged["block_all_diamond_confirmation_prompts"] is not True:
@@ -248,6 +389,29 @@ def safe_execution_rules(supplied):
     bedtime=merged["pre_sleep_sweep"]
     if not isinstance(bedtime["enabled"],bool): raise HTTPException(422,"pre_sleep_sweep.enabled must be boolean")
     if isinstance(bedtime["lead_minutes"],bool) or not isinstance(bedtime["lead_minutes"],int) or not 1<=bedtime["lead_minutes"]<=30: raise HTTPException(422,"pre_sleep_sweep.lead_minutes must be between 1 and 30")
+    guardian=merged["resource_guardian"]
+    for field in ("enabled","block_diamonds","require_cost_estimates"):
+        if guardian[field] is not True: raise HTTPException(422,"resource_guardian."+field+" must remain enabled.")
+    for field in ("allow_free_speedups","allow_item_speedups","allow_item_healing","allow_resource_boxes"):
+        if not isinstance(guardian[field],bool): raise HTTPException(422,"resource_guardian."+field+" must be boolean")
+    for field,low,high in (
+        ("max_resource_boxes_per_run",0,20),("max_stamina_per_run",0,500),("max_ap_per_run",0,500),
+        ("min_food",0,1_000_000_000_000),("min_leaf",0,1_000_000_000_000),
+        ("min_water",0,1_000_000_000_000),("min_fungus",0,1_000_000_000_000),
+    ):
+        value=guardian[field]
+        if isinstance(value,bool) or not isinstance(value,int) or not low<=value<=high:
+            raise HTTPException(422,"resource_guardian."+field+" is outside its supported range")
+    allowed_routines={"gather_resources","hunt_predator","host_rally","join_rally","dark_cavern","pheromone"}
+    allowances=guardian["routine_allowances"]
+    if not isinstance(allowances,dict) or set(allowances)-allowed_routines:
+        raise HTTPException(422,"resource_guardian.routine_allowances contains an unsupported routine")
+    for routine,settings in allowances.items():
+        if not isinstance(settings,dict) or set(settings)-{"stamina","ap"}:
+            raise HTTPException(422,"resource_guardian.routine_allowances."+routine+" is invalid")
+        for field,value in settings.items():
+            if isinstance(value,bool) or not isinstance(value,int) or not 0<=value<=500:
+                raise HTTPException(422,"resource_guardian.routine_allowances."+routine+"."+field+" must be between 0 and 500")
     return merged
 
 class RoutineRule(BaseModel):
@@ -255,12 +419,14 @@ class RoutineRule(BaseModel):
     enabled:bool=False
     cooldown_hours:int=Field(default=24,ge=0,le=720)
     sub_options:dict[str,Any]=Field(default_factory=dict)
+class RunNowInput(BaseModel):
+    instance_id:str=Field(min_length=1,max_length=120)
 class RoutineUpdate(BaseModel):
-    routines:list[RoutineRule]=Field(default_factory=list,max_length=34)
+    routines:list[RoutineRule]=Field(default_factory=list,max_length=44)
     execution_rules:dict[str,Any]|None=None
-    routine_order:list[str]|None=Field(default=None,max_length=34)
+    routine_order:list[str]|None=Field(default=None,max_length=44)
 class RoutineOrderUpdate(BaseModel):
-    routine_order:list[str]=Field(min_length=1,max_length=34)
+    routine_order:list[str]=Field(min_length=1,max_length=44)
 class ExecutionRulesUpdate(BaseModel):
     execution_rules:dict[str,Any]
 class RoutineCloneInput(BaseModel):
@@ -274,8 +440,8 @@ class PresetApplyInput(BaseModel):
     preset_id:str=Field(min_length=1,max_length=80)
 class CustomPresetInput(BaseModel):
     label:str=Field(min_length=2,max_length=60)
-    routines:list[RoutineRule]=Field(min_length=1,max_length=34)
-    routine_order:list[str]=Field(min_length=1,max_length=34)
+    routines:list[RoutineRule]=Field(min_length=1,max_length=44)
+    routine_order:list[str]=Field(min_length=1,max_length=44)
     execution_rules:dict[str,Any]
 class ClaimInput(BaseModel):
     agent_id:str=Field(min_length=1,max_length=120)
@@ -341,6 +507,11 @@ def find_nest(db,nest_id):
 
 def safe_options(key,supplied):
     supplied=dict(supplied or {})
+    if key=="pheromone":
+        # Drop the two retired generic Matrix placeholders. Their safety
+        # behavior is now represented by explicit encounter and paid-action controls.
+        supplied.pop("claim_free_rewards_only",None)
+        supplied.pop("respect_daily_cap",None)
     if key == "train_ants":
         # Convert the former single troop selector into a one-barracks profile.
         # New per-barracks values always take precedence over legacy values.
@@ -373,6 +544,8 @@ def safe_options(key,supplied):
         if isinstance(default,bool) and not isinstance(value,bool): raise HTTPException(422,name+" must be boolean")
         if isinstance(default,int) and not isinstance(default,bool):
             if isinstance(value,bool) or not isinstance(value,int): raise HTTPException(422,name+" must be integer")
+            if key=="supply_caravan" and name in {"keep_food","keep_leaf","keep_water","keep_fungus"} and not 0<=value<=1_000_000_000_000:
+                raise HTTPException(422,name+" must be between 0 and 1,000,000,000,000")
             if name=="auto_shield_below_minutes" and not 1<=value<=1440: raise HTTPException(422,name+" must be 1–1440")
         if isinstance(default,float):
             if isinstance(value,bool) or not isinstance(value,(float,int)) or not .5<=float(value)<=1: raise HTTPException(422,name+" must be 0.5–1.0")
@@ -382,6 +555,7 @@ def safe_options(key,supplied):
         merged[name]=value
     train_tier_choices={TRAIN_ANT_AUTO_TIER, *(f"T{level}" for level in range(1,15))}
     enum_options={
+        "research": {"max_research_queues": {1, 2}},
         "train_ants": {
             f"{prefix}_barracks_tier": train_tier_choices
             for prefix in ("melee","ranged","haste","mover")
@@ -421,6 +595,8 @@ def safe_options(key,supplied):
             raise HTTPException(422, "Free Alliance Shop claims must remain enabled")
     if key == "in_game_quiz" and merged["require_human_confirmation"] is not False:
         raise HTTPException(422, "Verified exact-match quiz automation must not be downgraded to an unverified answer path")
+    if key=="research" and merged["avoid_premium_speedups"] is not True:
+        raise HTTPException(422,"Research must keep premium speedups disabled.")
     if key=="building_upgrading":
         if (merged["auto_follow_queen_prerequisites"] is not True
                 or merged["require_resource_precheck"] is not True
@@ -462,6 +638,34 @@ def safe_options(key,supplied):
     if key=="insect_farm":
         if not 1<=merged["max_visit_helps"]<=50:
             raise HTTPException(422,"max_visit_helps must be between 1 and 50")
+    if key=="evolution_cave_legacy":
+        if not 100<=merged["make_minimum_resin"]<=100000:
+            raise HTTPException(422,"make_minimum_resin must be between 100 and 100000")
+    if key=="evolution_cave_odyssey" and merged["odyssey_stamina_cap"]!=26:
+        raise HTTPException(422,"Odyssey stamina cap must remain 26.")
+    if key=="dark_cavern" and not 1<=merged["max_floors_per_trial"]<=50:
+        raise HTTPException(422,"max_floors_per_trial must be between 1 and 50.")
+    if key=="honey_jar":
+        if merged["deposit_term"] not in {"1-day (7%)","7-day (7%)","14-day (20%)","30-day (50%)"}:
+            raise HTTPException(422,"deposit_term is not a supported Honey Jar term.")
+        if not 1000<=merged["deposit_amount"]<=1500:
+            raise HTTPException(422,"Honey Jar deposit_amount must be between 1000 and 1500.")
+        if not 0<=merged["min_diamond_safety_reserve"]<=1_000_000_000:
+            raise HTTPException(422,"min_diamond_safety_reserve must be between 0 and 1000000000.")
+    if key=="merchant":
+        if not 0<=merged["min_resource_reserve_floor"]<=1_000_000_000_000:
+            raise HTTPException(422,"min_resource_reserve_floor must be a non-negative resource reserve.")
+        if not 1<=merged["max_exchanges_per_run"]<=50:
+            raise HTTPException(422,"max_exchanges_per_run must be between 1 and 50.")
+    if key=="resource_output_boost" and merged["min_owned_boost_items"]!=1:
+        raise HTTPException(422,"Resource Output Boost requires at least one owned boost item.")
+    if key=="commander_info":
+        if not 1<=merged["max_red_dot_upgrades_per_run"]<=5:
+            raise HTTPException(422,"Commander Info upgrades per run must be between 1 and 5.")
+        if not merged["upgrade_tabs"] or len(set(merged["upgrade_tabs"]))!=len(merged["upgrade_tabs"]) or any(tab not in {"Gear","Gene","Cell","Totem","Organ"} for tab in merged["upgrade_tabs"]):
+            raise HTTPException(422,"Commander Info upgrade tabs must be unique verified tabs.")
+    if key=="specialized_ant" and not 1<=merged["max_owned_upgrades_per_run"]<=3:
+        raise HTTPException(422,"Specialized Ant upgrades per run must be between 1 and 3.")
     if key=="in_game_quiz" and merged["minimum_ocr_confidence"] < 0.8:
         raise HTTPException(422,"In-Game Quiz minimum OCR confidence must be at least 0.80.")
     if key=="gather_resources" and (merged["collection_tile_guard"] is not True or merged["skip_occupied_tiles"] is not True):
@@ -476,10 +680,20 @@ def safe_options(key,supplied):
             raise HTTPException(422,"target_main_nest_coords must use X,Y coordinates.")
         if merged["require_idle_march_queue"] is not True or merged["strict_zero_diamond_spend"] is not True:
             raise HTTPException(422,"Supply Caravan must require an idle march queue and hard-block Diamond spending.")
+    if key=="beast_den":
+        for field,low,high in (
+            ("max_pet_feeds_per_run",1,12),
+            ("max_beast_quests_per_run",1,10),
+            ("max_society_generator_spawns",1,30),
+            ("max_society_merges_per_run",1,50),
+        ):
+            value=merged[field]
+            if isinstance(value,bool) or not isinstance(value,int) or not low<=value<=high:
+                raise HTTPException(422,f"{field} must be between {low} and {high}.")
     if key=="hatch_special_ants" and not all(merged[x] for x in ("free_hatchery_only","block_diamond_spend")):
         raise HTTPException(422,"Hatch Special Ants must remain free-only and block diamond spending.")
-    if key=="heal_wounded" and not all(merged[x] for x in ("healing_pool_only","block_diamond_spend")):
-        raise HTTPException(422,"Heal Wounded must use the Healing Pool and block diamond spending.")
+    if key=="heal_wounded" and not all(merged[x] for x in ("healing_pool_only","block_diamond_spend","help_alliance_after_heal")):
+        raise HTTPException(422,"Heal Wounded must use the Healing Pool, alliance Help, and block diamond spending.")
     locked_options={
         "shield":("inventory_shields_only","skip_if_outbound_combat_or_scout"),
         "adventure":("avoid_diamond_spend",),
@@ -487,17 +701,33 @@ def safe_options(key,supplied):
         "mechanical_workshop":("free_refresh_only","require_loot_requirements","require_all_seven_map_shards","block_diamond_spend","skip_treasure_animation"),
         "insect_farm":("block_diamond_spend","skip_animation"),
         "mantis_gathering":("prefer_empty_tiles","block_occupied_limbs"),
-        "snail":("claim_available_only","avoid_premium_purchases"),
+        "snail":("claim_available_only","avoid_premium_purchases","claim_foster_milestones"),
+        "heal_wounded":("healing_pool_only","block_diamond_spend","help_alliance_after_heal","auto_use_bag_resource_boxes"),
+        "dark_cavern":("avoid_premium_purchases","skip_checkbox_required","npc_army_only","clear_completed_trials","repeat_victory_floors"),
+        "honey_jar":("claim_matured_deposit","block_svip_card"),
+        "merchant":("block_diamond_spend",),
+        "resource_output_boost":("boost_item_only","block_diamond_spend"),
+        "commander_info":("safe_red_dot_upgrades_only","block_paid_equipment_actions"),
+        "specialized_ant":("bag_red_dot_only","aid_red_dot_only","owned_materials_only","block_diamond_spend"),
+        "gift_center":("claim_login_box","claim_login_gift","block_paid_passes"),
+        "vip_points":("claim_owned_vip_points","block_diamond_spend"),
         "peanut":("claim_free_rewards_only","block_paid_actions"),
         "building_upgrading":("auto_follow_queen_prerequisites","require_resource_precheck","block_diamond_instant_upgrade"),
         "talents":("use_free_actions_only","unlocked_preset_only"),
         "gather_resources":("collection_tile_guard","skip_occupied_tiles"),
-        "pheromone":("claim_free_rewards_only","respect_daily_cap"),
-        "dark_cavern":("require_confirmation","avoid_premium_purchases"),
+        "research":("avoid_premium_speedups",),
+        "pheromone":("block_diamond_spend",),
         "in_game_quiz":("verified_answer_lookup_only",),
         "event_center_sweep":("collect_free_checkins_only","block_diamond_spend"),
+        "evolution_cave_legacy":("claim_completed_legacy","resin_production_red_dot_only","legacy_storage_red_dot_only","block_diamond_spend"),
+        "evolution_cave_odyssey":("auto_mode","claim_odyssey_reward_chest","never_quick_complete","block_svip_card"),
         "arena":("exchange_shop_free_token_only",),
         "daily_quest":("claim_milestone_chests","block_diamond_spend","skip_buy_box"),
+        "beast_den":(
+            "pets_blue_badge_only","pets_food_balance_required","skip_locked_pet_slot",
+            "contain_red_dot_only","skip_executing_quests","skip_insufficient_attempts",
+            "never_cancel_quest","block_diamond_spend","never_tap_energy_plus",
+        ),
     }
     if key in locked_options and not all(merged[name] is True for name in locked_options[key]):
         raise HTTPException(422,"This routine's free-only and human-confirmation guardrails cannot be disabled.")
@@ -515,7 +745,10 @@ def routine_order_for_profile(db,nest_id):
         if row:
             try:
                 saved=json.loads(row["routine_order_json"] or "[]")
-                if isinstance(saved,list) and len(saved)==len(CATALOG) and len(set(saved))==len(CATALOG) and set(saved)==set(CATALOG): return saved
+                if isinstance(saved,list) and len(saved)==len(set(saved)) and set(saved).issubset(set(CATALOG)):
+                    merged=[key for key in saved if key in CATALOG]
+                    merged.extend(key for key in CATALOG if key not in merged)
+                    return merged
             except (ValueError,TypeError): pass
     return list(CATALOG)
 
@@ -548,7 +781,15 @@ def profile_data(db,nest_id,account):
             execution_rules=safe_execution_rules(saved)
         except (ValueError,TypeError,HTTPException):
             pass
-    return {"nest_id":nest_id,"nest_label":account["label"],"routine_count":len(routines),"routines":routines,"routine_order":routine_order,"execution_rules":execution_rules}
+    try:
+        from .resource_guardian import ResourceGuardian
+        resource_guardian_audit=ResourceGuardian().audit_summary(nest_id)
+    except Exception:
+        resource_guardian_audit={"scope_id":nest_id,"allowed":0,"denied":0,"total":0,
+            "last_decision":None,"last_action":None,"last_reason":None,"last_created_at":None}
+    return {"nest_id":nest_id,"nest_label":account["label"],"routine_count":len(routines),
+        "routines":routines,"routine_order":routine_order,"execution_rules":execution_rules,
+        "resource_guardian_audit":resource_guardian_audit}
 
 def normalize_quiz_text(value:str)->str:
     value=unicodedata.normalize('NFKC',str(value or '')).casefold()
@@ -801,6 +1042,121 @@ def put_instance_routines(instance_id: str,payload: RoutineUpdate):
         profile_key=_ensure_instance_profile(db,instance_id,instance["name"])
         return _persist_routine_profile(db,profile_key,{"label":instance["name"]},payload)
 
+
+
+@router.get("/api/instances/{instance_id}/routine-status")
+def get_instance_routine_status(instance_id: str):
+    with connect() as db:
+        instance=db.execute("SELECT id FROM android_instances WHERE id=?",(instance_id,)).fetchone()
+        if not instance:
+            raise HTTPException(404,"Android emulator instance not found")
+        rows=db.execute("""SELECT routine_key,status,message,started_at,finished_at,
+            cooldown_until,updated_at FROM instance_routine_status
+            WHERE instance_id=? ORDER BY routine_key""",(instance_id,)).fetchall()
+    return {
+        "instance_id":instance_id,
+        "statuses":{
+            row["routine_key"]:{
+                "status":row["status"],"message":row["message"],
+                "started_at":row["started_at"],"finished_at":row["finished_at"],
+                "cooldown_until":row["cooldown_until"],"updated_at":row["updated_at"],
+            } for row in rows
+        },
+    }
+
+
+@router.post("/api/routines/{routine_key}/run-now")
+def run_routine_now(routine_key: str, payload: RunNowInput):
+    if routine_key not in CATALOG:
+        raise HTTPException(404,"Unknown routine: "+routine_key)
+    current=now_dt()
+    ts=current.isoformat()
+    instance_id=payload.instance_id
+    with connect() as db:
+        instance=db.execute("SELECT * FROM android_instances WHERE id=?",(instance_id,)).fetchone()
+        if not instance:
+            raise HTTPException(404,"Android emulator instance not found")
+        if instance["status"]!="online":
+            raise HTTPException(409,"Run Now requires an online, running LDPlayer slot.")
+        if (instance["emulator_state"]!="running"):
+            raise HTTPException(409,"Run Now requires an LDPlayer emulator whose live state is running.")
+        if (instance["emulator_engine"]!="LDPlayer" or instance["emulator_index"] is None
+                or not instance["console_path"]):
+            raise HTTPException(409,"Run Now requires a confirmed LDPlayer slot with local ADB metadata.")
+        network=db.execute("SELECT connected,checked_at FROM network_guard_states WHERE instance_id=?",
+            (instance_id,)).fetchone()
+        checked=parse_time(network["checked_at"]) if network else None
+        age=(current-checked).total_seconds() if checked else None
+        if not network or not network["connected"] or age is None or age<0 or age>NETWORK_REPORT_MAX_AGE_SECONDS:
+            raise HTTPException(409,"Network Guard is not freshly verified. Run Now is blocked until a current connected check is available.")
+
+        active_character=db.execute("""SELECT id FROM instance_characters
+            WHERE instance_id=? AND is_active=1 AND include_in_rotation=1
+            ORDER BY sort_order LIMIT 1""",(instance_id,)).fetchone()
+        selected_roster=db.execute("SELECT 1 FROM instance_characters WHERE instance_id=? LIMIT 1",
+            (instance_id,)).fetchone()
+        assignment=db.execute("""SELECT COALESCE(NULLIF(a.account_reference,''),a.id) AS nest_id
+            FROM assignments x JOIN accounts a ON a.id=x.account_id
+            WHERE x.instance_id=? AND x.released_at IS NULL LIMIT 1""",(instance_id,)).fetchone()
+        if active_character:
+            nest_id="character:"+active_character["id"]
+        elif selected_roster:
+            raise HTTPException(409,"Choose an active character in the roster before testing a routine.")
+        elif assignment:
+            nest_id=str(assignment["nest_id"])
+        else:
+            nest_id=_ensure_instance_profile(db,instance_id,instance["name"])
+
+        defaults=CATALOG[routine_key][2]
+        db.execute("""INSERT OR IGNORE INTO nest_routine_profiles
+            (nest_id,routine_key,enabled,sub_options_json,cooldown_hours,updated_at)
+            VALUES(?,?,0,?,24,?)""",
+            (nest_id,routine_key,json.dumps(defaults,separators=(",",":")),ts))
+        active_test=db.execute("""SELECT id FROM automation_tasks
+            WHERE instance_id=? AND status IN ('queued','claimed','running')
+              AND payload_json LIKE '%matrix_run_now%' LIMIT 1""",(instance_id,)).fetchone()
+        if active_test:
+            raise HTTPException(409,"A single-routine test is already queued or running on this LDPlayer slot.")
+        task_id=str(uuid4())
+        task_payload={"source":"matrix_run_now","routine_key":routine_key,"dispatch":"single_routine_only"}
+        db.execute("""INSERT INTO automation_tasks
+            (id,nest_id,routine_key,instance_id,status,payload_json,attempt_count,max_attempts,
+             created_at,updated_at,available_at)
+            VALUES(?,?,?,?,'queued',?,0,1,?,?,?)""",
+            (task_id,nest_id,routine_key,instance_id,json.dumps(task_payload,separators=(",",":")),ts,ts,ts))
+        db.execute("""INSERT INTO instance_routine_status
+            (instance_id,routine_key,nest_id,status,message,started_at,finished_at,cooldown_until,updated_at)
+            VALUES(?,?,?,'queued','Manual Matrix test queued.',NULL,NULL,NULL,?)
+            ON CONFLICT(instance_id,routine_key) DO UPDATE SET
+              nest_id=excluded.nest_id,status='queued',message=excluded.message,
+              started_at=NULL,finished_at=NULL,cooldown_until=NULL,updated_at=excluded.updated_at""",
+            (instance_id,routine_key,nest_id,ts))
+
+    display_name=CATALOG[routine_key][0]
+    record_execution_log(instance_id,display_name,"INFO",
+        "Run Now queued a single-routine test for the selected LDPlayer slot.")
+    try:
+        from .runtime_worker import run_direct_routine_once
+        runtime=run_direct_routine_once(instance_id,task_id)
+    except Exception as exc:
+        failure=str(exc)[:900]
+        with connect() as db:
+            db.execute("UPDATE automation_tasks SET status='blocked',last_error=?,updated_at=? WHERE id=?",
+                (failure,stamp(),task_id))
+            db.execute("""UPDATE instance_routine_status SET status='blocked',message=?,
+                finished_at=?,updated_at=? WHERE instance_id=? AND routine_key=?""",
+                (failure,stamp(),stamp(),instance_id,routine_key))
+        record_execution_log(instance_id,display_name,"ERROR","Run Now could not start: "+failure)
+        raise HTTPException(503,"Run Now could not start: "+failure)
+    return {
+        "task_id":task_id,"instance_id":instance_id,"nest_id":nest_id,
+        "routine_key":routine_key,"routine_label":display_name,
+        "status":"queued" if runtime.get("queued") else ("running" if runtime.get("active") else "queued"),
+        "runtime_mode":runtime.get("mode"),
+        "message":("Single-routine test started on the selected LDPlayer slot."
+            if runtime.get("mode")=="windows_adb" and not runtime.get("queued")
+            else "Single-routine test queued for the selected slot's active or compatible runtime."),
+    }
 
 
 def _instance_profile_key(db, instance_id: str, instance_name: str) -> tuple[str, dict]:

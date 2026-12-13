@@ -141,6 +141,13 @@ class EmulatorScannerParserTests(unittest.TestCase):
         self.assertEqual(rows[2]["emulator_state"], "stopped")
         self.assertEqual(rows[2]["adb_port"], 5557)
 
+    def test_adb_port_helper_accepts_localhost_and_equivalent_emulator_serial(self):
+        from app.emulator_scanner import _adb_port_from_serial
+        self.assertEqual(_adb_port_from_serial("localhost:5555"), 5555)
+        self.assertEqual(_adb_port_from_serial("127.0.0.1:5555"), 5555)
+        self.assertEqual(_adb_port_from_serial("emulator-5554"), 5555)
+        self.assertIsNone(_adb_port_from_serial("emulator-65535"))
+
     def test_adb_engine_is_inferred_from_install_path(self):
         rows = parse_adb_devices(
             "List of devices attached\n127.0.0.1:5555 device",

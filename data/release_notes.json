@@ -1,0 +1,100 @@
+{
+  "version": 1,
+  "cards": [
+    {
+      "category": "SCREEN INTELLIGENCE & SAFETY",
+      "title": "Vision Intelligence 4.0 — Semantic Scenes, Safe Taps & Vision X-Ray",
+      "description": "A multi-signal semantic scene classifier combines OCR, structural screen zones and perceptual signatures to predict each tap's expected destination. CLAHE-normalized multi-scale edge pyramids match harvested templates across 0.75x–1.35x size changes. Tap targets use a 20% safe interior and 30px currency buffer; per-template Template / OCR / Landmark Anchor success rates improve future matching. Autonomous Popup Interception may dismiss only verified Close X / Cancel / Back controls under Resource Guardian approval, otherwise Traceback to Nest is attempted. Jungle Vision Relay adds a live Vision X-Ray overlay: emerald safe targets, solar-gold spatial landmarks and crimson blocked currency zones."
+    },
+    {
+      "category": "SCREEN INTELLIGENCE & TACTICAL AWARENESS",
+      "title": "Vision Intelligence 3.0 — Self-Healing Spatial Memory & Temporal Radar",
+      "description": "Teach Mode and Vision 3.0 share resolution-matched spatial landmarks across the fleet and Brain Pack. A three-frame visual buffer distinguishes transitions from freeze/deadlock, verifies post-tap state changes, and allows one guarded retry only for safe navigation controls. Tactical Radar surfaces incoming threats to Resource Guardian and Fleet Command; board, pin and progress parsers expose dHash signatures and badge states in Jungle Vision Relay."
+    },
+    {
+      "category": "COMMANDER INTELLIGENCE",
+      "title": "Commander Intent — Goal-Based Execution Planner",
+      "description": "Choose Manual Priority Queue or one of seven commander goals. MonkeyBot previews enabled routines, cooldowns, prerequisites and Resource Guardian reserve checks, then applies a conflict-free sequential plan with exclusive per-emulator screen access."
+    },
+    {
+      "category": "ADAPTIVE EVENT STRATEGY",
+      "title": "Event Intelligence — Reset-Aware Objective Tracking",
+      "description": "Regular & Holiday Event objectives are tracked as Completed, In Progress, Available / Incomplete, Locked, Disabled in Matrix or Blocked by Resource Guardian. Observed reset countdowns boost feasible incomplete objectives when less than four hours remain; an unknown timer is never guessed. Live status appears in the Matrix and What's New."
+    },
+    {
+      "category": "MULTI-NEST ORCHESTRATION",
+      "title": "Nest Fleet Command — Live Health & Emergency Controls",
+      "description": "A collapsible fleet table shows each active nest's status, current task, health and last successful action, with individual Pause / Resume and Global Emergency Pause. Per-emulator input locks isolate screen access; recoverable navigation failures trigger slot-local Traceback to Nest, with app relaunch limited to explicit app/ADB-loss signals."
+    },
+    {
+      "category": "BUILDING INTELLIGENCE",
+      "title": "36-Building Interactive Priority Grid",
+      "description": "Organize the complete 36-building upgrade queue by category, including standalone Odyssey alongside the Evolution Cave (Legacy) building. Choose priorities and apply prerequisite and resource checks before upgrades are attempted."
+    },
+    {
+      "category": "ROTATING EVENT CENTER",
+      "title": "Regular & Holiday Event Center Suite",
+      "description": "The Regular and Holiday Event Center tabs expose seven individually selectable Matrix checkboxes for Specialized Ant Operation, Bug Flipper, Food Tussle, Strike First, Dream Manor, Lucky Gold Egg + Pass and Aggression. Each checkbox independently enables or skips its event handler; free-attempt checks, visual matching, red-dot rewards and zero-paid-spend protections remain in place."
+    },
+    {
+      "category": "COLONY LOGISTICS",
+      "title": "Bazaar Supply Caravan & Commander Gear Auto-Switcher",
+      "description": "Dedicated Bazaar — Resource Transport Caravan card with exact Main Nest target, optional X,Y coordinates, four resource reserve floors, OCR-read Transport Cap and Tax %, idle-march preflight and a hard zero-Diamond transport lock. Commander gear sets switch for Builder, Researcher, Trainer and Combat tasks."
+    },
+    {
+      "category": "TROOP TRAINING",
+      "title": "Four Barracks • T1–T14",
+      "description": "Configure Melee, Ranged, Haste and Mover barracks independently and train across the supported troop tiers."
+    },
+    {
+      "category": "MULTI-NEST CONTROL",
+      "title": "Manage Char. Multi-Nest Switcher",
+      "description": "Discover nests through More → Settings → Manage Char., display the character roster in order and switch characters under one running emulator login."
+    },
+    {
+      "category": "SCREEN INTELLIGENCE & SAFETY",
+      "title": "Smart UI Brain & Zero-Diamond Protection",
+      "description": "Use learned screen states, verified navigation and Traceback to Nest recovery, with inventory-first Peace Shield handling and guarded actions that prevent Diamond and paid-purchase spending."
+    },
+    {
+      "category": "BEAST DEN",
+      "title": "Beast Den — Pets, Quests, Assist Records & Free Contain",
+      "description": "New selectable Matrix routine for blue-badge owned Pet feeding with Pet Food balance checks, idle Beast quest dispatch, Assist Exploration Record / Claim All, and red-dot-only free Contain pulls. Optional Society Simulation merge-board automation remains off by default and requires verified Energy above 20."
+    },
+    {
+      "category": "MATRIX TESTING",
+      "title": "Run Now ▶ Single-Routine Testing",
+      "description": "Every Matrix routine has its own Run Now control beside the priority arrows. Test only that routine on the selected LDPlayer slot, with step-by-step output in Streaming Bot Logs. Includes dedicated Beast Den and Regular & Holiday Event Center tests."
+    },
+    {
+      "category": "LIVE CALIBRATION",
+      "title": "Per-Instance Live Routine Status Pills",
+      "description": "Each routine header shows its latest slot-specific result, including Completed, On Cooldown and Needs Teach states. Results and diagnostics persist in SQLite per LDPlayer instance."
+    },
+    {
+      "category": "RESEARCH LAB",
+      "title": "Dual Research Queue Support",
+      "description": "Configure Max Research Queues to 1 or 2 per nest. The second slot is only used when it is unlocked and its separate Research action is visibly idle; premium speedups remain disabled."
+    },
+    {
+      "category": "SCOUT POST",
+      "title": "Pheromone Purple & Blue Event Pin Sweep",
+      "description": "Choose whether to sweep Purple & Blue Event Pins, complete Combat, Tent & Flag encounters and respect the stamina reserve floor. Diamond spending remains locked off."
+    },
+    {
+      "category": "BUILDING INTELLIGENCE",
+      "title": "Standalone Odyssey Building",
+      "description": "Odyssey is treated as its own nest building and has a separate upgrade-priority entry. Evolution Cave — Legacy remains grouped with the Evolution Cave building."
+    },
+    {
+      "category": "SCREEN INTELLIGENCE & SAFETY",
+      "title": "Vision Intelligence 2.0",
+      "description": "Combines OCR confidence, harvested button templates, proportional HUD evidence and screen-state graph nodes into a fail-closed recognition pipeline. Loading screens, system dialogs and interrupted navigation block blind taps; every selected or skipped target records its recognition breakdown, with deterministic screenshot-state replay regression coverage."
+    },
+    {
+      "category": "RESOURCE & SPENDING SAFETY",
+      "title": "Centralized Resource Guardian",
+      "description": "A single pre-action policy gate audits every verified routine tap. Diamonds and Buy & Use stay hard-blocked; stamina/AP allowances, reserve floors, Food/Leaf/Water/Fungus estimates, inventory-only Peace Shields, free/item speedups and per-run Bag Resource Box limits are enforced and summarized in Script Rules & Sleep."
+    }
+  ]
+}

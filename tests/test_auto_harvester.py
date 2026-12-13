@@ -7,6 +7,7 @@ from io import BytesIO
 from pathlib import Path
 from subprocess import CompletedProcess
 from unittest.mock import patch
+from types import SimpleNamespace
 
 from PIL import Image, ImageDraw
 
@@ -80,6 +81,11 @@ class AutoHarvesterTests(unittest.TestCase):
         self.assertEqual(canonical_button_label("Building"), "Building")
         self.assertEqual(canonical_button_label("Go"), "Go")
 
+    def test_manage_char_and_build_drawer_labels_are_harvestable(self):
+        for label in ("Manage Char.", "Manage Char", "Manage Characters", "Build", "Construct"):
+            with self.subTest(label=label):
+                self.assertEqual(canonical_button_label(label), label)
+
     def test_ocr_allowlist_contains_exact_hud_monetization_alliance_and_event_labels(self):
         expected = (
             "Specialized Ant", "Quests", "More", "Build (0/1)", "Research (0/1)",
@@ -100,10 +106,43 @@ class AutoHarvesterTests(unittest.TestCase):
             with self.subTest(blocked=label):
                 self.assertEqual(canonical_button_label(label), "Spend Block")
         self.assertEqual(canonical_button_label("Buy box x1"), "Buy Box")
+        for label in (
+            "Quick Complete", "Speed Up Now", "500 💎 Speed Up Now",
+            "200 💎 Speed Up Now", "SVIP Privilege Card", "30-Day SVIP Card",
+            "90-Day SVIP Card", "Permanent SVIP Card",
+        ):
+            with self.subTest(blocked=label):
+                self.assertEqual(canonical_button_label(label), "Spend Block")
+
+    def test_commander_gift_vip_heal_and_relocation_ocr_labels_are_supported(self):
+        for label in (
+            "Commander Info", "Gear", "Gene", "Cell", "Totem", "Organ", "Builder",
+            "Researcher", "Trainer", "Combat", "Specialized Ant", "Bag", "Aid",
+            "Gift Center", "Login Box", "Login Gift", "VIP Level", "Obtain Points",
+            "VIP Points", "Use", "Queen's Cavern", "Select All", "Auto Use", "Q",
+            "Resource Boxes are automatically used during Auto Use", "Magnifying Glass",
+            "Predator Nest", "Search", "Level", "Bazaar",
+            "Transport Resources", "Transport Cap", "Transport Fee",
+            "Alliance Member", "Transport", "Transport Successful",
+            "Transported", "Amount", "Collect Larvae", "Honor Level",
+            "Mark of Honor", "Not reached",
+        ):
+            with self.subTest(label=label):
+                self.assertEqual(canonical_button_label(label), label)
+        for label in (
+            "Growth Weekly Pass", "Ant Growth Supply", "Gardener", "Cell Weekly Pass",
+            "Supply Monthly Card", "Golden Monthly Pass", "Subscribe", "Silver Weekly Pass",
+            "Global Relocate", "State List", "Relocation Rules", "Nest Defense",
+            "Reset", "Replace", "Unequip", "Get Materials",
+        ):
+            with self.subTest(blocked=label):
+                self.assertEqual(canonical_button_label(label), "Spend Block")
 
     def test_ocr_allowlist_contains_exact_alliance_coin_items_and_prices(self):
         self.assertEqual(canonical_button_label("T1 Gear Upgrade Material"), "T1 Gear Upgrade Material")
         self.assertEqual(canonical_button_label("5-min Speed ↑"), "5-min Speed ↑")
+        self.assertEqual(canonical_button_label("Plus"), "+")
+        self.assertEqual(canonical_button_label("Minus"), "-")
         self.assertEqual(canonical_button_label("1,000"), "1,000")
         self.assertEqual(canonical_button_label("2,400"), "2,400")
 
@@ -113,6 +152,13 @@ class AutoHarvesterTests(unittest.TestCase):
         for label in BUILDING_EXPLORATION_TARGETS:
             with self.subTest(building=label):
                 self.assertEqual(canonical_button_label(label), label)
+        for label in (
+            "Legacy", "Odyssey", "Common", "Exclusively", "Make",
+            "Resin Production", "Legacy Storage", "Auto", "Start",
+            "Produce", "Start Production", "Odyssey Reward",
+        ):
+            with self.subTest(evolution_label=label):
+                self.assertEqual(canonical_button_label(label), label)
         for label in (*ARENA_MODES, "Exchange Shop", "Daily Quest"):
             with self.subTest(label=label):
                 self.assertEqual(canonical_button_label(label), label)
@@ -121,6 +167,22 @@ class AutoHarvesterTests(unittest.TestCase):
                 self.assertEqual(canonical_button_label(task["label"]), task["label"])
         self.assertEqual(canonical_button_label("30"), "Milestone 30")
         self.assertEqual(canonical_button_label("Buy box x1"), "Buy Box")
+
+    def test_live_inspection_preserves_spatial_raw_ocr_words(self):
+        with tempfile.TemporaryDirectory() as folder:
+            harvester = AutoHarvester(Path(folder))
+            raw_words = [
+                {"text":"Colony", "left":900, "top":18, "width":60, "height":24, "confidence":91.0},
+                {"text":"Action", "left":965, "top":18, "width":68, "height":24, "confidence":92.0},
+            ]
+            with patch.object(
+                harvester, "_ocr_scan",
+                return_value=([], "Colony Action", "available", raw_words),
+            ) as scan:
+                result = harvester.inspect_live_frame("instance-raw-ocr", png_bytes())
+            scan.assert_called_once()
+            self.assertEqual(result["raw_regions"], raw_words)
+            self.assertEqual(result["text"], "Colony Action")
 
     def test_changed_screen_is_saved_and_ocr_button_is_cropped_once(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -312,9 +374,13 @@ class AutoHarvesterTests(unittest.TestCase):
             self.assertEqual(saved["buttons"][0]["screen_bucket"], saved["screen_bucket"])
             self.assertEqual(harvester.gallery()["button_count"], 1)
             image = Image.new("RGB", (960, 540), (30, 40, 55))
-            self.assertIsNotNone(harvester._template_score(
+            score = harvester._template_score(
                 "a-different-emulator", image, regions[0],
-            ))
+            )
+            self.assertIsNotNone(score)
+            self.assertEqual(regions[0]["template_method"], "CLAHE edge pyramid")
+            self.assertTrue(regions[0]["template_file"])
+            self.assertIn(regions[0]["template_scale"], (0.75, 0.85, 0.95, 1.0, 1.1, 1.2, 1.35))
 
     def test_exploration_never_taps_a_target_overlapping_diamond_or_purchase_controls(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -344,7 +410,11 @@ class AutoHarvesterTests(unittest.TestCase):
             completed = CompletedProcess(["adb"], 0, stdout="", stderr="")
             with patch("app.auto_harvester.random.randint", return_value=0), patch(
                 "app.auto_harvester.run_hidden", return_value=completed,
-            ) as run:
+            ) as run, patch.object(
+                harvester, "_capture_png", return_value=png_bytes(),
+            ), patch.object(
+                harvester, "_ocr_scan", return_value=(regions, "Snail Go Diamond Top-up", "available"),
+            ):
                 tapped = harvester._tap_explore_target(
                     "adb.exe", "127.0.0.1:5555", image, regions, "Snail",
                 )
@@ -388,6 +458,94 @@ class AutoHarvesterTests(unittest.TestCase):
                   "width": 25, "height": 18, "confidence": 96.0}],
             )
 
+    def test_auto_explore_opens_left_build_or_construct_drawer_before_building_ocr(self):
+        image = Image.new("RGB", (960, 540), (18, 22, 30))
+        building_list = [
+            {"label": "Melee Soldier Habitat", "left": 90, "top": 205,
+             "width": 220, "height": 28, "confidence": 96},
+            {"label": "Go", "left": 760, "top": 207,
+             "width": 60, "height": 24, "confidence": 97},
+        ]
+        worker = SimpleNamespace(
+            instance_id="slot-build-drawer", adb_path="adb.exe",
+            adb_serial="127.0.0.1:5555",
+        )
+        for opener_label in ("Build", "Construct"):
+            with self.subTest(opener=opener_label), tempfile.TemporaryDirectory() as folder:
+                harvester = AutoHarvester(Path(folder))
+                opener_regions = [{
+                    "label": opener_label, "left": 18, "top": 245,
+                    "width": 66, "height": 28, "confidence": 98,
+                }]
+                with patch.object(
+                    harvester, "_capture_exploration_frame",
+                    side_effect=[
+                        (image, opener_regions, None),
+                        (image, building_list, None),
+                    ],
+                ), patch.object(harvester, "_send_adb_input") as tap, patch(
+                    "app.auto_harvester.time.sleep",
+                ):
+                    self.assertTrue(harvester._open_building_drawer(worker))
+                tap.assert_called_once()
+                args = tap.call_args.args
+                self.assertEqual(args[:3], ("adb.exe", "127.0.0.1:5555", "tap"))
+                self.assertGreater(int(args[4]), 0)
+
+    def test_building_go_exploration_uses_safe_interior_and_verifies_expected_scene(self):
+        image = Image.new("RGB", (960, 540), (18, 22, 30))
+        regions = [
+            {"label": "Build", "left": 18, "top": 160, "width": 65, "height": 26, "confidence": 97},
+            {"label": "Melee Soldier Habitat", "left": 80, "top": 220, "width": 210, "height": 28, "confidence": 96},
+            {"label": "Go", "left": 780, "top": 220, "width": 60, "height": 28, "confidence": 98},
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            harvester = AutoHarvester(Path(folder))
+            with patch.object(harvester, "_capture_png", return_value=png_bytes()), patch.object(
+                harvester, "_ocr_scan", return_value=(regions, "Build Melee Soldier Habitat Go", "available"),
+            ), patch.object(harvester, "_send_adb_input") as tap:
+                self.assertTrue(harvester._tap_explore_target(
+                    "adb.exe", "127.0.0.1:5555", image, regions, "Melee Soldier Habitat",
+                ))
+            tap.assert_called_once()
+            call = tap.call_args.args
+            self.assertEqual(call[:3], ("adb.exe", "127.0.0.1:5555", "tap"))
+            x, y = int(call[3]), int(call[4])
+            self.assertGreaterEqual(x, 792)
+            self.assertLessEqual(x, 828)
+            self.assertGreaterEqual(y, 226)
+            self.assertLessEqual(y, 242)
+
+    def test_standard_alliance_shop_navigation_ignores_remote_hud_monetization_terms(self):
+        image = Image.new("RGB", (960, 540), (18, 22, 30))
+        worker = SimpleNamespace(
+            instance_id="slot-shop-tabs", adb_path="adb.exe",
+            adb_serial="127.0.0.1:5555",
+        )
+        background = [
+            {"label": "Pass", "left": 440, "top": 12, "width": 50, "height": 20, "confidence": 95},
+            {"label": "Diamond", "left": 885, "top": 10, "width": 60, "height": 20, "confidence": 95},
+            {"label": "Top-up", "left": 878, "top": 110, "width": 70, "height": 22, "confidence": 95},
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            harvester = AutoHarvester(Path(folder))
+            for index, label in enumerate(("War", "Speed ↑", "Resource", "Shop", "Alliance", "Quests", "More")):
+                regions = [
+                    {"label": label, "left": 180 + index * 8, "top": 250,
+                     "width": 80, "height": 26, "confidence": 96},
+                    *background,
+                ]
+                with self.subTest(label=label), patch.object(
+                    harvester, "_capture_exploration_frame",
+                    return_value=(image, regions, None),
+                ), patch.object(harvester, "_send_adb_input") as tap, patch(
+                    "app.auto_harvester.time.sleep",
+                ):
+                    self.assertTrue(harvester._tap_exploration_region(
+                        worker, image, regions, label, require_transition=False,
+                    ))
+                tap.assert_called_once()
+
     def test_exploration_skips_low_confidence_ocr_targets(self):
         with tempfile.TemporaryDirectory() as folder:
             harvester = AutoHarvester(Path(folder))
@@ -402,7 +560,7 @@ class AutoHarvesterTests(unittest.TestCase):
             self.assertFalse(tapped)
             run.assert_not_called()
 
-    def test_exploration_taps_only_allowlisted_ocr_targets_with_four_pixel_jitter(self):
+    def test_exploration_taps_only_allowlisted_ocr_targets_with_safe_interior_targeting(self):
         with tempfile.TemporaryDirectory() as folder:
             harvester = AutoHarvester(Path(folder))
             image = Image.new("RGB", (960, 540), (20, 20, 20))
@@ -412,9 +570,13 @@ class AutoHarvesterTests(unittest.TestCase):
                 {"label": "Diamond", "left": 820, "top": 20, "width": 60, "height": 24, "confidence": 98.0},
             ]
             completed = CompletedProcess(["adb"], 0, stdout="", stderr="")
-            with patch("app.auto_harvester.random.randint", return_value=4), patch(
+            with patch(
                 "app.auto_harvester.run_hidden", return_value=completed,
-            ) as run:
+            ) as run, patch.object(
+                harvester, "_capture_png", return_value=png_bytes(),
+            ), patch.object(
+                harvester, "_ocr_scan", return_value=(regions, "Snail Go Diamond", "available"),
+            ):
                 tapped = harvester._tap_explore_target(
                     "adb.exe", "127.0.0.1:5555", image, regions, "Snail",
                 )
@@ -424,10 +586,33 @@ class AutoHarvesterTests(unittest.TestCase):
             self.assertTrue(tapped)
             self.assertFalse(rejected)
             self.assertEqual(run.call_count, 1)
+            tap_command = run.call_args.args[0]
             self.assertEqual(
-                run.call_args.args[0],
-                ["adb.exe", "-s", "127.0.0.1:5555", "shell", "input", "tap", "734", "239"],
+                tap_command[:6],
+                ["adb.exe", "-s", "127.0.0.1:5555", "shell", "input", "tap"],
             )
+            tap_x, tap_y = int(tap_command[6]), int(tap_command[7])
+            go_region = regions[1]
+            # A building exploration target must press its associated Go control,
+            # not the OCR label naming the building. The chosen point stays in the
+            # Go hitbox's 20% inset and safely clear of the nearby Diamond region.
+            self.assertGreaterEqual(tap_x, go_region["left"] + go_region["width"] * 0.20)
+            self.assertLessEqual(tap_x, go_region["left"] + go_region["width"] * 0.80)
+            self.assertGreaterEqual(tap_y, go_region["top"] + go_region["height"] * 0.20)
+            self.assertLessEqual(tap_y, go_region["top"] + go_region["height"] * 0.80)
+            diamond = regions[2]
+            dx = max(
+                diamond["left"] - (go_region["left"] + go_region["width"]),
+                go_region["left"] - (diamond["left"] + diamond["width"]),
+                0,
+            )
+            dy = max(
+                diamond["top"] - (go_region["top"] + go_region["height"]),
+                go_region["top"] - (diamond["top"] + diamond["height"]),
+                0,
+            )
+            self.assertGreaterEqual((dx * dx + dy * dy) ** 0.5, 30)
+            self.assertGreater(tap_x, regions[0]["left"] + regions[0]["width"])
 
     def test_exploration_swipe_refuses_a_paid_action_corridor(self):
         with tempfile.TemporaryDirectory() as folder:
