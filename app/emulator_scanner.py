@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -17,6 +18,7 @@ from typing import Any, Callable
 from .process_utils import popen_hidden, run_hidden
 
 WINDOWS_ONLY = os.name == "nt"
+LINUX_HOST = sys.platform.startswith("linux")
 _VALID_PORT = re.compile(r"^\d{1,5}$")
 
 
@@ -805,8 +807,153 @@ def _provider_managed_records() -> tuple[list[dict[str, Any]], set[int], set[str
     return records, managed_ports, scanned_paths
 
 
+def _linux_adb_path() -> str | None:
+    """Resolve the system ADB executable on Linux/Crostini."""
+    return shutil.which("adb") or next(
+        (str(path) for path in (Path("/usr/bin/adb"), Path("/usr/local/bin/adb")) if path.is_file()),
+        None,
+    )
+
+
+def _linux_provider_record(key: str, name: str, provider: str, endpoint: str | None,
+                           state: str, adb_port: int | None = None) -> dict[str, Any]:
+    running = state == "running"
+    return {
+        "discovery_key": key, "name": name, "provider": provider,
+        "emulator_engine": provider, "emulator_index": None, "adb_port": adb_port,
+        "emulator_state": state, "status": "online" if running else "offline",
+        "endpoint": endpoint, "adb_serial": endpoint, "console_path": None,
+        "provider_badge": {"Waydroid": "Waydroid", "Genymotion": "Geny", "AVD": "AVD"}.get(provider, provider),
+        "adb_status": "device" if running else "offline",
+        "adb_message": "" if running else "Provider detected; Android ADB transport is not online.",
+    }
+
+
+def _scan_linux_emulators_with_status() -> tuple[list[dict[str, Any]], set[str]]:
+    """Discover Waydroid, Genymotion, Android Studio AVDs, and generic ADB devices."""
+    adb_path = _linux_adb_path()
+    adb_records = parse_adb_devices(_run([adb_path, "devices", "-l"]), adb_path) if adb_path else []
+    by_endpoint = {str(row.get("endpoint") or "").casefold(): row for row in adb_records}
+    discovered: list[dict[str, Any]] = []
+    claimed: set[str] = set()
+
+    waydroid_path = shutil.which("waydroid")
+    if waydroid_path:
+        status_text, status_ok = _run_with_status([waydroid_path, "status"], timeout=8)
+        session_text, session_ok = _run_with_status([waydroid_path, "session", "status"], timeout=8)
+        combined = (status_text + "\n" + session_text).casefold()
+        active = (status_ok or session_ok) and ("running" in combined or "session is active" in combined)
+        ip_match = re.search(r"(?:ip(?: address)?|waydroid ip)\s*[:=]\s*((?:\d{1,3}\.){3}\d{1,3})", status_text, re.I)
+        endpoint = f"{ip_match.group(1)}:5555" if ip_match else "192.168.240.112:5555"
+        adb_row = by_endpoint.get(endpoint.casefold())
+        running = bool(adb_row and adb_row.get("adb_state") == "device")
+        discovered.append(_linux_provider_record(
+            f"waydroid:{endpoint.casefold()}", "[Waydroid] Waydroid",
+            "Waydroid", endpoint, "running" if running else "stopped", 5555,
+        ))
+        claimed.add(endpoint.casefold())
+
+    gmtool = shutil.which("gmtool")
+    if gmtool:
+        output, ok = _run_with_status([gmtool, "admin", "list"], timeout=12)
+        if ok:
+            seen_geny: set[str] = set()
+            for line in output.splitlines():
+                value = line.strip()
+                if not value or re.search(r"^(?:device|uuid|name|id|status)\b", value, re.I):
+                    continue
+                uuid_match = re.search(r"\b[0-9a-f]{8}-[0-9a-f-]{27,}\b", value, re.I)
+                if not uuid_match:
+                    continue
+                device_id = uuid_match.group(0).lower()
+                if device_id in seen_geny:
+                    continue
+                seen_geny.add(device_id)
+                label = re.sub(r"\s*\(?"+re.escape(uuid_match.group(0))+r"\)?\s*", "", value).strip(" \t|,") or "Android device"
+                matched = next((row for serial, row in by_endpoint.items()
+                                if serial not in claimed and (device_id in serial or label.casefold() in str(row.get("name") or "").casefold())), None)
+                endpoint = str(matched.get("endpoint")) if matched else None
+                running = bool(matched and matched.get("adb_state") == "device")
+                discovered.append(_linux_provider_record(
+                    f"genymotion:{device_id}", f"[Geny] {label[:70]}",
+                    "Genymotion", endpoint, "running" if running else "stopped",
+                    matched.get("adb_port") if matched else None,
+                ))
+                if endpoint:
+                    claimed.add(endpoint.casefold())
+
+    avd_root = Path.home() / ".android" / "avd"
+    avd_names: list[str] = []
+    if avd_root.is_dir():
+        for config in sorted(avd_root.glob("*.ini")):
+            try:
+                values = {}
+                for line in config.read_text(encoding="utf-8", errors="replace").splitlines():
+                    key, sep, value = line.partition("=")
+                    if sep:
+                        values[key.strip()] = value.strip()
+                avd_names.append(values.get("avd.ini.displayname") or config.stem)
+            except OSError:
+                continue
+    emulator_rows = [row for row in adb_records if re.fullmatch(r"emulator-\d+", str(row.get("endpoint") or ""))]
+    for index, name in enumerate(avd_names):
+        match = emulator_rows[index] if index < len(emulator_rows) else None
+        endpoint = str(match.get("endpoint")) if match else None
+        running = bool(match and match.get("adb_state") == "device")
+        discovered.append(_linux_provider_record(
+            f"avd:{name.casefold()}", f"[AVD] {name}", "AVD", endpoint,
+            "running" if running else "stopped", match.get("adb_port") if match else None,
+        ))
+        if endpoint:
+            claimed.add(endpoint.casefold())
+    for row in emulator_rows[len(avd_names):]:
+        endpoint = str(row.get("endpoint") or "")
+        if not endpoint:
+            continue
+        discovered.append(_linux_provider_record(
+            f"avd:{endpoint.casefold()}", f"[AVD] Android Emulator ({endpoint})",
+            "AVD", endpoint, "running" if row.get("adb_state") == "device" else "stopped",
+            row.get("adb_port"),
+        ))
+        claimed.add(endpoint.casefold())
+
+    for row in adb_records:
+        endpoint = str(row.get("endpoint") or "")
+        if not endpoint or endpoint.casefold() in claimed:
+            continue
+        record = dict(row)
+        record.update({
+            "discovery_key": f"adb:{endpoint.casefold()}",
+            "name": f"[ADB] {row.get('name') or endpoint}",
+            "provider": "ADB", "emulator_engine": "ADB", "emulator_index": None,
+            "console_path": None, "provider_badge": "ADB",
+            "adb_status": row.get("adb_state", "unknown"),
+            "adb_message": "Connected Android ADB transport. Emulator power controls depend on its provider.",
+        })
+        discovered.append(record)
+    return list({row["discovery_key"]: row for row in discovered}.values()), set()
+
+
+def connect_adb_device(endpoint: str, timeout: int = 20) -> str:
+    """Connect to a validated host:port ADB transport without invoking a shell."""
+    value = str(endpoint or "").strip()
+    match = re.fullmatch(r"([A-Za-z0-9.-]+):(\d{1,5})", value)
+    if not match or not 1 <= int(match.group(2)) <= 65535:
+        raise ValueError("Enter a valid Android device IP or hostname and port (host:port).")
+    adb_path = _linux_adb_path() if LINUX_HOST else (shutil.which("adb.exe") or shutil.which("adb") or "adb")
+    if not adb_path:
+        raise RuntimeError("ADB was not found. Install Android Debug Bridge (adb) first.")
+    output, ok = _run_with_status([str(adb_path), "connect", value], timeout=timeout)
+    lowered = output.casefold()
+    if not ok or any(term in lowered for term in ("unable to connect", "failed to connect", "cannot connect", "no such host")):
+        raise RuntimeError((output.strip() or "ADB could not connect to the requested device.")[:500])
+    return output.strip() or f"connected to {value}"
+
+
 def scan_host_emulators_with_status() -> tuple[list[dict[str, Any]], set[str]]:
     """Discover LDPlayer, BlueStacks 5, MEmu, Nox, plus otherwise-unmanaged ADB devices."""
+    if LINUX_HOST and not WINDOWS_ONLY:
+        return _scan_linux_emulators_with_status()
     if not WINDOWS_ONLY:
         return [], set()
 

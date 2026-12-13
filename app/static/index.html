@@ -384,6 +384,14 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
 .whats-event-chips{display:flex;flex-wrap:wrap;gap:5px}
 .whats-event-chips span{font-size:9px;border:1px solid var(--line);border-radius:20px;padding:3px 7px;color:var(--text)}
 @media(max-width:680px){.intent-command-bar{grid-template-columns:1fr}.event-intelligence-list{grid-template-columns:1fr}.fleet-command-toolbar{align-items:flex-start;flex-direction:column}}
+
+.adb-quick-connect{display:grid;gap:6px;margin:10px 0;padding:10px;border:1px solid rgba(250,204,21,.2);border-radius:11px;background:linear-gradient(135deg,rgba(250,204,21,.07),rgba(12,17,26,.8))}
+.adb-quick-connect label{color:#f6d777;font-size:10px;font-weight:850}
+.adb-quick-row{display:flex;gap:7px;align-items:center}
+.adb-quick-row input{min-width:0;flex:1;height:35px;padding:0 10px;border:1px solid #384253;border-radius:8px;background:#080d15;color:#f8fafc;font-size:11px}
+.adb-quick-row button{min-height:35px;white-space:nowrap}
+.adb-quick-connect small{color:#929dad;font-size:9px;line-height:1.4}
+@media(max-width:560px){.adb-quick-row{align-items:stretch;flex-direction:column}.adb-quick-row button{width:100%}}
 </style>
 </head>
 <body>
@@ -415,10 +423,10 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
  <div class="deck">
   <section class="column left">
    <article class="panel">
-    <div class="panel-head"><div><span class="upper">01 • Fleet Control</span><h2>Universal Emulator Fleet</h2><p>LDPlayer • BlueStacks 5 • MEmu • Nox • ADB devices</p></div><div class="panel-tools"><button id="scanFleet">Scan PC</button></div></div>
+    <div class="panel-head"><div><span class="upper">01 • Fleet Control</span><h2>Universal Emulator Fleet</h2><p>Waydroid • Genymotion • Android Studio AVD • USB / TCP ADB</p></div><div class="panel-tools"><button id="scanFleet">Scan Host</button></div></div>
     <div class="kpis"><div class="kpi"><small>Named slots</small><strong id="fleetTotal">—</strong></div><div class="kpi"><small>Running</small><strong id="fleetRunning">—</strong></div><div class="kpi"><small>Bot active</small><strong id="fleetBots">—</strong></div></div>
     <div class="panel-body">
-     <div class="selected-bar"><span class="small">Check LDPlayer slots for rotation and profile cloning</span><span class="tag goldtag">39 FARM SLOTS</span></div>
+     <div class="selected-bar"><span class="small">Select emulator instances; rotation queue is currently available for LDPlayer slots</span><span class="tag goldtag">39 FARM SLOTS</span></div>
      <div class="rotation-controls">
       <label class="slot-stepper"><span>Max Concurrent Slots (1–6)</span><input id="maxConcurrentSlots" type="number" min="1" max="6" step="1" value="3"></label>
       <button class="primary" id="startRotation">Start Rotation Queue</button>
@@ -426,7 +434,8 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
       <button class="ghost" id="stopRotation">Stop Rotation</button>
      </div>
      <div id="rotationSummary" class="rotation-summary">Rotation queue is idle. Select one or more LDPlayer instances above.</div>
-     <div id="fleetList" class="fleet-list"><div class="empty">Connect to the local API to scan named emulator instances.</div></div>
+     <div class="adb-quick-connect"><label for="adbConnectEndpoint">Connect Android over Wi-Fi / TCP ADB</label><div class="adb-quick-row"><input id="adbConnectEndpoint" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="192.168.1.42:5555" aria-label="ADB device IP and port"><button type="button" class="primary" id="connectAdbDevice">+ Connect ADB Device</button></div><small>USB devices and connected TCP/IP devices are detected automatically. For Wi-Fi debugging, enter the device IP:port.</small></div>
+     <div id="fleetList" class="fleet-list"><div class="empty">Connect to the local API to scan Android emulator instances.</div></div>
       <details class="panel fleet-command-drawer" id="fleetCommandDrawer">
        <summary><span>Nest Fleet Command</span><span class="tag goldtag" id="fleetCommandCount">FLEET STATUS</span></summary>
        <div class="fleet-command-body">
@@ -437,7 +446,7 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
         </table></div>
        </div>
       </details>
-     <div class="notice">Direct ADB runs locally on this Windows PC. Ambiguous controls, premium prompts, unverified gathering tiles, and human-confirmation routines are blocked rather than guessed.</div>
+     <div class="notice">Direct ADB runs locally on this Linux or Windows host. Ambiguous controls, premium prompts, unverified gathering tiles, and human-confirmation routines are blocked rather than guessed.</div>
     </div>
    </article>
    <details class="panel farm-ledger" id="farmLedgerDrawer">
@@ -2215,6 +2224,14 @@ byId('betaAccessSubmit').addEventListener('click',continueWithBetaKey);
 byId('guestMode').addEventListener('click',continueAsGuest);
 byId('betaAccessKey').addEventListener('keydown',function(event){if(event.key==='Enter')continueWithBetaKey()});
 byId('refreshAll').addEventListener('click',function(){refreshAll().then(function(){toast('Desktop data refreshed.')}).catch(function(error){toast(error.message)})});
+byId('connectAdbDevice').addEventListener('click',async function(){
+ const input=byId('adbConnectEndpoint'),endpoint=String(input.value||'').trim();
+ if(!endpoint){input.focus();toast('Enter the Android device IP:port first.');return}
+ const button=byId('connectAdbDevice');button.disabled=true;button.textContent='Connecting…';
+ try{const result=await api('/api/adb/connect',{method:'POST',body:JSON.stringify({endpoint:endpoint})});await refreshFleet();toast('ADB connected: '+result.endpoint);input.value=''}
+ catch(error){toast('ADB connection failed: '+error.message)}
+ finally{button.disabled=false;button.textContent='+ Connect ADB Device'}
+});
 byId('scanFleet').addEventListener('click',async function(){try{const result=await api('/api/instances/discover',{method:'POST'});await refreshFleet();toast('Found '+result.discovered+' validated named emulator(s).')}catch(error){toast(error.message)}});
 byId('fleetList').addEventListener('toggle',function(event){
  const roster=event.target.closest('[data-roster-instance]');if(!roster)return;

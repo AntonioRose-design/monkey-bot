@@ -8,7 +8,7 @@ import shlex
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from uuid import uuid4
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -24,7 +24,7 @@ from .database import connect, initialize_database
 from .maintenance import reconcile_stale_instances
 from .automation import router as automation_router, CATALOG, routine_order_for_profile
 from .emulator_scanner import (
-    WINDOWS_ONLY, scan_host_emulators, scan_host_emulators_with_status,
+    WINDOWS_ONLY, LINUX_HOST, scan_host_emulators, scan_host_emulators_with_status, connect_adb_device,
     launch_emulator_instance, launch_ant_legion_for_emulator,
     find_adb_for_console, resolve_ldplayer_adb_serial,
 )
@@ -542,7 +542,7 @@ def _instance_response(row):
 
 def discover_and_register_instances():
     """Synchronize the host's read-only multi-emulator inventory."""
-    if not WINDOWS_ONLY:
+    if not (WINDOWS_ONLY or LINUX_HOST):
         return {'supported': False, 'discovered': 0, 'running': 0, 'stopped': 0, 'instances': []}
     discovered, scanned_manager_paths = scan_host_emulators_with_status()
     checked_at = now()
@@ -745,6 +745,24 @@ def discover_instances():
     except Exception as exc:
         logging.getLogger(__name__).exception("Emulator discovery failed")
         raise HTTPException(500, 'Emulator discovery failed. Check the Monkey Bot host logs.') from exc
+
+
+@app.post('/api/adb/connect')
+def connect_adb(payload: dict[str, Any]):
+    """Connect a user-supplied Android TCP/IP transport using the local ADB binary."""
+    endpoint = str(payload.get('endpoint') or payload.get('address') or '').strip()
+    try:
+        output = connect_adb_device(endpoint)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    try:
+        discovery = discover_and_register_instances()
+    except Exception:
+        logging.getLogger(__name__).exception("ADB connected but fleet refresh failed")
+        discovery = {'supported': True, 'discovered': 0, 'instances': []}
+    return {'connected': True, 'endpoint': endpoint, 'output': output, 'discovery': discovery}
 
 
 @app.get('/api/instances')
