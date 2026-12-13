@@ -67,6 +67,8 @@ class VisionIntelligenceV3Tests(unittest.TestCase):
         header = next(item for item in landmarks if item["label"] == "Healing Pool")
         self.assertTrue(header["relative_geometry"])
         self.assertIn("Heal Now", {item["relative_to"] for item in header["relative_geometry"]})
+        self.assertGreater(header["template_width_pct"], header["width_pct"])
+        self.assertGreater(header["template_height_pct"], header["height_pct"])
         second = engine.learn_known_screen_anchors(
             "healing_pool", image, regions, brain=brain,
         )

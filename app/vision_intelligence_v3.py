@@ -112,8 +112,10 @@ def _multiscale_template_score(
 ) -> float:
     """Compare the taught template against several anchor-centered crop scales."""
     try:
-        base_width = max(24, int(float(landmark.get("width_pct", 0)) * image.width))
-        base_height = max(24, int(float(landmark.get("height_pct", 0)) * image.height))
+        base_width_pct = float(landmark.get("template_width_pct") or landmark.get("width_pct", 0))
+        base_height_pct = float(landmark.get("template_height_pct") or landmark.get("height_pct", 0))
+        base_width = max(24, int(base_width_pct * image.width))
+        base_height = max(24, int(base_height_pct * image.height))
     except (TypeError, ValueError):
         return 0.0
     expected_hash = str(landmark.get("template_dhash") or "")
@@ -753,6 +755,8 @@ class VisionIntelligenceV3:
                 "y_pct": round(center_y/image.height, 6),
                 "width_pct": round(region_width/image.width, 6),
                 "height_pct": round(region_height/image.height, 6),
+                "template_width_pct": round(crop.width/image.width, 6),
+                "template_height_pct": round(crop.height/image.height, 6),
                 "screen_width": image.width, "screen_height": image.height,
                 "aspect_ratio": round(image.width/image.height, 6),
                 "template_dhash": perceptual_dhash(crop),
@@ -798,6 +802,8 @@ class VisionIntelligenceV3:
             "label": label, "x_pct": round(x_pct, 6), "y_pct": round(y_pct, 6),
             "width_pct": round((right-left) / image.width, 6),
             "height_pct": round((bottom-top) / image.height, 6),
+            "template_width_pct": round(crop.width / image.width, 6),
+            "template_height_pct": round(crop.height / image.height, 6),
             "screen_width": image.width, "screen_height": image.height,
             "aspect_ratio": round(image.width / image.height, 6),
             "template_dhash": perceptual_dhash(crop),
