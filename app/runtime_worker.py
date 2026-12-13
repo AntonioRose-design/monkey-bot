@@ -564,6 +564,11 @@ def _inspection_scene(inspection: dict) -> str:
     return scene
 
 
+def _is_nest_hud_scene(screen_scene: str) -> bool:
+    """Nest HUD navigation includes the semantic side drawer opened from the Nest."""
+    return str(screen_scene or "unknown") in {"nest_overview", "left_drawer_open"}
+
+
 def target_has_monetization_hazard(
     screen_scene: str,
     screen_text: str,
@@ -571,8 +576,8 @@ def target_has_monetization_hazard(
     regions: list[dict],
     target_region: dict,
 ) -> bool:
-    """Use target-local spend checks on Nest HUDs; retain full-screen blocking elsewhere."""
-    if screen_scene != "nest_overview":
+    """Use target-local spend checks on Nest HUD/drawer; retain full-screen blocking elsewhere."""
+    if not _is_nest_hud_scene(screen_scene):
         return has_diamond_purchase_prompt(screen_text)
     if image is None or not getattr(image, "width", 0) or not getattr(image, "height", 0):
         return True
@@ -844,7 +849,7 @@ class DirectADBExecutor:
                 or (analysis.get("overlay") or {}).get("blocked")
                 or temporal.get("temporal_state") != "Stable"
                 or (
-                    scene != "nest_overview"
+                    not _is_nest_hud_scene(scene)
                     and has_diamond_purchase_prompt(screen_text)
                 )
             ):
@@ -2141,7 +2146,7 @@ class DirectADBExecutor:
         pending = list(daily_quest_tasks_to_run(options))
         inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
         if (
-            _inspection_scene(inspection) != "nest_overview"
+            not _is_nest_hud_scene(_inspection_scene(inspection))
             and has_diamond_purchase_prompt(str(inspection.get("text") or ""))
         ):
             raise RuntimeError("HARD BLOCK: Diamond spend prompt detected before Daily Quest navigation.")
@@ -2170,7 +2175,7 @@ class DirectADBExecutor:
                 # Buy Box is never on the enabled task catalog. Diamond prompts
                 # are checked again immediately before the Go tap.
                 if (
-                    _inspection_scene(inspection) != "nest_overview"
+                    not _is_nest_hud_scene(_inspection_scene(inspection))
                     and has_diamond_purchase_prompt(str(inspection.get("text") or ""))
                 ):
                     raise RuntimeError("HARD BLOCK: Diamond spend prompt detected; no Go control was tapped.")
@@ -2180,7 +2185,7 @@ class DirectADBExecutor:
                 )
                 found_on_page = True
                 if (
-                    _inspection_scene(inspection) != "nest_overview"
+                    not _is_nest_hud_scene(_inspection_scene(inspection))
                     and has_diamond_purchase_prompt(str(inspection.get("text") or ""))
                 ):
                     raise RuntimeError("HARD BLOCK: Go opened a Diamond spend prompt; automation stopped safely.")
@@ -2403,7 +2408,7 @@ class DirectADBExecutor:
             if stop_event is not None and stop_event.is_set():
                 raise RuntimeError(f"{routine} navigation stopped by operator.")
             if (
-                _inspection_scene(inspection) != "nest_overview"
+                not _is_nest_hud_scene(_inspection_scene(inspection))
                 and has_diamond_purchase_prompt(str(inspection.get("text") or ""))
             ):
                 raise RuntimeError("HARD BLOCK: monetization screen detected during navigation.")
@@ -2764,7 +2769,7 @@ class DirectADBExecutor:
             raise RuntimeError(f"Event Center hard block: paid or prohibited control '{label}' was not tapped.")
         safe_inspection = dict(inspection)
         safe_text = event_safe_context_text(str(inspection.get("text") or ""))
-        if _inspection_scene(inspection) != "nest_overview":
+        if not _is_nest_hud_scene(_inspection_scene(inspection)):
             reason = event_paid_surface_reason(safe_text)
             if reason:
                 raise RuntimeError(f"Event Center hard block: {reason}.")
@@ -2791,7 +2796,7 @@ class DirectADBExecutor:
             if stop_event is not None and stop_event.is_set():
                 raise RuntimeError("Event Center milestone collection stopped by operator.")
             safe_text = event_safe_context_text(str(inspection.get("text") or ""))
-            if _inspection_scene(inspection) != "nest_overview":
+            if not _is_nest_hud_scene(_inspection_scene(inspection)):
                 reason = event_paid_surface_reason(safe_text)
                 if reason:
                     raise RuntimeError(f"Event Center hard block: {reason}.")
@@ -4918,7 +4923,7 @@ class DirectADBExecutor:
                     )
 
             if (
-                _inspection_scene(inspection) != "nest_overview"
+                not _is_nest_hud_scene(_inspection_scene(inspection))
                 and has_diamond_purchase_prompt(text)
             ):
                 record_execution_log(instance_id, "Popup Safety", "WARN",

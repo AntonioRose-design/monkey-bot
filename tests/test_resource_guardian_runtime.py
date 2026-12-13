@@ -180,3 +180,65 @@ class ResourceGuardianRuntimeTests(unittest.TestCase):
         tap.assert_called_once()
         self.assertEqual(result["text"], "Regular Events")
 
+
+    def test_nest_drawer_navigation_ignores_ambient_purchase_copy_but_uses_local_guard(self):
+        executor = DirectADBExecutor(harvester=object(), sleeper=lambda _seconds: None)
+        image = Image.new("RGB", (640, 360), (14, 18, 25))
+        target = {
+            "label": "Event Center", "left": 250, "top": 170,
+            "width": 125, "height": 30, "confidence": 98,
+        }
+        regions = [
+            target,
+            {"label": "Diamond", "left": 540, "top": 8, "width": 70, "height": 18, "confidence": 98},
+            {"label": "Top-up", "left": 560, "top": 65, "width": 60, "height": 20, "confidence": 96},
+            {"label": "Buy", "left": 8, "top": 145, "width": 35, "height": 20, "confidence": 96},
+        ]
+        inspection = {
+            "image": image, "fingerprint": "drawer-before",
+            "text": "Diamonds: 25,000\\nTop-up\\nBuy", "regions": regions,
+            "vision_intelligence_v4": {"scene": "left_drawer_open", "confidence": 0.96},
+            "vision_intelligence": {
+                "screen_state": "nest_hud", "screen_confidence": 98,
+                "blocked": False, "ambiguous": False, "overlay": {"blocked": False},
+                "screen_candidates": [], "candidate_controls": [],
+            },
+        }
+        after = {**inspection, "fingerprint": "drawer-after", "text": "Event Center"}
+        executor._capture_inspection = lambda *_args: after
+        with patch.object(executor.vision_intelligence, "assess_tap", return_value={
+            "allowed": True, "decision": "ALLOW", "reason": "verified safe navigation target",
+        }), patch.object(executor.vision_intelligence, "audit_decision"), \
+             patch.object(executor, "_tap") as tap, \
+             patch.object(executor, "_guard_incoming_attack"), \
+             patch.object(executor, "_record_brain_transition"), \
+             patch("app.runtime_worker.record_execution_log"):
+            result = executor._tap_verified_region(
+                "slot-1", "Event Center Sweep", "adb.exe", "127.0.0.1:5555",
+                inspection, target, [], threading.Event(),
+            )
+        tap.assert_called_once()
+        self.assertEqual(result["fingerprint"], "drawer-after")
+
+    def test_nest_drawer_event_tab_ignores_ambient_purchase_copy(self):
+        executor = DirectADBExecutor(harvester=object(), sleeper=lambda _seconds: None)
+        image = Image.new("RGB", (640, 360), (14, 18, 25))
+        region = {
+            "label": "Regular Events", "left": 270, "top": 275,
+            "width": 130, "height": 28, "confidence": 98,
+        }
+        inspection = {
+            "image": image,
+            "text": "Diamonds: 25,000\\nTop-up\\nBuy",
+            "regions": [region],
+            "vision_intelligence_v4": {"scene": "left_drawer_open", "confidence": 0.96},
+        }
+        after = {**inspection, "text": "Regular Events"}
+        with patch.object(executor, "_tap_verified_region", return_value=after) as tap:
+            result = executor._event_safe_tap(
+                "slot-1", "Event Center Sweep", "adb.exe", "127.0.0.1:5555",
+                inspection, region, [], threading.Event(),
+            )
+        tap.assert_called_once()
+        self.assertEqual(result["text"], "Regular Events")
+

@@ -188,7 +188,7 @@ class ResourceGuardian:
         action_lower = action.casefold()
         scene = str((inspection.get("vision_intelligence_v4") or {}).get("scene") or "unknown")
         legacy_state = str((inspection.get("vision_intelligence") or {}).get("screen_state") or "")
-        is_nest_overview = scene == "nest_overview" or (
+        is_nest_overview = scene in {"nest_overview", "left_drawer_open"} or (
             scene == "unknown" and legacy_state == "nest_hud"
         )
         # The DirectADBExecutor applies a 25px target-local hazard check and a

@@ -279,3 +279,15 @@ class ResourceGuardianTests(unittest.TestCase):
         assert result["decision"] == "DENY"
         assert result["category"] == "diamonds"
 
+
+    def test_nest_drawer_remote_diamond_balance_does_not_block_navigation(self):
+        engine = _guardian(self.tmp_path)
+        result = _evaluate(
+            engine, action="Event Center",
+            text="Diamonds: 25,000\\nTop-up\\nBuy",
+            routine="event_center_sweep",
+            inspection={"vision_intelligence_v4": {"scene": "left_drawer_open"}},
+        )
+        assert result["decision"] == "ALLOW"
+        assert result["category"] == "navigation"
+
