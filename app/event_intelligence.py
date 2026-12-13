@@ -55,13 +55,16 @@ def classify_objective_status(
         str(detail.get("status") or ""),
         str(detail.get("reason") or ""),
     )).casefold()
-    if not enabled or re.search(r"\b(?:locked|unlock|not available|coming soon)\b", combined):
-        return "Locked", "Event is disabled in the Matrix or the objective is visibly locked."
+    if not enabled:
+        return "Disabled in Matrix", "This event's individual Matrix toggle is off."
+    raw_status = str(detail.get("status") or "").casefold().replace("-", "_").replace(" ", "_")
+    if raw_status in {"locked", "unlocked_required", "not_available"} or re.search(r"\b(?:locked|unlock|not available|coming soon)\b", combined):
+        return "Locked", "The event objective is visibly locked or unavailable."
     if resource_blocked or re.search(r"resource guardian|reserve floor|insufficient (?:food|leaf|water|fungus|resource)", combined):
         return "Blocked by Resource Guardian", str(detail.get("reason") or "Resource Guardian reserve/cost preflight blocked this objective.")
-    if re.search(r"\b(?:completed|complete|all rewards claimed|claimed all|finished)\b", combined):
+    if raw_status in {"completed", "complete", "done", "success", "claimed"} or re.search(r"\b(?:completed|complete|all rewards claimed|claimed all|finished)\b", combined):
         return "Completed", str(detail.get("reason") or "The event screen/result explicitly indicates completion.")
-    if re.search(r"\b(?:available|claim|attempts? left|free\s*\d+\s*/|in progress|progress)\b", combined):
+    if raw_status in {"in_progress", "available", "ready", "scanned", "partial"} or re.search(r"\b(?:available|claim|attempts? left|free\s*\d+\s*/|in progress|progress)\b", combined):
         return "In Progress", str(detail.get("reason") or "An active, incomplete objective was observed.")
     return "Available / Incomplete", str(detail.get("reason") or "Event card was visible; completion could not be confirmed.")
 
@@ -78,7 +81,14 @@ def observe_event(
     observed_at = (observed_at or datetime.now(timezone.utc)).astimezone(timezone.utc)
     detail = detail if isinstance(detail, dict) else {}
     reset_seconds = parse_reset_countdown(screen_text)
-    resource_blocked = str(detail.get("status") or "").casefold() in {"blocked", "resource_blocked"}
+    detail_reason = str(detail.get("reason") or "").casefold()
+    detail_status = str(detail.get("status") or "").casefold()
+    resource_blocked = (
+        detail_status == "resource_blocked"
+        or "resource guardian" in detail_reason
+        or "reserve floor" in detail_reason
+        or "insufficient resource" in detail_reason
+    )
     status, reason = classify_objective_status(screen_text, detail, resource_blocked, enabled)
     reset_at = (observed_at + timedelta(seconds=reset_seconds)).isoformat() if reset_seconds is not None else None
     progress = detail.get("progress")
