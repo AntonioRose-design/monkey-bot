@@ -50,6 +50,8 @@ class RotationScheduler:
         self._slots: dict[str, dict[str, Any]] = {}
         self._active: set[str] = set()
         self._character_completed: dict[str, list[str]] = {}
+        self._paused_slots: set[str] = set()
+        self._slot_wakeup = threading.Event()
         self._cycle = 0
         self._started_at: str | None = None
         self._last_error: str | None = None
@@ -83,6 +85,8 @@ class RotationScheduler:
             }
             self._active = set()
             self._character_completed = {instance_id: [] for instance_id in unique}
+            self._paused_slots = set()
+            self._slot_wakeup = threading.Event()
             self._cycle = 0
             self._started_at = datetime.now(timezone.utc).isoformat()
             self._last_error = None
@@ -127,6 +131,57 @@ class RotationScheduler:
                              else "Rotation resumed.")
         return self.status()
 
+    def manages_instance(self, instance_id: str) -> bool:
+        with self._lock:
+            return bool(
+                self._thread and self._thread.is_alive()
+                and str(instance_id) in self._slots
+            )
+
+    def pause_instance(self, instance_id: str) -> dict:
+        key = str(instance_id)
+        with self._lock:
+            if not self._thread or not self._thread.is_alive() or key not in self._slots:
+                raise RuntimeError("This nest is not part of an active rotation queue.")
+            self._paused_slots.add(key)
+            slot = self._slots[key]
+            slot["state"] = "paused"
+            slot["message"] = "Individual Pause requested; the active verified action will finish before this slot stops."
+            slot["running_slot"] = slot.get("running_slot")
+            self._slot_wakeup.set()
+        with connect() as db:
+            db.execute(
+                "UPDATE android_instances SET bot_enabled=0,updated_at=? WHERE id=?",
+                (datetime.now(timezone.utc).isoformat(), key),
+            )
+        record_execution_log(key, "Nest Fleet Command", "WARN",
+                             "Individual Pause requested for this rotation slot; other nests remain active.")
+        return self.status()
+
+    def resume_instance(self, instance_id: str) -> dict:
+        key = str(instance_id)
+        with self._lock:
+            if not self._thread or not self._thread.is_alive() or key not in self._slots:
+                raise RuntimeError("This nest is not part of an active rotation queue.")
+            self._paused_slots.discard(key)
+            slot = self._slots[key]
+            slot["state"] = "queued"
+            slot["message"] = "Individual Resume requested; waiting for a free rotation slot."
+            slot["running_slot"] = None
+            self._slot_wakeup.set()
+        with connect() as db:
+            db.execute(
+                "UPDATE android_instances SET bot_enabled=1,updated_at=? WHERE id=?",
+                (datetime.now(timezone.utc).isoformat(), key),
+            )
+        record_execution_log(key, "Nest Fleet Command", "INFO",
+                             "Individual Resume requested for this rotation slot.")
+        return self.status()
+
+    def _slot_paused(self, instance_id: str) -> bool:
+        with self._lock:
+            return str(instance_id) in self._paused_slots
+
     def stop(self) -> dict:
         with self._lock:
             if self._thread and self._thread.is_alive():
@@ -147,6 +202,7 @@ class RotationScheduler:
             return {
                 "active": alive,
                 "paused": bool(self._pause_event.is_set()),
+                "paused_instances": sorted(self._paused_slots),
                 "max_concurrent_slots": self._max_slots,
                 "selected_count": len(self._instance_ids),
                 "active_count": len(self._active),
@@ -180,7 +236,8 @@ class RotationScheduler:
                     break
                 order = self._prioritized_order()
                 if not order:
-                    self._stop_event.wait(5)
+                    self._slot_wakeup.wait(5)
+                    self._slot_wakeup.clear()
                     continue
                 with self._lock:
                     self._cycle += 1
@@ -204,6 +261,10 @@ class RotationScheduler:
                         else:
                             while pending and len(futures) < self._max_slots:
                                 instance_id = pending.pop(0)
+                                if self._slot_paused(instance_id):
+                                    self._set_state(instance_id, "paused",
+                                                    "Individually paused from Nest Fleet Command.")
+                                    continue
                                 occupied_slots = {slot for _future, (_active_id, slot) in futures.items()}
                                 position = next(slot for slot in range(1, self._max_slots + 1) if slot not in occupied_slots)
                                 self._set_state(instance_id, "running",
@@ -241,7 +302,8 @@ class RotationScheduler:
                 # enabled Auto-Bubble rule determine the earliest wake time.
                 seconds = self._seconds_until_next_due()
                 wait_seconds = 20 if seconds is None else max(3, min(60, seconds))
-                self._stop_event.wait(wait_seconds)
+                self._slot_wakeup.wait(wait_seconds)
+                self._slot_wakeup.clear()
         except Exception as exc:
             self._last_error = str(exc)[:500]
             record_execution_log(None, "Rotation Scheduler", "ERROR", f"Rotation scheduler stopped: {exc}")
@@ -258,7 +320,7 @@ class RotationScheduler:
 
     def _prioritized_order(self) -> list[str]:
         with self._lock:
-            ids = list(self._instance_ids)
+            ids = [item for item in self._instance_ids if item not in self._paused_slots]
         if not ids:
             return []
         priority: dict[str, tuple[int, float, str]] = {}
@@ -392,7 +454,7 @@ class RotationScheduler:
                 character_id = str(character["id"])
                 if character_id in completed_in_cycle:
                     continue
-                if stop_event.is_set() or pause_event.is_set():
+                if stop_event.is_set() or pause_event.is_set() or self._slot_paused(instance_id):
                     break
                 label = f'{character["character_name"]} • {character["game_state"]}'
                 record_execution_log(instance_id, "Character Rotation", "INFO",
@@ -411,7 +473,7 @@ class RotationScheduler:
                 # A pause requested during the switch leaves this character
                 # active but unfinished; resume will verify it and run its
                 # routines before moving to the next saved roster entry.
-                if stop_event.is_set() or pause_event.is_set():
+                if stop_event.is_set() or pause_event.is_set() or self._slot_paused(instance_id):
                     break
                 enqueue_due_tasks()
                 with connect() as db:
@@ -440,7 +502,7 @@ class RotationScheduler:
                         raise RuntimeError("Windows host-side direct ADB runtime could not start for the active character.")
                     started = time.monotonic()
                     idle_since = started
-                    while not stop_event.is_set() and not pause_event.is_set():
+                    while not stop_event.is_set() and not pause_event.is_set() and not self._slot_paused(instance_id):
                         elapsed = time.monotonic() - started
                         if elapsed >= max_seconds:
                             with connect() as db:
@@ -478,7 +540,7 @@ class RotationScheduler:
                         # A pause/stop or interrupted task must not advance the
                         # cursor. The next cycle retries this exact character.
                         break
-                if stop_event.is_set() or pause_event.is_set():
+                if stop_event.is_set() or pause_event.is_set() or self._slot_paused(instance_id):
                     break
                 completed_in_cycle.add(character_id)
                 completed_order.append(character_id)
@@ -496,7 +558,7 @@ class RotationScheduler:
                 "selected_count": len(characters),
                 "completed_count": len(completed_in_cycle),
                 "completed_tasks": completed_tasks,
-                "paused": pause_event.is_set(),
+                "paused": pause_event.is_set() or self._slot_paused(instance_id),
                 "stopped": stop_event.is_set(),
             }
         finally:
@@ -524,6 +586,8 @@ class RotationScheduler:
             raise RuntimeError("Selected emulator disappeared from the local registry.")
         if row["emulator_engine"] != "LDPlayer" or row["emulator_index"] is None or not row["console_path"]:
             raise RuntimeError("Rotation supports discovered LDPlayer slots only.")
+        if self._slot_paused(instance_id):
+            return {"state": "paused", "message": "Individually paused before launch."}
         multi_character = roster_exists
         if multi_character:
             profile_keys = ["character:" + str(item["id"]) for item in characters]
@@ -608,7 +672,11 @@ class RotationScheduler:
                 _close_ok = stop_direct_runtime(instance_id, timeout=25.0)
                 if not _close_ok:
                     raise RuntimeError("Direct ADB runtime could not be stopped before the emulator slot closed.")
-                self._close_ldplayer(instance_id, console_path, index)
+                if not self._slot_paused(instance_id):
+                    self._close_ldplayer(instance_id, console_path, index)
+                else:
+                    with connect() as db:
+                        db.execute("UPDATE android_instances SET bot_enabled=0 WHERE id=?", (instance_id,))
                 remaining_values = [
                     value for value in (self._nest_cooldown_seconds("character:" + str(item["id"]))
                                         for item in characters)
@@ -619,7 +687,7 @@ class RotationScheduler:
                     f"Character cycle completed {roster_result['completed_count']}/{roster_result['selected_count']} selected character(s); "
                     f"{roster_result['completed_tasks']} routine task(s) completed."
                 )
-                if pause_event.is_set():
+                if pause_event.is_set() or self._slot_paused(instance_id):
                     return {"state": "paused", "message": "Character cycle paused after the current verified action.",
                             "completed_in_cycle": roster_result["completed_in_cycle"]}
                 if stop_event.is_set():
@@ -662,7 +730,7 @@ class RotationScheduler:
             completed_initial = int(initial["total"] or 0)
             completed_delta = 0
             rotation_limit_reached=False
-            while not stop_event.is_set() and not pause_event.is_set():
+            while not stop_event.is_set() and not pause_event.is_set() and not self._slot_paused(instance_id):
                 if time.monotonic()-slot_started>=max_slot_seconds:
                     rotation_limit_reached=True
                     record_execution_log(instance_id,"Rotation Scheduler","WARN",
@@ -690,12 +758,17 @@ class RotationScheduler:
                 stop_watchdog(instance_id,timeout=8.0)
                 watchdog_started=False
             stop_direct_runtime(instance_id, timeout=5.0)
-            self._close_ldplayer(instance_id, console_path, index)
+            individually_paused = self._slot_paused(instance_id)
+            if not individually_paused:
+                self._close_ldplayer(instance_id, console_path, index)
+            else:
+                with connect() as db:
+                    db.execute("UPDATE android_instances SET bot_enabled=0 WHERE id=?", (instance_id,))
             remaining = self._nest_cooldown_seconds(profile_key)
             record_execution_log(instance_id, "Rotation Scheduler", "SUCCESS",
                                  f"Rotation slot closed LDPlayer index {index}; {completed_delta} routine task(s) completed.")
-            if pause_event.is_set():
-                return {"state": "paused", "message": "Slot closed after the current verified action; queue is paused."}
+            if pause_event.is_set() or individually_paused:
+                return {"state": "paused", "message": "Slot paused after the current verified action; other rotation slots may continue."}
             if stop_event.is_set():
                 return {"state": "completed", "message": "Slot closed after rotation stop."}
             return {"state": "cooldown", "message": (f"Per-nest {max_slot_seconds//60}-minute cap reached for {nest_label}; slot closed." if rotation_limit_reached else f"All ready work finished for {nest_label}; next routine due in {remaining}s."),
