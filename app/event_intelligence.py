@@ -35,9 +35,7 @@ def parse_reset_countdown(screen_text: str) -> int | None:
     clock = re.search(r"\b(?:reset|ends?|ending)\s*(?:in|after|:)?\s*(\d{1,3}):(\d{2})(?::(\d{2}))?\b", text, re.I)
     if clock:
         first, second, third = clock.groups()
-        seconds = int(first) * (3600 if third is None else 60) + int(second) * (60 if third is None else 1)
-        if third is not None:
-            seconds += int(third)
+        seconds = int(first) * 3600 + int(second) * 60 + int(third or 0)
         return seconds if 0 < seconds <= 366 * 86400 else None
     return None
 
