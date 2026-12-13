@@ -758,7 +758,9 @@ class AutoHarvester:
             return discovered
         if sys.platform.startswith("linux"):
             linux_candidates = (Path("/usr/bin/tesseract"), Path("/usr/local/bin/tesseract"))
-            return next((str(path) for path in linux_candidates if path.is_file()), None)
+            linux_executable = next((str(path) for path in linux_candidates if path.is_file()), None)
+            if linux_executable:
+                return linux_executable
         roots = [
             Path(os.environ.get("ProgramFiles", r"C:\Program Files")),
             Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")),
