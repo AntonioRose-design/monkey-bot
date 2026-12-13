@@ -33,9 +33,8 @@ StartupNotify=true
 EOF
   chmod 755 "$destination"
 }
-if [[ -d "$HOME/Desktop" ]]; then
-  write_desktop_entry "$HOME/Desktop/MonkeyBot Desktop.desktop"
-  if command -v gio >/dev/null 2>&1; then gio set "$HOME/Desktop/MonkeyBot Desktop.desktop" metadata::trusted true 2>/dev/null || true; fi
-fi
+mkdir -p "$HOME/Desktop"
+write_desktop_entry "$HOME/Desktop/MonkeyBot Desktop.desktop"
+if command -v gio >/dev/null 2>&1; then gio set "$HOME/Desktop/MonkeyBot Desktop.desktop" metadata::trusted true 2>/dev/null || true; fi
 write_desktop_entry "$HOME/.local/share/applications/monkeybot-desktop.desktop"
 echo "Created MonkeyBot Desktop launcher on Desktop (when available) and Applications menu."
