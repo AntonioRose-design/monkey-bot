@@ -10,7 +10,10 @@ class DashboardHealthRefreshTests(unittest.TestCase):
         self.assertIn("setInterval(function(){refreshScreen()},400)", html)
         self.assertIn("/screen?mode=fast", html)
         self.assertIn("setInterval(function(){refreshLogs();updateHarvesterStatus()},2000)", html)
-        self.assertIn("fleetTimer=setInterval(function(){refreshFleet().catch(function(){});refreshRotationStatus()},6000)", html)
+        self.assertIn("fleetTimer=setInterval(function(){refreshFleet().catch(function(){});refreshFleetCommand();refreshEventIntelligence();refreshCommanderPlan();refreshRotationStatus()},6000)", html)
+        self.assertIn("async function refreshFleetCommand()", html)
+        self.assertIn("async function refreshEventIntelligence()", html)
+        self.assertIn("async function refreshCommanderPlan()", html)
         self.assertIn("rotationTimer=setInterval(function(){refreshRotationStatus()},2000)", html)
         self.assertIn("document.addEventListener('visibilitychange'", html)
 
