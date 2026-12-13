@@ -9,10 +9,10 @@ from app.auto_explorer import (
     COLONY_DRAWER_TARGETS, ALLIANCE_HUB_TARGETS, DRAWER_OPENERS,
     EXPLORATION_PATHS, alliance_coin_purchase_region,
     EXPLORE_TARGETS, anchor_to_pixel, arena_free_action_region,
-    arena_modes_to_run, building_drawer_visible, building_go_region,
+    arena_modes_to_run, building_drawer_opener_region, building_drawer_visible, building_go_region,
     daily_quest_go_region, daily_quest_tasks_to_run, has_buy_box,
     has_centered_monetization_modal, has_local_spend_hazard,
-    has_spend_hazard, milestone_claim_region, normalized_anchor,
+    has_spend_hazard, is_monetization_blocked, milestone_claim_region, normalized_anchor,
     ROUTINE_BUILDING_ROUTES, safe_ocr_region, is_hard_blocked_game_action,
 )
 
@@ -55,6 +55,69 @@ class AutoExplorerTests(unittest.TestCase):
         regions = [region("Hatchery", 80, 120, 110), region("Go", 720, 122, 60)]
         self.assertEqual(building_go_region(960, 540, regions, "Hatchery"), regions[1])
         self.assertTrue(building_drawer_visible(960, 540, regions))
+
+    def test_left_build_drawer_opener_recognizes_build_and_construct_labels(self):
+        for label in ("Build", "Construct"):
+            with self.subTest(label=label):
+                regions = [region(label, 18, 240, 62, 30)]
+                self.assertIs(
+                    building_drawer_opener_region(960, 540, regions),
+                    regions[0],
+                )
+        self.assertIn("Build", DRAWER_OPENERS)
+        self.assertIn("Construct", DRAWER_OPENERS)
+
+    def test_target_local_spend_markers_use_twenty_five_pixel_padding(self):
+        target = region("War", 400, 230, 64, 28)
+        near_buy = region("Buy", 486, 230, 32, 25)
+        remote_buy = region("Buy", 760, 420, 32, 25)
+        self.assertTrue(has_local_spend_hazard(
+            960, 540, [target, near_buy], target, padding=25,
+        ))
+        self.assertFalse(has_local_spend_hazard(
+            960, 540, [target, remote_buy], target, padding=25,
+        ))
+        for marker_label in ("$", "💎", "Top-up", "Diamond", "Spend Block"):
+            with self.subTest(marker=marker_label):
+                marker_region = region(marker_label, 475, 228, 45, 26)
+                self.assertTrue(has_local_spend_hazard(
+                    960, 540, [target, marker_region], target,
+                ))
+
+    def test_standard_navigation_labels_ignore_background_hud_monetization_words(self):
+        background = [
+            region("Pass", 20, 20, 45, 20),
+            region("Diamond", 870, 15, 70, 22),
+            region("Top-up", 875, 110, 65, 22),
+        ]
+        for label, x in (
+            ("War", 120), ("Speed ↑", 240), ("Resource", 360),
+            ("Shop", 480), ("Alliance", 600), ("Quests", 720), ("More", 820),
+        ):
+            with self.subTest(label=label):
+                target = region(label, x, 245, 64, 26)
+                self.assertFalse(is_monetization_blocked(label))
+                self.assertFalse(has_local_spend_hazard(
+                    960, 540, [target, *background], target,
+                ))
+
+    def test_centered_purchase_modal_needs_corroborating_purchase_and_payment_evidence(self):
+        purchase_modal = [
+            region("Purchase", 350, 180, 110, 28),
+            region("Diamond", 360, 230, 85, 25),
+        ]
+        pass_modal = [
+            region("Premium Pass", 350, 180, 125, 28),
+            region("Confirm", 500, 300, 70, 25),
+        ]
+        self.assertTrue(has_centered_monetization_modal(960, 540, purchase_modal))
+        self.assertTrue(has_centered_monetization_modal(960, 540, pass_modal))
+        self.assertFalse(has_centered_monetization_modal(
+            960, 540, [region("Pass", 400, 220, 60, 24)],
+        ))
+        self.assertFalse(has_centered_monetization_modal(
+            960, 540, [region("Top-up", 400, 220, 70, 24)],
+        ))
 
     def test_training_barracks_building_aliases_match_exact_same_row_go(self):
         for label in (
@@ -114,7 +177,7 @@ class AutoExplorerTests(unittest.TestCase):
         regions = [
             region("Snail", 100, 200, 100),
             region("Go", 700, 200, 60),
-            region("Confirm", 690, 190, 90, 44),
+            region("Buy", 690, 190, 90, 44),
         ]
         self.assertIsNone(building_go_region(960, 540, regions, "Snail"))
 
