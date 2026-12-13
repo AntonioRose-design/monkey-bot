@@ -952,7 +952,7 @@ def connect_adb_device(endpoint: str, timeout: int = 20) -> str:
 
 def scan_host_emulators_with_status() -> tuple[list[dict[str, Any]], set[str]]:
     """Discover LDPlayer, BlueStacks 5, MEmu, Nox, plus otherwise-unmanaged ADB devices."""
-    if LINUX_HOST:
+    if LINUX_HOST and not WINDOWS_ONLY:
         return _scan_linux_emulators_with_status()
     if not WINDOWS_ONLY:
         return [], set()
