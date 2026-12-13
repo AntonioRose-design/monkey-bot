@@ -5130,11 +5130,14 @@ class DirectRuntimeManager:
                         _block_direct_task(task["id"], str(exc), apply_cooldown=not stop_event.is_set())
                         record_execution_log(instance_id, CATALOG[context["task"]["routine_key"]][0],
                                              "WARN", f"Direct ADB routine blocked: {exc}")
-                        try:
-                            from .fleet_command import recover_slot_after_navigation_failure
-                            recover_slot_after_navigation_failure(instance_id, str(exc))
-                        except Exception as recovery_error:
-                            log.debug("Slot recovery failed for %s: %s", instance_id, recovery_error)
+                        if "Vision Intelligence 3.0 Tactical Radar" not in str(exc):
+                            try:
+                                from .fleet_command import recover_slot_after_navigation_failure
+                                recover_slot_after_navigation_failure(instance_id, str(exc))
+                            except Exception as recovery_error:
+                                log.debug("Slot recovery failed for %s: %s", instance_id, recovery_error)
+                        else:
+                            log.info("Skipping navigation recovery for %s: incoming threat already paused outbound work.", instance_id)
                 else:
                     stop_event.wait(2.0)
             except Exception as exc:

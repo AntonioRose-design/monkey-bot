@@ -91,6 +91,7 @@ class VisionIntelligenceV3Tests(unittest.TestCase):
         landmark = {
             "label": "Heal Now", "x_pct": 0.415, "y_pct": 0.504,
             "screen_width": 800, "screen_height": 480,
+            "width_pct": 0.08, "height_pct": 64 / 480,
             "template_dhash": perceptual_dhash(crop),
             "color_histogram": _color_histogram(crop), "relative_geometry": [],
         }
@@ -98,7 +99,7 @@ class VisionIntelligenceV3Tests(unittest.TestCase):
         shifted = Image.new("RGB", (800, 480), (20, 24, 30))
         ImageDraw.Draw(shifted).rounded_rectangle((360, 230, 424, 294), radius=8, fill=(35, 180, 70))
         region = {"label": "Heal Now", "left": 360, "top": 230, "width": 64, "height": 64,
-                  "confidence": 99, "template_score": 0.99}
+                  "confidence": 99}
         result = VisionIntelligenceV3().heal_landmark(
             "healing_pool", "Heal Now", shifted, [region],
             guardian_approved=True, brain=brain,

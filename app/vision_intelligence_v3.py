@@ -106,6 +106,36 @@ def _histogram_similarity(left: list[float], right: list[float]) -> float:
     return _clamp(1.0 - distance)
 
 
+def _multiscale_template_score(
+    image: Image.Image, center_x: float, center_y: float, landmark: dict[str, Any],
+) -> float:
+    """Compare the taught template against several anchor-centered crop scales."""
+    try:
+        base_width = max(24, int(float(landmark.get("width_pct", 0)) * image.width))
+        base_height = max(24, int(float(landmark.get("height_pct", 0)) * image.height))
+    except (TypeError, ValueError):
+        return 0.0
+    expected_hash = str(landmark.get("template_dhash") or "")
+    expected_histogram = list(landmark.get("color_histogram") or [])
+    if not expected_histogram:
+        return 0.0
+    best = 0.0
+    for scale in (0.72, 0.86, 1.0, 1.14, 1.28):
+        width = max(24, int(base_width * scale))
+        height = max(24, int(base_height * scale))
+        left = max(0, min(image.width - 1, round(center_x - width / 2)))
+        top = max(0, min(image.height - 1, round(center_y - height / 2)))
+        right = min(image.width, left + width)
+        bottom = min(image.height, top + height)
+        if right - left < 8 or bottom - top < 8:
+            continue
+        crop = image.crop((left, top, right, bottom))
+        hash_score = _hash_similarity(expected_hash, perceptual_dhash(crop))
+        histogram_score = _histogram_similarity(expected_histogram, _color_histogram(crop))
+        best = max(best, 0.65 * hash_score + 0.35 * histogram_score)
+    return round(_clamp(best), 4)
+
+
 def _center(region: dict[str, Any]) -> tuple[float, float]:
     return (
         float(region.get("left", 0)) + float(region.get("width", 0)) / 2,
@@ -678,8 +708,13 @@ class VisionIntelligenceV3:
             except (TypeError, ValueError):
                 provided_template_score = 0.0
             provided_template_score = provided_template_score / 100.0 if provided_template_score > 1 else provided_template_score
+            center_x, center_y = _center(region)
+            multiscale_score = _multiscale_template_score(
+                image, center_x, center_y, landmark,
+            )
             template_score = max(
                 _hash_similarity(str(landmark.get("template_dhash") or ""), candidate_hash),
+                multiscale_score,
                 _clamp(provided_template_score),
             )
             hist_score = _histogram_similarity(
