@@ -560,7 +560,7 @@ class AutoHarvesterTests(unittest.TestCase):
             self.assertFalse(tapped)
             run.assert_not_called()
 
-    def test_exploration_taps_only_allowlisted_ocr_targets_with_four_pixel_jitter(self):
+    def test_exploration_taps_only_allowlisted_ocr_targets_with_safe_interior_targeting(self):
         with tempfile.TemporaryDirectory() as folder:
             harvester = AutoHarvester(Path(folder))
             image = Image.new("RGB", (960, 540), (20, 20, 20))
@@ -570,7 +570,7 @@ class AutoHarvesterTests(unittest.TestCase):
                 {"label": "Diamond", "left": 820, "top": 20, "width": 60, "height": 24, "confidence": 98.0},
             ]
             completed = CompletedProcess(["adb"], 0, stdout="", stderr="")
-            with patch("app.auto_harvester.random.randint", return_value=4), patch(
+            with patch(
                 "app.auto_harvester.run_hidden", return_value=completed,
             ) as run, patch.object(
                 harvester, "_capture_png", return_value=png_bytes(),
@@ -588,7 +588,7 @@ class AutoHarvesterTests(unittest.TestCase):
             self.assertEqual(run.call_count, 1)
             self.assertEqual(
                 run.call_args.args[0],
-                ["adb.exe", "-s", "127.0.0.1:5555", "shell", "input", "tap", "734", "239"],
+                ["adb.exe", "-s", "127.0.0.1:5555", "shell", "input", "tap", "430", "235"],
             )
 
     def test_exploration_swipe_refuses_a_paid_action_corridor(self):
