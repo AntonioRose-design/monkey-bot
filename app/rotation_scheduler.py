@@ -126,6 +126,7 @@ class RotationScheduler:
                 self._pause_event.set()
             else:
                 self._pause_event.clear()
+        self._slot_wakeup.set()
         record_execution_log(None, "Rotation Scheduler", "WARN" if paused else "INFO",
                              "Rotation paused; active slots will finish the current tap and close." if paused
                              else "Rotation resumed.")
@@ -190,6 +191,7 @@ class RotationScheduler:
                 thread = self._thread
             else:
                 thread = None
+            self._slot_wakeup.set()
         if thread and thread is not threading.current_thread():
             thread.join(timeout=35.0)
         record_execution_log(None, "Rotation Scheduler", "WARN", "Rotation queue stop requested.")
