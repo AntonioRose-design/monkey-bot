@@ -4661,7 +4661,6 @@ class DirectRuntimeManager:
                             }
                             skipped_keys = {
                                 item["routine_key"] for item in intent_plan["skipped"]
-                                if item.get("reason") != "Disabled in the Matrix."
                             }
                             kept = []
                             for candidate in candidates:
