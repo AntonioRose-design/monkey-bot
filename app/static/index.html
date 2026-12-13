@@ -317,6 +317,51 @@ body.login-mode #betaAccessForm{background:rgba(3,5,10,.86);border-color:rgba(13
 body.login-mode #authStatus{margin-top:12px;color:#f3ca70;line-height:1.5}body.login-mode #authStatus.error{color:#fda4af}
 body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
 @media(max-width:760px){.login-hero-media img{object-position:38% center}body.login-mode .login-card{position:relative;right:auto;bottom:auto;margin:18px auto 24px;width:min(94vw,460px);min-width:0;min-height:0;max-height:none}body.login-mode .topbar{padding:8px 12px}body.login-mode .top-actions .status-pill{display:none}}
+.intent-command-bar{display:grid;grid-template-columns:auto minmax(190px,1fr) auto;align-items:center;gap:8px;margin:9px 0;padding:10px;border:1px solid rgba(250,204,21,.23);border-radius:10px;background:linear-gradient(110deg,rgba(250,204,21,.07),rgba(103,213,237,.035))}
+.intent-command-bar strong{font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--gold)}
+.intent-plan-preview{margin:0 0 9px;padding:9px 11px;border:1px solid var(--line);border-radius:8px;background:rgba(8,12,18,.72);color:var(--muted);font-size:11px}
+.intent-plan-preview strong{color:var(--text)}
+.intent-plan-preview .intent-plan-steps{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px}
+.intent-plan-preview .intent-step{border:1px solid var(--line);border-radius:20px;padding:3px 7px;font-size:9px;color:var(--text)}
+.event-intelligence-card{margin:9px 0;padding:10px;border:1px solid rgba(103,213,237,.18);border-radius:10px;background:rgba(103,213,237,.035)}
+.event-intelligence-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px}
+.event-intelligence-head strong{font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--cyan)}
+.event-intelligence-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.event-intelligence-item{min-width:0;padding:7px 8px;border:1px solid var(--line);border-radius:7px;background:rgba(6,9,14,.55)}
+.event-intelligence-item strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px}
+.event-intelligence-item small{display:block;margin-top:3px;color:var(--muted);font-size:9px}
+.event-state{display:inline-flex;margin-top:4px;border-radius:20px;padding:2px 6px;font-size:8px;font-weight:850;letter-spacing:.04em;border:1px solid var(--line);color:var(--muted)}
+.event-state.completed{color:#a7f3d0;border-color:rgba(52,211,153,.3)}
+.event-state.progress{color:var(--cyan);border-color:rgba(103,213,237,.3)}
+.event-state.blocked{color:#fca5a5;border-color:rgba(251,113,133,.32)}
+.event-state.locked,.event-state.disabled{color:var(--dim)}
+.event-state.awaiting{color:var(--gold)}
+.fleet-command-drawer{margin-top:10px;overflow:hidden}
+.fleet-command-drawer>summary{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 13px;cursor:pointer;list-style:none;font-weight:850}
+.fleet-command-drawer>summary::-webkit-details-marker{display:none}
+.fleet-command-body{padding:0 10px 11px}
+.fleet-command-toolbar{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:2px 0 8px}
+.fleet-command-scroll{overflow-x:auto;border:1px solid var(--line);border-radius:8px}
+.fleet-command-table{width:100%;min-width:710px;border-collapse:collapse;font-size:10px}
+.fleet-command-table th,.fleet-command-table td{padding:8px;text-align:left;border-bottom:1px solid rgba(42,51,66,.75);vertical-align:middle}
+.fleet-command-table th{background:#141b26;color:var(--muted);font-size:8px;letter-spacing:.1em;text-transform:uppercase}
+.fleet-command-table tr:last-child td{border-bottom:0}
+.fleet-command-table .fleet-name{font-weight:850;color:var(--text)}
+.fleet-command-table .fleet-sub{display:block;margin-top:2px;color:var(--dim);font-size:8px}
+.fleet-command-status{font-weight:850;color:var(--cyan)}
+.fleet-command-status.paused{color:var(--gold)}
+.fleet-command-status.cooldown{color:var(--orange)}
+.fleet-health{font-weight:850}
+.fleet-health.normal{color:#a7f3d0}
+.fleet-health.attention{color:#fca5a5}
+.fleet-health.recovered{color:var(--cyan)}
+.fleet-command-action{white-space:nowrap;padding:5px 8px;font-size:9px}
+.whats-event-status{margin:12px 0;padding:11px;border:1px solid rgba(103,213,237,.22);border-radius:10px;background:rgba(103,213,237,.035)}
+.whats-event-status h3{margin:0 0 6px;font-size:11px;color:var(--cyan)}
+.whats-event-status p{margin:0 0 8px;font-size:9px;color:var(--muted)}
+.whats-event-chips{display:flex;flex-wrap:wrap;gap:5px}
+.whats-event-chips span{font-size:9px;border:1px solid var(--line);border-radius:20px;padding:3px 7px;color:var(--text)}
+@media(max-width:680px){.intent-command-bar{grid-template-columns:1fr}.event-intelligence-list{grid-template-columns:1fr}.fleet-command-toolbar{align-items:flex-start;flex-direction:column}}
 </style>
 </head>
 <body>
@@ -360,6 +405,16 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
      </div>
      <div id="rotationSummary" class="rotation-summary">Rotation queue is idle. Select one or more LDPlayer instances above.</div>
      <div id="fleetList" class="fleet-list"><div class="empty">Connect to the local API to scan named emulator instances.</div></div>
+      <details class="panel fleet-command-drawer" id="fleetCommandDrawer">
+       <summary><span>Nest Fleet Command</span><span class="tag goldtag" id="fleetCommandCount">FLEET STATUS</span></summary>
+       <div class="fleet-command-body">
+        <div class="fleet-command-toolbar"><span class="small" id="fleetCommandSummary">Live slot health and individual controls.</span><button type="button" class="stop" id="fleetEmergencyPause">Global Emergency Pause</button></div>
+        <div class="fleet-command-scroll"><table class="fleet-command-table">
+         <thead><tr><th>Nest / Instance</th><th>Status</th><th>Current Task</th><th>Health</th><th>Last Successful Action</th><th>Controls</th></tr></thead>
+         <tbody id="fleetCommandRows"><tr><td colspan="6" class="small">Waiting for live fleet telemetry…</td></tr></tbody>
+        </table></div>
+       </div>
+      </details>
      <div class="notice">Direct ADB runs locally on this Windows PC. Ambiguous controls, premium prompts, unverified gathering tiles, and human-confirmation routines are blocked rather than guessed.</div>
     </div>
    </article>
@@ -384,6 +439,25 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
      <div class="tabs"><button class="tab active" data-center-tab="matrix">MonkeyBot Matrix</button><button class="tab" data-center-tab="rules">Script Rules & Sleep</button></div>
      <div id="matrixPane" style="margin-top:9px">
       <div class="preset-bar"><span class="upper">Farm Preset</span><select id="farmPresetSelect"><option value="">Select a Farm Command preset</option></select><button type="button" class="primary" id="applyFarmPreset">Apply Preset</button><button type="button" id="saveCustomFarmPreset">Save Custom Preset</button></div>
+       <div class="intent-command-bar">
+        <strong>Commander Intent</strong>
+        <select id="commanderIntentSelect" aria-label="Commander Intent goal">
+         <option value="manual">Manual Priority Queue</option>
+         <option value="daily_objectives">Complete All Daily Objectives</option>
+         <option value="colony_action">Maximize Colony Action Phase</option>
+         <option value="stamina_reserve">Keep 100+ Stamina Reserve</option>
+         <option value="eligible_research">Finish Eligible Research</option>
+         <option value="building_upgrades">Prioritize Building Upgrades</option>
+         <option value="event_before_reset">Complete Active Event Objectives Before Reset</option>
+         <option value="resource_reserve">Preserve Resource Reserve</option>
+        </select>
+        <button type="button" class="primary" id="applyCommanderIntent">Apply Goal</button>
+       </div>
+       <div class="intent-plan-preview" id="executionPlanPreview" aria-live="polite">Select a nest to preview the conflict-free routine plan.</div>
+       <section class="event-intelligence-card">
+        <div class="event-intelligence-head"><strong>Event Intelligence • Regular & Holiday</strong><span class="tag" id="eventIntelligenceCount">AWAITING SCAN</span></div>
+        <div class="event-intelligence-list" id="eventIntelligenceSummary"><div class="small">Active event objectives and reset countdowns will appear after a live Event Center scan.</div></div>
+       </section>
       <div class="matrix-order-tools"><span>Priority order • drag ⋮⋮ or use row controls</span><div><input type="search" id="routineSearch" class="routine-search" placeholder="Filter / Search Routines..." aria-label="Filter or search routines"><button type="button" id="sortEnabledTop">Sort Enabled to Top</button><button type="button" id="saveGlobalOrder">Save as Global Default</button></div></div>
       <div id="routineList" class="routine-list"><div class="empty">Select any fleet slot to load its 44 routine profiles.</div></div>
      </div>
@@ -468,7 +542,8 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
   <div class="whats-new-grid" id="whatsNewGrid" aria-live="polite">
    <article class="whats-new-item"><p>Loading release notes…</p></article>
   </div>
-  <section class="whats-new-commit-wrap" aria-label="Latest Git commits">
+  <section class="whats-event-status" id="whatsNewEventStatus"><h3>Live Event Objective Intelligence</h3><p>Event completion and reset states load when a fleet nest is selected.</p></section>
+   <section class="whats-new-commit-wrap" aria-label="Latest Git commits">
    <div class="whats-new-commit-heading">LATEST 5 GIT COMMITS</div>
    <div class="whats-new-commits" id="whatsNewCommits" aria-live="polite"><p class="small">Loading commit history…</p></div>
   </section>
@@ -505,6 +580,8 @@ let characterRosterByInstance={};
 let selectedCharacterId=null;
 const characterCloneSelection=new Set();
 const expandedCharacterRosters=new Set();
+let fleetCommandBusy=false,eventIntelBusy=false,commanderPlanBusy=false;
+let fleetCommandData={instances:[],counts:{}},eventIntelData=null,commanderPlanData=null;
 const lockedOptions=new Set(['strict_zero_diamond_spend','require_idle_march_queue','safe_red_dot_upgrades_only','block_paid_equipment_actions','bag_red_dot_only','aid_red_dot_only','owned_materials_only','block_paid_passes','auto_use_bag_resource_boxes','free_hatchery_only','block_diamond_spend','healing_pool_only','claim_available_only','claim_free_rewards_only','respect_daily_cap','block_paid_actions','avoid_premium_purchases','verified_answer_lookup_only','require_human_confirmation','collection_tile_guard','skip_occupied_tiles','exchange_shop_free_token_only','claim_milestone_chests','skip_buy_box','collect_free_checkins_only','require_resource_precheck','block_diamond_instant_upgrade','auto_follow_queen_prerequisites','unlocked_preset_only','use_free_actions_only','prefer_empty_tiles','block_occupied_limbs','inventory_shields_only','skip_if_outbound_combat_or_scout','avoid_diamond_spend','free_refresh_only','claim_foster_milestones','help_alliance_after_heal','skip_checkbox_required','npc_army_only','clear_completed_trials','repeat_victory_floors','block_svip_card','boost_item_only','require_loot_requirements','require_all_seven_map_shards','skip_animation','skip_treasure_animation','pets_blue_badge_only','pets_food_balance_required','skip_locked_pet_slot','contain_red_dot_only','skip_executing_quests','skip_insufficient_attempts','never_cancel_quest','never_tap_energy_plus']);
 
 function toast(message){const box=byId('toast');box.textContent=message;box.style.display='block';clearTimeout(toast.timer);toast.timer=setTimeout(function(){box.style.display='none'},5000)}
