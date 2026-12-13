@@ -33,7 +33,7 @@ MOTION_DELTA_THRESHOLD = 0.003
 _FREEZE_DELTA_THRESHOLD = 0.00045
 _SAFE_RETRY_LABELS = {
     "back", "close", "close x", "more", "world map", "building",
-    "research lab", "event center", "alliance", "gift center", "mail",
+    "research lab", "event center", "alliance", "gift center", "mail", "open menu",
     "bag", "quests", "daily quest", "settings",
 }
 _ATTACK_TEXT = re.compile(
