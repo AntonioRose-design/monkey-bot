@@ -42,6 +42,37 @@ class VisionIntelligenceV3Tests(unittest.TestCase):
         self.assertIn("below", {item["relation"] for item in geometry})
         self.assertIn("left", {item["relation"] for item in geometry})
 
+    def test_known_screen_anchors_seed_spatial_memory_once_per_resolution(self):
+        image = Image.new("RGB", (320, 180), (20, 24, 30))
+        draw = ImageDraw.Draw(image)
+        draw.rounded_rectangle((45, 12, 140, 40), radius=4, fill=(60, 70, 90))
+        draw.rounded_rectangle((45, 98, 115, 126), radius=4, fill=(40, 130, 180))
+        brain = _Brain({"healing_pool": {
+            "anchors": ["Healing Pool", "Heal Now"],
+            "spatial_landmarks": [],
+        }})
+        regions = [
+            {"label": "Healing", "left": 50, "top": 18, "width": 50, "height": 18, "confidence": 96},
+            {"label": "Pool", "left": 105, "top": 18, "width": 30, "height": 18, "confidence": 94},
+            {"label": "Heal", "left": 50, "top": 104, "width": 28, "height": 18, "confidence": 96},
+            {"label": "Now", "left": 83, "top": 104, "width": 28, "height": 18, "confidence": 95},
+        ]
+        engine = VisionIntelligenceV3()
+        first = engine.learn_known_screen_anchors(
+            "healing_pool", image, regions, brain=brain,
+        )
+        self.assertEqual(first["learned"], 2)
+        self.assertEqual(set(first["labels"]), {"Healing Pool", "Heal Now"})
+        landmarks = brain.graph()["nodes"]["healing_pool"]["spatial_landmarks"]
+        header = next(item for item in landmarks if item["label"] == "Healing Pool")
+        self.assertTrue(header["relative_geometry"])
+        self.assertIn("Heal Now", {item["relative_to"] for item in header["relative_geometry"]})
+        second = engine.learn_known_screen_anchors(
+            "healing_pool", image, regions, brain=brain,
+        )
+        self.assertEqual(second["learned"], 0)
+        self.assertEqual(len(brain.graph()["nodes"]["healing_pool"]["spatial_landmarks"]), 2)
+
     def test_teach_mode_creates_normalized_landmark_and_dhash(self):
         image = Image.new("RGB", (800, 480), (20, 24, 30))
         ImageDraw.Draw(image).rounded_rectangle((350, 220, 430, 280), radius=8, fill=(35, 180, 70))

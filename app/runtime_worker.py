@@ -936,6 +936,23 @@ class DirectADBExecutor:
             raise
         except Exception as exc:
             log.debug("Vision Intelligence 3.0 frame observation skipped for %s: %s", instance_id, exc)
+        # Seed missing graph anchors once from high-confidence OCR on a known screen.
+        # This stores descriptive geometry only; it does not authorize any tap.
+        if not analysis.get("blocked") and float(analysis.get("screen_confidence") or 0) >= 0.76:
+            try:
+                from .ui_brain import brain
+                learned = self.vision_intelligence_v3.learn_known_screen_anchors(
+                    str(analysis.get("screen_state") or ""), inspection.get("image"),
+                    inspection.get("regions", []), brain=brain,
+                )
+                if learned.get("learned"):
+                    record_execution_log(
+                        instance_id, "Vision Intelligence 3.0", "INFO",
+                        f"Spatial memory seeded {learned['learned']} known anchors on "
+                        f"{analysis.get('screen_state')}: {', '.join(learned['labels'][:12])}.",
+                    )
+            except Exception as exc:
+                log.debug("Vision Intelligence 3.0 anchor bootstrap skipped for %s: %s", instance_id, exc)
         # Try to heal only landmarks belonging to the currently recognized UI node.
         # Guardian evaluates the calibration action first; no coordinate is changed on DENY.
         if not analysis.get("blocked"):

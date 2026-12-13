@@ -665,6 +665,109 @@ class VisionIntelligenceV3:
         except (OSError, ValueError, TypeError) as exc:
             return {"saved": False, "reason": str(exc)[:180]}
 
+    def learn_known_screen_anchors(
+        self,
+        node_id: str,
+        image: Image.Image,
+        regions: list[dict[str, Any]] | None,
+        *,
+        brain: Any,
+        minimum_confidence: float = 0.78,
+        max_per_observation: int = 40,
+    ) -> dict[str, Any]:
+        """Seed missing spatial landmarks from confidently recognized known anchors.
+
+        This is descriptive calibration only: it records what OCR observed and
+        never authorizes a tap or overwrites an existing resolution-matched point.
+        """
+        if not node_id or not isinstance(image, Image.Image) or image.width < 64 or image.height < 64:
+            return {"learned": 0, "labels": [], "reason": "invalid_screen_or_node"}
+        if brain is None or not callable(getattr(brain, "graph", None)) or not callable(
+            getattr(brain, "record_spatial_landmark", None)
+        ):
+            return {"learned": 0, "labels": [], "reason": "ui_brain_unavailable"}
+        graph = brain.graph()
+        node = (graph.get("nodes") or {}).get(str(node_id), {})
+        anchors = [str(item).strip() for item in (node.get("anchors") or []) if str(item).strip()]
+        if not anchors:
+            return {"learned": 0, "labels": [], "reason": "no_known_screen_anchors"}
+        existing = [
+            item for item in (node.get("spatial_landmarks") or [])
+            if isinstance(item, dict)
+            and resolution_matches(
+                int(item.get("screen_width", 0)), int(item.get("screen_height", 0)),
+                image.width, image.height,
+            )
+        ]
+        known = {str(item.get("label", "")).casefold() for item in existing}
+        observed = merge_ocr_regions(regions)
+        learned: list[str] = []
+        threshold = _clamp(minimum_confidence)
+        for region in observed:
+            if len(learned) >= max(1, int(max_per_observation)):
+                break
+            label = re.sub(r"\s+", " ", str(region.get("label") or "")).strip()
+            if not label:
+                continue
+            try:
+                confidence = float(region.get("confidence") or 0)
+            except (TypeError, ValueError):
+                continue
+            confidence = confidence / 100.0 if confidence > 1 else confidence
+            if confidence < threshold:
+                continue
+            match = max(
+                ((difflib.SequenceMatcher(None, label.casefold(), anchor.casefold()).ratio(), anchor)
+                 for anchor in anchors),
+                default=(0.0, ""),
+            )
+            similarity, anchor_label = match
+            if similarity < 0.90:
+                continue
+            canonical_label = str(anchor_label)
+            if canonical_label.casefold() in known:
+                continue
+            try:
+                left, top, right, bottom = _rect(region, image.width, image.height)
+            except (TypeError, ValueError):
+                continue
+            region_width, region_height = right-left, bottom-top
+            if region_width < 3 or region_height < 3:
+                continue
+            center_x, center_y = (left+right)/2, (top+bottom)/2
+            crop_size = max(64, min(128, int(max(region_width, region_height) * 2.2)))
+            crop_left = max(0, min(image.width-1, round(center_x-crop_size/2)))
+            crop_top = max(0, min(image.height-1, round(center_y-crop_size/2)))
+            crop_right = min(image.width, crop_left+crop_size)
+            crop_bottom = min(image.height, crop_top+crop_size)
+            crop = image.crop((crop_left, crop_top, crop_right, crop_bottom))
+            relative = capture_relative_geometry(
+                canonical_label,
+                {"left": left, "top": top, "width": region_width, "height": region_height},
+                regions or [], image.width, image.height,
+            )
+            landmark = {
+                "landmark_id": f"auto:{node_id}:{canonical_label.casefold()}",
+                "label": canonical_label,
+                "x_pct": round(center_x/image.width, 6),
+                "y_pct": round(center_y/image.height, 6),
+                "width_pct": round(region_width/image.width, 6),
+                "height_pct": round(region_height/image.height, 6),
+                "screen_width": image.width, "screen_height": image.height,
+                "aspect_ratio": round(image.width/image.height, 6),
+                "template_dhash": perceptual_dhash(crop),
+                "color_histogram": _color_histogram(crop),
+                "relative_geometry": relative,
+                "source": "auto_observed_anchor",
+                "confidence": round(confidence * similarity, 4),
+                "updated_at": _utc_now(),
+            }
+            persistence = brain.record_spatial_landmark(str(node_id), landmark)
+            if persistence.get("saved"):
+                known.add(canonical_label.casefold())
+                learned.append(canonical_label)
+        return {"learned": len(learned), "labels": learned, "reason": "observed_known_anchors"}
+
     def register_taught_action(
         self,
         action: dict[str, Any],
