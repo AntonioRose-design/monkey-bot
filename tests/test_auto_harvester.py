@@ -586,10 +586,33 @@ class AutoHarvesterTests(unittest.TestCase):
             self.assertTrue(tapped)
             self.assertFalse(rejected)
             self.assertEqual(run.call_count, 1)
+            tap_command = run.call_args.args[0]
             self.assertEqual(
-                run.call_args.args[0],
-                ["adb.exe", "-s", "127.0.0.1:5555", "shell", "input", "tap", "430", "235"],
+                tap_command[:6],
+                ["adb.exe", "-s", "127.0.0.1:5555", "shell", "input", "tap"],
             )
+            tap_x, tap_y = int(tap_command[6]), int(tap_command[7])
+            go_region = regions[1]
+            # A building exploration target must press its associated Go control,
+            # not the OCR label naming the building. The chosen point stays in the
+            # Go hitbox's 20% inset and safely clear of the nearby Diamond region.
+            self.assertGreaterEqual(tap_x, go_region["left"] + go_region["width"] * 0.20)
+            self.assertLessEqual(tap_x, go_region["left"] + go_region["width"] * 0.80)
+            self.assertGreaterEqual(tap_y, go_region["top"] + go_region["height"] * 0.20)
+            self.assertLessEqual(tap_y, go_region["top"] + go_region["height"] * 0.80)
+            diamond = regions[2]
+            dx = max(
+                diamond["left"] - (go_region["left"] + go_region["width"]),
+                go_region["left"] - (diamond["left"] + diamond["width"]),
+                0,
+            )
+            dy = max(
+                diamond["top"] - (go_region["top"] + go_region["height"]),
+                go_region["top"] - (diamond["top"] + diamond["height"]),
+                0,
+            )
+            self.assertGreaterEqual((dx * dx + dy * dy) ** 0.5, 30)
+            self.assertGreater(tap_x, regions[0]["left"] + regions[0]["width"])
 
     def test_exploration_swipe_refuses_a_paid_action_corridor(self):
         with tempfile.TemporaryDirectory() as folder:
