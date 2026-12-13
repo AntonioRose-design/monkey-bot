@@ -35,6 +35,18 @@ class ResourceGuardianTests(unittest.TestCase):
     def tearDown(self):
         self._temporary.cleanup()
 
+    def test_visual_threat_is_recorded_as_alert_without_spending(self):
+        engine = _guardian(self.tmp_path)
+        engine.record_threat_alert("slot-1", "red_edge_pulse", {"priority": "high"})
+        from app.database import connect
+        with connect(engine.db_path) as db:
+            row = db.execute(
+                "SELECT decision,reason,after_json FROM resource_guardian_audit ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+        self.assertEqual(row["decision"], "ALERT")
+        self.assertEqual(row["reason"], "red_edge_pulse")
+        self.assertIn('"paid_spend_allowed": false', row["after_json"])
+
     def test_diamond_purchase_and_buy_use_are_denied_and_audited(self):
         engine = _guardian(self.tmp_path)
         result = _evaluate(engine, action="Buy & Use", text="Peace Shield • 8-Hour • 50 Diamonds", routine="shield")

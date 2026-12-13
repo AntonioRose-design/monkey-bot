@@ -333,12 +333,52 @@ class UIBrain:
                 "width": int(width), "height": int(height),
                 "screen_file": screen_file or previous.get("screen_file"),
                 "advisor_observations": previous.get("advisor_observations", []),
+                "spatial_landmarks": list(previous.get("spatial_landmarks", [])),
                 "learned_at": previous.get("learned_at") or _utc_now(),
                 "updated_at": _utc_now(),
             }
             self._nodes[node_id] = record
             self._persist()
             return dict(record)
+
+    def record_spatial_landmark(self, node_id: str, landmark: dict[str, Any]) -> dict[str, Any]:
+        """Persist resolution-aware control geometry shared by every emulator using this Brain."""
+        node_id = str(node_id or "").strip()
+        if not (node_id in NODE_NAMES or re.fullmatch(r"learned_screen_[0-9a-f]{16}", node_id)):
+            raise ValueError("Spatial landmark node is not a known UI Brain node.")
+        if not isinstance(landmark, dict):
+            raise ValueError("Spatial landmark payload must be an object.")
+        label = str(landmark.get("label") or "").strip()
+        try:
+            x_pct, y_pct = float(landmark["x_pct"]), float(landmark["y_pct"])
+            width, height = int(landmark["screen_width"]), int(landmark["screen_height"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError("Spatial landmark coordinates or resolution are invalid.") from exc
+        if not label or len(label) > 80 or is_blocked_action(label) or not (0 <= x_pct <= 1 and 0 <= y_pct <= 1):
+            raise ValueError("Spatial landmark label or normalized coordinates are invalid.")
+        if width < 64 or height < 64:
+            raise ValueError("Spatial landmark resolution is below 64x64.")
+        dhash = str(landmark.get("template_dhash") or "")
+        if not re.fullmatch(r"[0-9a-f]{16}", dhash):
+            raise ValueError("Spatial landmark template hash is invalid.")
+        record = dict(landmark)
+        record.update({
+            "label": label, "x_pct": round(x_pct, 6), "y_pct": round(y_pct, 6),
+            "screen_width": width, "screen_height": height,
+            "aspect_ratio": round(width / height, 6), "updated_at": _utc_now(),
+        })
+        with self._lock:
+            node = dict(self._nodes.get(node_id, {}))
+            node.setdefault("node_id", node_id)
+            landmarks = [dict(item) for item in node.get("spatial_landmarks", [])
+                         if isinstance(item, dict)
+                         and str(item.get("label", "")).casefold() != label.casefold()]
+            landmarks.append(record)
+            node["spatial_landmarks"] = landmarks[-500:]
+            node["updated_at"] = _utc_now()
+            self._nodes[node_id] = node
+            self._persist()
+        return {"saved": True, "node_id": node_id, "landmark": dict(record)}
 
     @staticmethod
     def _valid_learned_action(action: dict[str, Any]) -> bool:
@@ -401,6 +441,7 @@ class UIBrain:
                 "height": int(record["screen_height"]),
                 "screen_file": previous.get("screen_file"),
                 "learned_action_ids": action_ids[-1000:],
+                "spatial_landmarks": list(previous.get("spatial_landmarks", [])),
                 "source": "teach_mode",
                 "learned_at": previous.get("learned_at") or record["recorded_at"],
                 "updated_at": _utc_now(),
@@ -969,9 +1010,20 @@ def teach_live_action(payload: TeachActionRequest):
         if isinstance(exc, HTTPException):
             raise
         raise HTTPException(500, "The taught action could not be persisted.") from exc
+    spatial_landmark = {"saved": False, "reason": "spatial_enrichment_unavailable"}
+    try:
+        from .vision_intelligence_v3 import vision_v3
+        ocr_regions, _ocr_text, _ocr_status = _ocr_scan(image)
+        spatial_landmark = vision_v3.register_taught_action(
+            saved, image, ocr_regions, brain=brain,
+        )
+    except Exception as exc:
+        # Teach Mode remains successful even if optional spatial enrichment is unavailable.
+        spatial_landmark = {"saved": False, "reason": type(exc).__name__}
     return {
         "success": True,
         "action": saved,
+        "spatial_landmark": spatial_landmark,
         "node": brain.graph()["nodes"].get(saved["node_id"]),
         "template_size": [64, 64],
         "directory": "data/harvested_templates/buttons/",

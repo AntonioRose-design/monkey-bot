@@ -593,10 +593,13 @@ class DirectADBExecutor:
         from .auto_harvester import AutoHarvester
         from .vision_intelligence import VisionIntelligence
         from .resource_guardian import ResourceGuardian
+        from .vision_intelligence_v3 import vision_v3
         self.harvester = harvester or AutoHarvester()
         self.vision_intelligence = VisionIntelligence()
+        self.vision_intelligence_v3 = vision_v3
         self.resource_guardian = ResourceGuardian()
         self._resource_guardian_context = {}
+        self._opportunistic_last: dict[tuple[str, str], float] = {}
         self._sleep = sleeper
         self._random = random_source or random.Random()
 
@@ -722,6 +725,129 @@ class DirectADBExecutor:
         record_execution_log(instance_id, "Popup Safety", "WARN", reason)
         return False
 
+    def _trigger_inventory_shield_on_threat(
+        self, instance_id: str, adb_path: str, adb_serial: str,
+    ) -> dict:
+        """Use only a profile-enabled, owned inventory shield before emergency lockdown."""
+        context = self._resource_guardian_context.get(instance_id) or {}
+        rules = context.get("rules") or {}
+        override = dict(rules.get("under_attack_override") or {})
+        if not (
+            override.get("enabled") is True
+            and override.get("auto_bubble") is True
+            and override.get("pause_outbound_marches") is True
+        ):
+            return {"attempted": False, "reason": "inventory shield override is disabled"}
+        scope_id = str(context.get("scope_id") or f"instance:{instance_id}")
+        try:
+            with connect() as db:
+                row = db.execute(
+                    """SELECT enabled,sub_options_json FROM nest_routine_profiles
+                       WHERE nest_id=? AND routine_key='shield'""", (scope_id,)
+                ).fetchone()
+            if not row or not row["enabled"]:
+                return {"attempted": False, "reason": "Shield routine is not enabled for this nest"}
+            from .automation import safe_options
+            try:
+                saved_options = json.loads(row["sub_options_json"] or "{}")
+            except (ValueError, TypeError):
+                saved_options = {}
+            shield_options = safe_options("shield", saved_options)
+            if (
+                shield_options.get("auto_shield") is not True
+                or shield_options.get("inventory_shields_only") is not True
+            ):
+                return {"attempted": False, "reason": "inventory-only Auto-Bubble is not enabled"}
+            previous = self._resource_guardian_context.get(instance_id)
+            self._resource_guardian_context[instance_id] = {
+                "scope_id": scope_id, "routine_key": "shield",
+                "rules": rules, "options": shield_options,
+            }
+            try:
+                from .gameplay_suite import execute_shield_inventory
+                result = execute_shield_inventory(
+                    self, {"id": instance_id}, shield_options,
+                    adb_path, adb_serial, None, has_diamond_purchase_prompt,
+                )
+                record_execution_log(
+                    instance_id, "Vision 3.0 Inventory Shield",
+                    "SUCCESS" if result.get("verified") and result.get("diamond_spend", 0) == 0 else "WARN",
+                    f"Threat response: {result.get('shield_item_used') or result.get('skipped') or 'attempt completed'}; "
+                    "premium currency spend=0.",
+                )
+                return {"attempted": True, **result}
+            finally:
+                if previous is None:
+                    self._resource_guardian_context.pop(instance_id, None)
+                else:
+                    self._resource_guardian_context[instance_id] = previous
+        except Exception as exc:
+            record_execution_log(
+                instance_id, "Vision 3.0 Inventory Shield", "WARN",
+                f"Inventory-only shield response was not verified: {str(exc)[:300]}. No premium spend was attempted.",
+            )
+            return {"attempted": True, "verified": False, "reason": str(exc)[:300]}
+
+    def _run_opportunistic_actions(
+        self, instance_id: str, adb_path: str, adb_serial: str,
+        stop_event: threading.Event | None = None,
+    ) -> dict:
+        """Tap one verified free help/harvest candidate only after a routine is complete."""
+        if stop_event is not None and stop_event.is_set():
+            return {"tapped": False, "reason": "runtime is stopping"}
+        try:
+            inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
+            analysis = inspection.get("vision_intelligence") or {}
+            temporal = inspection.get("vision_intelligence_v3") or {}
+            if (
+                analysis.get("screen_state") != "nest_hud"
+                or analysis.get("blocked")
+                or (analysis.get("overlay") or {}).get("blocked")
+                or temporal.get("temporal_state") != "Stable"
+                or has_diamond_purchase_prompt(str(inspection.get("text") or ""))
+            ):
+                return {"tapped": False, "reason": "Nest HUD is not stable and unobstructed"}
+            tactical = temporal.get("tactical") or {}
+            for candidate in tactical.get("opportunistic_candidates", []):
+                label = str(candidate.get("label") or "").strip()
+                kind = str(candidate.get("kind") or "")
+                if kind not in {"alliance_help", "nest_harvest"}:
+                    continue
+                allowed_labels = (
+                    {"help", "alliance help", "assist alliance", "help all"}
+                    if kind == "alliance_help"
+                    else {"collect", "harvest", "free collect", "gather bubble", "claim resource"}
+                )
+                if label.casefold() not in allowed_labels:
+                    continue
+                cooldown_key = (str(instance_id), label.casefold())
+                now_mono = time.monotonic()
+                if now_mono - self._opportunistic_last.get(cooldown_key, 0.0) < 60.0:
+                    continue
+                region = self._best_region(inspection, (label,))
+                if region is None:
+                    continue
+                after = self._tap_verified_region(
+                    instance_id, "Opportunistic Free Collect",
+                    adb_path, adb_serial, inspection, region, [], stop_event,
+                    require_transition=True,
+                )
+                self._opportunistic_last[cooldown_key] = now_mono
+                record_execution_log(
+                    instance_id, "Vision 3.0 Opportunistic Collect", "SUCCESS",
+                    f"Verified free {kind.replace('_', ' ')} action: {label}. "
+                    "Executed after the routine's planned path completed.",
+                )
+                return {"tapped": True, "kind": kind, "label": label,
+                        "screen_state_after": (after.get("vision_intelligence") or {}).get("screen_state")}
+            return {"tapped": False, "reason": "no verified free Nest HUD candidate"}
+        except Exception as exc:
+            record_execution_log(
+                instance_id, "Vision 3.0 Opportunistic Collect", "INFO",
+                f"Skipped optional free collect; current routine result was preserved: {str(exc)[:240]}",
+            )
+            return {"tapped": False, "reason": str(exc)[:240]}
+
     def _capture_inspection(self, instance_id: str, adb_path: str, adb_serial: str) -> dict:
         png = self.harvester._capture_png(adb_path, adb_serial)
         inspection = self.harvester.inspect_live_frame(instance_id, png)
@@ -745,6 +871,98 @@ class DirectADBExecutor:
                 "recognition_breakdown": {"error": str(exc)[:300]},
             }
         analysis = inspection.get("vision_intelligence", {})
+        try:
+            temporal = self.vision_intelligence_v3.observe_frame(
+                instance_id, inspection.get("image"), inspection.get("regions", []),
+                str(inspection.get("text") or ""),
+                screen_state=str(analysis.get("screen_state") or "unknown"),
+                confidence=float(analysis.get("screen_confidence") or 0),
+                active=True,
+            )
+            inspection["vision_intelligence_v3"] = temporal
+            if temporal.get("freeze_detected"):
+                message = (
+                    "Vision Intelligence 3.0 freeze/deadlock: three-frame pixel delta stayed "
+                    f"below threshold for {self.vision_intelligence_v3.freeze_timeout_seconds:.1f}s."
+                )
+                record_execution_log(instance_id, "Vision Intelligence 3.0", "ERROR", message)
+                raise RuntimeError(message)
+            tactical = temporal.get("tactical") or {}
+            if tactical.get("newly_detected"):
+                reason = str(tactical.get("reason") or "incoming attack visual detected")
+                details = {
+                    "priority": tactical.get("priority"), "border": tactical.get("border"),
+                    "screen_state": analysis.get("screen_state"),
+                    "screen_confidence": analysis.get("screen_confidence"),
+                }
+                self.resource_guardian.record_threat_alert(instance_id, reason, details)
+                shield_result = self._trigger_inventory_shield_on_threat(
+                    instance_id, adb_path, adb_serial,
+                )
+                details["inventory_shield"] = {
+                    "attempted": bool(shield_result.get("attempted")),
+                    "verified": bool(shield_result.get("verified")),
+                    "reason": shield_result.get("reason") or shield_result.get("skipped"),
+                    "item": shield_result.get("shield_item_used"),
+                }
+                _pause_outbound_for_emergency(
+                    instance_id, f"Vision Intelligence 3.0 Tactical Radar: {reason}.",
+                )
+                record_execution_log(
+                    instance_id, "Vision Intelligence 3.0 Tactical Radar", "WARN",
+                    f"High-priority incoming threat detected; inventory-only shield response "
+                    f"{'verified' if shield_result.get('verified') else 'not verified/skipped'}; "
+                    f"outbound work paused. Details={json.dumps(details, ensure_ascii=False, default=str)[:500]}",
+                )
+                raise RuntimeError(
+                    "Vision Intelligence 3.0 Tactical Radar: incoming attack detected; "
+                    "outbound actions were paused for safety."
+                )
+        except RuntimeError:
+            raise
+        except Exception as exc:
+            log.debug("Vision Intelligence 3.0 frame observation skipped for %s: %s", instance_id, exc)
+        # Try to heal only landmarks belonging to the currently recognized UI node.
+        # Guardian evaluates the calibration action first; no coordinate is changed on DENY.
+        if not analysis.get("blocked"):
+            try:
+                from .ui_brain import brain
+                nodes = brain.graph().get("nodes", {})
+                active_node = nodes.get(str(analysis.get("screen_state") or ""), {})
+                landmarks = active_node.get("spatial_landmarks", []) if isinstance(active_node, dict) else []
+                context = self._resource_guardian_context.get(instance_id, {})
+                for landmark in landmarks:
+                    if not isinstance(landmark, dict) or not str(landmark.get("label") or "").strip():
+                        continue
+                    label = str(landmark["label"])
+                    guardian = self.resource_guardian.evaluate_action(
+                        instance_id=instance_id,
+                        scope_id=str(context.get("scope_id") or f"instance:{instance_id}"),
+                        routine_key="vision_layout_calibration",
+                        routine_label="Vision 3.0 Layout Calibration",
+                        action_label=f"Calibrate UI landmark {label}",
+                        screen_text=str(inspection.get("text") or ""),
+                        inspection=inspection,
+                        rules=context.get("rules") or safe_execution_rules({}),
+                        options=context.get("options") or {},
+                    )
+                    if not guardian.get("allowed"):
+                        continue
+                    healed = self.vision_intelligence_v3.heal_landmark(
+                        str(analysis.get("screen_state")), label, inspection.get("image"),
+                        inspection.get("regions", []), guardian_approved=True, brain=brain,
+                    )
+                    if healed.get("healed"):
+                        record_execution_log(
+                            instance_id, "Vision Intelligence 3.0", "INFO",
+                            f"Vision 3.0 Self-Healed Layout Shift: {label} "
+                            f"({healed['old']['x_pct']:.4f},{healed['old']['y_pct']:.4f}) → "
+                            f"({healed['new']['x_pct']:.4f},{healed['new']['y_pct']:.4f}); "
+                            f"confidence={healed['confidence']:.3f}.",
+                        )
+                        break
+            except Exception as exc:
+                log.debug("Vision Intelligence 3.0 layout healing skipped for %s: %s", instance_id, exc)
         if analysis.get("blocked"):
             skipped = {"label": "(screen-state gate)", "left": None, "top": None, "width": None, "height": None}
             reason = str(analysis.get("reason") or "screen_state_not_confident")
@@ -988,13 +1206,21 @@ class DirectADBExecutor:
             raise RuntimeError(f"HARD BLOCK: monetization control '{region_label}' is never actionable.")
         if image is None:
             raise RuntimeError("Vision Intelligence has no screenshot image for tap verification.")
-        self._guard_incoming_attack(instance_id, image)
+        defensive_shield_path = bool(
+            routine_label.strip().casefold() == "shield"
+            and context.get("routine_key") == "shield"
+            and context.get("options", {}).get("auto_shield") is True
+            and context.get("options", {}).get("inventory_shields_only") is True
+        )
+        if not defensive_shield_path:
+            self._guard_incoming_attack(instance_id, image)
         anchor = normalized_anchor(region, image.width, image.height)
         if anchor is None:
             raise RuntimeError("OCR target had no valid normalized tap anchor.")
         x, y = anchor_to_pixel(anchor, image.width, image.height)
         x = max(0, min(image.width - 1, x + self._random.randint(-3, 3)))
         y = max(0, min(image.height - 1, y + self._random.randint(-3, 3)))
+        self.vision_intelligence_v3.arm_watchdog(instance_id)
         self._tap(adb_path, adb_serial, x, y)
         taps.append({
             "label": str(region.get("label") or ""),
@@ -1009,16 +1235,93 @@ class DirectADBExecutor:
             f"OCR-confirmed tap: {region.get('label')} at normalized "
             f"({anchor['x_pct']:.4f}, {anchor['y_pct']:.4f}).",
         )
-        self._sleep(self._random.uniform(0.7, 1.2))
+        self._sleep(0.45)
         after = self._capture_inspection(instance_id, adb_path, adb_serial)
+        temporal = after.get("vision_intelligence_v3") or {}
+        if temporal.get("temporal_state") == "Transitioning":
+            # Keep the first post-tap verification inside the 1.5-second window.
+            self._sleep(max(0.6, min(1.0, float(temporal.get("wait_seconds") or 0.6))))
+            after = self._capture_inspection(instance_id, adb_path, adb_serial)
+        verification = self.vision_intelligence_v3.verify_post_tap(
+            image, after.get("image"),
+            overlay_blocked=bool((after.get("vision_intelligence") or {}).get("overlay", {}).get("blocked")),
+        )
+        changed = bool(
+            verification.get("verified")
+            or after.get("fingerprint") != inspection.get("fingerprint")
+        )
+        if require_transition and not changed:
+            retry_region = self._best_region(after, (region_label,)) if not (
+                (after.get("vision_intelligence") or {}).get("blocked")
+            ) else None
+            guardian_retry = {"allowed": False, "reason": "no_retry_candidate"}
+            vision_retry = {"allowed": False, "reason": "no_retry_candidate"}
+            if retry_region is not None:
+                guardian_retry = self.resource_guardian.evaluate_action(
+                    instance_id=instance_id, scope_id=context["scope_id"],
+                    routine_key=context["routine_key"], routine_label=routine_label,
+                    action_label=str(retry_region.get("label") or ""),
+                    screen_text=str(after.get("text") or ""),
+                    inspection=after, rules=context["rules"], options=context["options"],
+                )
+                vision_retry = self.vision_intelligence.assess_tap(
+                    after.get("vision_intelligence") or {}, retry_region,
+                )
+            retry_safe = self.vision_intelligence_v3.retry_is_safe(
+                region_label,
+                guardian_allowed=bool(guardian_retry.get("allowed") and vision_retry.get("allowed")),
+                same_control_visible=retry_region is not None,
+                after_blocked=bool(
+                    (after.get("vision_intelligence") or {}).get("blocked")
+                    or (after.get("vision_intelligence") or {}).get("overlay", {}).get("blocked")
+                ),
+            )
+            if retry_safe:
+                retry_anchor = normalized_anchor(retry_region, after["image"].width, after["image"].height)
+                if retry_anchor is not None:
+                    retry_x, retry_y = anchor_to_pixel(retry_anchor, after["image"].width, after["image"].height)
+                    self.vision_intelligence_v3.arm_watchdog(instance_id)
+                    self._tap(adb_path, adb_serial, retry_x, retry_y)
+                    taps.append({
+                        "label": region_label, "x": retry_x, "y": retry_y,
+                        "x_pct": retry_anchor["x_pct"], "y_pct": retry_anchor["y_pct"],
+                        "confidence": float(retry_region.get("confidence") or 0),
+                        "retry": True,
+                    })
+                    self._sleep(0.45)
+                    retried = self._capture_inspection(instance_id, adb_path, adb_serial)
+                    second_verification = self.vision_intelligence_v3.verify_post_tap(
+                        image, retried.get("image"),
+                        overlay_blocked=bool((retried.get("vision_intelligence") or {}).get("overlay", {}).get("blocked")),
+                    )
+                    changed = bool(
+                        second_verification.get("verified")
+                        or retried.get("fingerprint") != inspection.get("fingerprint")
+                    )
+                    after = retried
+                    if not changed:
+                        self.vision_intelligence_v3.disarm_watchdog(instance_id)
+                        raise RuntimeError(
+                            f"Vision Intelligence 3.0: {region_label} remained unchanged after one guarded retry; "
+                            "routine stopped without another tap."
+                        )
+                else:
+                    self.vision_intelligence_v3.disarm_watchdog(instance_id)
+                    raise RuntimeError("Vision Intelligence 3.0: refined retry anchor could not be verified.")
+            else:
+                self.vision_intelligence_v3.disarm_watchdog(instance_id)
+                raise RuntimeError(
+                    f"Vision Intelligence 3.0: no verified state transition after {region_label}; "
+                    "retry was withheld because the action was not a safe idempotent navigation control."
+                )
         self._record_brain_transition(
             instance_id, inspection, after, region_label,
             anchor.get("x_pct"), anchor.get("y_pct"),
         )
-        if require_transition and after["fingerprint"] == inspection["fingerprint"]:
-            raise RuntimeError(
-                f"Screen did not change after tapping {region.get('label')}; stopping without repeating the action."
-            )
+        self.vision_intelligence_v3.record_verified_action(
+            instance_id, region_label,
+            str((after.get("vision_intelligence") or {}).get("screen_state") or ""),
+        )
         return after
 
     def _tap_named(
@@ -4789,6 +5092,21 @@ class DirectRuntimeManager:
                                 context["task"], context["instance"], context["options"],
                                 stop_event, context.get("rules"),
                             )
+                            if isinstance(result, dict) and result.get("verified"):
+                                try:
+                                    opportunistic_adb = find_adb_for_console(str(context["instance"]["console_path"]))
+                                    opportunistic_serial = resolve_ldplayer_adb_serial(
+                                        str(context["instance"]["console_path"]),
+                                        int(context["instance"]["emulator_index"]),
+                                        adb_path=opportunistic_adb,
+                                        known_serial=context["instance"].get("endpoint"),
+                                    )
+                                    self.executor._run_opportunistic_actions(
+                                        instance_id, opportunistic_adb, opportunistic_serial, stop_event,
+                                    )
+                                except Exception as opportunistic_error:
+                                    log.debug("Optional Vision 3.0 collect pass skipped for %s: %s",
+                                              instance_id, opportunistic_error)
                         _finish_direct_task(task["id"], context, result)
                         active_runtime += max(0.0, time.monotonic() - task_started)
                         fatigue = context.get("rules", {}).get("fatigue_micro_breaks", {})

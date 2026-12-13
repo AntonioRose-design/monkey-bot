@@ -152,6 +152,19 @@ class ResourceGuardian:
         except Exception:
             return
 
+    def record_threat_alert(
+        self, instance_id: str, reason: str, details: dict[str, Any] | None = None,
+    ) -> None:
+        """Record a visual threat in the Guardian audit without spending or selecting an item."""
+        payload = dict(details or {})
+        payload.setdefault("protection_policy", "inventory_only_if_explicitly_enabled")
+        payload.setdefault("paid_spend_allowed", False)
+        self._audit(
+            str(instance_id), f"instance:{instance_id}", "Vision Tactical Radar",
+            "Incoming Attack Threat", "ALERT", str(reason or "Visual threat detected."),
+            {}, payload,
+        )
+
     def evaluate_action(
         self,
         *,
