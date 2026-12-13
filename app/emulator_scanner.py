@@ -847,12 +847,11 @@ def _scan_linux_emulators_with_status() -> tuple[list[dict[str, Any]], set[str]]
         endpoint = f"{ip_match.group(1)}:5555" if ip_match else "192.168.240.112:5555"
         adb_row = by_endpoint.get(endpoint.casefold())
         running = bool(adb_row and adb_row.get("adb_state") == "device")
-        if True:
-            discovered.append(_linux_provider_record(
-                f"waydroid:{endpoint.casefold()}", "[Waydroid] Waydroid",
-                "Waydroid", endpoint, "running" if running else "stopped", 5555,
-            ))
-            claimed.add(endpoint.casefold())
+        discovered.append(_linux_provider_record(
+            f"waydroid:{endpoint.casefold()}", "[Waydroid] Waydroid",
+            "Waydroid", endpoint, "running" if running else "stopped", 5555,
+        ))
+        claimed.add(endpoint.casefold())
 
     gmtool = shutil.which("gmtool")
     if gmtool:
