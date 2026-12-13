@@ -9,7 +9,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from .automation import CATALOG, routine_order_for_profile
+from .automation import CATALOG, DEFAULT_EXECUTION_RULES, routine_order_for_profile, safe_execution_rules
 
 router = APIRouter(tags=["commander-intent"])
 
@@ -171,7 +171,13 @@ def build_execution_plan(
         rules_row = db.execute(
             "SELECT execution_rules_json FROM nest_execution_rules WHERE nest_id='__global__'"
         ).fetchone()
-    execution_rules = _decode_object(rules_row["execution_rules_json"]) if rules_row else {}
+    if rules_row:
+        try:
+            execution_rules = safe_execution_rules(_decode_object(rules_row["execution_rules_json"]))
+        except Exception:
+            execution_rules = DEFAULT_EXECUTION_RULES
+    else:
+        execution_rules = DEFAULT_EXECUTION_RULES
     guardian = _decode_object(execution_rules.get("resource_guardian"))
     stamina_rule = _decode_object(execution_rules.get("stamina_ap_reserve"))
 
@@ -220,11 +226,15 @@ def build_execution_plan(
     runnable: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
     reserve_floor = 100 if intent_id == "stamina_reserve" else int(stamina_rule.get("min_stamina", 0))
+    caravan = routine_map.get("supply_caravan", {}).get("options", {})
     resource_floors = {
-        key: max(int(guardian.get("min_" + key, 0) or 0), 0)
+        key: max(
+            int(guardian.get("min_" + key, 0) or 0),
+            int(caravan.get("keep_" + key, 0) or 0) if intent_id == "resource_reserve" else 0,
+            0,
+        )
         for key in ("food", "leaf", "water", "fungus")
     }
-    caravan = routine_map.get("supply_caravan", {}).get("options", {})
     for key in priority_order:
         item = routine_map[key]
         if not item["enabled"]:
