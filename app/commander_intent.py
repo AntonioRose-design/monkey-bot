@@ -227,6 +227,8 @@ def build_execution_plan(
     skipped: list[dict[str, Any]] = []
     reserve_floor = 100 if intent_id == "stamina_reserve" else int(stamina_rule.get("min_stamina", 0))
     caravan = routine_map.get("supply_caravan", {}).get("options", {})
+    guardian_enabled = guardian.get("enabled", True) is not False
+    resource_guard_active = guardian_enabled or intent_id == "resource_reserve"
     resource_floors = {
         key: max(
             int(guardian.get("min_" + key, 0) or 0),
@@ -280,20 +282,26 @@ def build_execution_plan(
                 skipped.append({"routine_key": key, "label": item["label"],
                                 "reason": f"Resource Guardian reserve: estimated stamina after this routine would fall below {reserve_floor}."})
                 continue
-        if intent_id == "resource_reserve" and key in RESOURCE_SPENDING_ROUTINES:
-            breached = []
-            for resource, floor in resource_floors.items():
-                if floor <= 0:
-                    continue
-                amount = ledger_data.get(resource)
-                configured_floor = max(floor, int(caravan.get("keep_" + resource, 0) or 0)
-                                       if resource in caravan else floor)
-                if amount is None or not ledger_fresh or int(amount) < configured_floor:
-                    breached.append(resource.title())
-            if breached:
-                skipped.append({"routine_key": key, "label": item["label"],
-                                "reason": "Resource Guardian reserve floor unavailable or breached: " + ", ".join(breached) + "."})
+        guardian_resource_check_passed = False
+        if resource_guard_active and key in RESOURCE_SPENDING_ROUTINES:
+            unknown = [
+                resource.title() for resource in resource_floors
+                if ledger_data.get(resource) is None or not ledger_fresh
+            ]
+            breached = [
+                resource.title() for resource, floor in resource_floors.items()
+                if floor > 0 and ledger_data.get(resource) is not None
+                and ledger_fresh and int(ledger_data[resource]) < floor
+            ]
+            problems = list(dict.fromkeys(unknown + breached))
+            if problems:
+                detail = "unverified balance" if unknown else "below configured reserve floor"
+                skipped.append({
+                    "routine_key": key, "label": item["label"],
+                    "reason": "Resource Guardian " + detail + ": " + ", ".join(problems) + ".",
+                })
                 continue
+            guardian_resource_check_passed = True
         if key == "event_center_sweep" and event_rows:
             enabled_open = [row for row in event_rows if row["enabled"] and row["status"] not in {"Completed", "Locked"}]
             if not enabled_open and len(event_rows) >= 4:
@@ -306,6 +314,8 @@ def build_execution_plan(
             reason = settings["label"] + " priority"
         if key == "event_center_sweep" and urgent_event:
             reason = "Event reset under four hours; feasible incomplete objectives boosted."
+        if guardian_resource_check_passed:
+            reason += "; fresh resource balances meet Guardian floors; exact action cost is rechecked before input"
         if key in ROUTINE_SCREEN_GROUPS:
             reason += f"; exclusive {ROUTINE_SCREEN_GROUPS[key]} screen access"
         runnable.append({
@@ -334,6 +344,9 @@ def build_execution_plan(
         "event_reset_urgent": urgent_event,
         "stamina": stamina,
         "ledger_fresh": ledger_fresh,
+        "resource_guardian_enabled": guardian_enabled,
+        "resources": {key: ledger_data.get(key) for key in ("food", "leaf", "water", "fungus")},
+        "resource_reserve_floors": resource_floors,
         "runnable": runnable,
         "skipped": skipped,
         "summary": {
