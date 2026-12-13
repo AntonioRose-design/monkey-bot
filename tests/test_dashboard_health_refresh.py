@@ -24,6 +24,12 @@ class DashboardHealthRefreshTests(unittest.TestCase):
         self.assertIn('id="visionV3Screen"', html)
         self.assertIn('id="visionV3Temporal"', html)
         self.assertIn('id="visionV3Action"', html)
+        self.assertIn('id="visionXrayToggle"', html)
+        self.assertIn("VISION X-RAY: OFF", html)
+        self.assertIn("/api/vision-intelligence-v4/xray?instance_id=", html)
+        self.assertIn("visionXrayTimer=setInterval(refreshVisionXray,1500)", html)
+        self.assertIn("vision-xray-layer", html)
+        self.assertIn("VISION_XRAY_COLORS", html)
         self.assertIn("visionHudTimer=setInterval(refreshVisionV3Hud,1500)", html)
         self.assertIn("document.addEventListener('visibilitychange'", html)
 

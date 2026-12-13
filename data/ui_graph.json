@@ -329,5 +329,7 @@
   },
   "edges": [],
   "landmark_schema": 1,
-  "cross_fleet_resolution_policy": "aspect_ratio_matched_normalized_geometry"
+  "cross_fleet_resolution_policy": "aspect_ratio_matched_normalized_geometry",
+  "vision_intelligence_v4_schema": 1,
+  "tap_reliability": {}
 }

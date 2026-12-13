@@ -5,6 +5,7 @@ import app.process_utils  # noqa: F401  # Install the Windows-wide silent Popen 
 
 import hashlib
 import json
+import logging
 import os
 import random
 import re
@@ -56,6 +57,8 @@ from .auto_explorer import (
     safe_ocr_region,
 )
 from .process_utils import run_hidden
+
+logger = logging.getLogger(__name__)
 
 CLICKABLE_LABELS = {
     "free": "Free",
@@ -891,35 +894,24 @@ class AutoHarvester:
         }
 
     def _template_score(self, instance_id: str, image: Image.Image, region: dict[str, Any]) -> float | None:
-        from PIL import ImageChops, ImageOps, ImageStat
-
+        """Score harvested OCR crops with Vision 4.0 CLAHE edge pyramids."""
         label = str(region.get("label") or "")
         label_slug = re.sub(r"[^a-z0-9]+", "_", label.casefold()).strip("_")
         # Screen buckets are global, so templates must be reusable across emulator slots.
         templates = sorted(self.buttons_dir.glob(f"*_{label_slug}_*.png"))
         if not templates:
             return None
-        pad_x = max(8, int(region["width"] * 0.22))
-        pad_y = max(8, int(region["height"] * 0.35))
-        left = max(0, int(region["left"]) - pad_x)
-        top = max(0, int(region["top"]) - pad_y)
-        right = min(image.width, int(region["left"]) + int(region["width"]) + pad_x)
-        bottom = min(image.height, int(region["top"]) + int(region["height"]) + pad_y)
-        if right <= left or bottom <= top:
-            return None
-        live = image.crop((left, top, right, bottom)).convert("L")
-        live = ImageOps.fit(live, (64, 64), method=Image.Resampling.LANCZOS)
-        best = 0.0
+        from .vision_intelligence_v4 import multi_scale_pyramid_match
+        best = {"score": 0.0, "scale": None, "method": "Template", "path": None}
         for path in templates[-20:]:
-            try:
-                with Image.open(path) as opened:
-                    template = ImageOps.fit(opened.convert("L"), (64, 64), method=Image.Resampling.LANCZOS)
-                difference = ImageChops.difference(live, template)
-                score = 1.0 - (sum(ImageStat.Stat(difference).mean) / (255.0 * len(ImageStat.Stat(difference).mean)))
-                best = max(best, score)
-            except (OSError, ValueError):
-                continue
-        return round(best, 3) if templates else None
+            result = multi_scale_pyramid_match(image, region, path)
+            if float(result.get("score") or 0) > float(best["score"]):
+                best = {**result, "path": path.name}
+        if best.get("path"):
+            region["template_file"] = str(best["path"])
+            region["template_scale"] = best.get("scale")
+            region["template_method"] = "CLAHE edge pyramid"
+        return round(float(best["score"]), 4) if templates else None
 
     def _process_frame(
         self,
@@ -1231,15 +1223,54 @@ class AutoHarvester:
         if target not in EXPLORE_TARGETS and target not in COLONY_DRAWER_TARGETS:return None
         return safe_ocr_region(image.width,image.height,regions,(target,))
 
-    def _tap_explore_target(self,adb_path:str,serial:str,image:Image.Image,regions:list[dict[str,Any]],target:str)->bool:
-        region=building_go_region(image.width,image.height,regions,target) if target in BUILDING_EXPLORATION_TARGETS else self._safe_target_region(image,regions,target)
-        if region is None or has_local_spend_hazard(image.width,image.height,regions,region):return False
-        anchor=normalized_anchor(region,image.width,image.height)
-        if anchor is None:return False
-        x,y=anchor_to_pixel(anchor,image.width,image.height)
-        x=max(0,min(image.width-1,x+random.randint(-4,4)))
-        y=max(0,min(image.height-1,y+random.randint(-4,4)))
-        self._send_adb_input(adb_path,serial,"tap",str(x),str(y));return True
+    def _tap_explore_target(self, adb_path: str, serial: str, image: Image.Image,
+                            regions: list[dict[str, Any]], target: str) -> bool:
+        """Tap a building Go control with V4 interior geometry and scene prediction."""
+        from io import BytesIO
+        from .vision_intelligence_v4 import classify_semantic_scene, vision_intelligence_v4
+        region = (
+            building_go_region(image.width, image.height, regions, target)
+            if target in BUILDING_EXPLORATION_TARGETS
+            else self._safe_target_region(image, regions, target)
+        )
+        if region is None or has_local_spend_hazard(image.width, image.height, regions, region):
+            return False
+        source_scene = classify_semantic_scene(image, regions)["scene"]
+        expected = vision_intelligence_v4.expected_scene_for_action(
+            target, source_scene, explicit="same_scene",
+        )
+        safe = vision_intelligence_v4.safe_tap_point(
+            region, image.width, image.height, regions,
+            edge_inset=0.20, safety_buffer=30.0,
+        )
+        if not safe.get("safe"):
+            return False
+        x, y = int(safe["x"]), int(safe["y"])
+        vision_intelligence_v4.record_planned_transition(
+            "auto-explore:" + str(serial), target, source_scene, expected,
+        )
+        self._send_adb_input(adb_path, serial, "tap", str(x), str(y))
+        time.sleep(0.45)
+        try:
+            raw = self._capture_png(adb_path, serial)
+            with Image.open(BytesIO(raw)) as opened:
+                opened.load()
+                after_image = opened.convert("RGB")
+        except Exception as exc:
+            logger.warning(
+                "Auto-Explore stopped after %s because the post-tap frame could not be verified: %s",
+                target, type(exc).__name__,
+            )
+            return False
+        after_regions, after_text, _status = self._ocr_scan(after_image)
+        after_scene = vision_intelligence_v4.classify(
+            "auto-explore:" + str(serial), after_image, after_regions, after_text,
+        )
+        verification = vision_intelligence_v4.verify_transition(
+            expected, str(after_scene.get("scene") or "unknown"),
+            source_scene, float(after_scene.get("confidence") or 0),
+        )
+        return not verification.get("unexpected") and not verification.get("interruption")
 
     def _tap_exploration_region(
         self,
@@ -1263,20 +1294,53 @@ class AutoHarvester:
             return False
         if require_red_dot and not has_red_notification_badge(image, region):
             return False
-        anchor = normalized_anchor(region, image.width, image.height)
-        if anchor is None:
+        from .vision_intelligence_v4 import classify_semantic_scene, vision_intelligence_v4
+        source_scene = classify_semantic_scene(image, regions)["scene"]
+        explicit = "same_scene" if label in BUILDING_EXPLORATION_TARGETS else None
+        expected_scene = vision_intelligence_v4.expected_scene_for_action(
+            label, source_scene, explicit=explicit,
+        )
+        safe = vision_intelligence_v4.safe_tap_point(
+            region, image.width, image.height, regions,
+            edge_inset=0.20, safety_buffer=30.0,
+        )
+        if not safe.get("safe"):
             return False
         before = _fingerprint(image)
-        x, y = anchor_to_pixel(anchor, image.width, image.height)
+        x, y = int(safe["x"]), int(safe["y"])
+        vision_intelligence_v4.record_planned_transition(
+            worker.instance_id, label, source_scene, expected_scene,
+        )
         self._send_adb_input(
             worker.adb_path, worker.adb_serial, "tap", str(x), str(y),
         )
         time.sleep(.7)
         after_image, after_regions, _saved = self._capture_exploration_frame(worker)
-        changed = _fingerprint(after_image) != before
-        return (changed or not require_transition) and not has_centered_monetization_modal(
-            after_image.width, after_image.height, after_regions,
+        after_scene = classify_semantic_scene(after_image, after_regions)
+        transition = vision_intelligence_v4.verify_transition(
+            expected_scene, str(after_scene.get("scene") or "unknown"),
+            source_scene, float(after_scene.get("confidence") or 0),
         )
+        if transition.get("interruption") or (
+            transition.get("unexpected")
+            and (require_transition or not transition.get("uncertain"))
+        ):
+            message = (
+                f"Auto-Explore stopped after {label}: expected {expected_scene}, "
+                f"observed {after_scene.get('scene')}; no further tap was issued."
+            )
+            try:
+                record_execution_log(
+                    worker.instance_id, "Vision Intelligence 4.0", "WARN", message,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Could not persist Vision Intelligence 4.0 stop record: %s",
+                    type(exc).__name__,
+                )
+            return False
+        changed = _fingerprint(after_image) != before
+        return (changed or not require_transition)
 
     def _navigate_exploration_path(
         self,

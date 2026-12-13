@@ -374,9 +374,13 @@ class AutoHarvesterTests(unittest.TestCase):
             self.assertEqual(saved["buttons"][0]["screen_bucket"], saved["screen_bucket"])
             self.assertEqual(harvester.gallery()["button_count"], 1)
             image = Image.new("RGB", (960, 540), (30, 40, 55))
-            self.assertIsNotNone(harvester._template_score(
+            score = harvester._template_score(
                 "a-different-emulator", image, regions[0],
-            ))
+            )
+            self.assertIsNotNone(score)
+            self.assertEqual(regions[0]["template_method"], "CLAHE edge pyramid")
+            self.assertTrue(regions[0]["template_file"])
+            self.assertIn(regions[0]["template_scale"], (0.75, 0.85, 0.95, 1.0, 1.1, 1.2, 1.35))
 
     def test_exploration_never_taps_a_target_overlapping_diamond_or_purchase_controls(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -406,7 +410,11 @@ class AutoHarvesterTests(unittest.TestCase):
             completed = CompletedProcess(["adb"], 0, stdout="", stderr="")
             with patch("app.auto_harvester.random.randint", return_value=0), patch(
                 "app.auto_harvester.run_hidden", return_value=completed,
-            ) as run:
+            ) as run, patch.object(
+                harvester, "_capture_png", return_value=png_bytes(),
+            ), patch.object(
+                harvester, "_ocr_scan", return_value=(regions, "Snail Go Diamond Top-up", "available"),
+            ):
                 tapped = harvester._tap_explore_target(
                     "adb.exe", "127.0.0.1:5555", image, regions, "Snail",
                 )
@@ -484,6 +492,30 @@ class AutoHarvesterTests(unittest.TestCase):
                 self.assertEqual(args[:3], ("adb.exe", "127.0.0.1:5555", "tap"))
                 self.assertGreater(int(args[4]), 0)
 
+    def test_building_go_exploration_uses_safe_interior_and_verifies_expected_scene(self):
+        image = Image.new("RGB", (960, 540), (18, 22, 30))
+        regions = [
+            {"label": "Build", "left": 18, "top": 160, "width": 65, "height": 26, "confidence": 97},
+            {"label": "Melee Soldier Habitat", "left": 80, "top": 220, "width": 210, "height": 28, "confidence": 96},
+            {"label": "Go", "left": 780, "top": 220, "width": 60, "height": 28, "confidence": 98},
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            harvester = AutoHarvester(Path(folder))
+            with patch.object(harvester, "_capture_png", return_value=png_bytes()), patch.object(
+                harvester, "_ocr_scan", return_value=(regions, "Build Melee Soldier Habitat Go", "available"),
+            ), patch.object(harvester, "_send_adb_input") as tap:
+                self.assertTrue(harvester._tap_explore_target(
+                    "adb.exe", "127.0.0.1:5555", image, regions, "Melee Soldier Habitat",
+                ))
+            tap.assert_called_once()
+            call = tap.call_args.args
+            self.assertEqual(call[:3], ("adb.exe", "127.0.0.1:5555", "tap"))
+            x, y = int(call[3]), int(call[4])
+            self.assertGreaterEqual(x, 792)
+            self.assertLessEqual(x, 828)
+            self.assertGreaterEqual(y, 226)
+            self.assertLessEqual(y, 242)
+
     def test_standard_alliance_shop_navigation_ignores_remote_hud_monetization_terms(self):
         image = Image.new("RGB", (960, 540), (18, 22, 30))
         worker = SimpleNamespace(
@@ -528,7 +560,7 @@ class AutoHarvesterTests(unittest.TestCase):
             self.assertFalse(tapped)
             run.assert_not_called()
 
-    def test_exploration_taps_only_allowlisted_ocr_targets_with_four_pixel_jitter(self):
+    def test_exploration_taps_only_allowlisted_ocr_targets_with_safe_interior_targeting(self):
         with tempfile.TemporaryDirectory() as folder:
             harvester = AutoHarvester(Path(folder))
             image = Image.new("RGB", (960, 540), (20, 20, 20))
@@ -538,9 +570,13 @@ class AutoHarvesterTests(unittest.TestCase):
                 {"label": "Diamond", "left": 820, "top": 20, "width": 60, "height": 24, "confidence": 98.0},
             ]
             completed = CompletedProcess(["adb"], 0, stdout="", stderr="")
-            with patch("app.auto_harvester.random.randint", return_value=4), patch(
+            with patch(
                 "app.auto_harvester.run_hidden", return_value=completed,
-            ) as run:
+            ) as run, patch.object(
+                harvester, "_capture_png", return_value=png_bytes(),
+            ), patch.object(
+                harvester, "_ocr_scan", return_value=(regions, "Snail Go Diamond", "available"),
+            ):
                 tapped = harvester._tap_explore_target(
                     "adb.exe", "127.0.0.1:5555", image, regions, "Snail",
                 )
@@ -550,10 +586,33 @@ class AutoHarvesterTests(unittest.TestCase):
             self.assertTrue(tapped)
             self.assertFalse(rejected)
             self.assertEqual(run.call_count, 1)
+            tap_command = run.call_args.args[0]
             self.assertEqual(
-                run.call_args.args[0],
-                ["adb.exe", "-s", "127.0.0.1:5555", "shell", "input", "tap", "734", "239"],
+                tap_command[:6],
+                ["adb.exe", "-s", "127.0.0.1:5555", "shell", "input", "tap"],
             )
+            tap_x, tap_y = int(tap_command[6]), int(tap_command[7])
+            go_region = regions[1]
+            # A building exploration target must press its associated Go control,
+            # not the OCR label naming the building. The chosen point stays in the
+            # Go hitbox's 20% inset and safely clear of the nearby Diamond region.
+            self.assertGreaterEqual(tap_x, go_region["left"] + go_region["width"] * 0.20)
+            self.assertLessEqual(tap_x, go_region["left"] + go_region["width"] * 0.80)
+            self.assertGreaterEqual(tap_y, go_region["top"] + go_region["height"] * 0.20)
+            self.assertLessEqual(tap_y, go_region["top"] + go_region["height"] * 0.80)
+            diamond = regions[2]
+            dx = max(
+                diamond["left"] - (go_region["left"] + go_region["width"]),
+                go_region["left"] - (diamond["left"] + diamond["width"]),
+                0,
+            )
+            dy = max(
+                diamond["top"] - (go_region["top"] + go_region["height"]),
+                go_region["top"] - (diamond["top"] + diamond["height"]),
+                0,
+            )
+            self.assertGreaterEqual((dx * dx + dy * dy) ** 0.5, 30)
+            self.assertGreater(tap_x, regions[0]["left"] + regions[0]["width"])
 
     def test_exploration_swipe_refuses_a_paid_action_corridor(self):
         with tempfile.TemporaryDirectory() as folder:
