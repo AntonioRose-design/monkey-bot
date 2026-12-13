@@ -5,6 +5,7 @@ import app.process_utils  # noqa: F401  # Install the Windows-wide silent Popen 
 
 import hashlib
 import json
+import logging
 import os
 import random
 import re
@@ -56,6 +57,8 @@ from .auto_explorer import (
     safe_ocr_region,
 )
 from .process_utils import run_hidden
+
+logger = logging.getLogger(__name__)
 
 CLICKABLE_LABELS = {
     "free": "Free",
@@ -1248,12 +1251,16 @@ class AutoHarvester:
         )
         self._send_adb_input(adb_path, serial, "tap", str(x), str(y))
         time.sleep(0.45)
-        raw = self._capture_png(adb_path, serial)
         try:
+            raw = self._capture_png(adb_path, serial)
             with Image.open(BytesIO(raw)) as opened:
                 opened.load()
                 after_image = opened.convert("RGB")
-        except Exception:
+        except Exception as exc:
+            logger.warning(
+                "Auto-Explore stopped after %s because the post-tap frame could not be verified: %s",
+                target, type(exc).__name__,
+            )
             return False
         after_regions, after_text, _status = self._ocr_scan(after_image)
         after_scene = vision_intelligence_v4.classify(
@@ -1315,11 +1322,19 @@ class AutoHarvester:
             source_scene, float(after_scene.get("confidence") or 0),
         )
         if transition.get("interruption") or transition.get("unexpected"):
-            record_execution_log(
-                worker.instance_id, "Vision Intelligence 4.0", "WARN",
+            message = (
                 f"Auto-Explore stopped after {label}: expected {expected_scene}, "
-                f"observed {after_scene.get('scene')}; no further tap was issued.",
+                f"observed {after_scene.get('scene')}; no further tap was issued."
             )
+            try:
+                record_execution_log(
+                    worker.instance_id, "Vision Intelligence 4.0", "WARN", message,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Could not persist Vision Intelligence 4.0 stop record: %s",
+                    type(exc).__name__,
+                )
             return False
         changed = _fingerprint(after_image) != before
         return (changed or not require_transition)
