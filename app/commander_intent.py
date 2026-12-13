@@ -64,8 +64,8 @@ STAMINA_ROUTINES = frozenset({
     "gather_resources", "hunt_predator", "host_rally", "join_rally", "pheromone",
 })
 RESOURCE_SPENDING_ROUTINES = frozenset({
-    "building_upgrading", "research", "train_ants", "hatch_special_ants",
-    "heal_wounded", "supply_caravan",
+    "building_upgrading", "research", "train_ants", "heal_wounded",
+    "supply_caravan",
 })
 ROUTINE_SCREEN_GROUPS = {
     "event_center_sweep": "event_center",
@@ -190,7 +190,8 @@ def build_execution_plan(
     raw_ocr = str(ledger_data.get("raw_ocr") or "")
     stamina = _parse_stamina(raw_ocr)
     captured_at = _parse_time(ledger_data.get("captured_at"))
-    ledger_fresh = captured_at is not None and (current - captured_at).total_seconds() <= 30 * 60
+    ledger_age = (current - captured_at).total_seconds() if captured_at is not None else None
+    ledger_fresh = ledger_age is not None and 0 <= ledger_age <= 30 * 60
 
     event_rows = []
     try:
@@ -225,7 +226,11 @@ def build_execution_plan(
 
     runnable: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
-    reserve_floor = 100 if intent_id == "stamina_reserve" else int(stamina_rule.get("min_stamina", 0))
+    reserve_floor = (
+        100 if intent_id == "stamina_reserve"
+        else int(stamina_rule.get("min_stamina", 0)) if stamina_rule.get("enabled", True) is not False
+        else 0
+    )
     caravan = routine_map.get("supply_caravan", {}).get("options", {})
     guardian_enabled = guardian.get("enabled", True) is not False
     resource_guard_active = guardian_enabled or intent_id == "resource_reserve"
@@ -329,8 +334,10 @@ def build_execution_plan(
         item["step"] = index
 
     cooldown_count = sum(1 for item in skipped if item.get("reason") == "Cooldown")
-    reserve_count = sum(1 for item in skipped if "reserve" in item.get("reason", "").lower()
-                        or "stamina" in item.get("reason", "").lower())
+    reserve_count = sum(1 for item in skipped if any(
+        signal in item.get("reason", "").lower()
+        for signal in ("reserve", "stamina", "guardian", "unverified")
+    ))
     label = settings["label"]
     summary_text = (
         f"Running {len(runnable)} routines • Skipping {len(skipped)} "
