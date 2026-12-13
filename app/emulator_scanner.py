@@ -847,7 +847,7 @@ def _scan_linux_emulators_with_status() -> tuple[list[dict[str, Any]], set[str]]
         endpoint = f"{ip_match.group(1)}:5555" if ip_match else "192.168.240.112:5555"
         adb_row = by_endpoint.get(endpoint.casefold())
         running = bool(adb_row and adb_row.get("adb_state") == "device")
-        if active or adb_row:
+        if True:
             discovered.append(_linux_provider_record(
                 f"waydroid:{endpoint.casefold()}", "[Waydroid] Waydroid",
                 "Waydroid", endpoint, "running" if running else "stopped", 5555,
@@ -907,6 +907,16 @@ def _scan_linux_emulators_with_status() -> tuple[list[dict[str, Any]], set[str]]
         ))
         if endpoint:
             claimed.add(endpoint.casefold())
+    for row in emulator_rows[len(avd_names):]:
+        endpoint = str(row.get("endpoint") or "")
+        if not endpoint:
+            continue
+        discovered.append(_linux_provider_record(
+            f"avd:{endpoint.casefold()}", f"[AVD] Android Emulator ({endpoint})",
+            "AVD", endpoint, "running" if row.get("adb_state") == "device" else "stopped",
+            row.get("adb_port"),
+        ))
+        claimed.add(endpoint.casefold())
 
     for row in adb_records:
         endpoint = str(row.get("endpoint") or "")
