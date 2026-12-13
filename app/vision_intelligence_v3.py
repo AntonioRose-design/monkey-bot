@@ -144,6 +144,58 @@ def _center(region: dict[str, Any]) -> tuple[float, float]:
     )
 
 
+def merge_ocr_regions(regions: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    """Retain OCR words and add short, same-line phrases for known UI anchors."""
+    words = [dict(item) for item in (regions or []) if isinstance(item, dict)
+             and str(item.get("label") or "").strip()]
+    if not words:
+        return []
+    lines: list[list[dict[str, Any]]] = []
+    for word in sorted(words, key=lambda item: (
+        float(item.get("top", 0)) + float(item.get("height", 0)) / 2,
+        float(item.get("left", 0)),
+    )):
+        _, top, _, bottom = _rect(word, 10**7, 10**7)
+        center_y = (top + bottom) / 2
+        height = max(1, bottom - top)
+        match = next((line for line in lines if abs(
+            center_y - sum((float(item.get("top", 0)) + float(item.get("height", 0)) / 2)
+                           for item in line) / len(line)
+        ) <= max(8.0, 0.65 * max(height, max(float(item.get("height", 1)) for item in line)))), None)
+        if match is None:
+            lines.append([word])
+        else:
+            match.append(word)
+    phrases: list[dict[str, Any]] = list(words)
+    for line in lines:
+        ordered = sorted(line, key=lambda item: float(item.get("left", 0)))
+        for start in range(len(ordered)):
+            group = [ordered[start]]
+            for end in range(start + 1, min(len(ordered), start + 4)):
+                previous = group[-1]
+                current = ordered[end]
+                prev_right = float(previous.get("left", 0)) + float(previous.get("width", 0))
+                gap = float(current.get("left", 0)) - prev_right
+                line_height = max(float(previous.get("height", 1)), float(current.get("height", 1)))
+                if gap > max(14.0, 1.6 * line_height):
+                    break
+                group.append(current)
+                left = min(float(item.get("left", 0)) for item in group)
+                top = min(float(item.get("top", 0)) for item in group)
+                right = max(float(item.get("left", 0)) + float(item.get("width", 0)) for item in group)
+                bottom = max(float(item.get("top", 0)) + float(item.get("height", 0)) for item in group)
+                phrases.append({
+                    "label": " ".join(str(item.get("label") or "").strip() for item in group),
+                    "left": int(left), "top": int(top),
+                    "width": max(1, int(right-left)), "height": max(1, int(bottom-top)),
+                    "confidence": round(sum(float(item.get("confidence") or 0) for item in group) / len(group), 2),
+                    "merged_ocr_phrase": True,
+                })
+    # Stable ordering: phrase matches are preferred where text is equivalent,
+    # without dropping the original word boxes needed by existing OCR tap flows.
+    return [item for item in phrases if item.get("merged_ocr_phrase")] + words
+
+
 def _relation(dx: float, dy: float) -> str:
     if abs(dx) >= abs(dy):
         return "right" if dx > 0 else "left"
@@ -162,7 +214,7 @@ def capture_relative_geometry(
               "width": target_box["width"], "height": target_box["height"]}
     tx, ty = _center(target)
     candidates: list[tuple[float, dict[str, Any]]] = []
-    for region in regions:
+    for region in merge_ocr_regions(regions):
         other_label = str(region.get("label") or "").strip()
         if not other_label or other_label.casefold() == label.casefold():
             continue
@@ -225,7 +277,7 @@ def detect_grid_cells(
     width = max(1, min(image.width - left, int(bounds.get("width", image.width - left))))
     height = max(1, min(image.height - top, int(bounds.get("height", image.height - top))))
     output: list[dict[str, Any]] = []
-    regions = [r for r in (regions or []) if isinstance(r, dict)]
+    regions = merge_ocr_regions(regions)
     red_dots = red_dots or []
     for row in range(int(rows)):
         y1 = top + round(row * height / rows)
@@ -313,9 +365,7 @@ def detect_progress_bars(
     if not isinstance(image, Image.Image):
         return []
     output: list[dict[str, Any]] = []
-    for region in (regions or []):
-        if not isinstance(region, dict):
-            continue
+    for region in merge_ocr_regions(regions):
         label = str(region.get("label") or "").strip()
         percent = re.search(r"(\d{1,3})\s*%", label)
         if not percent and not re.search(r"progress|occupied|charge|energy|durability|health", label, re.I):
@@ -351,7 +401,7 @@ def detect_tactical_signals(
     screen_text: str = "",
 ) -> dict[str, Any]:
     """Passively scan edge/overlay threats and free actions without tapping."""
-    regions = [r for r in (regions or []) if isinstance(r, dict)]
+    regions = merge_ocr_regions(regions)
     labels = " ".join(str(r.get("label") or "") for r in regions)
     combined = f"{screen_text} {labels}"
     border = {"alert": False}
@@ -373,6 +423,21 @@ def detect_tactical_signals(
             kind = "nest_harvest"
         else:
             continue
+        left, top, width, height = (
+            float(region.get("left", 0)), float(region.get("top", 0)),
+            float(region.get("width", 0)), float(region.get("height", 0)),
+        )
+        covered_by_phrase = any(
+            prior.get("kind") == kind
+            and bool(prior.get("_merged_phrase"))
+            and float(prior["bounds"].get("left", 0)) <= left
+            and float(prior["bounds"].get("top", 0)) <= top
+            and float(prior["bounds"].get("left", 0)) + float(prior["bounds"].get("width", 0)) >= left + width
+            and float(prior["bounds"].get("top", 0)) + float(prior["bounds"].get("height", 0)) >= top + height
+            for prior in opportunistic
+        )
+        if covered_by_phrase:
+            continue
         confidence = float(region.get("confidence") or 0)
         if confidence > 1:
             confidence /= 100.0
@@ -383,6 +448,7 @@ def detect_tactical_signals(
             "bounds": {key: int(region.get(key, 0) or 0) for key in ("left", "top", "width", "height")},
             "confidence": round(_clamp(confidence), 4),
             "tap_policy": "defer_to_current_routine_state_path",
+            "_merged_phrase": bool(region.get("merged_ocr_phrase")),
         })
     incoming = bool(border.get("alert") or text_threat)
     return {
@@ -703,7 +769,7 @@ class VisionIntelligenceV3:
             return {"healed": False, "reason": "resolution_not_matched"}
         old_x, old_y = float(landmark.get("x_pct", -1)), float(landmark.get("y_pct", -1))
         candidates = []
-        for region in regions or []:
+        for region in merge_ocr_regions(regions):
             candidate_label = str(region.get("label") or "").strip()
             if not candidate_label:
                 continue

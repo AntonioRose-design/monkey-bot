@@ -7,7 +7,7 @@ from PIL import Image, ImageDraw
 from app.vision_intelligence_v3 import (
     VisionIntelligenceV3, capture_relative_geometry, detect_grid_cells,
     detect_map_pins, detect_progress_bars, detect_tactical_signals,
-    perceptual_dhash, resolution_matches,
+    perceptual_dhash, resolution_matches, merge_ocr_regions,
 )
 
 
@@ -185,6 +185,21 @@ class VisionIntelligenceV3Tests(unittest.TestCase):
         result = detect_tactical_signals(image, [], "")
         self.assertTrue(result["incoming_attack"])
         self.assertEqual(result["priority"], "high")
+
+    def test_ocr_phrase_merging_reconstructs_multiword_spatial_and_tactical_labels(self):
+        regions = [
+            {"label": "Healing", "left": 100, "top": 20, "width": 52, "height": 18, "confidence": 96},
+            {"label": "Pool", "left": 158, "top": 20, "width": 32, "height": 18, "confidence": 94},
+            {"label": "Alliance", "left": 20, "top": 220, "width": 55, "height": 18, "confidence": 92},
+            {"label": "Help", "left": 80, "top": 220, "width": 30, "height": 18, "confidence": 95},
+        ]
+        merged = merge_ocr_regions(regions)
+        labels = {item["label"] for item in merged}
+        self.assertIn("Healing Pool", labels)
+        self.assertIn("Alliance Help", labels)
+        signals = detect_tactical_signals(Image.new("RGB", (240, 300), "black"), regions)
+        self.assertEqual(signals["opportunistic_candidates"][0]["kind"], "alliance_help")
+        self.assertEqual(signals["opportunistic_candidates"][0]["label"], "Alliance Help")
 
     def test_tactical_scanner_surfaces_free_help_and_harvest_without_tapping(self):
         image = Image.new("RGB", (320, 180), "black")

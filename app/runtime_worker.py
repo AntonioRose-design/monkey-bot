@@ -826,6 +826,14 @@ class DirectADBExecutor:
                     continue
                 region = self._best_region(inspection, (label,))
                 if region is None:
+                    # OCR may split the visual phrase into one-word boxes; tap
+                    # only the exact visible action word, never an inferred box.
+                    word_labels = (
+                        ("Help", "Assist") if kind == "alliance_help"
+                        else ("Collect", "Harvest", "Claim", "Gather")
+                    )
+                    region = self._best_region(inspection, word_labels)
+                if region is None:
                     continue
                 after = self._tap_verified_region(
                     instance_id, "Opportunistic Free Collect",
