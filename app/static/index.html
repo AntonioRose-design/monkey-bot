@@ -757,7 +757,101 @@ async function refreshDesktopBuild(){
   byId('buildHash').textContent='COMMIT —';
  }
 }
-async function refreshAll(){await refreshDesktopBuild();await refreshFleet();await refreshGallery();await refreshScreen();await refreshLogs();await refreshFarmLedger();await refreshFarmPresets()}
+async function refreshAll(){await refreshDesktopBuild();await refreshFleet();await refreshFleetCommand();await refreshEventIntelligence();await refreshCommanderPlan();await refreshGallery();await refreshScreen();await refreshLogs();await refreshFarmLedger();await refreshFarmPresets()}
+async function refreshFleetCommand(){
+ if(fleetCommandBusy||!token||document.hidden)return;
+ fleetCommandBusy=true;
+ try{fleetCommandData=await api('/api/fleet/status');renderFleetCommand()}
+ catch(error){byId('fleetCommandSummary').textContent='Fleet telemetry unavailable: '+error.message}
+ finally{fleetCommandBusy=false}
+}
+function renderFleetCommand(){
+ const list=Array.isArray(fleetCommandData&&fleetCommandData.instances)?fleetCommandData.instances:[];
+ const counts=fleetCommandData&&fleetCommandData.counts||{};
+ byId('fleetCommandCount').textContent=list.length+' NESTS';
+ byId('fleetCommandSummary').textContent=(counts.running||0)+' Running • '+(counts.paused||0)+' Paused • '+(counts.idle||0)+' Idle • '+(counts.cooldown||0)+' Cooldown • '+(counts.attention||0)+' Attention';
+ byId('fleetCommandRows').innerHTML=list.length?list.map(function(item){
+  const statusClass=String(item.status||'idle').toLowerCase(),healthClass=String(item.health||'normal').toLowerCase();
+  const canResume=item.emulator_status==='online',action=item.bot_enabled?'pause':'resume',actionLabel=item.bot_enabled?'Pause':'Resume';
+  const disabled=!item.bot_enabled&&!canResume;
+  return '<tr><td><span class="fleet-name">'+esc(item.name)+'</span><span class="fleet-sub">'+esc(item.instance_id)+'</span></td>'+
+   '<td><span class="fleet-command-status '+esc(statusClass)+'">'+esc(item.status)+'</span></td>'+
+   '<td>'+esc(item.current_task||'—')+'</td>'+
+   '<td><span class="fleet-health '+esc(healthClass)+'">'+esc(item.health)+'</span><span class="fleet-sub">'+esc(item.health_reason||'')+'</span></td>'+
+   '<td>'+esc(item.last_successful_action||'—')+'</td>'+
+   '<td><button type="button" class="fleet-command-action '+(action==='pause'?'stop':'')+'" data-fleet-action="'+action+'" data-fleet-instance="'+esc(item.instance_id)+'" '+(disabled?'disabled':'')+'>'+actionLabel+'</button></td></tr>';
+ }).join(''):'<tr><td colspan="6" class="small">No registered nests are available.</td></tr>';
+}
+async function refreshEventIntelligence(){
+ if(eventIntelBusy||!token||!selectedInstanceId||document.hidden)return;
+ eventIntelBusy=true;
+ try{eventIntelData=await api('/api/event-intelligence?instance_id='+encodeURIComponent(selectedInstanceId));renderEventIntelligence()}
+ catch(error){byId('eventIntelligenceSummary').innerHTML='<div class="small">Event Intelligence unavailable: '+esc(error.message)+'</div>'}
+ finally{eventIntelBusy=false}
+}
+function eventStateClass(status){
+ const value=String(status||'').toLowerCase();
+ if(value==='completed')return 'completed';
+ if(value==='in progress'||value==='available / incomplete')return 'progress';
+ if(value==='blocked by resource guardian')return 'blocked';
+ if(value==='locked')return 'locked';
+ if(value==='disabled in matrix')return 'disabled';
+ return 'awaiting';
+}
+function renderEventIntelligence(){
+ if(!eventIntelData)return;
+ const items=Array.isArray(eventIntelData.events)?eventIntelData.events:[],summary=eventIntelData.summary||{};
+ byId('eventIntelligenceCount').textContent=(summary.completed||0)+' DONE • '+(summary.in_progress||0)+' ACTIVE • '+(summary.resource_blocked||0)+' BLOCKED';
+ byId('eventIntelligenceSummary').innerHTML=items.map(function(item){
+  const status=String(item.status||'Awaiting live scan');
+  const reset=item.remaining_seconds===null||item.remaining_seconds===undefined?'Reset unknown':'Reset '+formatDuration(item.remaining_seconds);
+  return '<div class="event-intelligence-item"><strong>'+esc(item.event_name)+'</strong><span class="event-state '+eventStateClass(status)+'">'+esc(status)+'</span><small>'+esc(reset)+(item.progress?' • '+esc(item.progress):'')+'</small></div>';
+ }).join('');
+ renderWhatsNewEventStatus();
+}
+function renderWhatsNewEventStatus(){
+ const root=byId('whatsNewEventStatus');if(!root)return;
+ if(!eventIntelData){root.innerHTML='<h3>Live Event Objective Intelligence</h3><p>Select a nest and complete an Event Center scan to populate objective states and reset timers.</p>';return}
+ const summary=eventIntelData.summary||{},items=Array.isArray(eventIntelData.events)?eventIntelData.events:[];
+ root.innerHTML='<h3>Live Event Objective Intelligence</h3><p>'+esc(selectedInstanceId||'Selected nest')+' • '+(summary.completed||0)+' Completed • '+(summary.in_progress||0)+' In Progress • '+(summary.resource_blocked||0)+' Blocked by Resource Guardian • '+(summary.locked||0)+' Locked</p>'+
+  '<div class="whats-event-chips">'+items.map(function(item){return '<span>'+esc(item.event_name)+': '+esc(item.status||'Awaiting live scan')+'</span>'}).join('')+'</div>';
+}
+async function refreshCommanderPlan(){
+ if(commanderPlanBusy||!token||!selectedInstanceId||document.hidden)return;
+ commanderPlanBusy=true;
+ try{
+  commanderPlanData=await api('/api/commander-intent/preview?instance_id='+encodeURIComponent(selectedInstanceId));
+  const select=byId('commanderIntentSelect');if(select&&select.value!==commanderPlanData.intent_id)select.value=commanderPlanData.intent_id;
+  const runnable=Array.isArray(commanderPlanData.runnable)?commanderPlanData.runnable:[],skipped=Array.isArray(commanderPlanData.skipped)?commanderPlanData.skipped:[];
+  const steps=runnable.slice(0,8).map(function(item){return '<span class="intent-step">'+item.step+'. '+esc(item.label)+'</span>'}).join('');
+  byId('executionPlanPreview').innerHTML='<strong>'+esc(commanderPlanData.intent_label)+'</strong> • '+esc(commanderPlanData.preview_text||('Running '+runnable.length+' routines • Skipping '+skipped.length))+
+   (commanderPlanData.event_reset_urgent?' • <span class="gold">EVENT RESET PRIORITY</span>':'')+
+   (steps?'<div class="intent-plan-steps">'+steps+(runnable.length>8?'<span class="intent-step">+'+(runnable.length-8)+' more</span>':'')+'</div>':'');
+ }catch(error){byId('executionPlanPreview').textContent='Execution plan unavailable: '+error.message}
+ finally{commanderPlanBusy=false}
+}
+async function applyCommanderIntent(){
+ if(!selectedInstanceId){toast('Select a fleet slot before applying Commander Intent.');return}
+ const button=byId('applyCommanderIntent');button.disabled=true;
+ try{
+  commanderPlanData=await api('/api/commander-intent/apply',{method:'POST',body:JSON.stringify({instance_id:selectedInstanceId,intent_id:byId('commanderIntentSelect').value})});
+  toast('Commander Intent applied: '+commanderPlanData.intent_label+'.');await refreshCommanderPlan();
+ }catch(error){toast('Commander Intent could not be applied: '+error.message)}
+ finally{button.disabled=false}
+}
+async function setFleetCommandAction(instanceId,action,button){
+ button.disabled=true;
+ try{await api('/api/fleet/'+encodeURIComponent(instanceId)+'/'+action,{method:'POST'});toast(action==='pause'?'Nest paused.':'Nest resume requested.');await refreshFleet();await refreshFleetCommand();await refreshRotationStatus()}
+ catch(error){toast('Fleet control failed: '+error.message)}
+ finally{button.disabled=false}
+}
+async function emergencyPauseFleet(){
+ if(!window.confirm('Pause automation across every registered nest? Running emulators will remain open.'))return;
+ const button=byId('fleetEmergencyPause');button.disabled=true;
+ try{const result=await api('/api/fleet/emergency-pause',{method:'POST'});toast('Global Emergency Pause • '+(result.paused_instance_ids||[]).length+' nest(s) disabled.');await refreshFleet();await refreshFleetCommand();await refreshRotationStatus()}
+ catch(error){toast('Emergency Pause failed: '+error.message)}
+ finally{button.disabled=false}
+}
 async function refreshFleet(){
  const result=await Promise.all([api('/api/instances'),api('/api/accounts'),api('/api/assignments'),api('/api/characters')]);
  instances=result[0].filter(function(item){return String(item.name||'').trim()&&!String(item.provider||'').toLowerCase().includes('(retired)')&&!String(item.name).toLowerCase().includes('ldplayer-')&&!!item.discovery_key});
@@ -1949,7 +2043,7 @@ function startPolling(){
  screenTimer=setInterval(function(){refreshScreen()},400);
  logTimer=setInterval(function(){refreshLogs();updateHarvesterStatus()},2000);
  routineStatusTimer=setInterval(function(){refreshRoutineStatuses()},2000);
- fleetTimer=setInterval(function(){refreshFleet().catch(function(){});refreshRotationStatus()},6000);
+ fleetTimer=setInterval(function(){refreshFleet().catch(function(){});refreshFleetCommand();refreshEventIntelligence();refreshCommanderPlan();refreshRotationStatus()},6000);
  galleryTimer=setInterval(function(){refreshGallery()},6000);
  rotationTimer=setInterval(function(){refreshRotationStatus()},2000);
  ledgerTimer=setInterval(function(){refreshFarmLedger()},10000);
@@ -1960,6 +2054,15 @@ function setCenterTab(tab){
 }
 document.querySelectorAll('[data-center-tab]').forEach(function(button){button.addEventListener('click',function(){setCenterTab(button.dataset.centerTab)})});
 byId('discordLogin').addEventListener('click',startDiscordSignIn);
+byId('applyCommanderIntent').addEventListener('click',applyCommanderIntent);
+byId('fleetEmergencyPause').addEventListener('click',emergencyPauseFleet);
+byId('fleetCommandRows').addEventListener('click',function(event){
+ const button=event.target.closest('[data-fleet-action]');
+ if(button){setFleetCommandAction(button.dataset.fleetInstance,button.dataset.fleetAction,button)}
+});
+byId('commanderIntentSelect').addEventListener('change',function(){
+ byId('executionPlanPreview').textContent='Selected goal: '+byId('commanderIntentSelect').selectedOptions[0].text+'. Apply Goal to save and preview this plan.';
+});
 byId('whatsNewButton').addEventListener('click',openWhatsNew);
 byId('closeWhatsNew').addEventListener('click',closeWhatsNew);
 byId('doneWhatsNew').addEventListener('click',closeWhatsNew);
