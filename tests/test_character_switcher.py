@@ -319,7 +319,7 @@ class CharacterOCRTests(unittest.TestCase):
                  "top": 260, "width": 120, "height": 24},
             ]}
             character_list = {"image": image, "lines": [
-                {"text": "Queen Level 42", "confidence": 96, "left": 170,
+                {"text": "S374 State", "confidence": 96, "left": 170,
                  "top": 210, "width": 140, "height": 24},
             ]}
             with patch.object(switcher, "_capture", return_value=hud), patch.object(

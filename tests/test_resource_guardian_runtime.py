@@ -138,7 +138,10 @@ class ResourceGuardianRuntimeTests(unittest.TestCase):
                 "screen_candidates": [], "candidate_controls": [],
             },
         }
-        after = {**inspection, "fingerprint": "after-frame", "text": "Nest HUD"}
+        after = {
+            **inspection, "fingerprint": "after-frame", "text": "Nest HUD",
+            "vision_intelligence_v4": {"scene": "left_drawer_open", "confidence": 0.96},
+        }
         executor._capture_inspection = lambda *_args: after
         with patch.object(executor.vision_intelligence, "assess_tap", return_value={
             "allowed": True, "decision": "ALLOW", "reason": "verified safe navigation target",

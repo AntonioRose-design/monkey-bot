@@ -1409,7 +1409,10 @@ class DirectADBExecutor:
         }
         image = inspection.get("image")
         source_v4 = inspection.get("vision_intelligence_v4") or {}
-        source_scene = _inspection_scene(inspection)
+        # Keep transition prediction bound to Vision 4.0's actual scene state.
+        # The legacy Nest fallback is for spend-scope decisions only.
+        source_scene = str(source_v4.get("scene") or "unknown")
+        screen_scene = _inspection_scene(inspection)
         analysis = inspection.get("vision_intelligence")
         if not isinstance(analysis, dict):
             try:
@@ -1456,7 +1459,7 @@ class DirectADBExecutor:
             raise RuntimeError(f"HARD BLOCK: alliance/state/equipment action {region_label!r} is prohibited.")
         if (
             target_has_monetization_hazard(
-                source_scene, screen_context, image,
+                screen_scene, screen_context, image,
                 inspection.get("regions") or [], region,
             )
             and not verified_owned_shield_use
