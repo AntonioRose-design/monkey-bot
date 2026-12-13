@@ -1,6 +1,7 @@
 """Nest Fleet Command: per-slot health, controls and exclusive screen-input locks."""
 from __future__ import annotations
 
+import os
 import threading
 from datetime import datetime, timezone
 from typing import Any
@@ -24,6 +25,77 @@ def instance_screen_lock(instance_id: str) -> threading.Lock:
             lock = threading.Lock()
             _instance_locks[key] = lock
         return lock
+
+
+def recover_slot_after_navigation_failure(instance_id: str, error: str) -> dict[str, Any]:
+    """Recover only the failing slot; never stop or mutate another emulator worker."""
+    message = str(error or "")[:800]
+    lowered = message.casefold()
+    navigation_signal = any(term in lowered for term in (
+        "screen", "navigation", "traceback", "vision intelligence", "interrupted",
+        "adb", "capture", "unexpected", "transition",
+    ))
+    if not navigation_signal:
+        return {"attempted": False, "recovered": False, "reason": "not a navigation failure"}
+
+    result: dict[str, Any] = {"attempted": True, "recovered": False, "method": "traceback_to_nest"}
+    with instance_screen_lock(instance_id):
+        try:
+            from .ui_brain import traceback_to_nest
+            traceback = traceback_to_nest(instance_id, max_hops=5)
+            result["traceback"] = traceback
+            result["recovered"] = bool(traceback.get("recovered"))
+        except Exception as recovery_error:
+            result["traceback_error"] = str(recovery_error)[:240]
+
+        # Relaunch is deliberately limited to errors that indicate the app or ADB
+        # session is gone; ordinary blocked navigation never blindly restarts it.
+        relaunch_signal = any(term in lowered for term in (
+            "app not running", "application stopped", "process not found",
+            "app crashed", "failed to connect", "device offline", "device not found",
+        ))
+        if not result["recovered"] and relaunch_signal and os.name == "nt":
+            try:
+                with connect() as db:
+                    slot = db.execute(
+                        """SELECT emulator_engine,console_path,emulator_index,discovery_key,
+                                  adb_status,adb_port,endpoint
+                           FROM android_instances WHERE id=?""", (instance_id,)
+                    ).fetchone()
+                if slot and slot["emulator_engine"] == "LDPlayer" and slot["console_path"] and slot["emulator_index"] is not None:
+                    from .emulator_scanner import launch_ant_legion_for_emulator
+                    launched = launch_ant_legion_for_emulator(
+                        "LDPlayer", slot["console_path"], int(slot["emulator_index"]),
+                        str(slot["discovery_key"] or ""), slot["adb_status"],
+                        slot["adb_port"], slot["endpoint"],
+                    )
+                    result["relaunch"] = launched
+                    result["method"] = "traceback_then_app_relaunch"
+                    result["recovered"] = bool(launched)
+            except Exception as launch_error:
+                result["relaunch_error"] = str(launch_error)[:240]
+
+    detail = (
+        f"Traceback/relaunch recovery {'succeeded' if result['recovered'] else 'did not verify'} "
+        f"for this slot after: {message[:240]}"
+    )
+    try:
+        with connect() as db:
+            db.execute(
+                """INSERT INTO watchdog_events(instance_id,event_type,detail,occurred_at,recovered)
+                   VALUES(?,?,?,?,?)""",
+                (instance_id, "fleet_navigation_recovery", detail,
+                 datetime.now(timezone.utc).isoformat(), int(bool(result["recovered"]))),
+            )
+        from .execution_logs import record_execution_log
+        record_execution_log(
+            instance_id, "Nest Fleet Recovery",
+            "SUCCESS" if result["recovered"] else "WARN", detail,
+        )
+    except Exception:
+        pass
+    result["reason"] = detail
+    return result
 
 
 def _parse_time(value: str | None) -> datetime | None:
@@ -180,22 +252,55 @@ def resume_fleet_instance(instance_id: str):
 
 @router.post("/api/fleet/emergency-pause")
 def emergency_pause_fleet():
-    from .main import stop_instance_bot
+    from .runtime_worker import direct_runtime_manager
+    from .rotation_scheduler import rotation_scheduler
+    from .execution_logs import record_execution_log
+
+    # Signal all workers first. A blocked slot cannot prevent DB-level pause
+    # from being committed for every other nest.
+    direct_runtime_manager.stop_all()
+    try:
+        rotation_scheduler.stop()
+    except Exception:
+        pass
+    timestamp = datetime.now(timezone.utc).isoformat()
     with connect() as db:
         rows = db.execute(
             """SELECT id FROM android_instances
                WHERE provider IS NULL OR provider NOT LIKE '%(retired)'"""
         ).fetchall()
-    paused: list[str] = []
-    failures: list[dict[str, str]] = []
-    for row in rows:
-        instance_id = str(row["id"])
+        ids = [str(row["id"]) for row in rows]
+        db.execute(
+            """UPDATE android_instances SET bot_enabled=0,updated_at=?
+               WHERE provider IS NULL OR provider NOT LIKE '%(retired)'""",
+            (timestamp,),
+        )
+        db.execute(
+            """UPDATE automation_tasks SET status='cancelled',updated_at=?,
+                 last_error='Global Emergency Pause requested from Nest Fleet Command.'
+               WHERE status='queued' AND instance_id IN
+                 (SELECT id FROM android_instances
+                  WHERE provider IS NULL OR provider NOT LIKE '%(retired)')""",
+            (timestamp,),
+        )
+        db.execute(
+            """UPDATE automation_tasks SET status='blocked',updated_at=?,
+                 claimed_by=NULL,claimed_at=NULL,lease_expires_at=NULL,
+                 last_error='Global Emergency Pause revoked this task lease.'
+               WHERE status IN ('claimed','running') AND instance_id IN
+                 (SELECT id FROM android_instances
+                  WHERE provider IS NULL OR provider NOT LIKE '%(retired)')""",
+            (timestamp,),
+        )
+    for instance_id in ids:
         try:
-            stop_instance_bot(instance_id)
-            paused.append(instance_id)
-        except HTTPException as exc:
-            # A timed-out slot is left isolated; continue pausing all other nests.
-            failures.append({"instance_id": instance_id, "reason": str(exc.detail)[:240]})
-        except Exception as exc:
-            failures.append({"instance_id": instance_id, "reason": str(exc)[:240]})
-    return {"status": "Emergency Pause requested", "paused_instance_ids": paused, "failures": failures}
+            record_execution_log(instance_id, "Nest Fleet Command", "WARN",
+                                 "Global Emergency Pause disabled this slot and cancelled its queued work.")
+        except Exception:
+            pass
+    return {
+        "status": "Paused",
+        "paused_instance_ids": ids,
+        "failures": [],
+        "message": "All bot slots were disabled; queued work was cancelled and active leases were revoked. Emulators remain open.",
+    }
