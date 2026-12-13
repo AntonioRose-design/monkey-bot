@@ -755,6 +755,9 @@ class AutoHarvester:
         discovered = shutil.which("tesseract.exe") or shutil.which("tesseract")
         if discovered:
             return discovered
+        if sys.platform.startswith("linux"):
+            linux_candidates = (Path("/usr/bin/tesseract"), Path("/usr/local/bin/tesseract"))
+            return next((str(path) for path in linux_candidates if path.is_file()), None)
         roots = [
             Path(os.environ.get("ProgramFiles", r"C:\Program Files")),
             Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")),
