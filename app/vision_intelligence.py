@@ -29,8 +29,15 @@ def _tesseract_command() -> str | None:
     if discovered:
         return discovered
     if sys.platform.startswith("linux"):
-        return next((str(path) for path in (Path("/usr/bin/tesseract"), Path("/usr/local/bin/tesseract")) if path.is_file()), None)
-    return None
+        linux_executable = next((str(path) for path in (Path("/usr/bin/tesseract"), Path("/usr/local/bin/tesseract")) if path.is_file()), None)
+        if linux_executable:
+            return linux_executable
+    roots = [
+        Path(os.environ.get("ProgramFiles", r"C:\Program Files")),
+        Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")),
+    ]
+    candidates = [root / "Tesseract-OCR" / "tesseract.exe" for root in roots]
+    return next((str(path) for path in candidates if path.is_file()), None)
 
 
 
