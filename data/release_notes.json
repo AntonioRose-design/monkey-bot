@@ -2,6 +2,21 @@
   "version": 1,
   "cards": [
     {
+      "category": "COMMANDER INTELLIGENCE",
+      "title": "Commander Intent — Goal-Based Execution Planner",
+      "description": "Choose Manual Priority Queue or one of seven commander goals. MonkeyBot previews enabled routines, cooldowns, prerequisites and Resource Guardian reserve checks, then applies a conflict-free sequential plan with exclusive per-emulator screen access."
+    },
+    {
+      "category": "ADAPTIVE EVENT STRATEGY",
+      "title": "Event Intelligence — Reset-Aware Objective Tracking",
+      "description": "Regular & Holiday Event objectives are tracked as Completed, In Progress, Available / Incomplete, Locked, Disabled in Matrix or Blocked by Resource Guardian. Observed reset countdowns boost feasible incomplete objectives when less than four hours remain; an unknown timer is never guessed. Live status appears in the Matrix and What's New."
+    },
+    {
+      "category": "MULTI-NEST ORCHESTRATION",
+      "title": "Nest Fleet Command — Live Health & Emergency Controls",
+      "description": "A collapsible fleet table shows each active nest's status, current task, health and last successful action, with individual Pause / Resume and Global Emergency Pause. Per-emulator input locks isolate screen access; recoverable navigation failures trigger slot-local Traceback to Nest, with app relaunch limited to explicit app/ADB-loss signals."
+    },
+    {
       "category": "BUILDING INTELLIGENCE",
       "title": "36-Building Interactive Priority Grid",
       "description": "Organize the complete 36-building upgrade queue by category, including standalone Odyssey alongside the Evolution Cave (Legacy) building. Choose priorities and apply prerequisite and resource checks before upgrades are attempted."
