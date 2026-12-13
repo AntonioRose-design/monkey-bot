@@ -348,6 +348,162 @@ class CharacterSwitcher:
             )
         return pairs[0] if pairs else None
 
+    def _harvested_templates(self, label: str) -> list[Path]:
+        """Return safe, recent harvested templates for one normalized control label."""
+        template_dir = self.template_dir
+        if template_dir is None:
+            try:
+                from .auto_harvester import AutoHarvester
+                template_dir = AutoHarvester().buttons_dir
+            except Exception:
+                return []
+        if not template_dir.is_dir() or template_dir.is_symlink():
+            return []
+        slug = re.sub(r"[^a-z0-9]+", "_", label.casefold()).strip("_")
+        root = template_dir.resolve()
+        return sorted(
+            path for path in template_dir.glob(f"*_{slug}_*.png")
+            if path.is_file() and not path.is_symlink() and path.resolve().parent == root
+        )[-20:]
+
+    def _template_control(
+        self,
+        inspection: dict,
+        label: str,
+        candidates: list[dict[str, Any]],
+    ) -> dict[str, Any] | None:
+        """Find one unambiguous Vision 4.0 template match among candidate icon anchors."""
+        image = inspection.get("image")
+        if image is None or image.width < 160 or image.height < 160:
+            return None
+        templates = self._harvested_templates(label)
+        if not templates:
+            return None
+
+        scored: list[tuple[float, dict[str, Any]]] = []
+        for candidate in candidates:
+            region = {**candidate, "label": label, "confidence": 0.0}
+            try:
+                if self._template_scorer is not None:
+                    score = self._template_scorer(image, region, templates)
+                    template_path = None
+                else:
+                    from .vision_intelligence_v4 import multi_scale_pyramid_match
+                    best = {"score": 0.0, "path": None}
+                    for path in templates:
+                        match = multi_scale_pyramid_match(image, region, path)
+                        if float(match.get("score") or 0.0) > float(best["score"]):
+                            best = {**match, "path": path.name}
+                    score = best["score"]
+                    template_path = best["path"]
+                if score is None:
+                    continue
+                score = float(score)
+            except (OSError, TypeError, ValueError, RuntimeError):
+                continue
+            region["template_score"] = round(score, 4)
+            region["confidence"] = round(score * 100.0, 2)
+            if template_path:
+                region["template_file"] = str(template_path)
+                region["template_method"] = "CLAHE edge pyramid"
+            scored.append((score, region))
+
+        scored.sort(key=lambda item: item[0], reverse=True)
+        if not scored or scored[0][0] < 0.80:
+            return None
+        if len(scored) > 1 and scored[0][0] - scored[1][0] < 0.055:
+            return None
+        return scored[0][1]
+
+    @staticmethod
+    def _candidate_at_anchor(
+        image,
+        label: str,
+        x_pct: float,
+        y_pct: float,
+        *,
+        width_pct: float = 0.12,
+        height_pct: float = 0.08,
+    ) -> dict[str, Any]:
+        width = max(18, round(image.width * width_pct))
+        height = max(14, round(image.height * height_pct))
+        center_x = round(image.width * x_pct)
+        center_y = round(image.height * y_pct)
+        left = max(0, min(image.width - width, center_x - width // 2))
+        top = max(0, min(image.height - height, center_y - height // 2))
+        return {
+            "label": label, "left": left, "top": top,
+            "width": width, "height": height,
+        }
+
+    def _more_control(self, inspection: dict) -> dict[str, Any]:
+        """Resolve the Nest HUD More control by OCR, Vision 4.0 template, then HUD anchor."""
+        matches = [
+            line for line in inspection.get("lines", [])
+            if _norm(str(line.get("text") or "")) == "more"
+            and float(line.get("confidence") or 0) >= self.confidence_floor
+        ]
+        if len(matches) > 1:
+            raise RuntimeError(
+                "Character navigation stopped: expected one unambiguous More control, "
+                f"found {len(matches)} OCR matches."
+            )
+        if matches:
+            return dict(matches[0])
+
+        image = inspection.get("image")
+        if image is None or image.width < 160 or image.height < 160:
+            raise RuntimeError("Character navigation stopped: no valid Nest HUD image for the More icon.")
+        candidate = self._candidate_at_anchor(
+            image, "More", 0.935, 0.955, width_pct=0.12, height_pct=0.10,
+        )
+        matched = self._template_control(inspection, "More", [candidate])
+        if matched is not None:
+            return matched
+
+        # The icon is a fixed navigation affordance on the verified Nest HUD.
+        # Use a two-pixel target so _tap_line's center is exactly the specified anchor.
+        x = max(0, min(image.width - 2, round(image.width * 0.935)))
+        y = max(0, min(image.height - 2, round(image.height * 0.955)))
+        return {
+            "text": "More", "label": "More", "confidence": 100.0,
+            "left": x - (x > 0), "top": y - (y > 0),
+            "width": 2, "height": 2, "match_method": "fixed_nest_hud_anchor",
+        }
+
+    def _settings_control(self, inspection: dict) -> dict[str, Any]:
+        """Verify the More drawer exposes Settings before its control can be tapped."""
+        matches = [
+            line for line in inspection.get("lines", [])
+            if _norm(str(line.get("text") or "")) == "settings"
+            and float(line.get("confidence") or 0) >= self.confidence_floor
+        ]
+        if len(matches) > 1:
+            raise RuntimeError(
+                "Character navigation stopped: expected one unambiguous Settings control, "
+                f"found {len(matches)} OCR matches."
+            )
+        if matches:
+            return dict(matches[0])
+
+        image = inspection.get("image")
+        if image is not None and image.width >= 160 and image.height >= 160:
+            candidates = [
+                self._candidate_at_anchor(
+                    image, "Settings", x, y,
+                    width_pct=0.12, height_pct=0.07,
+                )
+                for y in (0.18, 0.35, 0.52, 0.69, 0.86)
+                for x in (0.10, 0.30, 0.50, 0.70, 0.90)
+            ]
+            matched = self._template_control(inspection, "Settings", candidates)
+            if matched is not None:
+                return matched
+        raise RuntimeError(
+            "Character navigation stopped: the More drawer did not expose one verified "
+            "Settings control by OCR or harvested Vision 4.0 icon template."
+        )
+
     def _manage_char_template_region(self, inspection: dict) -> dict[str, Any] | None:
         """Fallback to harvested Manage Char templates within the Settings tile grid."""
         image = inspection.get("image")
@@ -481,11 +637,13 @@ class CharacterSwitcher:
         inspection = self._capture("character-switch", adb_path, adb_serial)
         if not self._looks_like_hud(inspection):
             inspection = self._return_to_hud(adb_path, adb_serial)
-        more = self._exact_line(inspection, ("More",))
+        more = self._more_control(inspection)
         inspection = self._tap_line(
             adb_path, adb_serial, inspection, more, "More", settle_seconds=1.0,
         )
-        settings = self._exact_line(inspection, ("Settings",))
+        # Do not assume the icon tap opened the drawer: Settings must now be
+        # visible through OCR or a sufficiently strong harvested icon match.
+        settings = self._settings_control(inspection)
         inspection = self._tap_line(
             adb_path, adb_serial, inspection, settings, "Settings", settle_seconds=1.0,
         )

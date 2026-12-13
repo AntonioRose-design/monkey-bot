@@ -7,6 +7,7 @@ import os
 import re
 from datetime import datetime,timedelta,timezone
 from uuid import uuid4
+from typing import Any
 from .database import connect
 from .network_guard import refresh_direct_pc_states
 from .execution_logs import record_execution_log
@@ -43,6 +44,7 @@ from .auto_explorer import (
     free_token_claim_region,
     has_red_notification_badge,
     has_spend_hazard,
+    has_local_spend_hazard,
     is_monetization_blocked,
     is_hard_blocked_game_action,
     is_svip_privilege_card_visible,
@@ -553,6 +555,37 @@ def has_diamond_purchase_prompt(screen_text: str) -> bool:
     ))
 
 
+def _inspection_scene(inspection: dict) -> str:
+    """Return the semantic scene, with the legacy Nest HUD label as a safe fallback."""
+    scene = str((inspection.get("vision_intelligence_v4") or {}).get("scene") or "unknown")
+    legacy_state = str((inspection.get("vision_intelligence") or {}).get("screen_state") or "")
+    if scene == "unknown" and legacy_state == "nest_hud":
+        return "nest_overview"
+    return scene
+
+
+def _is_nest_hud_scene(screen_scene: str) -> bool:
+    """Nest HUD navigation includes the semantic side drawer opened from the Nest."""
+    return str(screen_scene or "unknown") in {"nest_overview", "left_drawer_open"}
+
+
+def target_has_monetization_hazard(
+    screen_scene: str,
+    screen_text: str,
+    image: Any,
+    regions: list[dict],
+    target_region: dict,
+) -> bool:
+    """Use target-local spend checks on Nest HUD/drawer; retain full-screen blocking elsewhere."""
+    if not _is_nest_hud_scene(screen_scene):
+        return has_diamond_purchase_prompt(screen_text)
+    if image is None or not getattr(image, "width", 0) or not getattr(image, "height", 0):
+        return True
+    return has_local_spend_hazard(
+        image.width, image.height, regions or [], target_region, padding=25,
+    )
+
+
 def alliance_coin_spent_today(instance_id: str, now: datetime | None = None) -> int:
     """Sum successful Alliance Coin shop purchase logs for this instance and UTC day."""
     current = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
@@ -808,12 +841,17 @@ class DirectADBExecutor:
             inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
             analysis = inspection.get("vision_intelligence") or {}
             temporal = inspection.get("vision_intelligence_v3") or {}
+            screen_text = str(inspection.get("text") or "")
+            scene = _inspection_scene(inspection)
             if (
                 analysis.get("screen_state") != "nest_hud"
                 or analysis.get("blocked")
                 or (analysis.get("overlay") or {}).get("blocked")
                 or temporal.get("temporal_state") != "Stable"
-                or has_diamond_purchase_prompt(str(inspection.get("text") or ""))
+                or (
+                    not _is_nest_hud_scene(scene)
+                    and has_diamond_purchase_prompt(screen_text)
+                )
             ):
                 return {"tapped": False, "reason": "Nest HUD is not stable and unobstructed"}
             tactical = temporal.get("tactical") or {}
@@ -843,6 +881,11 @@ class DirectADBExecutor:
                     )
                     region = self._best_region(inspection, word_labels)
                 if region is None:
+                    continue
+                if target_has_monetization_hazard(
+                    scene, screen_text, inspection.get("image"),
+                    inspection.get("regions") or [], region,
+                ):
                     continue
                 after = self._tap_verified_region(
                     instance_id, "Opportunistic Free Collect",
@@ -1365,6 +1408,11 @@ class DirectADBExecutor:
             "rules": safe_execution_rules({}), "options": {},
         }
         image = inspection.get("image")
+        source_v4 = inspection.get("vision_intelligence_v4") or {}
+        # Keep transition prediction bound to Vision 4.0's actual scene state.
+        # The legacy Nest fallback is for spend-scope decisions only.
+        source_scene = str(source_v4.get("scene") or "unknown")
+        screen_scene = _inspection_scene(inspection)
         analysis = inspection.get("vision_intelligence")
         if not isinstance(analysis, dict):
             try:
@@ -1409,8 +1457,17 @@ class DirectADBExecutor:
             raise RuntimeError(f"Resource Guardian blocked {region_label!r}: {guardian_decision['reason']}")
         if is_hard_blocked_game_action(region_label, screen_context):
             raise RuntimeError(f"HARD BLOCK: alliance/state/equipment action {region_label!r} is prohibited.")
-        if has_diamond_purchase_prompt(screen_context) and not verified_owned_shield_use:
-            raise RuntimeError("HARD BLOCK: monetization / Diamond spend surface detected; no action was tapped.")
+        if (
+            target_has_monetization_hazard(
+                screen_scene, screen_context, image,
+                inspection.get("regions") or [], region,
+            )
+            and not verified_owned_shield_use
+        ):
+            raise RuntimeError(
+                "HARD BLOCK: monetization marker overlaps the target or a centered purchase modal "
+                "is present; no action was tapped."
+            )
         if is_monetization_blocked(region_label):
             raise RuntimeError(f"HARD BLOCK: monetization control '{region_label}' is never actionable.")
         if image is None:
@@ -1423,8 +1480,6 @@ class DirectADBExecutor:
         )
         if not defensive_shield_path:
             self._guard_incoming_attack(instance_id, image)
-        source_v4 = inspection.get("vision_intelligence_v4") or {}
-        source_scene = str(source_v4.get("scene") or "unknown")
         expected_v4_scene = self.vision_intelligence_v4.expected_scene_for_action(
             region_label, source_scene, explicit=expected_scene,
         )
@@ -2093,7 +2148,10 @@ class DirectADBExecutor:
         shop_items_claimed = 0
         pending = list(daily_quest_tasks_to_run(options))
         inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
-        if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+        if (
+            not _is_nest_hud_scene(_inspection_scene(inspection))
+            and has_diamond_purchase_prompt(str(inspection.get("text") or ""))
+        ):
             raise RuntimeError("HARD BLOCK: Diamond spend prompt detected before Daily Quest navigation.")
         inspection = self._ensure_daily_quest_page(
             instance_id, adb_path, adb_serial, inspection, taps, stop_event,
@@ -2119,14 +2177,20 @@ class DirectADBExecutor:
                     continue
                 # Buy Box is never on the enabled task catalog. Diamond prompts
                 # are checked again immediately before the Go tap.
-                if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+                if (
+                    not _is_nest_hud_scene(_inspection_scene(inspection))
+                    and has_diamond_purchase_prompt(str(inspection.get("text") or ""))
+                ):
                     raise RuntimeError("HARD BLOCK: Diamond spend prompt detected; no Go control was tapped.")
                 inspection = self._tap_verified_region(
                     instance_id, routine_label, adb_path, adb_serial,
                     inspection, region, taps, stop_event,
                 )
                 found_on_page = True
-                if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+                if (
+                    not _is_nest_hud_scene(_inspection_scene(inspection))
+                    and has_diamond_purchase_prompt(str(inspection.get("text") or ""))
+                ):
                     raise RuntimeError("HARD BLOCK: Go opened a Diamond spend prompt; automation stopped safely.")
                 claimed_shop = 0
                 if quest_task.get("shop"):
@@ -2346,7 +2410,10 @@ class DirectADBExecutor:
         for label in labels:
             if stop_event is not None and stop_event.is_set():
                 raise RuntimeError(f"{routine} navigation stopped by operator.")
-            if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+            if (
+                not _is_nest_hud_scene(_inspection_scene(inspection))
+                and has_diamond_purchase_prompt(str(inspection.get("text") or ""))
+            ):
                 raise RuntimeError("HARD BLOCK: monetization screen detected during navigation.")
             region = self._best_region(inspection, (label,))
             if region is None:
@@ -2705,11 +2772,14 @@ class DirectADBExecutor:
             raise RuntimeError(f"Event Center hard block: paid or prohibited control '{label}' was not tapped.")
         safe_inspection = dict(inspection)
         safe_text = event_safe_context_text(str(inspection.get("text") or ""))
-        reason = event_paid_surface_reason(safe_text)
-        if reason:
-            raise RuntimeError(f"Event Center hard block: {reason}.")
-        if has_diamond_purchase_prompt(safe_text):
-            raise RuntimeError("Event Center hard block: Diamond/gem purchase surface detected.")
+        if not _is_nest_hud_scene(_inspection_scene(inspection)):
+            reason = event_paid_surface_reason(safe_text)
+            if reason:
+                raise RuntimeError(f"Event Center hard block: {reason}.")
+            if has_diamond_purchase_prompt(safe_text):
+                raise RuntimeError("Event Center hard block: Diamond/gem purchase surface detected.")
+        # On the Nest HUD, ambient balance/event copy is not a purchase prompt.
+        # The verified tap gate still rejects target-local spend markers/modals.
         safe_inspection["text"] = safe_text
         return self._tap_verified_region(
             instance_id, routine, adb_path, adb_serial,
@@ -2729,11 +2799,12 @@ class DirectADBExecutor:
             if stop_event is not None and stop_event.is_set():
                 raise RuntimeError("Event Center milestone collection stopped by operator.")
             safe_text = event_safe_context_text(str(inspection.get("text") or ""))
-            reason = event_paid_surface_reason(safe_text)
-            if reason:
-                raise RuntimeError(f"Event Center hard block: {reason}.")
-            if has_diamond_purchase_prompt(safe_text):
-                raise RuntimeError("Event Center hard block: Diamond/gem purchase surface detected.")
+            if not _is_nest_hud_scene(_inspection_scene(inspection)):
+                reason = event_paid_surface_reason(safe_text)
+                if reason:
+                    raise RuntimeError(f"Event Center hard block: {reason}.")
+                if has_diamond_purchase_prompt(safe_text):
+                    raise RuntimeError("Event Center hard block: Diamond/gem purchase surface detected.")
             eligible = normalized_event_claims(inspection)
             if eligible:
                 inspection = self._event_safe_tap(
@@ -4854,7 +4925,10 @@ class DirectADBExecutor:
                         f"configured cap {configured_cap}; current run will use one available slot.",
                     )
 
-            if has_diamond_purchase_prompt(text):
+            if (
+                not _is_nest_hud_scene(_inspection_scene(inspection))
+                and has_diamond_purchase_prompt(text)
+            ):
                 record_execution_log(instance_id, "Popup Safety", "WARN",
                     "Diamond/purchase prompt detected mid-routine; no automatic close or purchase tap was attempted.")
                 raise RuntimeError("HARD BLOCK: Diamond/purchase prompt detected; routine stopped without interacting with the prompt.")

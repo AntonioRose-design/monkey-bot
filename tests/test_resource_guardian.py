@@ -256,3 +256,38 @@ class ResourceGuardianTests(unittest.TestCase):
         result = _evaluate(engine, action="Diamonds", text="Wallet • 5,000", routine="daily_quest")
         assert result["decision"] == "DENY"
         assert result["category"] == "diamonds"
+
+
+    def test_nest_hud_remote_diamond_balance_and_topup_copy_do_not_block_navigation(self):
+        engine = _guardian(self.tmp_path)
+        result = _evaluate(
+            engine, action="More",
+            text="Diamonds: 25,000\\nTop-up\\nBuy",
+            routine="event_center_sweep",
+            inspection={"vision_intelligence_v4": {"scene": "nest_overview"}},
+        )
+        assert result["decision"] == "ALLOW"
+        assert result["category"] == "navigation"
+
+    def test_nest_hud_direct_diamond_control_remains_blocked(self):
+        engine = _guardian(self.tmp_path)
+        result = _evaluate(
+            engine, action="Diamonds", text="Diamonds: 25,000\\nTop-up",
+            routine="event_center_sweep",
+            inspection={"vision_intelligence_v4": {"scene": "nest_overview"}},
+        )
+        assert result["decision"] == "DENY"
+        assert result["category"] == "diamonds"
+
+
+    def test_nest_drawer_remote_diamond_balance_does_not_block_navigation(self):
+        engine = _guardian(self.tmp_path)
+        result = _evaluate(
+            engine, action="Event Center",
+            text="Diamonds: 25,000\\nTop-up\\nBuy",
+            routine="event_center_sweep",
+            inspection={"vision_intelligence_v4": {"scene": "left_drawer_open"}},
+        )
+        assert result["decision"] == "ALLOW"
+        assert result["category"] == "navigation"
+
