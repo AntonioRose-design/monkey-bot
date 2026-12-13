@@ -18,6 +18,13 @@ class DashboardHealthRefreshTests(unittest.TestCase):
         self.assertIn('Regular &amp; Holiday Event Objectives', html)
         self.assertIn('intent-plan-blocker', html)
         self.assertIn("rotationTimer=setInterval(function(){refreshRotationStatus()},2000)", html)
+        self.assertIn("async function refreshVisionV3Hud()", html)
+        self.assertIn("/api/vision-intelligence-v3/status?instance_id=", html)
+        self.assertIn('id="visionV3Confidence"', html)
+        self.assertIn('id="visionV3Screen"', html)
+        self.assertIn('id="visionV3Temporal"', html)
+        self.assertIn('id="visionV3Action"', html)
+        self.assertIn("visionHudTimer=setInterval(refreshVisionV3Hud,1500)", html)
         self.assertIn("document.addEventListener('visibilitychange'", html)
 
     def test_universal_emulator_fleet_shows_provider_badges_and_read_only_adb_notes(self):

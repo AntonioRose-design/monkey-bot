@@ -76,6 +76,38 @@ class UIBrainTests(unittest.TestCase):
         self.assertEqual(reloaded.graph()["learned_action_count"], 1)
         self.assertEqual(reloaded.graph()["nodes"][action["node_id"]]["fingerprint"], "0123456789abcdef")
 
+    def test_spatial_landmarks_persist_and_survive_taught_action_updates(self):
+        landmark = {
+            "label": "Heal Now", "x_pct": 0.62, "y_pct": 0.73,
+            "screen_width": 1280, "screen_height": 720,
+            "template_dhash": "0123456789abcdef",
+            "color_histogram": [1.0] + [0.0] * 23,
+            "relative_geometry": [{"relative_to": "Healing Pool", "relation": "below",
+                                   "dx_pct": 0.0, "dy_pct": 0.2}],
+            "source": "teach_mode",
+        }
+        saved = self.graph.record_spatial_landmark("healing_pool", landmark)
+        self.assertTrue(saved["saved"])
+        # Remembering a control does not authorize executing it.
+        self.assertTrue(is_blocked_action("Heal Now"))
+        first = self.graph.graph()["nodes"]["healing_pool"]["spatial_landmarks"]
+        self.assertEqual(first[0]["label"], "Heal Now")
+        self.graph.record_node("healing_pool", "0123456789abcdef", 92, ["healing pool"], 1280, 720)
+        second = self.graph.graph()["nodes"]["healing_pool"]["spatial_landmarks"]
+        self.assertEqual(second[0]["x_pct"], 0.62)
+        portrait_variant = dict(landmark)
+        portrait_variant.update({
+            "x_pct": 0.58, "y_pct": 0.69,
+            "screen_width": 1024, "screen_height": 768,
+            "aspect_ratio": round(1024 / 768, 6),
+        })
+        self.graph.record_spatial_landmark("healing_pool", portrait_variant)
+        variants = self.graph.graph()["nodes"]["healing_pool"]["spatial_landmarks"]
+        self.assertEqual(len(variants), 2)
+        self.assertEqual({round(item["aspect_ratio"], 2) for item in variants}, {1.33, 1.78})
+        reloaded = UIBrain(self.graph.graph_path, self.graph.db_path)
+        self.assertEqual(len(reloaded.graph()["nodes"]["healing_pool"]["spatial_landmarks"]), 2)
+
     def test_taught_action_rejects_blocked_paid_or_destructive_labels(self):
         with self.assertRaisesRegex(ValueError, "invalid"):
             self.graph.record_taught_action({

@@ -28,6 +28,18 @@ class RegistryTests(unittest.TestCase):
                                      json={'status': 'online'})
         self.assertEqual(response.status_code, 200)
 
+    def test_vision_intelligence_v3_status_endpoint_exposes_fail_safe_defaults(self):
+        response = self.client.get(
+            "/api/vision-intelligence-v3/status",
+            params={"instance_id": "vision-v3-test-slot"},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        payload = response.json()
+        self.assertEqual(payload["instance_id"], "vision-v3-test-slot")
+        self.assertEqual(payload["temporal_state"], "Stable")
+        self.assertEqual(payload["active_screen_state"], "unknown")
+        self.assertFalse(payload["tactical"]["incoming_attack"])
+
     def test_static_html_and_javascript_responses_declare_utf8(self):
         from fastapi import FastAPI
         from app.main import UTF8StaticFiles

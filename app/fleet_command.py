@@ -94,6 +94,11 @@ def recover_slot_after_navigation_failure(instance_id: str, error: str) -> dict[
         )
     except Exception:
         pass
+    try:
+        from .vision_intelligence_v3 import vision_v3
+        vision_v3.disarm_watchdog(instance_id)
+    except Exception:
+        pass
     result["reason"] = detail
     return result
 
@@ -126,6 +131,10 @@ def fleet_status() -> dict[str, Any]:
         if slot.get("state") == "running"
     }
     current = datetime.now(timezone.utc)
+    try:
+        from .vision_intelligence_v3 import vision_v3
+    except Exception:
+        vision_v3 = None
     with connect() as db:
         rows = db.execute(
             """SELECT id,name,status,emulator_state,bot_enabled,last_seen_at,runtime_seen_at,
@@ -179,9 +188,12 @@ def fleet_status() -> dict[str, Any]:
             else:
                 status = "Idle"
 
+            vision = vision_v3.status(instance_id) if vision_v3 is not None else {}
+            tactical = vision.get("tactical") or {}
+            visual_attention = bool(tactical.get("incoming_attack") or vision.get("freeze_detected"))
             issue_id = int(latest_issue["id"]) if latest_issue else -1
             success_id = int(latest_success["id"]) if latest_success else -1
-            if not network_fresh or (latest_issue and issue_id > success_id):
+            if visual_attention or not network_fresh or (latest_issue and issue_id > success_id):
                 health = "Attention"
             elif latest_issue and success_id > issue_id:
                 health = "Recovered"
@@ -208,11 +220,13 @@ def fleet_status() -> dict[str, Any]:
                 "task_status": task["status"] if task else None,
                 "health": health,
                 "health_reason": (
+                    "Vision Intelligence 3.0 detected an incoming threat or emulator freeze." if visual_attention else
                     "Network Guard is disconnected or stale." if not network_fresh else
                     str(latest_issue["message"])[:220] if latest_issue and issue_id > success_id else
                     "A later successful action followed the last warning/error." if health == "Recovered" else
                     "No current warning or error is recorded."
                 ),
+                "vision_telemetry": vision,
                 "last_successful_action": last_action,
                 "last_success_at": latest_success["timestamp"] if latest_success else None,
                 "last_seen_at": row["last_seen_at"],

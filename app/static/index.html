@@ -194,6 +194,12 @@ main{padding:13px;max-width:2100px;margin:0 auto}
 #teachModeToggle[aria-pressed=true]{border-color:rgba(250,204,21,.65);background:var(--goldwash);color:var(--gold)}
 .screen-placeholder{padding:26px 18px;text-align:center;color:var(--muted);font-size:10px}
 .screen-caption{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--muted);font-size:9px}
+.vision-v3-hud{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:8px 0;padding:8px;border:1px solid rgba(56,189,248,.22);border-radius:8px;background:linear-gradient(115deg,rgba(9,19,31,.9),rgba(15,20,32,.92))}
+.vision-v3-hud>div{min-width:0;padding:3px 5px;border-right:1px solid rgba(148,163,184,.14)}
+.vision-v3-hud>div:last-child{border-right:0}
+.vision-v3-hud small{display:block;font-size:8px;letter-spacing:.09em;color:var(--muted);text-transform:uppercase}
+.vision-v3-hud strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;color:#bae6fd;margin-top:3px}
+@media(max-width:520px){.vision-v3-hud{grid-template-columns:repeat(2,minmax(0,1fr))}.vision-v3-hud>div:nth-child(2){border-right:0}}
 .harvest-row{display:flex;align-items:center;justify-content:space-between;gap:9px;flex-wrap:wrap;padding:9px;border:1px solid #33323a;background:rgba(250,204,21,.04);border-radius:9px}
 .harvest-row strong{display:block;font-size:10px;color:var(--gold)}
 .harvest-row small{display:block;color:var(--muted);font-size:9px;margin-top:2px}
@@ -488,6 +494,12 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
      <select id="screenInstance" class="screen-select"><option value="">Select running instance</option></select>
      <div class="screen-frame" id="screenFrame"><div class="screen-placeholder">Launch a named emulator to stream its live ADB screen here.</div></div>
      <div class="screen-caption"><span id="screenState">SCREEN STANDBY</span><span id="screenTime">—</span></div>
+     <div class="vision-v3-hud" id="visionV3Hud" aria-live="polite">
+      <div><small>Confidence</small><strong id="visionV3Confidence">—</strong></div>
+      <div><small>Active Screen</small><strong id="visionV3Screen">Unknown</strong></div>
+      <div><small>Temporal State</small><strong id="visionV3Temporal">Stable</strong></div>
+      <div><small>Last Verified Action</small><strong id="visionV3Action">None yet</strong></div>
+     </div>
      <div class="harvest-row"><div><strong>Auto-Capture & Learn Screens</strong><small id="harvestStatus">Screens are saved only when a unique layout is detected.</small></div><div class="harvest-controls"><button type="button" id="exploreMenus">Auto-Explore Menus & Buildings</button><label class="switch"><input type="checkbox" id="harvestToggle"> ON</label></div></div>
      <div class="explore-status" id="exploreStatus">Select a running LDPlayer slot to explore menu tabs and colony buildings.</div>
      <div class="brain-meta-card">
@@ -567,7 +579,7 @@ let token=localStorage.getItem('monkeyBotSessionToken')||'';
 let tokenExpiresAt=Number(localStorage.getItem('monkeyBotSessionExpiresAt')||0);
 let instances=[],accounts=[],assignments=[],selectedInstanceId='',selectedNestId='',profile=null;
 let profileKey='',profileScope='instance',centerTab='matrix',screenBusy=false,logBusy=false,galleryBusy=false,harvestActive=false,exploreBusy=false,rotationBusy=false,autoScrollEnabled=true;
-let screenTimer=null,logTimer=null,fleetTimer=null,galleryTimer=null,rotationTimer=null,ledgerTimer=null,routineStatusTimer=null;
+let screenTimer=null,logTimer=null,fleetTimer=null,galleryTimer=null,rotationTimer=null,ledgerTimer=null,routineStatusTimer=null,visionHudTimer=null;
 let ledgerBusy=false,farmPresetBusy=false;
 let lastGalleryRenderSignature='';
 let inspectedScreenFile=null,inspectedInstanceId=null,inspectedNode=null;
@@ -2064,9 +2076,34 @@ async function refreshGallery(){
  }catch(error){byId('harvestDirectory').textContent='Library refresh unavailable: '+error.message}
  finally{galleryBusy=false}
 }
+async function refreshVisionV3Hud(){
+ if(!token)return;
+ const instanceId=byId('screenInstance').value||selectedInstanceId;
+ if(!instanceId){
+  byId('visionV3Confidence').textContent='—';
+  byId('visionV3Screen').textContent='Unknown';
+  byId('visionV3Temporal').textContent='Stable';
+  byId('visionV3Action').textContent='None yet';
+  return;
+ }
+ try{
+  const response=await fetch('/api/vision-intelligence-v3/status?instance_id='+encodeURIComponent(instanceId),{
+   headers:{'Authorization':'Bearer '+token},cache:'no-store'
+  });
+  if(!response.ok)return;
+  const data=await response.json();
+  byId('visionV3Confidence').textContent=(Number(data.confidence_pct||0).toFixed(1))+'%';
+  byId('visionV3Screen').textContent=String(data.active_screen_state||'unknown').replaceAll('_',' ');
+  byId('visionV3Temporal').textContent=data.temporal_state||'Stable';
+  byId('visionV3Action').textContent=data.last_verified_action||'None yet';
+  byId('visionV3Hud').dataset.state=data.temporal_state||'Stable';
+ }catch(error){}
+}
 function startPolling(){
- if(screenTimer)clearInterval(screenTimer);if(logTimer)clearInterval(logTimer);if(fleetTimer)clearInterval(fleetTimer);if(ledgerTimer)clearInterval(ledgerTimer);if(routineStatusTimer)clearInterval(routineStatusTimer);
+ if(screenTimer)clearInterval(screenTimer);if(logTimer)clearInterval(logTimer);if(fleetTimer)clearInterval(fleetTimer);if(ledgerTimer)clearInterval(ledgerTimer);if(routineStatusTimer)clearInterval(routineStatusTimer);if(visionHudTimer)clearInterval(visionHudTimer);
  screenTimer=setInterval(function(){refreshScreen()},400);
+ visionHudTimer=setInterval(refreshVisionV3Hud,1500);
+ refreshVisionV3Hud();
  logTimer=setInterval(function(){refreshLogs();updateHarvesterStatus()},2000);
  routineStatusTimer=setInterval(function(){refreshRoutineStatuses()},2000);
  fleetTimer=setInterval(function(){refreshFleet().catch(function(){});refreshFleetCommand();refreshEventIntelligence();refreshCommanderPlan();refreshRotationStatus()},6000);
@@ -2162,7 +2199,7 @@ byId('queueSelected').addEventListener('click',queueSelected);
 byId('startRotation').addEventListener('click',startRotation);
 byId('pauseRotation').addEventListener('click',toggleRotationPause);
 byId('stopRotation').addEventListener('click',stopRotation);
-byId('screenInstance').addEventListener('change',function(event){if(event.target.value){closeTeachPrompt();selectInstance(event.target.value).catch(function(error){toast(error.message)})}});
+byId('screenInstance').addEventListener('change',function(event){refreshVisionV3Hud();if(event.target.value){closeTeachPrompt();selectInstance(event.target.value).catch(function(error){toast(error.message)})}});
 byId('teachModeToggle').addEventListener('click',function(){setTeachMode(!teachModeEnabled)});
 byId('screenFrame').addEventListener('click',function(event){
  if(event.target.closest('.teach-prompt')){
