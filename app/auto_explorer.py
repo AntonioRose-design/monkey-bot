@@ -543,7 +543,7 @@ def has_centered_monetization_modal(
     labels = {normalize_label(str(item.get("label") or "")) for item in modal_regions}
     explicit_spend_block = "spendblock" in labels
     has_buy_action = bool(re.search(
-        r"\b(?:buy|purchase|confirm|subscribe|checkout|recharge|top\s*up)\b",
+        r"\b(?:buy|purchase|confirm|subscribe|checkout|recharge|top[\s-]*up)\b",
         modal_text, re.IGNORECASE,
     ))
     has_pass_offer = bool(re.search(
@@ -568,7 +568,7 @@ def _is_local_spend_marker(value: str) -> bool:
     if raw in {"$", "💎"} or normalized == "spendblock":
         return True
     return bool(re.search(
-        r"\b(?:buy|purchase|top\s*up|diamond|diamonds|gem|gems)\b",
+        r"\b(?:buy|purchase|top[\s-]*up|diamond|diamonds|gem|gems)\b",
         raw, re.IGNORECASE,
     ))
 
