@@ -71,7 +71,7 @@ class LinuxEmulatorScannerTests(unittest.TestCase):
 
     def test_harvester_and_vision_resolve_linux_tesseract_paths(self):
         def is_file(path):
-            return str(path) == "/usr/local/bin/tesseract"
+            return str(path).replace("\\", "/").endswith("/usr/local/bin/tesseract")
 
         with patch("app.auto_harvester.sys.platform", "linux"), \
              patch("app.auto_harvester.shutil.which", return_value=None), \
