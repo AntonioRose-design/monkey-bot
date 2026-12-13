@@ -181,6 +181,15 @@ main{padding:13px;max-width:2100px;margin:0 auto}
 .screen-select{width:100%}
 .screen-frame{background:#020408;border:1px solid #30394a;border-radius:9px;min-height:190px;display:grid;place-items:center;overflow:hidden;position:relative}
 .screen-frame img{display:block;max-width:100%;max-height:390px;object-fit:contain}
+.vision-xray-layer{position:absolute;inset:0;width:100%;height:100%;z-index:3;pointer-events:none;display:none;overflow:visible}
+.screen-frame.xray-on .vision-xray-layer{display:block}
+.screen-frame.xray-on{border-color:rgba(34,197,94,.55);box-shadow:0 0 0 1px rgba(34,197,94,.12),0 0 18px rgba(34,197,94,.08)}
+.vision-xray-safe{stroke:#22c55e;fill:rgba(34,197,94,.08)}
+.vision-xray-landmark{stroke:#facc15;fill:rgba(250,204,21,.09)}
+.vision-xray-blocked{stroke:#ef4444;fill:rgba(239,68,68,.12)}
+.vision-xray-unverified{stroke:#94a3b8;fill:rgba(148,163,184,.04)}
+.vision-xray-label{font:700 11px "Segoe UI",Arial,sans-serif;paint-order:stroke;stroke:#080c12;stroke-width:3px;stroke-linejoin:round;fill:#f8fafc}
+.vision-xray-hud{font-size:9px;color:#86efac;letter-spacing:.06em;text-transform:uppercase}
 .screen-frame.teach-mode img{cursor:crosshair}
 .teach-prompt{position:absolute;z-index:5;left:8px;right:8px;bottom:8px;display:grid;gap:7px;padding:10px;border:1px solid rgba(250,204,21,.58);border-radius:9px;background:rgba(8,12,19,.97);box-shadow:0 12px 32px rgba(0,0,0,.6);text-align:left}
 .teach-prompt-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
@@ -489,7 +498,7 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
 
   <section class="column right">
    <article class="panel">
-    <div class="panel-head"><div><span class="upper">03 • Jungle Vision Relay</span><h2>Live ADB Screen Mirror</h2><p>Automatic refresh from a selected running LDPlayer slot.</p></div><div class="panel-tools"><button type="button" id="teachModeToggle" class="ghost" aria-pressed="false">TEACH MODE: OFF</button><span class="tag goldtag">1.5 SEC</span></div></div>
+    <div class="panel-head"><div><span class="upper">03 • Jungle Vision Relay</span><h2>Live ADB Screen Mirror</h2><p>Automatic refresh from a selected running LDPlayer slot.</p></div><div class="panel-tools"><button type="button" id="teachModeToggle" class="ghost" aria-pressed="false">TEACH MODE: OFF</button><button type="button" id="visionXrayToggle" class="ghost" aria-pressed="false">VISION X-RAY: OFF</button><span class="tag goldtag">1.5 SEC</span></div></div>
     <div class="panel-body screen-panel">
      <select id="screenInstance" class="screen-select"><option value="">Select running instance</option></select>
      <div class="screen-frame" id="screenFrame"><div class="screen-placeholder">Launch a named emulator to stream its live ADB screen here.</div></div>
@@ -1832,6 +1841,74 @@ async function stopRotation(){
 
 let teachModeEnabled=false;
 let teachPoint=null;
+let visionXrayEnabled=false;
+let visionXrayBusy=false;
+let visionXrayTimer=null;
+let lastVisionXraySignature='';
+const VISION_XRAY_COLORS={safe:'#22c55e',landmark:'#facc15',blocked:'#ef4444',unverified:'#94a3b8'};
+function setVisionXray(enabled){
+ visionXrayEnabled=!!enabled;
+ const button=byId('visionXrayToggle');
+ button.textContent='VISION X-RAY: '+(visionXrayEnabled?'ON':'OFF');
+ button.setAttribute('aria-pressed',String(visionXrayEnabled));
+ button.classList.toggle('goldtag',visionXrayEnabled);
+ byId('screenFrame').classList.toggle('xray-on',visionXrayEnabled);
+ if(!visionXrayEnabled){
+  const layer=byId('screenFrame').querySelector('.vision-xray-layer');
+  if(layer)layer.replaceChildren();
+  lastVisionXraySignature='';
+ }else{
+  refreshVisionXray();
+ }
+}
+function renderVisionXray(data){
+ const frame=byId('screenFrame');
+ let svg=frame.querySelector('.vision-xray-layer');
+ if(!svg){
+  svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  svg.setAttribute('class','vision-xray-layer');
+  svg.setAttribute('aria-hidden','true');
+  frame.appendChild(svg);
+ }
+ const width=Math.max(1,Number(data.width)||1),height=Math.max(1,Number(data.height)||1);
+ svg.setAttribute('viewBox','0 0 '+width+' '+height);
+ svg.setAttribute('preserveAspectRatio','xMidYMid meet');
+ svg.replaceChildren();
+ (Array.isArray(data.boxes)?data.boxes:[]).forEach(function(item){
+  const x=Number(item.left)||0,y=Number(item.top)||0,w=Math.max(1,Number(item.width)||1),h=Math.max(1,Number(item.height)||1);
+  const kind=VISION_XRAY_COLORS[item.kind]?item.kind:'unverified',color=VISION_XRAY_COLORS[kind];
+  const rect=document.createElementNS('http://www.w3.org/2000/svg','rect');
+  rect.setAttribute('x',String(x));rect.setAttribute('y',String(y));rect.setAttribute('width',String(w));rect.setAttribute('height',String(h));
+  rect.setAttribute('rx','3');rect.setAttribute('stroke',color);rect.setAttribute('stroke-width',kind==='blocked'?'2.5':'2');
+  rect.setAttribute('fill',color);rect.setAttribute('fill-opacity',kind==='blocked'?'0.16':'0.09');
+  const title=document.createElementNS('http://www.w3.org/2000/svg','title');
+  title.textContent=String(item.label||'')+' • '+Number(item.confidence||0).toFixed(1)+'% • '+kind;
+  rect.appendChild(title);svg.appendChild(rect);
+  const text=document.createElementNS('http://www.w3.org/2000/svg','text');
+  text.setAttribute('class','vision-xray-label');text.setAttribute('x',String(x));text.setAttribute('y',String(Math.max(12,y-4)));
+  text.textContent=String(item.label||'').slice(0,34)+' '+Number(item.confidence||0).toFixed(0)+'%';
+  svg.appendChild(text);
+ });
+ byId('visionV3Screen').dataset.v4Scene=String(data.scene||'unknown');
+ byId('visionV3Screen').title='Vision 4.0 semantic scene: '+String(data.scene||'unknown')+' ('+Number(data.scene_confidence||0)*100+'%)';
+ byId('screenState').dataset.visionXray=String(data.scene||'unknown');
+}
+async function refreshVisionXray(){
+ if(!visionXrayEnabled||!token||visionXrayBusy||document.hidden)return;
+ const instanceId=byId('screenInstance').value||selectedInstanceId;
+ if(!instanceId){const layer=byId('screenFrame').querySelector('.vision-xray-layer');if(layer)layer.replaceChildren();return}
+ visionXrayBusy=true;
+ try{
+  const response=await fetch('/api/vision-intelligence-v4/xray?instance_id='+encodeURIComponent(instanceId),{
+   headers:{'Authorization':'Bearer '+token},cache:'no-store'
+  });
+  if(!response.ok)throw new Error('Vision X-Ray returned '+response.status);
+  const data=await response.json();
+  if(visionXrayEnabled)renderVisionXray(data);
+ }catch(error){
+  byId('screenState').title='Vision X-Ray unavailable: '+error.message;
+ }finally{visionXrayBusy=false}
+}
 const TEACH_ACTION_SUGGESTIONS=["Transport","Foster 1x","Queen's Cavern","Clear Cave","Collect Larvae","Heal","Help","March","Claim"];
 function closeTeachPrompt(){
  const prompt=byId('teachPrompt');
@@ -2100,9 +2177,10 @@ async function refreshVisionV3Hud(){
  }catch(error){}
 }
 function startPolling(){
- if(screenTimer)clearInterval(screenTimer);if(logTimer)clearInterval(logTimer);if(fleetTimer)clearInterval(fleetTimer);if(ledgerTimer)clearInterval(ledgerTimer);if(routineStatusTimer)clearInterval(routineStatusTimer);if(visionHudTimer)clearInterval(visionHudTimer);
+ if(screenTimer)clearInterval(screenTimer);if(logTimer)clearInterval(logTimer);if(fleetTimer)clearInterval(fleetTimer);if(ledgerTimer)clearInterval(ledgerTimer);if(routineStatusTimer)clearInterval(routineStatusTimer);if(visionHudTimer)clearInterval(visionHudTimer);if(visionXrayTimer)clearInterval(visionXrayTimer);
  screenTimer=setInterval(function(){refreshScreen()},400);
  visionHudTimer=setInterval(refreshVisionV3Hud,1500);
+ visionXrayTimer=setInterval(refreshVisionXray,1500);
  refreshVisionV3Hud();
  logTimer=setInterval(function(){refreshLogs();updateHarvesterStatus()},2000);
  routineStatusTimer=setInterval(function(){refreshRoutineStatuses()},2000);
@@ -2201,6 +2279,7 @@ byId('pauseRotation').addEventListener('click',toggleRotationPause);
 byId('stopRotation').addEventListener('click',stopRotation);
 byId('screenInstance').addEventListener('change',function(event){refreshVisionV3Hud();if(event.target.value){closeTeachPrompt();selectInstance(event.target.value).catch(function(error){toast(error.message)})}});
 byId('teachModeToggle').addEventListener('click',function(){setTeachMode(!teachModeEnabled)});
+byId('visionXrayToggle').addEventListener('click',function(){setVisionXray(!visionXrayEnabled)});
 byId('screenFrame').addEventListener('click',function(event){
  if(event.target.closest('.teach-prompt')){
   const pick=event.target.closest('[data-teach-pick]');

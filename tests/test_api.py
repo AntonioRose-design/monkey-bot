@@ -7,6 +7,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 from app.auto_harvester import AutoHarvester
 from app.database import connect
+from PIL import Image
 from app.main import app
 
 class RegistryTests(unittest.TestCase):
@@ -39,6 +40,40 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(payload["temporal_state"], "Stable")
         self.assertEqual(payload["active_screen_state"], "unknown")
         self.assertFalse(payload["tactical"]["incoming_attack"])
+
+    def test_vision_intelligence_v4_status_endpoint_exposes_safe_default_scene(self):
+        response = self.client.get(
+            "/api/vision-intelligence-v4/status",
+            params={"instance_id": "vision-v4-test-slot"},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        payload = response.json()
+        self.assertEqual(payload["instance_id"], "vision-v4-test-slot")
+        self.assertEqual(payload["scene"], "unknown")
+        self.assertIsNone(payload["planned_transition"])
+
+    def test_vision_intelligence_v4_xray_endpoint_returns_semantic_boxes(self):
+        from io import BytesIO
+        image = Image.new("RGB", (320, 200), (15, 20, 28))
+        buffer = BytesIO()
+        image.save(buffer, format="PNG")
+        regions = [
+            {"label": "Queen", "left": 15, "top": 14, "width": 52, "height": 18, "confidence": 98},
+            {"label": "💎", "left": 280, "top": 12, "width": 24, "height": 18, "confidence": 99},
+        ]
+        with patch("app.ui_brain._capture_instance", return_value=("adb.exe", "serial", buffer.getvalue())), \
+             patch("app.ui_brain._ocr_scan", return_value=(regions, "Queen", "available")):
+            response = self.client.get(
+                "/api/vision-intelligence-v4/xray",
+                params={"instance_id": "vision-v4-xray-slot"},
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        payload = response.json()
+        self.assertEqual(payload["width"], 320)
+        self.assertEqual(payload["height"], 200)
+        boxes = {item["label"]: item for item in payload["boxes"]}
+        self.assertEqual(boxes["💎"]["kind"], "blocked")
+        self.assertIn(boxes["Queen"]["kind"], {"safe", "landmark", "unverified"})
 
     def test_static_html_and_javascript_responses_declare_utf8(self):
         from fastapi import FastAPI

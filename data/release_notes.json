@@ -2,6 +2,11 @@
   "version": 1,
   "cards": [
     {
+      "category": "SCREEN INTELLIGENCE & SAFETY",
+      "title": "Vision Intelligence 4.0 — Semantic Scenes, Safe Taps & Vision X-Ray",
+      "description": "A multi-signal semantic scene classifier combines OCR, structural screen zones and perceptual signatures to predict each tap's expected destination. CLAHE-normalized multi-scale edge pyramids match harvested templates across 0.75x–1.35x size changes. Tap targets use a 20% safe interior and 30px currency buffer; per-template Template / OCR / Landmark Anchor success rates improve future matching. Autonomous Popup Interception may dismiss only verified Close X / Cancel / Back controls under Resource Guardian approval, otherwise Traceback to Nest is attempted. Jungle Vision Relay adds a live Vision X-Ray overlay: emerald safe targets, solar-gold spatial landmarks and crimson blocked currency zones."
+    },
+    {
       "category": "SCREEN INTELLIGENCE & TACTICAL AWARENESS",
       "title": "Vision Intelligence 3.0 — Self-Healing Spatial Memory & Temporal Radar",
       "description": "Teach Mode and Vision 3.0 share resolution-matched spatial landmarks across the fleet and Brain Pack. A three-frame visual buffer distinguishes transitions from freeze/deadlock, verifies post-tap state changes, and allows one guarded retry only for safe navigation controls. Tactical Radar surfaces incoming threats to Resource Guardian and Fleet Command; board, pin and progress parsers expose dHash signatures and badge states in Jungle Vision Relay."

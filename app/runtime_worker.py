@@ -594,9 +594,11 @@ class DirectADBExecutor:
         from .vision_intelligence import VisionIntelligence
         from .resource_guardian import ResourceGuardian
         from .vision_intelligence_v3 import vision_v3
+        from .vision_intelligence_v4 import vision_intelligence_v4
         self.harvester = harvester or AutoHarvester()
         self.vision_intelligence = VisionIntelligence()
         self.vision_intelligence_v3 = vision_v3
+        self.vision_intelligence_v4 = vision_intelligence_v4
         self.resource_guardian = ResourceGuardian()
         self._resource_guardian_context = {}
         self._opportunistic_last: dict[tuple[str, str], float] = {}
@@ -664,9 +666,16 @@ class DirectADBExecutor:
                     "no tap was issued.",
                 )
             return None
+        for item in choices:
+            item["_vision_v4_match"] = self.vision_intelligence_v4.choose_match_method(
+                item,
+                str((inspection.get("vision_intelligence_v4") or {}).get("scene") or "unknown"),
+            )
         return max(
             choices,
             key=lambda item: (
+                float((item.get("_vision_v4_match") or {}).get("reliability") or 0.5),
+                float((item.get("_vision_v4_match") or {}).get("score") or 0),
                 float(item.get("template_score") or 0),
                 float(item.get("confidence") or 0),
             ),
@@ -869,6 +878,27 @@ class DirectADBExecutor:
             )
             inspection["screen_identification"] = identified
             inspection["vision_intelligence"] = analysis
+            v4_scene = self.vision_intelligence_v4.classify(
+                instance_id, inspection.get("image"), inspection.get("regions", []),
+                str(inspection.get("text") or ""),
+            )
+            self.vision_intelligence_v4.annotate_landmark_scores(
+                inspection.get("image"), inspection.get("regions", []),
+                brain.graph(), str(v4_scene.get("scene") or "unknown"),
+            )
+            inspection["vision_intelligence_v4"] = v4_scene
+            if (
+                v4_scene.get("scene") in {"modal_dialog", "reconnect_or_loading", "monetization_overlay"}
+                and float(v4_scene.get("confidence") or 0) >= 0.68
+            ):
+                overlay = analysis.setdefault("overlay", {})
+                overlay.update({
+                    "v4_interruption": str(v4_scene.get("scene")),
+                    "unexpected_popup": True,
+                    "blocked": True,
+                })
+                analysis["blocked"] = True
+                analysis["reason"] = "vision_v4_interruption:" + str(v4_scene.get("scene"))
         except Exception as exc:
             inspection["vision_intelligence"] = {
                 "screen_state": "unknown", "screen_confidence": 0.0,
@@ -1073,6 +1103,148 @@ class DirectADBExecutor:
         except Exception as exc:
             log.debug("UI Brain transition capture skipped for %s: %s", instance_id, exc)
 
+    def _intercept_v4_popup(
+        self,
+        instance_id: str,
+        routine_label: str,
+        adb_path: str,
+        adb_serial: str,
+        inspection: dict,
+        *,
+        expected_scene: str | None = None,
+        taps: list[dict] | None = None,
+    ) -> dict:
+        """Dismiss only verified safe popup controls, otherwise traceback to a clean nest."""
+        from .vision_intelligence_v4 import SCENE_NODE
+        v4 = inspection.get("vision_intelligence_v4") or {}
+        scene = str(v4.get("scene") or "unknown")
+        if scene not in {"modal_dialog", "reconnect_or_loading", "monetization_overlay"}:
+            return inspection
+
+        plan = self.vision_intelligence_v4.planned_transition(instance_id) or {}
+        target_scene = (
+            expected_scene
+            or plan.get("expected_scene")
+            or self.vision_intelligence_v4.last_stable_scene(instance_id)
+            or "nest_overview"
+        )
+        source_scene = str(plan.get("source_scene") or self.vision_intelligence_v4.last_stable_scene(instance_id) or "unknown")
+        record_execution_log(
+            instance_id, "Vision Intelligence 4.0", "WARN",
+            f"Autonomous Popup Interception: {scene} detected ({float(v4.get('confidence') or 0):.0%}); "
+            f"target scene={target_scene}. Only Close X / Cancel / Back can be considered.",
+        )
+
+        image = inspection.get("image")
+        regions = inspection.get("regions") or []
+        if image is not None:
+            candidates = self.vision_intelligence_v4.safe_dismiss_candidates(
+                regions, image.width, image.height,
+            )
+        else:
+            candidates = []
+        context = self._resource_guardian_context.get(instance_id) or {
+            "scope_id": f"instance:{instance_id}",
+            "routine_key": "vision_popup_interceptor",
+            "rules": safe_execution_rules({}), "options": {},
+        }
+        for candidate in candidates:
+            label = str(candidate.get("label") or "").strip()
+            # Evaluate the dismissal as a navigation-only action. The complete live
+            # frame remains available to V4's currency-buffer check, while the
+            # Guardian receives only the safe control to avoid classifying the
+            # popup's underlying offer text as the action being requested.
+            guardian_inspection = {
+                "image": image, "text": "", "regions": [dict(candidate)],
+            }
+            guardian = self.resource_guardian.evaluate_action(
+                instance_id=instance_id,
+                scope_id=str(context.get("scope_id") or f"instance:{instance_id}"),
+                routine_key="vision_popup_interceptor",
+                routine_label="Vision Intelligence 4.0 Popup Interceptor",
+                action_label=label,
+                screen_text="",
+                inspection=guardian_inspection,
+                rules=context.get("rules") or safe_execution_rules({}),
+                options=context.get("options") or {},
+            )
+            if not guardian.get("allowed"):
+                record_execution_log(
+                    instance_id, "Vision Intelligence 4.0", "WARN",
+                    f"Popup dismissal {label!r} was withheld by Resource Guardian: {guardian.get('reason')}.",
+                )
+                continue
+            safe = self.vision_intelligence_v4.safe_tap_point(
+                candidate, image.width, image.height, regions,
+                edge_inset=0.20, safety_buffer=30.0,
+            )
+            if not safe.get("safe"):
+                continue
+            x, y = int(safe["x"]), int(safe["y"])
+            self._tap(adb_path, adb_serial, x, y)
+            if taps is not None:
+                taps.append({
+                    "label": label, "x": x, "y": y,
+                    "x_pct": x / max(1, image.width),
+                    "y_pct": y / max(1, image.height),
+                    "confidence": float(candidate.get("confidence") or 0),
+                    "popup_interception": True,
+                })
+            self._sleep(0.45)
+            after = self._capture_inspection(instance_id, adb_path, adb_serial)
+            after_v4 = after.get("vision_intelligence_v4") or {}
+            verification = self.vision_intelligence_v4.verify_transition(
+                str(target_scene), str(after_v4.get("scene") or "unknown"),
+                source_scene, float(after_v4.get("confidence") or 0),
+            )
+            if not verification.get("unexpected"):
+                method = "OCR"
+                node = SCENE_NODE.get(scene, "unknown_popup")
+                self.vision_intelligence_v4.record_tap_outcome(node, candidate, method, True)
+                after["_v4_popup_intercepted"] = True
+                record_execution_log(
+                    instance_id, "Vision Intelligence 4.0", "SUCCESS",
+                    f"Autonomous Popup Interception cleared {scene} with {label}; "
+                    f"verified scene={after_v4.get('scene')} ({float(after_v4.get('confidence') or 0):.0%}).",
+                )
+                return after
+            if after_v4.get("scene") in {"modal_dialog", "reconnect_or_loading", "monetization_overlay"}:
+                # Do not cycle through several adjacent close/cancel boxes. One
+                # verified dismissal attempt is the limit for this interruption.
+                break
+
+        record_execution_log(
+            instance_id, "Vision Intelligence 4.0", "WARN",
+            "No safe dismissal produced the predicted scene; invoking Traceback to Nest recovery.",
+        )
+        try:
+            from .ui_brain import traceback_to_nest
+            recovery = traceback_to_nest(instance_id, max_hops=5)
+        except Exception as exc:
+            recovery = {"recovered": False, "reason": str(exc)[:180]}
+        if recovery.get("recovered"):
+            restored = self._capture_inspection(instance_id, adb_path, adb_serial)
+            restored_v4 = restored.get("vision_intelligence_v4") or {}
+            restored_node = (restored.get("screen_identification") or {}).get("node_id")
+            restored_confidence = float(restored_v4.get("confidence") or 0)
+            verified_nest = (
+                restored_v4.get("scene") == "nest_overview" and restored_confidence >= 0.55
+            ) or (
+                restored_node == "nest_hud"
+                and float((restored.get("screen_identification") or {}).get("confidence") or 0) >= 55
+            )
+            if verified_nest:
+                restored["_v4_recovered_to_nest"] = True
+                record_execution_log(
+                    instance_id, "Vision Intelligence 4.0", "SUCCESS",
+                    "Traceback to Nest recovered and verified the nest overview after an interruption.",
+                )
+                return restored
+        raise RuntimeError(
+            "Vision Intelligence 4.0: popup/reconnect interruption could not be safely dismissed "
+            "or verified at the nest; the routine was stopped."
+        )
+
     def _brain_preflight(self, instance_id: str, adb_path: str, adb_serial: str, routine_key: str) -> None:
         """Recover unexpected/unknown menus before handing control to a routine."""
         # These routines use purpose-built OCR state machines for their
@@ -1112,6 +1284,10 @@ class DirectADBExecutor:
             "pheromone": {"nest_hud", "scout_post", "world_map"},
         }.get(routine_key, {"nest_hud"})
         inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
+        inspection = self._intercept_v4_popup(
+            instance_id, CATALOG[routine_key][0], adb_path, adb_serial, inspection,
+            expected_scene="nest_overview",
+        )
         identified = brain.classify(inspection["image"], inspection["regions"])
         node = identified["node_id"]
         if special_state_machine:
@@ -1171,7 +1347,9 @@ class DirectADBExecutor:
         taps: list[dict],
         stop_event: threading.Event | None = None,
         require_transition: bool = True,
+        expected_scene: str | None = None,
     ) -> dict:
+        from .vision_intelligence_v4 import SCENE_NODE
         if stop_event is not None and stop_event.is_set():
             raise RuntimeError("Direct execution stopped by operator.")
         region_label = str(region.get("label") or "")
@@ -1245,26 +1423,53 @@ class DirectADBExecutor:
         )
         if not defensive_shield_path:
             self._guard_incoming_attack(instance_id, image)
+        source_v4 = inspection.get("vision_intelligence_v4") or {}
+        source_scene = str(source_v4.get("scene") or "unknown")
+        expected_v4_scene = self.vision_intelligence_v4.expected_scene_for_action(
+            region_label, source_scene, explicit=expected_scene,
+        )
+        self.vision_intelligence_v4.record_planned_transition(
+            instance_id, region_label, source_scene, expected_v4_scene,
+        )
         anchor = normalized_anchor(region, image.width, image.height)
         if anchor is None:
             raise RuntimeError("OCR target had no valid normalized tap anchor.")
-        x, y = anchor_to_pixel(anchor, image.width, image.height)
-        x = max(0, min(image.width - 1, x + self._random.randint(-3, 3)))
-        y = max(0, min(image.height - 1, y + self._random.randint(-3, 3)))
+        method_choice = self.vision_intelligence_v4.choose_match_method(region, source_scene)
+        tap_region = self.vision_intelligence_v4.target_region_for_method(
+            region, str(method_choice.get("method") or "OCR"), image.width, image.height,
+        )
+        safe_point = self.vision_intelligence_v4.safe_tap_point(
+            tap_region, image.width, image.height, inspection.get("regions", []),
+            edge_inset=0.20, safety_buffer=30.0,
+        )
+        if not safe_point.get("safe"):
+            raise RuntimeError(
+                "Vision Intelligence 4.0 withheld the tap: "
+                + str(safe_point.get("reason") or "safe interior target unavailable")
+            )
+        x, y = int(safe_point["x"]), int(safe_point["y"])
+        region["_vision_v4_match"] = method_choice
         self.vision_intelligence_v3.arm_watchdog(instance_id)
         self._tap(adb_path, adb_serial, x, y)
+        safe_x_pct = x / max(1, image.width)
+        safe_y_pct = y / max(1, image.height)
         taps.append({
             "label": str(region.get("label") or ""),
             "x": x,
             "y": y,
-            "x_pct": anchor["x_pct"],
-            "y_pct": anchor["y_pct"],
+            "x_pct": safe_x_pct,
+            "y_pct": safe_y_pct,
             "confidence": float(region.get("confidence") or 0),
+            "match_method": method_choice.get("method"),
+            "expected_scene": expected_v4_scene,
+            "safe_inset": 0.20,
+            "safety_buffer_px": 30,
         })
         record_execution_log(
             instance_id, routine_label, "INFO",
-            f"OCR-confirmed tap: {region.get('label')} at normalized "
-            f"({anchor['x_pct']:.4f}, {anchor['y_pct']:.4f}).",
+            f"Vision 4.0 verified tap candidate: {region.get('label')} at safe interior "
+            f"({safe_point.get('x_float'):.2f}, {safe_point.get('y_float'):.2f}); "
+            f"method={method_choice.get('method')}, expected scene={expected_v4_scene}.",
         )
         self._sleep(0.45)
         after = self._capture_inspection(instance_id, adb_path, adb_serial)
@@ -1281,6 +1486,43 @@ class DirectADBExecutor:
             verification.get("verified")
             or after.get("fingerprint") != inspection.get("fingerprint")
         )
+        after_v4 = after.get("vision_intelligence_v4") or {}
+        v4_transition = self.vision_intelligence_v4.verify_transition(
+            expected_v4_scene, str(after_v4.get("scene") or "unknown"),
+            source_scene, float(after_v4.get("confidence") or 0),
+        )
+        if v4_transition.get("interruption"):
+            after = self._intercept_v4_popup(
+                instance_id, routine_label, adb_path, adb_serial, after,
+                expected_scene=expected_v4_scene, taps=taps,
+            )
+            after_v4 = after.get("vision_intelligence_v4") or {}
+            v4_transition = self.vision_intelligence_v4.verify_transition(
+                expected_v4_scene, str(after_v4.get("scene") or "unknown"),
+                source_scene, float(after_v4.get("confidence") or 0),
+            )
+        if v4_transition.get("unexpected"):
+            self.vision_intelligence_v4.record_tap_outcome(
+                SCENE_NODE.get(source_scene, "unknown"), region,
+                str(method_choice.get("method") or "OCR"), False,
+            )
+            try:
+                from .ui_brain import traceback_to_nest
+                recovery = traceback_to_nest(instance_id, max_hops=5)
+            except Exception as exc:
+                recovery = {"recovered": False, "reason": str(exc)[:180]}
+            if recovery.get("recovered"):
+                record_execution_log(
+                    instance_id, "Vision Intelligence 4.0", "WARN",
+                    f"Unexpected scene after {region_label}: expected {expected_v4_scene}, "
+                    f"observed {after_v4.get('scene')}; Traceback to Nest was attempted.",
+                )
+            self.vision_intelligence_v3.disarm_watchdog(instance_id)
+            raise RuntimeError(
+                f"Vision Intelligence 4.0: unexpected destination scene after {region_label}; "
+                f"expected={expected_v4_scene}, actual={after_v4.get('scene')}. "
+                "Routine stopped rather than continuing on an unpredicted screen."
+            )
         if require_transition and not changed:
             retry_region = self._best_region(after, (region_label,)) if not (
                 (after.get("vision_intelligence") or {}).get("blocked")
@@ -1309,18 +1551,59 @@ class DirectADBExecutor:
             )
             if retry_safe:
                 retry_anchor = normalized_anchor(retry_region, after["image"].width, after["image"].height)
-                if retry_anchor is not None:
-                    retry_x, retry_y = anchor_to_pixel(retry_anchor, after["image"].width, after["image"].height)
+                retry_method_choice = self.vision_intelligence_v4.choose_match_method(
+                    retry_region, str((after.get("vision_intelligence_v4") or {}).get("scene") or source_scene),
+                )
+                retry_tap_region = self.vision_intelligence_v4.target_region_for_method(
+                    retry_region, str(retry_method_choice.get("method") or "OCR"),
+                    after["image"].width, after["image"].height,
+                )
+                retry_safe_point = self.vision_intelligence_v4.safe_tap_point(
+                    retry_tap_region, after["image"].width, after["image"].height,
+                    after.get("regions", []), edge_inset=0.20, safety_buffer=30.0,
+                )
+                if retry_anchor is not None and retry_safe_point.get("safe"):
+                    retry_x, retry_y = int(retry_safe_point["x"]), int(retry_safe_point["y"])
                     self.vision_intelligence_v3.arm_watchdog(instance_id)
                     self._tap(adb_path, adb_serial, retry_x, retry_y)
                     taps.append({
                         "label": region_label, "x": retry_x, "y": retry_y,
-                        "x_pct": retry_anchor["x_pct"], "y_pct": retry_anchor["y_pct"],
+                        "x_pct": retry_x / max(1, after["image"].width),
+                        "y_pct": retry_y / max(1, after["image"].height),
                         "confidence": float(retry_region.get("confidence") or 0),
+                        "match_method": retry_method_choice.get("method"),
+                        "safe_inset": 0.20, "safety_buffer_px": 30,
                         "retry": True,
                     })
+                    method_choice = retry_method_choice
+                    retry_region["_vision_v4_match"] = retry_method_choice
                     self._sleep(0.45)
                     retried = self._capture_inspection(instance_id, adb_path, adb_serial)
+                    retried_v4 = retried.get("vision_intelligence_v4") or {}
+                    retry_transition = self.vision_intelligence_v4.verify_transition(
+                        expected_v4_scene, str(retried_v4.get("scene") or "unknown"),
+                        source_scene, float(retried_v4.get("confidence") or 0),
+                    )
+                    if retry_transition.get("interruption"):
+                        retried = self._intercept_v4_popup(
+                            instance_id, routine_label, adb_path, adb_serial, retried,
+                            expected_scene=expected_v4_scene, taps=taps,
+                        )
+                        retried_v4 = retried.get("vision_intelligence_v4") or {}
+                        retry_transition = self.vision_intelligence_v4.verify_transition(
+                            expected_v4_scene, str(retried_v4.get("scene") or "unknown"),
+                            source_scene, float(retried_v4.get("confidence") or 0),
+                        )
+                    if retry_transition.get("unexpected"):
+                        self.vision_intelligence_v4.record_tap_outcome(
+                            SCENE_NODE.get(source_scene, "unknown"), retry_region,
+                            str(method_choice.get("method") or "OCR"), False,
+                        )
+                        self.vision_intelligence_v3.disarm_watchdog(instance_id)
+                        raise RuntimeError(
+                            f"Vision Intelligence 4.0: retry landed on unexpected scene "
+                            f"{retried_v4.get('scene')} instead of {expected_v4_scene}."
+                        )
                     second_verification = self.vision_intelligence_v3.verify_post_tap(
                         image, retried.get("image"),
                         overlay_blocked=bool((retried.get("vision_intelligence") or {}).get("overlay", {}).get("blocked")),
@@ -1338,7 +1621,11 @@ class DirectADBExecutor:
                         )
                 else:
                     self.vision_intelligence_v3.disarm_watchdog(instance_id)
-                    raise RuntimeError("Vision Intelligence 3.0: refined retry anchor could not be verified.")
+                    reason = (retry_safe_point.get("reason") if retry_anchor is not None else "retry_anchor_unavailable")
+                    raise RuntimeError(
+                        "Vision Intelligence 4.0: refined retry target failed the safe-interior / "
+                        f"30px currency buffer check ({reason})."
+                    )
             else:
                 self.vision_intelligence_v3.disarm_watchdog(instance_id)
                 raise RuntimeError(
@@ -1347,11 +1634,15 @@ class DirectADBExecutor:
                 )
         self._record_brain_transition(
             instance_id, inspection, after, region_label,
-            anchor.get("x_pct"), anchor.get("y_pct"),
+            safe_x_pct, safe_y_pct,
         )
         self.vision_intelligence_v3.record_verified_action(
             instance_id, region_label,
             str((after.get("vision_intelligence") or {}).get("screen_state") or ""),
+        )
+        self.vision_intelligence_v4.record_tap_outcome(
+            SCENE_NODE.get(source_scene, "unknown"), region,
+            str(method_choice.get("method") or "OCR"), True,
         )
         return after
 

@@ -374,9 +374,13 @@ class AutoHarvesterTests(unittest.TestCase):
             self.assertEqual(saved["buttons"][0]["screen_bucket"], saved["screen_bucket"])
             self.assertEqual(harvester.gallery()["button_count"], 1)
             image = Image.new("RGB", (960, 540), (30, 40, 55))
-            self.assertIsNotNone(harvester._template_score(
+            score = harvester._template_score(
                 "a-different-emulator", image, regions[0],
-            ))
+            )
+            self.assertIsNotNone(score)
+            self.assertEqual(regions[0]["template_method"], "CLAHE edge pyramid")
+            self.assertTrue(regions[0]["template_file"])
+            self.assertIn(regions[0]["template_scale"], (0.75, 0.85, 0.95, 1.0, 1.1, 1.2, 1.35))
 
     def test_exploration_never_taps_a_target_overlapping_diamond_or_purchase_controls(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -483,6 +487,30 @@ class AutoHarvesterTests(unittest.TestCase):
                 args = tap.call_args.args
                 self.assertEqual(args[:3], ("adb.exe", "127.0.0.1:5555", "tap"))
                 self.assertGreater(int(args[4]), 0)
+
+    def test_building_go_exploration_uses_safe_interior_and_verifies_expected_scene(self):
+        image = Image.new("RGB", (960, 540), (18, 22, 30))
+        regions = [
+            {"label": "Build", "left": 18, "top": 160, "width": 65, "height": 26, "confidence": 97},
+            {"label": "Melee Soldier Habitat", "left": 80, "top": 220, "width": 210, "height": 28, "confidence": 96},
+            {"label": "Go", "left": 780, "top": 220, "width": 60, "height": 28, "confidence": 98},
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            harvester = AutoHarvester(Path(folder))
+            with patch.object(harvester, "_capture_png", return_value=png_bytes()), patch.object(
+                harvester, "_ocr_scan", return_value=(regions, "Build Melee Soldier Habitat Go", "available"),
+            ), patch.object(harvester, "_send_adb_input") as tap:
+                self.assertTrue(harvester._tap_explore_target(
+                    "adb.exe", "127.0.0.1:5555", image, regions, "Melee Soldier Habitat",
+                ))
+            tap.assert_called_once()
+            call = tap.call_args.args
+            self.assertEqual(call[:3], ("adb.exe", "127.0.0.1:5555", "tap"))
+            x, y = int(call[3]), int(call[4])
+            self.assertGreaterEqual(x, 792)
+            self.assertLessEqual(x, 828)
+            self.assertGreaterEqual(y, 226)
+            self.assertLessEqual(y, 242)
 
     def test_standard_alliance_shop_navigation_ignores_remote_hud_monetization_terms(self):
         image = Image.new("RGB", (960, 540), (18, 22, 30))

@@ -185,6 +185,8 @@ class UIBrain:
         self._nodes: dict[str, dict[str, Any]] = {}
         self._edges: list[dict[str, Any]] = []
         self._learned_actions: list[dict[str, Any]] = []
+        self._tap_reliability: dict[str, Any] = {}
+        self._vision_intelligence_v4_schema = 0
         self._create_tables()
         self._load()
 
@@ -218,6 +220,9 @@ class UIBrain:
         except (OSError, ValueError, TypeError):
             payload = None
         if isinstance(payload, dict) and payload.get("version") == 1:
+            reliability = payload.get("tap_reliability") or {}
+            self._tap_reliability = dict(reliability) if isinstance(reliability, dict) else {}
+            self._vision_intelligence_v4_schema = int(payload.get("vision_intelligence_v4_schema") or 0)
             nodes = payload.get("nodes", {})
             edges = payload.get("edges", [])
             if isinstance(nodes, dict):
@@ -256,10 +261,40 @@ class UIBrain:
             self._persist()
 
     def _persist(self) -> None:
+        # Vision 4.0 updates tap_reliability independently from the UI Brain's
+        # node/edge writer. Preserve the latest file-backed history so a later
+        # screen graph save cannot erase Template/OCR/Landmark success rates.
+        disk_reliability: dict[str, Any] = {}
+        disk_v4_schema = 0
+        disk_landmark_schema = None
+        disk_resolution_policy = None
+        try:
+            if self.graph_path.exists():
+                latest = json.loads(self.graph_path.read_text(encoding="utf-8"))
+                if isinstance(latest, dict):
+                    value = latest.get("tap_reliability") or {}
+                    if isinstance(value, dict):
+                        disk_reliability = value
+                    disk_v4_schema = int(latest.get("vision_intelligence_v4_schema") or 0)
+                    disk_landmark_schema = latest.get("landmark_schema")
+                    disk_resolution_policy = latest.get("cross_fleet_resolution_policy")
+        except (OSError, ValueError, TypeError):
+            pass
+        self._tap_reliability = disk_reliability
+        self._vision_intelligence_v4_schema = max(
+            self._vision_intelligence_v4_schema, disk_v4_schema,
+        )
         payload = {
             "version": 1, "updated_at": _utc_now(), "nodes": self._nodes,
             "edges": self._edges, "learned_actions": self._learned_actions,
+            "tap_reliability": self._tap_reliability,
         }
+        if self._vision_intelligence_v4_schema:
+            payload["vision_intelligence_v4_schema"] = self._vision_intelligence_v4_schema
+        if disk_landmark_schema is not None:
+            payload["landmark_schema"] = disk_landmark_schema
+        if disk_resolution_policy is not None:
+            payload["cross_fleet_resolution_policy"] = disk_resolution_policy
         data = json.dumps(payload, ensure_ascii=False, indent=2)
         self.graph_path.parent.mkdir(parents=True, exist_ok=True)
         if self.graph_path.is_symlink():
@@ -309,6 +344,8 @@ class UIBrain:
                 "edges": edges, "node_count": len(self._nodes), "edge_count": len(edges),
                 "learned_actions": [dict(item) for item in self._learned_actions],
                 "learned_action_count": len(self._learned_actions),
+                "tap_reliability": dict(self._tap_reliability),
+                "vision_intelligence_v4_schema": self._vision_intelligence_v4_schema,
                 "graph_path": str(self.graph_path),
             }
 

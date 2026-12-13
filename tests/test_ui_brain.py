@@ -55,6 +55,40 @@ class UIBrainTests(unittest.TestCase):
         payload = json.loads(self.graph.graph_path.read_text(encoding="utf-8"))
         self.assertIn("nest_hud", payload["nodes"])
 
+    def test_vision_v4_tap_reliability_survives_ui_brain_node_updates(self):
+        payload = {
+            "version": 1,
+            "nodes": {},
+            "edges": [],
+            "learned_actions": [],
+            "vision_intelligence_v4_schema": 1,
+            "landmark_schema": 1,
+            "cross_fleet_resolution_policy": "aspect_ratio_matched_normalized_geometry",
+            "tap_reliability": {
+                "nest_hud|more|more_template.png": {
+                    "Template": {
+                        "attempts": 8, "successes": 7, "failures": 1,
+                        "success_rate": 0.875,
+                    }
+                }
+            },
+        }
+        self.graph.graph_path.write_text(json.dumps(payload), encoding="utf-8")
+        self.graph.record_node(
+            "nest_hud", "0123456789abcdef", 0.92,
+            ["queen", "alliance"], 960, 540,
+        )
+        saved = json.loads(self.graph.graph_path.read_text(encoding="utf-8"))
+        self.assertEqual(saved["vision_intelligence_v4_schema"], 1)
+        self.assertEqual(saved["landmark_schema"], 1)
+        self.assertEqual(saved["cross_fleet_resolution_policy"], "aspect_ratio_matched_normalized_geometry")
+        self.assertEqual(
+            saved["tap_reliability"]["nest_hud|more|more_template.png"]["Template"]["attempts"],
+            8,
+        )
+        reloaded = UIBrain(self.graph.graph_path, self.graph.db_path)
+        self.assertIn("nest_hud|more|more_template.png", reloaded.graph()["tap_reliability"])
+
     def test_taught_action_persists_normalized_anchor_and_screen_node(self):
         action = self.graph.record_taught_action({
             "label": "Collect Larvae",
