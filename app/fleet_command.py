@@ -116,9 +116,14 @@ def fleet_status() -> dict[str, Any]:
 
     active_workers = set(direct_runtime_manager.active_instances())
     rotation = rotation_scheduler.status()
-    rotation_slots = {
-        str(slot.get("instance_id")) for slot in rotation.get("slots", [])
+    rotation_by_instance = {
+        str(slot.get("instance_id")): slot
+        for slot in rotation.get("slots", [])
         if slot.get("instance_id") and rotation.get("active")
+    }
+    rotation_slots = {
+        key for key, slot in rotation_by_instance.items()
+        if slot.get("state") == "running"
     }
     current = datetime.now(timezone.utc)
     with connect() as db:
@@ -161,13 +166,15 @@ def fleet_status() -> dict[str, Any]:
             )
             worker_running = instance_id in active_workers or instance_id in rotation_slots
             available_at = _parse_time(task["available_at"]) if task else None
+            rotation_slot = rotation_by_instance.get(instance_id)
+            rotation_state = str(rotation_slot.get("state") or "").casefold() if rotation_slot else ""
             if row["status"] != "online":
                 status = "Idle"
             elif worker_running:
                 status = "Running"
-            elif not row["bot_enabled"]:
+            elif rotation_state == "paused" or not row["bot_enabled"]:
                 status = "Paused"
-            elif task and task["status"] == "queued" and available_at and available_at > current:
+            elif rotation_state == "cooldown" or (task and task["status"] == "queued" and available_at and available_at > current):
                 status = "Cooldown"
             else:
                 status = "Idle"
@@ -233,21 +240,35 @@ def api_fleet_status():
 @router.post("/api/fleet/{instance_id}/pause")
 def pause_fleet_instance(instance_id: str):
     from .main import stop_instance_bot
+    from .rotation_scheduler import rotation_scheduler
+    if rotation_scheduler.manages_instance(instance_id):
+        try:
+            result = rotation_scheduler.pause_instance(instance_id)
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return {"instance_id": instance_id, "status": "Paused", "rotation": True, "result": result}
     try:
         result = stop_instance_bot(instance_id)
     except HTTPException:
         raise
-    return {"instance_id": instance_id, "status": "Paused", "result": result}
+    return {"instance_id": instance_id, "status": "Paused", "rotation": False, "result": result}
 
 
 @router.post("/api/fleet/{instance_id}/resume")
 def resume_fleet_instance(instance_id: str):
     from .main import start_instance_bot
+    from .rotation_scheduler import rotation_scheduler
+    if rotation_scheduler.manages_instance(instance_id):
+        try:
+            result = rotation_scheduler.resume_instance(instance_id)
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return {"instance_id": instance_id, "status": "Running", "rotation": True, "result": result}
     try:
         result = start_instance_bot(instance_id)
     except HTTPException:
         raise
-    return {"instance_id": instance_id, "status": result.get("status", "Running"), "result": result}
+    return {"instance_id": instance_id, "status": result.get("status", "Running"), "rotation": False, "result": result}
 
 
 @router.post("/api/fleet/emergency-pause")
