@@ -1321,7 +1321,10 @@ class AutoHarvester:
             expected_scene, str(after_scene.get("scene") or "unknown"),
             source_scene, float(after_scene.get("confidence") or 0),
         )
-        if transition.get("interruption") or transition.get("unexpected"):
+        if transition.get("interruption") or (
+            transition.get("unexpected")
+            and (require_transition or not transition.get("uncertain"))
+        ):
             message = (
                 f"Auto-Explore stopped after {label}: expected {expected_scene}, "
                 f"observed {after_scene.get('scene')}; no further tap was issued."
