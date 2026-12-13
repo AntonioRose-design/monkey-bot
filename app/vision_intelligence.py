@@ -66,7 +66,8 @@ _SYSTEM_DIALOG = re.compile(
 )
 _UNEXPECTED_POPUP = re.compile(
     r"\b(?:connection\s+lost|network\s+error|reconnect|maintenance|server\s+notice|"
-    r"unexpected\s+error|session\s+expired|tap\s+to\s+continue|try\s+again)\b",
+    r"unexpected\s+error|session\s+expired|tap\s+to\s+continue|try\s+again|"
+    r"svip\s+privilege\s+card|privilege\s+card|exclusive\s+svip)\b",
     re.IGNORECASE,
 )
 _ACTION_WORDS = re.compile(r"\b(?:go|start|claim|attack|march|explore|upgrade|use|search|send|transport|fight)\b", re.I)
@@ -211,6 +212,11 @@ class VisionIntelligence:
         brain_state = str((brained or {}).get("node_id") or "unknown")
         brain_conf = _confidence((brained or {}).get("confidence"))
         candidates: list[dict[str, Any]] = []
+        frame_template_scores = [
+            _confidence(region.get("template_score"))
+            for region in regions if region.get("template_score") is not None
+        ]
+        frame_template_score = max(frame_template_scores, default=0.0)
         states = dict(SCREEN_ANCHORS)
         for node_id, node in graph_nodes.items():
             anchors = node.get("anchors") or node.get("screen_anchors")
@@ -244,7 +250,9 @@ class VisionIntelligence:
                 quality = sum(anchor_confidences) / max(1, len(anchor_confidences))
                 ocr_score = min(0.98, 0.48 + 0.15 * len(matched_anchors)) * (0.72 + 0.28 * quality)
 
-            template_score = max(template_scores, default=0.0)
+            # A harvested button crop can support the screen identity even
+            # when its label is a control rather than one of the screen anchors.
+            template_score = max(template_scores, default=(frame_template_score if matched_anchors else 0.0))
             brain_score = brain_conf if brain_state == node_id else 0.0
             graph_node = graph_nodes.get(node_id, {})
             graph_score = 0.86 if matched_anchors and (
