@@ -1,4 +1,7 @@
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 from PIL import Image, ImageDraw
 
@@ -88,6 +91,118 @@ class CharacterOCRTests(unittest.TestCase):
         }
         with self.assertRaisesRegex(RuntimeError, "expected one unambiguous OCR control"):
             switcher._exact_line(inspection, ("Switch", "Confirm"))
+
+    def test_manage_char_matches_single_line_ocr_variants(self):
+        switcher = CharacterSwitcher(sleeper=lambda _seconds: None)
+        image = Image.new("RGB", (800, 600), (10, 12, 18))
+        for label in ("Manage Char.", "Manage Char", "Manage Characters"):
+            with self.subTest(label=label):
+                result = switcher._manage_char_ocr_region({
+                    "image": image,
+                    "lines": [{"text": label, "confidence": 96, "left": 300,
+                               "top": 240, "width": 160, "height": 24}],
+                })
+                self.assertIsNotNone(result)
+                self.assertEqual(result["left"], 300)
+
+    def test_manage_char_matches_partial_manage_and_char_or_character_tokens(self):
+        switcher = CharacterSwitcher(sleeper=lambda _seconds: None)
+        image = Image.new("RGB", (800, 600), (10, 12, 18))
+        for second in ("Char", "Character"):
+            with self.subTest(second=second):
+                result = switcher._manage_char_ocr_region({
+                    "image": image,
+                    "lines": [
+                        {"text": "Manage", "confidence": 96, "left": 300,
+                         "top": 240, "width": 75, "height": 22},
+                        {"text": second, "confidence": 94, "left": 379,
+                         "top": 241, "width": 70, "height": 22},
+                    ],
+                })
+                self.assertEqual(result["text"], "Manage " + second)
+                self.assertEqual(result["left"], 300)
+                self.assertGreaterEqual(result["confidence"], 94)
+
+    def test_manage_char_partial_tokens_must_be_spatially_related(self):
+        switcher = CharacterSwitcher(sleeper=lambda _seconds: None)
+        image = Image.new("RGB", (800, 600), (10, 12, 18))
+        result = switcher._manage_char_ocr_region({
+            "image": image,
+            "lines": [
+                {"text": "Manage", "confidence": 96, "left": 50,
+                 "top": 100, "width": 75, "height": 22},
+                {"text": "Char", "confidence": 96, "left": 620,
+                 "top": 460, "width": 50, "height": 22},
+            ],
+        })
+        self.assertIsNone(result)
+
+    def test_harvested_manage_char_template_fallback_uses_settings_header_anchor(self):
+        with tempfile.TemporaryDirectory() as folder:
+            template_dir = Path(folder)
+            Image.new("RGB", (64, 64), (120, 120, 120)).save(
+                template_dir / "screen_manage_char_123456789abc.png",
+            )
+            image = Image.new("RGB", (600, 900), (18, 22, 30))
+            scorer = lambda _image, region, _templates: (
+                0.95 if region["width"] == 124 and region["left"] == 38
+                and 250 <= region["top"] <= 300 else 0.1
+            )
+            switcher = CharacterSwitcher(
+                sleeper=lambda _seconds: None,
+                template_dir=template_dir,
+                template_scorer=scorer,
+            )
+            inspection = {
+                "image": image,
+                "lines": [{"text": "Settings", "confidence": 98, "left": 240,
+                           "top": 28, "width": 120, "height": 28}],
+            }
+            result = switcher._manage_char_template_region(inspection)
+            self.assertIsNotNone(result)
+            self.assertEqual(result["label"], "Manage Char.")
+            self.assertEqual(result["confidence"], 95.0)
+            self.assertGreater(result["top"], inspection["lines"][0]["top"])
+
+    def test_harvested_manage_char_template_requires_settings_anchor(self):
+        with tempfile.TemporaryDirectory() as folder:
+            template_dir = Path(folder)
+            Image.new("RGB", (64, 64), (120, 120, 120)).save(
+                template_dir / "screen_manage_char_123456789abc.png",
+            )
+            switcher = CharacterSwitcher(
+                sleeper=lambda _seconds: None,
+                template_dir=template_dir,
+                template_scorer=lambda *_args: 0.99,
+            )
+            self.assertIsNone(switcher._manage_char_template_region({
+                "image": Image.new("RGB", (600, 900), "black"), "lines": [],
+            }))
+
+    def test_more_and_settings_navigation_each_waits_one_second(self):
+        switcher = CharacterSwitcher(sleeper=lambda _seconds: None)
+        image = Image.new("RGB", (480, 720), "black")
+        hud = {"image": image, "lines": [
+            {"text": "More", "confidence": 98, "left": 400, "top": 600, "width": 40, "height": 20},
+            {"text": "Alliance", "confidence": 96, "left": 300, "top": 600, "width": 70, "height": 20},
+        ]}
+        more_open = {"image": image, "lines": [
+            {"text": "Settings", "confidence": 96, "left": 200, "top": 280, "width": 80, "height": 20},
+        ]}
+        settings_open = {"image": image, "lines": [
+            {"text": "Manage Char.", "confidence": 94, "left": 170, "top": 260, "width": 120, "height": 24},
+        ]}
+        character_list = {"image": image, "lines": [
+            {"text": "Queen Level 42", "confidence": 96, "left": 170, "top": 210, "width": 140, "height": 24},
+            {"text": "New Character", "confidence": 96, "left": 160, "top": 640, "width": 150, "height": 24},
+        ]}
+        with patch.object(switcher, "_capture", return_value=hud), patch.object(
+            switcher, "_tap_line", side_effect=[more_open, settings_open, character_list],
+        ) as tap:
+            result = switcher._open_manage_characters("adb", "emulator-5554")
+        self.assertIs(result, character_list)
+        self.assertEqual(tap.call_args_list[0].kwargs["settle_seconds"], 1.0)
+        self.assertEqual(tap.call_args_list[1].kwargs["settle_seconds"], 1.0)
 
     def test_ambiguous_navigation_control_is_rejected(self):
         switcher = CharacterSwitcher(sleeper=lambda _seconds: None)

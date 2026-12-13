@@ -52,7 +52,7 @@ main{padding:13px;max-width:2100px;margin:0 auto}
 .kpi small{display:block;color:var(--muted);font-size:9px}
 .kpi strong{display:block;font-size:18px;line-height:1.25;color:var(--gold);font-variant-numeric:tabular-nums}
 .fleet-list{display:grid;gap:7px;max-height:calc(100vh - 285px);overflow:auto;padding-right:2px}
-.fleet-card{border:1px solid #293344;background:#0b1018;border-radius:9px;padding:9px;display:grid;gap:7px;cursor:pointer}
+.fleet-card{border:1px solid #293344;background:#0b1018;border-radius:9px;padding:9px;display:grid;gap:7px;cursor:pointer;overflow:visible;height:auto;box-sizing:border-box;min-width:0}
 .fleet-card.selected{border-color:rgba(250,204,21,.8);box-shadow:inset 0 0 0 1px rgba(250,204,21,.12),0 0 20px rgba(250,204,21,.05)}
 .fleet-note{font-size:9px;line-height:1.45;color:#fed7aa;border:1px solid rgba(251,146,60,.25);background:rgba(251,146,60,.055);border-radius:7px;padding:6px 7px;overflow-wrap:anywhere}
 .fleet-top{display:flex;align-items:flex-start;gap:7px}
@@ -87,7 +87,7 @@ main{padding:13px;max-width:2100px;margin:0 auto}
 .character-roster-head .character-expand{font-size:9px;padding:4px 7px;border:1px solid #303a4c;border-radius:6px;color:#cbd5e1;cursor:pointer;list-style:none}
 .character-roster-head .character-expand::-webkit-details-marker{display:none}
 .character-roster-head details[open] .character-expand{color:#facc15;border-color:rgba(250,204,21,.45)}
-.character-roster-content{position:absolute;right:0;top:calc(100% + 6px);z-index:12;width:min(420px,calc(100vw - 52px));padding:8px;border:1px solid #394458;border-radius:9px;background:#0a0e15;box-shadow:0 16px 35px rgba(0,0,0,.55)}
+.character-roster-content{position:relative;right:auto;top:auto;z-index:12;width:100%;height:auto;box-sizing:border-box;padding:10px;border:1px solid #394458;border-radius:9px;background:#0a0e15;box-shadow:0 16px 35px rgba(0,0,0,.55);min-width:0}
 .character-roster-content .character-tools{padding:0 0 7px}
 .character-roster-content .character-list{max-height:320px;padding:0}
 .character-roster-head{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;border:1px solid rgba(250,204,21,.2);background:#0a0e15;border-radius:8px;padding:6px 8px}
@@ -97,7 +97,7 @@ main{padding:13px;max-width:2100px;margin:0 auto}
 .character-roster-head .character-expand{font-size:9px;padding:4px 7px;border:1px solid #303a4c;border-radius:6px;color:#cbd5e1;cursor:pointer;list-style:none}
 .character-roster-head .character-expand::-webkit-details-marker{display:none}
 .character-roster-head details[open] .character-expand{color:#facc15;border-color:rgba(250,204,21,.45)}
-.character-roster-content{position:absolute;right:0;top:calc(100% + 6px);z-index:12;width:min(420px,calc(100vw - 52px));padding:8px;border:1px solid #394458;border-radius:9px;background:#0a0e15;box-shadow:0 16px 35px rgba(0,0,0,.55)}
+.character-roster-content{position:relative;right:auto;top:auto;z-index:12;width:100%;height:auto;box-sizing:border-box;padding:10px;border:1px solid #394458;border-radius:9px;background:#0a0e15;box-shadow:0 16px 35px rgba(0,0,0,.55);min-width:0}
 .character-roster-content .character-tools{padding:0 0 7px}
 .character-roster-content .character-list{max-height:320px;padding:0}
 .building-selector{grid-column:1/-1;display:grid;gap:11px;padding:12px;border:1px solid rgba(250,204,21,.22);border-radius:10px;background:linear-gradient(155deg,rgba(26,24,17,.74),rgba(7,11,17,.95))}

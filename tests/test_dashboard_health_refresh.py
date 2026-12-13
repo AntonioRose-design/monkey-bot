@@ -37,6 +37,17 @@ class DashboardHealthRefreshTests(unittest.TestCase):
         self.assertIn("Direct routine automation remains available for LDPlayer slots only", html)
         self.assertIn("Auto-Capture & Learn is currently supported for LDPlayer slots only", html)
 
+    def test_expanded_character_drawer_stays_inside_fleet_card(self):
+        html = (Path(__file__).parents[1] / "app" / "static" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("overflow:visible;height:auto;box-sizing:border-box;min-width:0", html)
+        self.assertIn(
+            ".character-roster-content{position:relative;right:auto;top:auto;z-index:12;width:100%;height:auto;box-sizing:border-box;padding:10px;",
+            html,
+        )
+        self.assertIn("data-character-select-all", html)
+        self.assertIn("data-character-select-none", html)
+        self.assertIn("data-scan-characters", html)
+
     def test_desktop_polling_requires_session_token_and_visible_window(self):
         html = (Path(__file__).parents[1] / "app" / "static" / "index.html").read_text(encoding="utf-8")
         self.assertIn("async function unlock(value,expiresAt)", html)

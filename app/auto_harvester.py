@@ -43,6 +43,7 @@ from .auto_explorer import (
     SAFE_NEST_HUD_TARGETS,
     UNSAFE_EXPLORATION_LABELS,
     anchor_to_pixel,
+    building_drawer_opener_region,
     building_drawer_visible,
     building_go_region,
     has_centered_monetization_modal,
@@ -129,7 +130,8 @@ EXACT_UI_LABELS = (
     *ARENA_RANK_TABS,
     *EVENT_CENTER_TABS,
     *EVENT_CENTER_NAMES,
-    "Event Center", "Quiz", "Hostile", "Irrelevant", "Symbiotic",
+    "Event Center", "Build", "Construct", "Manage Char.", "Manage Char", "Manage Characters",
+    "Quiz", "Hostile", "Irrelevant", "Symbiotic",
     "OK", "Checkbox", "Daily Reward", "Daily Challenge",
     "Claim All", "Claim More", "Deployable", "Deploy", "Battle", "Start Battle",
     "Stage 1", "Stage 2", "Stage 3", "Stage 4", "4x5", "Bug Flipper",
@@ -1334,7 +1336,7 @@ class AutoHarvester:
     def _open_building_drawer(self,worker:_ExplorationWorker)->bool:
         image,regions,_saved=self._capture_exploration_frame(worker)
         if building_drawer_visible(image.width,image.height,regions):return True
-        opener=safe_ocr_region(image.width,image.height,regions,DRAWER_OPENERS)
+        opener=building_drawer_opener_region(image.width,image.height,regions)
         if opener is None:opener=building_go_region(image.width,image.height,regions,"Queen")
         if opener is None:return False
         anchor=normalized_anchor(opener,image.width,image.height)

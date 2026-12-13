@@ -7,6 +7,7 @@ from io import BytesIO
 from pathlib import Path
 from subprocess import CompletedProcess
 from unittest.mock import patch
+from types import SimpleNamespace
 
 from PIL import Image, ImageDraw
 
@@ -79,6 +80,11 @@ class AutoHarvesterTests(unittest.TestCase):
                 self.assertEqual(canonical_button_label(raw), label)
         self.assertEqual(canonical_button_label("Building"), "Building")
         self.assertEqual(canonical_button_label("Go"), "Go")
+
+    def test_manage_char_and_build_drawer_labels_are_harvestable(self):
+        for label in ("Manage Char.", "Manage Char", "Manage Characters", "Build", "Construct"):
+            with self.subTest(label=label):
+                self.assertEqual(canonical_button_label(label), label)
 
     def test_ocr_allowlist_contains_exact_hud_monetization_alliance_and_event_labels(self):
         expected = (
@@ -443,6 +449,70 @@ class AutoHarvesterTests(unittest.TestCase):
                 [{"label": "Alliance", "left": 50, "top": 40,
                   "width": 25, "height": 18, "confidence": 96.0}],
             )
+
+    def test_auto_explore_opens_left_build_or_construct_drawer_before_building_ocr(self):
+        image = Image.new("RGB", (960, 540), (18, 22, 30))
+        building_list = [
+            {"label": "Melee Soldier Habitat", "left": 90, "top": 205,
+             "width": 220, "height": 28, "confidence": 96},
+            {"label": "Go", "left": 760, "top": 207,
+             "width": 60, "height": 24, "confidence": 97},
+        ]
+        worker = SimpleNamespace(
+            instance_id="slot-build-drawer", adb_path="adb.exe",
+            adb_serial="127.0.0.1:5555",
+        )
+        for opener_label in ("Build", "Construct"):
+            with self.subTest(opener=opener_label), tempfile.TemporaryDirectory() as folder:
+                harvester = AutoHarvester(Path(folder))
+                opener_regions = [{
+                    "label": opener_label, "left": 18, "top": 245,
+                    "width": 66, "height": 28, "confidence": 98,
+                }]
+                with patch.object(
+                    harvester, "_capture_exploration_frame",
+                    side_effect=[
+                        (image, opener_regions, None),
+                        (image, building_list, None),
+                    ],
+                ), patch.object(harvester, "_send_adb_input") as tap, patch(
+                    "app.auto_harvester.time.sleep",
+                ):
+                    self.assertTrue(harvester._open_building_drawer(worker))
+                tap.assert_called_once()
+                args = tap.call_args.args
+                self.assertEqual(args[:3], ("adb.exe", "127.0.0.1:5555", "tap"))
+                self.assertGreater(int(args[4]), 0)
+
+    def test_standard_alliance_shop_navigation_ignores_remote_hud_monetization_terms(self):
+        image = Image.new("RGB", (960, 540), (18, 22, 30))
+        worker = SimpleNamespace(
+            instance_id="slot-shop-tabs", adb_path="adb.exe",
+            adb_serial="127.0.0.1:5555",
+        )
+        background = [
+            {"label": "Pass", "left": 440, "top": 12, "width": 50, "height": 20, "confidence": 95},
+            {"label": "Diamond", "left": 885, "top": 10, "width": 60, "height": 20, "confidence": 95},
+            {"label": "Top-up", "left": 878, "top": 110, "width": 70, "height": 22, "confidence": 95},
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            harvester = AutoHarvester(Path(folder))
+            for index, label in enumerate(("War", "Speed ↑", "Resource", "Shop", "Alliance", "Quests", "More")):
+                regions = [
+                    {"label": label, "left": 180 + index * 8, "top": 250,
+                     "width": 80, "height": 26, "confidence": 96},
+                    *background,
+                ]
+                with self.subTest(label=label), patch.object(
+                    harvester, "_capture_exploration_frame",
+                    return_value=(image, regions, None),
+                ), patch.object(harvester, "_send_adb_input") as tap, patch(
+                    "app.auto_harvester.time.sleep",
+                ):
+                    self.assertTrue(harvester._tap_exploration_region(
+                        worker, image, regions, label, require_transition=False,
+                    ))
+                tap.assert_called_once()
 
     def test_exploration_skips_low_confidence_ocr_targets(self):
         with tempfile.TemporaryDirectory() as folder:
