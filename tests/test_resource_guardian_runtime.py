@@ -157,3 +157,26 @@ class ResourceGuardianRuntimeTests(unittest.TestCase):
         self.assertEqual(summary["allowed"], 1)
         self.assertEqual(summary["denied"], 0)
 
+
+    def test_event_center_nest_hud_tabs_ignore_ambient_diamond_topup_copy(self):
+        executor = DirectADBExecutor(harvester=object(), sleeper=lambda _seconds: None)
+        image = Image.new("RGB", (640, 360), (14, 18, 25))
+        region = {
+            "label": "Regular Events", "left": 300, "top": 270,
+            "width": 130, "height": 28, "confidence": 98,
+        }
+        inspection = {
+            "image": image,
+            "text": "Diamonds: 25,000\\nTop-up\\nBuy",
+            "regions": [region],
+            "vision_intelligence_v4": {"scene": "nest_overview", "confidence": 0.96},
+        }
+        after = {**inspection, "text": "Regular Events"}
+        with patch.object(executor, "_tap_verified_region", return_value=after) as tap:
+            result = executor._event_safe_tap(
+                "slot-1", "Event Center Sweep", "adb.exe", "127.0.0.1:5555",
+                inspection, region, [], threading.Event(),
+            )
+        tap.assert_called_once()
+        self.assertEqual(result["text"], "Regular Events")
+

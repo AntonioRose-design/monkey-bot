@@ -291,5 +291,47 @@ class CharacterOCRTests(unittest.TestCase):
                 })
 
 
+
+    def test_manage_characters_uses_unlabeled_more_template_then_verified_settings_ocr(self):
+        with tempfile.TemporaryDirectory() as folder:
+            template_dir = Path(folder)
+            Image.new("RGB", (48, 48), "white").save(
+                template_dir / "nest_more_icon_more_123456.png",
+            )
+            image = Image.new("RGB", (480, 720), "black")
+            switcher = CharacterSwitcher(
+                sleeper=lambda _seconds: None,
+                template_dir=template_dir,
+                template_scorer=lambda _image, _region, _templates: 0.95,
+            )
+            hud = {"image": image, "lines": [
+                {"text": "Alliance", "confidence": 96, "left": 300,
+                 "top": 640, "width": 70, "height": 20},
+                {"text": "Bag", "confidence": 96, "left": 380,
+                 "top": 640, "width": 45, "height": 20},
+            ]}
+            more_open = {"image": image, "lines": [
+                {"text": "Settings", "confidence": 96, "left": 200,
+                 "top": 280, "width": 80, "height": 20},
+            ]}
+            settings_open = {"image": image, "lines": [
+                {"text": "Manage Char.", "confidence": 94, "left": 170,
+                 "top": 260, "width": 120, "height": 24},
+            ]}
+            character_list = {"image": image, "lines": [
+                {"text": "Queen Level 42", "confidence": 96, "left": 170,
+                 "top": 210, "width": 140, "height": 24},
+            ]}
+            with patch.object(switcher, "_capture", return_value=hud), patch.object(
+                switcher, "_tap_line",
+                side_effect=[more_open, settings_open, character_list],
+            ) as tap:
+                result = switcher._open_manage_characters("adb", "emulator-5554")
+            self.assertIs(result, character_list)
+            self.assertEqual(tap.call_args_list[0].args[3]["template_score"], 0.95)
+            self.assertEqual(tap.call_args_list[0].kwargs["settle_seconds"], 1.0)
+            self.assertEqual(tap.call_args_list[1].kwargs["settle_seconds"], 1.0)
+
+
 if __name__ == "__main__":
     unittest.main()
