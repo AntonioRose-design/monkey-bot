@@ -2661,7 +2661,23 @@ class DirectADBExecutor:
                         event_name, instance_id, routine, adb_path, adb_serial,
                         inspection, taps, stop_event,
                     )
-                except RuntimeError:
+                except RuntimeError as event_error:
+                    event_reason = str(event_error)
+                    if "resource guardian" in event_reason.casefold() or "reserve floor" in event_reason.casefold():
+                        try:
+                            from .event_intelligence import observe_event
+                            event_text = " ".join(
+                                str(region.get("label") or "") for region in inspection.get("regions", [])
+                            )
+                            event_text = " ".join((str(inspection.get("text") or ""), event_text))
+                            observe_event(
+                                instance_id, event_name, tab, event_text,
+                                {"status": "resource_blocked", "reason": event_reason},
+                                enabled=event_module_enabled(event_name, options),
+                            )
+                        except Exception as event_record_error:
+                            log.debug("Blocked event state could not be persisted for %s/%s: %s",
+                                      instance_id, event_name, event_record_error)
                     raise
                 detail = dict(detail or {})
                 inspection, event_claims = self._claim_event_red_dot_milestones(
