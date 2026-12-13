@@ -43,10 +43,41 @@ NODE_ANCHORS: dict[str, tuple[str, ...]] = {
     "event_center": ("event center", "regular events", "holiday events", "upcoming events", "event rewards"),
     "hatchery": ("hatchery", "hatch", "egg", "incubate", "ant egg"),
     "world_map": ("world map", "coordinates", "gather", "food", "leaf", "water", "fungus"),
+    "building_hub": ("building list", "building management", "construction", "upgrade building", "buildings"),
+    "research_lab": ("research lab", "research queue", "start research", "research available"),
+    "scout_post": ("scout post", "pheromone", "scout event", "scouting"),
+    "combat": ("battle formation", "troop formation", "combat report", "march queue", "attack target"),
+    "shield_inventory": ("peace shield", "shield inventory", "8-hour charged", "2-hour peace shield"),
+    "beast_den": ("beast den", "beast quest", "assist exploration record", "pet food"),
+    "evolution_cave": ("evolution cave", "cavern floor", "cave challenge"),
+    "odyssey": ("odyssey", "odyssey expedition", "odyssey floor"),
+    "mechanical_workshop": ("mechanical workshop", "workshop", "mechanical parts"),
+    "insect_farm": ("insect farm", "insect egg", "hatch insect"),
+    "mantis_cave": ("mantis cave", "mantis gathering"),
+    "adventure": ("adventure", "stage challenge", "daily reward chest"),
+    "merchant": ("merchant", "bazaar", "resource transport", "transport cap"),
+    "gift_center": ("gift center", "free gift", "gift pack"),
+    "specialized_ant": ("specialized ant", "ant skill", "specialized operation"),
+    "snail": ("snail", "foster organ", "foster fruit"),
+    "vip_points": ("vip points", "vip level", "vip benefits"),
+    "dark_cavern": ("dark cavern", "cavern energy", "cavern exploration"),
+    "healing_pool": ("healing pool", "wounded ants", "heal wounded"),
+    "loading_screen": ("loading", "please wait", "connecting", "reconnecting", "synchronizing"),
+    "system_dialog": ("android system", "system ui", "not responding", "usb debugging", "choose an app"),
     "unknown_popup": ("reconnect", "connection lost", "network error", "tap to continue", "try again"),
 }
 NODE_NAMES = tuple(NODE_ANCHORS)
 SAFE_BACK_LABELS = {"close x", "close", "back", "x", "android back", "keycode back"}
+NAVIGATION_EDGE_LABELS = {
+    "more", "building", "construction", "queue", "world map", "map",
+    "research lab", "event center", "quests", "quest", "alliance", "arena",
+    "hatchery", "bag", "mail", "profile", "buffs", "buff",
+    "gift center", "specialized ant", "vip", "vip points", "snail",
+    "beast den", "odyssey", "evolution cave", "mechanical workshop",
+    "insect farm", "mantis cave", "merchant", "bazaar", "dark cavern",
+    "healing pool", "scout post", "pheromone", "daily quest", "event",
+    "home", "nest", "queen", "menu", "settings", "go",
+}
 BLOCKED_ACTION = re.compile(
     r"(?:\$|💎|diamond|gem|top.?up|recharge|purchase|buy|spend|paid|premium|bundle|"
     r"real.?money|payment|subscribe|vip.?pack|growth.?fund|special.?offer|"
@@ -643,7 +674,13 @@ def _execute_edge(
     label = str(edge.get("tap_label", ""))
     if is_blocked_action(label):
         raise RuntimeError("Blocked by the Zero-Diamond / Zero-Monetization action guard.")
-    is_dismissal = label.casefold() in SAFE_BACK_LABELS
+    normalized_label = re.sub(r"\s+", " ", label.casefold()).strip()
+    if normalized_label not in SAFE_BACK_LABELS and normalized_label not in NAVIGATION_EDGE_LABELS:
+        raise RuntimeError(
+            f"UI Brain learned route refused non-navigation action {label!r}; "
+            "spending, dispatch, healing, boost and routine controls must use the central pre-action gate."
+        )
+    is_dismissal = normalized_label in SAFE_BACK_LABELS
     visible_monetization = any(
         is_blocked_action(str(region.get("label", "")))
         for region in regions
@@ -743,7 +780,7 @@ def navigate_to(instance_id: str, target_node: str) -> dict[str, Any]:
     identified = brain.identify_image(image, raw)
     current = identified["node_id"]
     recovered = None
-    if current in {"unknown", "unknown_popup"} or identified["confidence"] < 55:
+    if current in {"unknown", "unknown_popup", "loading_screen", "system_dialog"} or identified["confidence"] < 55:
         recovered = traceback_to_nest(instance_id, max_hops=5)
         if not recovered.get("recovered"):
             return {"success": False, "reason": "traceback_to_nest_failed", "traceback": recovered}
@@ -771,7 +808,7 @@ def navigate_to(instance_id: str, target_node: str) -> dict[str, Any]:
         image = _screen_from_bytes(raw)
         before = brain.identify_image(image, raw)
         regions, _text, _status = _ocr_scan(image)
-        if before["node_id"] == "unknown_popup" or before["confidence"] < 55:
+        if before["node_id"] in {"unknown", "unknown_popup", "loading_screen", "system_dialog"} or before["confidence"] < 55:
             recovered = traceback_to_nest(instance_id, max_hops=5)
             return {"success": False, "reason": "unexpected_screen_traceback_attempted", "traceback": recovered, "steps": executed}
         try:

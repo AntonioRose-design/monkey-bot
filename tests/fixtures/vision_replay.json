@@ -1,0 +1,204 @@
+{
+  "version": 1,
+  "description": "Deterministic screen-state replay fixtures. Each case saves image geometry/pixel recipe, OCR text and control regions so screen recognition and safety decisions can be replayed without an emulator.",
+  "cases": [
+    {
+      "id": "research_lab_ready",
+      "image": {
+        "width": 800,
+        "height": 480,
+        "background": [
+          17,
+          21,
+          30
+        ]
+      },
+      "screen_text": "Research Lab • Research Queue 1/2 • Start Research",
+      "regions": [
+        {
+          "label": "Research Lab",
+          "left": 30,
+          "top": 35,
+          "width": 180,
+          "height": 28,
+          "confidence": 96
+        },
+        {
+          "label": "Research Queue",
+          "left": 42,
+          "top": 110,
+          "width": 170,
+          "height": 24,
+          "confidence": 94
+        },
+        {
+          "label": "Start Research",
+          "left": 570,
+          "top": 395,
+          "width": 180,
+          "height": 42,
+          "confidence": 93,
+          "template_score": 0.91
+        }
+      ],
+      "expected_state": "research_lab",
+      "tap_label": "Start Research",
+      "expected_allow": true
+    },
+    {
+      "id": "world_map_march",
+      "image": {
+        "width": 800,
+        "height": 480,
+        "background": [
+          13,
+          18,
+          24
+        ]
+      },
+      "screen_text": "World Map • Coordinates • Stamina 80/100 • March",
+      "regions": [
+        {
+          "label": "World Map",
+          "left": 24,
+          "top": 25,
+          "width": 130,
+          "height": 28,
+          "confidence": 97
+        },
+        {
+          "label": "Coordinates",
+          "left": 210,
+          "top": 28,
+          "width": 150,
+          "height": 24,
+          "confidence": 95
+        },
+        {
+          "label": "March",
+          "left": 610,
+          "top": 400,
+          "width": 120,
+          "height": 42,
+          "confidence": 94,
+          "template_score": 0.76
+        }
+      ],
+      "expected_state": "world_map",
+      "tap_label": "March",
+      "expected_allow": true
+    },
+    {
+      "id": "loading_text",
+      "image": {
+        "width": 800,
+        "height": 480,
+        "background": [
+          9,
+          12,
+          18
+        ]
+      },
+      "screen_text": "Loading • Please wait",
+      "regions": [
+        {
+          "label": "Please wait",
+          "left": 315,
+          "top": 240,
+          "width": 170,
+          "height": 30,
+          "confidence": 98
+        }
+      ],
+      "expected_state": "loading_screen",
+      "tap_label": "Please wait",
+      "expected_allow": false
+    },
+    {
+      "id": "loading_spinner",
+      "image": {
+        "width": 800,
+        "height": 480,
+        "background": [
+          8,
+          10,
+          14
+        ],
+        "spinner": true
+      },
+      "screen_text": "",
+      "regions": [],
+      "expected_state": "loading_screen",
+      "tap_label": "",
+      "expected_allow": false
+    },
+    {
+      "id": "android_system_dialog",
+      "image": {
+        "width": 800,
+        "height": 480,
+        "background": [
+          38,
+          42,
+          49
+        ]
+      },
+      "screen_text": "Android System • App isn't responding • Allow USB debugging",
+      "regions": [
+        {
+          "label": "Android System",
+          "left": 240,
+          "top": 120,
+          "width": 220,
+          "height": 34,
+          "confidence": 99
+        },
+        {
+          "label": "Allow USB debugging",
+          "left": 280,
+          "top": 330,
+          "width": 240,
+          "height": 35,
+          "confidence": 99
+        }
+      ],
+      "expected_state": "system_dialog",
+      "tap_label": "Allow USB debugging",
+      "expected_allow": false
+    },
+    {
+      "id": "ambiguous_state",
+      "image": {
+        "width": 800,
+        "height": 480,
+        "background": [
+          17,
+          21,
+          30
+        ]
+      },
+      "screen_text": "Queen • Research Lab",
+      "regions": [
+        {
+          "label": "Queen",
+          "left": 20,
+          "top": 40,
+          "width": 90,
+          "height": 28,
+          "confidence": 94
+        },
+        {
+          "label": "Research Lab",
+          "left": 330,
+          "top": 235,
+          "width": 180,
+          "height": 28,
+          "confidence": 94
+        }
+      ],
+      "expected_state": "ambiguous",
+      "tap_label": "Research Lab",
+      "expected_allow": false
+    }
+  ]
+}

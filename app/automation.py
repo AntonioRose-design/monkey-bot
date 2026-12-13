@@ -280,6 +280,21 @@ DEFAULT_EXECUTION_RULES={
     "strict_occupied_tile_guard":True,
     "under_attack_override":{"enabled":True,"shield_threshold_minutes":15,"auto_bubble":False,"pause_outbound_marches":True},
     "stamina_ap_reserve":{"enabled":True,"min_stamina":30,"min_ap":20},
+    "resource_guardian":{
+        "enabled":True,"block_diamonds":True,"require_cost_estimates":True,
+        "allow_free_speedups":True,"allow_item_speedups":True,"allow_item_healing":True,
+        "allow_resource_boxes":True,"max_resource_boxes_per_run":3,
+        "max_stamina_per_run":40,"max_ap_per_run":20,
+        "routine_allowances":{
+            "gather_resources":{"stamina":40,"ap":0},
+            "hunt_predator":{"stamina":30,"ap":0},
+            "host_rally":{"stamina":20,"ap":0},
+            "join_rally":{"stamina":20,"ap":0},
+            "dark_cavern":{"stamina":0,"ap":20},
+            "pheromone":{"stamina":20,"ap":0},
+        },
+        "min_food":0,"min_leaf":0,"min_water":0,"min_fungus":0,
+    },
     "fatigue_micro_breaks":{"enabled":True,"min_active_minutes":45,"max_active_minutes":75,"min_rest_minutes":3,"max_rest_minutes":8},
     "rotation_limits":{"max_minutes":30,"smart_fast_rotate":True},
     "pre_sleep_sweep":{"enabled":True,"lead_minutes":5},
@@ -293,6 +308,9 @@ def safe_execution_rules(supplied):
     if unknown:
         raise HTTPException(422,"Unsupported execution rule(s): "+", ".join(sorted(unknown)))
     merged={key:(dict(value) if isinstance(value,dict) else value) for key,value in DEFAULT_EXECUTION_RULES.items()}
+    merged["resource_guardian"]["routine_allowances"]={
+        key:dict(value) for key,value in DEFAULT_EXECUTION_RULES["resource_guardian"]["routine_allowances"].items()
+    }
     for key,value in supplied.items():
         default=DEFAULT_EXECUTION_RULES[key]
         if isinstance(default,dict):
@@ -301,7 +319,20 @@ def safe_execution_rules(supplied):
             extra=set(value)-set(default)
             if extra:
                 raise HTTPException(422,"Unsupported "+key+" option(s): "+", ".join(sorted(extra)))
-            merged[key].update(value)
+            if key=="resource_guardian" and "routine_allowances" in value:
+                supplied_allowances=value["routine_allowances"]
+                if not isinstance(supplied_allowances,dict):
+                    raise HTTPException(422,"resource_guardian.routine_allowances must be an object")
+                merged[key].update({name:setting for name,setting in value.items() if name!="routine_allowances"})
+                for routine,settings in supplied_allowances.items():
+                    if routine not in merged[key]["routine_allowances"] or not isinstance(settings,dict):
+                        raise HTTPException(422,"Unsupported resource_guardian routine allowance: "+str(routine))
+                    extra_allowance_keys=set(settings)-{"stamina","ap"}
+                    if extra_allowance_keys:
+                        raise HTTPException(422,"Unsupported resource_guardian allowance field(s): "+", ".join(sorted(extra_allowance_keys)))
+                    merged[key]["routine_allowances"][routine].update(settings)
+            else:
+                merged[key].update(value)
         else:
             merged[key]=value
     sleep=merged["daily_sleep_window"]
@@ -358,6 +389,29 @@ def safe_execution_rules(supplied):
     bedtime=merged["pre_sleep_sweep"]
     if not isinstance(bedtime["enabled"],bool): raise HTTPException(422,"pre_sleep_sweep.enabled must be boolean")
     if isinstance(bedtime["lead_minutes"],bool) or not isinstance(bedtime["lead_minutes"],int) or not 1<=bedtime["lead_minutes"]<=30: raise HTTPException(422,"pre_sleep_sweep.lead_minutes must be between 1 and 30")
+    guardian=merged["resource_guardian"]
+    for field in ("enabled","block_diamonds","require_cost_estimates"):
+        if guardian[field] is not True: raise HTTPException(422,"resource_guardian."+field+" must remain enabled.")
+    for field in ("allow_free_speedups","allow_item_speedups","allow_item_healing","allow_resource_boxes"):
+        if not isinstance(guardian[field],bool): raise HTTPException(422,"resource_guardian."+field+" must be boolean")
+    for field,low,high in (
+        ("max_resource_boxes_per_run",0,20),("max_stamina_per_run",0,500),("max_ap_per_run",0,500),
+        ("min_food",0,1_000_000_000_000),("min_leaf",0,1_000_000_000_000),
+        ("min_water",0,1_000_000_000_000),("min_fungus",0,1_000_000_000_000),
+    ):
+        value=guardian[field]
+        if isinstance(value,bool) or not isinstance(value,int) or not low<=value<=high:
+            raise HTTPException(422,"resource_guardian."+field+" is outside its supported range")
+    allowed_routines={"gather_resources","hunt_predator","host_rally","join_rally","dark_cavern","pheromone"}
+    allowances=guardian["routine_allowances"]
+    if not isinstance(allowances,dict) or set(allowances)-allowed_routines:
+        raise HTTPException(422,"resource_guardian.routine_allowances contains an unsupported routine")
+    for routine,settings in allowances.items():
+        if not isinstance(settings,dict) or set(settings)-{"stamina","ap"}:
+            raise HTTPException(422,"resource_guardian.routine_allowances."+routine+" is invalid")
+        for field,value in settings.items():
+            if isinstance(value,bool) or not isinstance(value,int) or not 0<=value<=500:
+                raise HTTPException(422,"resource_guardian.routine_allowances."+routine+"."+field+" must be between 0 and 500")
     return merged
 
 class RoutineRule(BaseModel):
@@ -727,7 +781,15 @@ def profile_data(db,nest_id,account):
             execution_rules=safe_execution_rules(saved)
         except (ValueError,TypeError,HTTPException):
             pass
-    return {"nest_id":nest_id,"nest_label":account["label"],"routine_count":len(routines),"routines":routines,"routine_order":routine_order,"execution_rules":execution_rules}
+    try:
+        from .resource_guardian import ResourceGuardian
+        resource_guardian_audit=ResourceGuardian().audit_summary(nest_id)
+    except Exception:
+        resource_guardian_audit={"scope_id":nest_id,"allowed":0,"denied":0,"total":0,
+            "last_decision":None,"last_action":None,"last_reason":None,"last_created_at":None}
+    return {"nest_id":nest_id,"nest_label":account["label"],"routine_count":len(routines),
+        "routines":routines,"routine_order":routine_order,"execution_rules":execution_rules,
+        "resource_guardian_audit":resource_guardian_audit}
 
 def normalize_quiz_text(value:str)->str:
     value=unicodedata.normalize('NFKC',str(value or '')).casefold()

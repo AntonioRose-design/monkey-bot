@@ -1296,6 +1296,7 @@ function renderExecutionRules(){
  const rules=profile.execution_rules||{};
  const sleepRules=rules.daily_sleep_window||{},rest=rules.periodic_rest_break||{},pacing=rules.action_pacing||{};
  const attack=rules.under_attack_override||{},reserve=rules.stamina_ap_reserve||{},fatigue=rules.fatigue_micro_breaks||{},rotation=rules.rotation_limits||{},bedtime=rules.pre_sleep_sweep||{};
+ const guardian=rules.resource_guardian||{},guardianAudit=profile.resource_guardian_audit||{},dispatchAllowances=guardian.routine_allowances||{};
  byId('executionRules').innerHTML=
  '<section class="rule-card"><h3>Daily Sleep Window</h3><label class="rule-line"><span>Enable sleep window</span><input type="checkbox" data-rule="daily_sleep_window.enabled" '+(sleepRules.enabled?'checked':'')+'></label>'+
  '<label class="rule-line"><span>Sleep starts</span><input type="time" data-rule="daily_sleep_window.start_time" value="'+esc(sleepRules.start_time||'23:00')+'"></label>'+
@@ -1314,10 +1315,39 @@ function renderExecutionRules(){
  '<label class="rule-line"><span>Shield floor (minutes)</span><input type="number" min="1" max="60" data-rule="under_attack_override.shield_threshold_minutes" value="'+esc(attack.shield_threshold_minutes||15)+'"></label>'+
  '<label class="rule-line"><span>Try verified free inventory shield</span><input type="checkbox" data-rule="under_attack_override.auto_bubble" '+(attack.auto_bubble?'checked':'')+'></label>'+
  '<label class="rule-line"><span>Pause outbound marches</span><input type="checkbox" data-rule="under_attack_override.pause_outbound_marches" checked disabled></label></section>'+
- '<section class="rule-card"><h3>Stamina / AP Reserve Floors</h3><label class="rule-line"><span>Enable reserve checks</span><input type="checkbox" data-rule="stamina_ap_reserve.enabled" '+(reserve.enabled!==false?'checked':'')+'></label>'+
+ '<section class="rule-card"><h3>Stamina / AP Reserve Floors</h3><label class="rule-line"><span>Global reserve protection • LOCKED ON</span><input type="checkbox" data-rule="stamina_ap_reserve.enabled" checked disabled></label>'+
  '<label class="rule-line"><span>Minimum Stamina Reserve</span><input type="range" min="0" max="200" step="1" data-rule="stamina_ap_reserve.min_stamina" value="'+esc(reserve.min_stamina===undefined?30:reserve.min_stamina)+'"><output data-rule-value="stamina_ap_reserve.min_stamina">'+esc(reserve.min_stamina===undefined?30:reserve.min_stamina)+'</output></label>'+
  '<label class="rule-line"><span>Minimum AP Reserve</span><input type="range" min="0" max="200" step="1" data-rule="stamina_ap_reserve.min_ap" value="'+esc(reserve.min_ap===undefined?20:reserve.min_ap)+'"><output data-rule-value="stamina_ap_reserve.min_ap">'+esc(reserve.min_ap===undefined?20:reserve.min_ap)+'</output></label><small>Hunt and rally claims require verified stamina/AP values in agent preflight.</small></section>'+
- '<section class="rule-card"><h3>Workload Rest Breaks</h3><label class="rule-line"><span>Enable micro-breaks</span><input type="checkbox" data-rule="fatigue_micro_breaks.enabled" '+(fatigue.enabled!==false?'checked':'')+'></label>'+
+ '<section class="rule-card"><h3>Resource Guardian Policy &amp; Audit Summary</h3>'+
+ '<p>One pre-action policy gate protects spending, reserves, dispatches and inventory use across every routine.</p>'+
+ '<label class="rule-line"><span>Central policy gate • LOCKED ON</span><input type="checkbox" data-rule="resource_guardian.enabled" checked disabled></label>'+
+ '<label class="rule-line"><span>Diamonds • BLOCKED unconditionally</span><input type="checkbox" data-rule="resource_guardian.block_diamonds" checked disabled></label>'+
+ '<label class="rule-line"><span>Require OCR cost estimates • LOCKED</span><input type="checkbox" data-rule="resource_guardian.require_cost_estimates" checked disabled></label>'+
+ '<label class="rule-line"><span>Allow verified free speedups</span><input type="checkbox" data-rule="resource_guardian.allow_free_speedups" '+(guardian.allow_free_speedups!==false?'checked':'')+'></label>'+
+ '<label class="rule-line"><span>Allow owned inventory speedups</span><input type="checkbox" data-rule="resource_guardian.allow_item_speedups" '+(guardian.allow_item_speedups!==false?'checked':'')+'></label>'+
+ '<label class="rule-line"><span>Allow verified owned healing items</span><input type="checkbox" data-rule="resource_guardian.allow_item_healing" '+(guardian.allow_item_healing!==false?'checked':'')+'></label>'+
+ '<label class="rule-line"><span>Allow Bag Resource Boxes</span><input type="checkbox" data-rule="resource_guardian.allow_resource_boxes" '+(guardian.allow_resource_boxes!==false?'checked':'')+'></label>'+
+ '<label class="rule-line"><span>Maximum Resource Boxes per routine run</span><input type="number" min="0" max="20" data-rule="resource_guardian.max_resource_boxes_per_run" value="'+esc(guardian.max_resource_boxes_per_run===undefined?3:guardian.max_resource_boxes_per_run)+'"></label>'+
+ '<label class="rule-line"><span>Stamina allowance per run</span><input type="number" min="0" max="500" data-rule="resource_guardian.max_stamina_per_run" value="'+esc(guardian.max_stamina_per_run===undefined?40:guardian.max_stamina_per_run)+'"></label>'+
+ '<label class="rule-line"><span>AP allowance fallback per run</span><input type="number" min="0" max="500" data-rule="resource_guardian.max_ap_per_run" value="'+esc(guardian.max_ap_per_run===undefined?20:guardian.max_ap_per_run)+'"></label>'+
+ '<h4>Per-routine dispatch allowances • Stamina / AP</h4>'+
+ [
+  ['gather_resources','Gather Resources',40,0],['hunt_predator','Hunt Predator',30,0],
+  ['host_rally','Host Rally',20,0],['join_rally','Join Rally',20,0],
+  ['dark_cavern','Dark Cavern',0,20],['pheromone','Pheromone',20,0]
+ ].map(function(pair){
+  const value=dispatchAllowances[pair[0]]||{};
+  const stamina=value.stamina===undefined?pair[2]:value.stamina,ap=value.ap===undefined?pair[3]:value.ap;
+  return '<label class="rule-line"><span>'+pair[1]+'</span><span><input aria-label="'+pair[1]+' stamina allowance" type="number" min="0" max="500" data-rule="resource_guardian.routine_allowances.'+pair[0]+'.stamina" value="'+esc(stamina)+'"> <input aria-label="'+pair[1]+' AP allowance" type="number" min="0" max="500" data-rule="resource_guardian.routine_allowances.'+pair[0]+'.ap" value="'+esc(ap)+'"></span></label>';
+ }).join('')+
+ '<label class="rule-line"><span>Minimum Food reserve</span><input type="number" min="0" max="1000000000000" data-rule="resource_guardian.min_food" value="'+esc(guardian.min_food||0)+'"></label>'+
+ '<label class="rule-line"><span>Minimum Leaf reserve</span><input type="number" min="0" max="1000000000000" data-rule="resource_guardian.min_leaf" value="'+esc(guardian.min_leaf||0)+'"></label>'+
+ '<label class="rule-line"><span>Minimum Water reserve</span><input type="number" min="0" max="1000000000000" data-rule="resource_guardian.min_water" value="'+esc(guardian.min_water||0)+'"></label>'+
+ '<label class="rule-line"><span>Minimum Fungus reserve</span><input type="number" min="0" max="1000000000000" data-rule="resource_guardian.min_fungus" value="'+esc(guardian.min_fungus||0)+'"></label>'+
+ '<p>Peace Shields: configured inventory duration priority is honored; only verified owned-item Use is allowed. Buy &amp; Use is blocked.</p>'+
+ '<div class="rule-line"><span>Last 24 hours • '+esc(guardianAudit.allowed||0)+' ALLOW / '+esc(guardianAudit.denied||0)+' DENY / '+esc(guardianAudit.total||0)+' decisions</span><strong>'+esc(guardianAudit.last_decision||'NO DECISIONS')+'</strong></div>'+
+ '<div class="small">Last action: '+esc(guardianAudit.last_action||'—')+'</div><div class="small">Reason: '+esc(guardianAudit.last_reason||'No Resource Guardian decisions recorded yet.')+'</div>'+
+ '</section><section class="rule-card"><h3>Workload Rest Breaks</h3><label class="rule-line"><span>Enable micro-breaks</span><input type="checkbox" data-rule="fatigue_micro_breaks.enabled" '+(fatigue.enabled!==false?'checked':'')+'></label>'+
  '<label class="rule-line"><span>Active work minimum (minutes)</span><input type="number" min="45" max="75" data-rule="fatigue_micro_breaks.min_active_minutes" value="'+esc(fatigue.min_active_minutes||45)+'"></label>'+
  '<label class="rule-line"><span>Active work maximum (minutes)</span><input type="number" min="45" max="75" data-rule="fatigue_micro_breaks.max_active_minutes" value="'+esc(fatigue.max_active_minutes||75)+'"></label>'+
  '<label class="rule-line"><span>Break minimum (minutes)</span><input type="number" min="3" max="8" data-rule="fatigue_micro_breaks.min_rest_minutes" value="'+esc(fatigue.min_rest_minutes||3)+'"></label>'+
