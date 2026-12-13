@@ -63,6 +63,17 @@ class VisionIntelligenceV4Tests(unittest.TestCase):
                 self.assertIn("signature", result)
         self.assertEqual(len(SCENES), 9)
 
+    def test_remote_currency_hud_labels_do_not_classify_an_unrelated_center_control_as_store(self):
+        image = Image.new("RGB", (960, 540), (18, 22, 30))
+        regions = [
+            box("Shop", 420, 250, 80, 26),
+            box("Diamond", 820, 12, 62, 22),
+            box("Top-up", 870, 120, 65, 24),
+            box("Pass", 440, 12, 50, 20),
+        ]
+        result = classify_semantic_scene(image, regions)
+        self.assertNotEqual(result["scene"], "monetization_overlay")
+
     def test_classifier_uses_perceptual_signature_as_secondary_confirmation(self):
         image = Image.new("RGB", (320, 200), (18, 22, 30))
         ImageDraw.Draw(image).rectangle((20, 20, 80, 60), fill=(180, 170, 80))

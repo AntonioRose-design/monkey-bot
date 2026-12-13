@@ -235,18 +235,42 @@ def classify_semantic_scene(
         and height * 0.12 <= _center(item)[1] <= height * 0.88
     ]
     labels_normalized = {_normal(item) for item in labels}
-    has_currency = any(
-        "$" in label or "💎" in label or re.search(r"\b(?:diamond|diamonds|gems?)\b", label, re.I)
-        for label in labels
+    currency_regions = [
+        item for item in items
+        if re.search(r"(?:\$|💎|\b(?:diamond|diamonds|gems?)\b)", str(item.get("label") or ""), re.I)
+    ]
+    purchase_regions = [
+        item for item in items
+        if re.search(
+            r"\b(?:buy|purchase|top[\s-]*up|checkout|subscribe|confirm\s+purchase)\b",
+            str(item.get("label") or ""), re.I,
+        )
+    ]
+
+    def central(item: dict[str, Any]) -> bool:
+        cx, cy = _center(item)
+        return width * 0.18 <= cx <= width * 0.82 and height * 0.12 <= cy <= height * 0.88
+
+    # A monetization scene requires co-located offer evidence. Remote HUD tabs
+    # such as Diamond / Top-up must not become a false store overlay merely
+    # because an unrelated navigation button happens to be near screen center.
+    central_currency = [item for item in currency_regions if central(item)]
+    central_purchase = [item for item in purchase_regions if central(item)]
+    paired_offer = any(
+        math.hypot(
+            (_center(currency)[0] - _center(purchase)[0]) / width,
+            (_center(currency)[1] - _center(purchase)[1]) / height,
+        ) <= 0.40
+        for currency in central_currency
+        for purchase in central_purchase
     )
-    has_purchase = bool(re.search(
-        r"\b(?:buy|purchase|top[\s-]*up|checkout|subscribe|confirm\s+purchase)\b",
-        combined, re.I,
-    ))
-    is_monetization = bool(
-        (has_currency and has_purchase and len(center_regions) >= 1)
-        or (MONETIZATION_RE.search(combined) and len(center_regions) >= 1)
+    central_offer_phrase = any(
+        MONETIZATION_RE.search(str(item.get("label") or "")) and central(item)
+        for item in items
     )
+    has_currency = bool(currency_regions)
+    has_purchase = bool(purchase_regions)
+    is_monetization = bool(paired_offer or central_offer_phrase)
     reconnect = bool(RECONNECT_RE.search(combined))
     modal_cues = bool(MODAL_RE.search(combined))
     centered_modal = len(center_regions) >= 2 and zones["center"] >= 2

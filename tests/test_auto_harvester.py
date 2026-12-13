@@ -410,7 +410,11 @@ class AutoHarvesterTests(unittest.TestCase):
             completed = CompletedProcess(["adb"], 0, stdout="", stderr="")
             with patch("app.auto_harvester.random.randint", return_value=0), patch(
                 "app.auto_harvester.run_hidden", return_value=completed,
-            ) as run:
+            ) as run, patch.object(
+                harvester, "_capture_png", return_value=png_bytes(),
+            ), patch.object(
+                harvester, "_ocr_scan", return_value=(regions, "Snail Go Diamond Top-up", "available"),
+            ):
                 tapped = harvester._tap_explore_target(
                     "adb.exe", "127.0.0.1:5555", image, regions, "Snail",
                 )
@@ -568,7 +572,11 @@ class AutoHarvesterTests(unittest.TestCase):
             completed = CompletedProcess(["adb"], 0, stdout="", stderr="")
             with patch("app.auto_harvester.random.randint", return_value=4), patch(
                 "app.auto_harvester.run_hidden", return_value=completed,
-            ) as run:
+            ) as run, patch.object(
+                harvester, "_capture_png", return_value=png_bytes(),
+            ), patch.object(
+                harvester, "_ocr_scan", return_value=(regions, "Snail Go Diamond", "available"),
+            ):
                 tapped = harvester._tap_explore_target(
                     "adb.exe", "127.0.0.1:5555", image, regions, "Snail",
                 )
