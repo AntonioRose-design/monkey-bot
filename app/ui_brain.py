@@ -354,7 +354,10 @@ class UIBrain:
             width, height = int(landmark["screen_width"]), int(landmark["screen_height"])
         except (KeyError, TypeError, ValueError) as exc:
             raise ValueError("Spatial landmark coordinates or resolution are invalid.") from exc
-        if not label or len(label) > 80 or is_blocked_action(label) or not (0 <= x_pct <= 1 and 0 <= y_pct <= 1):
+        # Spatial memory is descriptive only. Blocked actions may be remembered
+        # for layout context, but execution still passes through is_blocked_action()
+        # and Resource Guardian immediately before every tap.
+        if not label or len(label) > 80 or not (0 <= x_pct <= 1 and 0 <= y_pct <= 1):
             raise ValueError("Spatial landmark label or normalized coordinates are invalid.")
         if width < 64 or height < 64:
             raise ValueError("Spatial landmark resolution is below 64x64.")

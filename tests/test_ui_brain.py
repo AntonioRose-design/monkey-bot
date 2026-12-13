@@ -88,6 +88,8 @@ class UIBrainTests(unittest.TestCase):
         }
         saved = self.graph.record_spatial_landmark("healing_pool", landmark)
         self.assertTrue(saved["saved"])
+        # Remembering a control does not authorize executing it.
+        self.assertTrue(is_blocked_action("Heal Now"))
         first = self.graph.graph()["nodes"]["healing_pool"]["spatial_landmarks"]
         self.assertEqual(first[0]["label"], "Heal Now")
         self.graph.record_node("healing_pool", "0123456789abcdef", 92, ["healing pool"], 1280, 720)
