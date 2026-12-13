@@ -308,8 +308,9 @@ def build_execution_plan(
                 continue
             guardian_resource_check_passed = True
         if key == "event_center_sweep" and event_rows:
-            enabled_open = [row for row in event_rows if row["enabled"] and row["status"] not in {"Completed", "Locked"}]
-            if not enabled_open and len(event_rows) >= 4:
+            # Only an observed, enabled, incomplete objective that is not
+            # Resource-Guardian-blocked is a feasible event for scheduling.
+            if not incomplete_events and len(event_rows) >= 4:
                 skipped.append({"routine_key": key, "label": item["label"],
                                 "reason": "Observed event objectives are completed or locked; no incomplete enabled objective remains."})
                 continue
