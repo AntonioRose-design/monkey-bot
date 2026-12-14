@@ -244,12 +244,17 @@ def configured_cors_origins():
         raise RuntimeError('MONKEY_BOT_CORS_ORIGINS must contain exact origins; wildcard origins are not allowed.')
     return origins
 
+_desktop_mode = os.getenv('MONKEY_BOT_DESKTOP', '').strip() == '1'
+# Localhost and 127.0.0.1 are distinct browser origins even though they reach
+# the same loopback service. Permit only loopback web origins plus the
+# explicitly supported Pages/Quick Tunnel origins; never use a global '*'.
+_local_cors_regex = r'^https?://(localhost|127\\.0\\.0\\.1)(:\\d+)?\\Z'
+_hosted_cors_regex = r'^https://([a-z0-9-]+\\.)?(pages\\.dev|trycloudflare\\.com)\\Z'
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[] if os.getenv('MONKEY_BOT_DESKTOP', '').strip() == '1' else configured_cors_origins(),
-    # Quick Tunnels use a fresh, random subdomain on every launch. Restrict
-    # this regex to Cloudflare Pages and trycloudflare HTTPS hostnames only.
-    allow_origin_regex=None if os.getenv('MONKEY_BOT_DESKTOP', '').strip() == '1' else r'^https://([a-z0-9-]+\.)?(pages\.dev|trycloudflare\.com)\Z',
+    allow_origins=[] if _desktop_mode else configured_cors_origins(),
+    allow_origin_regex=_local_cors_regex if _desktop_mode else
+        r'^(?:https?://(localhost|127\\.0\\.0\\.1)(:\\d+)?|https://([a-z0-9-]+\\.)?(pages\\.dev|trycloudflare\\.com))\\Z',
     allow_credentials=False,
     allow_methods=['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
     allow_headers=['Authorization', 'Content-Type', 'Bypass-Tunnel-Reminder'],
