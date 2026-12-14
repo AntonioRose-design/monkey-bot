@@ -76,7 +76,7 @@ def _load_runtime_dotenv() -> None:
             parts = shlex.split(raw_value.strip(), comments=True, posix=True)
             parsed_value = " ".join(parts)
         except ValueError:
-            parsed_value = raw_value.strip().strip("\\\"'")
+            parsed_value = raw_value.strip().strip("\\"'")
         if parsed_value:
             os.environ[key] = parsed_value
 
@@ -248,13 +248,13 @@ _desktop_mode = os.getenv('MONKEY_BOT_DESKTOP', '').strip() == '1'
 # Localhost and 127.0.0.1 are distinct browser origins even though they reach
 # the same loopback service. Permit only loopback web origins plus the
 # explicitly supported Pages/Quick Tunnel origins; never use a global '*'.
-_local_cors_regex = r'^https?://(localhost|127\\.0\\.0\\.1)(:\\d+)?\\Z'
-_hosted_cors_regex = r'^https://([a-z0-9-]+\\.)?(pages\\.dev|trycloudflare\\.com)\\Z'
+_local_cors_regex = r'^https?://(localhost|127\.0\.0\.1)(:\d+)?\Z'
+_hosted_cors_regex = r'^https://([a-z0-9-]+\.)?(pages\.dev|trycloudflare\.com)\Z'
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[] if _desktop_mode else configured_cors_origins(),
     allow_origin_regex=_local_cors_regex if _desktop_mode else
-        r'^(?:https?://(localhost|127\\.0\\.0\\.1)(:\\d+)?|https://([a-z0-9-]+\\.)?(pages\\.dev|trycloudflare\\.com))\\Z',
+        r'^(?:https?://(localhost|127\.0\.0\.1)(:\d+)?|https://([a-z0-9-]+\.)?(pages\.dev|trycloudflare\.com))\Z',
     allow_credentials=False,
     allow_methods=['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
     allow_headers=['Authorization', 'Content-Type', 'Bypass-Tunnel-Reminder'],
