@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import patch, MagicMock
 
 from app import linux_desktop_launcher as linux
+from app import desktop_launcher as windows
 
 
 class LinuxDesktopReadinessTests(unittest.TestCase):
@@ -43,6 +44,40 @@ class LinuxDesktopReadinessTests(unittest.TestCase):
         with patch.object(linux.urllib.request, "urlopen", side_effect=unauthorized) as open_url:
             linux._wait_for_api("http://127.0.0.1:8000", timeout=0.5)
         self.assertEqual(open_url.call_args.args[0], "http://127.0.0.1:8000/api/health")
+
+    def test_linux_readiness_probe_treats_http_401_and_403_as_live_api(self):
+        for status in (401, 403):
+            response = urllib.error.HTTPError(
+                "http://127.0.0.1:8000/api/health", status, "Auth required", {}, None
+            )
+            with self.subTest(status=status), patch.object(
+                linux.urllib.request, "urlopen", side_effect=response
+            ) as open_url:
+                linux._wait_for_api("http://127.0.0.1:8000", timeout=0.5)
+                self.assertEqual(open_url.call_args.args[0], "http://127.0.0.1:8000/api/health")
+
+    def test_windows_readiness_probe_accepts_200_401_and_403(self):
+        for status in (200, 401, 403):
+            with self.subTest(status=status):
+                if status == 200:
+                    response = MagicMock()
+                    response.status = status
+                    response.__enter__.return_value = response
+                    probe = response
+                else:
+                    probe = urllib.error.HTTPError(
+                        "http://localhost:8000/api/health", status, "Auth required", {}, None
+                    )
+                with patch.object(windows.urllib.request, "urlopen", side_effect=probe) as open_url:
+                    windows._wait_for_api(timeout_seconds=0.5)
+                    self.assertEqual(open_url.call_args.args[0], "http://localhost:8000/api/health")
+
+    def test_linux_readiness_probe_accepts_http_403_response(self):
+        response = MagicMock()
+        response.status = 403
+        response.__enter__.return_value = response
+        with patch.object(linux.urllib.request, "urlopen", return_value=response):
+            linux._wait_for_api("http://127.0.0.1:8000", timeout=0.5)
 
     def test_api_health_alias_is_registered(self):
         from app.main import app
