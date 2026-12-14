@@ -78,6 +78,8 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         self.assertIn("Get-NetTCPConnection -LocalPort 8000 -State Listen", source)
         self.assertIn("$proc.Name -ine 'pythonw.exe'", source)
         self.assertIn("app\\.main:app", source)
+        self.assertIn("$proc.ExecutablePath -like \"$root*\"", source)
+        self.assertIn("$isMonkeyBot -and $belongsToRoot", source)
 
     def test_guest_mode_is_always_visible_and_initial_session_error_is_suppressed(self):
         html = (ROOT / "app" / "static" / "index.html").read_text(encoding="utf-8")
