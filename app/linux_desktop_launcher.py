@@ -1,4 +1,4 @@
-"""Chrome/Chromium app-window launcher for Linux and ChromeOS Crostini."""
+"""pywebview desktop launcher tuned for Linux and ChromeOS Crostini."""
 from __future__ import annotations
 
 import logging
@@ -122,49 +122,33 @@ def _wait_for_api(timeout: float = STARTUP_TIMEOUT_SECONDS,
     )
 
 
-def _browser_commands(url: str) -> list[list[str]]:
-    """Build dedicated, frameless Chrome/Chromium app-window commands."""
-    commands: list[list[str]] = []
-    for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser"):
-        executable = shutil.which(name)
-        if not executable:
-            continue
-        profile = Path.home() / ".local" / "share" / "MonkeyBot" / "chrome-app-profile"
-        profile.mkdir(parents=True, exist_ok=True)
-        commands.append([
-            executable, f"--app={url}", "--new-window", "--no-first-run",
-            f"--user-data-dir={profile}",
-        ])
-    return commands
+def _launch_webview(url: str = BASE_URL) -> int:
+    """Open the dashboard in WebKitGTK after API readiness; use xdg-open only if unavailable."""
+    # These must be set before importing webview: Crostini's WebKit GPU compositor
+    # can otherwise swallow pointer/click events inside the sandbox.
+    os.environ["WEBKIT_DISABLE_COMPOSITING_MODE"] = "1"
+    os.environ["WEBKIT_DISABLE_DMABUF_RENDERER"] = "1"
 
-
-def _launch_browser(url: str = BASE_URL) -> int:
-    """Open the dashboard in a standalone Chromium app window, then wait for it to close."""
-    for command in _browser_commands(url):
-        try:
-            logging.info("Launching dedicated Linux browser app window: %s", command[0])
-            browser = subprocess.Popen(
-                command, cwd=str(ROOT), stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                close_fds=True,
+    try:
+        import webview
+    except ImportError:
+        logging.warning("pywebview is unavailable; falling back to xdg-open.")
+        xdg_open = shutil.which("xdg-open")
+        if not xdg_open:
+            raise RuntimeError(
+                "pywebview is unavailable and xdg-open was not found. "
+                "Install pywebview or a desktop browser."
             )
-            return browser.wait()
-        except OSError:
-            logging.exception("Could not launch %s; trying the next browser.", command[0])
-
-    xdg_open = shutil.which("xdg-open")
-    if xdg_open:
-        logging.warning("No Chrome/Chromium binary found; opening dashboard with xdg-open.")
         fallback = subprocess.Popen(
             [xdg_open, url], cwd=str(ROOT), stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True,
         )
         return fallback.wait()
 
-    raise RuntimeError(
-        "No supported browser found. Install Google Chrome or Chromium, "
-        "or ensure xdg-open is available."
-    )
+    logging.info("Launching pywebview directly at ready HTTP origin: %s", url)
+    webview.create_window("MonkeyBot Desktop", url)
+    webview.start()
+    return 0
 
 
 def run_desktop() -> int:
@@ -215,7 +199,7 @@ def run_desktop() -> int:
 
         _wait_for_api(timeout=STARTUP_TIMEOUT_SECONDS, server=server)
         logging.info("Local API returned HTTP 200; opening %s", BASE_URL)
-        return _launch_browser(BASE_URL)
+        return _launch_webview(BASE_URL)
     except Exception:
         logging.exception("MonkeyBot Linux Desktop failed to start.")
         raise

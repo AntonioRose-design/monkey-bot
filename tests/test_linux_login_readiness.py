@@ -134,32 +134,26 @@ class LinuxDesktopReadinessTests(unittest.TestCase):
         self.assertEqual(persisted["MONKEY_BOT_SESSION_SECRET"], credentials["MONKEY_BOT_SESSION_SECRET"])
         self.assertEqual(persisted["MONKEY_BOT_BETA_ACCESS_KEY"], DEFAULT_BETA_ACCESS_KEY)
 
-    def test_linux_desktop_uses_chromium_app_window_and_http_localhost_origin(self):
+    def test_linux_desktop_uses_crostini_safe_webview_after_http_readiness(self):
         launcher = (Path(__file__).resolve().parents[1] / "app" / "linux_desktop_launcher.py").read_text(encoding="utf-8")
         self.assertIn('BASE_URL = "http://localhost:8000"', launcher)
         self.assertIn('HEALTH_URL = "http://127.0.0.1:8000/api/health"', launcher)
         self.assertIn('http://localhost:8000/api/auth/discord/callback', launcher)
-        self.assertIn('f"--app={url}"', launcher)
-        self.assertIn('"--new-window"', launcher)
-        self.assertIn('_launch_browser(BASE_URL)', launcher)
+        self.assertIn('os.environ["WEBKIT_DISABLE_COMPOSITING_MODE"] = "1"', launcher)
+        self.assertIn('os.environ["WEBKIT_DISABLE_DMABUF_RENDERER"] = "1"', launcher)
+        self.assertIn('import webview', launcher)
+        self.assertIn('webview.create_window("MonkeyBot Desktop", url)', launcher)
+        self.assertIn('webview.start()', launcher)
+        self.assertIn('_launch_webview(BASE_URL)', launcher)
         self.assertIn('STARTUP_TIMEOUT_SECONDS = 5.0', launcher)
-        self.assertNotIn("webview", launcher)
         self.assertNotIn("file://", launcher)
+        self.assertLess(launcher.index('_wait_for_api(timeout=STARTUP_TIMEOUT_SECONDS, server=server)'), launcher.index('_launch_webview(BASE_URL)'))
         self.assertIn('.local" / "share" / "MonkeyBot" / "linux-launcher.log', launcher)
         script = (Path(__file__).resolve().parents[1] / "scripts" / "launch_monkeybot_linux.sh").read_text(encoding="utf-8")
+        self.assertIn("export WEBKIT_DISABLE_COMPOSITING_MODE=1", script)
+        self.assertIn("export WEBKIT_DISABLE_DMABUF_RENDERER=1", script)
         self.assertIn("-m app.linux_desktop_launcher", script)
 
-    def test_linux_browser_commands_use_dedicated_chrome_app_profile(self):
-        with tempfile.TemporaryDirectory() as directory, patch.object(linux.Path, "home", return_value=Path(directory)), patch.object(
-            linux.shutil, "which",
-            side_effect=lambda name: "/usr/bin/google-chrome" if name == "google-chrome" else None,
-        ):
-            commands = linux._browser_commands("http://localhost:8000")
-        self.assertEqual(len(commands), 1)
-        self.assertEqual(commands[0][0], "/usr/bin/google-chrome")
-        self.assertIn("--app=http://localhost:8000", commands[0])
-        self.assertIn("--new-window", commands[0])
-        self.assertTrue(any(value.startswith("--user-data-dir=") for value in commands[0]))
 
     def test_linux_icon_installer_uses_named_hicolor_png_and_refreshes_desktop_database(self):
         root = Path(__file__).resolve().parents[1]
