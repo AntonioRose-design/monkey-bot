@@ -2394,7 +2394,7 @@ document.addEventListener('visibilitychange',function(){if(!document.hidden){ref
 loadAuthOptions().then(showDiscordAuthErrorFromUrl);
 refreshDesktopBuild();
 const initialSession=bootstrapSession();
-if(initialSession)unlock(initialSession.token,initialSession.expiresAt);
+if(initialSession)ensureLocalApiReady().then(function(ready){if(ready)unlock(initialSession.token,initialSession.expiresAt)});
 else showLogin();
 </script>
 </body>
