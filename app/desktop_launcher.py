@@ -358,7 +358,7 @@ def _bind_available_local_port(start_port: int = 8000, end_port: int = 8010) -> 
 
 def _wait_for_api(timeout_seconds: float = 25.0) -> None:
     deadline = time.monotonic() + timeout_seconds
-    health_url = f"{BASE_URL}/health"
+    health_url = f"{BASE_URL}/api/health"
     last_error: Exception | None = None
     while time.monotonic() < deadline:
         try:
