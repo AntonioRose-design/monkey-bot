@@ -37,7 +37,7 @@ class LinuxDesktopReadinessTests(unittest.TestCase):
 
     def test_api_health_alias_is_registered(self):
         from app.main import app
-        paths = {route.path for route in app.routes}
+        paths = {getattr(route, 'path', None) for route in app.routes}
         self.assertIn("/health", paths)
         self.assertIn("/api/health", paths)
 
@@ -61,7 +61,8 @@ class LinuxDesktopReadinessTests(unittest.TestCase):
         self.assertIn("hicolor/256x256/apps/monkeybot.png", installer)
         self.assertIn("gtk-update-icon-cache", installer)
         self.assertIn("update-desktop-database", installer)
-        self.assertIn("Icon=monkeybot", desktop)
+        self.assertIn('ICON="monkeybot"', desktop)
+        self.assertIn("Icon=$ICON", desktop)
         self.assertIn("StartupWMClass=MonkeyBot Desktop", desktop)
 
 
