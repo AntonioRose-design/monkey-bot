@@ -18,7 +18,10 @@ from pathlib import Path
 from typing import Any, Callable
 
 from fastapi import APIRouter
-from PIL import Image, ImageChops, ImageStat
+try:
+    from PIL import Image, ImageChops, ImageStat
+except ImportError:  # Keep the API importable when Pillow is unavailable.
+    Image = ImageChops = ImageStat = None
 
 from .database import database_path
 
