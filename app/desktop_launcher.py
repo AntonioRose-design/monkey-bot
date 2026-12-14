@@ -445,6 +445,77 @@ def _launch_browser_fallback(url: str, root: Path) -> None:
     browser.wait()
 
 
+
+_SPLASH_HTML = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MonkeyBot Desktop</title><style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#07090e;color:#f8fafc;font:14px/1.5 'Segoe UI',system-ui,sans-serif}
+body{display:grid;place-items:center;background:radial-gradient(ellipse at 50% 42%,rgba(250,204,21,.13),transparent 48%),linear-gradient(145deg,#0b0e14,#07090e 68%)}
+.shell{text-align:center;padding:32px}.mark{width:78px;height:78px;margin:0 auto 20px;border:1px solid rgba(250,204,21,.55);border-radius:24px;display:grid;place-items:center;background:linear-gradient(145deg,rgba(250,204,21,.2),rgba(250,204,21,.035));box-shadow:0 0 55px rgba(250,204,21,.12);font-size:40px}
+h1{margin:0;font-size:25px;letter-spacing:.06em;font-weight:900;background:linear-gradient(100deg,#fff2b3,#facc15,#d6a51a);-webkit-background-clip:text;background-clip:text;color:transparent}
+p{margin:8px 0 23px;color:#8993a4;font-size:10px;letter-spacing:.2em;text-transform:uppercase}.track{width:156px;height:3px;margin:auto;background:#202735;border-radius:9px;overflow:hidden}.track:after{content:'';display:block;width:42%;height:100%;background:linear-gradient(90deg,#eab308,#fff0a6);border-radius:9px;animation:load 1.1s ease-in-out infinite alternate}@keyframes load{from{transform:translateX(-5%)}to{transform:translateX(145%)}}</style></head><body><div class="shell"><div class="mark">🐒</div><h1>MONKEYBOT</h1><p>Deep Obsidian • Solar Banana</p><div class="track"></div></div></body></html>"""
+
+def _show_update_toast(window) -> None:
+    """Show a small in-app update notice without interrupting the active session."""
+    script = """(()=>{let n=document.getElementById('monkeybot-update-toast');if(!n){n=document.createElement('div');n.id='monkeybot-update-toast';n.textContent='Update installed — Reload UI';Object.assign(n.style,{position:'fixed',right:'18px',top:'18px',zIndex:'2147483647',padding:'11px 16px',border:'1px solid rgba(250,204,21,.5)',borderRadius:'10px',background:'rgba(12,16,23,.96)',color:'#fde68a',font:'700 12px Segoe UI,system-ui',boxShadow:'0 12px 35px #0009',cursor:'pointer'});n.title='Click to reload the updated interface';n.onclick=()=>location.reload();document.body.appendChild(n)}setTimeout(()=>n&&n.remove(),12000)})()"""
+    try:
+        window.evaluate_js(script)
+    except Exception:
+        logging.getLogger(__name__).info("Update installed; reload the desktop UI to use the new version.")
+
+def _start_background_auto_update(root: Path, window, platform: str = "desktop") -> None:
+    """Fetch/pull after the window is visible; never hold up the launch path."""
+    def update() -> None:
+        before = "unknown"
+        try:
+            current = _git_command(root, "rev-parse", "--short", "HEAD", timeout=1.0)
+            if current.returncode == 0:
+                before = current.stdout.strip()[:12]
+            fetch = _git_command(root, "fetch", "origin", "main", timeout=12.0)
+            if fetch.returncode != 0:
+                logging.info("%s background update fetch skipped: %s", platform, (fetch.stderr or fetch.stdout).strip()[:400])
+                return
+            pull = _git_command(root, "pull", "--ff-only", "origin", "main", timeout=12.0)
+            if pull.returncode != 0:
+                logging.info("%s background update pull skipped: %s", platform, (pull.stderr or pull.stdout).strip()[:400])
+                return
+            after = _git_command(root, "rev-parse", "--short", "HEAD", timeout=1.0)
+            commit = after.stdout.strip()[:12] if after.returncode == 0 else before
+            if commit and before != "unknown" and commit != before:
+                os.environ["MONKEY_BOT_DESKTOP_COMMIT"] = commit
+                os.environ["MONKEY_BOT_DESKTOP_UPDATE_STATUS"] = "Update Installed"
+                logging.info("%s background update installed %s", platform, commit)
+                _show_update_toast(window)
+        except Exception:
+            logging.getLogger(__name__).exception("%s background auto-update failed.", platform)
+    threading.Thread(target=update, name=f"monkeybot-{platform}-auto-update", daemon=True).start()
+
+def _watch_api_and_load(window, base_url: str, commit_hash: str, timeout_seconds: float = 25.0) -> None:
+    """Poll health every 50ms and swap the splash for the live deck when ready."""
+    def wait_and_load() -> None:
+        deadline = time.monotonic() + timeout_seconds
+        health_url = f"{base_url}/api/health"
+        last_error = None
+        while time.monotonic() < deadline:
+            try:
+                with urllib.request.urlopen(health_url, timeout=0.35) as response:
+                    if response.status in (200, 401, 403):
+                        window.load_url(f"{base_url}/?v={quote(commit_hash or 'unknown', safe='')}")
+                        return
+            except urllib.error.HTTPError as exc:
+                if exc.code in (401, 403):
+                    window.load_url(f"{base_url}/?v={quote(commit_hash or 'unknown', safe='')}")
+                    return
+                last_error = exc
+            except (OSError, urllib.error.URLError) as exc:
+                last_error = exc
+            time.sleep(0.05)
+        logging.error("Local MonkeyBot API did not become ready: %s", last_error or "startup timeout")
+        try:
+            window.load_html(_SPLASH_HTML.replace("MONKEYBOT</h1>", "MONKEYBOT</h1><p>Still starting — please wait</p>"))
+        except Exception:
+            pass
+    threading.Thread(target=wait_and_load, name="monkeybot-api-readiness", daemon=True).start()
+
+
 def run_desktop() -> int:
     global PORT, BASE_URL
     root = repository_root()
@@ -463,10 +534,7 @@ def run_desktop() -> int:
     if os.name != "nt":
         from .linux_desktop_launcher import run_desktop as run_linux_desktop
         return run_linux_desktop()
-    commit_hash, update_status = _auto_update_repository(root, timeout_seconds=5.0)
-    os.environ["MONKEY_BOT_DESKTOP_COMMIT"] = commit_hash
-    os.environ["MONKEY_BOT_DESKTOP_UPDATE_STATUS"] = update_status
-    logging.info("Desktop startup update: %s • commit %s", update_status, commit_hash)
+    commit_hash = os.environ.get("MONKEY_BOT_DESKTOP_COMMIT", "unknown")
 
     from app.desktop_icon import ensure_desktop_icons
     ensure_desktop_icons(root)
@@ -513,8 +581,6 @@ def run_desktop() -> int:
             daemon=True,
         )
         server_thread.start()
-        _wait_for_api()
-        logging.info("Local Monkey Bot API is ready at %s", BASE_URL)
 
         try:
             import webview
@@ -528,7 +594,7 @@ def run_desktop() -> int:
                 icon_path = root / "assets" / "monkeybot.ico"
                 window = webview.create_window(
                     "MonkeyBot Desktop",
-                    app_url,
+                    html=_SPLASH_HTML,
                     width=1360,
                     height=840,
                     min_size=(960, 640),
@@ -541,6 +607,10 @@ def run_desktop() -> int:
                 )
                 if os.name == "nt":
                     window.events.shown += lambda: _apply_windows_window_icon(icon_path)
+                def _on_window_shown(*_args):
+                    _watch_api_and_load(window, BASE_URL, commit_hash)
+                    _start_background_auto_update(root, window, "windows")
+                window.events.shown += _on_window_shown
                 webview.start(debug=False)
             except Exception:
                 logging.exception("pywebview failed; falling back to Edge/Chrome app mode.")
