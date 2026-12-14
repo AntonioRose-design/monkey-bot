@@ -455,9 +455,8 @@ def run_desktop() -> int:
         encoding="utf-8",
     )
     if os.name != "nt":
-        message = "MonkeyBot Desktop is a Windows-only desktop launcher."
-        _show_error(message, log_path)
-        return 2
+        from .linux_desktop_launcher import run_desktop as run_linux_desktop
+        return run_linux_desktop()
     commit_hash, update_status = _auto_update_repository(root, timeout_seconds=5.0)
     os.environ["MONKEY_BOT_DESKTOP_COMMIT"] = commit_hash
     os.environ["MONKEY_BOT_DESKTOP_UPDATE_STATUS"] = update_status
