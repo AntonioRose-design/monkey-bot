@@ -52,9 +52,12 @@ def record_execution_log(
     """Persist an event and update the process-local ring in one serialized write."""
     routine_value = str(routine or "Host").strip()[:80] or "Host"
     message_value = _safe_message(message)
-    level_value = str(level).upper()
-    if level_value not in {"INFO", "SUCCESS", "WARN", "ERROR"}:
-        raise ValueError("Execution log level must be INFO, SUCCESS, WARN, or ERROR.")
+    level_value = str(level or "INFO").strip().upper()
+    if level_value == "WARNING":
+        level_value = "WARN"
+    elif level_value not in {"INFO", "SUCCESS", "WARN", "ERROR"}:
+        # DEBUG and unknown caller-specific levels are telemetry, not fatal errors.
+        level_value = "INFO"
     timestamp = datetime.now(timezone.utc).isoformat()
     with _lock:
         _ensure_loaded_locked()
