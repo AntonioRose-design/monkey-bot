@@ -3,7 +3,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+try:
+    from PIL import Image, ImageDraw
+except ImportError as exc:  # Icon generation is optional at runtime.
+    Image = ImageDraw = None
 
 
 def _draw_icon(size: int = 512) -> Image.Image:

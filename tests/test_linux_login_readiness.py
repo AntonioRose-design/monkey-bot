@@ -40,15 +40,16 @@ class LinuxDesktopReadinessTests(unittest.TestCase):
             linux._wait_for_api("http://127.0.0.1:8000")
         self.assertEqual(open_url.call_args.args[0], "http://127.0.0.1:8000/api/health")
 
-    def test_linux_readiness_probe_treats_http_401_as_live_api(self):
+    def test_linux_readiness_probe_rejects_http_401_until_health_is_200(self):
         unauthorized = urllib.error.HTTPError(
             "http://127.0.0.1:8000/api/health", 401, "Unauthorized", {}, None
         )
         with patch.object(linux.urllib.request, "urlopen", side_effect=unauthorized) as open_url:
-            linux._wait_for_api("http://127.0.0.1:8000", timeout=0.5)
+            with self.assertRaises(RuntimeError):
+                linux._wait_for_api("http://127.0.0.1:8000", timeout=0.12)
         self.assertEqual(open_url.call_args.args[0], "http://127.0.0.1:8000/api/health")
 
-    def test_linux_readiness_probe_treats_http_401_and_403_as_live_api(self):
+    def test_linux_readiness_probe_rejects_auth_responses_as_not_ready(self):
         for status in (401, 403):
             response = urllib.error.HTTPError(
                 "http://127.0.0.1:8000/api/health", status, "Auth required", {}, None
@@ -56,7 +57,8 @@ class LinuxDesktopReadinessTests(unittest.TestCase):
             with self.subTest(status=status), patch.object(
                 linux.urllib.request, "urlopen", side_effect=response
             ) as open_url:
-                linux._wait_for_api("http://127.0.0.1:8000", timeout=0.5)
+                with self.assertRaises(RuntimeError):
+                    linux._wait_for_api("http://127.0.0.1:8000", timeout=0.12)
                 self.assertEqual(open_url.call_args.args[0], "http://127.0.0.1:8000/api/health")
 
     def test_windows_readiness_probe_accepts_200_401_and_403(self):
@@ -79,12 +81,13 @@ class LinuxDesktopReadinessTests(unittest.TestCase):
                     windows._wait_for_api(timeout_seconds=0.5)
                     self.assertEqual(open_url.call_args.args[0], "http://localhost:8000/api/health")
 
-    def test_linux_readiness_probe_accepts_http_403_response(self):
-        response = MagicMock()
-        response.status = 403
-        response.__enter__.return_value = response
-        with patch.object(linux.urllib.request, "urlopen", return_value=response):
-            linux._wait_for_api("http://127.0.0.1:8000", timeout=0.5)
+    def test_linux_readiness_probe_rejects_http_403_response(self):
+        response = urllib.error.HTTPError(
+            "http://127.0.0.1:8000/api/health", 403, "Forbidden", {}, None
+        )
+        with patch.object(linux.urllib.request, "urlopen", side_effect=response):
+            with self.assertRaises(RuntimeError):
+                linux._wait_for_api("http://127.0.0.1:8000", timeout=0.12)
 
     def test_api_health_alias_is_registered(self):
         from app.main import app
@@ -131,11 +134,14 @@ class LinuxDesktopReadinessTests(unittest.TestCase):
         self.assertEqual(persisted["MONKEY_BOT_SESSION_SECRET"], credentials["MONKEY_BOT_SESSION_SECRET"])
         self.assertEqual(persisted["MONKEY_BOT_BETA_ACCESS_KEY"], DEFAULT_BETA_ACCESS_KEY)
 
-    def test_linux_desktop_uses_localhost_8000_by_default(self):
+    def test_linux_desktop_uses_localhost_8000_and_http_dashboard_origin(self):
         launcher = (Path(__file__).resolve().parents[1] / "app" / "linux_desktop_launcher.py").read_text(encoding="utf-8")
+        self.assertIn('BASE_URL = "http://localhost:8000"', launcher)
         self.assertIn('http://localhost:8000/api/auth/discord/callback', launcher)
-        self.assertIn('base_url = f"http://localhost:{port}"', launcher)
-        self.assertIn('candidates = [required_port or 8000]', launcher)
+        self.assertIn('window.load_url(f"{BASE_URL}/")', launcher)
+        self.assertIn('"-m", "uvicorn", "app.main:app"', launcher)
+        self.assertNotIn("file://", launcher)
+        self.assertIn('.local" / "share" / "MonkeyBot" / "linux-launcher.log', launcher)
 
     def test_linux_icon_installer_uses_named_hicolor_png_and_refreshes_desktop_database(self):
         root = Path(__file__).resolve().parents[1]
