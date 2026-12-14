@@ -2896,12 +2896,22 @@ class DirectADBExecutor:
             question = str(inspection.get("text") or "")
             # OCR adapters may expose structured question/choice metadata; plain
             # screen text is intentionally insufficient to guess an answer.
-            quiz = inspection.get("quiz")
-            if not isinstance(quiz, dict):
-                return inspection, {"status": "needs_review", "answered": answered, "reason": "Structured OCR question and choices were not available."}
-            answer = match_quiz_answer(str(quiz.get("question") or ""), quiz.get("choices") or [], bank)
+            from .event_center_suite import normalize_quiz_text
+            normalized_screen = normalize_quiz_text(question)
+            matched_question = next(
+                (key for key in bank if normalize_quiz_text(key) and normalize_quiz_text(key) in normalized_screen),
+                None,
+            )
+            if matched_question is None:
+                return inspection, {"status": "needs_review", "answered": answered, "reason": "No exact verified Ant Quiz question matched OCR."}
+            visible_choices = [
+                str(region.get("label") or "").strip()
+                for region in inspection.get("regions", [])
+                if normalize_quiz_text(str(region.get("label") or "")) == normalize_quiz_text(bank[matched_question])
+            ]
+            answer = match_quiz_answer(matched_question, visible_choices, bank)
             if answer is None:
-                return inspection, {"status": "needs_review", "answered": answered, "reason": "No exact verified answer matched the visible choices."}
+                return inspection, {"status": "needs_review", "answered": answered, "reason": "Verified answer was not an exact visible OCR choice."}
             choice = self._best_region(inspection, (answer,))
             if choice is None:
                 return inspection, {"status": "needs_review", "answered": answered, "reason": "Verified answer choice was not visible as a tap target."}
