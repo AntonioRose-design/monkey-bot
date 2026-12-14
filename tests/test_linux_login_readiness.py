@@ -154,8 +154,8 @@ class LinuxDesktopReadinessTests(unittest.TestCase):
         self.assertNotIn('webview', launcher.lower())
         self.assertNotIn('xdg-open', launcher)
         self.assertNotIn('file://', launcher)
-        self.assertIn('_launch_webview(BASE_URL)', launcher)
-        self.assertLess(launcher.index('_wait_for_api(timeout=STARTUP_TIMEOUT_SECONDS, server=server)'), launcher.index('_launch_webview(BASE_URL)'))
+        self.assertIn('_launch_qt_window(BASE_URL)', launcher)
+        self.assertLess(launcher.index('_wait_for_api(timeout=STARTUP_TIMEOUT_SECONDS, server=server)'), launcher.index('_launch_qt_window(BASE_URL)'))
         script = (Path(__file__).resolve().parents[1] / "scripts" / "launch_monkeybot_linux.sh").read_text(encoding="utf-8")
         self.assertIn("-m app.linux_desktop_launcher", script)
 

@@ -50,6 +50,10 @@ class BetaAuthTests(unittest.TestCase):
         os.environ["MONKEY_BOT_AUTH_ALLOWED_REDIRECTS"] = "https://accountmaster.pages.dev"
         self.context = TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
         self.client = self.context.__enter__()
+        # App startup may import real OAuth credentials from a developer .env.
+        # Keep this suite deterministic: individual OAuth tests opt in explicitly.
+        for key in ("DISCORD_CLIENT_ID", "DISCORD_CLIENT_SECRET", "DISCORD_REDIRECT_URI"):
+            os.environ.pop(key, None)
 
     def tearDown(self):
         self.context.__exit__(None, None, None)
@@ -141,9 +145,19 @@ class BetaAuthTests(unittest.TestCase):
         response = self.client.get("/api/auth/options")
         self.assertEqual(response.status_code, 200, response.text)
         self.assertFalse(response.json()["discord_enabled"])
-        os.environ["DISCORD_CLIENT_ID"] = "client-id"
-        os.environ["DISCORD_CLIENT_SECRET"] = "client-secret"
-        os.environ["DISCORD_REDIRECT_URI"] = "https://example.test/api/auth/discord/callback"
+        credentials = {
+            "DISCORD_CLIENT_ID": "client-id",
+            "DISCORD_CLIENT_SECRET": "client-secret",
+            "DISCORD_REDIRECT_URI": "https://example.test/api/auth/discord/callback",
+        }
+        for missing in credentials:
+            with self.subTest(missing=missing):
+                os.environ.update(credentials)
+                os.environ.pop(missing)
+                response = self.client.get("/api/auth/options")
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertFalse(response.json()["discord_enabled"])
+        os.environ.update(credentials)
         response = self.client.get("/api/auth/options")
         self.assertTrue(response.json()["discord_enabled"])
 

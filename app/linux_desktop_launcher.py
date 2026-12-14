@@ -122,7 +122,7 @@ def _wait_for_api(timeout: float = STARTUP_TIMEOUT_SECONDS,
     )
 
 
-def _launch_webview(url: str = BASE_URL) -> int:
+def _launch_qt_window(url: str = BASE_URL) -> int:
     """Open the dashboard in a native Qt window backed by Chromium/V8."""
     try:
         from PyQt6.QtCore import QUrl
@@ -189,7 +189,7 @@ def run_desktop() -> int:
 
         _wait_for_api(timeout=STARTUP_TIMEOUT_SECONDS, server=server)
         logging.info("Local API returned HTTP 200; opening %s", BASE_URL)
-        return _launch_webview(BASE_URL)
+        return _launch_qt_window(BASE_URL)
     except Exception:
         logging.exception("MonkeyBot Linux Desktop failed to start.")
         raise
