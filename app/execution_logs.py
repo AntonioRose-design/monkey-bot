@@ -14,6 +14,17 @@ RING_LIMIT = 2000
 _SECRET_PATTERN = re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._~+/-]+=*")
 
 
+def normalize_log_level(level: object) -> LogLevel:
+    """Coerce caller-specific levels into the four SQLite-supported values."""
+    value = str(level or "INFO").strip().upper()
+    if value == "WARNING":
+        return "WARN"
+    if value in {"INFO", "SUCCESS", "WARN", "ERROR"}:
+        return value  # type: ignore[return-value]
+    # DEBUG and unknown variants are informational telemetry, never run failures.
+    return "INFO"
+
+
 def _safe_message(value: str) -> str:
     text = str(value or "").replace("\x00", "").strip()
     text = _SECRET_PATTERN.sub(r"\1[REDACTED]", text)
@@ -52,12 +63,7 @@ def record_execution_log(
     """Persist an event and update the process-local ring in one serialized write."""
     routine_value = str(routine or "Host").strip()[:80] or "Host"
     message_value = _safe_message(message)
-    level_value = str(level or "INFO").strip().upper()
-    if level_value == "WARNING":
-        level_value = "WARN"
-    elif level_value not in {"INFO", "SUCCESS", "WARN", "ERROR"}:
-        # DEBUG and unknown caller-specific levels are telemetry, not fatal errors.
-        level_value = "INFO"
+    level_value = normalize_log_level(level)
     timestamp = datetime.now(timezone.utc).isoformat()
     with _lock:
         _ensure_loaded_locked()
