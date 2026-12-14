@@ -19,7 +19,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from PIL import Image, ImageFilter, ImageOps
+try:
+    from PIL import Image, ImageFilter, ImageOps
+except ImportError:  # Optional vision dependency; API boot must remain available.
+    Image = ImageFilter = ImageOps = None
 
 from .database import database_path
 from .emulator_scanner import (
