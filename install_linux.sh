@@ -13,7 +13,7 @@ echo "[MonkeyBot] Installing Linux system dependencies…"
 echo "[MonkeyBot] Creating/updating the Python virtual environment…"
 python3 -m venv --system-site-packages .venv
 .venv/bin/python -m pip install --upgrade pip wheel
-.venv/bin/python -m pip install -r requirements-dev.txt fastapi "uvicorn[standard]" httpx pillow pytesseract pywebview
+.venv/bin/python -m pip install -r requirements-dev.txt fastapi "uvicorn[standard]" httpx pillow pytesseract
 echo "[MonkeyBot] Verifying the complete FastAPI application imports cleanly…"
 PYTHONPATH="$ROOT" .venv/bin/python -c "import app.main; print('MonkeyBot FastAPI import: OK')"
 python3 "$ROOT/scripts/generate_monkeybot_icon.py"

@@ -57,13 +57,19 @@ print("FastAPI import succeeded without Pillow")
         self.assertIn('"-k"', source)
         self.assertIn('"-TERM"', source)
         self.assertIn('fuser = shutil.which("fuser")', source)
-        self.assertIn('window.load_url(f"{BASE_URL}/")', source)
+        self.assertIn('f"--app={url}"', source)
+        self.assertIn('"--new-window"', source)
+        self.assertIn('_launch_browser(BASE_URL)', source)
+        self.assertNotIn("webview", source)
         self.assertNotIn("file://", source)
         self.assertIn("response.status == 200", source)
+        self.assertIn("STARTUP_TIMEOUT_SECONDS = 5.0", source)
+        script = (ROOT / "scripts" / "launch_monkeybot_linux.sh").read_text(encoding="utf-8")
+        self.assertIn("-m app.linux_desktop_launcher", script)
 
     def test_linux_installer_installs_required_wheels_and_verifies_app_import(self):
         installer = (ROOT / "install_linux.sh").read_text(encoding="utf-8")
-        for package in ("fastapi", '"uvicorn[standard]"', "httpx", "pillow", "pytesseract", "pywebview"):
+        for package in ("fastapi", '"uvicorn[standard]"', "httpx", "pillow", "pytesseract"):
             with self.subTest(package=package):
                 self.assertIn(package, installer)
         self.assertIn('import app.main; print(\'MonkeyBot FastAPI import: OK\')', installer)

@@ -37,8 +37,8 @@ class LinuxDesktopReadinessTests(unittest.TestCase):
         response.status = 200
         response.__enter__.return_value = response
         with patch.object(linux.urllib.request, "urlopen", return_value=response) as open_url:
-            linux._wait_for_api("http://127.0.0.1:8000")
-        self.assertEqual(open_url.call_args.args[0], "http://127.0.0.1:8000/api/health")
+            linux._wait_for_api()
+        self.assertEqual(open_url.call_args.args[0], linux.HEALTH_URL)
 
     def test_linux_readiness_probe_rejects_http_401_until_health_is_200(self):
         unauthorized = urllib.error.HTTPError(
@@ -46,8 +46,8 @@ class LinuxDesktopReadinessTests(unittest.TestCase):
         )
         with patch.object(linux.urllib.request, "urlopen", side_effect=unauthorized) as open_url:
             with self.assertRaises(RuntimeError):
-                linux._wait_for_api("http://127.0.0.1:8000", timeout=0.12)
-        self.assertEqual(open_url.call_args.args[0], "http://127.0.0.1:8000/api/health")
+                linux._wait_for_api(timeout=0.12)
+        self.assertEqual(open_url.call_args.args[0], linux.HEALTH_URL)
 
     def test_linux_readiness_probe_rejects_auth_responses_as_not_ready(self):
         for status in (401, 403):
@@ -58,8 +58,8 @@ class LinuxDesktopReadinessTests(unittest.TestCase):
                 linux.urllib.request, "urlopen", side_effect=response
             ) as open_url:
                 with self.assertRaises(RuntimeError):
-                    linux._wait_for_api("http://127.0.0.1:8000", timeout=0.12)
-                self.assertEqual(open_url.call_args.args[0], "http://127.0.0.1:8000/api/health")
+                    linux._wait_for_api(timeout=0.12)
+                self.assertEqual(open_url.call_args.args[0], linux.HEALTH_URL)
 
     def test_windows_readiness_probe_accepts_200_401_and_403(self):
         for status in (200, 401, 403):
@@ -87,7 +87,7 @@ class LinuxDesktopReadinessTests(unittest.TestCase):
         )
         with patch.object(linux.urllib.request, "urlopen", side_effect=response):
             with self.assertRaises(RuntimeError):
-                linux._wait_for_api("http://127.0.0.1:8000", timeout=0.12)
+                linux._wait_for_api(timeout=0.12)
 
     def test_api_health_alias_is_registered(self):
         from app.main import app
@@ -134,14 +134,32 @@ class LinuxDesktopReadinessTests(unittest.TestCase):
         self.assertEqual(persisted["MONKEY_BOT_SESSION_SECRET"], credentials["MONKEY_BOT_SESSION_SECRET"])
         self.assertEqual(persisted["MONKEY_BOT_BETA_ACCESS_KEY"], DEFAULT_BETA_ACCESS_KEY)
 
-    def test_linux_desktop_uses_localhost_8000_and_http_dashboard_origin(self):
+    def test_linux_desktop_uses_chromium_app_window_and_http_localhost_origin(self):
         launcher = (Path(__file__).resolve().parents[1] / "app" / "linux_desktop_launcher.py").read_text(encoding="utf-8")
         self.assertIn('BASE_URL = "http://localhost:8000"', launcher)
+        self.assertIn('HEALTH_URL = "http://127.0.0.1:8000/api/health"', launcher)
         self.assertIn('http://localhost:8000/api/auth/discord/callback', launcher)
-        self.assertIn('window.load_url(f"{BASE_URL}/")', launcher)
-        self.assertIn('"-m", "uvicorn", "app.main:app"', launcher)
+        self.assertIn('f"--app={url}"', launcher)
+        self.assertIn('"--new-window"', launcher)
+        self.assertIn('_launch_browser(BASE_URL)', launcher)
+        self.assertIn('STARTUP_TIMEOUT_SECONDS = 5.0', launcher)
+        self.assertNotIn("webview", launcher)
         self.assertNotIn("file://", launcher)
         self.assertIn('.local" / "share" / "MonkeyBot" / "linux-launcher.log', launcher)
+        script = (Path(__file__).resolve().parents[1] / "scripts" / "launch_monkeybot_linux.sh").read_text(encoding="utf-8")
+        self.assertIn("-m app.linux_desktop_launcher", script)
+
+    def test_linux_browser_commands_use_dedicated_chrome_app_profile(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(linux.Path, "home", return_value=Path(directory)), patch.object(
+            linux.shutil, "which",
+            side_effect=lambda name: "/usr/bin/google-chrome" if name == "google-chrome" else None,
+        ):
+            commands = linux._browser_commands("http://localhost:8000")
+        self.assertEqual(len(commands), 1)
+        self.assertEqual(commands[0][0], "/usr/bin/google-chrome")
+        self.assertIn("--app=http://localhost:8000", commands[0])
+        self.assertIn("--new-window", commands[0])
+        self.assertTrue(any(value.startswith("--user-data-dir=") for value in commands[0]))
 
     def test_linux_icon_installer_uses_named_hicolor_png_and_refreshes_desktop_database(self):
         root = Path(__file__).resolve().parents[1]
