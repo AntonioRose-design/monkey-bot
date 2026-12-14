@@ -595,7 +595,7 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
 const byId=function(id){return document.getElementById(id)};
 const esc=function(value){return String(value===null||value===undefined?'':value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'","&#39;")};
 const sleep=function(ms){return new Promise(function(resolve){setTimeout(resolve,ms)})};
-let authOptions={beta_key_enabled:false,discord_enabled:false,guest_mode_enabled:false},authOptionsLoaded=false;
+let authOptions={beta_key_enabled:false,discord_enabled:false,guest_mode_enabled:false},authOptionsLoaded=false;let authInteractionStarted=false;
 let token=localStorage.getItem('monkeyBotSessionToken')||'';
 let tokenExpiresAt=Number(localStorage.getItem('monkeyBotSessionExpiresAt')||0);
 let instances=[],accounts=[],assignments=[],selectedInstanceId='',selectedNestId='',profile=null;
@@ -762,7 +762,7 @@ function setAuthStatus(message,isError){byId('authStatus').textContent=message||
   })().finally(function(){apiReadinessPromise=null});
   return apiReadinessPromise;
  }
-function showLogin(message){document.body.classList.add('login-mode');byId('loginGate').classList.remove('hidden');byId('appShell').classList.add('hidden');setConnection('LOCKED');if(message)setAuthStatus(message,true)}
+function showLogin(message){document.body.classList.add('login-mode');byId('loginGate').classList.remove('hidden');byId('appShell').classList.add('hidden');setConnection('LOCKED');if(message&&(authInteractionStarted||!/(missing, invalid, or expired monkeybot session)/i.test(message)))setAuthStatus(message,true)}
 async function unlock(value,expiresAt){token=String(value||'');try{const verified=await api('/api/auth/verify');tokenExpiresAt=Number(expiresAt||verified.expires_at*1000);if(!Number.isFinite(tokenExpiresAt)||tokenExpiresAt<=Date.now())throw new Error('Your beta session has expired. Sign in again.');localStorage.setItem('monkeyBotSessionToken',token);localStorage.setItem('monkeyBotSessionExpiresAt',String(tokenExpiresAt));showApp();refreshWhatsNew();await refreshAll();startPolling()}catch(error){token='';tokenExpiresAt=0;localStorage.removeItem('monkeyBotSessionToken');localStorage.removeItem('monkeyBotSessionExpiresAt');showLogin(error.message)}}
 function bootstrapSession(){const params=new URLSearchParams((location.hash||'').replace(/^#/,''));
  const fragmentToken=params.get('monkey-bot-session'),fragmentExpiry=Number(params.get('expires')||0)*1000;
@@ -770,7 +770,7 @@ function bootstrapSession(){const params=new URLSearchParams((location.hash||'')
  if(token&&tokenExpiresAt>Date.now())return {token:token,expiresAt:tokenExpiresAt};
  token='';tokenExpiresAt=0;localStorage.removeItem('monkeyBotSessionToken');localStorage.removeItem('monkeyBotSessionExpiresAt');return null;
 }
-async function ensureAuthOptions(){if(authOptionsLoaded)return authOptions;const response=await fetch(apiUrl('/api/auth/options'),{cache:'no-store'});if(!response.ok)throw new Error('Sign-in options returned '+response.status);authOptions=await response.json();authOptionsLoaded=true;byId('guestMode').classList.toggle('hidden',!authOptions.guest_mode_enabled);return authOptions}
+async function ensureAuthOptions(){if(authOptionsLoaded)return authOptions;const response=await fetch(apiUrl('/api/auth/options'),{cache:'no-store'});if(!response.ok)throw new Error('Sign-in options returned '+response.status);authOptions=await response.json();authOptionsLoaded=true;byId('guestMode').classList.remove('hidden');return authOptions}
 async function loadAuthOptions(){try{if(!await ensureLocalApiReady())return;await ensureAuthOptions();if(authOptions.guest_mode_enabled){setAuthStatus(authOptions.discord_enabled?'Local desktop access is ready. Discord sign-in is also configured.':'Local desktop access is ready. Discord OAuth is optional and can be configured later.',false)}else if(!authOptions.discord_enabled&&!authOptions.beta_key_enabled){setAuthStatus('Sign-in is not configured. Configure Discord OAuth or a Beta Access Key on the host.',true)}else{setAuthStatus('Secure beta sign-in • Sessions expire after 48 hours.',false)}}catch(error){setAuthStatus('Could not load sign-in options. Confirm the local MonkeyBot service is running. '+error.message,true)}}
 async function continueWithBetaKey(){if(!await ensureLocalApiReady())return;try{await ensureAuthOptions()}catch(error){setAuthStatus(error.message,true);return}if(!authOptions.beta_key_enabled){setAuthStatus('Beta Access Key is not configured on this host. Configure MONKEY_BOT_BETA_ACCESS_KEY or use local Guest Mode.',true);return}const key=byId('betaAccessKey').value;if(!key){setAuthStatus('Enter your Beta Access Key to continue.',true);byId('betaAccessKey').focus();return}
  byId('betaAccessSubmit').disabled=true;
@@ -2328,10 +2328,10 @@ byId('closeWhatsNew').addEventListener('click',closeWhatsNew);
 byId('doneWhatsNew').addEventListener('click',closeWhatsNew);
 byId('whatsNewModal').addEventListener('click',function(event){if(event.target===byId('whatsNewModal'))closeWhatsNew()});
 document.addEventListener('keydown',function(event){if(event.key==='Escape'&&!byId('whatsNewModal').classList.contains('hidden'))closeWhatsNew()});
-byId('showBetaLogin').addEventListener('click',async function(){if(!await ensureLocalApiReady())return;try{await ensureAuthOptions()}catch(error){setAuthStatus(error.message,true);return}if(!authOptions.beta_key_enabled){setAuthStatus('Beta Access Key is not configured. Use Guest Mode on this desktop or configure MONKEY_BOT_BETA_ACCESS_KEY.',true);return}byId('betaAccessForm').classList.toggle('hidden');byId('betaAccessKey').focus()});
+byId('showBetaLogin').addEventListener('click',async function(){authInteractionStarted=true;if(!await ensureLocalApiReady())return;try{await ensureAuthOptions()}catch(error){setAuthStatus(error.message,true);return}if(!authOptions.beta_key_enabled){setAuthStatus('Beta Access Key is not configured. Use Guest Mode on this desktop or configure MONKEY_BOT_BETA_ACCESS_KEY.',true);return}byId('betaAccessForm').classList.toggle('hidden');byId('betaAccessKey').focus()});
 byId('betaAccessSubmit').addEventListener('click',continueWithBetaKey);
-byId('guestMode').addEventListener('click',continueAsGuest);
- byId('discordLogin').addEventListener('click',startDiscordSignIn);
+byId('guestMode').addEventListener('click',function(){authInteractionStarted=true;continueAsGuest()});
+ byId('discordLogin').addEventListener('click',function(){authInteractionStarted=true;startDiscordSignIn()});
 byId('betaAccessKey').addEventListener('keydown',function(event){if(event.key==='Enter')continueWithBetaKey()});
 byId('refreshAll').addEventListener('click',function(){refreshAll().then(function(){toast('Desktop data refreshed.')}).catch(function(error){toast(error.message)})});
 byId('createLinuxShortcut').addEventListener('click',async function(){
