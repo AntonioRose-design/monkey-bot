@@ -4135,7 +4135,7 @@ class DirectADBExecutor:
     ) -> dict:
         """Open Commander Info from the fixed top-left portrait anchor when needed."""
         screen_text = str(inspection.get("text") or "")
-        if re.search(r"\\b(?:Commander\\s+Info|Talents|Talent|Gear)\\b", screen_text, re.IGNORECASE):
+        if re.search(r"\bCommander\s+Info\b", screen_text, re.IGNORECASE):
             return inspection
         if stop_event is not None and stop_event.is_set():
             raise RuntimeError("Direct execution stopped by operator.")
