@@ -314,7 +314,16 @@ class VisionIntelligence:
         candidates.sort(key=lambda item: (item["confidence"], item["screen_state"]), reverse=True)
         selected = candidates[0] if candidates else None
         ambiguous = False
-        if len(candidates) > 1 and candidates[0]["confidence"] - candidates[1]["confidence"] <= 0.055:
+        # Screen labels from different UI regions can each be individually strong
+        # while describing incompatible views (for example, Queen + Research Lab).
+        # Use a wider fail-closed margin unless the vision brain has a decisive,
+        # high-confidence winner; a narrow 0.055 gap was too permissive.
+        if (
+            len(candidates) > 1
+            and candidates[0]["confidence"] >= self.SCREEN_MINIMUM
+            and candidates[1]["confidence"] >= self.SCREEN_MINIMUM
+            and candidates[0]["confidence"] - candidates[1]["confidence"] <= 0.12
+        ):
             if not (brain_state == candidates[0]["screen_state"] and brain_conf >= 0.72):
                 ambiguous = True
         if overlay["system_dialog"]:
