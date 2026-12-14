@@ -4300,16 +4300,19 @@ class DirectADBExecutor:
         target_actions = ("Activate", "Use", "Select", "Active", "Selected", "Current")
         on_target_page = self._find_same_row_action(inspection, (target,), target_actions) is not None
         if not on_target_page:
-            talent = self._best_region(inspection, ("Talents", "Talent"))
+            # Live Commander Info uses "Talent" (singular); retain "Talents"
+            # for older layouts and OCR variants.
+            talent_labels = ("Talent", "Talents")
+            talent = self._best_region(inspection, talent_labels)
             if talent is None:
                 more = self._best_region(inspection, ("More",))
                 if more is not None:
                     inspection = self._tap_verified_region(
                         instance_id, routine, adb_path, adb_serial, inspection, more, taps, stop_event,
                     )
-                    talent = self._best_region(inspection, ("Talents", "Talent"))
+                    talent = self._best_region(inspection, talent_labels)
             if talent is None:
-                raise RuntimeError("Talent auto-switch unavailable: no OCR-confirmed Talents menu control was visible in Commander Info.")
+                raise RuntimeError("Talent auto-switch unavailable: no OCR-confirmed Talent/Talents menu control was visible in Commander Info.")
             inspection = self._tap_verified_region(
                 instance_id, routine, adb_path, adb_serial, inspection, talent, taps, stop_event,
             )

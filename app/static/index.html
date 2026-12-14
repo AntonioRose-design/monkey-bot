@@ -180,7 +180,8 @@ main{padding:13px;max-width:2100px;margin:0 auto}
 .screen-panel{display:grid;gap:8px}
 .screen-select{width:100%}
 .screen-frame{background:#020408;border:1px solid #30394a;border-radius:9px;min-height:190px;display:grid;place-items:center;overflow:hidden;position:relative}
-.screen-frame img{display:block;max-width:100%;max-height:390px;object-fit:contain}
+.screen-image-frame{position:relative;display:inline-block;vertical-align:middle;max-width:100%;max-height:540px;line-height:0;flex:none}
+.screen-image-frame img{display:block;width:auto;height:auto;max-width:100%;max-height:540px;object-fit:contain}
 .vision-xray-layer{position:absolute;inset:0;width:100%;height:100%;z-index:3;pointer-events:none;display:none;overflow:visible}
 .screen-frame.xray-on .vision-xray-layer{display:block}
 .screen-frame.xray-on{border-color:rgba(34,197,94,.55);box-shadow:0 0 0 1px rgba(34,197,94,.12),0 0 18px rgba(34,197,94,.08)}
@@ -1923,14 +1924,23 @@ function setVisionXray(enabled){
   refreshVisionXray();
  }
 }
+function ensureScreenImageFrame(image){
+ const frame=byId('screenFrame');
+ let inner=frame.querySelector('.screen-image-frame');
+ if(!inner){inner=document.createElement('div');inner.className='screen-image-frame';frame.appendChild(inner)}
+ if(image&&image.parentElement!==inner)inner.appendChild(image);
+ return inner;
+}
 function renderVisionXray(data){
  const frame=byId('screenFrame');
- let svg=frame.querySelector('.vision-xray-layer');
+ const image=frame.querySelector('img');
+ const inner=ensureScreenImageFrame(image);
+ let svg=inner.querySelector('.vision-xray-layer');
  if(!svg){
   svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
   svg.setAttribute('class','vision-xray-layer');
   svg.setAttribute('aria-hidden','true');
-  frame.appendChild(svg);
+  inner.appendChild(svg);
  }
  const width=Math.max(1,Number(data.width)||1),height=Math.max(1,Number(data.height)||1);
  svg.setAttribute('viewBox','0 0 '+width+' '+height);
@@ -2037,10 +2047,22 @@ async function refreshScreen(){
   const frame=await api('/api/instances/'+encodeURIComponent(id)+'/screen?mode=fast');
   const frameSource='data:'+esc(frame.mime_type)+';base64,'+frame.frame_base64;
   let mirror=byId('screenFrame').querySelector('img');
-  if(!mirror){mirror=document.createElement('img');mirror.alt='Live LDPlayer ADB screen';byId('screenFrame').prepend(mirror)}
+  if(!mirror){mirror=document.createElement('img');mirror.alt='Live LDPlayer ADB screen'}
+  const imageFrame=ensureScreenImageFrame(mirror);
+  const placeholder=byId('screenFrame').querySelector('.screen-placeholder');if(placeholder)placeholder.remove();
+  byId('screenFrame').classList.add('has-live-frame');
   if(mirror.src!==frameSource)mirror.src=frameSource;
+  imageFrame.style.aspectRatio=(Number(frame.width)>0&&Number(frame.height)>0)?String(frame.width)+' / '+String(frame.height):'';
   byId('screenState').textContent='LIVE • '+esc(frame.screen_state||'running');
   byId('screenTime').textContent=frame.captured_at?new Date(frame.captured_at).toLocaleTimeString():'—';
+  try{
+   const vision=await api('/api/vision-intelligence/live?instance_id='+encodeURIComponent(id));
+   const scene=String(vision.scene||vision.active_screen_state||'unknown').replace(/[_-]+/g,' ').trim();
+   byId('visionV3Screen').textContent=scene?scene.toUpperCase():'UNKNOWN';
+   const confidence=Number(vision.scene_confidence_pct??(Number(vision.scene_confidence||0)*100));
+   byId('visionV3Confidence').textContent=Number.isFinite(confidence)?confidence.toFixed(1)+'%':'—';
+   byId('visionV3Temporal').textContent=String(vision.temporal_state||'Stable');
+  }catch(visionError){byId('visionV3Screen').textContent='Unknown';byId('visionV3Confidence').textContent='—';byId('visionV3Temporal').textContent='Unavailable'}
  }catch(error){byId('screenState').textContent='SCREEN ERROR';if(!byId('screenFrame').querySelector('img'))byId('screenFrame').innerHTML='<div class="screen-placeholder">'+esc(error.message)+'</div>'}
  finally{screenBusy=false}
 }

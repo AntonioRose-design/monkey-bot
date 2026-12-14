@@ -42,6 +42,9 @@ from .fleet_command import router as fleet_command_router
 from .vision_intelligence_v3 import router as vision_intelligence_v3_router
 from .vision_intelligence_v4 import router as vision_intelligence_v4_router
 from .vision_intelligence_v5 import router as vision_intelligence_v5_router
+from .vision_intelligence_v3 import vision_v3
+from .vision_intelligence_v4 import vision_intelligence_v4
+from .ui_brain import _capture_instance, _screen_from_bytes, _ocr_scan
 
 
 _STARTUP_DISCOVERY_ATTEMPTED = False
@@ -186,6 +189,35 @@ app.include_router(fleet_command_router)
 app.include_router(vision_intelligence_v3_router)
 app.include_router(vision_intelligence_v4_router)
 app.include_router(vision_intelligence_v5_router)
+
+@app.get('/api/vision-intelligence/live')
+def get_live_vision_hud(instance_id: str):
+    """Classify the current mirror frame and advance temporal telemetry from that same frame."""
+    try:
+        _adb_path, _serial, raw = _capture_instance(instance_id)
+        image = _screen_from_bytes(raw)
+        regions, screen_text, _ocr_status = _ocr_scan(image)
+        classified = vision_intelligence_v4.classify(instance_id, image, regions, screen_text)
+        confidence = float(classified.get('confidence') or 0.0)
+        temporal = vision_v3.observe_frame(
+            instance_id, image, regions, screen_text,
+            screen_state=str(classified.get('scene') or 'unknown'),
+            confidence=confidence, active=True,
+        )
+        return {
+            'instance_id': instance_id,
+            'scene': classified.get('scene') or 'unknown',
+            'scene_confidence': confidence,
+            'scene_confidence_pct': round(confidence * 100.0, 1),
+            'active_screen_state': temporal.get('active_screen_state') or classified.get('scene') or 'unknown',
+            'temporal_state': temporal.get('temporal_state') or 'Stable',
+            'last_verified_action': temporal.get('last_verified_action') or 'No verified action yet',
+            'captured_at': datetime.now(timezone.utc).isoformat(),
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(502, f"Live Vision HUD refresh failed: {str(exc)[:180]}") from exc
 
 @app.middleware('http')
 async def require_api_token(request: Request, call_next):
