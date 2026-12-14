@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import os
+import subprocess
 import secrets
 import shutil
 import socket
@@ -17,12 +18,29 @@ from urllib.parse import urlparse
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def _auto_update_repository(root: Path, timeout: float = 5.0) -> tuple[str, str]:
+    """Fast-forward the Linux desktop checkout from origin/main when online."""
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    try:
+        before = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=root, env=env, capture_output=True, text=True, timeout=1.5, check=False)
+        commit = before.stdout.strip()[:16] if before.returncode == 0 else "unknown"
+        pull = subprocess.run(["git", "pull", "--ff-only", "origin", "main"], cwd=root, env=env, capture_output=True, text=True, timeout=timeout, check=False)
+        if pull.returncode != 0:
+            logging.info("Linux desktop auto-update skipped: %s", (pull.stderr or pull.stdout).strip()[:500])
+            return commit or "unknown", "Update Skipped • Cached"
+        after = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=root, env=env, capture_output=True, text=True, timeout=1.5, check=False)
+        if after.returncode == 0 and after.stdout.strip(): commit = after.stdout.strip()[:16]
+        return commit or "unknown", "Up to Date"
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        logging.info("Linux desktop auto-update unavailable; using cached checkout: %s", exc)
+        return "unknown", "Offline • Cached"
+
 def _wait_for_api(base_url: str, timeout: float = 25.0) -> None:
     deadline = time.monotonic() + timeout
     last_error = None
     while time.monotonic() < deadline:
         try:
-            with urllib.request.urlopen(base_url + "/health", timeout=1.5) as response:
+            with urllib.request.urlopen(base_url + "/api/health", timeout=1.5) as response:
                 if response.status == 200:
                     return
         except (OSError, urllib.error.URLError) as exc:
@@ -33,6 +51,9 @@ def _wait_for_api(base_url: str, timeout: float = 25.0) -> None:
 
 def run_desktop() -> int:
     os.chdir(ROOT)
+    commit_hash, update_status = _auto_update_repository(ROOT)
+    os.environ["MONKEY_BOT_DESKTOP_COMMIT"] = commit_hash
+    os.environ["MONKEY_BOT_DESKTOP_UPDATE_STATUS"] = update_status
     from .desktop_launcher import _load_dotenv_environment
     _load_dotenv_environment(ROOT)
     os.environ.setdefault("MONKEY_BOT_DB", str(ROOT / "data" / "monkey-bot.sqlite3"))
@@ -82,7 +103,7 @@ def run_desktop() -> int:
 
         try:
             import webview
-            webview.create_window("MonkeyBot Desktop", base_url, width=1360, height=840,
+            webview.create_window("MonkeyBot Desktop", base_url + "/?v=" + commit_hash, width=1360, height=840,
                                   min_size=(960, 640), resizable=True, background_color="#07090e")
             webview.start(debug=False)
         except Exception:
@@ -92,7 +113,7 @@ def run_desktop() -> int:
             ) if shutil.which(name)), None)
             if not browser:
                 raise RuntimeError("Install pywebview with GTK/WebKit or install Chrome/Chromium.")
-            subprocess.run([browser, f"--app={base_url}", "--no-first-run"], check=False)
+            subprocess.run([browser, f"--app={base_url}/?v={commit_hash}", "--no-first-run"], check=False)
         return 0
     except Exception:
         logging.exception("MonkeyBot Linux Desktop failed to start.")
