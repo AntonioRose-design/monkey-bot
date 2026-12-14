@@ -48,6 +48,10 @@ class LinuxDesktopReadinessTests(unittest.TestCase):
         self.assertIn("Your sign-in request is queued and will retry automatically", html)
         self.assertIn("await ensureLocalApiReady()", html)
         self.assertIn("byId('discordLogin').addEventListener('click',startDiscordSignIn)", html)
+        launcher = (Path(__file__).resolve().parents[1] / "app" / "desktop_launcher.py").read_text(encoding="utf-8")
+        self.assertIn("run_linux_desktop()", launcher)
+        linux_launcher = (Path(__file__).resolve().parents[1] / "app" / "linux_desktop_launcher.py").read_text(encoding="utf-8")
+        self.assertIn('"git", "pull", "--ff-only", "origin", "main"', linux_launcher)
 
     def test_linux_icon_installer_uses_named_hicolor_png_and_refreshes_desktop_database(self):
         root = Path(__file__).resolve().parents[1]
