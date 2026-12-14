@@ -2,6 +2,11 @@
   "version": 1,
   "cards": [
     {
+      "category": "SCREEN INTELLIGENCE & RUNTIME RESILIENCE",
+      "title": "Vision Intelligence 5.0 — Self-Correcting Routes & Auto-Triage",
+      "description": "Navigation recovery now supports a verified direct HUD/landmark/template attempt, a settled Build / Events / Quests drawer and OCR/template retry, then safe Traceback to Nest with a secondary entry point. Successful fallback paths are persisted in the shared UI graph. Failed recoveries produce annotated incident snapshots and root-cause reports; WARN/ERROR streaming log cards include one-click Copy Report. Execution log levels are normalized across Windows and Linux so lowercase INFO/WARN, WARNING, DEBUG and unknown variants cannot abort a routine."
+    },
+    {
       "category": "ROTATING EVENT CENTER & LINUX PARITY",
       "title": "Five New Rotating Events + Linux Desktop Launcher",
       "description": "Regular Events adds Alliance Flag Capture (Sign Up only during verified Sign-up phase), Personal Activity and Improve Specialized Ant milestone claims, plus Ant Quiz with exact verified answer-bank matching. Holiday Events adds Rare Hatchery free pulls and red-dot milestone claims only; Diamond and cash purchases remain blocked. Linux hosts can create the MonkeyBot Desktop .desktop launcher with the bundled Solar Banana icon."
