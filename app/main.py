@@ -110,7 +110,7 @@ DEFAULT_DISCORD_REDIRECT_URI = "http://localhost:8000/api/auth/discord/callback"
 
 
 def _configure_discord_redirect_uri() -> str:
-    """Return the configured callback byte-for-byte, using a stable localhost default."""
+    """Return the configured callback byte-for-byte, using the stable localhost default."""
     configured = os.getenv("DISCORD_REDIRECT_URI", "").strip()
     if not configured:
         configured = DEFAULT_DISCORD_REDIRECT_URI
@@ -308,9 +308,9 @@ def configured_cors_origins():
     return origins
 
 _desktop_mode = os.getenv('MONKEY_BOT_DESKTOP', '').strip() == '1'
-# Localhost and 127.0.0.1 are distinct browser origins even though they reach
-# the same loopback service. Permit only loopback web origins plus the
-# explicitly supported Pages/Quick Tunnel origins; never use a global '*'.
+# Localhost and IPv4 loopback are distinct browser origins. Explicitly allow
+# both (including the native desktop's http://127.0.0.1:8000 origin) plus the
+# supported Pages/Quick Tunnel origins; never use a global '*'.
 _local_cors_regex = r'^https?://(localhost|127\.0\.0\.1)(:\d+)?\Z'
 _hosted_cors_regex = r'^https://([a-z0-9-]+\.)?(pages\.dev|trycloudflare\.com)\Z'
 app.add_middleware(

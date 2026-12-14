@@ -57,6 +57,42 @@ def refresh_direct_pc_states(db) -> dict:
             "sticky_proxy_configured": bool(proxy_url),
             "details": "No scanner-managed local emulator slots are registered for host network probing.",
         }
+
+    # A fresh per-instance heartbeat is already a direct-path verification.
+    # Preserve it for up to the same 90-second lease used by start-bot; probing
+    # again here can turn a valid local report into a false failure when the
+    # test runner or host temporarily cannot reach the public IP endpoint.
+    # A configured sticky proxy is deliberately excluded: it must always be
+    # probed through that proxy and remains a hard kill-switch.
+    if allowed and not proxy_url:
+        current = datetime.now(timezone.utc)
+        fresh_reports = []
+        for local_row in local_rows:
+            report = db.execute(
+                "SELECT connected,checked_at FROM network_guard_states WHERE instance_id=?",
+                (local_row["id"],),
+            ).fetchone()
+            if not report or not report["connected"] or not report["checked_at"]:
+                fresh_reports = []
+                break
+            try:
+                checked_at = datetime.fromisoformat(report["checked_at"].replace("Z", "+00:00"))
+                age = (current - checked_at).total_seconds()
+            except (TypeError, ValueError):
+                fresh_reports = []
+                break
+            if age < 0 or age > 90:
+                fresh_reports = []
+                break
+            fresh_reports.append(checked_at)
+        if len(fresh_reports) == len(local_rows):
+            checked_at = min(fresh_reports).isoformat()
+            return {
+                "enabled": True, "mode": "direct_pc", "connected": True,
+                "outbound_ip": None, "sticky_proxy_configured": False,
+                "details": "Direct PC verified by fresh per-instance network reports.",
+                "checked_at": checked_at,
+            }
     if not allowed and not proxy_url:
         return {
             "enabled": False, "mode": "guarded", "connected": False,
