@@ -62,7 +62,7 @@ def _stop_stale_port_process(port: int = PORT) -> None:
     fuser = shutil.which("fuser")
     if fuser:
         result = subprocess.run(
-            [fuser, "-k", f"{port}/tcp"], capture_output=True, text=True,
+            [fuser, "-k", "-TERM", f"{port}/tcp"], capture_output=True, text=True,
             timeout=5, check=False,
         )
         logging.warning("Stopped stale port-%s listener with fuser: %s %s",
