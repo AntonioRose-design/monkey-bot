@@ -9,11 +9,27 @@ fi
 if [[ "${EUID}" -eq 0 ]]; then SUDO=(); else SUDO=(sudo); fi
 echo "[MonkeyBot] Installing Linux system dependencies…"
 "${SUDO[@]}" apt-get update
-"${SUDO[@]}" apt-get install -y tesseract-ocr adb python3-venv python3-tk libwebkit2gtk-4.1-0 python3-dev python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-webkit2-4.1 libgirepository1.0-dev libcairo2-dev build-essential pkg-config
+"${SUDO[@]}" apt-get install -y tesseract-ocr adb python3-venv python3-tk libwebkit2gtk-4.1-0 python3-dev python3-gi python3-gi-cairo python3-pil hicolor-icon-theme gir1.2-gtk-3.0 gir1.2-webkit2-4.1 libgirepository1.0-dev libcairo2-dev build-essential pkg-config
 echo "[MonkeyBot] Creating/updating the Python virtual environment…"
 python3 -m venv --system-site-packages .venv
 .venv/bin/python -m pip install --upgrade pip wheel
 .venv/bin/python -m pip install -r requirements.txt pytesseract pywebview
+ICON_SOURCE="$ROOT/assets/monkeybot_icon.png"
+ICON_HICOLOR="$HOME/.local/share/icons/hicolor/256x256/apps/monkeybot.png"
+ICON_LOCAL="$HOME/.local/share/icons/monkeybot.png"
+if [[ -f "$ICON_SOURCE" ]]; then
+  mkdir -p "$(dirname "$ICON_HICOLOR")" "$(dirname "$ICON_LOCAL")"
+  install -m 0644 "$ICON_SOURCE" "$ICON_HICOLOR"
+  install -m 0644 "$ICON_SOURCE" "$ICON_LOCAL"
+  if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -f "$HOME/.local/share/icons/hicolor" >/dev/null 2>&1 || true
+  fi
+else
+  echo "[MonkeyBot] Warning: assets/monkeybot_icon.png is missing." >&2
+fi
+if command -v update-desktop-database >/dev/null 2>&1; then
+  update-desktop-database "$HOME/.local/share/applications" >/dev/null 2>&1 || true
+fi
 chmod +x Create-MonkeyBot-Desktop.sh
 ./Create-MonkeyBot-Desktop.sh
 echo
