@@ -1,5 +1,6 @@
 import subprocess
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from fastapi import HTTPException
@@ -24,7 +25,7 @@ class LinuxShortcutApiTests(unittest.TestCase):
         self.assertIn("launcher", result["output"].lower())
         args = run.call_args.args[0]
         self.assertEqual(args[0], "bash")
-        self.assertEqual(args[1].split("/")[-1], "Create-MonkeyBot-Desktop.sh")
+        self.assertEqual(Path(args[1]).name, "Create-MonkeyBot-Desktop.sh")
         self.assertEqual(run.call_args.kwargs["timeout"], 45)
 
 
