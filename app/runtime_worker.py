@@ -2826,6 +2826,104 @@ class DirectADBExecutor:
             scrolls += 1
         return inspection, claimed
 
+    def _run_alliance_flag_capture(
+        self, instance_id: str, routine: str, adb_path: str, adb_serial: str,
+        inspection: dict, taps: list[dict], stop_event=None,
+    ) -> tuple[dict, dict]:
+        text = str(inspection.get("text") or "")
+        if re.search(r"\\bSigned\\s+Up\\b", text, re.IGNORECASE):
+            return self._claim_event_red_dot_milestones(
+                instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event,
+            )[0], {"status": "completed", "registered": True, "reason": "Already signed up."}
+        if not re.search(r"\\bSign[ -]?up\\b", text, re.IGNORECASE):
+            return inspection, {"status": "blocked", "reason": "Sign-up phase was not OCR-confirmed."}
+        button = self._best_region(inspection, ("Sign Up",))
+        if button is None:
+            return inspection, {"status": "blocked", "reason": "Exact Sign Up button was not visible."}
+        inspection = self._event_safe_tap(
+            instance_id, routine, adb_path, adb_serial, inspection, button, taps, stop_event,
+        )
+        if not re.search(r"\\bSigned\\s+Up\\b", str(inspection.get("text") or ""), re.IGNORECASE):
+            return inspection, {"status": "needs_review", "registered": False, "reason": "Signed Up confirmation was not observed."}
+        inspection, claims = self._claim_event_red_dot_milestones(
+            instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event,
+        )
+        return inspection, {"status": "completed", "registered": True, "settlement_claims": claims}
+
+    def _run_personal_activity(self, instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event=None):
+        inspection, claims = self._claim_event_red_dot_milestones(
+            instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event,
+        )
+        return inspection, {"status": "completed", "phase_claims": claims, "phases_targeted": 7}
+
+    def _run_improve_specialized_ant(self, instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event=None):
+        from .event_center_suite import event_safe_context_text
+        text = event_safe_context_text(str(inspection.get("text") or ""))
+        if re.search(r"Specialized\\s+Ant\\s+Sale", text, re.IGNORECASE):
+            # The sale panel is never opened; only claim targets are eligible.
+            sale = self._best_region(inspection, ("Specialized Ant Sale",))
+            if sale is not None:
+                raise RuntimeError("Improve Specialized Ant hard block: Specialized Ant Sale target detected.")
+        inspection, claims = self._claim_event_red_dot_milestones(
+            instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event,
+        )
+        return inspection, {"status": "completed", "phase_claims": claims, "phases_targeted": 7, "sale_opened": False}
+
+    def _run_ant_quiz(self, instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event=None):
+        import json
+        from pathlib import Path
+        from .event_center_suite import match_quiz_answer
+        bank_path = Path(__file__).resolve().parents[1] / "data" / "ant_quiz_answers.json"
+        try:
+            bank = json.loads(bank_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            bank = {}
+        if not isinstance(bank, dict) or not bank:
+            return inspection, {"status": "blocked", "reason": "Verified Ant Quiz answer bank is unavailable; quiz was not started."}
+        progress = re.search(r"Progress\\s*[:：]?\\s*(\\d{1,2})\\s*/\\s*15", str(inspection.get("text") or ""), re.IGNORECASE)
+        if not progress:
+            return inspection, {"status": "blocked", "reason": "Progress X/15 was not OCR-confirmed."}
+        completed = int(progress.group(1))
+        if completed == 0:
+            start = self._best_region(inspection, ("Start",))
+            if start is None:
+                return inspection, {"status": "blocked", "reason": "Start button was not visible."}
+            inspection = self._event_safe_tap(instance_id, routine, adb_path, adb_serial, inspection, start, taps, stop_event)
+        answered = 0
+        while answered < 15 - completed:
+            if stop_event is not None and stop_event.is_set():
+                raise RuntimeError("Ant Quiz stopped by operator.")
+            question = str(inspection.get("text") or "")
+            # OCR adapters may expose structured question/choice metadata; plain
+            # screen text is intentionally insufficient to guess an answer.
+            quiz = inspection.get("quiz")
+            if not isinstance(quiz, dict):
+                return inspection, {"status": "needs_review", "answered": answered, "reason": "Structured OCR question and choices were not available."}
+            answer = match_quiz_answer(str(quiz.get("question") or ""), quiz.get("choices") or [], bank)
+            if answer is None:
+                return inspection, {"status": "needs_review", "answered": answered, "reason": "No exact verified answer matched the visible choices."}
+            choice = self._best_region(inspection, (answer,))
+            if choice is None:
+                return inspection, {"status": "needs_review", "answered": answered, "reason": "Verified answer choice was not visible as a tap target."}
+            inspection = self._event_safe_tap(instance_id, routine, adb_path, adb_serial, inspection, choice, taps, stop_event)
+            answered += 1
+        inspection, claims = self._claim_event_red_dot_milestones(
+            instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event,
+        )
+        return inspection, {"status": "completed", "answered": answered, "milestone_claims": claims}
+
+    def _run_rare_hatchery(self, instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event=None):
+        text = str(inspection.get("text") or "")
+        if re.search(r"(?:\\$\\s*\\d|💎|diamond|gem)", text, re.IGNORECASE):
+            return inspection, {"status": "blocked", "reason": "Paid/Diamond offer is visible; Rare Hatchery actions were stopped."}
+        free_pull = self._best_region(inspection, ("Free Pull", "Daily Free Pull", "Free"))
+        if free_pull is not None:
+            inspection = self._event_safe_tap(instance_id, routine, adb_path, adb_serial, inspection, free_pull, taps, stop_event)
+        inspection, claims = self._claim_event_red_dot_milestones(
+            instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event,
+        )
+        return inspection, {"status": "completed", "free_pull_attempted": free_pull is not None, "milestone_claims": claims, "diamond_spend": 0, "cash_spend": 0}
+
     def _run_specialized_ant_operation(
         self, instance_id: str, routine: str, adb_path: str, adb_serial: str,
         inspection: dict, taps: list[dict], stop_event=None,
@@ -3270,6 +3368,11 @@ class DirectADBExecutor:
             "Lucky Gold Egg": self._run_lucky_gold_egg,
             "Lucky Gold Egg Pass": self._run_lucky_gold_egg_pass,
             "Aggression": self._run_aggression,
+            "Alliance Flag Capture": self._run_alliance_flag_capture,
+            "Personal Activity": self._run_personal_activity,
+            "Improve Specialized Ant": self._run_improve_specialized_ant,
+            "Ant Quiz": self._run_ant_quiz,
+            "Rare Hatchery": self._run_rare_hatchery,
         }
         handler = handlers.get(event_name)
         if handler is None:
