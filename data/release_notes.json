@@ -2,6 +2,11 @@
   "version": 1,
   "cards": [
     {
+      "category": "ROTATING EVENT CENTER & LINUX PARITY",
+      "title": "Five New Rotating Events + Linux Desktop Launcher",
+      "description": "Regular Events adds Alliance Flag Capture (Sign Up only during verified Sign-up phase), Personal Activity and Improve Specialized Ant milestone claims, plus Ant Quiz with exact verified answer-bank matching. Holiday Events adds Rare Hatchery free pulls and red-dot milestone claims only; Diamond and cash purchases remain blocked. Linux hosts can create the MonkeyBot Desktop .desktop launcher with the bundled Solar Banana icon."
+    },
+    {
       "category": "SCREEN INTELLIGENCE & SAFETY",
       "title": "Vision Intelligence 4.0 — Semantic Scenes, Safe Taps & Vision X-Ray",
       "description": "A multi-signal semantic scene classifier combines OCR, structural screen zones and perceptual signatures to predict each tap's expected destination. CLAHE-normalized multi-scale edge pyramids match harvested templates across 0.75x–1.35x size changes. Tap targets use a 20% safe interior and 30px currency buffer; per-template Template / OCR / Landmark Anchor success rates improve future matching. Autonomous Popup Interception may dismiss only verified Close X / Cancel / Back controls under Resource Guardian approval, otherwise Traceback to Nest is attempted. Jungle Vision Relay adds a live Vision X-Ray overlay: emerald safe targets, solar-gold spatial landmarks and crimson blocked currency zones."

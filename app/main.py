@@ -244,12 +244,16 @@ def configured_cors_origins():
         raise RuntimeError('MONKEY_BOT_CORS_ORIGINS must contain exact origins; wildcard origins are not allowed.')
     return origins
 
+_desktop_mode = os.getenv('MONKEY_BOT_DESKTOP', '').strip() == '1'
+# Localhost and 127.0.0.1 are distinct browser origins even though they reach
+# the same loopback service. Permit only loopback web origins plus the
+# explicitly supported Pages/Quick Tunnel origins; never use a global '*'.
+_local_cors_regex = r'^https?://(localhost|127\.0\.0\.1)(:\d+)?\Z'
+_hosted_cors_regex = r'^https://([a-z0-9-]+\.)?(pages\.dev|trycloudflare\.com)\Z'
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[] if os.getenv('MONKEY_BOT_DESKTOP', '').strip() == '1' else configured_cors_origins(),
-    # Quick Tunnels use a fresh, random subdomain on every launch. Restrict
-    # this regex to Cloudflare Pages and trycloudflare HTTPS hostnames only.
-    allow_origin_regex=None if os.getenv('MONKEY_BOT_DESKTOP', '').strip() == '1' else r'^https://([a-z0-9-]+\.)?(pages\.dev|trycloudflare\.com)\Z',
+    allow_origins=[] if _desktop_mode else configured_cors_origins(),
+    allow_origin_regex=r'^(?:https?://(localhost|127\.0\.0\.1)(:\d+)?|https://([a-z0-9-]+\.)?(pages\.dev|trycloudflare\.com))\Z',
     allow_credentials=False,
     allow_methods=['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
     allow_headers=['Authorization', 'Content-Type', 'Bypass-Tunnel-Reminder'],
@@ -464,6 +468,30 @@ def desktop_build():
         'commit_hash': commit_hash or 'unknown',
         'update_status': update_status,
     }
+
+@app.post('/api/system/create-linux-shortcut')
+def create_linux_desktop_shortcut():
+    """Register the native Linux .desktop launcher using the bundled installer script."""
+    if not LINUX_HOST:
+        raise HTTPException(501, "Linux desktop shortcut creation is available only on Linux hosts.")
+    root = Path(__file__).resolve().parents[1]
+    script = root / "Create-MonkeyBot-Desktop.sh"
+    if not script.is_file():
+        raise HTTPException(404, "Create-MonkeyBot-Desktop.sh was not found in this installation.")
+    try:
+        result = subprocess.run(
+            ["bash", str(script)], cwd=root, capture_output=True,
+            text=True, encoding="utf-8", errors="replace", timeout=45, check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise HTTPException(504, "Linux desktop shortcut creation timed out.") from exc
+    except OSError as exc:
+        raise HTTPException(500, f"Could not start the Linux shortcut script: {exc}") from exc
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "Shortcut script failed.").strip()[:1200]
+        raise HTTPException(500, detail)
+    return {"success": True, "message": "MonkeyBot Desktop shortcut created.", "output": (result.stdout or "").strip()[-1200:]}
+
 
 @app.post('/api/accounts', status_code=status.HTTP_201_CREATED)
 def create_account(payload: AccountCreate):
