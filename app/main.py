@@ -33,18 +33,39 @@ from .network_guard import refresh_direct_pc_states
 from .execution_logs import record_execution_log
 from .auto_harvester import AutoHarvester
 from .rotation_scheduler import rotation_scheduler
-from .ui_brain import router as ui_brain_router
 from .beta_auth import DEFAULT_BETA_ACCESS_KEY, router as beta_auth_router, is_authorized_bearer
 from .character_switcher import CharacterSwitcher, character_key
 from .commander_intent import router as commander_intent_router
 from .event_intelligence import router as event_intelligence_router
 from .fleet_command import router as fleet_command_router
-from .vision_intelligence_v3 import router as vision_intelligence_v3_router
-from .vision_intelligence_v4 import router as vision_intelligence_v4_router
-from .vision_intelligence_v5 import router as vision_intelligence_v5_router
-from .vision_intelligence_v3 import vision_v3
-from .vision_intelligence_v4 import vision_intelligence_v4
-from .ui_brain import _capture_instance, _screen_from_bytes, _ocr_scan
+
+# Vision and OCR are optional at API boot. A missing native/image wheel must
+# disable only the affected intelligence routes, never the local login API.
+try:
+    from .ui_brain import router as ui_brain_router
+    from .ui_brain import _capture_instance, _screen_from_bytes, _ocr_scan
+except ImportError as exc:
+    logging.getLogger(__name__).warning("UI Brain unavailable; continuing without vision routes: %s", exc)
+    ui_brain_router = None
+    _capture_instance = _screen_from_bytes = _ocr_scan = None
+
+try:
+    from .vision_intelligence_v3 import router as vision_intelligence_v3_router, vision_v3
+except ImportError as exc:
+    logging.getLogger(__name__).warning("Vision Intelligence v3 unavailable: %s", exc)
+    vision_intelligence_v3_router = vision_v3 = None
+
+try:
+    from .vision_intelligence_v4 import router as vision_intelligence_v4_router, vision_intelligence_v4
+except ImportError as exc:
+    logging.getLogger(__name__).warning("Vision Intelligence v4 unavailable: %s", exc)
+    vision_intelligence_v4_router = vision_intelligence_v4 = None
+
+try:
+    from .vision_intelligence_v5 import router as vision_intelligence_v5_router
+except ImportError as exc:
+    logging.getLogger(__name__).warning("Vision Intelligence v5 unavailable: %s", exc)
+    vision_intelligence_v5_router = None
 
 
 _STARTUP_DISCOVERY_ATTEMPTED = False
@@ -186,13 +207,20 @@ app.include_router(beta_auth_router)
 app.include_router(commander_intent_router)
 app.include_router(event_intelligence_router)
 app.include_router(fleet_command_router)
-app.include_router(vision_intelligence_v3_router)
-app.include_router(vision_intelligence_v4_router)
-app.include_router(vision_intelligence_v5_router)
+for _optional_router in (
+    ui_brain_router,
+    vision_intelligence_v3_router,
+    vision_intelligence_v4_router,
+    vision_intelligence_v5_router,
+):
+    if _optional_router is not None:
+        app.include_router(_optional_router)
 
 @app.get('/api/vision-intelligence/live')
 def get_live_vision_hud(instance_id: str):
     """Classify the current mirror frame and advance temporal telemetry from that same frame."""
+    if any(item is None for item in (_capture_instance, _screen_from_bytes, _ocr_scan, vision_intelligence_v4, vision_v3)):
+        raise HTTPException(503, "Vision dependencies are unavailable; the local API is still running.")
     try:
         _adb_path, _serial, raw = _capture_instance(instance_id)
         image = _screen_from_bytes(raw)
@@ -236,6 +264,7 @@ async def require_api_token(request: Request, call_next):
     # credential inside the route; read/clear operations remain admin-token only.
     instance_log_event = request.method == 'POST' and request.url.path == '/api/logs'
     protected = (request.url.path.startswith('/api/') and
+        request.url.path not in {'/api/health'} and
         not instance_heartbeat and not host_heartbeat and not instance_log_event) or request.url.path in {
         '/docs', '/redoc', '/openapi.json'
     }

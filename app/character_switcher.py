@@ -710,8 +710,11 @@ class CharacterSwitcher:
         # button-only OCR regions cannot identify user-created character names.
         if inspection.get("ocr_data") is not None:
             return inspection["ocr_data"]
-        import pytesseract
-        from pytesseract import Output
+        try:
+            import pytesseract
+            from pytesseract import Output
+        except ImportError as exc:
+            raise RuntimeError("pytesseract is not installed; character OCR is unavailable.") from exc
         from .auto_harvester import AutoHarvester
         command = AutoHarvester._tesseract_command()
         if not command:

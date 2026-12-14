@@ -5,7 +5,10 @@ import re
 from collections import defaultdict
 from typing import Any, Iterable
 
-from PIL import Image, ImageOps
+try:
+    from PIL import Image, ImageOps
+except ImportError:  # Event parsing remains usable without image-planning helpers.
+    Image = ImageOps = None
 
 EVENT_MODULES_BY_TAB = {
     "Regular Events": (

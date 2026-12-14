@@ -16,7 +16,10 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from PIL import Image
+try:
+    from PIL import Image
+except ImportError:  # Optional image-processing dependency.
+    Image = None
 
 from .database import connect, database_path
 

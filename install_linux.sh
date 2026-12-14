@@ -9,11 +9,13 @@ fi
 if [[ "${EUID}" -eq 0 ]]; then SUDO=(); else SUDO=(sudo); fi
 echo "[MonkeyBot] Installing Linux system dependencies…"
 "${SUDO[@]}" apt-get update
-"${SUDO[@]}" apt-get install -y tesseract-ocr adb python3-venv python3-tk libwebkit2gtk-4.1-0 python3-dev python3-gi python3-gi-cairo python3-pil hicolor-icon-theme gir1.2-gtk-3.0 gir1.2-webkit2-4.1 libgirepository1.0-dev libcairo2-dev build-essential pkg-config
+"${SUDO[@]}" apt-get install -y tesseract-ocr adb psmisc python3-venv python3-tk libwebkit2gtk-4.1-0 python3-dev python3-gi python3-gi-cairo python3-pil hicolor-icon-theme gir1.2-gtk-3.0 gir1.2-webkit2-4.1 libgirepository1.0-dev libcairo2-dev build-essential pkg-config
 echo "[MonkeyBot] Creating/updating the Python virtual environment…"
 python3 -m venv --system-site-packages .venv
 .venv/bin/python -m pip install --upgrade pip wheel
-.venv/bin/python -m pip install -r requirements.txt pytesseract pywebview
+.venv/bin/python -m pip install -r requirements-dev.txt fastapi "uvicorn[standard]" httpx pillow pytesseract pywebview
+echo "[MonkeyBot] Verifying the complete FastAPI application imports cleanly…"
+PYTHONPATH="$ROOT" .venv/bin/python -c "import app.main; print('MonkeyBot FastAPI import: OK')"
 python3 "$ROOT/scripts/generate_monkeybot_icon.py"
 ICON_SOURCE="$ROOT/assets/monkeybot_icon.png"
 ICON_HICOLOR="$HOME/.local/share/icons/hicolor/256x256/apps/monkeybot.png"

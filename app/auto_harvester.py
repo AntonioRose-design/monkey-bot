@@ -19,7 +19,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from PIL import Image, ImageFilter, ImageOps
+try:
+    from PIL import Image, ImageFilter, ImageOps
+except ImportError:  # Optional vision dependency; API boot must remain available.
+    Image = ImageFilter = ImageOps = None
 
 from .database import database_path
 from .emulator_scanner import (
@@ -396,6 +399,11 @@ class AutoHarvester:
 
     def _load_existing_catalog(self) -> None:
         """Deduplicate old files and rebuild the in-memory fingerprint catalog."""
+        if Image is None:
+            logging.getLogger(__name__).warning(
+                "Pillow is unavailable; skipping image-library catalog loading during API boot."
+            )
+            return
         self.cleanup_library()
 
     def cleanup_library(self) -> dict[str, int]:

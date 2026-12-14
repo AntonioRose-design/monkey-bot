@@ -16,7 +16,10 @@ from pathlib import Path
 from typing import Any, Callable
 
 from fastapi import APIRouter, HTTPException, Query
-from PIL import Image, ImageDraw
+try:
+    from PIL import Image, ImageDraw
+except ImportError:  # Keep the API importable when Pillow is unavailable.
+    Image = ImageDraw = None
 
 router = APIRouter(prefix="/api/vision-intelligence-v5", tags=["vision-intelligence-v5"])
 ROOT = Path(__file__).resolve().parents[1]
