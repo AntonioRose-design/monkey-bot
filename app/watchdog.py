@@ -10,7 +10,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from PIL import Image
+try:
+    from PIL import Image
+except ImportError:  # Vision watchdog is optional; it must not block API startup.
+    Image = None
 
 from .database import connect
 from .emulator_scanner import (
