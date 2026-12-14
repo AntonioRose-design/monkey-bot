@@ -22,6 +22,7 @@ from app.event_center_suite import (
     crop_card64,
     dhash64,
     tile_signature64,
+    match_quiz_answer,
 )
 
 
@@ -54,6 +55,13 @@ class EventCenterSuiteTests(unittest.TestCase):
             EVENT_OPTION_KEYS["Lucky Gold Egg Pass"],
         )
         self.assertTrue(event_module_enabled("Legacy Rotating Event", {}))
+
+    def test_ant_quiz_answer_match_requires_exact_bank_question_and_visible_choice(self):
+        bank = {"what is the katydid": "leaf mimic"}
+        self.assertEqual(match_quiz_answer("What is the Katydid?", ["Leaf Mimic", "Worker Ant"], bank), "Leaf Mimic")
+        self.assertIsNone(match_quiz_answer("What is the katydid?", ["Worker Ant"], bank))
+        self.assertIsNone(match_quiz_answer("Unknown question", ["Leaf Mimic"], bank))
+        self.assertIsNone(match_quiz_answer("What is the katydid?", ["Leaf Mimic"], {}))
 
     def test_free_attempt_and_stage_parsers_are_explicit_and_bounded(self):
         self.assertEqual(parse_free_attempts("Free 5/5"), {"remaining": 5, "maximum": 5})
