@@ -95,7 +95,7 @@ class LinuxDesktopReadinessTests(unittest.TestCase):
         self.assertIn("http://127.0.0.1:8000", html)
         self.assertIn("function apiUrl(path)", html)
         self.assertIn("Date.now()+(Number(timeoutMs)||6000)", html)
-        self.assertIn("Your sign-in request is queued and will retry automatically", html)
+        self.assertIn("Finding MonkeyBot’s local API and waiting for startup", html)
         self.assertIn("await ensureLocalApiReady()", html)
         self.assertIn("byId('discordLogin').addEventListener('click',startDiscordSignIn)", html)
         launcher = (Path(__file__).resolve().parents[1] / "app" / "desktop_launcher.py").read_text(encoding="utf-8")
