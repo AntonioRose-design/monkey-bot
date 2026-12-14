@@ -14,6 +14,7 @@ echo "[MonkeyBot] Creating/updating the Python virtual environment…"
 python3 -m venv --system-site-packages .venv
 .venv/bin/python -m pip install --upgrade pip wheel
 .venv/bin/python -m pip install -r requirements.txt pytesseract pywebview
+python3 "$ROOT/scripts/generate_monkeybot_icon.py"
 ICON_SOURCE="$ROOT/assets/monkeybot_icon.png"
 ICON_HICOLOR="$HOME/.local/share/icons/hicolor/256x256/apps/monkeybot.png"
 ICON_LOCAL="$HOME/.local/share/icons/monkeybot.png"
