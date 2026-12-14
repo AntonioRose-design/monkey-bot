@@ -253,8 +253,7 @@ _hosted_cors_regex = r'^https://([a-z0-9-]+\.)?(pages\.dev|trycloudflare\.com)\Z
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[] if _desktop_mode else configured_cors_origins(),
-    allow_origin_regex=_local_cors_regex if _desktop_mode else
-        r'^(?:https?://(localhost|127\.0\.0\.1)(:\d+)?|https://([a-z0-9-]+\.)?(pages\.dev|trycloudflare\.com))\Z',
+    allow_origin_regex=r'^(?:https?://(localhost|127\.0\.0\.1)(:\d+)?|https://([a-z0-9-]+\.)?(pages\.dev|trycloudflare\.com))\Z',
     allow_credentials=False,
     allow_methods=['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
     allow_headers=['Authorization', 'Content-Type', 'Bypass-Tunnel-Reminder'],
