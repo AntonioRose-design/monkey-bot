@@ -69,6 +69,25 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         )
 
 
+    def test_windows_launcher_isolated_and_terminates_only_stale_monkeybot_pythonw(self):
+        source = (ROOT / "app" / "desktop_launcher.py").read_text(encoding="utf-8")
+        self.assertIn("_terminate_stale_monkeybot_pythonw(root, 8000)", source)
+        self.assertIn('BASE_URL = "http://localhost:8000"', source)
+        self.assertIn("use app.linux_desktop_launcher on Linux", source)
+        self.assertNotIn("from .linux_desktop_launcher import run_desktop", source)
+        self.assertIn("Get-NetTCPConnection -LocalPort 8000 -State Listen", source)
+        self.assertIn("$proc.Name -ine 'pythonw.exe'", source)
+        self.assertIn("app\\.main:app", source)
+
+    def test_guest_mode_is_always_visible_and_initial_session_error_is_suppressed(self):
+        html = (ROOT / "app" / "static" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("byId('guestMode').classList.remove('hidden')", html)
+        self.assertNotIn("classList.toggle('hidden',!authOptions.guest_mode_enabled)", html)
+        self.assertIn("authInteractionStarted=false", html)
+        self.assertIn("authInteractionStarted||!/(missing, invalid, or expired monkeybot session)/i.test(message)", html)
+        for button in ("discordLogin", "showBetaLogin", "guestMode"):
+            self.assertIn('id="' + button + '"', html)
+
     def test_launcher_port_binder_skips_occupied_ports_without_reusing_them(self):
         import app.desktop_launcher as launcher
 
