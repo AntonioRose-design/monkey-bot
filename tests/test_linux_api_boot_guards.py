@@ -1,4 +1,4 @@
-"""Regression tests for Linux API boot resilience and Crostini WebKitGTK."""
+"""Regression tests for Linux API boot resilience and native Qt Chromium."""
 import subprocess
 import sys
 import unittest
@@ -57,16 +57,11 @@ print("FastAPI import succeeded without Pillow")
         self.assertIn('"-k"', source)
         self.assertIn('"-TERM"', source)
         self.assertIn('fuser = shutil.which("fuser")', source)
-        self.assertIn('os.environ["WEBKIT_DISABLE_COMPOSITING_MODE"] = "1"', source)
-        self.assertIn('os.environ["WEBKIT_DISABLE_DMABUF_RENDERER"] = "1"', source)
-        self.assertIn('import webview', source)
-        self.assertIn('webview.create_window("MonkeyBot Desktop", url)', source)
-        self.assertIn('webview.start()', source)
         self.assertIn('_launch_webview(BASE_URL)', source)
         self.assertNotIn("file://", source)
         self.assertLess(source.index('_wait_for_api(timeout=STARTUP_TIMEOUT_SECONDS, server=server)'), source.index('_launch_webview(BASE_URL)'))
         self.assertIn('except ImportError as exc:', source)
-        self.assertIn('pywebview is required for the native MonkeyBot Linux desktop window', source)
+        self.assertIn('PyQt6-WebEngine is required for the native MonkeyBot Linux desktop window', source)
         self.assertNotIn('xdg-open', source)
         self.assertNotIn('http://localhost:8000', source)
         self.assertIn("response.status == 200", source)
@@ -78,7 +73,7 @@ print("FastAPI import succeeded without Pillow")
 
     def test_linux_installer_installs_required_wheels_and_verifies_app_import(self):
         installer = (ROOT / "install_linux.sh").read_text(encoding="utf-8")
-        for package in ("fastapi", '"uvicorn[standard]"', "httpx", "pillow", "pytesseract", "pywebview"):
+        for package in "httpx", "pillow", "pytesseract", "pywebview"), "httpx", "pillow", "pytesseract", "pywebview"):
             with self.subTest(package=package):
                 self.assertIn(package, installer)
         self.assertIn('import app.main; print(\'MonkeyBot FastAPI import: OK\')', installer)
