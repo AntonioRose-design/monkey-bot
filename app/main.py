@@ -76,7 +76,7 @@ def _load_runtime_dotenv() -> None:
             parts = shlex.split(raw_value.strip(), comments=True, posix=True)
             parsed_value = " ".join(parts)
         except ValueError:
-            parsed_value = raw_value.strip().strip("\\"'")
+            parsed_value = raw_value.strip().strip("\\\"'")
         if parsed_value:
             os.environ[key] = parsed_value
 
