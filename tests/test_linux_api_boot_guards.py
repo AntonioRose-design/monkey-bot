@@ -36,6 +36,7 @@ print("FastAPI import succeeded without Pillow")
             "app/auto_harvester.py",
             "app/event_center_suite.py",
             "app/ui_brain.py",
+            "app/watchdog.py",
             "app/vision_detectors.py",
             "app/vision_intelligence.py",
             "app/vision_intelligence_v3.py",
