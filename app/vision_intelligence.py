@@ -9,6 +9,9 @@ from __future__ import annotations
 
 import json
 import re
+import os
+import sys
+import shutil
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -16,6 +19,27 @@ from typing import Any
 from PIL import Image
 
 from .database import connect, database_path
+
+def _tesseract_command() -> str | None:
+    """Resolve the system OCR executable, including standard Linux package paths."""
+    configured = os.environ.get("TESSERACT_CMD", "").strip()
+    if configured and Path(configured).is_file():
+        return configured
+    discovered = shutil.which("tesseract.exe") or shutil.which("tesseract")
+    if discovered:
+        return discovered
+    if sys.platform.startswith("linux"):
+        linux_executable = next((str(path) for path in (Path("/usr/bin/tesseract"), Path("/usr/local/bin/tesseract")) if path.is_file()), None)
+        if linux_executable:
+            return linux_executable
+    roots = [
+        Path(os.environ.get("ProgramFiles", r"C:\Program Files")),
+        Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")),
+    ]
+    candidates = [root / "Tesseract-OCR" / "tesseract.exe" for root in roots]
+    return next((str(path) for path in candidates if path.is_file()), None)
+
+
 
 
 SCREEN_ANCHORS: dict[str, tuple[str, ...]] = {
@@ -352,7 +376,8 @@ class VisionIntelligence:
             "blocked": bool(overlay["blocked"] or ambiguous or state == "unknown" or screen_confidence < self.SCREEN_MINIMUM),
             "reason": reason,
             "recognition_breakdown": {
-                "ocr_status": "available" if regions or text else "unavailable_or_empty",
+                "ocr_status": "available" if regions or text else ("ready_no_text" if _tesseract_command() else "unavailable_or_empty"),
+                "tesseract_executable": _tesseract_command(),
                 "ocr_region_count": len(regions),
                 "screen_brain_state": brain_state,
                 "screen_brain_confidence": round(brain_conf, 4),

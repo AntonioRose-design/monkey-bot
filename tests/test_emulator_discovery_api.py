@@ -443,3 +443,17 @@ class EmulatorDiscoveryApiTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_adb_connect_endpoint_is_validated_and_refreshes_discovery(self):
+        with patch("app.main.connect_adb_device", return_value="connected to 192.168.1.10:5555") as connect, \
+             patch("app.main.discover_and_register_instances", return_value={"supported": True, "discovered": 1, "instances": []}):
+            response = self.client.post("/api/adb/connect", json={"endpoint": "192.168.1.10:5555"})
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["connected"])
+        self.assertEqual(response.json()["endpoint"], "192.168.1.10:5555")
+        connect.assert_called_once_with("192.168.1.10:5555")
+
+    def test_adb_connect_rejects_invalid_endpoint(self):
+        with patch("app.main.connect_adb_device", side_effect=ValueError("Invalid endpoint.")):
+            response = self.client.post("/api/adb/connect", json={"endpoint": "bad"})
+        self.assertEqual(response.status_code, 400)
