@@ -359,6 +359,7 @@ class CharacterIncludeUpdate(BaseModel):
 
 
 @app.get('/health')
+@app.get('/api/health')
 def health():
     return {'status': 'ok', 'service': 'monkey-bot-api', 'version': '0.6.0'}
 
