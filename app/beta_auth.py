@@ -219,11 +219,12 @@ def _is_local_guest_request(request: Request) -> bool:
 
 @router.get("/options")
 def auth_options(request: Request):
+    client_id = os.getenv("DISCORD_CLIENT_ID", "").strip()
+    client_secret = os.getenv("DISCORD_CLIENT_SECRET", "").strip()
+    redirect_uri = os.getenv("DISCORD_REDIRECT_URI", "").strip()
     return {
         "beta_key_enabled": bool(os.getenv("MONKEY_BOT_BETA_ACCESS_KEY", "").strip()),
-        "discord_enabled": all(os.getenv(name, "").strip() for name in (
-            "DISCORD_CLIENT_ID", "DISCORD_CLIENT_SECRET", "DISCORD_REDIRECT_URI",
-        )),
+        "discord_enabled": bool(client_id and client_secret and redirect_uri),
         "guest_mode_enabled": _is_local_guest_request(request),
         "discord_redirect_uri": os.getenv("DISCORD_REDIRECT_URI", "").strip(),
         "session_hours": 48,
