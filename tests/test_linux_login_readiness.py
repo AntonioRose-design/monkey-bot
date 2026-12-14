@@ -120,6 +120,13 @@ class LinuxDesktopReadinessTests(unittest.TestCase):
         self.assertRegex("http://localhost:8000", pattern)
         self.assertIn("pages", pattern)
 
+    def test_discord_callback_default_uses_ipv4_loopback(self):
+        from app import main
+        self.assertEqual(
+            main.DEFAULT_DISCORD_REDIRECT_URI,
+            "http://127.0.0.1:8000/api/auth/discord/callback",
+        )
+
     def test_startup_bootstraps_persistent_default_auth_credentials(self):
         from app import main
         from app.beta_auth import DEFAULT_BETA_ACCESS_KEY
