@@ -1,4 +1,4 @@
-"""Regression tests for Linux API boot resilience and Crostini WebKitGTK."""
+"""Regression tests for Linux API boot resilience and native Qt Chromium."""
 import subprocess
 import sys
 import unittest
@@ -57,28 +57,24 @@ print("FastAPI import succeeded without Pillow")
         self.assertIn('"-k"', source)
         self.assertIn('"-TERM"', source)
         self.assertIn('fuser = shutil.which("fuser")', source)
-        self.assertIn('os.environ["WEBKIT_DISABLE_COMPOSITING_MODE"] = "1"', source)
-        self.assertIn('os.environ["WEBKIT_DISABLE_DMABUF_RENDERER"] = "1"', source)
-        self.assertIn('import webview', source)
-        self.assertIn('webview.create_window("MonkeyBot Desktop", url)', source)
-        self.assertIn('webview.start()', source)
+        self.assertIn('from PyQt6.QtWebEngineWidgets import QWebEngineView', source)
+        self.assertIn('view = QWebEngineView(window)', source)
+        self.assertIn('return app.exec()', source)
         self.assertIn('_launch_webview(BASE_URL)', source)
         self.assertNotIn("file://", source)
         self.assertLess(source.index('_wait_for_api(timeout=STARTUP_TIMEOUT_SECONDS, server=server)'), source.index('_launch_webview(BASE_URL)'))
         self.assertIn('except ImportError as exc:', source)
-        self.assertIn('pywebview is required for the native MonkeyBot Linux desktop window', source)
+        self.assertIn('PyQt6-WebEngine is required for the native MonkeyBot Linux desktop window', source)
         self.assertNotIn('xdg-open', source)
         self.assertNotIn('http://localhost:8000', source)
         self.assertIn("response.status == 200", source)
         self.assertIn("STARTUP_TIMEOUT_SECONDS = 5.0", source)
         script = (ROOT / "scripts" / "launch_monkeybot_linux.sh").read_text(encoding="utf-8")
         self.assertIn("-m app.linux_desktop_launcher", script)
-        self.assertIn("export WEBKIT_DISABLE_COMPOSITING_MODE=1", script)
-        self.assertIn("export WEBKIT_DISABLE_DMABUF_RENDERER=1", script)
 
     def test_linux_installer_installs_required_wheels_and_verifies_app_import(self):
         installer = (ROOT / "install_linux.sh").read_text(encoding="utf-8")
-        for package in ("fastapi", '"uvicorn[standard]"', "httpx", "pillow", "pytesseract", "pywebview"):
+        for package in ("fastapi", '"uvicorn[standard]"', "httpx", "pillow", "pytesseract", "PyQt6-WebEngine"):
             with self.subTest(package=package):
                 self.assertIn(package, installer)
         self.assertIn('import app.main; print(\'MonkeyBot FastAPI import: OK\')', installer)

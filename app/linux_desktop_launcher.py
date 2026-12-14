@@ -1,4 +1,4 @@
-"""pywebview desktop launcher tuned for Linux and ChromeOS Crostini."""
+"""Native PyQt6 Chromium desktop launcher for Linux and ChromeOS Crostini."""
 from __future__ import annotations
 
 import logging
@@ -123,24 +123,27 @@ def _wait_for_api(timeout: float = STARTUP_TIMEOUT_SECONDS,
 
 
 def _launch_webview(url: str = BASE_URL) -> int:
-    """Open only the native WebKitGTK desktop window after API readiness."""
-    # These must be set before importing webview: Crostini's WebKit GPU compositor
-    # can otherwise swallow pointer/click events inside the sandbox.
-    os.environ["WEBKIT_DISABLE_COMPOSITING_MODE"] = "1"
-    os.environ["WEBKIT_DISABLE_DMABUF_RENDERER"] = "1"
-
+    """Open the dashboard in a native Qt window backed by Chromium/V8."""
     try:
-        import webview
+        from PyQt6.QtCore import QUrl
+        from PyQt6.QtWidgets import QApplication, QMainWindow
+        from PyQt6.QtWebEngineWidgets import QWebEngineView
     except ImportError as exc:
         raise RuntimeError(
-            "pywebview is required for the native MonkeyBot Linux desktop window. "
+            "PyQt6-WebEngine is required for the native MonkeyBot Linux desktop window. "
             "Run ./install_linux.sh to install it."
         ) from exc
 
-    logging.info("Launching native pywebview at ready IPv4 HTTP origin: %s", url)
-    webview.create_window("MonkeyBot Desktop", url)
-    webview.start()
-    return 0
+    logging.info("Launching native PyQt6 Chromium/WebEngine at %s", url)
+    app = QApplication.instance() or QApplication(sys.argv[:1])
+    window = QMainWindow()
+    window.setWindowTitle("MonkeyBot Desktop")
+    window.resize(1440, 920)
+    view = QWebEngineView(window)
+    view.setUrl(QUrl(url))
+    window.setCentralWidget(view)
+    window.show()
+    return app.exec()
 
 
 def run_desktop() -> int:
@@ -152,11 +155,6 @@ def run_desktop() -> int:
     os.environ["MONKEY_BOT_DESKTOP"] = "1"
     os.environ.setdefault("MONKEY_BOT_DIRECT_RUNTIME", "1")
     os.environ.setdefault("MONKEY_BOT_AUTOMATION_SCHEDULER", "1")
-    redirect_uri = os.environ.get("DISCORD_REDIRECT_URI", "").strip()
-    if not redirect_uri or ("localhost" in redirect_uri or "127.0.0.1" in redirect_uri):
-        os.environ["DISCORD_REDIRECT_URI"] = (
-            "http://127.0.0.1:8000/api/auth/discord/callback"
-        )
     os.environ["MONKEY_BOT_API_TOKEN"] = secrets.token_urlsafe(36)
     os.environ["MONKEY_BOT_PORT"] = str(PORT)
 

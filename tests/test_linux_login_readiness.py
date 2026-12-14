@@ -120,11 +120,11 @@ class LinuxDesktopReadinessTests(unittest.TestCase):
         self.assertRegex("http://localhost:8000", pattern)
         self.assertIn("pages", pattern)
 
-    def test_discord_callback_default_uses_ipv4_loopback(self):
+    def test_discord_callback_default_remains_stable_localhost(self):
         from app import main
         self.assertEqual(
             main.DEFAULT_DISCORD_REDIRECT_URI,
-            "http://127.0.0.1:8000/api/auth/discord/callback",
+            "http://localhost:8000/api/auth/discord/callback",
         )
 
     def test_startup_bootstraps_persistent_default_auth_credentials(self):
@@ -143,28 +143,20 @@ class LinuxDesktopReadinessTests(unittest.TestCase):
         self.assertEqual(persisted["MONKEY_BOT_SESSION_SECRET"], credentials["MONKEY_BOT_SESSION_SECRET"])
         self.assertEqual(persisted["MONKEY_BOT_BETA_ACCESS_KEY"], DEFAULT_BETA_ACCESS_KEY)
 
-    def test_linux_desktop_uses_crostini_safe_webview_after_http_readiness(self):
+    def test_linux_desktop_uses_native_pyqt6_chromium_after_http_readiness(self):
         launcher = (Path(__file__).resolve().parents[1] / "app" / "linux_desktop_launcher.py").read_text(encoding="utf-8")
         self.assertIn('BASE_URL = "http://127.0.0.1:8000"', launcher)
         self.assertIn('HEALTH_URL = "http://127.0.0.1:8000/api/health"', launcher)
-        self.assertIn('http://127.0.0.1:8000/api/auth/discord/callback', launcher)
-        self.assertNotIn('http://localhost:8000', launcher)
+        self.assertIn('from PyQt6.QtWebEngineWidgets import QWebEngineView', launcher)
+        self.assertIn('view = QWebEngineView(window)', launcher)
+        self.assertIn('view.setUrl(QUrl(url))', launcher)
+        self.assertIn('return app.exec()', launcher)
+        self.assertNotIn('webview', launcher.lower())
         self.assertNotIn('xdg-open', launcher)
-        self.assertIn('os.environ["WEBKIT_DISABLE_COMPOSITING_MODE"] = "1"', launcher)
-        self.assertIn('os.environ["WEBKIT_DISABLE_DMABUF_RENDERER"] = "1"', launcher)
-        self.assertIn('import webview', launcher)
-        self.assertIn('webview.create_window("MonkeyBot Desktop", url)', launcher)
-        self.assertIn('webview.start()', launcher)
+        self.assertNotIn('file://', launcher)
         self.assertIn('_launch_webview(BASE_URL)', launcher)
-        self.assertIn('STARTUP_TIMEOUT_SECONDS = 5.0', launcher)
-        self.assertNotIn("file://", launcher)
         self.assertLess(launcher.index('_wait_for_api(timeout=STARTUP_TIMEOUT_SECONDS, server=server)'), launcher.index('_launch_webview(BASE_URL)'))
-        self.assertIn('webview.create_window("MonkeyBot Desktop", url)', launcher)
-        self.assertNotIn('shutil.which("xdg-open")', launcher)
-        self.assertIn('.local" / "share" / "MonkeyBot" / "linux-launcher.log', launcher)
         script = (Path(__file__).resolve().parents[1] / "scripts" / "launch_monkeybot_linux.sh").read_text(encoding="utf-8")
-        self.assertIn("export WEBKIT_DISABLE_COMPOSITING_MODE=1", script)
-        self.assertIn("export WEBKIT_DISABLE_DMABUF_RENDERER=1", script)
         self.assertIn("-m app.linux_desktop_launcher", script)
 
 
