@@ -386,6 +386,7 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
 @media(max-width:680px){.intent-command-bar{grid-template-columns:1fr}.event-intelligence-list{grid-template-columns:1fr}.fleet-command-toolbar{align-items:flex-start;flex-direction:column}}
 
 .adb-quick-connect{display:grid;gap:6px;margin:10px 0;padding:10px;border:1px solid rgba(250,204,21,.2);border-radius:11px;background:linear-gradient(135deg,rgba(250,204,21,.07),rgba(12,17,26,.8))}
+.adb-connect-card{width:100%;min-width:0}
 .adb-quick-connect label{color:#f6d777;font-size:10px;font-weight:850}
 .adb-quick-row{display:flex;flex-wrap:wrap;gap:7px;align-items:center;width:100%;min-width:0}
 .adb-quick-row input{min-width:0;flex:1 1 140px;height:35px;padding:0 10px;border:1px solid #384253;border-radius:8px;background:#080d15;color:#f8fafc;font-size:11px}
@@ -434,7 +435,7 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
       <button class="ghost" id="stopRotation">Stop Rotation</button>
      </div>
      <div id="rotationSummary" class="rotation-summary">Rotation queue is idle. Select one or more LDPlayer instances above.</div>
-     <div class="adb-quick-connect"><label for="adbConnectEndpoint">Connect Android over Wi-Fi / TCP ADB</label><div class="adb-quick-row"><input id="adbConnectEndpoint" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="192.168.1.42:5555" aria-label="ADB device IP and port"><button type="button" class="primary" id="connectAdbDevice">+ Connect ADB Device</button></div><small>USB devices and connected TCP/IP devices are detected automatically. For Wi-Fi debugging, enter the device IP:port.</small></div>
+     <div class="adb-quick-connect adb-connect-card"><label for="adbConnectEndpoint">Connect Android over Wi-Fi / TCP ADB</label><div class="adb-quick-row"><input id="adbConnectEndpoint" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="192.168.1.42:5555" aria-label="ADB device IP and port"><button type="button" class="primary" id="connectAdbDevice">+ Connect ADB Device</button></div><small>USB devices and connected TCP/IP devices are detected automatically. For Wi-Fi debugging, enter the device IP:port.</small></div>
      <div id="fleetList" class="fleet-list"><div class="empty">Connect to the local API to scan Android emulator instances.</div></div>
       <details class="panel fleet-command-drawer" id="fleetCommandDrawer">
        <summary><span>Nest Fleet Command</span><span class="tag goldtag" id="fleetCommandCount">FLEET STATUS</span></summary>
