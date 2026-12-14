@@ -15,6 +15,7 @@ cd "$ROOT"
 exec "$PYTHON" -m app.linux_desktop_launcher
 EOF
 chmod +x "$LAUNCHER"
+"$PYTHON" "$ROOT/scripts/generate_monkeybot_icon.py"
 ICON="monkeybot"
 write_desktop_entry() {
   local destination="$1"
