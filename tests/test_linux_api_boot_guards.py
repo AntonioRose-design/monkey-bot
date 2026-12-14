@@ -59,6 +59,13 @@ print("FastAPI import succeeded without Pillow")
         self.assertNotIn("file://", source)
         self.assertIn("response.status == 200", source)
 
+    def test_linux_installer_installs_required_wheels_and_verifies_app_import(self):
+        installer = (ROOT / "install_linux.sh").read_text(encoding="utf-8")
+        for package in ("fastapi", '"uvicorn[standard]"', "httpx", "pillow", "pytesseract", "pywebview"):
+            with self.subTest(package=package):
+                self.assertIn(package, installer)
+        self.assertIn('import app.main; print(\'MonkeyBot FastAPI import: OK\')', installer)
+
 
 if __name__ == "__main__":
     unittest.main()
