@@ -4092,9 +4092,19 @@ class DirectADBExecutor:
             return []
         if not target:
             return []
-        return self._activate_talent_preset(
-            instance_id, adb_path, adb_serial, target, stop_event,
-        )
+        try:
+            return self._activate_talent_preset(
+                instance_id, adb_path, adb_serial, target, stop_event,
+            )
+        except Exception as exc:
+            if stop_event is not None and stop_event.is_set():
+                raise
+            message = str(exc).strip() or exc.__class__.__name__
+            record_execution_log(
+                instance_id, CATALOG.get(routine_key, CATALOG["talents"])[0], "WARN",
+                f"Talent auto-switch skipped; continuing {routine_key} routine without changing presets: {message[:300]}",
+            )
+            return []
 
     def _prepare_task_commander_gear(
         self, task: dict, instance_id: str, adb_path: str, adb_serial: str,
@@ -4119,6 +4129,30 @@ class DirectADBExecutor:
             return []
         return self._activate_commander_gear_set(instance_id, adb_path, adb_serial, target, stop_event)
 
+    def _open_commander_info_from_portrait(
+        self, instance_id: str, adb_path: str, adb_serial: str,
+        inspection: dict, taps: list[dict], stop_event=None,
+    ) -> dict:
+        """Open Commander Info from the fixed top-left portrait anchor when needed."""
+        screen_text = str(inspection.get("text") or "")
+        if re.search(r"\\b(?:Commander\\s+Info|Talents|Talent|Gear)\\b", screen_text, re.IGNORECASE):
+            return inspection
+        if stop_event is not None and stop_event.is_set():
+            raise RuntimeError("Direct execution stopped by operator.")
+        image = inspection.get("image")
+        if image is None or not getattr(image, "width", 0) or not getattr(image, "height", 0):
+            raise RuntimeError("Commander portrait navigation paused: screenshot dimensions were unavailable.")
+        x = max(0, min(image.width - 1, round(image.width * 0.065)))
+        y = max(0, min(image.height - 1, round(image.height * 0.065)))
+        self._tap(adb_path, adb_serial, x, y)
+        taps.append({"label": "Commander Portrait", "x": x, "y": y,
+                     "x_pct": 0.065, "y_pct": 0.065, "method": "verified_fixed_portrait_anchor"})
+        record_execution_log(
+            instance_id, "Commander Info", "INFO",
+            "Opened Commander Info using the fixed top-left Commander Portrait anchor (6.5%, 6.5%).",
+        )
+        return self._capture_inspection(instance_id, adb_path, adb_serial)
+
     def _activate_commander_gear_set(
         self, instance_id: str, adb_path: str, adb_serial: str,
         target: str, stop_event=None,
@@ -4127,6 +4161,9 @@ class DirectADBExecutor:
         routine = "Commander Info — Gear Set"
         taps: list[dict] = []
         inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
+        inspection = self._open_commander_info_from_portrait(
+            instance_id, adb_path, adb_serial, inspection, taps, stop_event,
+        )
         status = ("Active", "Equipped", "Selected", "Current")
         if self._find_same_row_action(inspection, (target,), status) is not None:
             return taps
@@ -4183,7 +4220,10 @@ class DirectADBExecutor:
         routine = CATALOG["talents"][0]
         taps: list[dict] = []
         inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
-        # The nest HUD can itself contain a "Talents" menu label. Treat the screen as
+        inspection = self._open_commander_info_from_portrait(
+            instance_id, adb_path, adb_serial, inspection, taps, stop_event,
+        )
+        # Talents is nested inside Commander Info, not on the main Nest HUD. Treat the screen as
         # the preset page only when the requested tree row is actually present.
         target_actions = ("Activate", "Use", "Select", "Active", "Selected", "Current")
         on_target_page = self._find_same_row_action(inspection, (target,), target_actions) is not None
@@ -4197,7 +4237,7 @@ class DirectADBExecutor:
                     )
                     talent = self._best_region(inspection, ("Talents", "Talent"))
             if talent is None:
-                raise RuntimeError("Talent auto-switch paused: no OCR-confirmed Talents menu control was visible.")
+                raise RuntimeError("Talent auto-switch unavailable: no OCR-confirmed Talents menu control was visible in Commander Info.")
             inspection = self._tap_verified_region(
                 instance_id, routine, adb_path, adb_serial, inspection, talent, taps, stop_event,
             )
