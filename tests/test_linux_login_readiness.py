@@ -71,7 +71,11 @@ class LinuxDesktopReadinessTests(unittest.TestCase):
                     probe = urllib.error.HTTPError(
                         "http://localhost:8000/api/health", status, "Auth required", {}, None
                     )
-                with patch.object(windows.urllib.request, "urlopen", side_effect=probe) as open_url:
+                with patch.object(
+                    windows.urllib.request, "urlopen",
+                    return_value=probe if status == 200 else None,
+                    side_effect=None if status == 200 else probe,
+                ) as open_url:
                     windows._wait_for_api(timeout_seconds=0.5)
                     self.assertEqual(open_url.call_args.args[0], "http://localhost:8000/api/health")
 
@@ -90,7 +94,7 @@ class LinuxDesktopReadinessTests(unittest.TestCase):
 
     def test_login_auth_actions_wait_for_api_and_show_visible_status(self):
         html = (Path(__file__).resolve().parents[1] / "app" / "static" / "index.html").read_text(encoding="utf-8")
-        self.assertIn("async function ensureLocalApiReady()", html)
+        self.assertIn("async function ensureLocalApiReady(timeoutMs)", html)
         self.assertIn("http://localhost:8000", html)
         self.assertIn("http://127.0.0.1:8000", html)
         self.assertIn("function apiUrl(path)", html)
