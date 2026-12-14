@@ -9,7 +9,10 @@ from collections import deque
 from statistics import median
 from typing import Any
 
-from PIL import Image, ImageFilter
+try:
+    from PIL import Image, ImageFilter
+except ImportError:  # Optional visual detector dependency.
+    Image = ImageFilter = None
 
 
 def region_is_in_centered_modal_zone(
