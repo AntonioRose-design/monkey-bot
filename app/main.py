@@ -41,6 +41,7 @@ from .event_intelligence import router as event_intelligence_router
 from .fleet_command import router as fleet_command_router
 from .vision_intelligence_v3 import router as vision_intelligence_v3_router
 from .vision_intelligence_v4 import router as vision_intelligence_v4_router
+from .vision_intelligence_v5 import router as vision_intelligence_v5_router
 
 
 _STARTUP_DISCOVERY_ATTEMPTED = False
@@ -184,6 +185,7 @@ app.include_router(event_intelligence_router)
 app.include_router(fleet_command_router)
 app.include_router(vision_intelligence_v3_router)
 app.include_router(vision_intelligence_v4_router)
+app.include_router(vision_intelligence_v5_router)
 
 @app.middleware('http')
 async def require_api_token(request: Request, call_next):
