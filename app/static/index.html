@@ -2329,10 +2329,10 @@ byId('doneWhatsNew').addEventListener('click',closeWhatsNew);
 byId('whatsNewModal').addEventListener('click',function(event){if(event.target===byId('whatsNewModal'))closeWhatsNew()});
 document.addEventListener('keydown',function(event){if(event.key==='Escape'&&!byId('whatsNewModal').classList.contains('hidden'))closeWhatsNew()});
 byId('showBetaLogin').addEventListener('click',async function(){authInteractionStarted=true;if(!await ensureLocalApiReady())return;try{await ensureAuthOptions()}catch(error){setAuthStatus(error.message,true);return}if(!authOptions.beta_key_enabled){setAuthStatus('Beta Access Key is not configured. Use Guest Mode on this desktop or configure MONKEY_BOT_BETA_ACCESS_KEY.',true);return}byId('betaAccessForm').classList.toggle('hidden');byId('betaAccessKey').focus()});
-byId('betaAccessSubmit').addEventListener('click',continueWithBetaKey);
+byId('betaAccessSubmit').addEventListener('click',function(){authInteractionStarted=true;continueWithBetaKey()});
 byId('guestMode').addEventListener('click',function(){authInteractionStarted=true;continueAsGuest()});
  byId('discordLogin').addEventListener('click',function(){authInteractionStarted=true;startDiscordSignIn()});
-byId('betaAccessKey').addEventListener('keydown',function(event){if(event.key==='Enter')continueWithBetaKey()});
+byId('betaAccessKey').addEventListener('keydown',function(event){if(event.key==='Enter'){authInteractionStarted=true;continueWithBetaKey()}});
 byId('refreshAll').addEventListener('click',function(){refreshAll().then(function(){toast('Desktop data refreshed.')}).catch(function(error){toast(error.message)})});
 byId('createLinuxShortcut').addEventListener('click',async function(){
  const button=byId('createLinuxShortcut');button.disabled=true;button.textContent='Creating Linux App…';
