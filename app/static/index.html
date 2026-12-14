@@ -398,7 +398,7 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
 <div class="login-hero-media" aria-hidden="true"><img src="/static/login-hero.png?v=99" alt="" style="width:100%;height:100%;object-fit:contain;background:#07090e;image-rendering:auto;filter:none;"></div>
 <header class="topbar">
  <div class="brand"><div class="brandmark">M</div><div><h1>MonkeyBot Desktop</h1><p>Local Ant Legion control deck • MONKEYBOT OPERATIONS</p></div></div>
- <div class="top-actions"><span class="status-pill"><i class="status-dot"></i><span id="connectionState">LOCAL API STARTING</span></span><span class="tag goldtag" id="buildStatus">CHECKING UPDATE</span><button class="whats-new-pill" type="button" id="whatsNewButton">What’s New</button><span class="tag" id="buildHash">COMMIT —</span><button class="ghost" id="refreshAll">Refresh</button></div>
+ <div class="top-actions"><span class="status-pill"><i class="status-dot"></i><span id="connectionState">LOCAL API STARTING</span></span><span class="tag goldtag" id="buildStatus">CHECKING UPDATE</span><button class="whats-new-pill" type="button" id="whatsNewButton">What’s New</button><button class="ghost" type="button" id="createLinuxShortcut">Create Linux Desktop App</button><span class="tag" id="buildHash">COMMIT —</span><button class="ghost" id="refreshAll">Refresh</button></div>
 </header>
 <section id="loginGate" class="login-gate login-card" aria-labelledby="loginTitle">
  <div class="login-mark"><div class="brandmark">M</div><div><strong>MONKEYBOT BETA</strong><small>Solar Banana Gold • Deep Obsidian</small></div></div>
@@ -1375,6 +1375,11 @@ const optionLabels={
  dream_manor_enabled:'Dream Manor (Free 5/5 Triple-Match Solver)',
  lucky_gold_egg_pass_enabled:'Lucky Gold Egg + Pass (Free Hammers & Claims)',
  aggression_enabled:'Aggression (Quest + Reward Claim All & Free Keys)',
+ alliance_flag_capture_enabled:'Alliance Flag Capture (Sign-up + Settlement Claims)',
+ personal_activity_enabled:'Personal Activity (Phases 1–7 Claims)',
+ improve_specialized_ant_enabled:'Improve Specialized Ant (Pts Range Phases 1–7)',
+ ant_quiz_enabled:'Ant Quiz (Verified Answer Bank Only)',
+ rare_hatchery_enabled:'Rare Hatchery (Free Pulls + Milestones Only)',
  regular_events_enabled:'Enable Regular Events tab',
  holiday_events_enabled:'Enable Holiday Events tab',
  upcoming_events_enabled:'Sweep Upcoming Events tab when red dot appears',
@@ -2246,6 +2251,12 @@ byId('guestMode').addEventListener('click',continueAsGuest);
  byId('discordLogin').addEventListener('click',startDiscordSignIn);
 byId('betaAccessKey').addEventListener('keydown',function(event){if(event.key==='Enter')continueWithBetaKey()});
 byId('refreshAll').addEventListener('click',function(){refreshAll().then(function(){toast('Desktop data refreshed.')}).catch(function(error){toast(error.message)})});
+byId('createLinuxShortcut').addEventListener('click',async function(){
+ const button=byId('createLinuxShortcut');button.disabled=true;button.textContent='Creating Linux App…';
+ try{const result=await api('/api/system/create-linux-shortcut',{method:'POST'});toast(result.message||'Linux desktop shortcut created.');}
+ catch(error){toast(error.message||'Linux shortcut creation failed.');}
+ finally{button.disabled=false;button.textContent='Create Linux Desktop App';}
+});
 byId('connectAdbDevice').addEventListener('click',async function(){
  const input=byId('adbConnectEndpoint'),endpoint=String(input.value||'').trim();
  if(!endpoint){input.focus();toast('Enter the Android device IP:port first.');return}

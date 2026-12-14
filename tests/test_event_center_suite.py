@@ -22,6 +22,7 @@ from app.event_center_suite import (
     crop_card64,
     dhash64,
     tile_signature64,
+    match_quiz_answer,
 )
 
 
@@ -29,19 +30,19 @@ class EventCenterSuiteTests(unittest.TestCase):
     def test_regular_and_holiday_module_registry_contains_all_requested_events(self):
         self.assertEqual(
             EVENT_MODULES_BY_TAB["Regular Events"],
-            ("Specialized Ant Operation", "Bug Flipper", "Food Tussle", "Strike First"),
+            ("Specialized Ant Operation", "Bug Flipper", "Food Tussle", "Strike First", "Alliance Flag Capture", "Personal Activity", "Improve Specialized Ant", "Ant Quiz"),
         )
         self.assertEqual(
             EVENT_MODULES_BY_TAB["Holiday Events"],
-            ("Dream Manor", "Lucky Gold Egg", "Lucky Gold Egg Pass", "Aggression"),
+            ("Dream Manor", "Lucky Gold Egg", "Lucky Gold Egg Pass", "Aggression", "Rare Hatchery"),
         )
         for event in EVENT_MODULES_BY_TAB["Regular Events"] + EVENT_MODULES_BY_TAB["Holiday Events"]:
             self.assertIsNotNone(event_handler_for(event))
 
     def test_each_event_name_uses_its_own_matrix_option_and_egg_pass_share_one_toggle(self):
-        self.assertEqual(len(EVENT_OPTION_KEYS), 8)
+        self.assertEqual(len(EVENT_OPTION_KEYS), 13)
         option_names = set(EVENT_OPTION_KEYS.values())
-        self.assertEqual(len(option_names), 7)
+        self.assertEqual(len(option_names), 12)
         defaults = {key: True for key in option_names}
         for event_name in EVENT_MODULES_BY_TAB["Regular Events"] + EVENT_MODULES_BY_TAB["Holiday Events"]:
             self.assertTrue(event_module_enabled(event_name, defaults), event_name)
@@ -54,6 +55,13 @@ class EventCenterSuiteTests(unittest.TestCase):
             EVENT_OPTION_KEYS["Lucky Gold Egg Pass"],
         )
         self.assertTrue(event_module_enabled("Legacy Rotating Event", {}))
+
+    def test_ant_quiz_answer_match_requires_exact_bank_question_and_visible_choice(self):
+        bank = {"what is the katydid": "leaf mimic"}
+        self.assertEqual(match_quiz_answer("What is the Katydid?", ["Leaf Mimic", "Worker Ant"], bank), "Leaf Mimic")
+        self.assertIsNone(match_quiz_answer("What is the katydid?", ["Worker Ant"], bank))
+        self.assertIsNone(match_quiz_answer("Unknown question", ["Leaf Mimic"], bank))
+        self.assertIsNone(match_quiz_answer("What is the katydid?", ["Leaf Mimic"], {}))
 
     def test_free_attempt_and_stage_parsers_are_explicit_and_bounded(self):
         self.assertEqual(parse_free_attempts("Free 5/5"), {"remaining": 5, "maximum": 5})

@@ -465,6 +465,30 @@ def desktop_build():
         'update_status': update_status,
     }
 
+@app.post('/api/system/create-linux-shortcut')
+def create_linux_desktop_shortcut():
+    """Register the native Linux .desktop launcher using the bundled installer script."""
+    if not LINUX_HOST:
+        raise HTTPException(501, "Linux desktop shortcut creation is available only on Linux hosts.")
+    root = Path(__file__).resolve().parents[1]
+    script = root / "Create-MonkeyBot-Desktop.sh"
+    if not script.is_file():
+        raise HTTPException(404, "Create-MonkeyBot-Desktop.sh was not found in this installation.")
+    try:
+        result = subprocess.run(
+            ["bash", str(script)], cwd=root, capture_output=True,
+            text=True, encoding="utf-8", errors="replace", timeout=45, check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise HTTPException(504, "Linux desktop shortcut creation timed out.") from exc
+    except OSError as exc:
+        raise HTTPException(500, f"Could not start the Linux shortcut script: {exc}") from exc
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "Shortcut script failed.").strip()[:1200]
+        raise HTTPException(500, detail)
+    return {"success": True, "message": "MonkeyBot Desktop shortcut created.", "output": (result.stdout or "").strip()[-1200:]}
+
+
 @app.post('/api/accounts', status_code=status.HTTP_201_CREATED)
 def create_account(payload: AccountCreate):
     record = {'id': str(uuid4()), 'label': payload.label.strip(), 'game_server': payload.game_server,

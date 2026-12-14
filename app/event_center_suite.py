@@ -10,9 +10,10 @@ from PIL import Image, ImageOps
 EVENT_MODULES_BY_TAB = {
     "Regular Events": (
         "Specialized Ant Operation", "Bug Flipper", "Food Tussle", "Strike First",
+        "Alliance Flag Capture", "Personal Activity", "Improve Specialized Ant", "Ant Quiz",
     ),
     "Holiday Events": (
-        "Dream Manor", "Lucky Gold Egg", "Lucky Gold Egg Pass", "Aggression",
+        "Dream Manor", "Lucky Gold Egg", "Lucky Gold Egg Pass", "Aggression", "Rare Hatchery",
     ),
 }
 EVENT_HANDLER_KEYS = {
@@ -24,6 +25,11 @@ EVENT_HANDLER_KEYS = {
     "Lucky Gold Egg": "lucky_gold_egg",
     "Lucky Gold Egg Pass": "lucky_gold_egg_pass",
     "Aggression": "aggression",
+    "Alliance Flag Capture": "alliance_flag_capture",
+    "Personal Activity": "personal_activity",
+    "Improve Specialized Ant": "improve_specialized_ant",
+    "Ant Quiz": "ant_quiz",
+    "Rare Hatchery": "rare_hatchery",
 }
 EVENT_MODULE_NAMES = tuple(event for events in EVENT_MODULES_BY_TAB.values() for event in events)
 EVENT_OPTION_KEYS = {
@@ -35,6 +41,11 @@ EVENT_OPTION_KEYS = {
     "Lucky Gold Egg": "lucky_gold_egg_pass_enabled",
     "Lucky Gold Egg Pass": "lucky_gold_egg_pass_enabled",
     "Aggression": "aggression_enabled",
+    "Alliance Flag Capture": "alliance_flag_capture_enabled",
+    "Personal Activity": "personal_activity_enabled",
+    "Improve Specialized Ant": "improve_specialized_ant_enabled",
+    "Ant Quiz": "ant_quiz_enabled",
+    "Rare Hatchery": "rare_hatchery_enabled",
 }
 SAFE_EVENT_CLAIM_LABELS = ("Claim All", "Claim More", "Claim")
 BLOCKED_EVENT_LABELS = frozenset({
@@ -243,6 +254,26 @@ def parse_tray_count(screen_text: str) -> int | None:
 
 def event_handler_for(name: str) -> str | None:
     return EVENT_HANDLER_KEYS.get(str(name or "").strip())
+
+
+def normalize_quiz_text(value: str) -> str:
+    """Normalize OCR text without inventing or broadening answer matches."""
+    return re.sub(r"[^a-z0-9]+", " ", str(value or "").casefold()).strip()
+
+
+def match_quiz_answer(question: str, choices: Iterable[str], answer_bank: dict[str, str]) -> str | None:
+    """Return an answer only for an exact normalized question and listed choice."""
+    normalized_question = normalize_quiz_text(question)
+    if not normalized_question or not isinstance(answer_bank, dict):
+        return None
+    answer = answer_bank.get(normalized_question)
+    if not answer:
+        return None
+    normalized_answer = normalize_quiz_text(answer)
+    for choice in choices:
+        if normalize_quiz_text(choice) == normalized_answer:
+            return str(choice)
+    return None
 
 
 def event_module_enabled(name: str, options: dict[str, Any]) -> bool:
