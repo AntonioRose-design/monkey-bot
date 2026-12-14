@@ -66,7 +66,7 @@ def run_desktop() -> int:
     os.environ.setdefault("MONKEY_BOT_DESKTOP", "1")
     os.environ.setdefault("MONKEY_BOT_DIRECT_RUNTIME", "1")
     os.environ.setdefault("MONKEY_BOT_AUTOMATION_SCHEDULER", "1")
-    os.environ.setdefault("DISCORD_REDIRECT_URI", "http://127.0.0.1:8000/api/auth/discord/callback")
+    os.environ.setdefault("DISCORD_REDIRECT_URI", "http://localhost:8000/api/auth/discord/callback")
     os.environ["MONKEY_BOT_API_TOKEN"] = secrets.token_urlsafe(36)
 
     state_root = Path(os.environ.get("XDG_STATE_HOME", str(Path.home() / ".local" / "state")))
@@ -82,7 +82,7 @@ def run_desktop() -> int:
         import uvicorn
         redirect = urlparse(os.environ["DISCORD_REDIRECT_URI"])
         required_port = redirect.port if redirect.hostname in {"127.0.0.1", "localhost"} else None
-        candidates = [required_port] if required_port else list(range(8000, 8011))
+        candidates = [required_port or 8000]
         for candidate_port in candidates:
             candidate = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             try:
@@ -94,9 +94,9 @@ def run_desktop() -> int:
             except OSError:
                 candidate.close()
         if listener is None:
-            raise RuntimeError("No available localhost port. Close the other MonkeyBot Desktop session.")
+            raise RuntimeError("MonkeyBot requires localhost:8000, but that port is already occupied. Close the existing MonkeyBot session or identify and stop the stale process using port 8000.")
         port = int(listener.getsockname()[1])
-        base_url = f"http://127.0.0.1:{port}"
+        base_url = f"http://localhost:{port}"
         os.environ["MONKEY_BOT_PORT"] = str(port)
 
         config = uvicorn.Config("app.main:app", host="127.0.0.1", port=port,
