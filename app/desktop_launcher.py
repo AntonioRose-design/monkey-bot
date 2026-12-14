@@ -363,8 +363,14 @@ def _wait_for_api(timeout_seconds: float = 25.0) -> None:
     while time.monotonic() < deadline:
         try:
             with urllib.request.urlopen(health_url, timeout=1.5) as response:
-                if response.status == 200:
+                if response.status in (200, 401, 403):
                     return
+        except urllib.error.HTTPError as exc:
+            # Authentication responses prove the local API is live; the
+            # login UI can load even when the health probe is protected.
+            if exc.code in (401, 403):
+                return
+            last_error = exc
         except (OSError, urllib.error.URLError) as exc:
             last_error = exc
         time.sleep(0.25)
