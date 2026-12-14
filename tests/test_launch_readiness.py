@@ -35,6 +35,11 @@ class LaunchReadinessTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()['status'], 'ok')
 
+    def test_api_health_is_public_for_desktop_readiness_probe(self):
+        response = self.client.get('/api/health')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['status'], 'ok')
+
     def test_swarm_command_read_endpoints_return_lists(self):
         for path in ('/api/instances', '/api/assignments', '/api/hosts', '/api/activity'):
             with self.subTest(path=path):
