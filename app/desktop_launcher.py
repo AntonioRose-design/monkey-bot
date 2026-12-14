@@ -483,7 +483,9 @@ def run_desktop() -> int:
         configured_redirect_uri = os.environ.get("DISCORD_REDIRECT_URI", "").strip() or DEFAULT_DISCORD_REDIRECT_URI
         callback_port = _desktop_discord_callback_port(configured_redirect_uri)
         if callback_port is None:
-            PORT, listener = _bind_available_local_port(8000, 8010)
+            # The desktop contract is a stable localhost:8000 origin; do not
+            # silently move the UI to another port when an orphan is present.
+            PORT, listener = _bind_available_local_port(8000, 8000)
         else:
             # Discord validates redirect_uri byte-for-byte; fail rather than moving
             # the local callback to a port that was never registered.
