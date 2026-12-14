@@ -536,10 +536,6 @@ def run_desktop() -> int:
         return run_linux_desktop()
     commit_hash = os.environ.get("MONKEY_BOT_DESKTOP_COMMIT", "unknown")
 
-    from app.desktop_icon import ensure_desktop_icons
-    ensure_desktop_icons(root)
-    _ensure_desktop_shortcut(root)
-
     token = _configure_environment(root)
     listener: socket.socket | None = None
     server = None
@@ -609,6 +605,14 @@ def run_desktop() -> int:
                     window.events.shown += lambda: _apply_windows_window_icon(icon_path)
                 def _on_window_shown(*_args):
                     _watch_api_and_load(window, BASE_URL, commit_hash)
+                    def _post_show_maintenance():
+                        try:
+                            from app.desktop_icon import ensure_desktop_icons
+                            ensure_desktop_icons(root)
+                            _ensure_desktop_shortcut(root)
+                        except Exception:
+                            logging.getLogger(__name__).exception("Post-launch desktop maintenance failed.")
+                    threading.Thread(target=_post_show_maintenance, name="monkeybot-desktop-maintenance", daemon=True).start()
                     _start_background_auto_update(root, window, "windows")
                 window.events.shown += _on_window_shown
                 webview.start(debug=False)
