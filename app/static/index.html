@@ -731,10 +731,10 @@ function setAuthStatus(message,isError){byId('authStatus').textContent=message||
  function localApiCandidates(){
   const candidates=[];
   const add=function(value){if(value&&!candidates.includes(value))candidates.push(value)};
-  if(window.location.protocol==='http:'&&['localhost','127.0.0.1','[::1]','::1'].includes(window.location.hostname))add(window.location.origin);
-  add('http://localhost:8000');
+  const isIpv4Loopback=window.location.protocol==='http:'&&window.location.hostname==='127.0.0.1';
+  if(isIpv4Loopback)add(window.location.origin);
   add('http://127.0.0.1:8000');
-  if(window.location.protocol==='http:')add(window.location.origin);
+  if(window.location.protocol==='http:'&&!isIpv4Loopback)add(window.location.origin);
   return candidates;
  }
  async function ensureLocalApiReady(timeoutMs){

@@ -98,8 +98,8 @@ class LinuxDesktopReadinessTests(unittest.TestCase):
     def test_login_auth_actions_wait_for_api_and_show_visible_status(self):
         html = (Path(__file__).resolve().parents[1] / "app" / "static" / "index.html").read_text(encoding="utf-8")
         self.assertIn("async function ensureLocalApiReady(timeoutMs)", html)
-        self.assertIn("http://localhost:8000", html)
         self.assertIn("http://127.0.0.1:8000", html)
+        self.assertNotIn("http://localhost:8000", html)
         self.assertIn("function apiUrl(path)", html)
         self.assertIn("Date.now()+(Number(timeoutMs)||6000)", html)
         self.assertIn("Finding MonkeyBot’s local API and waiting for startup", html)
@@ -116,7 +116,16 @@ class LinuxDesktopReadinessTests(unittest.TestCase):
         pattern = cors.kwargs.get("allow_origin_regex", "")
         self.assertIn("localhost", pattern)
         self.assertIn("127\\.0\\.0\\.1", pattern)
+        self.assertRegex("http://127.0.0.1:8000", pattern)
+        self.assertRegex("http://localhost:8000", pattern)
         self.assertIn("pages", pattern)
+
+    def test_discord_callback_default_uses_ipv4_loopback(self):
+        from app import main
+        self.assertEqual(
+            main.DEFAULT_DISCORD_REDIRECT_URI,
+            "http://127.0.0.1:8000/api/auth/discord/callback",
+        )
 
     def test_startup_bootstraps_persistent_default_auth_credentials(self):
         from app import main
@@ -136,9 +145,11 @@ class LinuxDesktopReadinessTests(unittest.TestCase):
 
     def test_linux_desktop_uses_crostini_safe_webview_after_http_readiness(self):
         launcher = (Path(__file__).resolve().parents[1] / "app" / "linux_desktop_launcher.py").read_text(encoding="utf-8")
-        self.assertIn('BASE_URL = "http://localhost:8000"', launcher)
+        self.assertIn('BASE_URL = "http://127.0.0.1:8000"', launcher)
         self.assertIn('HEALTH_URL = "http://127.0.0.1:8000/api/health"', launcher)
-        self.assertIn('http://localhost:8000/api/auth/discord/callback', launcher)
+        self.assertIn('http://127.0.0.1:8000/api/auth/discord/callback', launcher)
+        self.assertNotIn('http://localhost:8000', launcher)
+        self.assertNotIn('xdg-open', launcher)
         self.assertIn('os.environ["WEBKIT_DISABLE_COMPOSITING_MODE"] = "1"', launcher)
         self.assertIn('os.environ["WEBKIT_DISABLE_DMABUF_RENDERER"] = "1"', launcher)
         self.assertIn('import webview', launcher)
@@ -148,6 +159,8 @@ class LinuxDesktopReadinessTests(unittest.TestCase):
         self.assertIn('STARTUP_TIMEOUT_SECONDS = 5.0', launcher)
         self.assertNotIn("file://", launcher)
         self.assertLess(launcher.index('_wait_for_api(timeout=STARTUP_TIMEOUT_SECONDS, server=server)'), launcher.index('_launch_webview(BASE_URL)'))
+        self.assertIn('webview.create_window("MonkeyBot Desktop", url)', launcher)
+        self.assertNotIn('shutil.which("xdg-open")', launcher)
         self.assertIn('.local" / "share" / "MonkeyBot" / "linux-launcher.log', launcher)
         script = (Path(__file__).resolve().parents[1] / "scripts" / "launch_monkeybot_linux.sh").read_text(encoding="utf-8")
         self.assertIn("export WEBKIT_DISABLE_COMPOSITING_MODE=1", script)

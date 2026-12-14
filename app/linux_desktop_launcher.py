@@ -15,7 +15,7 @@ from pathlib import Path
 import socket
 
 ROOT = Path(__file__).resolve().parents[1]
-BASE_URL = "http://localhost:8000"
+BASE_URL = "http://127.0.0.1:8000"
 HEALTH_URL = "http://127.0.0.1:8000/api/health"
 PORT = 8000
 STARTUP_TIMEOUT_SECONDS = 5.0
@@ -123,7 +123,7 @@ def _wait_for_api(timeout: float = STARTUP_TIMEOUT_SECONDS,
 
 
 def _launch_webview(url: str = BASE_URL) -> int:
-    """Open the dashboard in WebKitGTK after API readiness; use xdg-open only if unavailable."""
+    """Open only the native WebKitGTK desktop window after API readiness."""
     # These must be set before importing webview: Crostini's WebKit GPU compositor
     # can otherwise swallow pointer/click events inside the sandbox.
     os.environ["WEBKIT_DISABLE_COMPOSITING_MODE"] = "1"
@@ -131,21 +131,13 @@ def _launch_webview(url: str = BASE_URL) -> int:
 
     try:
         import webview
-    except ImportError:
-        logging.warning("pywebview is unavailable; falling back to xdg-open.")
-        xdg_open = shutil.which("xdg-open")
-        if not xdg_open:
-            raise RuntimeError(
-                "pywebview is unavailable and xdg-open was not found. "
-                "Install pywebview or a desktop browser."
-            )
-        fallback = subprocess.Popen(
-            [xdg_open, url], cwd=str(ROOT), stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True,
-        )
-        return fallback.wait()
+    except ImportError as exc:
+        raise RuntimeError(
+            "pywebview is required for the native MonkeyBot Linux desktop window. "
+            "Run ./install_linux.sh to install it."
+        ) from exc
 
-    logging.info("Launching pywebview directly at ready HTTP origin: %s", url)
+    logging.info("Launching native pywebview at ready IPv4 HTTP origin: %s", url)
     webview.create_window("MonkeyBot Desktop", url)
     webview.start()
     return 0
@@ -163,7 +155,7 @@ def run_desktop() -> int:
     redirect_uri = os.environ.get("DISCORD_REDIRECT_URI", "").strip()
     if not redirect_uri or ("localhost" in redirect_uri or "127.0.0.1" in redirect_uri):
         os.environ["DISCORD_REDIRECT_URI"] = (
-            "http://localhost:8000/api/auth/discord/callback"
+            "http://127.0.0.1:8000/api/auth/discord/callback"
         )
     os.environ["MONKEY_BOT_API_TOKEN"] = secrets.token_urlsafe(36)
     os.environ["MONKEY_BOT_PORT"] = str(PORT)
