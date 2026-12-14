@@ -315,6 +315,59 @@ class BetaAuthTests(unittest.TestCase):
                 self.assertEqual(claims["sub"], "123456789")
                 self.assertEqual(claims["provider"], "discord")
 
+    def test_desktop_discord_login_canonicalizes_127_origin_and_returns_session_to_it(self):
+        with patch.dict(os.environ, {
+            "MONKEY_BOT_DESKTOP": "1",
+            "DISCORD_CLIENT_ID": "client-id",
+            "DISCORD_CLIENT_SECRET": "client-secret",
+            "DISCORD_REDIRECT_URI": "http://localhost:8000/api/auth/discord/callback",
+        }, clear=False):
+            with TestClient(
+                app,
+                base_url="http://127.0.0.1:8000",
+                client=("127.0.0.1", 50002),
+            ) as ipv4_client:
+                started = ipv4_client.get("/api/auth/discord/login", follow_redirects=False)
+                self.assertEqual(started.status_code, 302)
+                canonical = urlparse(started.headers["location"])
+                self.assertEqual(canonical.netloc, "localhost:8000")
+                self.assertEqual(canonical.path, "/api/auth/discord/login")
+                self.assertEqual(
+                    parse_qs(canonical.query)["return_to"],
+                    ["http://127.0.0.1:8000/"],
+                )
+
+            with TestClient(
+                app,
+                base_url="http://localhost:8000",
+                client=("127.0.0.1", 50003),
+            ) as canonical_client:
+                started = canonical_client.get(
+                    "/api/auth/discord/login?return_to=http%3A%2F%2F127.0.0.1%3A8000%2F",
+                    follow_redirects=False,
+                )
+                self.assertEqual(started.status_code, 302)
+                authorization = parse_qs(urlparse(started.headers["location"]).query)
+                self.assertEqual(
+                    authorization["redirect_uri"],
+                    ["http://localhost:8000/api/auth/discord/callback"],
+                )
+                state = authorization["state"][0]
+                self.assertIn("monkeybot_oauth_state=", started.headers["set-cookie"])
+                with patch("app.beta_auth._discord_json", side_effect=[
+                    {"access_token": "discord-access-token"},
+                    {"id": "123456789", "username": "MonkeyTester", "global_name": "Monkey Tester"},
+                ]):
+                    completed = canonical_client.get(
+                        "/api/auth/discord/callback?code=valid-code&state=" + state,
+                        follow_redirects=False,
+                    )
+                destination = urlparse(completed.headers["location"])
+                self.assertEqual(destination.netloc, "127.0.0.1:8000")
+                self.assertEqual(destination.path, "/")
+                token = parse_qs(destination.fragment)["monkey-bot-session"][0]
+                self.assertEqual(verify_session_token(token)["provider"], "discord")
+
     def test_packaged_login_hero_is_served_from_the_static_asset_alias(self):
         response = self.client.get("/static/login-hero.png?v=99")
         self.assertEqual(response.status_code, 200, response.text)

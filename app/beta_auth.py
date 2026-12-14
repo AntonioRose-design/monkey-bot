@@ -278,8 +278,27 @@ def discord_start(request: Request, return_to: str = ""):
         if os.getenv("MONKEY_BOT_DESKTOP", "").strip() == "1":
             callback = urlparse(redirect_uri)
             if _is_loopback_hostname(callback.hostname):
-                desktop_root = urlunparse((callback.scheme, callback.netloc, "/", "", "", ""))
-                return_target = _validate_return_target(request, desktop_root)
+                callback_origin = urlunparse((callback.scheme, callback.netloc, "/", "", "", ""))
+                # Preserve the origin that opened the login screen. OAuth state
+                # cookies must be created on the registered callback host, so
+                # bounce a 127.0.0.1 (or alternate loopback) launch to that host
+                # before creating state. The signed session returns in the URL
+                # fragment to the original origin after Discord completes.
+                requested_origin = urlunparse((
+                    request.url.scheme, request.url.netloc, "/", "", "", ""
+                ))
+                return_target = _validate_return_target(
+                    request, return_to or requested_origin
+                )
+                if (
+                    request.url.scheme.casefold() != callback.scheme.casefold()
+                    or (request.url.netloc or "").casefold() != (callback.netloc or "").casefold()
+                ):
+                    canonical_login = callback_origin.rstrip("/") + "/api/auth/discord/login"
+                    return RedirectResponse(
+                        canonical_login + "?" + urlencode({"return_to": return_target}),
+                        status_code=302,
+                    )
             else:
                 return_target = _validate_return_target(request, return_to)
         else:
