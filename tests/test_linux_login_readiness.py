@@ -104,9 +104,10 @@ class LinuxDesktopReadinessTests(unittest.TestCase):
         self.assertIn("Date.now()+(Number(timeoutMs)||6000)", html)
         self.assertIn("Finding MonkeyBot’s local API and waiting for startup", html)
         self.assertIn("await ensureLocalApiReady()", html)
-        self.assertIn("byId('discordLogin').addEventListener('click',startDiscordSignIn)", html)
+        self.assertIn("byId('discordLogin').addEventListener('click',function(){authInteractionStarted=true;startDiscordSignIn()})", html)
         launcher = (Path(__file__).resolve().parents[1] / "app" / "desktop_launcher.py").read_text(encoding="utf-8")
-        self.assertIn("run_linux_desktop()", launcher)
+        self.assertIn("use app.linux_desktop_launcher on Linux", launcher)
+        self.assertNotIn("from .linux_desktop_launcher import run_desktop", launcher)
         linux_launcher = (Path(__file__).resolve().parents[1] / "app" / "linux_desktop_launcher.py").read_text(encoding="utf-8")
         self.assertIn('"git", "pull", "--ff-only", "origin", "main"', linux_launcher)
 
