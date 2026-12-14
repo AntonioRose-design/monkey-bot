@@ -335,6 +335,55 @@ def _desktop_discord_callback_port(redirect_uri: str) -> int | None:
     return port
 
 
+def _terminate_stale_monkeybot_pythonw(root: Path, port: int = 8000) -> list[int]:
+    """Terminate only a stale MonkeyBot pythonw.exe process listening on the fixed port."""
+    if os.name != "nt":
+        raise RuntimeError("The Windows desktop launcher can run only on Windows.")
+    script = r"""
+$ErrorActionPreference = 'Stop'
+$root = [IO.Path]::GetFullPath($env:MONKEYBOT_ROOT).TrimEnd('\')
+$targets = @(Get-NetTCPConnection -LocalPort 8000 -State Listen -ErrorAction SilentlyContinue |
+    Select-Object -ExpandProperty OwningProcess -Unique)
+$stopped = @()
+foreach ($processId in $targets) {
+    $proc = Get-CimInstance Win32_Process -Filter "ProcessId = $processId" -ErrorAction SilentlyContinue
+    if (-not $proc -or $proc.Name -ine 'pythonw.exe') { continue }
+    $commandLine = [string]$proc.CommandLine
+    $isMonkeyBot = ($commandLine -match '(?i)app\.main:app|app\.desktop_launcher|MonkeyBot|monkey-bot') -and
+        (($commandLine -like "*$root*") -or ($commandLine -match '(?i)app\.main:app|app\.desktop_launcher'))
+    if ($isMonkeyBot) {
+        Stop-Process -Id $processId -Force -ErrorAction Stop
+        $stopped += [int]$processId
+    }
+}
+$stopped -join ','
+"""
+    result = run_hidden(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
+        cwd=str(root), capture_output=True, text=True, encoding="utf-8",
+        errors="replace", timeout=12, check=False,
+        env={**os.environ, "MONKEYBOT_ROOT": str(root)},
+        creationflags=_quiet_flags(),
+    )
+    if result.returncode != 0:
+        raise RuntimeError(
+            "Could not safely inspect stale MonkeyBot listeners on port "
+            f"{port}: {(result.stderr or result.stdout).strip()[:400]}"
+        )
+    stopped = [int(value) for value in result.stdout.replace("\r", "").replace("\n", "").split(",") if value.strip().isdigit()]
+    deadline = time.monotonic() + 4.0
+    while time.monotonic() < deadline:
+        probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            probe.settimeout(0.2)
+            if probe.connect_ex(("127.0.0.1", port)) != 0:
+                break
+        finally:
+            probe.close()
+        time.sleep(0.1)
+    return stopped
+
+
 def _bind_available_local_port(start_port: int = 8000, end_port: int = 8010) -> tuple[int, socket.socket]:
     """Claim the first free loopback port in the requested range."""
     last_error: OSError | None = None
@@ -532,8 +581,7 @@ def run_desktop() -> int:
         encoding="utf-8",
     )
     if os.name != "nt":
-        from .linux_desktop_launcher import run_desktop as run_linux_desktop
-        return run_linux_desktop()
+        raise RuntimeError("app.desktop_launcher is the Windows launcher; use app.linux_desktop_launcher on Linux.")
     commit_hash = os.environ.get("MONKEY_BOT_DESKTOP_COMMIT", "unknown")
 
     token = _configure_environment(root)
@@ -546,19 +594,17 @@ def run_desktop() -> int:
 
         configured_redirect_uri = os.environ.get("DISCORD_REDIRECT_URI", "").strip() or DEFAULT_DISCORD_REDIRECT_URI
         callback_port = _desktop_discord_callback_port(configured_redirect_uri)
-        if callback_port is None:
-            # The desktop contract is a stable localhost:8000 origin; do not
-            # silently move the UI to another port when an orphan is present.
-            PORT, listener = _bind_available_local_port(8000, 8000)
-        else:
-            # Discord validates redirect_uri byte-for-byte; fail rather than moving
-            # the local callback to a port that was never registered.
-            PORT, listener = _bind_available_local_port(callback_port, callback_port)
-        BASE_URL = f"http://{HOST}:{PORT}"
+        if callback_port not in (None, 8000):
+            raise RuntimeError("Windows MonkeyBot Desktop is locked to http://localhost:8000; update DISCORD_REDIRECT_URI to use port 8000.")
+        stale_pids = _terminate_stale_monkeybot_pythonw(root, 8000)
+        if stale_pids:
+            logging.warning("Terminated stale MonkeyBot pythonw.exe listener(s) on port 8000: %s", stale_pids)
+        PORT, listener = _bind_available_local_port(8000, 8000)
+        BASE_URL = "http://localhost:8000"
         os.environ["MONKEY_BOT_PORT"] = str(PORT)
         os.environ["DISCORD_REDIRECT_URI"] = configured_redirect_uri
         app_url = desktop_url(token)
-        logging.info("Local MonkeyBot API selected port %s", PORT)
+        logging.info("Windows MonkeyBot API locked to %s", BASE_URL)
 
         config = uvicorn.Config(
             "app.main:app",
