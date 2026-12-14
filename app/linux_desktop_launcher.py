@@ -57,10 +57,8 @@ def _wait_for_api(base_url: str, timeout: float = 25.0) -> None:
 
 def run_desktop() -> int:
     os.chdir(ROOT)
-    commit_hash, update_status = _auto_update_repository(ROOT)
-    os.environ["MONKEY_BOT_DESKTOP_COMMIT"] = commit_hash
-    os.environ["MONKEY_BOT_DESKTOP_UPDATE_STATUS"] = update_status
-    from .desktop_launcher import _load_dotenv_environment
+    from .desktop_launcher import (_load_dotenv_environment, _SPLASH_HTML, _watch_api_and_load, _start_background_auto_update)
+    commit_hash = os.environ.get("MONKEY_BOT_DESKTOP_COMMIT", "unknown")
     _load_dotenv_environment(ROOT)
     os.environ.setdefault("MONKEY_BOT_DB", str(ROOT / "data" / "monkey-bot.sqlite3"))
     os.environ.setdefault("MONKEY_BOT_DESKTOP", "1")
@@ -105,12 +103,14 @@ def run_desktop() -> int:
         thread = threading.Thread(target=server.run, kwargs={"sockets": [listener]},
                                   name="monkeybot-linux-api", daemon=True)
         thread.start()
-        _wait_for_api(base_url)
-
         try:
             import webview
-            webview.create_window("MonkeyBot Desktop", base_url + "/?v=" + commit_hash, width=1360, height=840,
+            window = webview.create_window("MonkeyBot Desktop", html=_SPLASH_HTML, width=1360, height=840,
                                   min_size=(960, 640), resizable=True, background_color="#07090e")
+            def _on_window_shown(*_args):
+                _watch_api_and_load(window, base_url, commit_hash)
+                _start_background_auto_update(ROOT, window, "linux")
+            window.events.shown += _on_window_shown
             webview.start(debug=False)
         except Exception:
             logging.exception("pywebview unavailable; trying Chrome/Chromium app mode.")
