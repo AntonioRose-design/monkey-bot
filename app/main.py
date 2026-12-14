@@ -264,6 +264,7 @@ async def require_api_token(request: Request, call_next):
     # credential inside the route; read/clear operations remain admin-token only.
     instance_log_event = request.method == 'POST' and request.url.path == '/api/logs'
     protected = (request.url.path.startswith('/api/') and
+        request.url.path not in {'/api/health'} and
         not instance_heartbeat and not host_heartbeat and not instance_log_event) or request.url.path in {
         '/docs', '/redoc', '/openapi.json'
     }
