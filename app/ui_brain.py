@@ -21,7 +21,10 @@ from uuid import uuid4
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from PIL import Image
+try:
+    from PIL import Image
+except ImportError:  # Vision endpoints degrade gracefully; FastAPI still boots.
+    Image = None
 
 from .database import connect, database_path
 from .emulator_scanner import find_adb_for_console, resolve_ldplayer_adb_serial
