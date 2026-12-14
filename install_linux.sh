@@ -20,6 +20,18 @@ ICON_HICOLOR="$HOME/.local/share/icons/hicolor/256x256/apps/monkeybot.png"
 ICON_LOCAL="$HOME/.local/share/icons/monkeybot.png"
 if [[ -f "$ICON_SOURCE" ]]; then
   mkdir -p "$(dirname "$ICON_HICOLOR")" "$(dirname "$ICON_LOCAL")"
+  if [[ ! -f "$HOME/.local/share/icons/hicolor/index.theme" ]]; then
+    cat > "$HOME/.local/share/icons/hicolor/index.theme" <<'THEME'
+[Icon Theme]
+Name=Hicolor
+Comment=Fallback icon theme
+Directories=256x256/apps
+[256x256/apps]
+Size=256
+Context=Applications
+Type=Fixed
+THEME
+  fi
   install -m 0644 "$ICON_SOURCE" "$ICON_HICOLOR"
   install -m 0644 "$ICON_SOURCE" "$ICON_LOCAL"
   if command -v gtk-update-icon-cache >/dev/null 2>&1; then
