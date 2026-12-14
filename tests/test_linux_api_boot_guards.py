@@ -1,4 +1,4 @@
-"""Regression tests for Linux API boot resilience and WebKit's HTTP origin."""
+"""Regression tests for Linux API boot resilience and Crostini WebKitGTK."""
 import subprocess
 import sys
 import unittest
@@ -57,13 +57,26 @@ print("FastAPI import succeeded without Pillow")
         self.assertIn('"-k"', source)
         self.assertIn('"-TERM"', source)
         self.assertIn('fuser = shutil.which("fuser")', source)
-        self.assertIn('window.load_url(f"{BASE_URL}/")', source)
+        self.assertIn('os.environ["WEBKIT_DISABLE_COMPOSITING_MODE"] = "1"', source)
+        self.assertIn('os.environ["WEBKIT_DISABLE_DMABUF_RENDERER"] = "1"', source)
+        self.assertIn('import webview', source)
+        self.assertIn('webview.create_window("MonkeyBot Desktop", url)', source)
+        self.assertIn('webview.start()', source)
+        self.assertIn('_launch_webview(BASE_URL)', source)
         self.assertNotIn("file://", source)
+        self.assertLess(source.index('_wait_for_api(timeout=STARTUP_TIMEOUT_SECONDS, server=server)'), source.index('_launch_webview(BASE_URL)'))
+        self.assertIn('except ImportError:', source)
+        self.assertIn('shutil.which("xdg-open")', source)
         self.assertIn("response.status == 200", source)
+        self.assertIn("STARTUP_TIMEOUT_SECONDS = 5.0", source)
+        script = (ROOT / "scripts" / "launch_monkeybot_linux.sh").read_text(encoding="utf-8")
+        self.assertIn("-m app.linux_desktop_launcher", script)
+        self.assertIn("export WEBKIT_DISABLE_COMPOSITING_MODE=1", script)
+        self.assertIn("export WEBKIT_DISABLE_DMABUF_RENDERER=1", script)
 
     def test_linux_installer_installs_required_wheels_and_verifies_app_import(self):
         installer = (ROOT / "install_linux.sh").read_text(encoding="utf-8")
-        for package in ("fastapi", '"uvicorn[standard]"', "httpx", "pillow", "pytesseract", "pywebview"):
+        for package in ("fastapi", '"uvicorn[standard]"', "httpx", "pillow", "pytesseract"):
             with self.subTest(package=package):
                 self.assertIn(package, installer)
         self.assertIn('import app.main; print(\'MonkeyBot FastAPI import: OK\')', installer)

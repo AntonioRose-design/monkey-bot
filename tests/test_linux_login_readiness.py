@@ -37,8 +37,8 @@ class LinuxDesktopReadinessTests(unittest.TestCase):
         response.status = 200
         response.__enter__.return_value = response
         with patch.object(linux.urllib.request, "urlopen", return_value=response) as open_url:
-            linux._wait_for_api("http://127.0.0.1:8000")
-        self.assertEqual(open_url.call_args.args[0], "http://127.0.0.1:8000/api/health")
+            linux._wait_for_api()
+        self.assertEqual(open_url.call_args.args[0], linux.HEALTH_URL)
 
     def test_linux_readiness_probe_rejects_http_401_until_health_is_200(self):
         unauthorized = urllib.error.HTTPError(
@@ -46,8 +46,8 @@ class LinuxDesktopReadinessTests(unittest.TestCase):
         )
         with patch.object(linux.urllib.request, "urlopen", side_effect=unauthorized) as open_url:
             with self.assertRaises(RuntimeError):
-                linux._wait_for_api("http://127.0.0.1:8000", timeout=0.12)
-        self.assertEqual(open_url.call_args.args[0], "http://127.0.0.1:8000/api/health")
+                linux._wait_for_api(timeout=0.12)
+        self.assertEqual(open_url.call_args.args[0], linux.HEALTH_URL)
 
     def test_linux_readiness_probe_rejects_auth_responses_as_not_ready(self):
         for status in (401, 403):
@@ -58,8 +58,8 @@ class LinuxDesktopReadinessTests(unittest.TestCase):
                 linux.urllib.request, "urlopen", side_effect=response
             ) as open_url:
                 with self.assertRaises(RuntimeError):
-                    linux._wait_for_api("http://127.0.0.1:8000", timeout=0.12)
-                self.assertEqual(open_url.call_args.args[0], "http://127.0.0.1:8000/api/health")
+                    linux._wait_for_api(timeout=0.12)
+                self.assertEqual(open_url.call_args.args[0], linux.HEALTH_URL)
 
     def test_windows_readiness_probe_accepts_200_401_and_403(self):
         for status in (200, 401, 403):
@@ -87,7 +87,7 @@ class LinuxDesktopReadinessTests(unittest.TestCase):
         )
         with patch.object(linux.urllib.request, "urlopen", side_effect=response):
             with self.assertRaises(RuntimeError):
-                linux._wait_for_api("http://127.0.0.1:8000", timeout=0.12)
+                linux._wait_for_api(timeout=0.12)
 
     def test_api_health_alias_is_registered(self):
         from app.main import app
@@ -134,14 +134,26 @@ class LinuxDesktopReadinessTests(unittest.TestCase):
         self.assertEqual(persisted["MONKEY_BOT_SESSION_SECRET"], credentials["MONKEY_BOT_SESSION_SECRET"])
         self.assertEqual(persisted["MONKEY_BOT_BETA_ACCESS_KEY"], DEFAULT_BETA_ACCESS_KEY)
 
-    def test_linux_desktop_uses_localhost_8000_and_http_dashboard_origin(self):
+    def test_linux_desktop_uses_crostini_safe_webview_after_http_readiness(self):
         launcher = (Path(__file__).resolve().parents[1] / "app" / "linux_desktop_launcher.py").read_text(encoding="utf-8")
         self.assertIn('BASE_URL = "http://localhost:8000"', launcher)
+        self.assertIn('HEALTH_URL = "http://127.0.0.1:8000/api/health"', launcher)
         self.assertIn('http://localhost:8000/api/auth/discord/callback', launcher)
-        self.assertIn('window.load_url(f"{BASE_URL}/")', launcher)
-        self.assertIn('"-m", "uvicorn", "app.main:app"', launcher)
+        self.assertIn('os.environ["WEBKIT_DISABLE_COMPOSITING_MODE"] = "1"', launcher)
+        self.assertIn('os.environ["WEBKIT_DISABLE_DMABUF_RENDERER"] = "1"', launcher)
+        self.assertIn('import webview', launcher)
+        self.assertIn('webview.create_window("MonkeyBot Desktop", url)', launcher)
+        self.assertIn('webview.start()', launcher)
+        self.assertIn('_launch_webview(BASE_URL)', launcher)
+        self.assertIn('STARTUP_TIMEOUT_SECONDS = 5.0', launcher)
         self.assertNotIn("file://", launcher)
+        self.assertLess(launcher.index('_wait_for_api(timeout=STARTUP_TIMEOUT_SECONDS, server=server)'), launcher.index('_launch_webview(BASE_URL)'))
         self.assertIn('.local" / "share" / "MonkeyBot" / "linux-launcher.log', launcher)
+        script = (Path(__file__).resolve().parents[1] / "scripts" / "launch_monkeybot_linux.sh").read_text(encoding="utf-8")
+        self.assertIn("export WEBKIT_DISABLE_COMPOSITING_MODE=1", script)
+        self.assertIn("export WEBKIT_DISABLE_DMABUF_RENDERER=1", script)
+        self.assertIn("-m app.linux_desktop_launcher", script)
+
 
     def test_linux_icon_installer_uses_named_hicolor_png_and_refreshes_desktop_database(self):
         root = Path(__file__).resolve().parents[1]

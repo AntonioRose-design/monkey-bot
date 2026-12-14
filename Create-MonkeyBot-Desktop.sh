@@ -7,13 +7,10 @@ if [[ ! -x "$PYTHON" ]]; then
   exit 1
 fi
 LAUNCHER="$ROOT/scripts/launch_monkeybot_linux.sh"
-mkdir -p "$ROOT/scripts"
-cat > "$LAUNCHER" <<EOF
-#!/usr/bin/env bash
-set -Eeuo pipefail
-cd "$ROOT"
-exec "$PYTHON" -m app.linux_desktop_launcher
-EOF
+if [[ ! -f "$LAUNCHER" ]]; then
+  echo "Linux launcher script is missing: $LAUNCHER" >&2
+  exit 1
+fi
 chmod +x "$LAUNCHER"
 "$PYTHON" "$ROOT/scripts/generate_monkeybot_icon.py"
 ICON="monkeybot"
