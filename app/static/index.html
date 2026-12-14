@@ -393,6 +393,7 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
 .adb-quick-row button{flex:1 1 100%;width:100%;min-height:35px;white-space:normal}
 .adb-quick-connect small{color:#929dad;font-size:9px;line-height:1.4}
 @media(max-width:560px){.adb-quick-row{align-items:stretch;flex-direction:column}.adb-quick-row button{width:100%}}
+.log-copy-report{margin-left:auto;align-self:center;flex:0 0 auto;padding:3px 7px;border:1px solid rgba(250,204,21,.35);border-radius:6px;background:rgba(250,204,21,.08);color:#fcd34d;font-size:9px;font-weight:800;cursor:pointer}.log-copy-report:disabled{opacity:.55;cursor:wait}
 </style>
 </head>
 <body>
@@ -2059,9 +2060,43 @@ function appendLogEntry(panel,item){
  const level=document.createElement('b');level.textContent=String(item.level||'INFO');
  const context=document.createElement('span');context.textContent=String(item.instance_name||'HOST')+' • '+String(item.routine||'');
  const message=document.createElement('span');message.className='msg';message.textContent=String(item.message||'');
- row.append(time,level,context,message);panel.appendChild(row);renderedLogKeys.add(logEntryKey(item));
+ row.append(time,level,context,message);
+ if(['WARN','ERROR'].includes(String(item.level||'').toUpperCase())){
+  const copy=document.createElement('button');copy.type='button';copy.className='log-copy-report';copy.textContent='Copy Report';
+  copy.addEventListener('click',function(){copyExecutionLogReport(item,copy)});row.appendChild(copy);
+ }
+ panel.appendChild(row);renderedLogKeys.add(logEntryKey(item));
  const numericId=Number(item.id);if(Number.isFinite(numericId))lastRenderedLogId=Math.max(lastRenderedLogId,numericId);
  while(panel.children.length>100)panel.removeChild(panel.firstElementChild);
+}
+async function copyExecutionLogReport(item,button){
+ const original=button.textContent;button.disabled=true;button.textContent='Preparing…';
+ try{
+  let incident=null;
+  try{
+   const payload=await api('/api/vision-intelligence-v5/incidents?limit=50');
+   incident=(payload.incidents||[]).find(function(entry){
+    return String(entry.instance_id||'')===String(item.instance_id||'')
+     &&String(entry.routine||'')===String(item.routine||'');
+   })||null;
+  }catch(_error){}
+  const lines=[
+   'MONKEYBOT EXECUTION DIAGNOSTIC',
+   'Timestamp: '+String(item.timestamp||'Unknown'),
+   'Level: '+String(item.level||'WARN'),
+   'Routine: '+String(item.routine||'Unknown'),
+   'Instance: '+String(item.instance_name||item.instance_id||'HOST'),
+   'Message: '+String(item.message||''),
+   'Source: '+String(incident&&incident.source_file||'app/execution_logs.py')+' :: '+String(incident&&incident.source_function||'record_execution_log'),
+   'Expected Target: '+String(incident&&incident.expected_target||'Not recorded'),
+   'Detected Screen State: '+String(incident&&incident.detected_screen_state||'Not recorded'),
+   'Top OCR/Template Candidates: '+(incident&&incident.top_ocr_template_candidates||[]).map(function(x){return x.text+' ('+x.score+')'}).join('; '),
+   'Attempted Self-Corrections: '+(incident&&incident.attempted_self_corrections||[]).map(function(x){return x.method+': '+(x.success?'success':'failed')}).join('; '),
+   'Screenshot: '+String(incident&&incident.screenshot_filename||'Not available')
+  ];
+  await navigator.clipboard.writeText(lines.join('\n'));
+  button.textContent='Copied';setTimeout(function(){button.textContent=original;button.disabled=false},1400);
+ }catch(error){button.textContent='Copy failed';button.title=error.message;setTimeout(function(){button.textContent=original;button.disabled=false},1800)}
 }
 async function refreshLogs(){
  if(logBusy||!token||document.hidden)return;logBusy=true;
