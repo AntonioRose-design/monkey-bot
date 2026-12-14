@@ -40,9 +40,16 @@ def _wait_for_api(base_url: str, timeout: float = 25.0) -> None:
     last_error = None
     while time.monotonic() < deadline:
         try:
-            with urllib.request.urlopen(base_url + "/api/health", timeout=1.5) as response:
-                if response.status == 200:
+            with urllib.request.urlopen(f"{base_url}/api/health", timeout=1.5) as response:
+                if response.status in (200, 401):
                     return
+        except urllib.error.HTTPError as exc:
+            # The local API can require auth even on health probes in some
+            # configurations. A 401 proves the server is reachable and ready
+            # to serve the login screen; it is not a startup failure.
+            if exc.code == 401:
+                return
+            last_error = exc
         except (OSError, urllib.error.URLError) as exc:
             last_error = exc
         time.sleep(0.25)
