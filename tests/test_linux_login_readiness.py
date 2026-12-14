@@ -1,4 +1,5 @@
 import subprocess
+import urllib.error
 import unittest
 from pathlib import Path
 from unittest.mock import patch, MagicMock
@@ -33,6 +34,14 @@ class LinuxDesktopReadinessTests(unittest.TestCase):
         response.__enter__.return_value = response
         with patch.object(linux.urllib.request, "urlopen", return_value=response) as open_url:
             linux._wait_for_api("http://127.0.0.1:8000")
+        self.assertEqual(open_url.call_args.args[0], "http://127.0.0.1:8000/api/health")
+
+    def test_linux_readiness_probe_treats_http_401_as_live_api(self):
+        unauthorized = urllib.error.HTTPError(
+            "http://127.0.0.1:8000/api/health", 401, "Unauthorized", {}, None
+        )
+        with patch.object(linux.urllib.request, "urlopen", side_effect=unauthorized) as open_url:
+            linux._wait_for_api("http://127.0.0.1:8000", timeout=0.5)
         self.assertEqual(open_url.call_args.args[0], "http://127.0.0.1:8000/api/health")
 
     def test_api_health_alias_is_registered(self):
