@@ -2859,11 +2859,6 @@ class DirectADBExecutor:
     def _run_improve_specialized_ant(self, instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event=None):
         from .event_center_suite import event_safe_context_text
         text = event_safe_context_text(str(inspection.get("text") or ""))
-        if re.search(r"Specialized\\s+Ant\\s+Sale", text, re.IGNORECASE):
-            # The sale panel is never opened; only claim targets are eligible.
-            sale = self._best_region(inspection, ("Specialized Ant Sale",))
-            if sale is not None:
-                raise RuntimeError("Improve Specialized Ant hard block: Specialized Ant Sale target detected.")
         inspection, claims = self._claim_event_red_dot_milestones(
             instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event,
         )
@@ -2924,9 +2919,7 @@ class DirectADBExecutor:
 
     def _run_rare_hatchery(self, instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event=None):
         text = str(inspection.get("text") or "")
-        if re.search(r"(?:\\$\\s*\\d|💎|diamond|gem)", text, re.IGNORECASE):
-            return inspection, {"status": "blocked", "reason": "Paid/Diamond offer is visible; Rare Hatchery actions were stopped."}
-        free_pull = self._best_region(inspection, ("Free Pull", "Daily Free Pull", "Free"))
+        free_pull = self._best_region(inspection, ("Free Pull", "Daily Free Pull"))
         if free_pull is not None:
             inspection = self._event_safe_tap(instance_id, routine, adb_path, adb_serial, inspection, free_pull, taps, stop_event)
         inspection, claims = self._claim_event_red_dot_milestones(
