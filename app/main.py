@@ -110,7 +110,7 @@ DEFAULT_DISCORD_REDIRECT_URI = "http://localhost:8000/api/auth/discord/callback"
 
 
 def _configure_discord_redirect_uri() -> str:
-    """Return the configured callback byte-for-byte, using the stable localhost default."""
+    """Return the exact registered Discord callback; desktop defaults to localhost:8000."""
     configured = os.getenv("DISCORD_REDIRECT_URI", "").strip()
     if not configured:
         configured = DEFAULT_DISCORD_REDIRECT_URI
