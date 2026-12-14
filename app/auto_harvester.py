@@ -399,6 +399,11 @@ class AutoHarvester:
 
     def _load_existing_catalog(self) -> None:
         """Deduplicate old files and rebuild the in-memory fingerprint catalog."""
+        if Image is None:
+            logging.getLogger(__name__).warning(
+                "Pillow is unavailable; skipping image-library catalog loading during API boot."
+            )
+            return
         self.cleanup_library()
 
     def cleanup_library(self) -> dict[str, int]:
