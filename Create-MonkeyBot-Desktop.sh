@@ -15,7 +15,8 @@ cd "$ROOT"
 exec "$PYTHON" -m app.linux_desktop_launcher
 EOF
 chmod +x "$LAUNCHER"
-ICON="$ROOT/assets/login-hero.png"
+"$PYTHON" "$ROOT/scripts/generate_monkeybot_icon.py"
+ICON="monkeybot"
 write_desktop_entry() {
   local destination="$1"
   mkdir -p "$(dirname "$destination")"
@@ -27,6 +28,7 @@ Name=MonkeyBot Desktop
 Comment=Launch MonkeyBot Desktop control center
 Exec="$LAUNCHER"
 Icon=$ICON
+StartupWMClass=MonkeyBot Desktop
 Terminal=false
 Categories=Game;Utility;
 StartupNotify=true
@@ -37,4 +39,7 @@ mkdir -p "$HOME/Desktop"
 write_desktop_entry "$HOME/Desktop/MonkeyBot Desktop.desktop"
 if command -v gio >/dev/null 2>&1; then gio set "$HOME/Desktop/MonkeyBot Desktop.desktop" metadata::trusted true 2>/dev/null || true; fi
 write_desktop_entry "$HOME/.local/share/applications/monkeybot-desktop.desktop"
+if command -v update-desktop-database >/dev/null 2>&1; then
+  update-desktop-database "$HOME/.local/share/applications" >/dev/null 2>&1 || true
+fi
 echo "Created MonkeyBot Desktop launcher on Desktop (when available) and Applications menu."
