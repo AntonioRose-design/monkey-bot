@@ -349,9 +349,9 @@ foreach ($processId in $targets) {
     $proc = Get-CimInstance Win32_Process -Filter "ProcessId = $processId" -ErrorAction SilentlyContinue
     if (-not $proc -or $proc.Name -ine 'pythonw.exe') { continue }
     $commandLine = [string]$proc.CommandLine
-    $isMonkeyBot = ($commandLine -match '(?i)app\.main:app|app\.desktop_launcher|MonkeyBot|monkey-bot') -and
-        (($commandLine -like "*$root*") -or ($commandLine -match '(?i)app\.main:app|app\.desktop_launcher'))
-    if ($isMonkeyBot) {
+    $isMonkeyBot = $commandLine -match '(?i)app\.main:app|app\.desktop_launcher|MonkeyBot|monkey-bot'
+    $belongsToRoot = ($proc.ExecutablePath -like "$root*") -or ($commandLine -like "*$root*") -or ($commandLine -match '(?i)MonkeyBot|monkey-bot')
+    if ($isMonkeyBot -and $belongsToRoot) {
         Stop-Process -Id $processId -Force -ErrorAction Stop
         $stopped += [int]$processId
     }
