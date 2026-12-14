@@ -622,17 +622,19 @@ let fleetCommandData={instances:[],counts:{}},eventIntelData=null,commanderPlanD
 const lockedOptions=new Set(['strict_zero_diamond_spend','require_idle_march_queue','safe_red_dot_upgrades_only','block_paid_equipment_actions','bag_red_dot_only','aid_red_dot_only','owned_materials_only','block_paid_passes','auto_use_bag_resource_boxes','free_hatchery_only','block_diamond_spend','healing_pool_only','claim_available_only','claim_free_rewards_only','respect_daily_cap','block_paid_actions','avoid_premium_purchases','verified_answer_lookup_only','require_human_confirmation','collection_tile_guard','skip_occupied_tiles','exchange_shop_free_token_only','claim_milestone_chests','skip_buy_box','collect_free_checkins_only','require_resource_precheck','block_diamond_instant_upgrade','auto_follow_queen_prerequisites','unlocked_preset_only','use_free_actions_only','prefer_empty_tiles','block_occupied_limbs','inventory_shields_only','skip_if_outbound_combat_or_scout','avoid_diamond_spend','free_refresh_only','claim_foster_milestones','help_alliance_after_heal','skip_checkbox_required','npc_army_only','clear_completed_trials','repeat_victory_floors','block_svip_card','boost_item_only','require_loot_requirements','require_all_seven_map_shards','skip_animation','skip_treasure_animation','pets_blue_badge_only','pets_food_balance_required','skip_locked_pet_slot','contain_red_dot_only','skip_executing_quests','skip_insufficient_attempts','never_cancel_quest','never_tap_energy_plus']);
 
 function toast(message){const box=byId('toast');box.textContent=message;box.style.display='block';clearTimeout(toast.timer);toast.timer=setTimeout(function(){box.style.display='none'},5000)}
+let localApiBase='';
+function apiUrl(path){return new URL(path,localApiBase||window.location.origin).toString()}
 async function api(path,options){
  const config=options||{};
  const headers=Object.assign({'Authorization':'Bearer '+token},config.headers||{});
  if(config.body!==undefined)headers['Content-Type']='application/json';
- const response=await fetch(path,Object.assign({},config,{headers:headers}));
+ const response=await fetch(apiUrl(path),Object.assign({},config,{headers:headers}));
  const data=await response.json().catch(function(){return {}});
  if(!response.ok)throw new Error(data.detail||('Request failed ('+response.status+')'));
  return data;
 }
 async function protectedImage(path){
- const endpoint='/api/harvest/image?path='+encodeURIComponent(path);
+ const endpoint=apiUrl('/api/harvest/image?path='+encodeURIComponent(path));
  const response=await fetch(endpoint,{headers:{'Authorization':'Bearer '+token},cache:'no-store'});
  if(!response.ok)throw new Error('Could not load harvested image ('+response.status+').');
  const blob=await response.blob();
@@ -723,22 +725,36 @@ function setConnection(value){byId('connectionState').textContent=value;byId('co
 function showApp(){document.body.classList.remove('login-mode');byId('loginGate').classList.add('hidden');byId('appShell').classList.remove('hidden');setConnection('LOCAL API ONLINE')}
 function setAuthStatus(message,isError){byId('authStatus').textContent=message||'';byId('authStatus').classList.toggle('error',!!isError)}
  let localApiReady=false,apiReadinessPromise=null;
- async function ensureLocalApiReady(){
+ function localApiCandidates(){
+  const candidates=[];
+  const add=function(value){if(value&&!candidates.includes(value))candidates.push(value)};
+  if(window.location.protocol==='http:'&&['localhost','127.0.0.1','[::1]','::1'].includes(window.location.hostname))add(window.location.origin);
+  add('http://localhost:8000');
+  add('http://127.0.0.1:8000');
+  if(window.location.protocol==='http:')add(window.location.origin);
+  return candidates;
+ }
+ async function ensureLocalApiReady(timeoutMs){
   if(localApiReady)return true;
   if(apiReadinessPromise)return apiReadinessPromise;
   apiReadinessPromise=(async function(){
-   const deadline=Date.now()+25000;
+   const deadline=Date.now()+(Number(timeoutMs)||6000),candidates=localApiCandidates();
    setConnection('LOCAL API STARTING');
-   setAuthStatus('MonkeyBot is starting its local API. Your sign-in request is queued and will retry automatically…',false);
+   setAuthStatus('Finding MonkeyBot’s local API and waiting for startup…',false);
    while(Date.now()<deadline){
-    try{
-     const response=await fetch('/api/health',{cache:'no-store',signal:AbortSignal.timeout(1800)});
-     if(response.ok){localApiReady=true;setConnection('LOCAL API ONLINE');setAuthStatus('Local API is ready. Continuing sign-in…',false);return true}
-    }catch(_error){}
-    await new Promise(resolve=>setTimeout(resolve,350));
+    for(const candidate of candidates){
+     try{
+      const response=await fetch(candidate+'/api/health',{cache:'no-store',signal:AbortSignal.timeout(900)});
+      if(response.status===200||response.status===401||response.status===403){
+       localApiBase=candidate;localApiReady=true;setConnection('LOCAL API ONLINE');
+       setAuthStatus('Local API is ready. Continuing sign-in…',false);return true;
+      }
+     }catch(_error){}
+    }
+    await new Promise(resolve=>setTimeout(resolve,200));
    }
    setConnection('LOCAL API OFFLINE');
-   setAuthStatus('MonkeyBot could not start its local API. Close and reopen MonkeyBot Desktop, then try signing in again. Check ~/.local/state/monkeybot/desktop-launcher.log for details.',true);
+   setAuthStatus('MonkeyBot could not reach its local API. Start MonkeyBot Desktop or open this page from the running local service, then retry.',true);
    return false;
   })().finally(function(){apiReadinessPromise=null});
   return apiReadinessPromise;
@@ -751,15 +767,15 @@ function bootstrapSession(){const params=new URLSearchParams((location.hash||'')
  if(token&&tokenExpiresAt>Date.now())return {token:token,expiresAt:tokenExpiresAt};
  token='';tokenExpiresAt=0;localStorage.removeItem('monkeyBotSessionToken');localStorage.removeItem('monkeyBotSessionExpiresAt');return null;
 }
-async function loadAuthOptions(){try{if(!await ensureLocalApiReady())return;const response=await fetch('/api/auth/options',{cache:'no-store'});if(!response.ok)throw new Error('Sign-in options returned '+response.status);authOptions=await response.json();byId('guestMode').classList.toggle('hidden',!authOptions.guest_mode_enabled);if(authOptions.guest_mode_enabled){setAuthStatus(authOptions.discord_enabled?'Local desktop access is ready. Discord sign-in is also configured.':'Local desktop access is ready. Discord OAuth is optional and can be configured later.',false)}else if(!authOptions.discord_enabled&&!authOptions.beta_key_enabled){setAuthStatus('Sign-in is not configured. Configure Discord OAuth or a Beta Access Key on the host.',true)}else{setAuthStatus('Secure beta sign-in • Sessions expire after 48 hours.',false)}}catch(error){setAuthStatus('Could not load sign-in options. Confirm the local MonkeyBot service is running. '+error.message,true)}}
+async function loadAuthOptions(){try{if(!await ensureLocalApiReady())return;const response=await fetch(apiUrl('/api/auth/options'),{cache:'no-store'});if(!response.ok)throw new Error('Sign-in options returned '+response.status);authOptions=await response.json();byId('guestMode').classList.toggle('hidden',!authOptions.guest_mode_enabled);if(authOptions.guest_mode_enabled){setAuthStatus(authOptions.discord_enabled?'Local desktop access is ready. Discord sign-in is also configured.':'Local desktop access is ready. Discord OAuth is optional and can be configured later.',false)}else if(!authOptions.discord_enabled&&!authOptions.beta_key_enabled){setAuthStatus('Sign-in is not configured. Configure Discord OAuth or a Beta Access Key on the host.',true)}else{setAuthStatus('Secure beta sign-in • Sessions expire after 48 hours.',false)}}catch(error){setAuthStatus('Could not load sign-in options. Confirm the local MonkeyBot service is running. '+error.message,true)}}
 async function continueWithBetaKey(){if(!await ensureLocalApiReady())return;if(!authOptions.beta_key_enabled){setAuthStatus('Beta Access Key is not configured on this host. Configure MONKEY_BOT_BETA_ACCESS_KEY or use local Guest Mode.',true);return}const key=byId('betaAccessKey').value;if(!key){setAuthStatus('Enter your Beta Access Key to continue.',true);byId('betaAccessKey').focus();return}
  byId('betaAccessSubmit').disabled=true;
- try{const response=await fetch('/api/auth/beta-key',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({access_key:key})});const result=await response.json().catch(function(){return {}});if(!response.ok)throw new Error(result.detail||'Beta sign-in failed.');await unlock(result.session_token,Number(result.expires_at)*1000)}
+ try{const response=await fetch(apiUrl('/api/auth/beta-key'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({access_key:key})});const result=await response.json().catch(function(){return {}});if(!response.ok)throw new Error(result.detail||'Beta sign-in failed.');await unlock(result.session_token,Number(result.expires_at)*1000)}
  catch(error){setAuthStatus(error.message,true)}
  finally{byId('betaAccessSubmit').disabled=false}
 }
-async function continueAsGuest(){if(!await ensureLocalApiReady())return;if(!authOptions.guest_mode_enabled){setAuthStatus('Guest Mode is available only in the local MonkeyBot Desktop app.',true);return}const button=byId('guestMode');button.disabled=true;setAuthStatus('Creating your secure 48-hour local desktop session…',false);try{const response=await fetch('/api/auth/guest',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});const result=await response.json().catch(function(){return {}});if(!response.ok)throw new Error(result.detail||'Guest sign-in failed.');await unlock(result.session_token,Number(result.expires_at)*1000)}catch(error){setAuthStatus(error.message,true)}finally{button.disabled=false}}
-async function startDiscordSignIn(){if(!await ensureLocalApiReady())return;window.location.assign('/api/auth/discord/login')}
+async function continueAsGuest(){if(!await ensureLocalApiReady())return;if(!authOptions.guest_mode_enabled){setAuthStatus('Guest Mode is available only in the local MonkeyBot Desktop app.',true);return}const button=byId('guestMode');button.disabled=true;setAuthStatus('Creating your secure 48-hour local desktop session…',false);try{const response=await fetch(apiUrl('/api/auth/guest'),{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});const result=await response.json().catch(function(){return {}});if(!response.ok)throw new Error(result.detail||'Guest sign-in failed.');await unlock(result.session_token,Number(result.expires_at)*1000)}catch(error){setAuthStatus(error.message,true)}finally{button.disabled=false}}
+async function startDiscordSignIn(){if(!await ensureLocalApiReady())return;window.location.assign(apiUrl('/api/auth/discord/login'))}
 function showDiscordAuthErrorFromUrl(){
  const params=new URLSearchParams(location.search);
  const message=params.get('auth_error');
