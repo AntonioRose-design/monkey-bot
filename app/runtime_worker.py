@@ -1349,13 +1349,85 @@ class DirectADBExecutor:
             if target_node and node == "nest_hud" and brain.shortest_path("nest_hud", target_node):
                 route = navigate_to(instance_id, target_node)
                 if not route.get("success"):
-                    raise RuntimeError(
-                        f"Smart UI Brain could not follow its learned {target_node} route; routine stopped safely."
+                    from .vision_intelligence_v5 import recover_route, create_incident_report
+
+                    def _drawer_go_retry():
+                        # Building / Research use the verified left drawer + same-row Go
+                        # selector. Other catalogued targets retry the graph path after
+                        # the mandatory animation settle performed by recover_route().
+                        if target_node in {"building_hub", "research_lab"}:
+                            label = "Research Lab" if target_node == "research_lab" else "Building Management"
+                            result = self._navigate_to_building(
+                                instance_id, CATALOG[routine_key][0], adb_path, adb_serial,
+                                label, [], None,
+                            )
+                            return {
+                                "source_screen": "nest_hud", "target_screen": target_node,
+                                "anchor": {"label": "Go"},
+                                "verified": bool(result),
+                            }
+                        retry = navigate_to(instance_id, target_node)
+                        if retry.get("success"):
+                            return {
+                                "source_screen": str(retry.get("from_node") or "nest_hud"),
+                                "target_screen": target_node,
+                                "anchor": {"label": target_node.replace("_", " ").title()},
+                            }
+                        return None
+
+                    def _traceback_retry():
+                        result = traceback_to_nest(instance_id, max_hops=5)
+                        return result if result.get("recovered") else None
+
+                    def _secondary_entry_retry():
+                        retry = navigate_to(instance_id, target_node)
+                        if retry.get("success"):
+                            return {
+                                "source_screen": str(retry.get("from_node") or "nest_hud"),
+                                "target_screen": target_node,
+                                "anchor": {"label": target_node.replace("_", " ").title()},
+                            }
+                        return None
+
+                    recovery = recover_route(
+                        instance_id=instance_id,
+                        routine=CATALOG[routine_key][0],
+                        expected_target=target_node,
+                        direct_attempt=lambda: False,  # Tier 1 was just attempted above.
+                        drawer_attempt=_drawer_go_retry,
+                        traceback_attempt=_traceback_retry,
+                        secondary_attempt=_secondary_entry_retry,
+                        settle_seconds=1.0,
                     )
-                record_execution_log(
-                    instance_id, CATALOG[routine_key][0], "SUCCESS",
-                    f"Smart UI Brain followed {len(route.get('steps', []))} learned edge(s) to {target_node}.",
-                )
+                    if not recovery.get("success"):
+                        report = create_incident_report(
+                            instance_id=instance_id,
+                            routine=CATALOG[routine_key][0],
+                            expected_target=target_node,
+                            attempts=recovery.get("attempts", []),
+                            source_file="app/runtime_worker.py",
+                            source_function="_brain_preflight",
+                        )
+                        record_execution_log(
+                            instance_id, CATALOG[routine_key][0], "WARN",
+                            "Vision 5.0 paused routine after self-correction. "
+                            f"Expected={target_node}; detected={report.get('detected_screen_state')}; "
+                            f"incident={report.get('screenshot_filename')}.",
+                        )
+                        raise RuntimeError(
+                            f"Vision 5.0 could not safely reach {target_node}; routine paused. "
+                            f"Incident: {report.get('screenshot_filename')}."
+                        )
+                    record_execution_log(
+                        instance_id, CATALOG[routine_key][0], "SUCCESS",
+                        f"Vision 5.0 recovered {target_node} via tier {recovery.get('tier')} "
+                        "and saved the verified route where an anchor was available.",
+                    )
+                else:
+                    record_execution_log(
+                        instance_id, CATALOG[routine_key][0], "SUCCESS",
+                        f"Smart UI Brain followed {len(route.get('steps', []))} learned edge(s) to {target_node}.",
+                    )
             return
         record_execution_log(
             instance_id, CATALOG[routine_key][0], "WARN",
