@@ -1,4 +1,4 @@
-"""Native Linux and ChromeOS Crostini launcher for MonkeyBot Desktop."""
+"""Chrome/Chromium app-window launcher for Linux and ChromeOS Crostini."""
 from __future__ import annotations
 
 import logging
@@ -8,7 +8,6 @@ import signal
 import subprocess
 import sys
 import secrets
-import threading
 import time
 import urllib.error
 import urllib.request
@@ -17,7 +16,9 @@ import socket
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE_URL = "http://localhost:8000"
+HEALTH_URL = "http://127.0.0.1:8000/api/health"
 PORT = 8000
+STARTUP_TIMEOUT_SECONDS = 5.0
 
 
 def _auto_update_repository(root: Path, timeout: float = 5.0) -> tuple[str, str]:
@@ -93,11 +94,10 @@ def _stop_stale_port_process(port: int = PORT) -> None:
         raise RuntimeError(f"Port {port} is still occupied after stale-process cleanup.")
 
 
-def _wait_for_api(base_url: str = BASE_URL, timeout: float = 45.0,
+def _wait_for_api(timeout: float = STARTUP_TIMEOUT_SECONDS,
                   server: subprocess.Popen | None = None) -> None:
-    """Require a real HTTP 200 from the public health endpoint."""
-    deadline = time.monotonic() + timeout
-    health_url = f"{base_url}/api/health"
+    """Wait at most five seconds for the loopback API health route to return HTTP 200."""
+    deadline = time.monotonic() + min(max(float(timeout), 0.0), STARTUP_TIMEOUT_SECONDS)
     last_error: Exception | None = None
     while time.monotonic() < deadline:
         if server is not None and server.poll() is not None:
@@ -106,7 +106,7 @@ def _wait_for_api(base_url: str = BASE_URL, timeout: float = 45.0,
                 "~/.local/share/MonkeyBot/linux-launcher.log"
             )
         try:
-            with urllib.request.urlopen(health_url, timeout=1.0) as response:
+            with urllib.request.urlopen(HEALTH_URL, timeout=0.5) as response:
                 if response.status == 200:
                     return
                 last_error = RuntimeError(f"health endpoint returned HTTP {response.status}")
@@ -115,27 +115,61 @@ def _wait_for_api(base_url: str = BASE_URL, timeout: float = 45.0,
         except (OSError, urllib.error.URLError) as exc:
             last_error = exc
         time.sleep(0.05)
-    raise RuntimeError(f"MonkeyBot API did not return HTTP 200: {last_error or 'startup timeout'}")
+    raise RuntimeError(
+        f"MonkeyBot API did not return HTTP 200 from {HEALTH_URL} within "
+        f"{min(max(float(timeout), 0.0), STARTUP_TIMEOUT_SECONDS):.1f}s: "
+        f"{last_error or 'startup timeout'}"
+    )
 
 
-def _show_api_error(window, message: str) -> None:
-    safe = str(message).replace("\\", "\\\\").replace("'", "\\'")[:500]
-    try:
-        window.evaluate_js(
-            "(()=>{const p=document.querySelector('.shell p');"
-            "if(p){p.textContent='LOCAL API FAILED • SEE LINUX-LAUNCHER.LOG';"
-            "p.style.color='#fca5a5';}"
-            "const h=document.querySelector('h1');if(h)h.title='" + safe + "';})()"
+def _browser_commands(url: str) -> list[list[str]]:
+    """Build dedicated, frameless Chrome/Chromium app-window commands."""
+    commands: list[list[str]] = []
+    for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser"):
+        executable = shutil.which(name)
+        if not executable:
+            continue
+        profile = Path.home() / ".local" / "share" / "MonkeyBot" / "chrome-app-profile"
+        profile.mkdir(parents=True, exist_ok=True)
+        commands.append([
+            executable, f"--app={url}", "--new-window", "--no-first-run",
+            f"--user-data-dir={profile}",
+        ])
+    return commands
+
+
+def _launch_browser(url: str = BASE_URL) -> int:
+    """Open the dashboard in a standalone Chromium app window, then wait for it to close."""
+    for command in _browser_commands(url):
+        try:
+            logging.info("Launching dedicated Linux browser app window: %s", command[0])
+            browser = subprocess.Popen(
+                command, cwd=str(ROOT), stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                close_fds=True,
+            )
+            return browser.wait()
+        except OSError:
+            logging.exception("Could not launch %s; trying the next browser.", command[0])
+
+    xdg_open = shutil.which("xdg-open")
+    if xdg_open:
+        logging.warning("No Chrome/Chromium binary found; opening dashboard with xdg-open.")
+        fallback = subprocess.Popen(
+            [xdg_open, url], cwd=str(ROOT), stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True,
         )
-    except Exception:
-        logging.exception("Could not display the API startup failure in the splash window.")
+        return fallback.wait()
+
+    raise RuntimeError(
+        "No supported browser found. Install Google Chrome or Chromium, "
+        "or ensure xdg-open is available."
+    )
 
 
 def run_desktop() -> int:
     os.chdir(ROOT)
-    from .desktop_launcher import (
-        _load_dotenv_environment, _SPLASH_HTML, _start_background_auto_update,
-    )
+    from .desktop_launcher import _load_dotenv_environment
 
     _load_dotenv_environment(ROOT)
     os.environ.setdefault("MONKEY_BOT_DB", str(ROOT / "data" / "monkey-bot.sqlite3"))
@@ -161,6 +195,8 @@ def run_desktop() -> int:
     server = None
     server_log = None
     try:
+        commit, update_status = _auto_update_repository(ROOT)
+        logging.info("Desktop checkout %s • %s", commit, update_status)
         _stop_stale_port_process(PORT)
         server_log = open(log_path, "a", encoding="utf-8", buffering=1)
         command = [
@@ -177,46 +213,9 @@ def run_desktop() -> int:
         server_log.close()
         server_log = None
 
-        commit_hash = os.environ.get("MONKEY_BOT_DESKTOP_COMMIT", "unknown")
-        try:
-            import webview
-
-            window = webview.create_window(
-                "MonkeyBot Desktop", html=_SPLASH_HTML, width=1360, height=840,
-                min_size=(960, 640), resizable=True, background_color="#07090e",
-            )
-
-            def _on_window_shown(*_args):
-                def _ready_then_load():
-                    try:
-                        _wait_for_api(BASE_URL, timeout=45.0, server=server)
-                        logging.info("Local API returned HTTP 200; loading %s/", BASE_URL)
-                        window.load_url(f"{BASE_URL}/")
-                    except Exception as exc:
-                        logging.exception("Linux local API readiness failed.")
-                        _show_api_error(window, exc)
-
-                threading.Thread(
-                    target=_ready_then_load, name="monkeybot-linux-api-readiness",
-                    daemon=True,
-                ).start()
-                _start_background_auto_update(ROOT, window, "linux")
-
-            window.events.shown += _on_window_shown
-            webview.start(debug=False)
-        except Exception:
-            logging.exception("pywebview unavailable or failed; trying Chrome/Chromium app mode.")
-            _wait_for_api(BASE_URL, timeout=45.0, server=server)
-            browser = next((shutil.which(name) for name in (
-                "google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome"
-            ) if shutil.which(name)), None)
-            if not browser:
-                raise RuntimeError("Install pywebview with GTK/WebKit or install Chrome/Chromium.")
-            subprocess.run(
-                [browser, f"--app={BASE_URL}/", "--no-first-run"],
-                cwd=str(ROOT), check=False,
-            )
-        return 0
+        _wait_for_api(timeout=STARTUP_TIMEOUT_SECONDS, server=server)
+        logging.info("Local API returned HTTP 200; opening %s", BASE_URL)
+        return _launch_browser(BASE_URL)
     except Exception:
         logging.exception("MonkeyBot Linux Desktop failed to start.")
         raise
