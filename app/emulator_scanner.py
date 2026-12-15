@@ -997,7 +997,11 @@ def probe_monkey_emulator() -> dict[str, Any]:
                 boot = run_hidden([adb, "-s", serial, "shell", "getprop", "sys.boot_completed"],
                     capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5, check=False)
                 if boot.returncode == 0 and (boot.stdout or "").strip() == "1":
-                    boot_verified, adb_state = True, "Android Boot Verified"
+                    package = run_hidden([adb, "-s", serial, "shell", "service", "check", "package"],
+                        capture_output=True, text=True, encoding="utf-8", errors="replace",
+                        timeout=5, check=False)
+                    if package.returncode == 0 and (package.stdout or "").strip() == "Service package: found":
+                        boot_verified, adb_state = True, "Android Boot Verified"
         except (OSError, subprocess.TimeoutExpired):
             adb_state = "Detected"
     available = bool(cli or qemu or (home and home.is_dir()))
