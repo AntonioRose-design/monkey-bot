@@ -11,11 +11,14 @@ import os
 import queue
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 import tkinter as tk
 import webbrowser
+import urllib.error
+import urllib.request
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 from typing import Any
@@ -532,7 +535,36 @@ class MonkeyMultiPlayer:
         self._button(window, "Save Settings", save, accent=True).pack(fill="x", padx=22, pady=(0, 18))
 
     def open_monkeybot(self) -> None:
-        webbrowser.open("http://127.0.0.1:8000")
+        url = "http://127.0.0.1:8000"
+        try:
+            with urllib.request.urlopen(url + "/api/health", timeout=0.4) as response:
+                if response.status in (200, 401, 403):
+                    webbrowser.open(url)
+                    return
+        except urllib.error.HTTPError as exc:
+            if exc.code in (401, 403):
+                webbrowser.open(url)
+                return
+        except (OSError, urllib.error.URLError):
+            pass
+
+        # MultiPlayer is independently launchable. Bring up the native MonkeyBot
+        # desktop shell when its local API is not already running.
+        module = "app.desktop_launcher" if os.name == "nt" else "app.linux_desktop_launcher"
+        root = Path(__file__).resolve().parents[1]
+        try:
+            subprocess.Popen(
+                [sys.executable, "-m", module],
+                cwd=str(root),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                close_fds=True,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            self.status_var.set("Starting MonkeyBot Desktop control deck…")
+        except OSError as exc:
+            messagebox.showerror("MonkeyBot", f"Could not launch MonkeyBot Desktop: {exc}")
 
     def arrange_windows(self) -> None:
         opened = [window for window in self.portrait_windows.values()
