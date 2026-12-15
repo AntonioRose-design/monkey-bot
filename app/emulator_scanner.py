@@ -245,12 +245,24 @@ def _find_executables(names: tuple[str, ...]) -> list[Path]:
     return list(found.values())
 
 
+def _remember_tool_directory(directory: Path) -> None:
+    """Expose a discovered tool directory to child processes without PATH duplication."""
+    try:
+        resolved = str(directory.resolve())
+    except OSError:
+        return
+    current = os.environ.get("PATH", "")
+    existing = {os.path.normcase(os.path.abspath(item)) for item in current.split(os.pathsep) if item}
+    if os.path.normcase(os.path.abspath(resolved)) not in existing:
+        os.environ["PATH"] = resolved + (os.pathsep + current if current else "")
+
+
 def find_monkeybot_adb() -> str | None:
     """Resolve MonkeyBot's existing ADB before reporting the emulator runtime unavailable."""
     found = shutil.which("adb.exe") or shutil.which("adb")
     if found:
         resolved = str(Path(found).resolve())
-        os.environ["PATH"] = str(Path(resolved).parent) + os.pathsep + os.environ.get("PATH", "")
+        _remember_tool_directory(Path(resolved).parent)
         return resolved
     if LINUX_HOST:
         found = _linux_adb_path()
@@ -266,19 +278,19 @@ def find_monkeybot_adb() -> str | None:
             candidate = next((p for p in (root / "adb.exe", root / "platform-tools" / "adb.exe") if p.is_file()), None)
             if candidate:
                 resolved = str(candidate.resolve())
-                os.environ["PATH"] = str(candidate.parent) + os.pathsep + os.environ.get("PATH", "")
+                _remember_tool_directory(candidate.parent)
                 return resolved
         for console in _find_executables(("ldconsole.exe", "dnconsole.exe")):
             for candidate in (console.parent / "adb.exe", console.parent / "adb" / "adb.exe", console.parent.parent / "adb.exe"):
                 if candidate.is_file():
                     resolved = str(candidate.resolve())
-                    os.environ["PATH"] = str(candidate.parent) + os.pathsep + os.environ.get("PATH", "")
+                    _remember_tool_directory(candidate.parent)
                     return resolved
     candidates = _find_executables(("adb.exe", "adb"))
     if candidates:
         candidates.sort(key=lambda p: 0 if ("platform-tools" in str(p).casefold() or "ldplayer" in str(p).casefold()) else 1)
         resolved = str(candidates[0].resolve())
-        os.environ["PATH"] = str(Path(resolved).parent) + os.pathsep + os.environ.get("PATH", "")
+        _remember_tool_directory(Path(resolved).parent)
         return resolved
     return None
 

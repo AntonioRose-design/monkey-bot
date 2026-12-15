@@ -107,7 +107,7 @@ class MonkeyEmulatorManagerTests(unittest.TestCase):
              patch.object(manager, "_qemu_paths", side_effect=[(None, None), ("/usr/bin/qemu-system-x86_64", "/usr/bin/qemu-img")]), \
              patch.object(manager, "_adb_path", return_value="/usr/bin/adb"), \
              patch.object(manager.shutil, "which", side_effect=lambda name: "/usr/bin/apt-get" if name == "apt-get" else None), \
-             patch.object(manager.os, "geteuid", return_value=0), \
+             patch.object(manager.os, "geteuid", return_value=0, create=True), \
              patch.object(manager, "run_hidden", return_value=completed) as run:
             p.system.return_value = "Linux"
             result = manager.install_qemu()
