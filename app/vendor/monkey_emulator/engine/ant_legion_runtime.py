@@ -1003,7 +1003,7 @@ def check_game_update(source_serial: str | None = None) -> dict:
                           "running": bool(item.get("running"))})
     current_codes = [int(item["version_code"]) for item in installed if item.get("version_code") is not None]
     candidate_code = int(candidate["version_code"]) if candidate else None
-    update_available = bool(candidate and (not current_codes or any(code < candidate_code for code in current_codes)))
+    update_available = bool(candidate and (not current_codes or candidate_code > max(current_codes)))
     return {
         "package": PACKAGE,
         "auto_update_enabled": bool(settings.get("auto_update_enabled")),
@@ -1015,7 +1015,7 @@ def check_game_update(source_serial: str | None = None) -> dict:
         "update_status": "UPDATE AVAILABLE" if update_available else ("UP TO DATE" if candidate else "SOURCE NOT FOUND"),
         "checked_at": int(time.time()),
         "message": (
-            f"Ant Legion {candidate.get('version_name') or 'version'} (code {candidate_code}) is newer than at least one installed target."
+            f"Ant Legion {candidate.get('version_name') or 'version'} (code {candidate_code}) is newer than the newest installed target."
             if update_available else
             "No newer verified Ant Legion package was found. Configure a connected local ADB source or a pinned HTTPS update manifest."
         ),
