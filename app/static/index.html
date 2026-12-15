@@ -428,7 +428,7 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
  <div class="deck">
   <section class="column left">
    <article class="panel">
-    <div class="panel-head"><div><span class="upper">01 • Fleet Control</span><h2>Universal Emulator Fleet</h2><p id="fleetPlatformList">Waydroid • Genymotion • Android Studio AVD • USB / TCP ADB</p></div><div class="panel-tools"><button id="scanFleet">Scan Host</button></div></div>
+    <div class="panel-head"><div><span class="upper">01 • Fleet Control</span><h2>Universal Emulator Fleet</h2><p id="fleetPlatformList">Waydroid • Genymotion • Android Studio AVD • MonkeyEmu (experimental) • USB / TCP ADB</p></div><div class="panel-tools"><button id="scanFleet">Scan Host</button></div></div>
     <div class="kpis"><div class="kpi"><small>Named slots</small><strong id="fleetTotal">—</strong></div><div class="kpi"><small>Running</small><strong id="fleetRunning">—</strong></div><div class="kpi"><small>Bot active</small><strong id="fleetBots">—</strong></div></div>
     <div class="panel-body">
      <div class="selected-bar"><span class="small">Select emulator instances; rotation queue is currently available for LDPlayer slots</span><span class="tag goldtag">39 FARM SLOTS</span></div>
@@ -846,7 +846,7 @@ function setFleetPlatformList(){
  const platform=String((navigator.userAgentData&&navigator.userAgentData.platform)||navigator.platform||navigator.userAgent||'').toLowerCase();
  const list=byId('fleetPlatformList');
  if(!list)return;
- if(platform.includes('win'))list.textContent='LDPlayer • BlueStacks • MEmu • Nox • ADB';
+ if(platform.includes('win'))list.textContent='LDPlayer • BlueStacks • MEmu • Nox • MonkeyEmu (experimental) • ADB';
  else if(platform.includes('linux')||platform.includes('wayland')||platform.includes('x11'))list.textContent='Waydroid • Genymotion • Android Studio AVD • USB / TCP ADB';
 }
 async function refreshDesktopBuild(){
@@ -873,7 +873,7 @@ async function refreshMonkeyEmulator(){
   byId('monkeyEmuAdb').textContent=data.adb_readiness||'Unavailable';
   byId('monkeyEmuBoot').textContent=data.android_boot_verified?'ANDROID BOOT VERIFIED':'Not verified';
   byId('monkeyEmuMessage').textContent=data.message||'Prerequisite scan complete.';
-  byId('monkeyEmuPaths').textContent='QEMU: '+(data.qemu_path||'not found')+' • ADB: '+(data.adb_path||'not found')+' • Port mapping: '+(data.adb_port||'not configured');
+  byId('monkeyEmuPaths').textContent='QEMU: '+(data.qemu_path||'not found')+' • ADB: '+(data.adb_path||'not found')+' • ADB probe target: '+(data.adb_port||'not configured');
  }catch(error){byId('monkeyEmuDiscovery').textContent='STATUS UNAVAILABLE';runtime.textContent='Probe unavailable';byId('monkeyEmuMessage').textContent=error.message||'Could not inspect Monkey Emulator prerequisites.'}
 }
 async function refreshAll(){await refreshDesktopBuild();await refreshMonkeyEmulator();await refreshFleet();await refreshFleetCommand();await refreshEventIntelligence();await refreshCommanderPlan();await refreshGallery();await refreshScreen();await refreshLogs();await refreshFarmLedger();await refreshFarmPresets()}
