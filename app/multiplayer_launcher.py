@@ -535,7 +535,8 @@ class MonkeyMultiPlayer:
         self._button(window, "Save Settings", save, accent=True).pack(fill="x", padx=22, pady=(0, 18))
 
     def open_monkeybot(self) -> None:
-        url = "http://127.0.0.1:8000"
+        host = "localhost" if os.name == "nt" else "127.0.0.1"
+        url = f"http://{host}:8000"
         try:
             with urllib.request.urlopen(url + "/api/health", timeout=0.4) as response:
                 if response.status in (200, 401, 403):
