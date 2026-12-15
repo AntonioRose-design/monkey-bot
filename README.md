@@ -356,3 +356,57 @@ Set these server environment variables before using the sign-in screen:
 The browser caches a signed session locally until its 48-hour expiry. Authentication unlocks the full beta feature set; it does not apply feature tiers. The generated desktop API token stays on the local server and is no longer passed to the browser in a URL fragment.
 
 Live LDPlayer gameplay was not available to CI. Unit tests cover parser, configuration, session, and API guards; verify the new screen state machines against current emulator screenshots before enabling unattended routines on production nests.
+
+
+## Ant Legion local extraction and automatic updates
+
+The Monkey Emulator controls include **Extract From Local Emulator**, a live
+Ant Legion version/versionCode status, **Check / Update Now**, and the
+**Auto-Update Game** toggle. Local extraction reuses MonkeyBot's discovered ADB
+binary—including supported LDPlayer, BlueStacks HD-Adb, Waydroid, and other
+connected ADB transports—and pulls the installed package's base and split APKs
+into `~/.monkey-emulator/cache/antlegion/`.
+
+The authenticated localhost API exposes:
+
+- `GET /api/monkey-emulator/game-update` to compare the shared base, saved
+  guests, and connected local ADB sources.
+- `POST /api/monkey-emulator/extract-local-apk` to pull all package paths from
+  a selected or automatically selected connected source. The default is to
+  install only when the source is newer than the highest installed target.
+- `POST /api/monkey-emulator/sync-game-update` to persist update settings or
+  apply a newer verified package.
+
+The opt-in monitor polls every 15 minutes by default
+(`ANT_LEGION_UPDATE_POLL_SECONDS=900`). The UI's **Auto-Update Game** toggle
+must be enabled; a monitor process alone does not opt the user in. It checks
+connected local ADB sources and any configured trusted HTTPS feed. In-game
+Vision 5.0 detection can recognize explicit update-required prompts, but it
+does not bypass the version check or package verification.
+
+A developer patch announcement is not itself an APK download source. For
+unattended remote patches, configure `APK_UPDATE_URL` to a trusted HTTPS JSON
+manifest, for example:
+
+```json
+{
+  "package": "com.global.antgame",
+  "versionCode": 12345,
+  "versionName": "8.2.0",
+  "url": "https://updates.example.com/ant-legion-8.2.0.xapk",
+  "sha256": "published-64-character-sha256"
+}
+```
+
+A direct `.apk` or `.xapk` URL requires `APK_UPDATE_SHA256` and
+`APK_UPDATE_VERSION_CODE`. The engine verifies HTTPS, SHA-256, package ID,
+version metadata, and that the candidate is newer than the highest installed
+version. It supports split APKs and XAPK OBB payloads with archive safety
+checks.
+
+Updates are applied using a temporary isolated guest against a copied base
+image, then atomically replace the shared base only after image validation.
+The previous image is retained as a rollback backup. Running guests are
+stopped cleanly and restored; package upgrades use `adb install-multiple -r`.
+No uninstall, `pm clear`, or factory reset is issued, preserving game login
+data stored in the guest. A cross-process lock serializes shared-image updates.

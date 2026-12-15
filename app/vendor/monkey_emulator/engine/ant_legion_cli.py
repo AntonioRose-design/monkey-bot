@@ -153,7 +153,23 @@ def main(argv=None):
         elif args.command == "extract-apk":
             result = runtime.extract_local_apk(args.serial)
             if args.install:
-                result = {**result, "update": runtime.apply_game_update(result)}
+                report = runtime.check_game_update(args.serial)
+                candidate = report.get("source") or {}
+                is_newer_selected_source = (
+                    bool(report.get("update_available"))
+                    and candidate.get("serial") == result.get("source_serial")
+                    and int(candidate.get("version_code", -1)) == int(result.get("version_code", -2))
+                )
+                if is_newer_selected_source:
+                    result = {**result, "update": runtime.sync_game_update(
+                        source_serial=args.serial, apply=True
+                    )}
+                else:
+                    result = {**result, "update": {
+                        "applied": False,
+                        "reason": "no_newer_verified_local_source",
+                        "check": report,
+                    }}
         elif args.command == "check-update":
             if args.apply or args.vision_update_required:
                 result = runtime.sync_game_update(

@@ -9,12 +9,14 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from contextlib import contextmanager
 import platform
 import re
 import shutil
 import socket
 import stat
 import subprocess
+import threading
 import time
 import urllib.request
 import uuid
@@ -407,6 +409,44 @@ def stop(instance_id: str) -> dict:
 
 MAX_GAME_ARCHIVE_BYTES = 2 * 1024**3
 UPDATE_POLL_DEFAULT_SECONDS = 900
+_GAME_UPDATE_LOCK = threading.Lock()
+
+
+@contextmanager
+def _game_update_process_lock():
+    """Acquire a non-blocking OS file lock shared by all CLI/API processes."""
+    path = game_cache_root() / ".update.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    stream = path.open("a+b")
+    try:
+        if os.name == "nt":
+            import msvcrt
+            stream.seek(0)
+            if not stream.read(1):
+                stream.seek(0)
+                stream.write(b"0")
+                stream.flush()
+            stream.seek(0)
+            msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except (OSError, ImportError) as exc:
+        stream.close()
+        raise RuntimeError("An Ant Legion game update is already in progress.") from exc
+    try:
+        yield
+    finally:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                stream.seek(0)
+                msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+        finally:
+            stream.close()
 
 
 def game_cache_root() -> Path:
@@ -646,9 +686,9 @@ def _prepare_apk_bundle(source_path: str | Path) -> dict:
                     if mode == stat.S_IFLNK:
                         raise ValueError("XAPK symbolic links are not supported.")
                     if lowered.endswith(".apk"):
-                        target = destination / "apks" / relative.name
+                        target = destination / "apks" / f"{len(apk_paths):03d}-{relative.name}"
                     else:
-                        target = destination / "obb" / relative.name
+                        target = destination / "obb" / f"{len(obb_paths):03d}-{relative.name}"
                     target.parent.mkdir(parents=True, exist_ok=True)
                     with archive.open(info) as incoming, target.open("wb") as outgoing:
                         shutil.copyfileobj(incoming, outgoing, length=1024 * 1024)
@@ -708,8 +748,10 @@ def _install_multiple(serial: str, apk_paths: list[str], obb_paths: list[str] | 
     installed = package_version(serial)
     if installed is None:
         raise RuntimeError(f"APK installation completed but {PACKAGE} was not found afterward.")
-    if expected_version_code is not None and installed["version_code"] < int(expected_version_code):
-        raise RuntimeError("Android reports an installed versionCode older than the requested APK.")
+    if expected_version_code is not None and installed["version_code"] != int(expected_version_code):
+        raise RuntimeError(
+            "Android's installed versionCode does not exactly match the verified update package."
+        )
     return installed
 
 
@@ -763,7 +805,7 @@ def extract_local_apk(serial: str | None = None) -> dict:
     }
     _write_json_atomic(destination / "manifest.json", metadata)
     settings = game_update_settings()
-    settings["source_serial"] = source["serial"]
+    settings["last_extracted_source_serial"] = source["serial"]
     settings["last_extracted_version_code"] = metadata["version_code"]
     settings["last_extracted_version_name"] = metadata["version_name"]
     settings["last_extracted_path"] = str(destination.resolve())
@@ -811,6 +853,8 @@ def _remote_update_metadata(settings: dict) -> dict | None:
             code = int(manifest.get("versionCode", manifest.get("version_code")))
         except (TypeError, ValueError):
             raise ValueError("APK update manifest must include an integer versionCode.") from None
+        if code < 0:
+            raise ValueError("APK update manifest versionCode must be non-negative.")
         package = str(manifest.get("package") or PACKAGE)
         if package != PACKAGE:
             raise ValueError(f"APK update manifest package must be {PACKAGE}.")
@@ -876,9 +920,10 @@ def check_game_update(source_serial: str | None = None) -> dict:
     local_targets = list_local_adb_targets()
     if selected_serial:
         selected = [item for item in local_targets if item["serial"] == selected_serial]
-        if not selected:
-            raise ValueError("The selected source ADB serial is not connected.")
-        local_targets = selected
+        # A remembered source can be temporarily offline. Fall back to every
+        # attached ADB target so a different updated local emulator is not missed.
+        if selected:
+            local_targets = selected
     local_versions = []
     for target in local_targets:
         version = package_version(target["serial"])
@@ -907,7 +952,7 @@ def check_game_update(source_serial: str | None = None) -> dict:
                           "running": bool(item.get("running"))})
     current_codes = [int(item["version_code"]) for item in installed if item.get("version_code") is not None]
     candidate_code = int(candidate["version_code"]) if candidate else None
-    update_available = bool(candidate and (not current_codes or any(code < candidate_code for code in current_codes)))
+    update_available = bool(candidate and (not current_codes or candidate_code > max(current_codes)))
     return {
         "package": PACKAGE,
         "auto_update_enabled": bool(settings.get("auto_update_enabled")),
@@ -919,7 +964,7 @@ def check_game_update(source_serial: str | None = None) -> dict:
         "update_status": "UPDATE AVAILABLE" if update_available else ("UP TO DATE" if candidate else "SOURCE NOT FOUND"),
         "checked_at": int(time.time()),
         "message": (
-            f"Ant Legion {candidate.get('version_name') or 'version'} (code {candidate_code}) is newer than at least one installed target."
+            f"Ant Legion {candidate.get('version_name') or 'version'} (code {candidate_code}) is newer than the newest installed target."
             if update_available else
             "No newer verified Ant Legion package was found. Configure a connected local ADB source or a pinned HTTPS update manifest."
         ),
@@ -1008,7 +1053,7 @@ def _install_version_on_instance(item: dict, package: dict, *,
             "version_name": installed.get("version_name"), "restored_running": False}
 
 
-def apply_game_update(package: dict) -> dict:
+def _apply_game_update_unlocked(package: dict) -> dict:
     apk_paths = [str(Path(path).resolve(strict=True)) for path in package.get("apk_paths", [])]
     obb_paths = [str(Path(path).resolve(strict=True)) for path in package.get("obb_paths", [])]
     if not apk_paths:
@@ -1179,12 +1224,22 @@ def sync_game_update(*, auto_update_enabled=None, source_serial=None, update_url
     report = check_game_update(source_serial=source_serial)
     settings = game_update_settings()
     settings["last_checked_at"] = report["checked_at"]
+    settings["last_check_report"] = {
+        "update_status": report.get("update_status"),
+        "update_available": bool(report.get("update_available")),
+        "current_version": report.get("current_version"),
+        "source": report.get("source"),
+        "checked_at": report.get("checked_at"),
+    }
+    _write_json_atomic(game_update_settings_path(), settings)
     candidate = report.get("source")
-    should_apply = bool(apply or enabled or vision_update_required) and bool(candidate) and (
-        report.get("update_available") or vision_update_required
+    # Vision 5.0 is an additional signal to check the trusted source, never
+    # permission to reinstall an equal/older build over the installed game.
+    should_apply = bool(apply or enabled or vision_update_required) and bool(candidate) and bool(
+        report.get("update_available")
     )
     if not should_apply:
-        _write_json_atomic(game_update_settings_path(), settings)
+        # The latest check report was persisted above; do not write it twice.
         return {"success": True, **report, "applied": False,
                 "vision_update_required": bool(vision_update_required)}
     if candidate.get("source") == "remote":
@@ -1202,6 +1257,17 @@ def sync_game_update(*, auto_update_enabled=None, source_serial=None, update_url
     _write_json_atomic(game_update_settings_path(), settings)
     return {"success": True, **report, "applied": True, "update": applied,
             "vision_update_required": bool(vision_update_required)}
+
+
+def apply_game_update(package: dict) -> dict:
+    """Apply exactly one transactional Ant Legion update at a time in this host process."""
+    if not _GAME_UPDATE_LOCK.acquire(blocking=False):
+        raise RuntimeError("An Ant Legion game update is already in progress.")
+    try:
+        with _game_update_process_lock():
+            return _apply_game_update_unlocked(package)
+    finally:
+        _GAME_UPDATE_LOCK.release()
 
 
 def install_apk(instance_id: str, apk: str) -> dict:
