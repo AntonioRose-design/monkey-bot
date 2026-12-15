@@ -322,7 +322,7 @@ app.add_middleware(
     allow_credentials=False,
     allow_private_network=True,
     allow_methods=['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
-    allow_headers=['Authorization', 'Content-Type', 'Bypass-Tunnel-Reminder'],
+    allow_headers=['Authorization', 'Content-Type', 'Bypass-Tunnel-Reminder', 'X-Content-SHA256', 'X-File-Name'],
     max_age=600,
 )
 
