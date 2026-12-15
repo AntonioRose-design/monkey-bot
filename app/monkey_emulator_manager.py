@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import sys
 from pathlib import Path
 from urllib.parse import urlparse
 from typing import Any
@@ -16,6 +17,8 @@ from typing import Any
 from .emulator_scanner import probe_monkey_emulator
 from .process_utils import run_hidden
 
+MONKEY_EMULATOR_ENGINE_REF = "8c4911ecbf1169702d2ece930a9bdce5466a8869"
+MONKEY_EMULATOR_ENGINE_URL = f"https://github.com/monkey1923/monkey-emulator/archive/{MONKEY_EMULATOR_ENGINE_REF}.zip"
 MAX_DISK_UPLOAD = 16 * 1024**3
 MAX_APK_UPLOAD = 2 * 1024**3
 _DISK_SUFFIXES = {".qcow2", ".img", ".raw", ".vmdk"}
@@ -73,10 +76,43 @@ def _qemu_paths() -> tuple[str | None, str | None]:
     return qemu, qemu_img
 
 
+def install_engine() -> dict[str, Any]:
+    """Install the pinned, dependency-light monkey-emu CLI into a private venv."""
+    existing = probe_monkey_emulator().get("cli_path")
+    if existing:
+        return {"installed": True, "already_present": True, "cli": str(existing)}
+    home = Path.home() / ".monkey-emulator" / "venv"
+    python = home / ("Scripts/python.exe" if platform.system() == "Windows" else "bin/python")
+    if not python.is_file():
+        created = run_hidden(
+            [sys.executable, "-m", "venv", str(home)],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=300, check=False,
+        )
+        if created.returncode:
+            detail = (created.stderr or created.stdout or "Could not create the Monkey Emulator virtual environment.")[-800:]
+            raise RuntimeError(detail)
+    if not python.is_file():
+        raise RuntimeError("Python virtual environment was created, but its interpreter is missing.")
+    installed = run_hidden(
+        [str(python), "-m", "pip", "install", "--no-input", "--disable-pip-version-check", MONKEY_EMULATOR_ENGINE_URL],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        timeout=1200, check=False,
+    )
+    if installed.returncode:
+        detail = (installed.stderr or installed.stdout or "Monkey Emulator CLI installation failed.")[-900:]
+        raise RuntimeError(detail)
+    cli = home / ("Scripts/monkey-emu.exe" if platform.system() == "Windows" else "bin/monkey-emu")
+    if not cli.is_file():
+        raise RuntimeError("Pinned Monkey Emulator installation completed, but the monkey-emu launcher was not created.")
+    return {"installed": True, "already_present": False, "cli": str(cli), "version_ref": MONKEY_EMULATOR_ENGINE_REF}
+
+
 def install_qemu() -> dict[str, Any]:
+    engine = install_engine()
     qemu, qemu_img = _qemu_paths()
     if qemu and qemu_img:
-        return {"installed": True, "already_present": True, "qemu": qemu, "qemu_img": qemu_img}
+        return {"installed": True, "already_present": True, "engine": engine, "qemu": qemu, "qemu_img": qemu_img}
     if platform.system() == "Windows":
         if not shutil.which("winget"):
             raise RuntimeError("QEMU is missing and winget is unavailable. Install Windows App Installer, then retry.")
@@ -94,7 +130,7 @@ def install_qemu() -> dict[str, Any]:
     qemu, qemu_img = _qemu_paths()
     if not qemu or not qemu_img:
         raise RuntimeError("Installer completed, but QEMU or qemu-img is not discoverable yet. Restart the desktop app or add the install folder to PATH.")
-    return {"installed": True, "already_present": False, "qemu": qemu, "qemu_img": qemu_img, "adb": shutil.which("adb")}
+    return {"installed": True, "already_present": False, "engine": engine, "qemu": qemu, "qemu_img": qemu_img, "adb": shutil.which("adb")}
 
 
 def provision_base(*, source_path: str | None = None, url: str | None = None, sha256: str) -> dict[str, Any]:
