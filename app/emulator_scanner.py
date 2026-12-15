@@ -955,6 +955,14 @@ def probe_monkey_emulator() -> dict[str, Any]:
     """Read-only prerequisite and local ADB probe for the experimental Monkey Emulator."""
     home_raw = os.environ.get("MONKEY_EMULATOR_HOME", "").strip()
     home = Path(home_raw).expanduser() if home_raw else None
+    if home is None:
+        candidates = (
+            Path(os.environ.get("ProgramFiles", r"C:\\Program Files")) / "Monkey Emulator",
+            Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / "Programs" / "Monkey Emulator",
+            Path("/opt/monkey-emulator"),
+            Path.home() / ".local" / "share" / "monkey-emulator",
+        )
+        home = next((candidate for candidate in candidates if candidate.is_dir()), None)
     cli_names = ("monkey-emulator.exe", "monkey-emulator") if WINDOWS_ONLY else ("monkey-emulator",)
     qemu_names = ("qemu-system-x86_64.exe", "qemu-system-aarch64.exe") if WINDOWS_ONLY else ("qemu-system-x86_64", "qemu-system-aarch64")
     img_names = ("qemu-img.exe", "qemu-img") if WINDOWS_ONLY else ("qemu-img",)
