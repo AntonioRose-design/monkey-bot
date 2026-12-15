@@ -648,13 +648,46 @@ class EmulatorScannerParserTests(unittest.TestCase):
             adb = root / "adb.exe"
             console.write_text("console", encoding="utf-8")
             adb.write_text("adb", encoding="utf-8")
-            with patch("app.emulator_scanner.LINUX_HOST", False), \
+            original_path = os.environ.get("PATH", "")
+            with patch.dict(os.environ, {
+                "PATH": original_path, "MONKEY_EMULATOR_ADB": "",
+                "LOCALAPPDATA": str(root / "LocalAppData"),
+                "ProgramFiles": str(root / "ProgramFiles"),
+            }, clear=False), \
+                 patch("app.emulator_scanner.LINUX_HOST", False), \
                  patch("app.emulator_scanner.WINDOWS_ONLY", True), \
                  patch("app.emulator_scanner.shutil.which", return_value=None), \
                  patch("app.emulator_scanner._find_executables", side_effect=lambda names: [console] if "ldconsole.exe" in names else []):
                 found = find_monkeybot_adb()
+                self.assertEqual(os.environ["MONKEY_EMULATOR_ADB"], str(adb.resolve()))
+                self.assertIn(str(root.resolve()), os.environ["PATH"].split(os.pathsep))
         self.assertEqual(found, str(adb.resolve()))
-        self.assertIn(str(root.resolve()), os.environ["PATH"].split(os.pathsep))
+
+
+
+    def test_shared_adb_discovery_reuses_bluestacks_hd_adb_and_exports_exact_path(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / "BlueStacks_nxt"
+            root.mkdir(parents=True)
+            player = root / "HD-Player.exe"
+            adb = root / "HD-Adb.exe"
+            player.write_text("player", encoding="utf-8")
+            adb.write_text("hd adb", encoding="utf-8")
+            original_path = os.environ.get("PATH", "")
+            with patch.dict(os.environ, {
+                "PATH": original_path, "MONKEY_EMULATOR_ADB": "",
+                "LOCALAPPDATA": str(root / "LocalAppData"),
+                "ProgramFiles": str(root / "ProgramFiles"),
+            }, clear=False), \
+                 patch("app.emulator_scanner.LINUX_HOST", False), \
+                 patch("app.emulator_scanner.WINDOWS_ONLY", True), \
+                 patch("app.emulator_scanner.shutil.which", return_value=None), \
+                 patch("app.emulator_scanner._find_executables", side_effect=lambda names: [player] if "HD-Player.exe" in names else []), \
+                 patch("app.emulator_scanner.find_adb_for_bluestacks", return_value=str(adb)):
+                found = find_monkeybot_adb()
+                self.assertEqual(found, str(adb.resolve()))
+                self.assertEqual(os.environ["MONKEY_EMULATOR_ADB"], str(adb.resolve()))
+                self.assertIn(str(root.resolve()), os.environ["PATH"].split(os.pathsep))
 
 
 if __name__ == "__main__":

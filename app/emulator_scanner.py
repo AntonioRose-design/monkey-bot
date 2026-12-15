@@ -257,43 +257,62 @@ def _remember_tool_directory(directory: Path) -> None:
         os.environ["PATH"] = resolved + (os.pathsep + current if current else "")
 
 
+def _remember_shared_adb(path: str | Path) -> str:
+    """Export the exact discovered ADB executable to the bundled runtime."""
+    resolved = str(Path(path).resolve())
+    os.environ["MONKEY_EMULATOR_ADB"] = resolved
+    _remember_tool_directory(Path(resolved).parent)
+    return resolved
+
+
 def find_monkeybot_adb() -> str | None:
-    """Resolve MonkeyBot's existing ADB before reporting the emulator runtime unavailable."""
+    """Resolve MonkeyBot's existing ADB, including BlueStacks' HD-Adb.exe."""
     found = shutil.which("adb.exe") or shutil.which("adb")
     if found:
-        resolved = str(Path(found).resolve())
-        _remember_tool_directory(Path(resolved).parent)
-        return resolved
+        return _remember_shared_adb(found)
+
     if LINUX_HOST:
         found = _linux_adb_path()
-        return str(Path(found).resolve()) if found else None
+        return _remember_shared_adb(found) if found else None
+
     if WINDOWS_ONLY:
         local = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local")))
         winget_root = local / "Microsoft" / "WinGet" / "Packages"
-        roots = [local / "Android" / "Sdk" / "platform-tools",
-                 Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Android" / "platform-tools"]
+        roots = [
+            local / "Android" / "Sdk" / "platform-tools",
+            Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Android" / "platform-tools",
+        ]
         if winget_root.is_dir():
             roots.extend(winget_root.glob("Google.PlatformTools_*"))
         for root in roots:
             candidate = next((p for p in (root / "adb.exe", root / "platform-tools" / "adb.exe") if p.is_file()), None)
             if candidate:
-                resolved = str(candidate.resolve())
-                _remember_tool_directory(candidate.parent)
-                return resolved
+                return _remember_shared_adb(candidate)
+
+        # Keep the fleet scanner's provider-specific ADB choices authoritative.
         for console in _find_executables(("ldconsole.exe", "dnconsole.exe")):
             for candidate in (console.parent / "adb.exe", console.parent / "adb" / "adb.exe", console.parent.parent / "adb.exe"):
                 if candidate.is_file():
-                    resolved = str(candidate.resolve())
-                    _remember_tool_directory(candidate.parent)
-                    return resolved
-    candidates = _find_executables(("adb.exe", "adb"))
-    if candidates:
-        candidates.sort(key=lambda p: 0 if ("platform-tools" in str(p).casefold() or "ldplayer" in str(p).casefold()) else 1)
-        resolved = str(candidates[0].resolve())
-        _remember_tool_directory(Path(resolved).parent)
-        return resolved
-    return None
+                    return _remember_shared_adb(candidate)
 
+        for player in _find_executables(("HD-Player.exe",)):
+            try:
+                blue_adb = find_adb_for_bluestacks(str(player))
+                if blue_adb:
+                    return _remember_shared_adb(blue_adb)
+            except (OSError, FileNotFoundError, RuntimeError):
+                continue
+
+    candidates = _find_executables(("adb.exe", "adb", "HD-Adb.exe", "nox_adb.exe"))
+    if candidates:
+        candidates.sort(key=lambda p: (
+            0 if ("platform-tools" in str(p).casefold()
+                  or "ldplayer" in str(p).casefold()
+                  or "bluestacks" in str(p).casefold()
+                  or p.name.casefold() in {"hd-adb.exe", "nox_adb.exe"}) else 1
+        ))
+        return _remember_shared_adb(candidates[0])
+    return None
 
 def _ldplayer_adb_port(console: Path, index: int) -> int | None:
     output = _run([
@@ -1084,6 +1103,8 @@ def probe_monkey_emulator() -> dict[str, Any]:
                     "browser_bridge_transport": "Authenticated MonkeyBot Local Agent HTTP API" if runtime_verified else None,
                     "instances": instances, "base_image_verified": bool(engine.get("base_image_verified")),
                     "ant_legion_installed": bool(engine.get("ant_legion_installed") or any(row.get("ant_legion_installed") for row in instances)),
+                    "ant_legion_version": engine.get("ant_legion_version") if isinstance(engine.get("ant_legion_version"), dict) else {},
+                    "ant_legion_update_settings": engine.get("ant_legion_update_settings") if isinstance(engine.get("ant_legion_update_settings"), dict) else {},
                     "ant_legion_foreground_verified": runtime_verified,
                     "accelerator": engine.get("accelerator"),
                     "display_modes": engine.get("display_modes", []),

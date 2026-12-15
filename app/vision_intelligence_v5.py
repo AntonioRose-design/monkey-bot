@@ -42,6 +42,67 @@ def _norm(value: Any) -> str:
     return re.sub(r"[^a-z0-9]+", " ", str(value or "").lower()).strip()
 
 
+def detect_ant_legion_update_required(instance_id: str) -> dict[str, Any]:
+    """Read a guest screen and detect explicit game-update-required prompts only."""
+    instance_id = str(instance_id or "").strip()
+    if not instance_id or len(instance_id) > 128 or "/" in instance_id or chr(92) in instance_id:
+        raise ValueError("A valid Monkey Emulator instance id is required.")
+
+    adb_path = None
+    serial = ""
+    raw = b""
+    capture_error = None
+    try:
+        from .ui_brain import _capture_instance, _screen_from_bytes, _ocr_scan
+        try:
+            # Reuse the established capture helper for supported LDPlayer records.
+            adb_path, serial, raw = _capture_instance(instance_id)
+        except Exception as ldplayer_error:
+            capture_error = ldplayer_error
+            # Monkey Emulator guests are QEMU instances, not rows owned by
+            # the LDPlayer-only UI Brain helper. Capture their localhost ADB
+            # serial directly from the verified MonkeyEmu host probe.
+            import shutil
+            from .emulator_scanner import probe_monkey_emulator
+            status = probe_monkey_emulator()
+            guest = next((row for row in (status.get("instances") or [])
+                          if str(row.get("id") or "") == instance_id), None)
+            if not guest or not guest.get("adb_port"):
+                raise RuntimeError("The selected Monkey Emulator guest has no verified ADB port.") from ldplayer_error
+            adb_path = str(status.get("adb_path") or shutil.which("adb") or "").strip()
+            if not adb_path:
+                raise RuntimeError("MonkeyBot could not resolve its existing ADB executable.") from ldplayer_error
+            serial = str(guest.get("adb_serial") or f"127.0.0.1:{int(guest['adb_port'])}")
+            from .process_utils import run_hidden
+            captured = run_hidden(
+                [adb_path, "-s", serial, "exec-out", "screencap", "-p"],
+                capture_output=True, timeout=15, check=False,
+            )
+            if captured.returncode != 0 or not captured.stdout:
+                raise RuntimeError("ADB could not capture the Monkey Emulator guest screen.") from ldplayer_error
+            raw = captured.stdout
+        image = _screen_from_bytes(raw).convert("RGB")
+        regions, screen_text, ocr_status = _ocr_scan(image)
+    except Exception as exc:
+        return {"detected": False, "instance_id": instance_id,
+                "reason": "vision_capture_unavailable", "error": str(exc)[:240]}
+
+    labels = [str(item.get("label") or "") for item in (regions or []) if isinstance(item, dict)]
+    observed_text = " ".join([str(screen_text or ""), *labels])
+    patterns = (
+        r"\bupdate\s+required\b",
+        r"\bnew\s+version\s+available\b",
+        r"\bplease\s+update\b",
+        r"\bupdate\s+to\s+continue\b",
+        r"\bdownload\s+the\s+latest\s+update\b",
+    )
+    match = next((found for pattern in patterns
+                  if (found := re.search(pattern, observed_text, re.IGNORECASE))), None)
+    return {"detected": bool(match), "instance_id": instance_id,
+            "serial": str(serial or ""), "phrase": match.group(0) if match else None,
+            "ocr_status": str(ocr_status or "unknown"), "checked_at": _utc_now()}
+
+
 def fuzzy_ocr_candidates(expected: str, lines: list[str], limit: int = 5) -> list[dict[str, Any]]:
     """Rank multi-line OCR labels against the requested target without guessing taps."""
     target = _norm(expected)
