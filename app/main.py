@@ -451,7 +451,7 @@ def health():
 def launch_universe_desktop(request: Request):
     """Launch the installed native Ant Legion Universe desktop app from the trusted web portal."""
     origin = request.headers.get('origin', '').strip().rstrip('/')
-    if not re.fullmatch(r'https://(?:[a-z0-9-]+\.)?pages\.dev', origin, flags=re.IGNORECASE):
+    if not re.fullmatch(r'https://(?:[a-z0-9-]+\.)?accountmaster\.pages\.dev', origin, flags=re.IGNORECASE):
         raise HTTPException(403, 'The Universe desktop launcher only accepts the trusted HTTPS Pages portal.')
     root = Path(__file__).resolve().parents[1]
     launcher = root / 'app' / 'universe_desktop_launcher.py'
