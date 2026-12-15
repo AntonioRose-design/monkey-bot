@@ -397,7 +397,7 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
 .log-copy-report{margin-left:auto;align-self:center;flex:0 0 auto;padding:3px 7px;border:1px solid rgba(250,204,21,.35);border-radius:6px;background:rgba(250,204,21,.08);color:#fcd34d;font-size:9px;font-weight:800;cursor:pointer}.log-copy-report:disabled{opacity:.55;cursor:wait}
 
 .monkeyemu-drawer{border-color:rgba(250,204,21,.34)}.monkeyemu-drawer>summary{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;cursor:pointer;color:#fde68a;font-size:11px;font-weight:900;list-style:none}.monkeyemu-drawer>summary::-webkit-details-marker{display:none}.monkeyemu-status-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}.monkeyemu-status-grid>div{padding:8px;border:1px solid #30394a;border-radius:8px;background:#090e16;min-width:0}.monkeyemu-status-grid small,.monkeyemu-status-grid strong{display:block}.monkeyemu-status-grid small{color:var(--muted);font-size:9px}.monkeyemu-status-grid strong{margin-top:3px;color:#fde68a;font-size:11px;overflow-wrap:anywhere}.monkeyemu-actions{display:flex;gap:7px;flex-wrap:wrap;margin:9px 0}.monkeyemu-actions button{font-size:9px}.monkeyemu-drawer .fleet-note{margin-top:8px}@media(max-width:700px){.monkeyemu-status-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-</style>
+.monkeyemu-setup-actions button.primary{border-color:#f5c542;background:linear-gradient(135deg,#f5c542,#d99721);color:#10151d;font-weight:950}.monkeyemu-input-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:12px 0}.monkeyemu-input-grid label{display:grid;gap:5px;color:#b8c5d8;font-size:10px;font-weight:800}.monkeyemu-input-grid input{width:100%;min-width:0;box-sizing:border-box;padding:8px 9px;border:1px solid #39475c;border-radius:7px;background:#080d15;color:#eef4ff;font:11px ui-monospace,monospace}.monkeyemu-input-grid input[type=file]{font:10px ui-sans-serif,system-ui}.monkeyemu-input-grid input:focus{outline:1px solid #f5c542;border-color:#f5c542}@media(max-width:700px){.monkeyemu-input-grid{grid-template-columns:1fr}.monkeyemu-setup-actions button{flex:1 1 100%}}</style>
 </head>
 <body>
 <div class="login-hero-media" aria-hidden="true"><img src="/static/login-hero.png?v=99" alt="" style="width:100%;height:100%;object-fit:contain;background:#07090e;image-rendering:auto;filter:none;"></div>
@@ -444,14 +444,23 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
  <summary><span>🐒 Monkey Emulator <span class="tag goldtag">EXPERIMENTAL QEMU</span></span><span class="tag" id="monkeyEmuDiscovery">PREREQUISITES CHECK</span></summary>
  <div class="panel-body"><div class="monkeyemu-status-grid">
   <div><small>Runtime</small><strong id="monkeyEmuRuntime">Checking…</strong></div><div><small>QEMU / qemu-img</small><strong id="monkeyEmuQemu">—</strong></div>
-  <div><small>ADB readiness</small><strong id="monkeyEmuAdb">—</strong></div><div><small>Android guest</small><strong id="monkeyEmuBoot">Not verified</strong></div>
+  <div><small>ADB readiness</small><strong id="monkeyEmuAdb">—</strong></div><div><small>Android guest</small><strong id="monkeyEmuBoot">Not verified</strong></div><div><small>Ant Legion APK</small><strong id="monkeyEmuApkReady">Not verified</strong></div>
  </div><p class="small" id="monkeyEmuMessage">Read-only prerequisite detection. No runtime actions are enabled.</p>
  <p class="small" id="monkeyEmuPaths">QEMU path and ADB mapping will appear after the prerequisite scan.</p>
- <div class="monkeyemu-actions"><button type="button" id="refreshMonkeyEmu">Refresh prerequisites</button>
- <button type="button" disabled title="Disabled until a bootable guest and stable CLI are verified">Launch Monkey Emulator</button>
- <button type="button" disabled title="Instance creation is not implemented upstream">Create Instance</button>
- <button type="button" disabled title="Auto-Link requires a verified Android ADB guest">Auto-Link ADB to Fleet</button></div>
- <div class="fleet-note">Runtime actions are intentionally gated: upstream has an experimental QEMU launch configuration, but no verified bootable Android guest or stable instance-control interface. Browser Bridge is not implemented.</div></div>
+ <div class="monkeyemu-actions monkeyemu-setup-actions">
+   <button type="button" id="refreshMonkeyEmu">Refresh prerequisites</button>
+   <button type="button" id="installMonkeyEmuQemu">1. Install QEMU</button>
+   <button type="button" id="provisionMonkeyEmuBase">2. Import / Fetch Android QCOW2 Disk</button>
+   <button type="button" id="installMonkeyEmuApk">3. Load Ant Legion APK</button>
+   <button type="button" class="primary" id="launchMonkeyEmu">▶ Launch Monkey Emulator</button>
+  </div>
+  <div class="monkeyemu-input-grid">
+   <label>Android disk HTTPS URL <input id="monkeyEmuBaseUrl" type="url" placeholder="https://host/path/android-x86_64.qcow2"></label>
+   <label>Expected disk SHA-256 <input id="monkeyEmuBaseSha" type="text" spellcheck="false" placeholder="64-character SHA-256"></label>
+   <label>Or import local disk <input id="monkeyEmuDiskFile" type="file" accept=".qcow2,.img,.raw,.vmdk,.iso"></label>
+   <label>Ant Legion APK <input id="monkeyEmuApkFile" type="file" accept=".apk,application/vnd.android.package-archive"></label>
+  </div>
+  <div class="fleet-note" id="monkeyEmuSetupNote">Use a legally obtained, bootable Android x86_64 disk and verify its SHA-256. An .iso is installer media and needs Android installed onto a virtual disk first. APK readiness is confirmed only when com.global.antgame is present; runtime readiness requires guest boot and foreground verification. Benchmark status remains unverified until measured on this host.</div></div>
 </details>
      <div id="fleetList" class="fleet-list"><div class="empty">Connect to the local API to scan Android emulator instances.</div></div>
       <details class="panel fleet-command-drawer" id="fleetCommandDrawer">
@@ -645,7 +654,7 @@ function apiUrl(path){return new URL(path,localApiBase||window.location.origin).
 async function api(path,options){
  const config=options||{};
  const headers=Object.assign({'Authorization':'Bearer '+token},config.headers||{});
- if(config.body!==undefined)headers['Content-Type']='application/json';
+ if(config.body!==undefined&&!headers['Content-Type'])headers['Content-Type']='application/json';
  const response=await fetch(apiUrl(path),Object.assign({},config,{headers:headers}));
  const data=await response.json().catch(function(){return {}});
  if(!response.ok)throw new Error(data.detail||('Request failed ('+response.status+')'));
@@ -875,6 +884,43 @@ async function refreshMonkeyEmulator(){
   byId('monkeyEmuMessage').textContent=data.message||'Prerequisite scan complete.';
   byId('monkeyEmuPaths').textContent='QEMU: '+(data.qemu_path||'not found')+' • ADB: '+(data.adb_path||'not found')+' • ADB probe target: '+(data.adb_probe_target_port||'not configured')+(data.adb_port_configured?' (configured)':' (candidate only)');
  }catch(error){byId('monkeyEmuDiscovery').textContent='STATUS UNAVAILABLE';runtime.textContent='Probe unavailable';byId('monkeyEmuMessage').textContent=error.message||'Could not inspect Monkey Emulator prerequisites.'}
+}
+async function runMonkeyEmuAction(buttonId,label,action){
+ const button=byId(buttonId);if(!button)return;
+ const original=button.textContent;button.disabled=true;button.textContent=label+'…';
+ try{const result=await action();toast(label+' completed.');await refreshMonkeyEmulator();await refreshFleet();return result}
+ catch(error){byId('monkeyEmuMessage').textContent=error.message||String(error);toast(label+' failed: '+(error.message||error))}
+ finally{button.disabled=false;button.textContent=original}
+}
+function monkeyEmuUploadHeaders(file,sha){
+ const headers={'Authorization':'Bearer '+token,'Content-Type':'application/octet-stream','X-File-Name':file.name};
+ if(sha)headers['X-Content-SHA256']=sha;
+ return headers;
+}
+async function installMonkeyEmuQemu(){
+ return runMonkeyEmuAction('installMonkeyEmuQemu','Installing QEMU',()=>api('/api/monkey-emulator/install-qemu',{method:'POST'}));
+}
+async function provisionMonkeyEmuBase(){
+ const file=byId('monkeyEmuDiskFile').files[0],url=byId('monkeyEmuBaseUrl').value.trim(),sha=byId('monkeyEmuBaseSha').value.trim();
+ if(!sha||!/^[a-f0-9]{64}$/i.test(sha)){toast('Enter the expected 64-character SHA-256 for the Android disk.');return}
+ if(file){
+  return runMonkeyEmuAction('provisionMonkeyEmuBase','Importing Android disk',async()=>{
+   const response=await fetch(apiUrl('/api/monkey-emulator/provision-base?filename='+encodeURIComponent(file.name)),{method:'POST',headers:monkeyEmuUploadHeaders(file,sha),body:file});
+   const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.detail||'Disk import failed.');return data;
+  });
+ }
+ if(!url){toast('Choose a local disk or provide an HTTPS QCOW2 URL.');return}
+ return runMonkeyEmuAction('provisionMonkeyEmuBase','Fetching Android disk',()=>api('/api/monkey-emulator/provision-base',{method:'POST',body:JSON.stringify({url:url,sha256:sha})}));
+}
+async function installMonkeyEmuApk(){
+ const file=byId('monkeyEmuApkFile').files[0];if(!file){toast('Choose the Ant Legion APK first.');return}
+ return runMonkeyEmuAction('installMonkeyEmuApk','Loading Ant Legion APK',async()=>{
+  const response=await fetch(apiUrl('/api/monkey-emulator/install-apk?filename='+encodeURIComponent(file.name)),{method:'POST',headers:monkeyEmuUploadHeaders(file,''),body:file});
+  const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.detail||'APK sideload failed.');return data;
+ });
+}
+async function launchMonkeyEmu(){
+ return runMonkeyEmuAction('launchMonkeyEmu','Launching Monkey Emulator',()=>api('/api/monkey-emulator/launch',{method:'POST',body:JSON.stringify({name:'MonkeyEmu-01',adb_port:5555,vnc_port:5901,display:'auto',boot_timeout:300})}));
 }
 async function refreshAll(){await refreshDesktopBuild();await refreshMonkeyEmulator();await refreshFleet();await refreshFleetCommand();await refreshEventIntelligence();await refreshCommanderPlan();await refreshGallery();await refreshScreen();await refreshLogs();await refreshFarmLedger();await refreshFarmPresets()}
 async function refreshFleetCommand(){
@@ -2373,7 +2419,11 @@ byId('createLinuxShortcut').addEventListener('click',async function(){
  catch(error){toast(error.message||'Linux shortcut creation failed.');}
  finally{button.disabled=false;button.textContent='Create Linux Desktop App';}
 });
-byId('connectAdbDevice').addEventListener('click',async function(){
+byId('installMonkeyEmuQemu').addEventListener('click',installMonkeyEmuQemu);
+ byId('provisionMonkeyEmuBase').addEventListener('click',provisionMonkeyEmuBase);
+ byId('installMonkeyEmuApk').addEventListener('click',installMonkeyEmuApk);
+ byId('launchMonkeyEmu').addEventListener('click',launchMonkeyEmu);
+ byId('connectAdbDevice').addEventListener('click',async function(){
  const input=byId('adbConnectEndpoint'),endpoint=String(input.value||'').trim();
  if(!endpoint){input.focus();toast('Enter the Android device IP:port first.');return}
  const button=byId('connectAdbDevice');button.disabled=true;button.textContent='Connecting…';

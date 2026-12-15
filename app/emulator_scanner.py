@@ -956,14 +956,20 @@ def probe_monkey_emulator() -> dict[str, Any]:
     """Read the Monkey Emulator CLI's live guest verification, with a safe prereq fallback."""
     home_raw = os.environ.get("MONKEY_EMULATOR_HOME", "").strip()
     home = Path(home_raw).expanduser() if home_raw else None
-    if home is None:
+    if home is not None:
+        search_homes = [home]
+    else:
         candidates = (
             Path(os.environ.get("ProgramFiles", r"C:\\Program Files")) / "Monkey Emulator",
             Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / "Programs" / "Monkey Emulator",
             Path("/opt/monkey-emulator"),
+            Path.home() / ".monkey-emulator" / "venv",
             Path.home() / ".local" / "share" / "monkey-emulator",
         )
-        home = next((candidate for candidate in candidates if candidate.is_dir()), None)
+        # Search all standard locations: a leftover desktop folder must not hide
+        # the managed CLI virtual environment in the user's home directory.
+        search_homes = [candidate for candidate in candidates if candidate.is_dir()]
+        home = search_homes[0] if search_homes else None
 
     cli_names = ("monkey-emu.exe", "monkey-emu") if WINDOWS_ONLY else ("monkey-emu",)
     qemu_names = ("qemu-system-x86_64.exe",) if WINDOWS_ONLY else ("qemu-system-x86_64",)
@@ -971,13 +977,15 @@ def probe_monkey_emulator() -> dict[str, Any]:
     adb_names = ("adb.exe", "adb") if WINDOWS_ONLY else ("adb",)
 
     def locate(names: tuple[str, ...]) -> str | None:
+        nonlocal home
         for name in names:
             found = shutil.which(name)
             if found:
                 return str(Path(found).resolve())
-            if home:
-                for candidate in (home / name, home / "bin" / name, home / "engine" / name):
+            for root in search_homes:
+                for candidate in (root / name, root / "bin" / name, root / "Scripts" / name, root / "engine" / name):
                     if candidate.is_file():
+                        home = root
                         return str(candidate.resolve())
         return None
 
@@ -1013,6 +1021,8 @@ def probe_monkey_emulator() -> dict[str, Any]:
                     "browser_bridge_ready": runtime_verified,
                     "browser_bridge_transport": "Authenticated MonkeyBot Local Agent HTTP API" if runtime_verified else None,
                     "instances": instances, "base_image_verified": bool(engine.get("base_image_verified")),
+                    "ant_legion_installed": bool(engine.get("ant_legion_installed") or any(row.get("ant_legion_installed") for row in instances)),
+                    "ant_legion_foreground_verified": runtime_verified,
                     "accelerator": engine.get("accelerator"),
                     "display_modes": engine.get("display_modes", []),
                     "message": engine.get("note") or "Readiness reflects live QEMU, ADB, package-manager and foreground-package checks."
@@ -1054,7 +1064,8 @@ def probe_monkey_emulator() -> dict[str, Any]:
         "adb_path": adb, "adb_port": port if adb and port_configured else None,
         "adb_probe_target_port": port if adb else None, "adb_port_configured": port_configured,
         "adb_serial": serial if adb and port_configured else None, "adb_readiness": adb_state,
-        "android_boot_verified": boot_verified, "ant_legion_foreground_verified": False,
+        "android_boot_verified": boot_verified, "ant_legion_installed": False,
+        "ant_legion_foreground_verified": False,
         "runtime_status": "Experimental QEMU Runtime" if available else "Not detected",
         "runtime_verified": False, "instance_controls_enabled": False,
         "browser_bridge_ready": False, "instances": [],
