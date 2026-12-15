@@ -1013,6 +1013,8 @@ def probe_monkey_emulator() -> dict[str, Any]:
                     "browser_bridge_ready": runtime_verified,
                     "browser_bridge_transport": "Authenticated MonkeyBot Local Agent HTTP API" if runtime_verified else None,
                     "instances": instances, "base_image_verified": bool(engine.get("base_image_verified")),
+                    "ant_legion_installed": bool(engine.get("ant_legion_installed") or any(row.get("ant_legion_installed") for row in instances)),
+                    "ant_legion_foreground_verified": runtime_verified,
                     "accelerator": engine.get("accelerator"),
                     "display_modes": engine.get("display_modes", []),
                     "message": engine.get("note") or "Readiness reflects live QEMU, ADB, package-manager and foreground-package checks."
@@ -1054,7 +1056,8 @@ def probe_monkey_emulator() -> dict[str, Any]:
         "adb_path": adb, "adb_port": port if adb and port_configured else None,
         "adb_probe_target_port": port if adb else None, "adb_port_configured": port_configured,
         "adb_serial": serial if adb and port_configured else None, "adb_readiness": adb_state,
-        "android_boot_verified": boot_verified, "ant_legion_foreground_verified": False,
+        "android_boot_verified": boot_verified, "ant_legion_installed": False,
+        "ant_legion_foreground_verified": False,
         "runtime_status": "Experimental QEMU Runtime" if available else "Not detected",
         "runtime_verified": False, "instance_controls_enabled": False,
         "browser_bridge_ready": False, "instances": [],
