@@ -570,7 +570,8 @@ class PortraitWindow:
         self.window = tk.Toplevel(app.root)
         self.window.title("Monkey Emulator · " + item.get("name", self.instance_id))
         self.window.configure(bg=BG)
-        self.window.geometry(item.get("window_geometry") or "720x980+60+30")
+        remembered_geometry = item.get("window_geometry") if item.get("remember_window", True) else None
+        self.window.geometry(remembered_geometry or "720x980+60+30")
         self.window.minsize(620, 760)
         self.image_ref = None
         self.refreshing = False
