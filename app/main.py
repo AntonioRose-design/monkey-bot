@@ -23,7 +23,7 @@ from sqlite3 import IntegrityError
 from .database import connect, initialize_database
 from .maintenance import reconcile_stale_instances
 from .automation import router as automation_router, CATALOG, routine_order_for_profile
-from .ant_legion_runtime_api import router as ant_legion_runtime_router
+from .ant_legion_runtime_api import router as ant_legion_runtime_router, status as monkey_emulator_status
 from .emulator_scanner import (
     WINDOWS_ONLY, LINUX_HOST, scan_host_emulators, scan_host_emulators_with_status, connect_adb_device,
     launch_emulator_instance, launch_ant_legion_for_emulator,
