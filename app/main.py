@@ -908,7 +908,7 @@ def monkey_emulator_create(payload: dict[str, Any]):
 def monkey_emulator_clone(payload: dict[str, Any]):
     instance_id = str(payload.get("instance_id") or "").strip()
     name = str(payload.get("name") or "").strip()
-    if not instance_id or len(instance_id) > 100 or "/" in instance_id or "\\\\" in instance_id:
+    if not instance_id or len(instance_id) > 100 or "/" in instance_id or "\\" in instance_id:
         raise HTTPException(400, "A valid source instance_id is required.")
     if len(name) > 48:
         raise HTTPException(400, "Clone name must be at most 48 characters.")
