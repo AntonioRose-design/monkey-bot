@@ -323,6 +323,20 @@ app.add_middleware(
     max_age=600,
 )
 
+@app.middleware('http')
+async def allow_private_network_preflight(request: Request, call_next):
+    """Opt in to browser Private Network Access only after CORS approves the origin."""
+    response = await call_next(request)
+    requested = request.headers.get('access-control-request-private-network', '').strip().lower()
+    if (
+        request.method == 'OPTIONS'
+        and requested == 'true'
+        and response.status_code < 400
+        and response.headers.get('access-control-allow-origin')
+    ):
+        response.headers['Access-Control-Allow-Private-Network'] = 'true'
+    return response
+
 @app.on_event('startup')
 def startup():
     global _STARTUP_DISCOVERY_ATTEMPTED
