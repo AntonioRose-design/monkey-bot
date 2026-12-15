@@ -324,6 +324,17 @@ app.add_middleware(
     max_age=600,
 )
 
+@app.middleware('http')
+async def pair_private_network_permission_with_allowed_origin(request: Request, call_next):
+    """Expose PNA permission only when the CORS layer approved the exact origin."""
+    response = await call_next(request)
+    if request.method == 'OPTIONS' and request.headers.get('access-control-request-private-network', '').strip().lower() == 'true':
+        if response.headers.get('access-control-allow-origin'):
+            response.headers['Access-Control-Allow-Private-Network'] = 'true'
+        else:
+            response.headers.pop('Access-Control-Allow-Private-Network', None)
+    return response
+
 @app.on_event('startup')
 def startup():
     global _STARTUP_DISCOVERY_ATTEMPTED
