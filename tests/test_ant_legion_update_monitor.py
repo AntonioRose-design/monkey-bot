@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 from app import main
 
@@ -35,9 +35,9 @@ class AntLegionUpdateMonitorTests(unittest.IsolatedAsyncioTestCase):
                 if function is main.probe_monkey_emulator:
                     return status
                 if function is detect:
-                    return detected
+                    return function(*args, **kwargs)
                 if function is run:
-                    return expected
+                    return function(*args, **kwargs)
                 raise AssertionError(f"Unexpected threaded operation: {function}")
 
             with patch.object(main.asyncio, "to_thread", side_effect=fake_to_thread):
@@ -56,7 +56,7 @@ class AntLegionUpdateMonitorTests(unittest.IsolatedAsyncioTestCase):
                 if function is main.probe_monkey_emulator:
                     return status
                 if function is run:
-                    return expected
+                    return function(*args, **kwargs)
                 raise AssertionError(f"Unexpected threaded operation: {function}")
 
             with patch.object(main.asyncio, "to_thread", side_effect=fake_to_thread):
