@@ -53,7 +53,7 @@ class EmulatorScannerParserTests(unittest.TestCase):
         self.assertEqual(rows[1]["status"], "offline")
         self.assertEqual(rows[1]["group"], "New Farms")
 
-    def test_monkeyemu_without_guest_profiles_remains_non_launchable_setup_row(self):
+    def test_monkeyemu_without_guest_profiles_does_not_create_a_fake_fleet_instance(self):
         with patch("app.emulator_scanner.probe_monkey_emulator", return_value={
             "installation_detected": True,
             "instance_controls_enabled": True,
@@ -63,10 +63,7 @@ class EmulatorScannerParserTests(unittest.TestCase):
             "instances": [],
         }):
             rows = _monkey_emulator_discovery_records()
-        self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0]["discovery_key"], "monkeyemu:runtime")
-        self.assertIsNone(rows[0]["adb_port"])
-        self.assertEqual(rows[0]["status"], "offline")
+        self.assertEqual(rows, [])
 
     def test_ldplayer_list2_captures_index_name_and_lifecycle(self):
         rows = parse_ldconsole_list2(
