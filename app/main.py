@@ -1061,12 +1061,12 @@ async def monkey_emulator_install_apk(request: Request):
             payload = await request.json()
             apk = Path(str(payload.get("apk_path") or "")).expanduser().resolve(strict=True)
             instance_id = str(payload.get("instance_id") or "").strip() or None
-            if apk.suffix.lower() != ".apk" or not apk.is_file():
-                raise HTTPException(400, "Provide an existing .apk file on the MonkeyBot host.")
+            if apk.suffix.lower() not in {".apk", ".xapk"} or not apk.is_file():
+                raise HTTPException(400, "Provide an existing .apk or .xapk file on the MonkeyBot host.")
             result = monkey_emulator_manager.install_apk(str(apk), instance_id)
             return result
         staged, _digest, filename = await monkey_emulator_manager.stage_upload(
-            request, {".apk"}, monkey_emulator_manager.MAX_APK_UPLOAD
+            request, {".apk", ".xapk"}, monkey_emulator_manager.MAX_APK_UPLOAD
         )
         instance_id = str(request.query_params.get("instance_id") or "").strip() or None
         result = monkey_emulator_manager.install_apk(str(staged), instance_id)

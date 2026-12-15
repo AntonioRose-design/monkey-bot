@@ -17,7 +17,7 @@ from typing import Any
 from .emulator_scanner import find_monkeybot_adb, probe_monkey_emulator
 from .process_utils import run_hidden
 
-MONKEY_EMULATOR_ENGINE_COMMIT = "7f8da4afec5d55f6e03d943082b50e62f09eb3ef"
+MONKEY_EMULATOR_ENGINE_COMMIT = "e9a3ae32b7aeb9fa985708a709efd48fb6335c26"
 BUNDLED_ENGINE_ROOT = Path(__file__).resolve().parent / "vendor" / "monkey_emulator"
 BUNDLED_ENGINE_RUNNER = BUNDLED_ENGINE_ROOT / "runner.py"
 MAX_DISK_UPLOAD = 16 * 1024**3
@@ -41,7 +41,7 @@ def run_cli(command: str, *args: str, timeout: int = 240) -> dict[str, Any]:
         completed = run_hidden(
             [*cli_command, command, *[str(value) for value in args]],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
-            timeout=max(5, min(int(timeout), 1800)), check=False,
+            timeout=max(5, min(int(timeout), 7200)), check=False,
         )
     except subprocess.TimeoutExpired as exc:
         raise TimeoutError(f"Monkey Emulator {command} timed out.") from exc

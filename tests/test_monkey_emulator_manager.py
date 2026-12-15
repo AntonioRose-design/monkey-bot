@@ -136,5 +136,14 @@ class MonkeyEmulatorManagerTests(unittest.TestCase):
         run.assert_not_called()
 
 
+    def test_run_cli_allows_long_game_update_operations(self):
+        completed = type("Completed", (), {"returncode": 0, "stdout": '{"success": true}', "stderr": ""})()
+        with patch.object(manager, "_cli_path", return_value=str(manager.BUNDLED_ENGINE_RUNNER)), \
+             patch.object(manager, "run_hidden", return_value=completed) as run:
+            manager.run_cli("sync-game-update", timeout=7200)
+        self.assertEqual(run.call_args.kwargs["timeout"], 7200)
+
+
+
 if __name__ == "__main__":
     unittest.main()

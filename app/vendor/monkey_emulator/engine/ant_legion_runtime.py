@@ -6,15 +6,21 @@ and foreground-package checks; host prerequisites alone never mark it ready.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import platform
 import re
 import shutil
+import socket
+import stat
 import subprocess
 import time
+import urllib.request
 import uuid
-from pathlib import Path
+import zipfile
+from pathlib import Path, PurePosixPath
+from urllib.parse import urlparse
 
 from engine.guest_image import GuestImage
 
@@ -32,11 +38,12 @@ def base_image() -> Path:
 
 
 def base_sha256() -> str:
-    configured = os.environ.get("MONKEY_EMULATOR_BASE_SHA256", "").strip()
-    if configured:
-        return configured
+    # A transactional game update writes a new sidecar digest beside the
+    # shared image. Prefer that committed digest over a stale shell variable.
     checksum = runtime_root() / "base" / "base-android-antlegion.qcow2.sha256"
-    return checksum.read_text(encoding="ascii").strip() if checksum.is_file() else ""
+    if checksum.is_file():
+        return checksum.read_text(encoding="ascii").strip()
+    return os.environ.get("MONKEY_EMULATOR_BASE_SHA256", "").strip()
 
 
 def qemu_binary() -> str:
@@ -394,21 +401,819 @@ def stop(instance_id: str) -> dict:
     return {"id": instance_id, "stopped": True}
 
 
+
+
+# ---- Ant Legion local package extraction and version-aware update engine ----
+
+MAX_GAME_ARCHIVE_BYTES = 2 * 1024**3
+UPDATE_POLL_DEFAULT_SECONDS = 900
+
+
+def game_cache_root() -> Path:
+    return runtime_root() / "cache" / "antlegion"
+
+
+def game_update_settings_path() -> Path:
+    return game_cache_root() / "update-settings.json"
+
+
+def _write_json_atomic(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    temporary.replace(path)
+
+
+def game_update_settings() -> dict:
+    path = game_update_settings_path()
+    try:
+        stored = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    except (OSError, ValueError, TypeError):
+        stored = {}
+    if not isinstance(stored, dict):
+        stored = {}
+    update_url = str(stored.get("update_url") or os.environ.get("APK_UPDATE_URL") or "").strip()
+    digest = str(stored.get("update_sha256") or os.environ.get("APK_UPDATE_SHA256") or "").strip().lower()
+    return {
+        "auto_update_enabled": bool(stored.get("auto_update_enabled", False)),
+        "source_serial": str(stored.get("source_serial") or "").strip() or None,
+        "update_url": update_url or None,
+        "update_sha256": digest or None,
+        "update_version_code": stored.get("update_version_code") or os.environ.get("APK_UPDATE_VERSION_CODE"),
+        "update_version_name": stored.get("update_version_name") or os.environ.get("APK_UPDATE_VERSION_NAME"),
+        "last_checked_at": stored.get("last_checked_at"),
+        "last_updated_at": stored.get("last_updated_at"),
+        "last_update_result": stored.get("last_update_result"),
+    }
+
+
+def save_game_update_settings(*, auto_update_enabled=None, source_serial=None,
+                              update_url=None, update_sha256=None,
+                              update_version_code=None, update_version_name=None) -> dict:
+    current = game_update_settings()
+    if auto_update_enabled is not None:
+        if type(auto_update_enabled) is not bool:
+            raise ValueError("auto_update_enabled must be a boolean.")
+        current["auto_update_enabled"] = auto_update_enabled
+    if source_serial is not None:
+        serial = str(source_serial).strip()
+        if len(serial) > 160 or any(ord(char) < 32 for char in serial):
+            raise ValueError("ADB source serial is invalid.")
+        current["source_serial"] = serial or None
+    if update_url is not None:
+        url = str(update_url).strip()
+        if url:
+            parsed = urlparse(url)
+            if parsed.scheme != "https" or not parsed.hostname:
+                raise ValueError("APK_UPDATE_URL must be a valid HTTPS URL.")
+        current["update_url"] = url or None
+    if update_sha256 is not None:
+        digest = str(update_sha256).strip().lower()
+        if digest and not re.fullmatch(r"[a-f0-9]{64}", digest):
+            raise ValueError("APK_UPDATE_SHA256 must be a 64-character SHA-256 digest.")
+        current["update_sha256"] = digest or None
+    if update_version_code is not None:
+        try:
+            code = int(update_version_code)
+        except (TypeError, ValueError):
+            raise ValueError("APK update versionCode must be an integer.") from None
+        if code < 0:
+            raise ValueError("APK update versionCode must be non-negative.")
+        current["update_version_code"] = code
+    if update_version_name is not None:
+        current["update_version_name"] = str(update_version_name).strip()[:120] or None
+    _write_json_atomic(game_update_settings_path(), current)
+    return current
+
+
+def _host_adb(*args: str, timeout: int = 30):
+    try:
+        return subprocess.run(
+            [adb_binary(), *[str(value) for value in args]],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=max(3, min(int(timeout), 900)), check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise TimeoutError("ADB command timed out.") from exc
+    except OSError as exc:
+        raise RuntimeError(f"Could not start ADB: {exc}") from exc
+
+
+def list_local_adb_targets() -> list[dict]:
+    result = _host_adb("devices", "-l", timeout=15)
+    if result.returncode:
+        raise RuntimeError((result.stderr or result.stdout or "ADB device scan failed")[:500])
+    targets = []
+    for line in (result.stdout or "").splitlines():
+        parts = line.strip().split()
+        if len(parts) < 2 or parts[1] != "device" or parts[0] in {"List", "of"}:
+            continue
+        details = " ".join(parts[2:])
+        lowered = (parts[0] + " " + details).lower()
+        provider = (
+            "LDPlayer" if "ldplayer" in lowered or "leidian" in lowered else
+            "BlueStacks" if "bluestacks" in lowered or "bst" in lowered else
+            "Waydroid" if "waydroid" in lowered else
+            "ADB"
+        )
+        targets.append({"serial": parts[0], "state": parts[1],
+                        "provider": provider, "details": details})
+    return targets
+
+
+def _parse_package_version(dumpsys_text: str) -> dict | None:
+    text = str(dumpsys_text or "")
+    code_match = re.search(r"(?:long)?versionCode\s*=\s*(\d+)", text, re.IGNORECASE)
+    name_match = re.search(r"\bversionName\s*=\s*([^\s]+)", text, re.IGNORECASE)
+    if not code_match:
+        return None
+    return {
+        "package": PACKAGE,
+        "version_code": int(code_match.group(1)),
+        "version_name": name_match.group(1).strip("'\"") if name_match else None,
+    }
+
+
+def package_version(serial: str) -> dict | None:
+    serial = str(serial or "").strip()
+    if not serial or len(serial) > 160:
+        raise ValueError("A valid ADB serial is required.")
+    paths = _host_adb("-s", serial, "shell", "pm", "path", PACKAGE, timeout=20)
+    if paths.returncode or "package:" not in (paths.stdout or ""):
+        return None
+    details = _host_adb("-s", serial, "shell", "dumpsys", "package", PACKAGE, timeout=30)
+    if details.returncode:
+        return None
+    parsed = _parse_package_version(details.stdout)
+    if parsed is None:
+        return None
+    parsed["serial"] = serial
+    parsed["apk_paths"] = [
+        line.split("package:", 1)[1].strip()
+        for line in (paths.stdout or "").splitlines()
+        if line.strip().startswith("package:")
+    ]
+    return parsed
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _safe_archive_member(name: str) -> PurePosixPath:
+    relative = PurePosixPath(str(name).replace("\\", "/"))
+    if relative.is_absolute() or not relative.parts or any(part in {"", ".", ".."} for part in relative.parts):
+        raise ValueError("XAPK contains an unsafe archive path.")
+    return relative
+
+
+def _apk_tool_metadata(apk_path: Path) -> dict | None:
+    aapt = shutil.which("aapt") or shutil.which("aapt2")
+    if aapt:
+        result = subprocess.run([aapt, "dump", "badging", str(apk_path)],
+                                capture_output=True, text=True, timeout=30, check=False)
+        match = re.search(
+            r"package:\s+name='([^']+)'\s+versionCode='([^']+)'\s+versionName='([^']*)'",
+            result.stdout or "",
+        )
+        if result.returncode == 0 and match:
+            try:
+                return {"package": match.group(1), "version_code": int(match.group(2)),
+                        "version_name": match.group(3) or None}
+            except ValueError:
+                return None
+    analyzer = shutil.which("apkanalyzer")
+    if analyzer:
+        try:
+            package = subprocess.run([analyzer, "manifest", "application-id", str(apk_path)],
+                                     capture_output=True, text=True, timeout=30, check=True).stdout.strip()
+            code = subprocess.run([analyzer, "manifest", "version-code", str(apk_path)],
+                                  capture_output=True, text=True, timeout=30, check=True).stdout.strip()
+            name = subprocess.run([analyzer, "manifest", "version-name", str(apk_path)],
+                                  capture_output=True, text=True, timeout=30, check=True).stdout.strip()
+            return {"package": package, "version_code": int(code), "version_name": name or None}
+        except (OSError, subprocess.SubprocessError, ValueError):
+            return None
+    return None
+
+
+def _prepare_apk_bundle(source_path: str | Path) -> dict:
+    source = Path(source_path).expanduser().resolve(strict=True)
+    if not source.is_file() or source.stat().st_size <= 0:
+        raise ValueError("APK package must be a non-empty regular file.")
+    suffix = source.suffix.lower()
+    obb_paths: list[Path] = []
+    metadata: dict = {}
+    if suffix == ".xapk":
+        destination = game_cache_root() / "bundles" / (source.stem + "-" + _sha256_file(source)[:12])
+        if destination.exists():
+            shutil.rmtree(destination)
+        destination.mkdir(parents=True, exist_ok=True)
+        apk_paths: list[Path] = []
+        total = 0
+        try:
+            with zipfile.ZipFile(source) as archive:
+                manifest_name = next((name for name in archive.namelist()
+                                      if PurePosixPath(name).name.lower() == "manifest.json"), None)
+                manifest = {}
+                if manifest_name:
+                    raw = archive.read(manifest_name)
+                    if len(raw) > 1024 * 1024:
+                        raise ValueError("XAPK manifest is unexpectedly large.")
+                    manifest = json.loads(raw.decode("utf-8"))
+                if not isinstance(manifest, dict):
+                    raise ValueError("XAPK manifest must be a JSON object.")
+                metadata = {
+                    "package": manifest.get("package_name") or manifest.get("package"),
+                    "version_code": manifest.get("version_code") or manifest.get("versionCode"),
+                    "version_name": manifest.get("version_name") or manifest.get("versionName"),
+                }
+                for info in archive.infolist():
+                    if info.is_dir():
+                        continue
+                    relative = _safe_archive_member(info.filename)
+                    lowered = str(relative).lower()
+                    if not (lowered.endswith(".apk") or lowered.endswith(".obb")):
+                        continue
+                    total += int(info.file_size)
+                    if total > MAX_GAME_ARCHIVE_BYTES:
+                        raise ValueError("Expanded XAPK content exceeds the 2 GiB safety limit.")
+                    mode = (info.external_attr >> 16) & 0o170000
+                    if mode == stat.S_IFLNK:
+                        raise ValueError("XAPK symbolic links are not supported.")
+                    if lowered.endswith(".apk"):
+                        target = destination / "apks" / relative.name
+                    else:
+                        target = destination / "obb" / relative.name
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    with archive.open(info) as incoming, target.open("wb") as outgoing:
+                        shutil.copyfileobj(incoming, outgoing, length=1024 * 1024)
+                    if target.suffix.lower() == ".apk":
+                        apk_paths.append(target)
+                    else:
+                        obb_paths.append(target)
+        except (OSError, zipfile.BadZipFile, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            shutil.rmtree(destination, ignore_errors=True)
+            raise ValueError(f"Could not unpack XAPK bundle: {exc}") from exc
+        if not apk_paths:
+            raise ValueError("XAPK archive contains no APK files.")
+        if metadata.get("package") and str(metadata["package"]) != PACKAGE:
+            raise ValueError(f"XAPK package must be {PACKAGE}.")
+        if metadata.get("version_code") is not None:
+            try:
+                metadata["version_code"] = int(metadata["version_code"])
+            except (TypeError, ValueError):
+                metadata["version_code"] = None
+        if not metadata.get("version_code"):
+            metadata.update(_apk_tool_metadata(next((p for p in apk_paths if p.name.lower() == "base.apk"), apk_paths[0])) or {})
+        metadata["cache_dir"] = str(destination)
+    elif suffix == ".apk":
+        apk_paths = [source]
+        metadata = _apk_tool_metadata(source) or {}
+    else:
+        raise ValueError("Select an .apk file or a supported .xapk bundle.")
+    if metadata.get("package") and metadata["package"] != PACKAGE:
+        raise ValueError(f"APK package must be {PACKAGE}, not {metadata['package']}.")
+    return {
+        "package": PACKAGE,
+        "version_code": int(metadata["version_code"]) if metadata.get("version_code") is not None else None,
+        "version_name": metadata.get("version_name"),
+        "apk_paths": [str(path.resolve()) for path in apk_paths],
+        "obb_paths": [str(path.resolve()) for path in obb_paths],
+        "source_file": str(source),
+    }
+
+
+def _install_multiple(serial: str, apk_paths: list[str], obb_paths: list[str] | None = None,
+                      expected_version_code: int | None = None) -> dict:
+    files = [str(Path(path).resolve(strict=True)) for path in apk_paths]
+    if not files or any(Path(path).suffix.lower() != ".apk" for path in files):
+        raise ValueError("At least one valid APK file is required.")
+    output = _host_adb("-s", serial, "install-multiple", "-r", *files, timeout=600)
+    combined = (output.stdout or "") + "\n" + (output.stderr or "")
+    if output.returncode or "Success" not in combined:
+        raise RuntimeError("ADB split-package installation failed: " + combined[-700:])
+    for obb in obb_paths or []:
+        path = Path(obb).resolve(strict=True)
+        if path.suffix.lower() != ".obb":
+            raise ValueError("XAPK OBB entries must use the .obb extension.")
+        _host_adb("-s", serial, "shell", "mkdir", "-p", f"/sdcard/Android/obb/{PACKAGE}", timeout=20)
+        pushed = _host_adb("-s", serial, "push", str(path), f"/sdcard/Android/obb/{PACKAGE}/{path.name}", timeout=300)
+        if pushed.returncode:
+            raise RuntimeError("Could not copy the XAPK OBB data: " + (pushed.stderr or pushed.stdout or "")[-400:])
+    installed = package_version(serial)
+    if installed is None:
+        raise RuntimeError(f"APK installation completed but {PACKAGE} was not found afterward.")
+    if expected_version_code is not None and installed["version_code"] < int(expected_version_code):
+        raise RuntimeError("Android reports an installed versionCode older than the requested APK.")
+    return installed
+
+
+def extract_local_apk(serial: str | None = None) -> dict:
+    targets = list_local_adb_targets()
+    if serial:
+        targets = [target for target in targets if target["serial"] == str(serial).strip()]
+        if not targets:
+            raise ValueError("The selected local ADB target is not connected in the device state.")
+    candidates = []
+    for target in targets:
+        version = package_version(target["serial"])
+        if version and version.get("apk_paths"):
+            candidates.append({**target, **version})
+    if not candidates:
+        raise FileNotFoundError(f"No connected ADB target has {PACKAGE} installed.")
+    source = max(candidates, key=lambda item: int(item["version_code"]))
+    version_name = str(source.get("version_name") or "unknown")
+    safe_name = re.sub(r"[^A-Za-z0-9._-]+", "-", version_name)[:48].strip("-") or "unknown"
+    destination = game_cache_root() / f"{int(source['version_code'])}-{safe_name}"
+    destination.mkdir(parents=True, exist_ok=True)
+    pulled = []
+    try:
+        for index, remote_path in enumerate(source["apk_paths"]):
+            remote = str(remote_path).strip()
+            if not remote.startswith("/") or ".." in PurePosixPath(remote).parts:
+                raise RuntimeError("ADB returned an unsafe package path.")
+            basename = re.sub(r"[^A-Za-z0-9._-]+", "_", PurePosixPath(remote).name) or f"split-{index}.apk"
+            if not basename.lower().endswith(".apk"):
+                basename += ".apk"
+            local = destination / (f"{index:02d}-" + basename)
+            result = _host_adb("-s", source["serial"], "pull", remote, str(local), timeout=300)
+            if result.returncode or not local.is_file() or local.stat().st_size <= 0:
+                raise RuntimeError("Could not pull Ant Legion package file " + remote + ": " + (result.stderr or result.stdout or "")[-250:])
+            pulled.append(local)
+    except BaseException:
+        for path in pulled:
+            path.unlink(missing_ok=True)
+        raise
+    metadata = {
+        "package": PACKAGE,
+        "version_code": int(source["version_code"]),
+        "version_name": source.get("version_name"),
+        "source_serial": source["serial"],
+        "source_provider": source.get("provider"),
+        "extracted_at": int(time.time()),
+        "apk_paths": [str(path.resolve()) for path in pulled],
+        "obb_paths": [],
+        "files": [{"path": str(path.resolve()), "name": path.name,
+                   "size": path.stat().st_size, "sha256": _sha256_file(path)} for path in pulled],
+    }
+    _write_json_atomic(destination / "manifest.json", metadata)
+    settings = game_update_settings()
+    settings["source_serial"] = source["serial"]
+    settings["last_extracted_version_code"] = metadata["version_code"]
+    settings["last_extracted_version_name"] = metadata["version_name"]
+    settings["last_extracted_path"] = str(destination.resolve())
+    _write_json_atomic(game_update_settings_path(), settings)
+    return metadata
+
+
+def _base_game_metadata() -> dict:
+    path = runtime_root() / "base" / "antlegion-version.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def _remote_update_metadata(settings: dict) -> dict | None:
+    url = str(settings.get("update_url") or "").strip()
+    if not url:
+        return None
+    parsed = urlparse(url)
+    if parsed.scheme != "https" or not parsed.hostname:
+        raise ValueError("APK_UPDATE_URL must use HTTPS.")
+    # A JSON manifest is recommended. It contains versionCode, versionName,
+    # an HTTPS APK/XAPK URL and the exact SHA-256 digest to pin before download.
+    if parsed.path.lower().endswith(".json"):
+        request = urllib.request.Request(url, headers={"User-Agent": "Monkey-Emulator/0.2"})
+        with urllib.request.urlopen(request, timeout=30) as response:
+            if not str(response.geturl()).lower().startswith("https://"):
+                raise ValueError("APK update manifest redirected away from HTTPS.")
+            raw = response.read(1024 * 1024 + 1)
+        if len(raw) > 1024 * 1024:
+            raise ValueError("APK update manifest exceeds the 1 MiB limit.")
+        manifest = json.loads(raw.decode("utf-8"))
+        if not isinstance(manifest, dict):
+            raise ValueError("APK update manifest must be a JSON object.")
+        apk_url = str(manifest.get("url") or manifest.get("apk_url") or "").strip()
+        apk_parsed = urlparse(apk_url)
+        if apk_parsed.scheme != "https" or not apk_parsed.hostname:
+            raise ValueError("APK update manifest must provide an HTTPS APK URL.")
+        digest = str(manifest.get("sha256") or "").strip().lower()
+        if not re.fullmatch(r"[a-f0-9]{64}", digest):
+            raise ValueError("APK update manifest must include a 64-character SHA-256.")
+        try:
+            code = int(manifest.get("versionCode", manifest.get("version_code")))
+        except (TypeError, ValueError):
+            raise ValueError("APK update manifest must include an integer versionCode.") from None
+        package = str(manifest.get("package") or PACKAGE)
+        if package != PACKAGE:
+            raise ValueError(f"APK update manifest package must be {PACKAGE}.")
+        return {"source": "remote", "url": apk_url, "sha256": digest,
+                "version_code": code, "version_name": str(manifest.get("versionName") or manifest.get("version_name") or "") or None,
+                "package": PACKAGE, "manifest_url": url}
+    digest = str(settings.get("update_sha256") or "").strip().lower()
+    if not re.fullmatch(r"[a-f0-9]{64}", digest):
+        raise ValueError("Direct APK_UPDATE_URL requires APK_UPDATE_SHA256; a pinned JSON manifest is preferred.")
+    try:
+        code = int(settings.get("update_version_code"))
+    except (TypeError, ValueError):
+        raise ValueError("Direct APK_UPDATE_URL requires APK_UPDATE_VERSION_CODE.")
+    return {"source": "remote", "url": url, "sha256": digest,
+            "version_code": code, "version_name": settings.get("update_version_name"),
+            "package": PACKAGE}
+
+
+def _download_remote_update(metadata: dict) -> dict:
+    url = str(metadata["url"])
+    if not url.lower().startswith("https://"):
+        raise ValueError("APK update downloads require HTTPS.")
+    suffix = Path(urlparse(url).path).suffix.lower()
+    if suffix not in {".apk", ".xapk"}:
+        raise ValueError("APK update URL must end in .apk or .xapk.")
+    destination = game_cache_root() / "remote" / f"{int(metadata['version_code'])}{suffix}"
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    request = urllib.request.Request(url, headers={"User-Agent": "Monkey-Emulator/0.2"})
+    digest = hashlib.sha256()
+    total = 0
+    try:
+        with urllib.request.urlopen(request, timeout=45) as response, destination.open("wb") as output:
+            if not str(response.geturl()).lower().startswith("https://"):
+                raise ValueError("APK update download redirected away from HTTPS.")
+            while True:
+                chunk = response.read(1024 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > MAX_GAME_ARCHIVE_BYTES:
+                    raise ValueError("APK update exceeds the 2 GiB safety limit.")
+                digest.update(chunk)
+                output.write(chunk)
+        if digest.hexdigest() != str(metadata["sha256"]).lower():
+            raise ValueError("APK update SHA-256 does not match the configured manifest.")
+        package = _prepare_apk_bundle(destination)
+        if package.get("package") != PACKAGE:
+            raise ValueError(f"Downloaded package must be {PACKAGE}.")
+        if package.get("version_code") is not None and int(package["version_code"]) != int(metadata["version_code"]):
+            raise ValueError("Downloaded APK versionCode does not match the update manifest.")
+        package.update(version_code=int(metadata["version_code"]),
+                       version_name=metadata.get("version_name") or package.get("version_name"),
+                       source="remote", sha256=digest.hexdigest())
+        return package
+    except BaseException:
+        destination.unlink(missing_ok=True)
+        raise
+
+
+def check_game_update(source_serial: str | None = None) -> dict:
+    settings = game_update_settings()
+    selected_serial = str(source_serial or settings.get("source_serial") or "").strip() or None
+    local_targets = list_local_adb_targets()
+    if selected_serial:
+        selected = [item for item in local_targets if item["serial"] == selected_serial]
+        if not selected:
+            raise ValueError("The selected source ADB serial is not connected.")
+        local_targets = selected
+    local_versions = []
+    for target in local_targets:
+        version = package_version(target["serial"])
+        if version:
+            local_versions.append({**target, **version})
+    local_candidate = max(local_versions, key=lambda item: int(item["version_code"])) if local_versions else None
+    remote_candidate = _remote_update_metadata(settings)
+    candidate = local_candidate
+    if remote_candidate and (candidate is None or int(remote_candidate["version_code"]) > int(candidate["version_code"])):
+        candidate = remote_candidate
+
+    base = _base_game_metadata()
+    installed = []
+    if base.get("version_code") is not None:
+        installed.append({"target": "shared-base-image", "version_code": int(base["version_code"]),
+                          "version_name": base.get("version_name"), "running": False})
+    for item in list_instances():
+        version_code = item.get("ant_legion_version_code")
+        version_name = item.get("ant_legion_version_name")
+        if item.get("running"):
+            live = package_version(f"127.0.0.1:{int(item['adb_port'])}")
+            if live:
+                version_code, version_name = live["version_code"], live.get("version_name")
+        installed.append({"target": item.get("name") or item["id"], "instance_id": item["id"],
+                          "version_code": version_code, "version_name": version_name,
+                          "running": bool(item.get("running"))})
+    current_codes = [int(item["version_code"]) for item in installed if item.get("version_code") is not None]
+    candidate_code = int(candidate["version_code"]) if candidate else None
+    update_available = bool(candidate and (not current_codes or any(code < candidate_code for code in current_codes)))
+    return {
+        "package": PACKAGE,
+        "auto_update_enabled": bool(settings.get("auto_update_enabled")),
+        "source_devices": local_versions,
+        "source": ({key: candidate.get(key) for key in ("source", "serial", "provider", "version_code", "version_name", "url", "manifest_url")} if candidate else None),
+        "current_version": ({"version_code": max(current_codes), "version_name": next((item.get("version_name") for item in installed if item.get("version_code") == max(current_codes)), None)} if current_codes else None),
+        "installed_targets": installed,
+        "update_available": update_available,
+        "update_status": "UPDATE AVAILABLE" if update_available else ("UP TO DATE" if candidate else "SOURCE NOT FOUND"),
+        "checked_at": int(time.time()),
+        "message": (
+            f"Ant Legion {candidate.get('version_name') or 'version'} (code {candidate_code}) is newer than at least one installed target."
+            if update_available else
+            "No newer verified Ant Legion package was found. Configure a connected local ADB source or a pinned HTTPS update manifest."
+        ),
+    }
+
+
+def _allocate_update_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def _create_base_update_instance(temp_base: Path) -> dict:
+    root = runtime_root() / "instances"
+    root.mkdir(parents=True, exist_ok=True)
+    instance_id = "antlegion-base-update-" + uuid.uuid4().hex[:10]
+    folder = root / instance_id
+    folder.mkdir(mode=0o700)
+    overlay = folder / "ant-legion.qcow2"
+    adb_port = _allocate_update_port()
+    existing_ports = {int(item.get("adb_port")) for item in list_instances() if item.get("adb_port") is not None}
+    if adb_port in existing_ports:
+        shutil.rmtree(folder, ignore_errors=True)
+        return _create_base_update_instance(temp_base)
+    try:
+        _run([qemu_img_binary(), "create", "-f", "qcow2", "-F", "qcow2", "-b", str(temp_base), str(overlay)], 180)
+        item = {
+            "id": instance_id, "name": "Ant Legion Shared Base Updater",
+            "disk": str(overlay), "adb_port": adb_port, "vnc_port": None,
+            "display_mode": "none", "created_at": int(time.time()),
+            "boot_verified": False, "game_foreground_verified": False,
+            "runtime_verified": False, "temporary_update_guest": True,
+        }
+        _write_record(item)
+        return item
+    except BaseException:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
+
+
+def _install_version_on_instance(item: dict, package: dict, *,
+                                restore_running: bool | None = None,
+                                restore_foreground: bool | None = None) -> dict:
+    instance_id = str(item["id"])
+    current = _find(instance_id)
+    was_running = bool(current.get("running")) if restore_running is None else bool(restore_running)
+    was_foreground = bool(current.get("game_foreground_verified")) if restore_foreground is None else bool(restore_foreground)
+    if was_running:
+        boot = wait_for_boot(instance_id, timeout=120)
+    else:
+        boot = start(instance_id, 300, False)
+    if not boot.get("boot_verified"):
+        raise RuntimeError(f"Android guest {instance_id} could not verify boot before update.")
+    serial = f"127.0.0.1:{int(current['adb_port'])}"
+    if package_version(serial):
+        _host_adb("-s", serial, "shell", "am", "force-stop", PACKAGE, timeout=20)
+    installed = _install_multiple(serial, package["apk_paths"], package.get("obb_paths"),
+                                  expected_version_code=package.get("version_code"))
+    current = _find(instance_id)
+    current.update(
+        ant_legion_installed=True,
+        ant_legion_package=PACKAGE,
+        ant_legion_version_code=installed["version_code"],
+        ant_legion_version_name=installed.get("version_name") or package.get("version_name"),
+        ant_legion_updated_at=int(time.time()),
+        game_foreground_verified=False,
+        runtime_verified=False,
+    )
+    _write_record(current)
+    if was_running:
+        if was_foreground:
+            game = launch_ant_legion(instance_id)
+        else:
+            game = {"launched": False, "reason": "previously_running_in_background"}
+        return {"instance_id": instance_id, "updated": True, "version_code": installed["version_code"],
+                "version_name": installed.get("version_name"), "restored_running": True, "game": game}
+    stop(instance_id)
+    return {"instance_id": instance_id, "updated": True, "version_code": installed["version_code"],
+            "version_name": installed.get("version_name"), "restored_running": False}
+
+
+def apply_game_update(package: dict) -> dict:
+    apk_paths = [str(Path(path).resolve(strict=True)) for path in package.get("apk_paths", [])]
+    obb_paths = [str(Path(path).resolve(strict=True)) for path in package.get("obb_paths", [])]
+    if not apk_paths:
+        raise ValueError("No extracted APK files are available to install.")
+    if package.get("package") not in (None, PACKAGE):
+        raise ValueError(f"Only {PACKAGE} can be installed by the Ant Legion updater.")
+    version_code = int(package["version_code"]) if package.get("version_code") is not None else None
+    if version_code is None or version_code < 0:
+        raise ValueError("A verified non-negative versionCode is required before applying an update.")
+    base = verify_base()
+    instances = [item for item in list_instances() if not item.get("temporary_update_guest")]
+    original = {item["id"]: {"running": bool(item.get("running")),
+                             "foreground": bool(item.get("game_foreground_verified"))} for item in instances}
+    stopped = []
+    temp_base = base.with_name(base.stem + ".update-tmp.qcow2")
+    updater = None
+    backup = None
+    committed = False
+    instance_results = []
+    instance_errors = []
+    try:
+        for item in instances:
+            if original[item["id"]]["running"]:
+                stop(item["id"])
+                stopped.append(item["id"])
+        temp_base.unlink(missing_ok=True)
+        _run([qemu_img_binary(), "convert", "-p", "-O", "qcow2", str(base), str(temp_base)], 3600)
+        if not temp_base.is_file() or temp_base.stat().st_size < 1024 * 1024:
+            raise RuntimeError("Could not prepare an isolated candidate copy of the shared Android base image.")
+        updater = _create_base_update_instance(temp_base)
+        boot = start(updater["id"], 360, False)
+        if not boot.get("boot_verified"):
+            raise RuntimeError("The isolated shared-base updater guest did not pass Android boot verification.")
+        serial = f"127.0.0.1:{updater['adb_port']}"
+        installed = _install_multiple(serial, apk_paths, obb_paths, expected_version_code=version_code)
+        stop(updater["id"])
+        _run([qemu_img_binary(), "commit", "-p", updater["disk"]], 1800)
+        _run([qemu_img_binary(), "check", str(temp_base)], 900)
+        digest = _sha256_file(temp_base)
+        GuestImage(temp_base, digest, "x86_64", "qcow2").verify()
+        stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+        backup = base.with_name(base.stem + ".pre-update-" + stamp + "-" + uuid.uuid4().hex[:6] + base.suffix)
+        checksum = runtime_root() / "base" / "base-android-antlegion.qcow2.sha256"
+        version_path = runtime_root() / "base" / "antlegion-version.json"
+        previous_checksum = checksum.read_bytes() if checksum.is_file() else None
+        previous_version = version_path.read_bytes() if version_path.is_file() else None
+        previous_env_digest = os.environ.get("MONKEY_EMULATOR_BASE_SHA256")
+        os.replace(base, backup)
+        try:
+            os.replace(temp_base, base)
+            _write_json_atomic(version_path, {
+                "package": PACKAGE, "version_code": installed["version_code"],
+                "version_name": installed.get("version_name") or package.get("version_name"),
+                "updated_at": int(time.time()), "source": package.get("source") or "local-adb",
+                "base_sha256": digest,
+            })
+            checksum.parent.mkdir(parents=True, exist_ok=True)
+            checksum_tmp = checksum.with_name(checksum.name + ".tmp")
+            checksum_tmp.write_text(digest + "\n", encoding="ascii")
+            checksum_tmp.replace(checksum)
+            os.environ["MONKEY_EMULATOR_BASE_SHA256"] = digest
+            committed = True
+        except BaseException:
+            base.unlink(missing_ok=True)
+            if backup.is_file():
+                os.replace(backup, base)
+            for path, old_content in ((checksum, previous_checksum), (version_path, previous_version)):
+                if old_content is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    temporary = path.with_name(path.name + ".rollback.tmp")
+                    temporary.write_bytes(old_content)
+                    temporary.replace(path)
+            if previous_env_digest is None:
+                os.environ.pop("MONKEY_EMULATOR_BASE_SHA256", None)
+            else:
+                os.environ["MONKEY_EMULATOR_BASE_SHA256"] = previous_env_digest
+            backup = None
+            raise
+        # Existing overlays retain their app data. Reinstall -r upgrades the
+        # package in-place; no pm clear, uninstall, or factory reset is issued.
+        for item in instances:
+            try:
+                instance_results.append(_install_version_on_instance(item, {
+                    **package, "apk_paths": apk_paths, "obb_paths": obb_paths,
+                    "version_code": installed["version_code"],
+                    "version_name": installed.get("version_name") or package.get("version_name"),
+                }, restore_running=original[item["id"]]["running"],
+                   restore_foreground=original[item["id"]]["foreground"]))
+            except Exception as exc:
+                restore_error = None
+                try:
+                    current = _find(item["id"])
+                    desired_running = original[item["id"]]["running"]
+                    if desired_running and not current.get("running"):
+                        start(item["id"], 300, False)
+                        current = _find(item["id"])
+                    elif not desired_running and current.get("running"):
+                        stop(item["id"])
+                        current = _find(item["id"])
+                    if desired_running and original[item["id"]]["foreground"] and current.get("running"):
+                        launch_ant_legion(item["id"])
+                except Exception as restore_exc:
+                    restore_error = str(restore_exc)[:240]
+                instance_errors.append({
+                    "instance_id": item["id"], "error": str(exc)[:400],
+                    "restore_error": restore_error,
+                })
+        return {
+            "success": True, "package": PACKAGE,
+            "version_code": installed["version_code"],
+            "version_name": installed.get("version_name") or package.get("version_name"),
+            "shared_base_updated": True, "base_sha256": digest,
+            "rollback_backup": str(backup) if backup else None,
+            "instances": instance_results, "instance_errors": instance_errors,
+            "login_data_policy": "adb install-multiple -r only; no uninstall or pm clear",
+        }
+    finally:
+        if updater is not None:
+            try:
+                current = _find(updater["id"])
+                if current.get("running"):
+                    stop(updater["id"])
+            except Exception:
+                pass
+            shutil.rmtree(Path(updater["disk"]).parent, ignore_errors=True)
+        temp_base.unlink(missing_ok=True)
+        # If the base was not committed, put all guests back into their prior
+        # running state. After commit, per-instance upgrade handled this state.
+        if not committed:
+            for item in instances:
+                if original[item["id"]]["running"]:
+                    try:
+                        current = _find(item["id"])
+                        if not current.get("running"):
+                            start(item["id"], 300, False)
+                            if original[item["id"]]["foreground"]:
+                                launch_ant_legion(item["id"])
+                    except Exception:
+                        pass
+                else:
+                    try:
+                        current = _find(item["id"])
+                        if current.get("running"):
+                            stop(item["id"])
+                    except Exception:
+                        pass
+
+
+def sync_game_update(*, auto_update_enabled=None, source_serial=None, update_url=None,
+                     update_sha256=None, update_version_code=None,
+                     update_version_name=None, apply=False,
+                     vision_update_required=False) -> dict:
+    settings = game_update_settings()
+    if any(value is not None for value in (
+        auto_update_enabled, source_serial, update_url, update_sha256,
+        update_version_code, update_version_name,
+    )):
+        settings = save_game_update_settings(
+            auto_update_enabled=auto_update_enabled, source_serial=source_serial,
+            update_url=update_url, update_sha256=update_sha256,
+            update_version_code=update_version_code, update_version_name=update_version_name,
+        )
+    enabled = bool(settings.get("auto_update_enabled"))
+    if not enabled and not apply and not vision_update_required:
+        return {"success": True, "auto_update_enabled": False, "skipped": True,
+                "message": "Auto-update is disabled; no package scan or install was run."}
+    report = check_game_update(source_serial=source_serial)
+    settings = game_update_settings()
+    settings["last_checked_at"] = report["checked_at"]
+    candidate = report.get("source")
+    should_apply = bool(apply or enabled or vision_update_required) and bool(candidate) and (
+        report.get("update_available") or vision_update_required
+    )
+    if not should_apply:
+        _write_json_atomic(game_update_settings_path(), settings)
+        return {"success": True, **report, "applied": False,
+                "vision_update_required": bool(vision_update_required)}
+    if candidate.get("source") == "remote":
+        package = _download_remote_update(_remote_update_metadata(settings))
+    else:
+        package = extract_local_apk(candidate.get("serial"))
+    applied = apply_game_update(package)
+    settings = game_update_settings()
+    settings["last_updated_at"] = int(time.time())
+    settings["last_update_result"] = {
+        "version_code": applied.get("version_code"),
+        "version_name": applied.get("version_name"),
+        "shared_base_updated": applied.get("shared_base_updated"),
+    }
+    _write_json_atomic(game_update_settings_path(), settings)
+    return {"success": True, **report, "applied": True, "update": applied,
+            "vision_update_required": bool(vision_update_required)}
+
+
 def install_apk(instance_id: str, apk: str) -> dict:
     item = _find(instance_id)
-    path = Path(apk).resolve(strict=True)
-    if path.suffix.lower() != ".apk" or not path.is_file():
-        raise ValueError("Select a valid APK")
+    bundle = _prepare_apk_bundle(apk)
     serial = f"127.0.0.1:{item['adb_port']}"
-    subprocess.run([adb_binary(), "connect", serial], check=False, capture_output=True, text=True, timeout=15)
-    _run([adb_binary(), "-s", serial, "install", "-r", str(path)], 180)
-    package_check = _adb(serial, "shell", "pm", "path", PACKAGE, timeout=20)
-    if package_check.returncode != 0 or "package:" not in (package_check.stdout or ""):
-        raise RuntimeError(f"APK installed but required package {PACKAGE} was not found on the Android guest.")
-    item.update(ant_legion_installed=True, ant_legion_package=PACKAGE,
-                game_foreground_verified=False, runtime_verified=False)
+    _host_adb("connect", serial, timeout=15)
+    installed = _install_multiple(serial, bundle["apk_paths"], bundle.get("obb_paths"),
+                                  expected_version_code=bundle.get("version_code"))
+    item.update(
+        ant_legion_installed=True, ant_legion_package=PACKAGE,
+        ant_legion_version_code=installed["version_code"],
+        ant_legion_version_name=installed.get("version_name") or bundle.get("version_name"),
+        game_foreground_verified=False, runtime_verified=False,
+    )
     _write_record(item)
-    return {"id": instance_id, "installed": path.name, "package": PACKAGE}
+    return {"id": instance_id, "installed": Path(apk).name, "package": PACKAGE,
+            "version_code": installed["version_code"], "version_name": installed.get("version_name"),
+            "split_apk_count": len(bundle["apk_paths"]), "obb_count": len(bundle.get("obb_paths") or [])}
 
 
 def status() -> dict:
@@ -458,6 +1263,8 @@ def status() -> dict:
         "display_modes": ["gtk", "sdl", "vnc", "none"], "instances": instances,
         "guest_boot_verified": any(x.get("running") and x.get("boot_verified") for x in instances),
         "ant_legion_installed": ant_legion_installed,
+        "ant_legion_version": _base_game_metadata(),
+        "ant_legion_update_settings": game_update_settings(),
         "ant_legion_foreground_verified": runtime_verified,
         "runtime_verified": runtime_verified,
         "instance_controls_enabled": prerequisites,

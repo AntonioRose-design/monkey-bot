@@ -36,6 +36,25 @@ def main(argv=None):
     p.add_argument("instance_id")
     p.add_argument("apk")
 
+    p = sub.add_parser("extract-apk")
+    p.add_argument("--serial")
+    p.add_argument("--install", action="store_true", help="Install into the shared base and upgrade existing instances")
+
+    p = sub.add_parser("check-update")
+    p.add_argument("--serial")
+    p.add_argument("--apply", action="store_true")
+    p.add_argument("--vision-update-required", action="store_true")
+
+    p = sub.add_parser("sync-game-update")
+    p.add_argument("--serial")
+    p.add_argument("--auto-update-enabled", choices=("true", "false"))
+    p.add_argument("--apply", action="store_true")
+    p.add_argument("--vision-update-required", action="store_true")
+    p.add_argument("--update-url")
+    p.add_argument("--update-sha256")
+    p.add_argument("--update-version-code", type=int)
+    p.add_argument("--update-version-name")
+
     p = sub.add_parser("tap")
     p.add_argument("instance_id")
     p.add_argument("x", type=int)
@@ -131,6 +150,29 @@ def main(argv=None):
             result = runtime.status()
         elif args.command == "install-apk":
             result = runtime.install_apk(args.instance_id, args.apk)
+        elif args.command == "extract-apk":
+            result = runtime.extract_local_apk(args.serial)
+            if args.install:
+                result = {**result, "update": runtime.apply_game_update(result)}
+        elif args.command == "check-update":
+            if args.apply or args.vision_update_required:
+                result = runtime.sync_game_update(
+                    source_serial=args.serial, apply=args.apply,
+                    vision_update_required=args.vision_update_required,
+                )
+            else:
+                result = runtime.check_game_update(args.serial)
+        elif args.command == "sync-game-update":
+            result = runtime.sync_game_update(
+                source_serial=args.serial,
+                auto_update_enabled=(None if args.auto_update_enabled is None else args.auto_update_enabled == "true"),
+                update_url=args.update_url,
+                update_sha256=args.update_sha256,
+                update_version_code=args.update_version_code,
+                update_version_name=args.update_version_name,
+                apply=args.apply,
+                vision_update_required=args.vision_update_required,
+            )
         elif args.command in ("tap", "swipe", "key"):
             item = runtime._find(args.instance_id)
             serial = f"127.0.0.1:{item['adb_port']}"

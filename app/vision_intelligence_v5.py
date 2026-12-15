@@ -42,6 +42,35 @@ def _norm(value: Any) -> str:
     return re.sub(r"[^a-z0-9]+", " ", str(value or "").lower()).strip()
 
 
+def detect_ant_legion_update_required(instance_id: str) -> dict[str, Any]:
+    """Read a guest screen and detect explicit game-update-required prompts only."""
+    instance_id = str(instance_id or "").strip()
+    if not instance_id or len(instance_id) > 128 or "/" in instance_id or chr(92) in instance_id:
+        raise ValueError("A valid Monkey Emulator instance id is required.")
+    try:
+        from .ui_brain import _capture_instance, _screen_from_bytes, _ocr_scan
+        _adb_path, serial, raw = _capture_instance(instance_id)
+        image = _screen_from_bytes(raw).convert("RGB")
+        regions, screen_text, ocr_status = _ocr_scan(image)
+    except Exception as exc:
+        return {"detected": False, "instance_id": instance_id,
+                "reason": "vision_capture_unavailable", "error": str(exc)[:240]}
+    labels = [str(item.get("label") or "") for item in (regions or []) if isinstance(item, dict)]
+    observed_text = " ".join([str(screen_text or ""), *labels])
+    patterns = (
+        r"\bupdate\s+required\b",
+        r"\bnew\s+version\s+available\b",
+        r"\bplease\s+update\b",
+        r"\bupdate\s+to\s+continue\b",
+        r"\bdownload\s+the\s+latest\s+update\b",
+    )
+    match = next((found for pattern in patterns
+                  if (found := re.search(pattern, observed_text, re.IGNORECASE))), None)
+    return {"detected": bool(match), "instance_id": instance_id,
+            "serial": str(serial or ""), "phrase": match.group(0) if match else None,
+            "ocr_status": str(ocr_status or "unknown"), "checked_at": _utc_now()}
+
+
 def fuzzy_ocr_candidates(expected: str, lines: list[str], limit: int = 5) -> list[dict[str, Any]]:
     """Rank multi-line OCR labels against the requested target without guessing taps."""
     target = _norm(expected)
