@@ -39,6 +39,22 @@ class MonkeyEmulatorManagerTests(unittest.TestCase):
                 manager.provision_base(url="https://images.example.invalid/android.qcow2", sha256="bad")
         run.assert_not_called()
 
+    def test_install_engine_reuses_discoverable_cli(self):
+        with patch.object(manager, "probe_monkey_emulator", return_value={"cli_path": "/opt/monkey-emu"}):
+            result = manager.install_engine()
+        self.assertTrue(result["installed"])
+        self.assertTrue(result["already_present"])
+        self.assertEqual(result["cli"], "/opt/monkey-emu")
+
+    def test_install_qemu_returns_engine_cli_and_qemu_paths_when_preinstalled(self):
+        with patch.object(manager, "install_engine", return_value={"installed": True, "cli": "/opt/monkey-emu"}), \
+             patch.object(manager, "_qemu_paths", return_value=("/usr/bin/qemu-system-x86_64", "/usr/bin/qemu-img")):
+            result = manager.install_qemu()
+        self.assertTrue(result["installed"])
+        self.assertTrue(result["already_present"])
+        self.assertEqual(result["engine"]["cli"], "/opt/monkey-emu")
+        self.assertEqual(result["qemu_img"], "/usr/bin/qemu-img")
+
     def test_launch_uses_single_default_profile_and_vnc_framebuffer(self):
         expected = {"id": "emu-1", "boot_verified": True, "serial": "127.0.0.1:5555"}
         with patch.object(manager, "run_cli", return_value=expected) as run, \
