@@ -70,6 +70,19 @@ Categories=Game;Utility;
 StartupNotify=true
 DESKTOP
 chmod 0644 "$APP_DIR/monkey-multiplayer.desktop"
+
+# Also place a direct desktop shortcut when a desktop folder is available.
+DESKTOP_DIR="$HOME/Desktop"
+if command -v xdg-user-dir >/dev/null 2>&1; then
+  configured_desktop="$(xdg-user-dir DESKTOP 2>/dev/null || true)"
+  if [ -n "$configured_desktop" ]; then
+    DESKTOP_DIR="$configured_desktop"
+  fi
+fi
+mkdir -p "$DESKTOP_DIR"
+cp "$APP_DIR/monkey-multiplayer.desktop" "$DESKTOP_DIR/Monkey MultiPlayer.desktop"
+chmod 0755 "$DESKTOP_DIR/Monkey MultiPlayer.desktop"
+
 if command -v desktop-file-validate >/dev/null 2>&1; then
   desktop-file-validate "$APP_DIR/monkey-multiplayer.desktop"
 fi
