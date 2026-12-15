@@ -952,7 +952,7 @@ def check_game_update(source_serial: str | None = None) -> dict:
                           "running": bool(item.get("running"))})
     current_codes = [int(item["version_code"]) for item in installed if item.get("version_code") is not None]
     candidate_code = int(candidate["version_code"]) if candidate else None
-    update_available = bool(candidate and (not current_codes or any(code < candidate_code for code in current_codes)))
+    update_available = bool(candidate and (not current_codes or candidate_code > max(current_codes)))
     return {
         "package": PACKAGE,
         "auto_update_enabled": bool(settings.get("auto_update_enabled")),
@@ -964,7 +964,7 @@ def check_game_update(source_serial: str | None = None) -> dict:
         "update_status": "UPDATE AVAILABLE" if update_available else ("UP TO DATE" if candidate else "SOURCE NOT FOUND"),
         "checked_at": int(time.time()),
         "message": (
-            f"Ant Legion {candidate.get('version_name') or 'version'} (code {candidate_code}) is newer than at least one installed target."
+            f"Ant Legion {candidate.get('version_name') or 'version'} (code {candidate_code}) is newer than the newest installed target."
             if update_available else
             "No newer verified Ant Legion package was found. Configure a connected local ADB source or a pinned HTTPS update manifest."
         ),
@@ -1239,7 +1239,7 @@ def sync_game_update(*, auto_update_enabled=None, source_serial=None, update_url
         report.get("update_available")
     )
     if not should_apply:
-        _write_json_atomic(game_update_settings_path(), settings)
+        # The latest check report was persisted above; do not write it twice.
         return {"success": True, **report, "applied": False,
                 "vision_update_required": bool(vision_update_required)}
     if candidate.get("source") == "remote":

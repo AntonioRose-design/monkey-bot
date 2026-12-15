@@ -2,7 +2,7 @@
 
 The `engine/` Python package is vendored from the private
 `monkey1923/monkey-emulator` repository at commit
-`3494200481ef7ee18ee8640f96142e788028836c`.
+`8a850d1282c83a39a633f4b83ac5bd55f5d78f93`.
 
 MonkeyBot runs this local copy through `runner.py`. Runtime startup does not
 download source archives from GitHub, install Python packages from a private
