@@ -108,30 +108,76 @@ def install_engine() -> dict[str, Any]:
     return {"installed": True, "already_present": False, "cli": str(cli), "version_ref": MONKEY_EMULATOR_ENGINE_REF}
 
 
+def _adb_path() -> str | None:
+    found = shutil.which("adb") or shutil.which("adb.exe")
+    if found:
+        return str(Path(found).resolve())
+    if platform.system() == "Windows":
+        roots = [
+            Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / "Android" / "Sdk" / "platform-tools",
+            Path(os.environ.get("ProgramFiles", r"C:\\Program Files")) / "Android" / "platform-tools",
+        ]
+        winget_root = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / "Microsoft" / "WinGet" / "Packages"
+        roots.extend(winget_root.glob("Google.PlatformTools_*") if winget_root.is_dir() else [])
+        for root in roots:
+            candidate = root / "adb.exe" if root.name == "platform-tools" else root / "platform-tools" / "adb.exe"
+            if candidate.is_file():
+                # Make the current MonkeyBot process and subsequent subprocesses
+                # able to resolve ADB without requiring a desktop restart.
+                os.environ["PATH"] = str(candidate.parent) + os.pathsep + os.environ.get("PATH", "")
+                return str(candidate)
+    return None
+
+
 def install_qemu() -> dict[str, Any]:
     engine = install_engine()
     qemu, qemu_img = _qemu_paths()
-    if qemu and qemu_img:
-        return {"installed": True, "already_present": True, "engine": engine, "qemu": qemu, "qemu_img": qemu_img}
-    if platform.system() == "Windows":
-        if not shutil.which("winget"):
-            raise RuntimeError("QEMU is missing and winget is unavailable. Install Windows App Installer, then retry.")
-        command = ["winget", "install", "-e", "--id", "SoftwareFreedomConservancy.QEMU", "--accept-package-agreements", "--accept-source-agreements"]
-    elif platform.system() == "Linux":
-        if not shutil.which("apt-get"):
-            raise RuntimeError("Automatic setup supports Debian/Ubuntu/ChromeOS Linux containers with apt-get.")
-        prefix = [] if not hasattr(os, "geteuid") or os.geteuid() == 0 else ["sudo"]
-        command = prefix + ["apt-get", "install", "-y", "qemu-system-x86", "qemu-utils", "adb"]
-    else:
-        raise RuntimeError("Automatic QEMU setup supports Windows and Debian-family Linux only.")
-    completed = run_hidden(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1200, check=False)
-    if completed.returncode:
-        raise RuntimeError((completed.stderr or completed.stdout or "QEMU installation failed")[-900:])
-    qemu, qemu_img = _qemu_paths()
+    adb = _adb_path()
+    system = platform.system()
+    commands = []
+    if not (qemu and qemu_img):
+        if system == "Windows":
+            if not shutil.which("winget"):
+                raise RuntimeError("QEMU is missing and winget is unavailable. Install Windows App Installer, then retry.")
+            commands.append(["winget", "install", "-e", "--id", "SoftwareFreedomConservancy.QEMU", "--silent", "--accept-package-agreements", "--accept-source-agreements"])
+        elif system == "Linux":
+            if not shutil.which("apt-get"):
+                raise RuntimeError("Automatic setup supports Debian/Ubuntu/ChromeOS Linux containers with apt-get.")
+            prefix = [] if not hasattr(os, "geteuid") or os.geteuid() == 0 else ["sudo"]
+            commands.append(prefix + ["apt-get", "install", "-y", "qemu-system-x86", "qemu-utils"])
+        else:
+            raise RuntimeError("Automatic QEMU setup supports Windows and Debian-family Linux only.")
+    if not adb:
+        if system == "Windows":
+            if not shutil.which("winget"):
+                raise RuntimeError("Android Platform-Tools (ADB) is missing and winget is unavailable.")
+            commands.append(["winget", "install", "-e", "--id", "Google.PlatformTools", "--silent", "--accept-package-agreements", "--accept-source-agreements"])
+        elif system == "Linux":
+            if not shutil.which("apt-get"):
+                raise RuntimeError("ADB is missing and automatic setup requires apt-get on Linux.")
+            prefix = [] if not hasattr(os, "geteuid") or os.geteuid() == 0 else ["sudo"]
+            commands.append(prefix + ["apt-get", "install", "-y", "adb"])
+    for command in commands:
+        completed = run_hidden(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1200, check=False)
+        if completed.returncode:
+            detail = completed.stderr or completed.stdout or f"Installer exited with {completed.returncode}"
+            raise RuntimeError(str(detail)[-900:])
+        # Refresh winget/package-manager PATH changes after each install.
+        qemu, qemu_img = _qemu_paths()
+        adb = _adb_path()
     if not qemu or not qemu_img:
-        raise RuntimeError("Installer completed, but QEMU or qemu-img is not discoverable yet. Restart the desktop app or add the install folder to PATH.")
-    return {"installed": True, "already_present": False, "engine": engine, "qemu": qemu, "qemu_img": qemu_img, "adb": shutil.which("adb")}
-
+        raise RuntimeError("Installer completed, but QEMU or qemu-img is not discoverable yet. Restart MonkeyBot Desktop or add the QEMU install folder to PATH.")
+    if not adb:
+        raise RuntimeError("Android Platform-Tools installation completed, but adb is not discoverable. Add platform-tools to PATH and retry.")
+    return {
+        "installed": True,
+        "already_present": not commands,
+        "engine": engine,
+        "qemu": qemu,
+        "qemu_img": qemu_img,
+        "adb": adb,
+        "commands": commands,
+    }
 
 def provision_base(*, source_path: str | None = None, url: str | None = None, sha256: str) -> dict[str, Any]:
     if not isinstance(sha256, str) or not re.fullmatch(r"[a-fA-F0-9]{64}", sha256):
