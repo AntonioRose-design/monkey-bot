@@ -1178,7 +1178,7 @@ def monkey_emulator_create_group(payload: dict[str, Any]):
 @app.post('/api/monkey-emulator/instance/{instance_id}/group')
 def monkey_emulator_set_group(instance_id: str, payload: dict[str, Any]):
     group = str(payload.get("group") or "").strip()
-    if not instance_id or len(instance_id) > 100 or "/" in instance_id or "\\\\" in instance_id:
+    if not instance_id or len(instance_id) > 100 or "/" in instance_id or "\\" in instance_id:
         raise HTTPException(400, "A valid instance_id is required.")
     if not group or len(group) > 32:
         raise HTTPException(400, "A valid group is required.")
@@ -1187,14 +1187,14 @@ def monkey_emulator_set_group(instance_id: str, payload: dict[str, Any]):
 
 @app.post('/api/monkey-emulator/instance/{instance_id}/snapshot')
 def monkey_emulator_snapshot(instance_id: str):
-    if not instance_id or len(instance_id) > 100 or "/" in instance_id or "\\\\" in instance_id:
+    if not instance_id or len(instance_id) > 100 or "/" in instance_id or "\\" in instance_id:
         raise HTTPException(400, "A valid instance_id is required.")
     return _monkey_emulator_action("snapshot", instance_id, "--label", "manual", timeout=3600)
 
 
 @app.get('/api/monkey-emulator/instance/{instance_id}/snapshots')
 def monkey_emulator_snapshots(instance_id: str):
-    if not instance_id or len(instance_id) > 100 or "/" in instance_id or "\\\\" in instance_id:
+    if not instance_id or len(instance_id) > 100 or "/" in instance_id or "\\" in instance_id:
         raise HTTPException(400, "A valid instance_id is required.")
     return _monkey_emulator_cli("snapshots", instance_id, timeout=45)
 
@@ -1202,7 +1202,7 @@ def monkey_emulator_snapshots(instance_id: str):
 @app.post('/api/monkey-emulator/instance/{instance_id}/restore')
 def monkey_emulator_restore_snapshot(instance_id: str, payload: dict[str, Any]):
     snapshot_id = str(payload.get("snapshot_id") or "").strip()
-    if not instance_id or len(instance_id) > 100 or "/" in instance_id or "\\\\" in instance_id:
+    if not instance_id or len(instance_id) > 100 or "/" in instance_id or "\\" in instance_id:
         raise HTTPException(400, "A valid instance_id is required.")
     if not snapshot_id or len(snapshot_id) > 100 or "/" in snapshot_id or "\\\\" in snapshot_id:
         raise HTTPException(400, "A valid snapshot_id is required.")
@@ -1211,7 +1211,7 @@ def monkey_emulator_restore_snapshot(instance_id: str, payload: dict[str, Any]):
 
 @app.post('/api/monkey-emulator/instance/{instance_id}/settings')
 def monkey_emulator_instance_settings(instance_id: str, payload: dict[str, Any]):
-    if not instance_id or len(instance_id) > 100 or "/" in instance_id or "\\\\" in instance_id:
+    if not instance_id or len(instance_id) > 100 or "/" in instance_id or "\\" in instance_id:
         raise HTTPException(400, "A valid instance_id is required.")
     args: list[str] = [instance_id]
     boolean_flags = {
@@ -1236,7 +1236,7 @@ def monkey_emulator_instance_settings(instance_id: str, payload: dict[str, Any])
     geometry = payload.get("window_geometry")
     if geometry is not None:
         value = str(geometry).strip()
-        if len(value) > 64 or not re.fullmatch(r"\\d{3,4}x\\d{3,4}(?:[+-]\\d{1,5}){0,2}", value):
+        if len(value) > 64 or not re.fullmatch(r"\d{3,4}x\d{3,4}(?:[+-]\d{1,5}){0,2}", value):
             raise HTTPException(400, "window_geometry is invalid.")
         args.extend(["--window-geometry", value])
     display = payload.get("display_mode")
