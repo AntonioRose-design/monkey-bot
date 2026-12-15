@@ -11,9 +11,9 @@ cat > "$HOME/.local/share/applications/ant-legion-universe.desktop" <<EOF
 Type=Application
 Name=Ant Legion Universe
 Comment=All Universes • One Legion
-Exec=$PYTHON -m app.universe_desktop_launcher
-Path=$ROOT
-Icon=$ICON
+Exec="$PYTHON" -m app.universe_desktop_launcher
+Path="$ROOT"
+Icon="$ICON"
 Terminal=false
 Categories=Game;Utility;
 StartupNotify=true
