@@ -34,6 +34,12 @@ class MonkeyEmuDirectRuntimeTests(unittest.TestCase):
             self._instance(endpoint="127.0.0.1:5563")
         ))
         self.assertFalse(_supports_direct_adb_instance(
+            self._instance(endpoint=None)
+        ))
+        self.assertFalse(_supports_direct_adb_instance(
+            self._instance(status="offline")
+        ))
+        self.assertFalse(_supports_direct_adb_instance(
             self._instance(adb_port=0, endpoint=None)
         ))
         self.assertFalse(_supports_direct_adb_instance(
