@@ -195,6 +195,16 @@ def _find(instance_id: str) -> dict:
     for meta in (runtime_root() / "instances").glob("*/instance.json"):
         data = json.loads(meta.read_text(encoding="utf-8"))
         if data.get("id") == instance_id:
+            pidfile = meta.parent / "qemu.pid"
+            pid = int(pidfile.read_text()) if pidfile.exists() else None
+            running = False
+            if pid:
+                try:
+                    os.kill(pid, 0)
+                    running = True
+                except OSError:
+                    pass
+            data.update(running=running, pid=pid if running else None)
             return data
     raise KeyError("Unknown Ant Legion instance")
 
@@ -221,7 +231,7 @@ def list_instances() -> list[dict]:
             snapshots = meta.parent / ".snapshots"
             item["snapshot_count"] = sum(1 for p in snapshots.glob("*.qcow2")) if snapshots.is_dir() else 0
             item["state_label"] = ("Ant Legion Active" if item.get("game_foreground_verified") else "Booting") if running else "Stopped"
-            item.update(_process_metrics(pid) if running and pid else {"ram_mb": None, "cpu_percent": None})
+            item.update(_process_metrics(pid, item.get("started_at")) if running and pid else {"ram_mb": None, "cpu_percent": None})
             result.append(item)
         except (OSError, ValueError, KeyError, TypeError):
             continue
@@ -355,6 +365,18 @@ def launch_ant_legion(instance_id: str, timeout: int = 60) -> dict:
     return {"id": instance_id, "package": PACKAGE, "launched": True, "verified": False, "reason": "foreground_not_confirmed"}
 
 
+def _apply_instance_android_settings(item: dict) -> None:
+    if not item.get("running") or not item.get("boot_verified"):
+        return
+    serial = f"127.0.0.1:{int(item['adb_port'])}"
+    fps = int(item.get("eco_fps", 30)) if item.get("eco_mode") else 60
+    for setting in ("peak_refresh_rate", "min_refresh_rate"):
+        _adb(serial, "shell", "settings", "put", "system", setting, str(fps), timeout=8)
+    if item.get("mute_android_system", True):
+        for setting in ("volume_music", "volume_system", "volume_ring", "volume_notification", "volume_alarm"):
+            _adb(serial, "shell", "settings", "put", "system", setting, "0", timeout=8)
+
+
 def start(instance_id: str, boot_timeout: int | None = None, launch_game: bool = True) -> dict:
     item = _find(instance_id)
     if not Path(item["disk"]).is_file():
@@ -379,6 +401,7 @@ def start(instance_id: str, boot_timeout: int | None = None, launch_game: bool =
     result = {"id": instance_id, "pid": proc.pid, "accelerator": host_accelerator()[0], **boot}
     if not boot["boot_verified"]:
         return {**result, "runtime_verified": False, "instance_controls_enabled": False}
+    _apply_instance_android_settings(_find(instance_id))
     if launch_game:
         result["game"] = launch_ant_legion(instance_id)
     else:
@@ -1360,7 +1383,7 @@ def set_instance_group(instance_id: str, group: str) -> dict:
     return {"success": True, "id": instance_id, "group": value}
 
 
-def _process_metrics(pid: int | None) -> dict:
+def _process_metrics(pid: int | None, started_at: int | None = None) -> dict:
     if not pid:
         return {"ram_mb": None, "cpu_percent": None}
     try:
@@ -1371,23 +1394,51 @@ def _process_metrics(pid: int | None) -> dict:
     except Exception:
         pass
     if platform.system() == "Linux":
+        ram_mb = None
+        cpu_percent = None
         try:
             status = Path(f"/proc/{pid}/status").read_text(encoding="ascii")
             match = re.search(r"(?m)^VmRSS:\s+(\d+)\s+kB$", status)
             if match:
-                return {"ram_mb": round(int(match.group(1)) / 1024, 1), "cpu_percent": None}
-        except OSError:
+                ram_mb = round(int(match.group(1)) / 1024, 1)
+            stat = Path(f"/proc/{pid}/stat").read_text(encoding="ascii")
+            fields = stat[stat.rfind(")") + 2:].split()
+            ticks = int(fields[11]) + int(fields[12])
+            start_ticks = int(fields[19])
+            hz = int(os.sysconf("SC_CLK_TCK"))
+            boot_line = next(line for line in Path("/proc/stat").read_text(encoding="ascii").splitlines()
+                             if line.startswith("btime "))
+            boot_time = int(boot_line.split()[1])
+            elapsed = max(1.0, time.time() - (boot_time + start_ticks / hz))
+            cpu_seconds = ticks / hz
+            cpu_percent = round(cpu_seconds / elapsed / max(1, os.cpu_count() or 1) * 100, 1)
+        except (OSError, ValueError, IndexError, StopIteration, AttributeError):
             pass
+        return {"ram_mb": ram_mb, "cpu_percent": cpu_percent}
     if platform.system() == "Windows":
+        ram_mb = None
+        cpu_percent = None
         try:
             result = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
                                     capture_output=True, text=True, timeout=5, check=False)
             match = re.search(r'"([\d,]+) K"', result.stdout or "")
             if match:
-                return {"ram_mb": round(int(match.group(1).replace(",", "")) / 1024, 1),
-                        "cpu_percent": None}
+                ram_mb = round(int(match.group(1).replace(",", "")) / 1024, 1)
         except (OSError, subprocess.TimeoutExpired):
             pass
+        try:
+            started = float(started_at or time.time())
+            query = ("$p=Get-Process -Id " + str(int(pid)) +
+                     " -ErrorAction Stop; [Console]::Write($p.CPU)")
+            result = subprocess.run(["powershell.exe", "-NoProfile", "-Command", query],
+                                    capture_output=True, text=True, timeout=5, check=False)
+            elapsed = max(1.0, time.time() - started)
+            if result.returncode == 0:
+                cpu_seconds = float((result.stdout or "").strip())
+                cpu_percent = round(cpu_seconds / elapsed / max(1, os.cpu_count() or 1) * 100, 1)
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            pass
+        return {"ram_mb": ram_mb, "cpu_percent": cpu_percent}
     return {"ram_mb": None, "cpu_percent": None}
 
 
@@ -1422,17 +1473,9 @@ def update_instance_settings(instance_id: str, *, eco_mode=None, eco_fps=None,
             raise ValueError("Unsupported display mode.")
         item["display_mode"] = display_mode
     _write_record(item)
-    applied = False
-    if item.get("running") and item.get("boot_verified"):
-        serial = f"127.0.0.1:{item['adb_port']}"
-        if item.get("eco_mode"):
-            fps = int(item.get("eco_fps", 30))
-            for setting in ("peak_refresh_rate", "min_refresh_rate"):
-                _adb(serial, "shell", "settings", "put", "system", setting, str(fps), timeout=8)
-        if item.get("mute_android_system", True):
-            for setting in ("volume_music", "volume_system", "volume_ring", "volume_notification", "volume_alarm"):
-                _adb(serial, "shell", "settings", "put", "system", setting, "0", timeout=8)
-        applied = True
+    applied = bool(item.get("running") and item.get("boot_verified"))
+    if applied:
+        _apply_instance_android_settings(item)
     return {"success": True, "id": instance_id, "settings": {
         "eco_mode": bool(item.get("eco_mode")), "eco_fps": int(item.get("eco_fps", 30)),
         "mute_android_system": bool(item.get("mute_android_system", True)),
@@ -1499,7 +1542,7 @@ def restore_instance_snapshot(instance_id: str, snapshot_id: str) -> dict:
 
 def instance_manager_status() -> dict:
     settings = multiplayer_settings()
-    rows = list_instances()
+    rows = status().get("instances") or []
     return {"groups": settings["groups"], "instances": rows, "settings": settings,
             "counts": {"total": len(rows), "running": sum(bool(x.get("running")) for x in rows),
                        "active": sum(x.get("state_label") == "Ant Legion Active" for x in rows)}}
