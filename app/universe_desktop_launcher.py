@@ -97,8 +97,7 @@ def _run_windows() -> int:
         raise RuntimeError("Install pywebview and the Microsoft Edge WebView2 Runtime.") from exc
     window = webview.create_window(TITLE, html=SPLASH_HTML, width=1440, height=940,
                                    min_size=(980, 680), frameless=True, easy_drag=True,
-                                   background_color="#090b10", text_select=True,
-                                   icon=str(ROOT / "assets" / "universe_icon.ico"))
+                                   background_color="#090b10", text_select=True)
     def progress_worker():
         start = time.monotonic()
         ready = _health_ready()
@@ -111,6 +110,11 @@ def _run_windows() -> int:
         time.sleep(max(0, 2.4 - (time.monotonic()-start)))
         window.load_url(UNIVERSE_URL)
     def on_shown():
+        try:
+            from .desktop_launcher import _apply_windows_window_icon
+            _apply_windows_window_icon(ROOT / "assets" / "universe_icon.ico")
+        except Exception:
+            logging.exception("Could not apply the native Universe icon.")
         threading.Thread(target=progress_worker, name="universe-startup", daemon=True).start()
     window.events.shown += on_shown
     try:
