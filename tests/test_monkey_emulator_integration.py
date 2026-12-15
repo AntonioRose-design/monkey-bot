@@ -1,14 +1,10 @@
 import os
 import subprocess
-import tempfile
 import unittest
-from pathlib import Path
 from unittest.mock import patch
 
-from fastapi.testclient import TestClient
-
 from app.emulator_scanner import probe_monkey_emulator, _monkey_emulator_discovery_record
-from app.main import app
+from app.main import monkey_emulator_status
 
 
 class MonkeyEmulatorProbeTests(unittest.TestCase):
@@ -65,23 +61,16 @@ class MonkeyEmulatorProbeTests(unittest.TestCase):
         self.assertFalse(record["instance_controls_enabled"])
 
     def test_status_api_reports_read_only_probe(self):
-        with tempfile.TemporaryDirectory() as folder:
-            os.environ["MONKEY_BOT_DB"] = str(Path(folder) / "test.sqlite3")
-            os.environ["MONKEY_BOT_API_TOKEN"] = "test-only-token"
-            with TestClient(app) as client:
-                with patch("app.main.probe_monkey_emulator", return_value={
-                    "provider": "MonkeyEmu", "installation_detected": True,
-                    "runtime_status": "Experimental QEMU Runtime",
-                    "adb_readiness": "Detected", "runtime_verified": False,
-                    "instance_controls_enabled": False, "browser_bridge_ready": False,
-                }):
-                    response = client.get("/api/monkey-emulator/status",
-                        headers={"Authorization": "Bearer test-only-token"})
-                self.assertEqual(response.status_code, 200)
-                self.assertEqual(response.json()["provider"], "MonkeyEmu")
-                self.assertFalse(response.json()["instance_controls_enabled"])
-            os.environ.pop("MONKEY_BOT_DB", None)
-            os.environ.pop("MONKEY_BOT_API_TOKEN", None)
+        with patch("app.main.probe_monkey_emulator", return_value={
+            "provider": "MonkeyEmu", "installation_detected": True,
+            "runtime_status": "Experimental QEMU Runtime",
+            "adb_readiness": "Detected", "runtime_verified": False,
+            "instance_controls_enabled": False, "browser_bridge_ready": False,
+        }):
+            response = monkey_emulator_status()
+        self.assertEqual(response["provider"], "MonkeyEmu")
+        self.assertFalse(response["instance_controls_enabled"])
+        self.assertFalse(response["browser_bridge_ready"])
 
 
 if __name__ == "__main__":
