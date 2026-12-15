@@ -372,9 +372,26 @@ def _apply_instance_android_settings(item: dict) -> None:
     fps = int(item.get("eco_fps", 30)) if item.get("eco_mode") else 60
     for setting in ("peak_refresh_rate", "min_refresh_rate"):
         _adb(serial, "shell", "settings", "put", "system", setting, str(fps), timeout=8)
+    volume_settings = ("volume_music", "volume_system", "volume_ring", "volume_notification", "volume_alarm")
     if item.get("mute_android_system", True):
-        for setting in ("volume_music", "volume_system", "volume_ring", "volume_notification", "volume_alarm"):
+        saved = item.get("pre_mute_system_volumes")
+        if not isinstance(saved, dict):
+            saved = {}
+            for setting in volume_settings:
+                current = _adb(serial, "shell", "settings", "get", "system", setting, timeout=8)
+                raw = (current.stdout or "").strip()
+                saved[setting] = raw if raw.isdigit() else "5"
+            item["pre_mute_system_volumes"] = saved
+            _write_record(item)
+        for setting in volume_settings:
             _adb(serial, "shell", "settings", "put", "system", setting, "0", timeout=8)
+    else:
+        saved = item.pop("pre_mute_system_volumes", {})
+        for setting in volume_settings:
+            value = str(saved.get(setting, "5")) if isinstance(saved, dict) else "5"
+            _adb(serial, "shell", "settings", "put", "system", setting, value, timeout=8)
+        if saved:
+            _write_record(item)
 
 
 def start(instance_id: str, boot_timeout: int | None = None, launch_game: bool = True) -> dict:
@@ -1389,8 +1406,11 @@ def _process_metrics(pid: int | None, started_at: int | None = None) -> dict:
     try:
         import psutil
         proc = psutil.Process(pid)
+        cpu_times = proc.cpu_times()
+        elapsed = max(1.0, time.time() - float(started_at or time.time()))
+        cpu_seconds = float(cpu_times.user) + float(cpu_times.system)
         return {"ram_mb": round(proc.memory_info().rss / (1024 * 1024), 1),
-                "cpu_percent": round(proc.cpu_percent(interval=0.0), 1)}
+                "cpu_percent": round(cpu_seconds / elapsed / max(1, os.cpu_count() or 1) * 100, 1)}
     except Exception:
         pass
     if platform.system() == "Linux":
