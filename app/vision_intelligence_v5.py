@@ -47,14 +47,46 @@ def detect_ant_legion_update_required(instance_id: str) -> dict[str, Any]:
     instance_id = str(instance_id or "").strip()
     if not instance_id or len(instance_id) > 128 or "/" in instance_id or chr(92) in instance_id:
         raise ValueError("A valid Monkey Emulator instance id is required.")
+
+    adb_path = None
+    serial = ""
+    raw = b""
+    capture_error = None
     try:
         from .ui_brain import _capture_instance, _screen_from_bytes, _ocr_scan
-        _adb_path, serial, raw = _capture_instance(instance_id)
+        try:
+            # Reuse the established capture helper for supported LDPlayer records.
+            adb_path, serial, raw = _capture_instance(instance_id)
+        except Exception as ldplayer_error:
+            capture_error = ldplayer_error
+            # Monkey Emulator guests are QEMU instances, not rows owned by
+            # the LDPlayer-only UI Brain helper. Capture their localhost ADB
+            # serial directly from the verified MonkeyEmu host probe.
+            import shutil
+            from .emulator_scanner import probe_monkey_emulator
+            status = probe_monkey_emulator()
+            guest = next((row for row in (status.get("instances") or [])
+                          if str(row.get("id") or "") == instance_id), None)
+            if not guest or not guest.get("adb_port"):
+                raise RuntimeError("The selected Monkey Emulator guest has no verified ADB port.") from ldplayer_error
+            adb_path = str(status.get("adb_path") or shutil.which("adb") or "").strip()
+            if not adb_path:
+                raise RuntimeError("MonkeyBot could not resolve its existing ADB executable.") from ldplayer_error
+            serial = str(guest.get("adb_serial") or f"127.0.0.1:{int(guest['adb_port'])}")
+            from .process_utils import run_hidden
+            captured = run_hidden(
+                [adb_path, "-s", serial, "exec-out", "screencap", "-p"],
+                capture_output=True, timeout=15, check=False,
+            )
+            if captured.returncode != 0 or not captured.stdout:
+                raise RuntimeError("ADB could not capture the Monkey Emulator guest screen.") from ldplayer_error
+            raw = captured.stdout
         image = _screen_from_bytes(raw).convert("RGB")
         regions, screen_text, ocr_status = _ocr_scan(image)
     except Exception as exc:
         return {"detected": False, "instance_id": instance_id,
                 "reason": "vision_capture_unavailable", "error": str(exc)[:240]}
+
     labels = [str(item.get("label") or "") for item in (regions or []) if isinstance(item, dict)]
     observed_text = " ".join([str(screen_text or ""), *labels])
     patterns = (

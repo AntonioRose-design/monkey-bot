@@ -109,3 +109,31 @@ def test_detect_ant_legion_update_required_reports_capture_failure(monkeypatch):
     result = v5.detect_ant_legion_update_required("emu-1")
     assert result["detected"] is False
     assert result["reason"] == "vision_capture_unavailable"
+
+
+def test_detect_ant_legion_update_required_captures_monkey_emulator_guest_via_adb(monkeypatch):
+    import sys
+    import types
+    fake = types.ModuleType("app.ui_brain")
+    fake._capture_instance = lambda instance_id: (_ for _ in ()).throw(RuntimeError("not an LDPlayer row"))
+    fake._screen_from_bytes = lambda raw: types.SimpleNamespace(convert=lambda mode: "image")
+    fake._ocr_scan = lambda image: ([{"label": "UPDATE REQUIRED"}], "", "ready")
+    monkeypatch.setitem(sys.modules, "app.ui_brain", fake)
+
+    from app import emulator_scanner, process_utils
+    monkeypatch.setattr(emulator_scanner, "probe_monkey_emulator", lambda: {
+        "adb_path": "/usr/bin/adb",
+        "instances": [{"id": "emu-1", "adb_port": 5555, "adb_serial": "127.0.0.1:5555"}],
+    })
+    captured = {}
+    def fake_run(argv, **kwargs):
+        captured["argv"] = argv
+        return types.SimpleNamespace(returncode=0, stdout=b"frame")
+    monkeypatch.setattr(process_utils, "run_hidden", fake_run)
+
+    result = v5.detect_ant_legion_update_required("emu-1")
+    assert result["detected"] is True
+    assert result["serial"] == "127.0.0.1:5555"
+    assert captured["argv"] == [
+        "/usr/bin/adb", "-s", "127.0.0.1:5555", "exec-out", "screencap", "-p"
+    ]
