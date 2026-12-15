@@ -20,7 +20,7 @@ class MonkeyEmulatorProbeTests(unittest.TestCase):
             }.get(name)
         with patch("app.emulator_scanner.WINDOWS_ONLY", False), \
              patch("app.emulator_scanner.shutil.which", side_effect=which), \
-             patch.dict(os.environ, {"MONKEY_EMULATOR_HOME": ""}, clear=False):
+             patch.dict(os.environ, {"MONKEY_EMULATOR_HOME": "", "MONKEY_EMULATOR_ADB_PORT": ""}, clear=False):
             result = probe_monkey_emulator()
         self.assertTrue(result["installation_detected"])
         self.assertTrue(result["qemu_available"])
@@ -39,7 +39,8 @@ class MonkeyEmulatorProbeTests(unittest.TestCase):
         with patch("app.emulator_scanner.WINDOWS_ONLY", False), \
              patch("app.emulator_scanner.shutil.which", side_effect=which), \
              patch("app.emulator_scanner._run", return_value="List of devices attached\n127.0.0.1:5555 device product:android\n"), \
-             patch("app.emulator_scanner.run_hidden", return_value=subprocess.CompletedProcess([], 0, "1", "")):
+             patch("app.emulator_scanner.run_hidden", return_value=subprocess.CompletedProcess([], 0, "1", "")), \\
+             patch.dict(os.environ, {"MONKEY_EMULATOR_ADB_PORT": "5555"}, clear=False):
             result = probe_monkey_emulator()
         self.assertEqual(result["adb_readiness"], "Android Boot Verified")
         self.assertTrue(result["android_boot_verified"])
