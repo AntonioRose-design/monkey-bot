@@ -64,18 +64,18 @@ class MonkeyEmulatorProbeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             os.environ["MONKEY_BOT_DB"] = str(Path(folder) / "test.sqlite3")
             os.environ["MONKEY_BOT_API_TOKEN"] = "test-only-token"
-            client = TestClient(app)
-            with patch("app.main.probe_monkey_emulator", return_value={
-                "provider": "MonkeyEmu", "installation_detected": True,
-                "runtime_status": "Experimental QEMU Runtime",
-                "adb_readiness": "Detected", "runtime_verified": False,
-                "instance_controls_enabled": False, "browser_bridge_ready": False,
-            }):
-                response = client.get("/api/monkey-emulator/status",
-                    headers={"Authorization": "Bearer test-only-token"})
-            self.assertEqual(response.status_code, 200)
-            self.assertEqual(response.json()["provider"], "MonkeyEmu")
-            self.assertFalse(response.json()["instance_controls_enabled"])
+            with TestClient(app) as client:
+                with patch("app.main.probe_monkey_emulator", return_value={
+                    "provider": "MonkeyEmu", "installation_detected": True,
+                    "runtime_status": "Experimental QEMU Runtime",
+                    "adb_readiness": "Detected", "runtime_verified": False,
+                    "instance_controls_enabled": False, "browser_bridge_ready": False,
+                }):
+                    response = client.get("/api/monkey-emulator/status",
+                        headers={"Authorization": "Bearer test-only-token"})
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()["provider"], "MonkeyEmu")
+                self.assertFalse(response.json()["instance_controls_enabled"])
             os.environ.pop("MONKEY_BOT_DB", None)
             os.environ.pop("MONKEY_BOT_API_TOKEN", None)
 
