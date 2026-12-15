@@ -128,7 +128,7 @@ def create(name: str, adb_port: int = 5555, vnc_port: int | None = None,
         record = {
             "id": folder.name, "name": name.strip(), "disk": str(overlay),
             "adb_port": adb_port, "vnc_port": vnc_port,
-            "display_mode": display_mode or "auto", "created_at": int(time.time()),
+            "display_mode": display_mode or "auto", "group": "Mains", "created_at": int(time.time()),
             "boot_verified": False, "game_foreground_verified": False,
             "runtime_verified": False,
         }
@@ -155,12 +155,15 @@ def clone(instance_id: str, name: str, adb_port: int = 5556,
     folder.mkdir(mode=0o700)
     overlay = folder / "ant-legion.qcow2"
     try:
-        _run([qemu_img_binary(), "create", "-f", "qcow2", "-F", "qcow2", "-b", source["disk"], str(overlay)])
+        if source.get("running"):
+            raise RuntimeError("Stop the source instance before cloning so the new nest receives a consistent independent disk copy.")
+        _run([qemu_img_binary(), "convert", "-p", "-O", "qcow2", str(source["disk"]), str(overlay)], 1800)
+        _run([qemu_img_binary(), "check", str(overlay)], 900)
         record = {
             "id": folder.name, "name": name.strip() or source["name"] + " clone",
             "disk": str(overlay), "adb_port": adb_port, "vnc_port": vnc_port,
             "display_mode": display_mode or source.get("display_mode", "auto"),
-            "created_at": int(time.time()), "parent": source["id"],
+            "group": source.get("group", "Mains"), "created_at": int(time.time()), "parent": source["id"],
             "boot_verified": False, "game_foreground_verified": False,
             "runtime_verified": False,
         }
@@ -192,6 +195,16 @@ def _find(instance_id: str) -> dict:
     for meta in (runtime_root() / "instances").glob("*/instance.json"):
         data = json.loads(meta.read_text(encoding="utf-8"))
         if data.get("id") == instance_id:
+            pidfile = meta.parent / "qemu.pid"
+            pid = int(pidfile.read_text()) if pidfile.exists() else None
+            running = False
+            if pid:
+                try:
+                    os.kill(pid, 0)
+                    running = True
+                except OSError:
+                    pass
+            data.update(running=running, pid=pid if running else None)
             return data
     raise KeyError("Unknown Ant Legion instance")
 
@@ -211,6 +224,14 @@ def list_instances() -> list[dict]:
                 except OSError:
                     pass
             item.update(running=running, pid=pid if running else None)
+            item.setdefault("group", "Mains")
+            item.setdefault("eco_mode", False)
+            item.setdefault("eco_fps", 30)
+            item.setdefault("mute_android_system", True)
+            snapshots = meta.parent / ".snapshots"
+            item["snapshot_count"] = sum(1 for p in snapshots.glob("*.qcow2")) if snapshots.is_dir() else 0
+            item["state_label"] = ("Ant Legion Active" if item.get("game_foreground_verified") else "Booting") if running else "Stopped"
+            item.update(_process_metrics(pid, item.get("started_at")) if running and pid else {"ram_mb": None, "cpu_percent": None})
             result.append(item)
         except (OSError, ValueError, KeyError, TypeError):
             continue
@@ -344,6 +365,35 @@ def launch_ant_legion(instance_id: str, timeout: int = 60) -> dict:
     return {"id": instance_id, "package": PACKAGE, "launched": True, "verified": False, "reason": "foreground_not_confirmed"}
 
 
+def _apply_instance_android_settings(item: dict) -> None:
+    if not item.get("running") or not item.get("boot_verified"):
+        return
+    serial = f"127.0.0.1:{int(item['adb_port'])}"
+    fps = int(item.get("eco_fps", 30)) if item.get("eco_mode") else 60
+    for setting in ("peak_refresh_rate", "min_refresh_rate"):
+        _adb(serial, "shell", "settings", "put", "system", setting, str(fps), timeout=8)
+    volume_settings = ("volume_music", "volume_system", "volume_ring", "volume_notification", "volume_alarm")
+    if item.get("mute_android_system", True):
+        saved = item.get("pre_mute_system_volumes")
+        if not isinstance(saved, dict):
+            saved = {}
+            for setting in volume_settings:
+                current = _adb(serial, "shell", "settings", "get", "system", setting, timeout=8)
+                raw = (current.stdout or "").strip()
+                saved[setting] = raw if raw.isdigit() else "5"
+            item["pre_mute_system_volumes"] = saved
+            _write_record(item)
+        for setting in volume_settings:
+            _adb(serial, "shell", "settings", "put", "system", setting, "0", timeout=8)
+    else:
+        saved = item.pop("pre_mute_system_volumes", {})
+        for setting in volume_settings:
+            value = str(saved.get(setting, "5")) if isinstance(saved, dict) else "5"
+            _adb(serial, "shell", "settings", "put", "system", setting, value, timeout=8)
+        if saved:
+            _write_record(item)
+
+
 def start(instance_id: str, boot_timeout: int | None = None, launch_game: bool = True) -> dict:
     item = _find(instance_id)
     if not Path(item["disk"]).is_file():
@@ -368,6 +418,7 @@ def start(instance_id: str, boot_timeout: int | None = None, launch_game: bool =
     result = {"id": instance_id, "pid": proc.pid, "accelerator": host_accelerator()[0], **boot}
     if not boot["boot_verified"]:
         return {**result, "runtime_verified": False, "instance_controls_enabled": False}
+    _apply_instance_android_settings(_find(instance_id))
     if launch_game:
         result["game"] = launch_ant_legion(instance_id)
     else:
@@ -1079,6 +1130,10 @@ def _apply_game_update_unlocked(package: dict) -> dict:
             if original[item["id"]]["running"]:
                 stop(item["id"])
                 stopped.append(item["id"])
+        # Each writable instance overlay is backed up before patching the shared
+        # base. This is in addition to the transactional shared-base rollback.
+        for item in instances:
+            snapshot_instance(item["id"], "auto-pre-update")
         temp_base.unlink(missing_ok=True)
         _run([qemu_img_binary(), "convert", "-p", "-O", "qcow2", str(base), str(temp_base)], 3600)
         if not temp_base.is_file() or temp_base.stat().st_size < 1024 * 1024:
@@ -1288,6 +1343,229 @@ def install_apk(instance_id: str, apk: str) -> dict:
             "version_code": installed["version_code"], "version_name": installed.get("version_name"),
             "split_apk_count": len(bundle["apk_paths"]), "obb_count": len(bundle.get("obb_paths") or [])}
 
+
+
+
+# ---- Monkey MultiPlayer instance organization, resource policies and backups ----
+
+def _multiplayer_config_path() -> Path:
+    return runtime_root() / "multiplayer.json"
+
+
+def multiplayer_settings() -> dict:
+    path = _multiplayer_config_path()
+    defaults = {"groups": ["Mains", "New Farms", "Events"], "remember_window": True,
+                "window_geometry": "1150x760+80+80", "sort_by": "name"}
+    if not path.is_file():
+        return defaults
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(saved, dict):
+            groups = saved.get("groups")
+            if isinstance(groups, list):
+                defaults["groups"] = list(dict.fromkeys(
+                    str(x).strip() for x in groups if str(x).strip()
+                )) or ["Mains"]
+            defaults.update({k: v for k, v in saved.items() if k != "groups"})
+    except (OSError, ValueError, TypeError):
+        pass
+    return defaults
+
+
+def _save_multiplayer_settings(settings: dict) -> dict:
+    path = _multiplayer_config_path()
+    _write_json_atomic(path, settings)
+    return settings
+
+
+def create_group(name: str) -> dict:
+    value = str(name or "").strip()
+    if not value or len(value) > 32 or any(ord(ch) < 32 for ch in value):
+        raise ValueError("Group names must contain 1–32 printable characters.")
+    settings = multiplayer_settings()
+    if value.casefold() not in {x.casefold() for x in settings["groups"]}:
+        settings["groups"].append(value)
+        _save_multiplayer_settings(settings)
+    return {"success": True, "group": value, "groups": settings["groups"]}
+
+
+def set_instance_group(instance_id: str, group: str) -> dict:
+    value = str(group or "").strip()
+    settings = multiplayer_settings()
+    if value not in settings["groups"]:
+        raise ValueError("Create the instance group before assigning it.")
+    item = _find(instance_id)
+    item["group"] = value
+    _write_record(item)
+    return {"success": True, "id": instance_id, "group": value}
+
+
+def _process_metrics(pid: int | None, started_at: int | None = None) -> dict:
+    if not pid:
+        return {"ram_mb": None, "cpu_percent": None}
+    try:
+        import psutil
+        proc = psutil.Process(pid)
+        cpu_times = proc.cpu_times()
+        elapsed = max(1.0, time.time() - float(started_at or time.time()))
+        cpu_seconds = float(cpu_times.user) + float(cpu_times.system)
+        return {"ram_mb": round(proc.memory_info().rss / (1024 * 1024), 1),
+                "cpu_percent": round(cpu_seconds / elapsed / max(1, os.cpu_count() or 1) * 100, 1)}
+    except Exception:
+        pass
+    if platform.system() == "Linux":
+        ram_mb = None
+        cpu_percent = None
+        try:
+            status = Path(f"/proc/{pid}/status").read_text(encoding="ascii")
+            match = re.search(r"(?m)^VmRSS:\s+(\d+)\s+kB$", status)
+            if match:
+                ram_mb = round(int(match.group(1)) / 1024, 1)
+            stat = Path(f"/proc/{pid}/stat").read_text(encoding="ascii")
+            fields = stat[stat.rfind(")") + 2:].split()
+            ticks = int(fields[11]) + int(fields[12])
+            start_ticks = int(fields[19])
+            hz = int(os.sysconf("SC_CLK_TCK"))
+            boot_line = next(line for line in Path("/proc/stat").read_text(encoding="ascii").splitlines()
+                             if line.startswith("btime "))
+            boot_time = int(boot_line.split()[1])
+            elapsed = max(1.0, time.time() - (boot_time + start_ticks / hz))
+            cpu_seconds = ticks / hz
+            cpu_percent = round(cpu_seconds / elapsed / max(1, os.cpu_count() or 1) * 100, 1)
+        except (OSError, ValueError, IndexError, StopIteration, AttributeError):
+            pass
+        return {"ram_mb": ram_mb, "cpu_percent": cpu_percent}
+    if platform.system() == "Windows":
+        ram_mb = None
+        cpu_percent = None
+        try:
+            result = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+                                    capture_output=True, text=True, timeout=5, check=False)
+            match = re.search(r'"([\d,]+) K"', result.stdout or "")
+            if match:
+                ram_mb = round(int(match.group(1).replace(",", "")) / 1024, 1)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        try:
+            started = float(started_at or time.time())
+            query = ("$p=Get-Process -Id " + str(int(pid)) +
+                     " -ErrorAction Stop; [Console]::Write($p.CPU)")
+            result = subprocess.run(["powershell.exe", "-NoProfile", "-Command", query],
+                                    capture_output=True, text=True, timeout=5, check=False)
+            elapsed = max(1.0, time.time() - started)
+            if result.returncode == 0:
+                cpu_seconds = float((result.stdout or "").strip())
+                cpu_percent = round(cpu_seconds / elapsed / max(1, os.cpu_count() or 1) * 100, 1)
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            pass
+        return {"ram_mb": ram_mb, "cpu_percent": cpu_percent}
+    return {"ram_mb": None, "cpu_percent": None}
+
+
+def update_instance_settings(instance_id: str, *, eco_mode=None, eco_fps=None,
+                             mute_android_system=None, remember_window=None,
+                             window_geometry=None, display_mode=None) -> dict:
+    item = _find(instance_id)
+    if eco_mode is not None:
+        if type(eco_mode) is not bool:
+            raise ValueError("eco_mode must be a boolean.")
+        item["eco_mode"] = eco_mode
+    if eco_fps is not None:
+        fps = int(eco_fps)
+        if not 10 <= fps <= 50:
+            raise ValueError("Eco FPS must be between 10 and 50.")
+        item["eco_fps"] = fps
+    if mute_android_system is not None:
+        if type(mute_android_system) is not bool:
+            raise ValueError("mute_android_system must be a boolean.")
+        item["mute_android_system"] = mute_android_system
+    if remember_window is not None:
+        if type(remember_window) is not bool:
+            raise ValueError("remember_window must be a boolean.")
+        item["remember_window"] = remember_window
+    if window_geometry is not None:
+        value = str(window_geometry).strip()
+        if len(value) > 64 or not re.fullmatch(r"\d{3,4}x\d{3,4}(?:[+-]\d{1,5}){0,2}", value):
+            raise ValueError("Window geometry is invalid.")
+        item["window_geometry"] = value
+    if display_mode is not None:
+        if display_mode not in {"auto", "gtk", "sdl", "vnc", "none"}:
+            raise ValueError("Unsupported display mode.")
+        item["display_mode"] = display_mode
+    _write_record(item)
+    applied = bool(item.get("running") and item.get("boot_verified"))
+    if applied:
+        _apply_instance_android_settings(item)
+    return {"success": True, "id": instance_id, "settings": {
+        "eco_mode": bool(item.get("eco_mode")), "eco_fps": int(item.get("eco_fps", 30)),
+        "mute_android_system": bool(item.get("mute_android_system", True)),
+        "remember_window": bool(item.get("remember_window", True)),
+        "window_geometry": item.get("window_geometry"), "display_mode": item.get("display_mode", "auto")
+    }, "applied_to_running_guest": applied}
+
+
+def instance_snapshots(instance_id: str) -> list[dict]:
+    item = _find(instance_id)
+    folder = Path(item["disk"]).parent / ".snapshots"
+    result = []
+    if folder.is_dir():
+        for path in sorted(folder.glob("*.qcow2"), key=lambda p: p.stat().st_mtime, reverse=True):
+            result.append({"id": path.stem, "path": str(path), "size_bytes": path.stat().st_size,
+                           "created_at": int(path.stat().st_mtime)})
+    return result
+
+
+def snapshot_instance(instance_id: str, label: str = "manual") -> dict:
+    item = _find(instance_id)
+    if item.get("running"):
+        raise RuntimeError("Stop the instance before creating a consistent snapshot backup.")
+    disk = Path(item["disk"]).resolve(strict=True)
+    if not disk.is_file():
+        raise FileNotFoundError("Instance disk is missing.")
+    folder = disk.parent / ".snapshots"
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    safe_label = re.sub(r"[^A-Za-z0-9_-]+", "-", str(label or "manual")).strip("-")[:24] or "manual"
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    backup = folder / f"{safe_label}-{stamp}-{uuid.uuid4().hex[:6]}.qcow2"
+    try:
+        _run([qemu_img_binary(), "convert", "-p", "-O", "qcow2", str(disk), str(backup)], 3600)
+        _run([qemu_img_binary(), "check", str(backup)], 900)
+        if not backup.is_file() or backup.stat().st_size < 1024 * 1024:
+            raise RuntimeError("Snapshot backup is incomplete.")
+        return {"success": True, "id": backup.stem, "path": str(backup),
+                "size_bytes": backup.stat().st_size, "automatic": safe_label.startswith("auto")}
+    except BaseException:
+        backup.unlink(missing_ok=True)
+        raise
+
+
+def restore_instance_snapshot(instance_id: str, snapshot_id: str) -> dict:
+    item = _find(instance_id)
+    if item.get("running"):
+        raise RuntimeError("Stop the instance before restoring a snapshot.")
+    folder = Path(item["disk"]).parent / ".snapshots"
+    candidate = (folder / (str(snapshot_id) + ".qcow2")).resolve()
+    if candidate.parent != folder.resolve() or not candidate.is_file():
+        raise FileNotFoundError("Snapshot was not found for this instance.")
+    safety = snapshot_instance(instance_id, "pre-restore")
+    disk = Path(item["disk"])
+    temporary = disk.with_name(disk.name + ".restore-tmp.qcow2")
+    try:
+        _run([qemu_img_binary(), "convert", "-p", "-O", "qcow2", str(candidate), str(temporary)], 3600)
+        _run([qemu_img_binary(), "check", str(temporary)], 900)
+        os.replace(temporary, disk)
+        return {"success": True, "id": instance_id, "restored_snapshot": candidate.stem,
+                "safety_backup": safety["path"]}
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def instance_manager_status() -> dict:
+    settings = multiplayer_settings()
+    rows = status().get("instances") or []
+    return {"groups": settings["groups"], "instances": rows, "settings": settings,
+            "counts": {"total": len(rows), "running": sum(bool(x.get("running")) for x in rows),
+                       "active": sum(x.get("state_label") == "Ant Legion Active" for x in rows)}}
 
 def status() -> dict:
     qemu = shutil.which(qemu_binary()) or (qemu_binary() if Path(qemu_binary()).is_file() else None)

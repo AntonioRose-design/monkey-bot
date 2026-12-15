@@ -74,13 +74,15 @@ def main(argv=None):
     source = p.add_mutually_exclusive_group(required=True)
     source.add_argument("--import", dest="source_path")
     source.add_argument("--url")
-    p.add_argument("--sha256", required=True)
+    p.add_argument("--sha256")
+    p.add_argument("--manifest-url")
 
     sub.add_parser("install-qemu")
     p = sub.add_parser("bootstrap")
     p.add_argument("--image")
     p.add_argument("--sha256")
     p.add_argument("--url")
+    p.add_argument("--manifest-url")
 
     p = sub.add_parser("launch")
     p.add_argument("--name", default="MonkeyEmu-01")
@@ -90,6 +92,28 @@ def main(argv=None):
     p.add_argument("--boot-timeout", type=int, default=240)
 
     sub.add_parser("status")
+    p = sub.add_parser("instance-manager-status")
+    p = sub.add_parser("create-group")
+    p.add_argument("name")
+    p = sub.add_parser("set-group")
+    p.add_argument("instance_id")
+    p.add_argument("group")
+    p = sub.add_parser("snapshot")
+    p.add_argument("instance_id")
+    p.add_argument("--label", default="manual")
+    p = sub.add_parser("snapshots")
+    p.add_argument("instance_id")
+    p = sub.add_parser("restore-snapshot")
+    p.add_argument("instance_id")
+    p.add_argument("snapshot_id")
+    p = sub.add_parser("configure")
+    p.add_argument("instance_id")
+    p.add_argument("--eco-mode", choices=("true", "false"))
+    p.add_argument("--eco-fps", type=int)
+    p.add_argument("--mute-android-system", choices=("true", "false"))
+    p.add_argument("--remember-window", choices=("true", "false"))
+    p.add_argument("--window-geometry")
+    p.add_argument("--display", choices=("auto", "gtk", "sdl", "vnc", "none"))
     sub.add_parser("setup-guide")
     args = parser.parse_args(argv)
 
@@ -97,17 +121,15 @@ def main(argv=None):
         if args.command == "install-qemu":
             result = bootstrap.install_qemu()
         elif args.command == "fetch-base-image":
-            result = bootstrap.import_base(args.source_path, args.sha256) if args.source_path else bootstrap.fetch_base(args.url, args.sha256)
+            result = bootstrap.import_base(args.source_path, args.sha256) if args.source_path else bootstrap.fetch_base(args.url, args.sha256, manifest_url=args.manifest_url)
         elif args.command == "bootstrap":
             host = bootstrap.status()
             if not host["qemu"] or not host["qemu_img"]:
                 host = bootstrap.install_qemu()
             if args.image:
-                if not args.sha256: raise ValueError("--sha256 is required with --image")
                 image = bootstrap.import_base(args.image, args.sha256)
             elif args.url:
-                if not args.sha256: raise ValueError("--sha256 is required with --url")
-                image = bootstrap.fetch_base(args.url, args.sha256)
+                image = bootstrap.fetch_base(args.url, args.sha256, manifest_url=args.manifest_url if hasattr(args, "manifest_url") else None)
             else:
                 image = bootstrap.status()
             result = {"host": host, "image": image}
@@ -148,6 +170,27 @@ def main(argv=None):
             result = {"boot": boot, "game": game, "runtime_verified": bool(game.get("verified"))}
         elif args.command == "status":
             result = runtime.status()
+        elif args.command == "instance-manager-status":
+            result = runtime.instance_manager_status()
+        elif args.command == "create-group":
+            result = runtime.create_group(args.name)
+        elif args.command == "set-group":
+            result = runtime.set_instance_group(args.instance_id, args.group)
+        elif args.command == "snapshot":
+            result = runtime.snapshot_instance(args.instance_id, args.label)
+        elif args.command == "snapshots":
+            result = {"snapshots": runtime.instance_snapshots(args.instance_id)}
+        elif args.command == "restore-snapshot":
+            result = runtime.restore_instance_snapshot(args.instance_id, args.snapshot_id)
+        elif args.command == "configure":
+            result = runtime.update_instance_settings(
+                args.instance_id,
+                eco_mode=None if args.eco_mode is None else args.eco_mode == "true",
+                eco_fps=args.eco_fps,
+                mute_android_system=None if args.mute_android_system is None else args.mute_android_system == "true",
+                remember_window=None if args.remember_window is None else args.remember_window == "true",
+                window_geometry=args.window_geometry, display_mode=args.display,
+            )
         elif args.command == "install-apk":
             result = runtime.install_apk(args.instance_id, args.apk)
         elif args.command == "extract-apk":

@@ -53,12 +53,19 @@ def sha256(path: Path):
     return digest.hexdigest()
 
 
-def import_base(source, expected_sha256, qemu_img=None):
+def import_base(source, expected_sha256=None, qemu_img=None):
+    """Import a local disk and calculate its digest; an expected digest is optional."""
     source = Path(source).expanduser().resolve(strict=True)
-    if not isinstance(expected_sha256, str) or not re.fullmatch(r"[a-fA-F0-9]{64}", expected_sha256):
-        raise ValueError("A 64-character SHA-256 digest is required.")
-    if not source.is_file() or sha256(source).lower() != expected_sha256.lower():
-        raise ValueError("Android image is not a regular file with the expected SHA-256.")
+    if not source.is_file():
+        raise ValueError("Android image must be a regular file.")
+    actual_source_sha256 = sha256(source)
+    provided_digest = expected_sha256 not in (None, "")
+    if provided_digest:
+        if not isinstance(expected_sha256, str) or not re.fullmatch(r"[a-fA-F0-9]{64}", expected_sha256):
+            raise ValueError("Expected SHA-256 must contain exactly 64 hexadecimal characters.")
+        if actual_source_sha256.lower() != expected_sha256.lower():
+            raise ValueError("Android image checksum mismatch.")
+    expected_sha256 = actual_source_sha256
     ext = source.suffix.lower()
     if ext == ".iso":
         raise ValueError("An ISO is installation media, not a bootable disk. Install it onto a virtual disk before importing.")
@@ -81,12 +88,50 @@ def import_base(source, expected_sha256, qemu_img=None):
     os.replace(tmp, BASE_IMAGE)
     digest = sha256(BASE_IMAGE)
     (BASE_DIR / "base-android-antlegion.qcow2.sha256").write_text(digest + "\n", encoding="ascii")
-    return {"path": str(BASE_IMAGE), "sha256": digest, "source_sha256": expected_sha256.lower(), "verified": True}
+    return {"path": str(BASE_IMAGE), "sha256": digest, "source_sha256": actual_source_sha256, "checksum_source": "computed-local" if not provided_digest else "verified-against-expected", "verified": True}
 
 
-def fetch_base(url, expected_sha256, qemu_img=None):
-    if not isinstance(expected_sha256, str) or not re.fullmatch(r"[a-fA-F0-9]{64}", expected_sha256):
-        raise ValueError("A 64-character SHA-256 digest is required.")
+def _manifest_digest(url, manifest_url=None):
+    """Read a SHA-256 sidecar/manifest; never accept an unverified remote disk."""
+    candidates = [manifest_url] if manifest_url else [url + ".sha256"]
+    for candidate in candidates:
+        if not candidate or not str(candidate).lower().startswith("https://"):
+            raise ValueError("Disk checksum manifests must use HTTPS.")
+        request = urllib.request.Request(str(candidate), headers={"User-Agent": "Monkey-Emulator/0.2"})
+        try:
+            with urllib.request.urlopen(request, timeout=20) as response:
+                final_url = getattr(response, "geturl", lambda: candidate)()
+                if not str(final_url).lower().startswith("https://"):
+                    raise ValueError("Disk checksum manifest redirected away from HTTPS.")
+                raw = response.read(8192).decode("utf-8", errors="replace")
+        except ValueError:
+            raise
+        except Exception:
+            if manifest_url:
+                raise ValueError("Could not fetch the configured Android disk SHA-256 manifest.")
+            continue
+        try:
+            payload = __import__("json").loads(raw)
+            if isinstance(payload, dict):
+                digest = payload.get("sha256") or payload.get("checksum") or payload.get("sha-256")
+                if not digest and isinstance(payload.get("files"), dict):
+                    digest = payload["files"].get(Path(urlparse(url).path).name)
+                if isinstance(digest, str) and re.fullmatch(r"[a-fA-F0-9]{64}", digest.strip()):
+                    return digest.strip().lower()
+        except (ValueError, TypeError):
+            pass
+        match = re.search(r"(?i)\b([a-f0-9]{64})\b", raw)
+        if match:
+            return match.group(1).lower()
+        raise ValueError("The Android disk manifest did not contain a valid SHA-256 digest.")
+    raise ValueError("No SHA-256 was supplied and no HTTPS .sha256 manifest was available. Remote disks remain fail-closed.")
+
+
+def fetch_base(url, expected_sha256=None, qemu_img=None, manifest_url=None):
+    if expected_sha256 not in (None, "") and (
+        not isinstance(expected_sha256, str) or not re.fullmatch(r"[a-fA-F0-9]{64}", expected_sha256)
+    ):
+        raise ValueError("Expected SHA-256 must contain exactly 64 hexadecimal characters.")
     if not isinstance(url, str) or not url.lower().startswith("https://"):
         raise ValueError("Base image downloads require HTTPS.")
     BASE_DIR.mkdir(parents=True, exist_ok=True)
@@ -98,13 +143,15 @@ def fetch_base(url, expected_sha256, qemu_img=None):
     total = 0
     try:
         with urllib.request.urlopen(request, timeout=45) as response, staged.open("wb") as output:
+            if not str(getattr(response, "geturl", lambda: url)()).lower().startswith("https://"):
+                raise ValueError("Android disk download redirected away from HTTPS.")
             while True:
                 chunk = response.read(1024 * 1024)
                 if not chunk: break
                 total += len(chunk)
                 if total > 16 * 1024**3: raise ValueError("Image exceeds the 16 GiB download limit.")
                 output.write(chunk)
-        return import_base(staged, expected_sha256, qemu_img)
+        return import_base(staged, expected_sha256 or _manifest_digest(url, manifest_url), qemu_img)
     except BaseException:
         staged.unlink(missing_ok=True)
         raise

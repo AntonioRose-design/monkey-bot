@@ -76,7 +76,9 @@ class MonkeyEmulatorProbeTests(unittest.TestCase):
         with patch("app.main.probe_monkey_emulator", return_value=status), patch("app.main.run_hidden", return_value=completed) as run:
             response = monkey_emulator_start({"instance_id": "nest-01", "boot_timeout": 120})
         self.assertTrue(response["success"])
-        self.assertEqual(run.call_args.args[0], ["/opt/monkey-emu", "start", "nest-01", "--boot-timeout", "120"])
+        commands = [call.args[0] for call in run.call_args_list]
+        self.assertIn(["/opt/monkey-emu", "status"], commands)
+        self.assertIn(["/opt/monkey-emu", "start", "nest-01", "--boot-timeout", "120"], commands)
 
     def test_discovery_record_is_explicitly_gated(self):
         status = {

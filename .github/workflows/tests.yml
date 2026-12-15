@@ -25,7 +25,7 @@ jobs:
           bash -n scripts/install_termux_runtime.sh
           bash -n install_linux.sh
           bash -n Create-MonkeyBot-Desktop.sh
-          python -m py_compile app/linux_desktop_launcher.py
+          python -m py_compile app/linux_desktop_launcher.py app/multiplayer_launcher.py
       - name: Set up Node.js for dashboard syntax checks
         uses: actions/setup-node@v4
         with:

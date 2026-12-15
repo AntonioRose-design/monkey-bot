@@ -67,7 +67,7 @@ class MonkeyEmulatorHostApiTests(unittest.TestCase):
             response = self.client.post("/api/monkey-emulator/provision-base", json=payload)
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.json()["result"]["verified"])
-        provision.assert_called_once_with(source_path=None, url=payload["url"], sha256=payload["sha256"])
+        provision.assert_called_once_with(source_path=None, url=payload["url"], sha256=payload["sha256"], manifest_url=None)
 
     def test_provision_base_binary_upload_requires_and_preserves_expected_sha(self):
         staged = self.root / "android.qcow2"
@@ -178,6 +178,111 @@ class MonkeyEmulatorHostApiTests(unittest.TestCase):
             "--vision-update-required", timeout=7200,
         )
 
+
+
+
+    def test_provision_base_json_accepts_missing_digest_and_manifest_url(self):
+        with patch("app.main.monkey_emulator_manager.provision_base",
+                   return_value={"success": True, "result": {"verified": True}}) as provision:
+            response = self.client.post("/api/monkey-emulator/provision-base", json={
+                "url": "https://images.example.invalid/android-x86_64.qcow2",
+                "manifest_url": "https://images.example.invalid/manifest.json",
+            })
+        self.assertEqual(response.status_code, 200)
+        provision.assert_called_once_with(
+            source_path=None,
+            url="https://images.example.invalid/android-x86_64.qcow2",
+            sha256=None,
+            manifest_url="https://images.example.invalid/manifest.json",
+        )
+
+    def test_provision_base_upload_computes_checksum_without_header(self):
+        staged = self.root / "android.qcow2"
+        staged.write_bytes(b"qcow2-test" * 256)
+        digest = "c" * 64
+        with patch("app.main.monkey_emulator_manager.stage_upload", new=AsyncMock(return_value=(staged, digest, "android.qcow2"))), \
+             patch("app.main.monkey_emulator_manager.provision_base", return_value={"success": True}) as provision:
+            response = self.client.post(
+                "/api/monkey-emulator/provision-base?filename=android.qcow2",
+                content=b"uploaded-disk-payload",
+                headers={"Content-Type": "application/octet-stream"},
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["uploaded_sha256"], digest)
+        provision.assert_called_once_with(source_path=str(staged), sha256=digest)
+        self.assertFalse(staged.exists())
+
+    def test_instance_manager_routes_list_groups_and_settings(self):
+        with patch("app.main._monkey_emulator_cli", return_value={"groups": ["Mains"], "instances": []}) as read:
+            response = self.client.get("/api/monkey-emulator/instances")
+        self.assertEqual(response.status_code, 200)
+        read.assert_called_once_with("instance-manager-status", timeout=90)
+
+        with patch("app.main._monkey_emulator_action", return_value={"success": True}) as action:
+            grouped = self.client.post("/api/monkey-emulator/groups", json={"name": "Events"})
+            assigned = self.client.post(
+                "/api/monkey-emulator/instance/nest-01/group", json={"group": "Events"}
+            )
+            configured = self.client.post(
+                "/api/monkey-emulator/instance/nest-01/settings",
+                json={"eco_mode": True, "eco_fps": 25, "mute_android_system": True,
+                      "remember_window": True, "window_geometry": "540x960+10+20"},
+            )
+        self.assertEqual(grouped.status_code, 200)
+        self.assertEqual(assigned.status_code, 200)
+        self.assertEqual(configured.status_code, 200)
+        self.assertEqual(action.call_args_list[0].args, ("create-group", "Events"))
+        self.assertEqual(action.call_args_list[1].args, ("set-group", "nest-01", "Events"))
+        self.assertEqual(action.call_args_list[2].args, (
+            "configure", "nest-01", "--eco-mode", "true", "--mute-android-system", "true",
+            "--remember-window", "true", "--eco-fps", "25", "--window-geometry", "540x960+10+20",
+        ))
+
+    def test_start_endpoint_registers_verified_guest_with_monkeybot_adb_fleet(self):
+        with patch("app.main._monkey_emulator_action", return_value={
+            "success": True, "result": {"boot_verified": True}
+        }) as action, \
+             patch("app.main._monkey_emulator_cli", return_value={
+                 "instances": [{"id": "nest-01", "adb_port": 5561}]
+             }), \
+             patch("app.main.connect_adb_device", return_value="connected") as connect, \
+             patch("app.main.discover_and_register_instances", return_value={"registered": 1}) as discover:
+            response = self.client.post("/api/monkey-emulator/start", json={"instance_id": "nest-01"})
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["adb_link"]["connected"])
+        self.assertEqual(response.json()["fleet_discovery"], {"registered": 1})
+        action.assert_called_once_with("start", "nest-01", "--boot-timeout", "240", timeout=360)
+        connect.assert_called_once_with("127.0.0.1:5561")
+        discover.assert_called_once()
+
+    def test_open_player_endpoint_passes_selected_instance_to_native_launcher(self):
+        with patch("app.main.subprocess.Popen") as popen, \
+             patch("app.main.Path.is_file", return_value=True):
+            response = self.client.post("/api/monkey-emulator/open-player", json={"instance_id": "nest-01"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["instance_id"], "nest-01")
+        self.assertIn("--instance-id", popen.call_args.args[0])
+        self.assertIn("nest-01", popen.call_args.args[0])
+
+    def test_snapshot_routes_require_instance_and_snapshot_identity(self):
+        with patch("app.main._monkey_emulator_action", return_value={"success": True}) as action, \
+             patch("app.main._monkey_emulator_cli", side_effect=[
+                 {"instances": [{"id": "nest-01", "running": False}]},
+                 {"snapshots": []},
+             ]) as read:
+            saved = self.client.post("/api/monkey-emulator/instance/nest-01/snapshot")
+            listed = self.client.get("/api/monkey-emulator/instance/nest-01/snapshots")
+            restored = self.client.post(
+                "/api/monkey-emulator/instance/nest-01/restore", json={"snapshot_id": "manual-123"}
+            )
+        self.assertEqual(saved.status_code, 200)
+        self.assertEqual(listed.status_code, 200)
+        self.assertEqual(restored.status_code, 200)
+        action.assert_any_call("snapshot", "nest-01", "--label", "manual", timeout=3600)
+        action.assert_any_call("restore-snapshot", "nest-01", "manual-123", timeout=3600)
+        self.assertEqual(read.call_count, 2)
+        read.assert_any_call("status", timeout=60)
+        read.assert_any_call("snapshots", "nest-01", timeout=45)
 
 
 if __name__ == "__main__":

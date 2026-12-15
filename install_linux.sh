@@ -51,7 +51,47 @@ chmod +x Create-MonkeyBot-Desktop.sh
 # Install the separate four-Universe native desktop application.
 chmod +x Create-Ant-Legion-Universe-Desktop.sh
 ./Create-Ant-Legion-Universe-Desktop.sh
+
+# Register Monkey MultiPlayer as its own application in the desktop launcher.
+APP_DIR="$HOME/.local/share/applications"
+mkdir -p "$APP_DIR"
+cat > "$APP_DIR/monkey-multiplayer.desktop" <<DESKTOP
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Monkey MultiPlayer
+GenericName=Android Instance Manager
+Comment=Manage Ant Legion Android nests with Monkey Emulator
+Exec="$ROOT/.venv/bin/python" -m app.multiplayer_launcher
+Path=$ROOT
+Icon=$ROOT/assets/monkeybot_icon.png
+Terminal=false
+Categories=Game;Utility;
+StartupNotify=true
+DESKTOP
+chmod 0644 "$APP_DIR/monkey-multiplayer.desktop"
+
+# Also place a direct desktop shortcut when a desktop folder is available.
+DESKTOP_DIR="$HOME/Desktop"
+if command -v xdg-user-dir >/dev/null 2>&1; then
+  configured_desktop="$(xdg-user-dir DESKTOP 2>/dev/null || true)"
+  if [ -n "$configured_desktop" ]; then
+    DESKTOP_DIR="$configured_desktop"
+  fi
+fi
+mkdir -p "$DESKTOP_DIR"
+cp "$APP_DIR/monkey-multiplayer.desktop" "$DESKTOP_DIR/Monkey MultiPlayer.desktop"
+chmod 0755 "$DESKTOP_DIR/Monkey MultiPlayer.desktop"
+
+if command -v desktop-file-validate >/dev/null 2>&1; then
+  desktop-file-validate "$APP_DIR/monkey-multiplayer.desktop"
+fi
+if command -v update-desktop-database >/dev/null 2>&1; then
+  update-desktop-database "$APP_DIR" >/dev/null 2>&1 || true
+fi
+
 echo
 echo "MonkeyBot Desktop setup complete. Launch it from Desktop or Applications."
+echo "Monkey MultiPlayer shortcut: $APP_DIR/monkey-multiplayer.desktop"
 echo "ADB: $(command -v adb || true)"
 echo "Tesseract: $(command -v tesseract || true)"
