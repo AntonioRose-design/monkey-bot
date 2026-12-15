@@ -112,8 +112,13 @@ def _supports_direct_adb_instance(instance) -> bool:
             return False
         endpoint = str(_instance_value(instance, "endpoint", "") or "").strip()
         if endpoint:
-            match = re.fullmatch(r"(?:127\\.0\\.0\\.1|localhost):(\\d{1,5})", endpoint, re.IGNORECASE)
-            if not match or int(match.group(1)) != port:
+            try:
+                host, endpoint_port = endpoint.rsplit(":", 1)
+                if host.strip("[]").casefold() not in {"127.0.0.1", "localhost"}:
+                    return False
+                if not endpoint_port.isdigit() or int(endpoint_port) != port:
+                    return False
+            except (TypeError, ValueError):
                 return False
         return True
     return False
