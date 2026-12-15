@@ -950,10 +950,106 @@ def connect_adb_device(endpoint: str, timeout: int = 20) -> str:
     return output.strip() or f"connected to {value}"
 
 
+
+def probe_monkey_emulator() -> dict[str, Any]:
+    """Read-only prerequisite and local ADB probe for the experimental Monkey Emulator."""
+    home_raw = os.environ.get("MONKEY_EMULATOR_HOME", "").strip()
+    home = Path(home_raw).expanduser() if home_raw else None
+    if home is None:
+        candidates = (
+            Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Monkey Emulator",
+            Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / "Programs" / "Monkey Emulator",
+            Path("/opt/monkey-emulator"),
+            Path.home() / ".local" / "share" / "monkey-emulator",
+        )
+        home = next((candidate for candidate in candidates if candidate.is_dir()), None)
+    cli_names = ("monkey-emulator.exe", "monkey-emulator") if WINDOWS_ONLY else ("monkey-emulator",)
+    qemu_names = ("qemu-system-x86_64.exe", "qemu-system-aarch64.exe") if WINDOWS_ONLY else ("qemu-system-x86_64", "qemu-system-aarch64")
+    img_names = ("qemu-img.exe", "qemu-img") if WINDOWS_ONLY else ("qemu-img",)
+    adb_names = ("adb.exe", "adb") if WINDOWS_ONLY else ("adb",)
+    def locate(names: tuple[str, ...]) -> str | None:
+        for name in names:
+            found = shutil.which(name)
+            if found:
+                return str(Path(found).resolve())
+            if home:
+                for candidate in (home / name, home / "bin" / name, home / "engine" / name):
+                    if candidate.is_file():
+                        return str(candidate.resolve())
+        return None
+    cli, qemu, qemu_img, adb = locate(cli_names), locate(qemu_names), locate(img_names), locate(adb_names)
+    port_configured = bool(os.environ.get("MONKEY_EMULATOR_ADB_PORT", "").strip())
+    try:
+        port = int(os.environ.get("MONKEY_EMULATOR_ADB_PORT", "5555"))
+    except (TypeError, ValueError):
+        port, port_configured = 5555, False
+    if not 1024 <= port <= 65535:
+        port, port_configured = 5555, False
+    adb_state, boot_verified = "Unavailable", False
+    serial = f"127.0.0.1:{port}"
+    if adb:
+        adb_state = "Detected"
+        try:
+            output = _run([adb, "devices", "-l"], timeout=5) if port_configured else ""
+            row = next((line.split() for line in output.splitlines() if line.split() and line.split()[0] == serial), None)
+            if row and len(row) > 1 and row[1] == "device":
+                adb_state = "Running"
+                boot = run_hidden([adb, "-s", serial, "shell", "getprop", "sys.boot_completed"],
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5, check=False)
+                if boot.returncode == 0 and (boot.stdout or "").strip() == "1":
+                    package = run_hidden([adb, "-s", serial, "shell", "service", "check", "package"],
+                        capture_output=True, text=True, encoding="utf-8", errors="replace",
+                        timeout=5, check=False)
+                    if package.returncode == 0 and (package.stdout or "").strip() == "Service package: found":
+                        boot_verified, adb_state = True, "Android Boot Verified"
+        except (OSError, subprocess.TimeoutExpired):
+            adb_state = "Detected"
+    available = bool(cli or qemu or (home and home.is_dir()))
+    return {
+        "provider": "MonkeyEmu", "installation_detected": available,
+        "installation_path": str(home.resolve()) if home and home.exists() else None,
+        "cli_path": cli, "qemu_path": qemu, "qemu_img_path": qemu_img,
+        "qemu_available": bool(qemu), "qemu_img_available": bool(qemu_img),
+        "adb_path": adb, "adb_port": port if adb and port_configured else None,
+        "adb_probe_target_port": port if adb else None,
+        "adb_port_configured": port_configured,
+        "adb_serial": serial if adb and port_configured else None, "adb_readiness": adb_state,
+        "android_boot_verified": boot_verified,
+        "runtime_status": "Experimental QEMU Runtime" if available else "Not detected",
+        "runtime_verified": False, "instance_controls_enabled": False,
+        "browser_bridge_ready": False,
+        "message": "Prerequisites only. Upstream does not yet ship a verified Android guest boot or stable instance-control CLI; launch, stop and create actions remain disabled."
+    }
+
+
+def _monkey_emulator_discovery_record() -> dict[str, Any] | None:
+    status = probe_monkey_emulator()
+    if not status["installation_detected"]:
+        return None
+    running = status["adb_readiness"] in {"Running", "Android Boot Verified"}
+    return {
+        "discovery_key": "monkeyemu:experimental-runtime",
+        "name": "[MonkeyEmu] Experimental QEMU Runtime",
+        "provider": "MonkeyEmu", "emulator_engine": "MonkeyEmu",
+        "emulator_index": None, "adb_port": status.get("adb_port"),
+        "emulator_state": "running" if running else "stopped",
+        "status": "online" if running else "offline",
+        "endpoint": status.get("adb_serial") if running else None,
+        "console_path": status.get("cli_path") or status.get("qemu_path") or status.get("installation_path"),
+        "adb_status": status["adb_readiness"], "adb_message": status["message"],
+        "provider_badge": "MonkeyEmu", "runtime_verified": False,
+        "instance_controls_enabled": False,
+    }
+
+
 def scan_host_emulators_with_status() -> tuple[list[dict[str, Any]], set[str]]:
     """Discover LDPlayer, BlueStacks 5, MEmu, Nox, plus otherwise-unmanaged ADB devices."""
     if LINUX_HOST and not WINDOWS_ONLY:
-        return _scan_linux_emulators_with_status()
+        linux_rows, scanned = _scan_linux_emulators_with_status()
+        monkey_row = _monkey_emulator_discovery_record()
+        if monkey_row:
+            linux_rows.append(monkey_row)
+        return linux_rows, scanned
     if not WINDOWS_ONLY:
         return [], set()
 
@@ -967,6 +1063,9 @@ def scan_host_emulators_with_status() -> tuple[list[dict[str, Any]], set[str]]:
     )
     provider_records, provider_ports, provider_scanned = _provider_managed_records()
     discovered: list[dict[str, Any]] = [*ldplayer_records, *provider_records]
+    monkey_row = _monkey_emulator_discovery_record()
+    if monkey_row:
+        discovered.append(monkey_row)
     managed_ports = {
         int(port) for port in (set(ld_ports) | set(provider_ports))
         if str(port).isdigit() and 1 <= int(port) <= 65535

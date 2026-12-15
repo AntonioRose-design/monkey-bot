@@ -26,7 +26,7 @@ from .automation import router as automation_router, CATALOG, routine_order_for_
 from .emulator_scanner import (
     WINDOWS_ONLY, LINUX_HOST, scan_host_emulators, scan_host_emulators_with_status, connect_adb_device,
     launch_emulator_instance, launch_ant_legion_for_emulator,
-    find_adb_for_console, resolve_ldplayer_adb_serial,
+    find_adb_for_console, resolve_ldplayer_adb_serial, probe_monkey_emulator,
 )
 from .process_utils import run_hidden
 from .network_guard import refresh_direct_pc_states
@@ -837,6 +837,12 @@ def discover_instances():
     except Exception as exc:
         logging.getLogger(__name__).exception("Emulator discovery failed")
         raise HTTPException(500, 'Emulator discovery failed. Check the Monkey Bot host logs.') from exc
+
+
+@app.get('/api/monkey-emulator/status')
+def monkey_emulator_status():
+    """Return read-only Monkey Emulator prerequisites and fail-closed runtime readiness."""
+    return probe_monkey_emulator()
 
 
 @app.post('/api/adb/connect')
