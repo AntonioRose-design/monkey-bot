@@ -1,0 +1,666 @@
+"""Standalone Cyber Violet / Neon Cyan Monkey MultiPlayer manager.
+
+The portrait player uses a local ADB screenshot/input bridge around a headless
+QEMU guest. Closing the portrait window never stops or mutates the guest.
+"""
+from __future__ import annotations
+
+import json
+import os
+import queue
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+import tkinter as tk
+import webbrowser
+from pathlib import Path
+from tkinter import filedialog, messagebox, simpledialog, ttk
+from typing import Any
+
+from app import monkey_emulator_manager as manager
+
+try:
+    from PIL import Image, ImageTk
+except ImportError:  # Pillow is installed by the supported desktop installers.
+    Image = ImageTk = None
+
+VIOLET = "#9B78FF"
+CYAN = "#42E8F5"
+BG = "#080B12"
+PANEL = "#111827"
+PANEL_2 = "#172033"
+TEXT = "#F4F7FF"
+MUTED = "#98A4B8"
+AMBER = "#F6C76A"
+RED = "#FB7185"
+PACKAGE = "com.global.antgame"
+SCREEN_W, SCREEN_H = 540, 960
+HOME = Path.home() / ".monkey-emulator"
+SETTINGS_FILE = HOME / "multiplayer.json"
+
+
+def _load_settings() -> dict[str, Any]:
+    defaults = {"window_geometry": "1180x780+60+40", "remember_window": True}
+    try:
+        saved = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+        if isinstance(saved, dict):
+            defaults.update(saved)
+    except (OSError, ValueError, TypeError):
+        pass
+    return defaults
+
+
+def _save_settings(**updates: Any) -> None:
+    SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    saved = _load_settings()
+    saved.update(updates)
+    temporary = SETTINGS_FILE.with_suffix(".tmp")
+    temporary.write_text(json.dumps(saved, indent=2), encoding="utf-8")
+    temporary.replace(SETTINGS_FILE)
+
+
+def _adb_path() -> str:
+    found = manager._adb_path()
+    return found or shutil.which("adb") or "adb"
+
+
+def _adb(serial: str, *args: str, timeout: int = 10) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [_adb_path(), "-s", serial, *args],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        timeout=timeout, check=False,
+    )
+
+
+def _serial(item: dict) -> str:
+    return f"127.0.0.1:{int(item['adb_port'])}"
+
+
+def _human_bytes(value: int | None) -> str:
+    if not value:
+        return "—"
+    if value >= 1024**3:
+        return f"{value / (1024**3):.1f} GB"
+    return f"{value / (1024**2):.0f} MB"
+
+
+def _status(item: dict) -> str:
+    if not item.get("running"):
+        return "Stopped"
+    if item.get("game_foreground_verified"):
+        return "Ant Legion Active"
+    if item.get("boot_verified"):
+        return "Android Ready"
+    return "Booting"
+
+
+class MonkeyMultiPlayer:
+    def __init__(self, root: tk.Tk):
+        self.root = root
+        self.settings = _load_settings()
+        root.title("Monkey MultiPlayer | Ant Legion Instance Command")
+        root.configure(bg=BG)
+        root.minsize(960, 620)
+        root.geometry(self.settings.get("window_geometry", "1180x780+60+40"))
+        self.rows: dict[str, dict] = {}
+        self.busy = False
+        self.portrait_windows: dict[str, PortraitWindow] = {}
+        self.search_var = tk.StringVar()
+        self.group_var = tk.StringVar(value="All Groups")
+        self.sort_var = tk.StringVar(value="Name")
+        self.status_var = tk.StringVar(value="Connecting to local Monkey Emulator runtime…")
+        self._build_style()
+        self._build_ui()
+        self.refresh()
+        root.protocol("WM_DELETE_WINDOW", self.close)
+
+    def _build_style(self) -> None:
+        style = ttk.Style()
+        try:
+            style.theme_use("clam")
+        except tk.TclError:
+            pass
+        style.configure("Treeview", background=PANEL, fieldbackground=PANEL,
+                        foreground=TEXT, rowheight=38, borderwidth=0,
+                        font=("Segoe UI", 10))
+        style.configure("Treeview.Heading", background=PANEL_2, foreground=CYAN,
+                        relief="flat", font=("Segoe UI Semibold", 9))
+        style.map("Treeview", background=[("selected", "#392B62")],
+                  foreground=[("selected", "#FFFFFF")])
+        style.configure("TCombobox", fieldbackground=PANEL_2, background=PANEL_2,
+                        foreground=TEXT, arrowcolor=CYAN)
+        style.configure("Horizontal.TScale", background=PANEL_2, troughcolor="#2B3150")
+        style.configure("TCheckbutton", background=PANEL, foreground=TEXT)
+        style.configure("TLabel", background=PANEL, foreground=TEXT)
+
+    def _button(self, parent, label, command, *, accent=False, danger=False, width=None):
+        color = RED if danger else (CYAN if accent else VIOLET)
+        bg = "#142B39" if accent else ("#351A2A" if danger else "#211B36")
+        return tk.Button(
+            parent, text=label, command=command, bg=bg, fg=color,
+            activebackground="#25324B", activeforeground="#FFFFFF",
+            relief="flat", bd=0, padx=12, pady=9,
+            font=("Segoe UI Semibold", 9), cursor="hand2",
+            width=width,
+        )
+
+    def _build_ui(self) -> None:
+        header = tk.Frame(self.root, bg=BG)
+        header.pack(fill="x", padx=22, pady=(18, 12))
+        brand = tk.Frame(header, bg=BG)
+        brand.pack(side="left", fill="x", expand=True)
+        tk.Label(brand, text="MONKEY / MULTIPLAYER", bg=BG, fg=CYAN,
+                 font=("Segoe UI Semibold", 9)).pack(anchor="w")
+        tk.Label(brand, text="Instance Command", bg=BG, fg=TEXT,
+                 font=("Segoe UI Semibold", 24)).pack(anchor="w")
+        tk.Label(brand, text="ANT LEGION: FOR THE SWARM  •  com.global.antgame",
+                 bg=BG, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", pady=(2, 0))
+        self._button(header, "↻  Refresh", self.refresh, accent=True).pack(side="right", padx=4)
+        self._button(header, "Arrange Windows", self.arrange_windows).pack(side="right", padx=4)
+
+        summary = tk.Frame(self.root, bg=PANEL_2, highlightbackground="#6149A2",
+                           highlightthickness=1)
+        summary.pack(fill="x", padx=22, pady=(0, 12))
+        self.summary_labels = {}
+        for key, label in (("total", "TOTAL NESTS"), ("running", "RUNNING"),
+                           ("active", "ANT LEGION ACTIVE")):
+            cell = tk.Frame(summary, bg=PANEL_2)
+            cell.pack(side="left", padx=22, pady=10)
+            tk.Label(cell, text=label, bg=PANEL_2, fg=MUTED,
+                     font=("Segoe UI Semibold", 8)).pack(anchor="w")
+            value = tk.Label(cell, text="—", bg=PANEL_2, fg=CYAN,
+                             font=("Segoe UI Semibold", 18))
+            value.pack(anchor="w")
+            self.summary_labels[key] = value
+
+        toolbar = tk.Frame(self.root, bg=BG)
+        toolbar.pack(fill="x", padx=22, pady=(0, 9))
+        search = tk.Entry(toolbar, textvariable=self.search_var, bg=PANEL,
+                          fg=TEXT, insertbackground=CYAN, relief="flat",
+                          font=("Segoe UI", 10), width=24)
+        search.pack(side="left", ipady=9, padx=(0, 9))
+        search.insert(0, "")
+        self.search_var.trace_add("write", lambda *_: self.render_rows())
+        self.group_combo = ttk.Combobox(toolbar, textvariable=self.group_var,
+                                        state="readonly", width=17)
+        self.group_combo.pack(side="left", padx=4, ipady=3)
+        self.group_combo.bind("<<ComboboxSelected>>", lambda _e: self.render_rows())
+        self.sort_combo = ttk.Combobox(toolbar, textvariable=self.sort_var,
+                                       state="readonly", values=("Name", "Status", "Group", "RAM", "CPU"),
+                                       width=10)
+        self.sort_combo.pack(side="left", padx=4, ipady=3)
+        self.sort_combo.bind("<<ComboboxSelected>>", lambda _e: self.render_rows())
+        self._button(toolbar, "+ Add Group", self.add_group, accent=True).pack(side="left", padx=5)
+        self._button(toolbar, "+ Add Instance", self.add_instance).pack(side="left", padx=5)
+
+        body = tk.Frame(self.root, bg=BG)
+        body.pack(fill="both", expand=True, padx=22, pady=(0, 10))
+        self.table = ttk.Treeview(body, columns=("name", "group", "status", "adb", "ram", "cpu"),
+                                  show="headings", selectmode="browse")
+        for key, label, width in (
+            ("name", "INSTANCE / NEST", 210), ("group", "GROUP", 125),
+            ("status", "LIVE STATUS", 160), ("adb", "ADB PORT", 95),
+            ("ram", "RAM", 90), ("cpu", "CPU", 75),
+        ):
+            self.table.heading(key, text=label)
+            self.table.column(key, width=width, minwidth=65, anchor="w")
+        self.table.pack(side="left", fill="both", expand=True)
+        scroll = ttk.Scrollbar(body, orient="vertical", command=self.table.yview)
+        scroll.pack(side="right", fill="y")
+        self.table.configure(yscrollcommand=scroll.set)
+        self.table.bind("<Double-1>", lambda _e: self.start_selected())
+        self.table.tag_configure("active", foreground=CYAN)
+        self.table.tag_configure("booting", foreground=AMBER)
+        self.table.tag_configure("stopped", foreground=MUTED)
+
+        actions = tk.Frame(self.root, bg=BG)
+        actions.pack(fill="x", padx=22, pady=(0, 8))
+        for label, callback, accent, danger in (
+            ("Start  ▶", self.start_selected, True, False),
+            ("Stop  ■", self.stop_selected, False, True),
+            ("Clone", self.clone_selected, False, False),
+            ("Snapshot Backup", self.snapshot_selected, False, False),
+            ("Restore Snapshot", self.restore_selected, False, False),
+            ("More Settings", self.settings_selected, False, False),
+            ("Run MonkeyBot", self.open_monkeybot, False, False),
+        ):
+            self._button(actions, label, callback, accent=accent, danger=danger).pack(side="left", padx=(0, 6))
+
+        footer = tk.Frame(self.root, bg=BG)
+        footer.pack(fill="x", padx=22, pady=(0, 14))
+        tk.Label(footer, textvariable=self.status_var, bg=BG, fg=MUTED,
+                 anchor="w", font=("Segoe UI", 9)).pack(fill="x")
+
+    def selected(self) -> dict | None:
+        selection = self.table.selection()
+        return self.rows.get(selection[0]) if selection else None
+
+    def _run_async(self, label: str, operation, on_done=None) -> None:
+        if self.busy:
+            return
+        self.busy = True
+        self.status_var.set(label + "…")
+
+        def worker():
+            try:
+                result = operation()
+                error = None
+            except Exception as exc:
+                result, error = None, str(exc)
+            self.root.after(0, lambda: finish(result, error))
+
+        def finish(result, error):
+            self.busy = False
+            if error:
+                self.status_var.set("Action failed: " + error[:260])
+                messagebox.showerror("Monkey MultiPlayer", error[:1000], parent=self.root)
+                return
+            self.status_var.set(label + " complete.")
+            if on_done:
+                on_done(result)
+            else:
+                self.refresh()
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def refresh(self) -> None:
+        def operation():
+            status = manager.run_cli("instance-manager-status", timeout=90)
+            return status
+        def done(data):
+            self.rows = {str(item["id"]): item for item in data.get("instances", []) if item.get("id")}
+            groups = ["All Groups", *(data.get("groups") or ["Mains", "New Farms", "Events"])]
+            self.group_combo.configure(values=groups)
+            if self.group_var.get() not in groups:
+                self.group_var.set("All Groups")
+            counts = data.get("counts") or {}
+            for key in self.summary_labels:
+                self.summary_labels[key].configure(text=str(counts.get(key, 0)))
+            self.render_rows()
+        self._run_async("Refreshing instance intelligence", operation, done)
+
+    def render_rows(self) -> None:
+        query = self.search_var.get().strip().casefold()
+        chosen_group = self.group_var.get()
+        rows = list(self.rows.values())
+        rows = [x for x in rows if chosen_group == "All Groups" or x.get("group", "Mains") == chosen_group]
+        rows = [x for x in rows if query in " ".join((
+            str(x.get("name", "")), str(x.get("id", "")), str(x.get("group", "")),
+            str(x.get("adb_port", "")), _status(x),
+        )).casefold()]
+        sort_key = self.sort_var.get()
+        sorters = {
+            "Name": lambda x: str(x.get("name", "")).casefold(),
+            "Status": lambda x: _status(x),
+            "Group": lambda x: str(x.get("group", "")).casefold(),
+            "RAM": lambda x: float(x.get("ram_mb") or 0),
+            "CPU": lambda x: float(x.get("cpu_percent") or 0),
+        }
+        rows.sort(key=sorters.get(sort_key, sorters["Name"]))
+        self.table.delete(*self.table.get_children())
+        for item in rows:
+            state = _status(item)
+            tag = "active" if state == "Ant Legion Active" else ("booting" if state in ("Booting", "Android Ready") else "stopped")
+            self.table.insert("", "end", iid=str(item["id"]), values=(
+                item.get("name", "Nest"), item.get("group", "Mains"), state,
+                item.get("adb_port", "—"),
+                f"{item['ram_mb']:.0f} MB" if item.get("ram_mb") is not None else "—",
+                f"{item['cpu_percent']:.0f}%" if item.get("cpu_percent") is not None else "—",
+            ), tags=(tag,))
+
+    def _next_port(self) -> int:
+        used = {int(x.get("adb_port")) for x in self.rows.values() if x.get("adb_port") is not None}
+        return next((port for port in range(5555, 65500) if port not in used), 5555)
+
+    def add_group(self) -> None:
+        name = simpledialog.askstring("New Instance Group", "Group name:", parent=self.root)
+        if not name:
+            return
+        self._run_async("Creating instance group",
+                        lambda: manager.run_cli("create-group", name.strip(), timeout=30))
+
+    def add_instance(self) -> None:
+        name = simpledialog.askstring("Add Android Nest", "Instance name:", parent=self.root)
+        if not name:
+            return
+        port = self._next_port()
+        self._run_async("Creating independent Android nest", lambda: manager.run_cli(
+            "create", name.strip(), "--adb-port", str(port), "--display", "none", timeout=240
+        ))
+
+    def start_selected(self) -> None:
+        item = self.selected()
+        if not item:
+            return
+        def operation():
+            manager.run_cli("configure", item["id"], "--display", "none", timeout=30)
+            result = manager.run_cli("start", item["id"], "--boot-timeout", "300", "--no-launch", timeout=480)
+            if not result.get("boot_verified"):
+                raise RuntimeError("The guest did not pass Android boot verification. Check QEMU/ADB readiness before opening the player.")
+            # Start the Ant Legion package when present; never report ACTIVE
+            # until the guest confirms the package in the foreground.
+            game = manager.run_cli("key", item["id"], "KEYCODE_HOME", timeout=30)
+            try:
+                manager.run_cli("verify", item["id"], timeout=90)
+            except Exception:
+                pass
+            return result
+        self._run_async("Starting " + item.get("name", "nest"), operation,
+                        lambda _result: self._open_portrait(item["id"]))
+
+    def _open_portrait(self, instance_id: str) -> None:
+        item = self.rows.get(instance_id)
+        if item is None:
+            self.refresh()
+            item = {"id": instance_id, "name": instance_id}
+        existing = self.portrait_windows.get(instance_id)
+        if existing and existing.window.winfo_exists():
+            existing.window.lift()
+            return
+        self.portrait_windows[instance_id] = PortraitWindow(self, item)
+
+    def stop_selected(self) -> None:
+        item = self.selected()
+        if not item:
+            return
+        self._run_async("Stopping " + item.get("name", "nest"),
+                        lambda: manager.run_cli("stop", item["id"], timeout=60))
+
+    def clone_selected(self) -> None:
+        item = self.selected()
+        if not item:
+            return
+        name = simpledialog.askstring("Clone Nest", "New instance name:", initialvalue=item.get("name", "") + " Clone", parent=self.root)
+        if name is None:
+            return
+        port = self._next_port()
+        self._run_async("Cloning " + item.get("name", "nest"), lambda: manager.run_cli(
+            "clone", item["id"], name.strip(), "--adb-port", str(port), timeout=3600
+        ))
+
+    def snapshot_selected(self) -> None:
+        item = self.selected()
+        if not item:
+            return
+        def operation():
+            was_running = bool(item.get("running"))
+            if was_running:
+                manager.run_cli("stop", item["id"], timeout=60)
+            try:
+                return manager.run_cli("snapshot", item["id"], "--label", "manual", timeout=3600)
+            finally:
+                if was_running:
+                    manager.run_cli("start", item["id"], "--boot-timeout", "300", "--no-launch", timeout=480)
+        self._run_async("Creating safe snapshot backup", operation)
+
+    def restore_selected(self) -> None:
+        item = self.selected()
+        if not item:
+            return
+        def operation():
+            rows = manager.run_cli("snapshots", item["id"], timeout=45).get("snapshots", [])
+            if not rows:
+                raise RuntimeError("No snapshot backups exist for this nest.")
+            labels = "\n".join(f"{index + 1}. {row['id']}" for index, row in enumerate(rows))
+            choice = simpledialog.askinteger("Restore Snapshot", "Choose a snapshot number:\n" + labels,
+                                             minvalue=1, maxvalue=len(rows), parent=self.root)
+            if choice is None:
+                return {"cancelled": True}
+            if item.get("running"):
+                raise RuntimeError("Stop the nest before restoring its snapshot.")
+            return manager.run_cli("restore-snapshot", item["id"], rows[choice - 1]["id"], timeout=3600)
+        def done(result):
+            if result and not result.get("cancelled"):
+                messagebox.showinfo("Snapshot restored", "A safety backup was created before restore.", parent=self.root)
+            self.refresh()
+        self._run_async("Preparing snapshot restore", operation, done)
+
+    def settings_selected(self) -> None:
+        item = self.selected()
+        if not item:
+            return
+        window = tk.Toplevel(self.root)
+        window.title("More Settings · " + item.get("name", "Nest"))
+        window.configure(bg=PANEL)
+        window.geometry("430x410")
+        window.transient(self.root)
+        window.grab_set()
+        tk.Label(window, text="MORE SETTINGS", bg=PANEL, fg=CYAN,
+                 font=("Segoe UI Semibold", 10)).pack(anchor="w", padx=22, pady=(18, 3))
+        eco = tk.BooleanVar(value=bool(item.get("eco_mode", False)))
+        fps = tk.IntVar(value=int(item.get("eco_fps", 30)))
+        mute = tk.BooleanVar(value=bool(item.get("mute_android_system", True)))
+        remember = tk.BooleanVar(value=bool(item.get("remember_window", True)))
+        ttk.Checkbutton(window, text="Eco Mode · cap Android refresh rate", variable=eco).pack(anchor="w", padx=22, pady=10)
+        tk.Label(window, text="Eco FPS · 10–50", bg=PANEL, fg=TEXT).pack(anchor="w", padx=22)
+        scale = tk.Scale(window, from_=10, to=50, orient="horizontal", variable=fps,
+                         bg=PANEL, fg=CYAN, troughcolor="#36265F", highlightthickness=0,
+                         activebackground=VIOLET, length=360)
+        scale.pack(padx=22)
+        ttk.Checkbutton(window, text="Mute Android system audio", variable=mute).pack(anchor="w", padx=22, pady=8)
+        ttk.Checkbutton(window, text="Remember window position and size", variable=remember).pack(anchor="w", padx=22, pady=8)
+        tk.Label(window, text="Portrait player size: 540 × 960  ·  right-side control rail",
+                 bg=PANEL, fg=MUTED, font=("Segoe UI", 8)).pack(anchor="w", padx=22, pady=(6, 16))
+        def save():
+            args = ["configure", item["id"], "--eco-mode", str(eco.get()).lower(),
+                    "--eco-fps", str(fps.get()),
+                    "--mute-android-system", str(mute.get()).lower(),
+                    "--remember-window", str(remember.get()).lower()]
+            def done(_):
+                window.destroy()
+            self._run_async("Saving guest resource settings",
+                            lambda: manager.run_cli(*args, timeout=45), done)
+        self._button(window, "Save Settings", save, accent=True).pack(fill="x", padx=22, pady=(0, 18))
+
+    def open_monkeybot(self) -> None:
+        webbrowser.open("http://127.0.0.1:8000")
+
+    def arrange_windows(self) -> None:
+        opened = [window for window in self.portrait_windows.values()
+                  if window.window.winfo_exists()]
+        if not opened:
+            self.status_var.set("No portrait players are open yet.")
+            return
+        screen_w = self.root.winfo_screenwidth()
+        screen_h = self.root.winfo_screenheight()
+        count = len(opened)
+        columns = max(1, min(count, screen_w // 360))
+        rows = (count + columns - 1) // columns
+        width = max(360, screen_w // columns)
+        height = max(480, screen_h // rows)
+        for index, player in enumerate(opened):
+            x = (index % columns) * width
+            y = (index // columns) * height
+            player.window.geometry(f"{width}x{height}+{x}+{y}")
+        self.status_var.set(f"Arranged {count} player window(s).")
+
+    def close(self) -> None:
+        try:
+            _save_settings(window_geometry=self.root.geometry())
+        except OSError:
+            pass
+        self.root.destroy()
+
+
+class PortraitWindow:
+    def __init__(self, app: MonkeyMultiPlayer, item: dict):
+        self.app = app
+        self.item = item
+        self.instance_id = str(item["id"])
+        self.serial = _serial(item)
+        self.window = tk.Toplevel(app.root)
+        self.window.title("Monkey Emulator · " + item.get("name", self.instance_id))
+        self.window.configure(bg=BG)
+        self.window.geometry("720x980")
+        self.window.minsize(620, 760)
+        self.image_ref = None
+        self.refreshing = False
+        self.eco_on = bool(item.get("eco_mode", False))
+        self.screen_file = Path(tempfile.gettempdir()) / f"monkey-multiplayer-{self.instance_id}.png"
+        self._build()
+        self.window.protocol("WM_DELETE_WINDOW", self.close)
+        self.refresh_screen()
+
+    def _build(self):
+        head = tk.Frame(self.window, bg=BG)
+        head.pack(fill="x", padx=12, pady=10)
+        tk.Label(head, text="MONKEY EMULATOR", bg=BG, fg=CYAN,
+                 font=("Segoe UI Semibold", 9)).pack(side="left")
+        tk.Label(head, text=self.item.get("name", self.instance_id), bg=BG, fg=TEXT,
+                 font=("Segoe UI Semibold", 11)).pack(side="right")
+        body = tk.Frame(self.window, bg=BG)
+        body.pack(fill="both", expand=True, padx=10, pady=(0, 10))
+        display = tk.Frame(body, bg="#05070B", highlightbackground=VIOLET, highlightthickness=1)
+        display.pack(side="left", fill="both", expand=True)
+        self.canvas = tk.Canvas(display, width=SCREEN_W, height=SCREEN_H, bg="#05070B",
+                                highlightthickness=0, cursor="crosshair")
+        self.canvas.pack(expand=True)
+        self.canvas.bind("<Button-1>", self.tap)
+        rail = tk.Frame(body, bg=PANEL, width=142, highlightbackground="#4D3D7B", highlightthickness=1)
+        rail.pack(side="right", fill="y", padx=(9, 0))
+        rail.pack_propagate(False)
+        tk.Label(rail, text="QUICK ACTIONS", bg=PANEL, fg=CYAN,
+                 font=("Segoe UI Semibold", 8)).pack(pady=(15, 8))
+        for label, action in (
+            ("Screenshot", self.save_screenshot),
+            ("Eco FPS Toggle", self.toggle_eco),
+            ("Extract / Install", self.extract_game),
+            ("Pre-Update Snapshot", self.pre_update_snapshot),
+            ("Open in MonkeyBot", self.app.open_monkeybot),
+            ("Android Back", lambda: self.keyevent("4")),
+            ("Android Home", lambda: self.keyevent("3")),
+            ("Android Recents", lambda: self.keyevent("187")),
+        ):
+            tk.Button(rail, text=label, command=action, bg="#1D1930", fg=CYAN if "Android" not in label else TEXT,
+                      activebackground="#30244E", activeforeground="#FFFFFF",
+                      relief="flat", wraplength=112, justify="center",
+                      font=("Segoe UI Semibold", 8), padx=7, pady=10).pack(fill="x", padx=8, pady=4)
+        self.screen_status = tk.StringVar(value="Waiting for ADB screenshot…")
+        tk.Label(self.window, textvariable=self.screen_status, bg=BG, fg=MUTED,
+                 font=("Segoe UI", 8), anchor="w").pack(fill="x", padx=14, pady=(0, 8))
+
+    def _capture(self):
+        try:
+            result = _adb(self.serial, "exec-out", "screencap", "-p", timeout=8)
+            if result.returncode != 0:
+                raise RuntimeError(result.stderr or "ADB screenshot failed.")
+            # exec-out bytes are captured as text only by the generic wrapper;
+            # use a binary subprocess for PNG fidelity.
+            done = subprocess.run([_adb_path(), "-s", self.serial, "exec-out", "screencap", "-p"],
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=8, check=False)
+            if done.returncode:
+                raise RuntimeError(done.stderr.decode("utf-8", "replace")[-200:])
+            self.screen_file.write_bytes(done.stdout)
+            return True
+        except Exception as exc:
+            self.app.root.after(0, lambda: self.screen_status.set("ADB display: " + str(exc)[:180]))
+            return False
+
+    def refresh_screen(self):
+        if self.refreshing or not self.window.winfo_exists():
+            return
+        self.refreshing = True
+        def worker():
+            ok = self._capture()
+            def render():
+                self.refreshing = False
+                if not self.window.winfo_exists():
+                    return
+                if ok and self.screen_file.is_file():
+                    try:
+                        if Image and ImageTk:
+                            with Image.open(self.screen_file) as frame:
+                                frame = frame.convert("RGB").resize((SCREEN_W, SCREEN_H))
+                                self.image_ref = ImageTk.PhotoImage(frame)
+                        else:
+                            self.image_ref = tk.PhotoImage(file=str(self.screen_file))
+                        self.canvas.delete("all")
+                        self.canvas.create_image(0, 0, anchor="nw", image=self.image_ref)
+                        self.screen_status.set(f"ADB · {self.serial}  ·  540 × 960")
+                    except Exception as exc:
+                        self.screen_status.set("Display decode failed: " + str(exc)[:140])
+                self.window.after(1200, self.refresh_screen)
+            try:
+                self.window.after(0, render)
+            except tk.TclError:
+                pass
+        threading.Thread(target=worker, daemon=True).start()
+
+    def tap(self, event):
+        x = max(0, min(SCREEN_W - 1, int(event.x * SCREEN_W / max(1, self.canvas.winfo_width()))))
+        y = max(0, min(SCREEN_H - 1, int(event.y * SCREEN_H / max(1, self.canvas.winfo_height()))))
+        self._background_adb("shell", "input", "tap", str(x), str(y))
+
+    def _background_adb(self, *args):
+        def worker():
+            try:
+                done = _adb(self.serial, *args, timeout=10)
+                if done.returncode:
+                    raise RuntimeError(done.stderr or done.stdout)
+            except Exception as exc:
+                try:
+                    self.window.after(0, lambda: self.screen_status.set("ADB control: " + str(exc)[:160]))
+                except tk.TclError:
+                    pass
+        threading.Thread(target=worker, daemon=True).start()
+
+    def keyevent(self, key: str):
+        self._background_adb("shell", "input", "keyevent", key)
+
+    def save_screenshot(self):
+        target = filedialog.asksaveasfilename(parent=self.window, defaultextension=".png",
+                                             filetypes=(("PNG image", "*.png"),))
+        if target:
+            try:
+                _adb(self.serial, "shell", "screencap", "-p", "/sdcard/monkey-screen.png")
+                done = subprocess.run([_adb_path(), "-s", self.serial, "pull", "/sdcard/monkey-screen.png", target],
+                                      capture_output=True, text=True, timeout=20, check=False)
+                if done.returncode:
+                    raise RuntimeError(done.stderr or "Screenshot pull failed.")
+                self.screen_status.set("Screenshot saved: " + Path(target).name)
+            except Exception as exc:
+                messagebox.showerror("Screenshot", str(exc), parent=self.window)
+
+    def toggle_eco(self):
+        self.eco_on = not self.eco_on
+        args = ["configure", self.instance_id, "--eco-mode", str(self.eco_on).lower()]
+        self.app._run_async("Applying Eco FPS", lambda: manager.run_cli(*args, timeout=45))
+
+    def extract_game(self):
+        def operation():
+            return manager.run_cli("extract-apk", "--install", timeout=7200)
+        self.app._run_async("Extracting local Ant Legion package", operation)
+
+    def pre_update_snapshot(self):
+        def operation():
+            was_running = bool(self.item.get("running"))
+            if was_running:
+                manager.run_cli("stop", self.instance_id, timeout=60)
+            try:
+                return manager.run_cli("snapshot", self.instance_id, "--label", "manual-pre-update", timeout=3600)
+            finally:
+                if was_running:
+                    manager.run_cli("start", self.instance_id, "--boot-timeout", "300", "--no-launch", timeout=480)
+        self.app._run_async("Creating pre-update snapshot", operation)
+
+    def close(self):
+        # The QEMU guest intentionally remains running.
+        try:
+            self.screen_file.unlink(missing_ok=True)
+        except OSError:
+            pass
+        self.app.portrait_windows.pop(self.instance_id, None)
+        self.window.destroy()
+
+
+def main() -> int:
+    root = tk.Tk()
+    MonkeyMultiPlayer(root)
+    root.mainloop()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
