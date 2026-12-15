@@ -471,7 +471,7 @@ class MonkeyMultiPlayer:
         mute = tk.BooleanVar(value=bool(item.get("mute_android_system", True)))
         remember = tk.BooleanVar(value=bool(item.get("remember_window", True)))
         ttk.Checkbutton(window, text="Eco Mode · cap Android refresh rate", variable=eco).pack(anchor="w", padx=22, pady=10)
-        tk.Label(window, text="Eco FPS · 10–50", bg=PANEL, fg=TEXT).pack(anchor="w", padx=22)
+        tk.Label(window, text="Standard Mode · 60 FPS  |  Eco Mode · 10–50 FPS", bg=PANEL, fg=TEXT).pack(anchor="w", padx=22)
         scale = tk.Scale(window, from_=10, to=50, orient="horizontal", variable=fps,
                          bg=PANEL, fg=CYAN, troughcolor="#36265F", highlightthickness=0,
                          activebackground=VIOLET, length=360)
@@ -564,6 +564,7 @@ class PortraitWindow:
             ("Screenshot", self.save_screenshot),
             ("Eco FPS Toggle", self.toggle_eco),
             ("Extract / Install", self.extract_game),
+            ("Auto-Update Ant Legion", self.auto_update_game),
             ("Pre-Update Snapshot", self.pre_update_snapshot),
             ("Open in MonkeyBot", self.app.open_monkeybot),
             ("Android Back", lambda: self.keyevent("4")),
@@ -601,6 +602,8 @@ class PortraitWindow:
                 self.refreshing = False
                 if not self.window.winfo_exists():
                     return
+                if not ok:
+                    self.screen_status.set("ADB display: " + getattr(self, "capture_error", "waiting for guest screen")[:160])
                 if ok and self.screen_file.is_file():
                     try:
                         if Image and ImageTk:
@@ -665,6 +668,13 @@ class PortraitWindow:
         def operation():
             return manager.run_cli("extract-apk", "--install", timeout=7200)
         self.app._run_async("Extracting local Ant Legion package", operation)
+
+    def auto_update_game(self):
+        def operation():
+            # The engine performs package/version verification and takes its
+            # per-instance snapshot set before mutating the shared base.
+            return manager.run_cli("sync-game-update", "--apply", timeout=7200)
+        self.app._run_async("Applying verified Ant Legion update", operation)
 
     def pre_update_snapshot(self):
         def operation():
