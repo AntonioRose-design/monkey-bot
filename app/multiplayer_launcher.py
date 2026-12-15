@@ -590,8 +590,9 @@ class MonkeyMultiPlayer:
                     detail = str(parsed.get("detail") or parsed.get("message") or detail)
                 except ValueError:
                     pass
-                self.root.after(0, lambda: messagebox.showwarning(
-                    "Run MonkeyBot", detail or f"MonkeyBot returned HTTP {exc.code}.",
+                status_code = exc.code
+                self.root.after(0, lambda message=detail, code=status_code: messagebox.showwarning(
+                    "Run MonkeyBot", message or f"MonkeyBot returned HTTP {code}.",
                     parent=self.root,
                 ))
             except (OSError, urllib.error.URLError, ValueError):
