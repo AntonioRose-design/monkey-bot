@@ -114,7 +114,7 @@ def _run_windows() -> int:
         threading.Thread(target=progress_worker, name="universe-startup", daemon=True).start()
     window.events.shown += on_shown
     try:
-        webview.start(debug=False, http_server=False)
+        webview.start(gui='edgechromium', debug=False, http_server=False)
     finally:
         _shutdown_engine()
     return 0
