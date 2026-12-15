@@ -97,7 +97,8 @@ def _run_windows() -> int:
         raise RuntimeError("Install pywebview and the Microsoft Edge WebView2 Runtime.") from exc
     window = webview.create_window(TITLE, html=SPLASH_HTML, width=1440, height=940,
                                    min_size=(980, 680), frameless=True, easy_drag=True,
-                                   background_color="#090b10", text_select=True)
+                                   background_color="#090b10", text_select=True,
+                                   icon=str(ROOT / "assets" / "universe_icon.ico"))
     def progress_worker():
         start = time.monotonic()
         ready = _health_ready()
@@ -173,13 +174,21 @@ def main() -> int:
     if os.name == "nt":
         if not (ROOT / ".venv" / "Scripts" / "python.exe").is_file():
             logging.warning("Launching with current interpreter; local environment may need setup.")
-    _server = _start_local_engine()
+    global _server
+    # The AccountMaster portal may request a desktop window while MonkeyBot's
+    # local API is already running. Reuse that engine rather than binding port 8000 twice.
+    engine_already_running = _health_ready(timeout=0.15)
+    if not engine_already_running:
+        _server = _start_local_engine()
     try:
         return _run_windows() if os.name == "nt" else _run_linux()
     except Exception:
         logging.exception("Ant Legion Universe Desktop failed to launch.")
         _shutdown_engine()
         raise
+    finally:
+        if engine_already_running:
+            _server = None
 
 
 if __name__ == "__main__":
