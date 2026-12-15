@@ -175,7 +175,7 @@ def ant_legion_update_required_from_ocr(screen_text: Any, regions: list[dict[str
     """Return true only when the actual game screen contains the explicit update-required label."""
     labels = [str(item.get("label") or "") for item in (regions or []) if isinstance(item, dict)]
     combined = _norm(" ".join([str(screen_text or ""), *labels]))
-    return bool(re.search(r"\\bupdate required\\b", combined))
+    return bool(re.search(r"\bupdate required\b", combined))
 
 
 def detect_ant_legion_update_required(instance_id: str) -> dict[str, Any]:
