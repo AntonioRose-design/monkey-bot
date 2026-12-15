@@ -845,6 +845,119 @@ def monkey_emulator_status():
     return probe_monkey_emulator()
 
 
+def _monkey_emulator_cli(command: str, *args: str, timeout: int = 180) -> dict[str, Any]:
+    """Run a validated local Monkey Emulator CLI operation and decode its JSON result."""
+    status = probe_monkey_emulator()
+    cli = status.get("cli_path")
+    if not cli:
+        raise HTTPException(503, "Monkey Emulator CLI is not installed or discoverable on this host.")
+    try:
+        completed = run_hidden(
+            [str(cli), command, *[str(value) for value in args]],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=max(5, min(int(timeout), 900)), check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise HTTPException(504, f"Monkey Emulator {command} timed out.") from exc
+    except OSError as exc:
+        raise HTTPException(503, f"Could not start Monkey Emulator CLI: {exc}") from exc
+    output = (completed.stdout or "").strip()
+    if completed.returncode != 0:
+        detail = (completed.stderr or output or f"CLI exited with {completed.returncode}").strip()
+        try:
+            detail = json.loads(detail).get("error", detail)
+        except (ValueError, AttributeError):
+            pass
+        raise HTTPException(502, str(detail)[:500])
+    try:
+        result = json.loads(output) if output else {}
+    except ValueError as exc:
+        raise HTTPException(502, "Monkey Emulator CLI returned invalid JSON.") from exc
+    return result if isinstance(result, dict) else {"result": result}
+
+
+def _monkey_emulator_action(command: str, *args: str, timeout: int = 180) -> dict[str, Any]:
+    result = _monkey_emulator_cli(command, *args, timeout=timeout)
+    readiness = probe_monkey_emulator()
+    return {"success": True, "operation": command, "result": result, "readiness": readiness}
+
+
+@app.post('/api/monkey-emulator/create')
+def monkey_emulator_create(payload: dict[str, Any]):
+    name = str(payload.get("name") or "").strip()
+    if not name or len(name) > 48:
+        raise HTTPException(400, "Instance name must be 1–48 characters.")
+    try:
+        adb_port = int(payload.get("adb_port", 5555))
+        vnc_port = payload.get("vnc_port")
+        vnc_port = int(vnc_port) if vnc_port is not None else None
+    except (TypeError, ValueError):
+        raise HTTPException(400, "ADB and VNC ports must be integers.")
+    display = str(payload.get("display") or "auto")
+    if display not in {"auto", "gtk", "sdl", "vnc", "none"}:
+        raise HTTPException(400, "Unsupported display mode.")
+    if not 1024 <= adb_port <= 65535 or (vnc_port is not None and not 1024 <= vnc_port <= 65535):
+        raise HTTPException(400, "ADB/VNC ports must be between 1024 and 65535.")
+    args = [name, "--adb-port", str(adb_port), "--display", display]
+    if vnc_port is not None:
+        args.extend(["--vnc-port", str(vnc_port)])
+    return _monkey_emulator_action("create", *args, timeout=180)
+
+
+@app.post('/api/monkey-emulator/clone')
+def monkey_emulator_clone(payload: dict[str, Any]):
+    instance_id = str(payload.get("instance_id") or "").strip()
+    name = str(payload.get("name") or "").strip()
+    if not instance_id or len(instance_id) > 100 or "/" in instance_id or "\\\\" in instance_id:
+        raise HTTPException(400, "A valid source instance_id is required.")
+    if len(name) > 48:
+        raise HTTPException(400, "Clone name must be at most 48 characters.")
+    try:
+        adb_port = int(payload.get("adb_port", 5556))
+        vnc_port = payload.get("vnc_port")
+        vnc_port = int(vnc_port) if vnc_port is not None else None
+    except (TypeError, ValueError):
+        raise HTTPException(400, "ADB and VNC ports must be integers.")
+    args = [instance_id, name, "--adb-port", str(adb_port)]
+    if vnc_port is not None:
+        args.extend(["--vnc-port", str(vnc_port)])
+    return _monkey_emulator_action("clone", *args, timeout=180)
+
+
+@app.post('/api/monkey-emulator/start')
+def monkey_emulator_start(payload: dict[str, Any]):
+    instance_id = str(payload.get("instance_id") or "").strip()
+    if not instance_id:
+        raise HTTPException(400, "instance_id is required.")
+    try:
+        boot_timeout = int(payload.get("boot_timeout", 240))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "boot_timeout must be an integer.")
+    if not 1 <= boot_timeout <= 900:
+        raise HTTPException(400, "boot_timeout must be between 1 and 900 seconds.")
+    args = [instance_id, "--boot-timeout", str(boot_timeout)]
+    if payload.get("launch_game") is False:
+        args.append("--no-launch")
+    return _monkey_emulator_action("start", *args, timeout=boot_timeout + 120)
+
+
+@app.post('/api/monkey-emulator/stop')
+def monkey_emulator_stop(payload: dict[str, Any]):
+    instance_id = str(payload.get("instance_id") or "").strip()
+    if not instance_id:
+        raise HTTPException(400, "instance_id is required.")
+    return _monkey_emulator_action("stop", instance_id, timeout=45)
+
+
+@app.post('/api/monkey-emulator/install-apk')
+def monkey_emulator_install_apk(payload: dict[str, Any]):
+    instance_id = str(payload.get("instance_id") or "").strip()
+    apk = Path(str(payload.get("apk_path") or "")).expanduser()
+    if not instance_id or not apk.is_file() or apk.suffix.lower() != ".apk":
+        raise HTTPException(400, "Provide a valid instance_id and an existing .apk path on the MonkeyBot host.")
+    return _monkey_emulator_action("install-apk", instance_id, str(apk.resolve()), timeout=240)
+
+
 @app.post('/api/adb/connect')
 def connect_adb(payload: dict[str, Any]):
     """Connect a user-supplied Android TCP/IP transport using the local ADB binary."""
