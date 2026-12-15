@@ -1150,8 +1150,24 @@ def monkey_emulator_start(payload: dict[str, Any]):
     args = [instance_id, "--boot-timeout", str(boot_timeout)]
     if payload.get("launch_game") is False:
         args.append("--no-launch")
-    return _monkey_emulator_action("start", *args, timeout=boot_timeout + 120)
-
+    launched = _monkey_emulator_action("start", *args, timeout=boot_timeout + 120)
+    result = launched.get("result") or {}
+    adb_link = None
+    discovery = None
+    if result.get("boot_verified"):
+        try:
+            snapshot = _monkey_emulator_cli("status", timeout=60)
+            item = next((entry for entry in snapshot.get("instances", [])
+                         if str(entry.get("id")) == instance_id), None)
+            if item:
+                serial = f"127.0.0.1:{int(item['adb_port'])}"
+                output = connect_adb_device(serial)
+                adb_link = {"connected": True, "serial": serial, "output": output}
+                discovery = discover_and_register_instances()
+        except Exception as exc:
+            logging.getLogger(__name__).warning("Monkey MultiPlayer guest booted but ADB fleet linking failed: %s", exc)
+            adb_link = {"connected": False, "error": str(exc)[:240]}
+    return {**launched, "adb_link": adb_link, "fleet_discovery": discovery}
 
 @app.post('/api/monkey-emulator/stop')
 def monkey_emulator_stop(payload: dict[str, Any]):
@@ -1204,7 +1220,7 @@ def monkey_emulator_restore_snapshot(instance_id: str, payload: dict[str, Any]):
     snapshot_id = str(payload.get("snapshot_id") or "").strip()
     if not instance_id or len(instance_id) > 100 or "/" in instance_id or "\\" in instance_id:
         raise HTTPException(400, "A valid instance_id is required.")
-    if not snapshot_id or len(snapshot_id) > 100 or "/" in snapshot_id or "\\\\" in snapshot_id:
+    if not snapshot_id or len(snapshot_id) > 100 or "/" in snapshot_id or "\\" in snapshot_id:
         raise HTTPException(400, "A valid snapshot_id is required.")
     return _monkey_emulator_action("restore-snapshot", instance_id, snapshot_id, timeout=3600)
 
