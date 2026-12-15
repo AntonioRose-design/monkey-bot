@@ -366,6 +366,39 @@ async def start_automation_scheduler():
     app.state.automation_scheduler_task = asyncio.create_task(scheduler_loop())
 
 
+async def _ant_legion_update_monitor_loop():
+    """Poll the local updater; its opt-in setting prevents scans while disabled."""
+    try:
+        interval = int(os.getenv("ANT_LEGION_UPDATE_POLL_SECONDS", "900"))
+    except (TypeError, ValueError):
+        interval = 900
+    interval = max(60, min(interval, 86400))
+    while True:
+        await asyncio.sleep(interval)
+        try:
+            await asyncio.to_thread(monkey_emulator_manager.run_cli, "sync-game-update", timeout=7200)
+        except Exception as exc:
+            logging.getLogger(__name__).warning("Ant Legion background update check failed: %s", str(exc)[:400])
+
+
+@app.on_event('startup')
+async def start_ant_legion_update_monitor():
+    if os.getenv("ANT_LEGION_UPDATE_MONITOR", "1").strip().lower() in {"0", "false", "off", "no"}:
+        return
+    app.state.ant_legion_update_task = asyncio.create_task(_ant_legion_update_monitor_loop())
+
+
+@app.on_event('shutdown')
+async def stop_ant_legion_update_monitor():
+    task = getattr(app.state, "ant_legion_update_task", None)
+    if task is not None:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+
 @app.on_event('shutdown')
 async def stop_automation_scheduler():
     harvester.stop_all()
@@ -897,10 +930,11 @@ def _monkey_emulator_cli(command: str, *args: str, timeout: int = 180) -> dict[s
     if not cli:
         raise HTTPException(503, "Monkey Emulator CLI is not installed or discoverable on this host.")
     try:
+        cli_command = [sys.executable, str(cli)] if Path(str(cli)).suffix.lower() == ".py" else [str(cli)]
         completed = run_hidden(
-            [str(cli), command, *[str(value) for value in args]],
+            [*cli_command, command, *[str(value) for value in args]],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
-            timeout=max(5, min(int(timeout), 900)), check=False,
+            timeout=max(5, min(int(timeout), 7200)), check=False,
         )
     except subprocess.TimeoutExpired as exc:
         raise HTTPException(504, f"Monkey Emulator {command} timed out.") from exc
@@ -925,6 +959,101 @@ def _monkey_emulator_action(command: str, *args: str, timeout: int = 180) -> dic
     result = _monkey_emulator_cli(command, *args, timeout=timeout)
     readiness = probe_monkey_emulator()
     return {"success": True, "operation": command, "result": result, "readiness": readiness}
+
+
+@app.get('/api/monkey-emulator/game-update')
+def monkey_emulator_game_update():
+    """Read-only version comparison across connected ADB sources and configured HTTPS manifest."""
+    return {"success": True, **_monkey_emulator_cli("check-update", timeout=120)}
+
+
+@app.post('/api/monkey-emulator/extract-local-apk')
+def monkey_emulator_extract_local_apk(payload: dict[str, Any] | None = None):
+    """Extract every installed Ant Legion split from a connected local ADB source."""
+    payload = payload or {}
+    serial = str(payload.get("serial") or "").strip()
+    if len(serial) > 160 or any(ord(char) < 32 for char in serial):
+        raise HTTPException(400, "ADB serial is invalid.")
+    install = payload.get("install", True)
+    if type(install) is not bool:
+        raise HTTPException(400, "install must be a boolean.")
+    args: list[str] = []
+    if serial:
+        args.extend(["--serial", serial])
+    if install:
+        args.append("--install")
+    return _monkey_emulator_action("extract-apk", *args, timeout=7200)
+
+
+@app.post('/api/monkey-emulator/sync-game-update')
+def monkey_emulator_sync_game_update(payload: dict[str, Any] | None = None):
+    """Persist opt-in updater settings and run one guarded Ant Legion version sync."""
+    payload = payload or {}
+    args: list[str] = []
+    auto_enabled = payload.get("auto_update_enabled")
+    if auto_enabled is not None:
+        if type(auto_enabled) is not bool:
+            raise HTTPException(400, "auto_update_enabled must be a boolean.")
+        args.extend(["--auto-update-enabled", "true" if auto_enabled else "false"])
+    serial = str(payload.get("source_serial") or "").strip()
+    if len(serial) > 160 or any(ord(char) < 32 for char in serial):
+        raise HTTPException(400, "ADB source serial is invalid.")
+    if serial:
+        args.extend(["--serial", serial])
+    for field, flag in (
+        ("update_url", "--update-url"),
+        ("update_sha256", "--update-sha256"),
+        ("update_version_name", "--update-version-name"),
+    ):
+        value = payload.get(field)
+        if value is not None:
+            text_value = str(value).strip()
+            if len(text_value) > 2048:
+                raise HTTPException(400, f"{field} is too long.")
+            args.extend([flag, text_value])
+    if payload.get("update_version_code") not in (None, ""):
+        try:
+            version_code = int(payload["update_version_code"])
+        except (TypeError, ValueError):
+            raise HTTPException(400, "update_version_code must be an integer.")
+        if version_code < 0:
+            raise HTTPException(400, "update_version_code must be non-negative.")
+        args.extend(["--update-version-code", str(version_code)])
+    apply_update = payload.get("apply", False)
+    vision_check = payload.get("vision_check", False)
+    if type(apply_update) is not bool or type(vision_check) is not bool:
+        raise HTTPException(400, "apply and vision_check must be booleans.")
+    if apply_update:
+        args.append("--apply")
+
+    vision_detection = None
+    if vision_check:
+        instance_id = str(payload.get("instance_id") or "").strip()
+        settings_enabled = auto_enabled
+        snapshot = None
+        if not instance_id or settings_enabled is None:
+            snapshot = probe_monkey_emulator()
+        if not instance_id:
+            active = next((item for item in (snapshot or {}).get("instances", [])
+                           if item.get("running") and item.get("id")), None)
+            instance_id = str(active.get("id") or "") if active else ""
+        if settings_enabled is None:
+            settings_enabled = bool(((snapshot or {}).get("ant_legion_update_settings") or {}).get("auto_update_enabled"))
+        if instance_id:
+            try:
+                from .vision_intelligence_v5 import detect_ant_legion_update_required
+                vision_detection = detect_ant_legion_update_required(instance_id)
+            except Exception as exc:
+                vision_detection = {"detected": False, "error": str(exc)[:240]}
+        else:
+            vision_detection = {"detected": False, "reason": "no_running_monkey_emulator_instance"}
+        if vision_detection and vision_detection.get("detected") and (settings_enabled or apply_update):
+            args.append("--vision-update-required")
+
+    result = _monkey_emulator_action("sync-game-update", *args, timeout=7200)
+    if vision_detection is not None:
+        result["vision_detection"] = vision_detection
+    return result
 
 
 @app.post('/api/monkey-emulator/create')
