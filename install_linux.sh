@@ -47,6 +47,10 @@ if command -v update-desktop-database >/dev/null 2>&1; then
 fi
 chmod +x Create-MonkeyBot-Desktop.sh
 ./Create-MonkeyBot-Desktop.sh
+
+# Install the separate four-Universe native desktop application.
+chmod +x Create-Ant-Legion-Universe-Desktop.sh
+./Create-Ant-Legion-Universe-Desktop.sh
 echo
 echo "MonkeyBot Desktop setup complete. Launch it from Desktop or Applications."
 echo "ADB: $(command -v adb || true)"
