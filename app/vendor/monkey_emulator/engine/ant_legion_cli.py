@@ -1,0 +1,168 @@
+"""CLI for the single-purpose Ant Legion Android runtime."""
+import argparse
+import json
+import sys
+from engine import ant_legion_runtime as runtime
+from engine import bootstrap
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="monkey-emu", description="Ant Legion single-purpose Android runtime")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("create")
+    p.add_argument("name")
+    p.add_argument("--adb-port", type=int, default=5555)
+    p.add_argument("--vnc-port", type=int)
+    p.add_argument("--display", choices=("auto", "gtk", "sdl", "vnc", "none"), default="auto")
+
+    p = sub.add_parser("clone")
+    p.add_argument("instance_id")
+    p.add_argument("name")
+    p.add_argument("--adb-port", type=int, default=5556)
+    p.add_argument("--vnc-port", type=int)
+    p.add_argument("--display", choices=("auto", "gtk", "sdl", "vnc", "none"))
+
+    p = sub.add_parser("start")
+    p.add_argument("instance_id")
+    p.add_argument("--boot-timeout", type=int)
+    p.add_argument("--no-launch", action="store_true")
+
+    for command in ("stop", "verify"):
+        p = sub.add_parser(command)
+        p.add_argument("instance_id")
+
+    p = sub.add_parser("install-apk")
+    p.add_argument("instance_id")
+    p.add_argument("apk")
+
+    p = sub.add_parser("tap")
+    p.add_argument("instance_id")
+    p.add_argument("x", type=int)
+    p.add_argument("y", type=int)
+
+    p = sub.add_parser("swipe")
+    p.add_argument("instance_id")
+    for name in ("x1", "y1", "x2", "y2"):
+        p.add_argument(name, type=int)
+    p.add_argument("--duration", type=int, default=300)
+
+    p = sub.add_parser("key")
+    p.add_argument("instance_id")
+    p.add_argument("keycode", choices=("KEYCODE_HOME", "KEYCODE_BACK", "KEYCODE_ENTER", "KEYCODE_DEL", "KEYCODE_DPAD_UP", "KEYCODE_DPAD_DOWN", "KEYCODE_DPAD_LEFT", "KEYCODE_DPAD_RIGHT"))
+
+    p = sub.add_parser("fetch-base-image")
+    source = p.add_mutually_exclusive_group(required=True)
+    source.add_argument("--import", dest="source_path")
+    source.add_argument("--url")
+    p.add_argument("--sha256", required=True)
+
+    sub.add_parser("install-qemu")
+    p = sub.add_parser("bootstrap")
+    p.add_argument("--image")
+    p.add_argument("--sha256")
+    p.add_argument("--url")
+
+    p = sub.add_parser("launch")
+    p.add_argument("--name", default="MonkeyEmu-01")
+    p.add_argument("--adb-port", type=int, default=5555)
+    p.add_argument("--vnc-port", type=int, default=5901)
+    p.add_argument("--display", choices=("auto", "gtk", "sdl", "vnc", "none"), default="auto")
+    p.add_argument("--boot-timeout", type=int, default=240)
+
+    sub.add_parser("status")
+    sub.add_parser("setup-guide")
+    args = parser.parse_args(argv)
+
+    try:
+        if args.command == "install-qemu":
+            result = bootstrap.install_qemu()
+        elif args.command == "fetch-base-image":
+            result = bootstrap.import_base(args.source_path, args.sha256) if args.source_path else bootstrap.fetch_base(args.url, args.sha256)
+        elif args.command == "bootstrap":
+            host = bootstrap.status()
+            if not host["qemu"] or not host["qemu_img"]:
+                host = bootstrap.install_qemu()
+            if args.image:
+                if not args.sha256: raise ValueError("--sha256 is required with --image")
+                image = bootstrap.import_base(args.image, args.sha256)
+            elif args.url:
+                if not args.sha256: raise ValueError("--sha256 is required with --url")
+                image = bootstrap.fetch_base(args.url, args.sha256)
+            else:
+                image = bootstrap.status()
+            result = {"host": host, "image": image}
+        elif args.command == "launch":
+            instances = runtime.list_instances()
+            instance = next((x for x in instances if x.get("name") == args.name), None)
+            if instance is None:
+                instance = runtime.create(args.name, args.adb_port, args.vnc_port, args.display)
+            if instance.get("running"):
+                # APK provisioning may already have booted the guest. Reuse
+                # that QEMU process instead of attempting to start it twice.
+                boot = runtime.wait_for_boot(instance["id"], timeout=args.boot_timeout)
+                if not boot.get("boot_verified"):
+                    result = {**boot, "runtime_verified": False, "instance_controls_enabled": False}
+                else:
+                    game = runtime.launch_ant_legion(instance["id"])
+                    current = runtime._find(instance["id"])
+                    result = {
+                        "id": instance["id"], "pid": instance.get("pid"),
+                        "accelerator": runtime.host_accelerator()[0],
+                        **boot, "game": game,
+                        "runtime_verified": bool(current.get("runtime_verified")),
+                        "instance_controls_enabled": bool(current.get("runtime_verified")),
+                    }
+            else:
+                result = runtime.start(instance["id"], args.boot_timeout, True)
+        elif args.command == "create":
+            result = runtime.create(args.name, args.adb_port, args.vnc_port, args.display)
+        elif args.command == "clone":
+            result = runtime.clone(args.instance_id, args.name, args.adb_port, args.vnc_port, args.display)
+        elif args.command == "start":
+            result = runtime.start(args.instance_id, args.boot_timeout, not args.no_launch)
+        elif args.command == "stop":
+            result = runtime.stop(args.instance_id)
+        elif args.command == "verify":
+            boot = runtime.wait_for_boot(args.instance_id)
+            game = runtime.launch_ant_legion(args.instance_id) if boot["boot_verified"] else {"verified": False, "reason": boot["reason"]}
+            result = {"boot": boot, "game": game, "runtime_verified": bool(game.get("verified"))}
+        elif args.command == "status":
+            result = runtime.status()
+        elif args.command == "install-apk":
+            result = runtime.install_apk(args.instance_id, args.apk)
+        elif args.command in ("tap", "swipe", "key"):
+            item = runtime._find(args.instance_id)
+            serial = f"127.0.0.1:{item['adb_port']}"
+            if args.command == "tap":
+                if min(args.x, args.y) < 0 or args.x >= runtime.WIDTH or args.y >= runtime.HEIGHT:
+                    raise ValueError("Tap coordinates must be inside the 540x960 guest display")
+                call = runtime._adb(serial, "shell", "input", "tap", str(args.x), str(args.y))
+            elif args.command == "swipe":
+                if min(args.x1, args.y1, args.x2, args.y2) < 0 or max(args.x1, args.x2) >= runtime.WIDTH or max(args.y1, args.y2) >= runtime.HEIGHT or not 50 <= args.duration <= 5000:
+                    raise ValueError("Swipe coordinates or duration are outside the supported display bounds")
+                call = runtime._adb(serial, "shell", "input", "swipe", str(args.x1), str(args.y1), str(args.x2), str(args.y2), str(args.duration))
+            else:
+                call = runtime._adb(serial, "shell", "input", "keyevent", args.keycode)
+            if call.returncode:
+                raise RuntimeError((call.stderr or call.stdout or "ADB input failed")[:300])
+            result = {"id": args.instance_id, "input": args.command, "sent": True}
+        else:
+            result = {"steps": [
+                "Install QEMU, qemu-img and Android platform-tools (ADB).",
+                "Windows: install/enable the WHPX optional feature. Linux/ChromeOS: grant access to /dev/kvm when available; TCG remains the fallback.",
+                "Set MONKEY_EMULATOR_BASE_IMAGE to a legally obtained bootable Android x86_64 QCOW2 image and MONKEY_EMULATOR_BASE_SHA256 to its SHA-256.",
+                "Install a licensed Ant Legion APK after first guest boot; package id must be com.global.antgame.",
+                "Display: auto selects SDL on Windows, GTK on Linux desktop, and VNC/headless where configured. VNC binds to 127.0.0.1 only.",
+                "Use monkey-emu create NAME --adb-port 5555 --vnc-port 5901, then monkey-emu start ID.",
+                "Start reports Boot Verified only after ADB, sys.boot_completed=1 and Android package service readiness; runtime_verified additionally requires Ant Legion foreground confirmation."
+            ]}
+        print(json.dumps(result, indent=2))
+        return 0
+    except Exception as exc:
+        print(json.dumps({"error": str(exc)}, indent=2), file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

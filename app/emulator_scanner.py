@@ -244,6 +244,57 @@ def _find_executables(names: tuple[str, ...]) -> list[Path]:
                     found[str(candidate.resolve()).casefold()] = candidate
     return list(found.values())
 
+
+def _remember_tool_directory(directory: Path) -> None:
+    """Expose a discovered tool directory to child processes without PATH duplication."""
+    try:
+        resolved = str(directory.resolve())
+    except OSError:
+        return
+    current = os.environ.get("PATH", "")
+    existing = {os.path.normcase(os.path.abspath(item)) for item in current.split(os.pathsep) if item}
+    if os.path.normcase(os.path.abspath(resolved)) not in existing:
+        os.environ["PATH"] = resolved + (os.pathsep + current if current else "")
+
+
+def find_monkeybot_adb() -> str | None:
+    """Resolve MonkeyBot's existing ADB before reporting the emulator runtime unavailable."""
+    found = shutil.which("adb.exe") or shutil.which("adb")
+    if found:
+        resolved = str(Path(found).resolve())
+        _remember_tool_directory(Path(resolved).parent)
+        return resolved
+    if LINUX_HOST:
+        found = _linux_adb_path()
+        return str(Path(found).resolve()) if found else None
+    if WINDOWS_ONLY:
+        local = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local")))
+        winget_root = local / "Microsoft" / "WinGet" / "Packages"
+        roots = [local / "Android" / "Sdk" / "platform-tools",
+                 Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Android" / "platform-tools"]
+        if winget_root.is_dir():
+            roots.extend(winget_root.glob("Google.PlatformTools_*"))
+        for root in roots:
+            candidate = next((p for p in (root / "adb.exe", root / "platform-tools" / "adb.exe") if p.is_file()), None)
+            if candidate:
+                resolved = str(candidate.resolve())
+                _remember_tool_directory(candidate.parent)
+                return resolved
+        for console in _find_executables(("ldconsole.exe", "dnconsole.exe")):
+            for candidate in (console.parent / "adb.exe", console.parent / "adb" / "adb.exe", console.parent.parent / "adb.exe"):
+                if candidate.is_file():
+                    resolved = str(candidate.resolve())
+                    _remember_tool_directory(candidate.parent)
+                    return resolved
+    candidates = _find_executables(("adb.exe", "adb"))
+    if candidates:
+        candidates.sort(key=lambda p: 0 if ("platform-tools" in str(p).casefold() or "ldplayer" in str(p).casefold()) else 1)
+        resolved = str(candidates[0].resolve())
+        _remember_tool_directory(Path(resolved).parent)
+        return resolved
+    return None
+
+
 def _ldplayer_adb_port(console: Path, index: int) -> int | None:
     output = _run([
         str(console), "adb", "--index", str(index),
@@ -989,13 +1040,24 @@ def probe_monkey_emulator() -> dict[str, Any]:
                         return str(candidate.resolve())
         return None
 
-    cli, qemu, qemu_img, adb = locate(cli_names), locate(qemu_names), locate(img_names), locate(adb_names)
+    bundled_runner = Path(__file__).resolve().parent / "vendor" / "monkey_emulator" / "runner.py"
+    bundled_cli = bundled_runner.is_file()
+    if bundled_cli:
+        cli = str(bundled_runner.resolve())
+        home = bundled_runner.parent
+    else:
+        cli = locate(cli_names)
+    qemu, qemu_img = locate(qemu_names), locate(img_names)
+    adb = find_monkeybot_adb() or locate(adb_names)
     if cli:
         try:
-            completed = run_hidden([cli, "status"], capture_output=True, text=True,
+            cli_command = [sys.executable, cli] if bundled_cli else [cli]
+            completed = run_hidden([*cli_command, "status"], capture_output=True, text=True,
                                    encoding="utf-8", errors="replace", timeout=30, check=False)
             if completed.returncode == 0:
                 engine = json.loads(completed.stdout or "{}")
+                if not isinstance(engine, dict):
+                    raise TypeError("Monkey Emulator status must be a JSON object.")
                 instances = engine.get("instances") if isinstance(engine.get("instances"), list) else []
                 verified_instances = [row for row in instances if row.get("running") and row.get("boot_verified") and row.get("game_foreground_verified") and row.get("runtime_verified")]
                 running_instances = [row for row in instances if row.get("running")]
@@ -1069,7 +1131,7 @@ def probe_monkey_emulator() -> dict[str, Any]:
         "runtime_status": "Experimental QEMU Runtime" if available else "Not detected",
         "runtime_verified": False, "instance_controls_enabled": False,
         "browser_bridge_ready": False, "instances": [],
-        "message": "Install the monkey-emu CLI and provide a verified base image to enable host controls. Guest/game verification remains fail-closed."
+        "message": "The bundled Monkey Emulator engine is ready. Install QEMU and provide a verified Android base image to enable host controls; guest/game verification remains fail-closed."
     }
 
 
