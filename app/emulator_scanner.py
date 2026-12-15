@@ -1000,7 +1000,7 @@ def probe_monkey_emulator() -> dict[str, Any]:
                     boot_verified, adb_state = True, "Android Boot Verified"
         except (OSError, subprocess.TimeoutExpired):
             adb_state = "Detected"
-    available = bool(cli or qemu or home)
+    available = bool(cli or qemu or (home and home.is_dir()))
     return {
         "provider": "MonkeyEmu", "installation_detected": available,
         "installation_path": str(home.resolve()) if home and home.exists() else None,
