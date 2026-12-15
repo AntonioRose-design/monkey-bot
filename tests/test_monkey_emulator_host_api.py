@@ -280,7 +280,9 @@ class MonkeyEmulatorHostApiTests(unittest.TestCase):
         self.assertEqual(restored.status_code, 200)
         action.assert_any_call("snapshot", "nest-01", "--label", "manual", timeout=3600)
         action.assert_any_call("restore-snapshot", "nest-01", "manual-123", timeout=3600)
-        read.assert_called_once_with("snapshots", "nest-01", timeout=45)
+        self.assertEqual(read.call_count, 2)
+        read.assert_any_call("status", timeout=60)
+        read.assert_any_call("snapshots", "nest-01", timeout=45)
 
 
 if __name__ == "__main__":
