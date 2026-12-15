@@ -332,7 +332,10 @@ async def pair_private_network_permission_with_allowed_origin(request: Request, 
         if response.headers.get('access-control-allow-origin'):
             response.headers['Access-Control-Allow-Private-Network'] = 'true'
         else:
-            response.headers.pop('Access-Control-Allow-Private-Network', None)
+            try:
+                del response.headers['Access-Control-Allow-Private-Network']
+            except KeyError:
+                pass
     return response
 
 @app.on_event('startup')
