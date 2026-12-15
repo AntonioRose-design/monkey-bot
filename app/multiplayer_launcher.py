@@ -5,6 +5,7 @@ QEMU guest. Closing the portrait window never stops or mutates the guest.
 """
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import queue
@@ -341,23 +342,44 @@ class MonkeyMultiPlayer:
 
     def start_selected(self) -> None:
         item = self.selected()
-        if not item:
+        if item:
+            self.start_instance(str(item["id"]))
+
+    def start_instance(self, instance_id: str) -> None:
+        item = self.rows.get(instance_id)
+        if item is None:
+            latest = manager.run_cli("instance-manager-status", timeout=60)
+            item = next((row for row in latest.get("instances", []) if row.get("id") == instance_id), None)
+        if item is None:
+            messagebox.showerror("Monkey MultiPlayer", "That instance no longer exists.", parent=self.root)
             return
+
         def operation():
-            manager.run_cli("configure", item["id"], "--display", "none", timeout=30)
-            result = manager.run_cli("start", item["id"], "--boot-timeout", "300", "--no-launch", timeout=480)
-            if not result.get("boot_verified"):
-                raise RuntimeError("The guest did not pass Android boot verification. Check QEMU/ADB readiness before opening the player.")
-            # Start the Ant Legion package when present; never report ACTIVE
-            # until the guest confirms the package in the foreground.
-            game = manager.run_cli("key", item["id"], "KEYCODE_HOME", timeout=30)
+            latest = manager.run_cli("instance-manager-status", timeout=60)
+            current = next((row for row in latest.get("instances", []) if row.get("id") == instance_id), item)
+            if not current.get("running"):
+                manager.run_cli("configure", instance_id, "--display", "none", timeout=30)
+                boot = manager.run_cli(
+                    "start", instance_id, "--boot-timeout", "300", "--no-launch", timeout=480
+                )
+                if not boot.get("boot_verified"):
+                    raise RuntimeError("Android did not pass boot verification. Check QEMU and ADB readiness.")
             try:
-                manager.run_cli("verify", item["id"], timeout=90)
+                manager.run_cli("verify", instance_id, timeout=180)
+            except Exception:
+                # A portrait control surface is still useful at the Android
+                # home screen when the user has not installed the game yet.
+                pass
+            try:
+                from app.emulator_scanner import connect_adb_device
+                connect_adb_device(_serial(current))
             except Exception:
                 pass
-            return result
-        self._run_async("Starting " + item.get("name", "nest"), operation,
-                        lambda _result: self._open_portrait(item["id"]))
+            refreshed = manager.run_cli("instance-manager-status", timeout=90)
+            return next((row for row in refreshed.get("instances", []) if row.get("id") == instance_id), current)
+
+        self._run_async("Starting portrait player · " + item.get("name", "nest"),
+                        operation, lambda refreshed: self._open_portrait(instance_id))
 
     def _open_portrait(self, instance_id: str) -> None:
         item = self.rows.get(instance_id)
@@ -674,9 +696,14 @@ class PortraitWindow:
         self.app.portrait_windows.pop(self.instance_id, None)
         self.window.destroy()
 
-def main() -> int:
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(prog="Monkey MultiPlayer")
+    parser.add_argument("--instance-id", help="Open a specific Ant Legion nest in the portrait player.")
+    args = parser.parse_args(argv)
     root = tk.Tk()
-    MonkeyMultiPlayer(root)
+    app = MonkeyMultiPlayer(root)
+    if args.instance_id:
+        root.after(350, lambda: app.start_instance(args.instance_id))
     root.mainloop()
     return 0
 
