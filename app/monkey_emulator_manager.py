@@ -142,18 +142,30 @@ def install_qemu() -> dict[str, Any]:
             "qemu": qemu, "qemu_img": qemu_img, "adb": adb, "commands": commands}
 
 
-def provision_base(*, source_path: str | None = None, url: str | None = None, sha256: str) -> dict[str, Any]:
-    if not isinstance(sha256, str) or not re.fullmatch(r"[a-fA-F0-9]{64}", sha256):
-        raise ValueError("Provide the expected 64-character SHA-256 digest.")
+def provision_base(*, source_path: str | None = None, url: str | None = None,
+                   sha256: str | None = None, manifest_url: str | None = None) -> dict[str, Any]:
+    if sha256 not in (None, "") and (
+        not isinstance(sha256, str) or not re.fullmatch(r"[a-fA-F0-9]{64}", sha256)
+    ):
+        raise ValueError("Expected SHA-256 must contain exactly 64 hexadecimal characters.")
     if bool(source_path) == bool(url):
         raise ValueError("Provide exactly one local disk path or HTTPS disk URL.")
+    args: list[str]
     if url:
         parsed = urlparse(url)
         if parsed.scheme != "https" or not parsed.hostname:
             raise ValueError("Android disk downloads require a valid HTTPS URL.")
         if Path(parsed.path).suffix.lower() not in _DISK_SUFFIXES:
             raise ValueError("URL must point to a .qcow2, .img, .raw or .vmdk disk. ISO is installer media, not a bootable disk.")
-        result = run_cli("fetch-base-image", "--url", url, "--sha256", sha256, timeout=1800)
+        args = ["--url", url]
+        if sha256:
+            args.extend(["--sha256", sha256])
+        if manifest_url:
+            manifest = urlparse(manifest_url)
+            if manifest.scheme != "https" or not manifest.hostname:
+                raise ValueError("Android disk checksum manifests must use HTTPS.")
+            args.extend(["--manifest-url", manifest_url])
+        result = run_cli("fetch-base-image", *args, timeout=1800)
     else:
         path = Path(str(source_path)).expanduser().resolve(strict=True)
         if not path.is_file():
@@ -162,7 +174,10 @@ def provision_base(*, source_path: str | None = None, url: str | None = None, sh
             raise ValueError("ISO is installer media and requires an initial Android installation onto a virtual disk.")
         if path.suffix.lower() not in _DISK_SUFFIXES:
             raise ValueError("Supported local disk files: .qcow2, .img, .raw and .vmdk.")
-        result = run_cli("fetch-base-image", "--import", str(path), "--sha256", sha256, timeout=1800)
+        args = ["--import", str(path)]
+        if sha256:
+            args.extend(["--sha256", sha256])
+        result = run_cli("fetch-base-image", *args, timeout=1800)
     return {"success": True, "result": result, "readiness": probe_monkey_emulator()}
 
 
