@@ -366,8 +366,40 @@ async def start_automation_scheduler():
     app.state.automation_scheduler_task = asyncio.create_task(scheduler_loop())
 
 
+async def _run_ant_legion_update_check_once():
+    """Run one opt-in version/OCR update check; disabled settings perform no package scan."""
+    host_status = await asyncio.to_thread(probe_monkey_emulator)
+    settings = host_status.get("ant_legion_update_settings") or {}
+    if not bool(settings.get("auto_update_enabled")):
+        return {"success": True, "skipped": True, "reason": "auto_update_disabled"}
+
+    vision_required = False
+    running = next((item for item in (host_status.get("instances") or [])
+                    if item.get("running") and item.get("id")), None)
+    if running:
+        try:
+            from .vision_intelligence_v5 import detect_ant_legion_update_required
+            detection = await asyncio.to_thread(
+                detect_ant_legion_update_required, str(running["id"])
+            )
+            vision_required = bool(detection.get("detected"))
+        except Exception as exc:
+            logging.getLogger(__name__).warning(
+                "Ant Legion Vision update check failed: %s", str(exc)[:300]
+            )
+
+    if vision_required:
+        return await asyncio.to_thread(
+            monkey_emulator_manager.run_cli,
+            "sync-game-update", "--vision-update-required", timeout=7200,
+        )
+    return await asyncio.to_thread(
+        monkey_emulator_manager.run_cli, "sync-game-update", timeout=7200
+    )
+
+
 async def _ant_legion_update_monitor_loop():
-    """Poll the local updater; its opt-in setting prevents scans while disabled."""
+    """Poll the opt-in version and Vision update checks on a bounded interval."""
     try:
         interval = int(os.getenv("ANT_LEGION_UPDATE_POLL_SECONDS", "900"))
     except (TypeError, ValueError):
@@ -376,7 +408,7 @@ async def _ant_legion_update_monitor_loop():
     while True:
         await asyncio.sleep(interval)
         try:
-            await asyncio.to_thread(monkey_emulator_manager.run_cli, "sync-game-update", timeout=7200)
+            await _run_ant_legion_update_check_once()
         except Exception as exc:
             logging.getLogger(__name__).warning("Ant Legion background update check failed: %s", str(exc)[:400])
 
