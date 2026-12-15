@@ -956,7 +956,9 @@ def probe_monkey_emulator() -> dict[str, Any]:
     """Read the Monkey Emulator CLI's live guest verification, with a safe prereq fallback."""
     home_raw = os.environ.get("MONKEY_EMULATOR_HOME", "").strip()
     home = Path(home_raw).expanduser() if home_raw else None
-    if home is None:
+    if home is not None:
+        search_homes = [home]
+    else:
         candidates = (
             Path(os.environ.get("ProgramFiles", r"C:\\Program Files")) / "Monkey Emulator",
             Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / "Programs" / "Monkey Emulator",
@@ -964,7 +966,10 @@ def probe_monkey_emulator() -> dict[str, Any]:
             Path.home() / ".monkey-emulator" / "venv",
             Path.home() / ".local" / "share" / "monkey-emulator",
         )
-        home = next((candidate for candidate in candidates if candidate.is_dir()), None)
+        # Search all standard locations: a leftover desktop folder must not hide
+        # the managed CLI virtual environment in the user's home directory.
+        search_homes = [candidate for candidate in candidates if candidate.is_dir()]
+        home = search_homes[0] if search_homes else None
 
     cli_names = ("monkey-emu.exe", "monkey-emu") if WINDOWS_ONLY else ("monkey-emu",)
     qemu_names = ("qemu-system-x86_64.exe",) if WINDOWS_ONLY else ("qemu-system-x86_64",)
@@ -972,13 +977,15 @@ def probe_monkey_emulator() -> dict[str, Any]:
     adb_names = ("adb.exe", "adb") if WINDOWS_ONLY else ("adb",)
 
     def locate(names: tuple[str, ...]) -> str | None:
+        nonlocal home
         for name in names:
             found = shutil.which(name)
             if found:
                 return str(Path(found).resolve())
-            if home:
-                for candidate in (home / name, home / "bin" / name, home / "Scripts" / name, home / "engine" / name):
+            for root in search_homes:
+                for candidate in (root / name, root / "bin" / name, root / "Scripts" / name, root / "engine" / name):
                     if candidate.is_file():
+                        home = root
                         return str(candidate.resolve())
         return None
 
