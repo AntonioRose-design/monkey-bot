@@ -957,7 +957,7 @@ def probe_monkey_emulator() -> dict[str, Any]:
     home = Path(home_raw).expanduser() if home_raw else None
     if home is None:
         candidates = (
-            Path(os.environ.get("ProgramFiles", r"C:\\Program Files")) / "Monkey Emulator",
+            Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Monkey Emulator",
             Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / "Programs" / "Monkey Emulator",
             Path("/opt/monkey-emulator"),
             Path.home() / ".local" / "share" / "monkey-emulator",
