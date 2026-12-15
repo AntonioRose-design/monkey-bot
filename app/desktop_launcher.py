@@ -124,7 +124,8 @@ from .beta_auth import DEFAULT_BETA_ACCESS_KEY
 
 HOST = "localhost"
 PORT = 8000
-BASE_URL = f"http://{HOST}:{PORT}"
+# Windows WebView2 must use this exact origin to share OAuth/session host scope.
+BASE_URL = "http://localhost:8000"
 DEFAULT_DISCORD_REDIRECT_URI = "http://localhost:8000/api/auth/discord/callback"
 DISCORD_CALLBACK_PATH = "/api/auth/discord/callback"
 _WINDOW_ICON_HANDLE = None

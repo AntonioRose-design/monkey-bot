@@ -308,15 +308,15 @@ def configured_cors_origins():
     return origins
 
 _desktop_mode = os.getenv('MONKEY_BOT_DESKTOP', '').strip() == '1'
-# Localhost and IPv4 loopback are distinct browser origins. Explicitly allow
-# both (including the native desktop's http://127.0.0.1:8000 origin) plus the
-# supported Pages/Quick Tunnel origins; never use a global '*'.
-_local_cors_regex = r'^https?://(localhost|127\.0\.0\.1)(:\d+)?\Z'
-_hosted_cors_regex = r'^https://([a-z0-9-]+\.)?(pages\.dev|trycloudflare\.com)\Z'
+# Localhost and IPv4 loopback are distinct browser origins. Both are valid
+# local desktop hosts for authentication; hosted origins remain HTTPS-only.
+_local_cors_regex = r'https?://(?:localhost|127\.0\.0\.1)(?::\d+)?'
+_hosted_cors_regex = r'https://(?:[a-z0-9-]+\.)?(?:pages\.dev|trycloudflare\.com)'
+_allowed_cors_origin_regex = rf'^(?:{_local_cors_regex}|{_hosted_cors_regex})\Z'
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[] if _desktop_mode else configured_cors_origins(),
-    allow_origin_regex=r'^(?:https?://(localhost|127\.0\.0\.1)(:\d+)?|https://([a-z0-9-]+\.)?(pages\.dev|trycloudflare\.com))\Z',
+    allow_origin_regex=_allowed_cors_origin_regex,
     allow_credentials=False,
     allow_methods=['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
     allow_headers=['Authorization', 'Content-Type', 'Bypass-Tunnel-Reminder'],
