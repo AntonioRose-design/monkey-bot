@@ -961,6 +961,7 @@ def probe_monkey_emulator() -> dict[str, Any]:
             Path(os.environ.get("ProgramFiles", r"C:\\Program Files")) / "Monkey Emulator",
             Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / "Programs" / "Monkey Emulator",
             Path("/opt/monkey-emulator"),
+            Path.home() / ".monkey-emulator" / "venv",
             Path.home() / ".local" / "share" / "monkey-emulator",
         )
         home = next((candidate for candidate in candidates if candidate.is_dir()), None)
@@ -976,7 +977,7 @@ def probe_monkey_emulator() -> dict[str, Any]:
             if found:
                 return str(Path(found).resolve())
             if home:
-                for candidate in (home / name, home / "bin" / name, home / "engine" / name):
+                for candidate in (home / name, home / "bin" / name, home / "Scripts" / name, home / "engine" / name):
                     if candidate.is_file():
                         return str(candidate.resolve())
         return None
