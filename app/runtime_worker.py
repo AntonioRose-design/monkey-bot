@@ -110,16 +110,19 @@ def _supports_direct_adb_instance(instance) -> bool:
             return False
         if not 1024 <= port <= 65535:
             return False
+        if str(_instance_value(instance, "status", "") or "").casefold() != "online":
+            return False
         endpoint = str(_instance_value(instance, "endpoint", "") or "").strip()
-        if endpoint:
-            try:
-                host, endpoint_port = endpoint.rsplit(":", 1)
-                if host.strip("[]").casefold() not in {"127.0.0.1", "localhost"}:
-                    return False
-                if not endpoint_port.isdigit() or int(endpoint_port) != port:
-                    return False
-            except (TypeError, ValueError):
+        if not endpoint:
+            return False
+        try:
+            host, endpoint_port = endpoint.rsplit(":", 1)
+            if host.strip("[]").casefold() not in {"127.0.0.1", "localhost"}:
                 return False
+            if not endpoint_port.isdigit() or int(endpoint_port) != port:
+                return False
+        except (TypeError, ValueError):
+            return False
         return True
     return False
 
@@ -5461,7 +5464,7 @@ class DirectRuntimeManager:
         if not self.enabled():
             return {"instance_id": instance_id, "active": False, "mode": "agent_queue"}
         with connect() as db:
-            slot = db.execute("""SELECT emulator_engine,emulator_index,console_path,adb_port,endpoint
+            slot = db.execute("""SELECT emulator_engine,emulator_index,console_path,adb_port,endpoint,status
                 FROM android_instances WHERE id=?""", (instance_id,)).fetchone()
         if not _supports_direct_adb_instance(slot):
             return {"instance_id": instance_id, "active": False, "mode": "agent_queue"}
