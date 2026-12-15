@@ -48,12 +48,36 @@ class MonkeyEmulatorManagerTests(unittest.TestCase):
 
     def test_install_qemu_returns_engine_cli_and_qemu_paths_when_preinstalled(self):
         with patch.object(manager, "install_engine", return_value={"installed": True, "cli": "/opt/monkey-emu"}), \
-             patch.object(manager, "_qemu_paths", return_value=("/usr/bin/qemu-system-x86_64", "/usr/bin/qemu-img")):
+             patch.object(manager, "_qemu_paths", return_value=("/usr/bin/qemu-system-x86_64", "/usr/bin/qemu-img")), \
+             patch.object(manager, "_adb_path", return_value="/usr/bin/adb"):
             result = manager.install_qemu()
         self.assertTrue(result["installed"])
         self.assertTrue(result["already_present"])
         self.assertEqual(result["engine"]["cli"], "/opt/monkey-emu")
         self.assertEqual(result["qemu_img"], "/usr/bin/qemu-img")
+
+    def test_windows_setup_installs_qemu_and_android_platform_tools(self):
+        completed = type("Completed", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+        with patch.object(manager, "platform") as platform_mock, \
+             patch.object(manager, "install_engine", return_value={"installed": True, "cli": r"C:\\Users\\test\\.monkey-emulator\\venv\\Scripts\\monkey-emu.exe"}), \
+             patch.object(manager, "_qemu_paths", side_effect=[
+                 (None, None),
+                 (r"C:\\Program Files\\qemu\\qemu-system-x86_64.exe", r"C:\\Program Files\\qemu\\qemu-img.exe"),
+                 (r"C:\\Program Files\\qemu\\qemu-system-x86_64.exe", r"C:\\Program Files\\qemu\\qemu-img.exe"),
+             ]), \
+             patch.object(manager, "_adb_path", side_effect=[None, None, r"C:\\Android\\platform-tools\\adb.exe"]), \
+             patch.object(manager.shutil, "which", return_value="C:\\Windows\\winget.exe"), \
+             patch.object(manager, "run_hidden", return_value=completed) as run_hidden:
+            platform_mock.system.return_value = "Windows"
+            result = manager.install_qemu()
+        self.assertTrue(result["installed"])
+        self.assertEqual(result["adb"], r"C:\\Android\\platform-tools\\adb.exe")
+        self.assertEqual(run_hidden.call_count, 2)
+        commands = [call.args[0] for call in run_hidden.call_args_list]
+        self.assertIn("SoftwareFreedomConservancy.QEMU", commands[0])
+        self.assertIn("--silent", commands[0])
+        self.assertIn("Google.PlatformTools", commands[1])
+        self.assertIn("--silent", commands[1])
 
     def test_launch_uses_single_default_profile_and_vnc_framebuffer(self):
         expected = {"id": "emu-1", "boot_verified": True, "serial": "127.0.0.1:5555"}
