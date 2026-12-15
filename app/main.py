@@ -1823,11 +1823,14 @@ def start_instance_bot(instance_id: str):
             adb_port,console_path FROM android_instances WHERE id=?""", (instance_id,)).fetchone()
         if not instance:
             raise HTTPException(404, 'Android emulator instance not found')
-        if instance['emulator_engine'] != 'LDPlayer':
+        engine = str(instance['emulator_engine'] or '')
+        if engine not in {'LDPlayer', 'MonkeyEmu'}:
             raise HTTPException(
                 409,
-                'Direct routine automation and Auto-Capture are currently supported for LDPlayer slots only.',
+                'Direct routine automation is available only for verified LDPlayer and Monkey Emulator guests.',
             )
+        if engine == 'MonkeyEmu' and not instance['adb_port']:
+            raise HTTPException(409, 'Monkey Emulator guest has no validated local ADB port.')
         refresh_direct_pc_states(db)
         if instance['status'] != 'online':
             raise HTTPException(409, 'Launch the emulator and Ant Legion before starting its bot queue.')
@@ -1839,8 +1842,11 @@ def start_instance_bot(instance_id: str):
             profile_nest_id = assignment['nest_id']
             nest_label = assignment['nest_label']
         else:
-            if instance['emulator_engine'] != 'LDPlayer' or instance['emulator_index'] is None:
-                raise HTTPException(409, 'Standalone Matrix profiles are available only for discovered LDPlayer slots.')
+            if (
+                (engine == 'LDPlayer' and instance['emulator_index'] is None)
+                or (engine == 'MonkeyEmu' and not instance['adb_port'])
+            ):
+                raise HTTPException(409, 'Standalone Matrix profiles require a discovered local ADB guest.')
             profile_nest_id = 'instance:' + instance_id
             nest_label = instance['name']
         guard = db.execute("SELECT connected,checked_at FROM network_guard_states WHERE instance_id=?", (instance_id,)).fetchone()
@@ -1886,7 +1892,7 @@ def start_instance_bot(instance_id: str):
     from .runtime_worker import start_direct_runtime
     runtime = start_direct_runtime(instance_id)
     execution_started = bool(runtime.get("active"))
-    if execution_started:
+    if execution_started and engine == 'LDPlayer':
         try:
             harvester.start(instance_id, instance["console_path"], int(instance["emulator_index"]),
                             instance["adb_port"], interval_seconds=2.0)
@@ -1895,7 +1901,7 @@ def start_instance_bot(instance_id: str):
                                  f"Automatic template harvesting could not start: {exc}")
     record_execution_log(instance_id, "Bot Control", "SUCCESS",
         f"Start Bot enabled this slot and queued {len(queued)} due routine(s); "
-        + ("direct Windows ADB runtime started." if execution_started else "tasks remain available for a compatible runtime agent."))
+        + ("direct local ADB runtime started." if execution_started else "tasks remain available for a compatible runtime agent."))
     return {'instance_id': instance_id, 'instance_name': instance['name'],
             'nest_id': profile_nest_id, 'nest_label': nest_label,
             'profile_scope': 'nest' if assignment else 'instance',
@@ -1903,8 +1909,29 @@ def start_instance_bot(instance_id: str):
             'status': 'running' if execution_started else ('queued' if queued else 'idle'),
             'bot_enabled': True, 'execution_started': execution_started,
             'execution_mode': runtime.get("mode"),
-            'message': ('Direct Windows ADB execution is active for this LDPlayer slot.' if execution_started else
+            'message': ('Direct local ADB execution is active for this ' + engine + ' guest.' if execution_started else
                         'Routines are queued for a compatible runtime agent.')}
+
+@app.post('/api/monkey-emulator/instance/{instance_id}/start-bot')
+def monkey_emulator_start_instance_bot(instance_id: str):
+    """Start the authenticated MonkeyBot routine worker for one QEMU nest."""
+    safe_id = str(instance_id or '').strip()
+    if not safe_id or len(safe_id) > 100 or '/' in safe_id or '\\' in safe_id:
+        raise HTTPException(400, 'A valid Monkey Emulator instance_id is required.')
+    with connect() as db:
+        row = db.execute(
+            """SELECT id,emulator_engine,status,adb_port
+               FROM android_instances WHERE discovery_key=?""",
+            ("monkeyemu:" + safe_id,),
+        ).fetchone()
+    if not row:
+        raise HTTPException(404, 'Monkey Emulator guest has not been discovered by MonkeyBot yet.')
+    if row["emulator_engine"] != "MonkeyEmu" or not row["adb_port"]:
+        raise HTTPException(409, 'This Monkey Emulator guest has no supported local ADB route.')
+    if row["status"] != "online":
+        raise HTTPException(409, 'Android boot must be verified before MonkeyBot routines can start.')
+    return start_instance_bot(str(row["id"]))
+
 
 @app.post('/api/instances/{instance_id}/stop-bot')
 def stop_instance_bot(instance_id: str):
