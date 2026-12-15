@@ -3,7 +3,7 @@ from pathlib import Path
 from engine.guest_image import GuestImage
 from engine.instance_storage import create_instance
 
-def provision(profiles, root, name, source, sha256, disk_format='qcow2', qemu_img='qemu-img'):
+def provision(profiles, root, name, source, sha256=None, disk_format='qcow2', qemu_img='qemu-img'):
     if not name.strip():
         raise ValueError('Instance name required')
     image = GuestImage(Path(source), sha256, 'x86_64', disk_format)
