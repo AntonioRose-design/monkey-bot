@@ -126,5 +126,29 @@ class MonkeyEmulatorHostApiTests(unittest.TestCase):
         connect.assert_not_called()
 
 
+
+    def test_sync_rejects_http_and_unpinned_direct_apk_sources(self):
+        with patch("app.main.monkey_emulator_manager.sync_game_update") as sync:
+            insecure = self.client.post("/api/monkey-emulator/sync-game-update", json={
+                "update_url": "http://updates.example.invalid/manifest.json",
+            })
+            unpinned = self.client.post("/api/monkey-emulator/sync-game-update", json={
+                "update_url": "https://updates.example.invalid/game.apk",
+            })
+        self.assertEqual(insecure.status_code, 400)
+        self.assertEqual(unpinned.status_code, 400)
+        sync.assert_not_called()
+
+    def test_sync_accepts_https_json_manifest_without_a_direct_file_digest(self):
+        expected = {"success": True, "result": {"auto_update_enabled": True}}
+        with patch("app.main.monkey_emulator_manager.sync_game_update", return_value=expected) as sync:
+            response = self.client.post("/api/monkey-emulator/sync-game-update", json={
+                "auto_update_enabled": True,
+                "update_url": "https://updates.example.invalid/manifest.json",
+            })
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(sync.call_args.kwargs["update_url"], "https://updates.example.invalid/manifest.json")
+
+
 if __name__ == "__main__":
     unittest.main()

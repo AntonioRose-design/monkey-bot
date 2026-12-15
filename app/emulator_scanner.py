@@ -1083,6 +1083,8 @@ def probe_monkey_emulator() -> dict[str, Any]:
                     "browser_bridge_ready": runtime_verified,
                     "browser_bridge_transport": "Authenticated MonkeyBot Local Agent HTTP API" if runtime_verified else None,
                     "instances": instances, "base_image_verified": bool(engine.get("base_image_verified")),
+                    "ant_legion_version": engine.get("ant_legion_version") or {},
+                    "ant_legion_update_settings": engine.get("ant_legion_update_settings") or {},
                     "ant_legion_installed": bool(engine.get("ant_legion_installed") or any(row.get("ant_legion_installed") for row in instances)),
                     "ant_legion_foreground_verified": runtime_verified,
                     "accelerator": engine.get("accelerator"),

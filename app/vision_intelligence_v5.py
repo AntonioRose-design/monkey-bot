@@ -170,6 +170,38 @@ def recover_route(
     }
 
 
+
+def ant_legion_update_required_from_ocr(screen_text: Any, regions: list[dict[str, Any]] | None = None) -> bool:
+    """Return true only when the actual game screen contains the explicit update-required label."""
+    labels = [str(item.get("label") or "") for item in (regions or []) if isinstance(item, dict)]
+    combined = _norm(" ".join([str(screen_text or ""), *labels]))
+    return bool(re.search(r"\\bupdate required\\b", combined))
+
+
+def detect_ant_legion_update_required(instance_id: str) -> dict[str, Any]:
+    """Capture one verified Monkey Emulator guest and inspect OCR without tapping the game."""
+    selected = str(instance_id or "").strip()
+    if not selected or len(selected) > 100 or not re.fullmatch(r"[A-Za-z0-9._-]+", selected):
+        return {"detected": False, "reason": "invalid_instance_id"}
+    try:
+        from .ui_brain import _capture_instance, _screen_from_bytes, _ocr_scan
+        _adb_path, _serial, raw = _capture_instance(selected)
+        image = _screen_from_bytes(raw)
+        regions, screen_text, ocr_status = _ocr_scan(image)
+        detected = ant_legion_update_required_from_ocr(screen_text, regions)
+        return {
+            "detected": detected,
+            "signal": "update_required" if detected else None,
+            "ocr_status": str(ocr_status or "unknown"),
+            "instance_id": selected,
+            "message": "Vision 5.0 found the explicit Update Required label."
+                if detected else "No explicit Update Required label was found on the captured game screen.",
+        }
+    except Exception as exc:
+        return {"detected": False, "reason": "vision_unavailable",
+                "message": str(exc)[:240], "instance_id": selected}
+
+
 def create_incident_report(
     *,
     instance_id: str,

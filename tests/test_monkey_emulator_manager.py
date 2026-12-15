@@ -136,5 +136,63 @@ class MonkeyEmulatorManagerTests(unittest.TestCase):
         run.assert_not_called()
 
 
+
+    def test_extract_local_apk_installs_only_a_newer_matching_adb_source(self):
+        serial = "127.0.0.1:5555"
+        extracted = {"source_serial": serial, "version_code": 12, "apk_paths": ["/cache/base.apk"]}
+        report = {"update_available": True, "source": {"serial": serial, "version_code": 12}}
+        applied = {"applied": True, "version_code": 12}
+        with patch.object(manager, "_adb_path", return_value="/usr/bin/adb"), \
+             patch.object(manager, "run_cli", side_effect=[extracted, report, applied]) as run, \
+             patch.object(manager, "probe_monkey_emulator", return_value={}):
+            result = manager.extract_local_apk(serial=serial, install=True)
+        self.assertTrue(result["result"]["update"]["applied"])
+        self.assertEqual(run.call_args_list[0].args, ("extract-apk", "--serial", serial))
+        self.assertEqual(run.call_args_list[1].args, ("check-update", "--serial", serial))
+        self.assertEqual(run.call_args_list[2].args, ("sync-game-update", "--serial", serial, "--apply"))
+
+    def test_extract_local_apk_never_applies_an_older_or_non_candidate_build(self):
+        serial = "127.0.0.1:5555"
+        extracted = {"source_serial": serial, "version_code": 10, "apk_paths": ["/cache/base.apk"]}
+        report = {"update_available": False, "source": {"serial": serial, "version_code": 10}}
+        with patch.object(manager, "_adb_path", return_value="/usr/bin/adb"), \
+             patch.object(manager, "run_cli", side_effect=[extracted, report]) as run, \
+             patch.object(manager, "probe_monkey_emulator", return_value={}):
+            result = manager.extract_local_apk(serial=serial, install=True)
+        self.assertFalse(result["result"]["update"]["applied"])
+        self.assertEqual(result["result"]["update"]["reason"], "no_newer_verified_local_source")
+        self.assertEqual(run.call_count, 2)
+
+    def test_update_sync_passes_settings_and_apply_flags_to_cli(self):
+        with patch.object(manager, "_adb_path", return_value="/usr/bin/adb"), \
+             patch.object(manager, "run_cli", return_value={"success": True, "auto_update_enabled": True}) as run, \
+             patch.object(manager, "probe_monkey_emulator", return_value={}):
+            result = manager.sync_game_update(
+                auto_update_enabled=True,
+                source_serial="127.0.0.1:5555",
+                update_url="https://updates.example.invalid/manifest.json",
+                update_sha256="a" * 64,
+                update_version_code=99,
+                update_version_name="9.9",
+                apply=True,
+            )
+        self.assertTrue(result["success"])
+        self.assertEqual(run.call_args.args, (
+            "sync-game-update", "--serial", "127.0.0.1:5555",
+            "--auto-update-enabled", "true",
+            "--update-url", "https://updates.example.invalid/manifest.json",
+            "--update-sha256", "a" * 64,
+            "--update-version-code", "99",
+            "--update-version-name", "9.9", "--apply",
+        ))
+        self.assertEqual(run.call_args.kwargs["timeout"], 1800)
+
+    def test_extract_local_apk_rejects_unsafe_adb_serial(self):
+        with patch.object(manager, "_adb_path", return_value="/usr/bin/adb"), patch.object(manager, "run_cli") as run:
+            with self.assertRaisesRegex(ValueError, "serial is invalid"):
+                manager.extract_local_apk(serial="../escape")
+        run.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

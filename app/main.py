@@ -18,6 +18,7 @@ import hmac
 import os
 import logging
 import re
+from urllib.parse import urlparse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlite3 import IntegrityError
@@ -64,10 +65,14 @@ except ImportError as exc:
     vision_intelligence_v4_router = vision_intelligence_v4 = None
 
 try:
-    from .vision_intelligence_v5 import router as vision_intelligence_v5_router
+    from .vision_intelligence_v5 import (
+        router as vision_intelligence_v5_router,
+        detect_ant_legion_update_required,
+    )
 except ImportError as exc:
     logging.getLogger(__name__).warning("Vision Intelligence v5 unavailable: %s", exc)
     vision_intelligence_v5_router = None
+    detect_ant_legion_update_required = None
 
 
 _STARTUP_DISCOVERY_ATTEMPTED = False
@@ -364,6 +369,56 @@ async def start_automation_scheduler():
         return
     from .runtime_worker import scheduler_loop
     app.state.automation_scheduler_task = asyncio.create_task(scheduler_loop())
+
+
+def _ant_legion_update_poll_seconds() -> int:
+    try:
+        value = int(os.getenv("MONKEY_EMULATOR_UPDATE_POLL_SECONDS", "900"))
+    except (TypeError, ValueError):
+        value = 900
+    return max(60, min(value, 24 * 60 * 60))
+
+
+async def ant_legion_update_scheduler_loop():
+    """Poll configured ADB/HTTPS sources every 15 minutes while auto-update is enabled."""
+    interval = _ant_legion_update_poll_seconds()
+    while True:
+        await asyncio.sleep(interval)
+        try:
+            status = await asyncio.to_thread(probe_monkey_emulator)
+            settings = status.get("ant_legion_update_settings") or {}
+            if not status.get("cli_path") or not settings.get("auto_update_enabled"):
+                continue
+            response = await asyncio.to_thread(monkey_emulator_manager.sync_game_update)
+            result = response.get("result") or {}
+            if result.get("applied"):
+                update = result.get("update") or {}
+                logging.getLogger(__name__).info(
+                    "Ant Legion auto-update applied versionCode=%s versionName=%s",
+                    update.get("version_code"), update.get("version_name"),
+                )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logging.getLogger(__name__).exception("Ant Legion auto-update polling failed")
+
+
+@app.on_event('startup')
+async def start_ant_legion_update_scheduler():
+    if os.getenv("MONKEY_EMULATOR_ANT_LEGION_AUTO_UPDATE", "1").strip().lower() in {"0", "false", "off", "no"}:
+        return
+    app.state.ant_legion_update_task = asyncio.create_task(ant_legion_update_scheduler_loop())
+
+
+@app.on_event('shutdown')
+async def stop_ant_legion_update_scheduler():
+    task = getattr(app.state, "ant_legion_update_task", None)
+    if task is not None:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
 
 
 @app.on_event('shutdown')
@@ -890,6 +945,128 @@ def monkey_emulator_status():
     return probe_monkey_emulator()
 
 
+@app.get('/api/monkey-emulator/game-update')
+def monkey_emulator_game_update():
+    """Read current Ant Legion versions and compare local ADB / configured HTTPS update sources."""
+    try:
+        return monkey_emulator_manager.check_game_update()
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except TimeoutError as exc:
+        raise HTTPException(504, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(502, str(exc)[:700]) from exc
+
+
+@app.post('/api/monkey-emulator/extract-local-apk')
+def monkey_emulator_extract_local_apk(payload: dict[str, Any] | None = None):
+    """Extract com.global.antgame base/split APKs from a connected host ADB device."""
+    payload = payload or {}
+    serial = payload.get("serial") or payload.get("source_serial")
+    install = payload.get("install", False)
+    if type(install) is not bool:
+        raise HTTPException(400, "install must be a boolean.")
+    try:
+        return monkey_emulator_manager.extract_local_apk(serial=serial, install=install)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except TimeoutError as exc:
+        raise HTTPException(504, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(502, str(exc)[:700]) from exc
+
+
+@app.post('/api/monkey-emulator/sync-game-update')
+def monkey_emulator_sync_game_update(payload: dict[str, Any]):
+    """Save opt-in update settings and apply only a cryptographically pinned newer game build."""
+    payload = payload or {}
+    auto_update_enabled = payload.get("auto_update_enabled")
+    apply = payload.get("apply", False)
+    vision_check = payload.get("vision_check", False)
+    if auto_update_enabled is not None and type(auto_update_enabled) is not bool:
+        raise HTTPException(400, "auto_update_enabled must be a boolean.")
+    if type(apply) is not bool or type(vision_check) is not bool:
+        raise HTTPException(400, "apply and vision_check must be booleans.")
+
+    source_serial = payload.get("source_serial") or payload.get("serial")
+    update_url = payload.get("update_url") if "update_url" in payload else None
+    update_sha256 = payload.get("update_sha256") if "update_sha256" in payload else None
+    update_version_name = payload.get("update_version_name") if "update_version_name" in payload else None
+    update_version_code = payload.get("update_version_code") if "update_version_code" in payload else None
+    if update_url is not None:
+        if not isinstance(update_url, str) or len(update_url) > 2048:
+            raise HTTPException(400, "update_url must be a valid HTTPS URL no longer than 2048 characters.")
+        if update_url.strip() and (urlparse(update_url).scheme != "https" or not urlparse(update_url).hostname):
+            raise HTTPException(400, "Ant Legion update sources must use HTTPS.")
+    if update_sha256 is not None:
+        if not isinstance(update_sha256, str) or (update_sha256.strip() and not re.fullmatch(r"[a-fA-F0-9]{64}", update_sha256.strip())):
+            raise HTTPException(400, "update_sha256 must be a 64-character hexadecimal digest.")
+    if update_version_code is not None:
+        if isinstance(update_version_code, bool):
+            raise HTTPException(400, "update_version_code must be a non-negative integer.")
+        if isinstance(update_version_code, int):
+            parsed_code = update_version_code
+        elif isinstance(update_version_code, str) and re.fullmatch(r"\d+", update_version_code.strip()):
+            parsed_code = int(update_version_code.strip())
+        else:
+            raise HTTPException(400, "update_version_code must be a non-negative integer.")
+        if parsed_code < 0:
+            raise HTTPException(400, "update_version_code must be a non-negative integer.")
+        update_version_code = parsed_code
+    if update_version_name is not None and (
+        not isinstance(update_version_name, str) or len(update_version_name) > 120
+    ):
+        raise HTTPException(400, "update_version_name must be a string no longer than 120 characters.")
+    if update_url and not urlparse(update_url).path.lower().endswith(".json"):
+        if not update_sha256 or update_version_code is None:
+            raise HTTPException(400, "Direct APK/XAPK URLs require SHA-256 and versionCode; use a JSON manifest otherwise.")
+
+    vision_signal = {"detected": False, "reason": "vision_check_not_requested"}
+    if vision_check:
+        instance_id = str(payload.get("instance_id") or "").strip()
+        if not instance_id:
+            vision_signal = {"detected": False, "reason": "no_running_monkey_emulator_instance"}
+        elif detect_ant_legion_update_required is None:
+            vision_signal = {"detected": False, "reason": "vision_intelligence_v5_unavailable"}
+        else:
+            try:
+                snapshot = monkey_emulator_manager.run_cli("status", timeout=60)
+                instance = next((item for item in snapshot.get("instances", [])
+                                 if str(item.get("id")) == instance_id), None)
+                if not instance or not instance.get("running"):
+                    vision_signal = {"detected": False, "reason": "instance_not_running"}
+                else:
+                    vision_signal = detect_ant_legion_update_required(instance_id)
+            except (FileNotFoundError, RuntimeError, TimeoutError) as exc:
+                vision_signal = {"detected": False, "reason": "instance_status_unavailable",
+                                 "message": str(exc)[:180]}
+
+    try:
+        result = monkey_emulator_manager.sync_game_update(
+            auto_update_enabled=auto_update_enabled,
+            source_serial=source_serial,
+            update_url=update_url,
+            update_sha256=update_sha256,
+            update_version_code=update_version_code,
+            update_version_name=update_version_name,
+            apply=apply,
+            vision_update_required=bool(vision_signal.get("detected")),
+        )
+        return {**result, "vision_update_detection": vision_signal}
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except TimeoutError as exc:
+        raise HTTPException(504, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(502, str(exc)[:700]) from exc
+
+
 def _monkey_emulator_cli(command: str, *args: str, timeout: int = 180) -> dict[str, Any]:
     """Run a validated local Monkey Emulator CLI operation and decode its JSON result."""
     status = probe_monkey_emulator()
@@ -1061,12 +1238,12 @@ async def monkey_emulator_install_apk(request: Request):
             payload = await request.json()
             apk = Path(str(payload.get("apk_path") or "")).expanduser().resolve(strict=True)
             instance_id = str(payload.get("instance_id") or "").strip() or None
-            if apk.suffix.lower() != ".apk" or not apk.is_file():
-                raise HTTPException(400, "Provide an existing .apk file on the MonkeyBot host.")
+            if apk.suffix.lower() not in {".apk", ".xapk"} or not apk.is_file():
+                raise HTTPException(400, "Provide an existing .apk or .xapk file on the MonkeyBot host.")
             result = monkey_emulator_manager.install_apk(str(apk), instance_id)
             return result
         staged, _digest, filename = await monkey_emulator_manager.stage_upload(
-            request, {".apk"}, monkey_emulator_manager.MAX_APK_UPLOAD
+            request, {".apk", ".xapk"}, monkey_emulator_manager.MAX_APK_UPLOAD
         )
         instance_id = str(request.query_params.get("instance_id") or "").strip() or None
         result = monkey_emulator_manager.install_apk(str(staged), instance_id)

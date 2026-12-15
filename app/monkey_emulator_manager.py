@@ -17,7 +17,7 @@ from typing import Any
 from .emulator_scanner import find_monkeybot_adb, probe_monkey_emulator
 from .process_utils import run_hidden
 
-MONKEY_EMULATOR_ENGINE_COMMIT = "7f8da4afec5d55f6e03d943082b50e62f09eb3ef"
+MONKEY_EMULATOR_ENGINE_COMMIT = "1efcd03c2731d0da9cc4781c4208dde15880c84b"
 BUNDLED_ENGINE_ROOT = Path(__file__).resolve().parent / "vendor" / "monkey_emulator"
 BUNDLED_ENGINE_RUNNER = BUNDLED_ENGINE_ROOT / "runner.py"
 MAX_DISK_UPLOAD = 16 * 1024**3
@@ -226,6 +226,81 @@ def install_apk(apk_path: str, instance_id: str | None = None) -> dict[str, Any]
         run_cli("start", selected, "--boot-timeout", "240", "--no-launch", timeout=390)
     result = run_cli("install-apk", selected, str(Path(apk_path).resolve(strict=True)), timeout=300)
     return {"success": True, "instance_id": selected, "result": result, "readiness": probe_monkey_emulator()}
+
+
+
+def extract_local_apk(*, serial: str | None = None, install: bool = False) -> dict[str, Any]:
+    """Extract all Ant Legion APK splits and optionally apply only a newer verified source."""
+    _adb_path()
+    args: list[str] = []
+    selected = str(serial or "").strip()
+    if selected:
+        if len(selected) > 160 or not re.fullmatch(r"[A-Za-z0-9._:-]{1,160}", selected):
+            raise ValueError("The selected ADB source serial is invalid.")
+        args.extend(["--serial", selected])
+    if type(install) is not bool:
+        raise ValueError("install must be a boolean.")
+    extracted = run_cli("extract-apk", *args, timeout=600)
+    update: dict[str, Any] = {"applied": False, "reason": "extracted_only"}
+    if install:
+        report = run_cli("check-update", *args, timeout=240)
+        candidate = report.get("source") or {}
+        newer_source_matches = (
+            bool(report.get("update_available"))
+            and candidate.get("serial") == extracted.get("source_serial")
+            and int(candidate.get("version_code", -1)) == int(extracted.get("version_code", -2))
+        )
+        if newer_source_matches:
+            update = run_cli("sync-game-update", *args, "--apply", timeout=1800)
+        else:
+            update = {"applied": False, "reason": "no_newer_verified_local_source", "check": report}
+    return {"success": True, "result": {**extracted, "update": update},
+            "readiness": probe_monkey_emulator()}
+
+
+def check_game_update(*, serial: str | None = None) -> dict[str, Any]:
+    """Read Ant Legion versionCode from local ADB sources and the Monkey Emulator image."""
+    _adb_path()
+    args: list[str] = []
+    selected = str(serial or "").strip()
+    if selected:
+        if len(selected) > 160 or not re.fullmatch(r"[A-Za-z0-9._:-]{1,160}", selected):
+            raise ValueError("The selected ADB source serial is invalid.")
+        args.extend(["--serial", selected])
+    return run_cli("check-update", *args, timeout=240)
+
+
+def sync_game_update(*, auto_update_enabled: bool | None = None,
+                     source_serial: str | None = None, update_url: str | None = None,
+                     update_sha256: str | None = None, update_version_code: int | None = None,
+                     update_version_name: str | None = None, apply: bool = False,
+                     vision_update_required: bool = False) -> dict[str, Any]:
+    """Persist update settings and optionally apply a verified newer Ant Legion build."""
+    _adb_path()
+    if auto_update_enabled is not None and type(auto_update_enabled) is not bool:
+        raise ValueError("auto_update_enabled must be a boolean.")
+    if type(apply) is not bool or type(vision_update_required) is not bool:
+        raise ValueError("apply and vision_update_required must be booleans.")
+    args: list[str] = []
+    selected = str(source_serial or "").strip()
+    if selected:
+        if len(selected) > 160 or not re.fullmatch(r"[A-Za-z0-9._:-]{1,160}", selected):
+            raise ValueError("The selected ADB source serial is invalid.")
+        args.extend(["--serial", selected])
+    if auto_update_enabled is not None:
+        args.extend(["--auto-update-enabled", "true" if auto_update_enabled else "false"])
+    for flag, value in (
+        ("--update-url", update_url), ("--update-sha256", update_sha256),
+        ("--update-version-code", update_version_code), ("--update-version-name", update_version_name),
+    ):
+        if value is not None:
+            args.extend([flag, str(value)])
+    if apply:
+        args.append("--apply")
+    if vision_update_required:
+        args.append("--vision-update-required")
+    result = run_cli("sync-game-update", *args, timeout=1800)
+    return {"success": True, "result": result, "readiness": probe_monkey_emulator()}
 
 
 def launch(name: str = "MonkeyEmu-01", adb_port: int = 5555, vnc_port: int = 5901, display: str = "auto", boot_timeout: int = 300) -> dict[str, Any]:

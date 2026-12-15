@@ -104,5 +104,29 @@ class MonkeyEmulatorProbeTests(unittest.TestCase):
         self.assertFalse(response["browser_bridge_ready"])
 
 
+
+    def test_probe_exposes_persisted_ant_legion_version_and_auto_update_settings(self):
+        import json
+        payload = {
+            "instances": [], "runtime_verified": False, "base_image_verified": True,
+            "ant_legion_version": {"version_code": 123, "version_name": "8.2.0"},
+            "ant_legion_update_settings": {"auto_update_enabled": True, "update_url": "https://example.invalid/manifest.json"},
+        }
+        completed = subprocess.CompletedProcess([], 0, json.dumps(payload), "")
+        def which(name):
+            return {
+                "monkey-emu": "/opt/monkey-emu",
+                "qemu-system-x86_64": "/usr/bin/qemu-system-x86_64",
+                "qemu-img": "/usr/bin/qemu-img",
+                "adb": "/usr/bin/adb",
+            }.get(name)
+        with patch("app.emulator_scanner.WINDOWS_ONLY", False), \
+             patch("app.emulator_scanner.shutil.which", side_effect=which), \
+             patch("app.emulator_scanner.run_hidden", return_value=completed):
+            result = probe_monkey_emulator()
+        self.assertEqual(result["ant_legion_version"]["version_code"], 123)
+        self.assertTrue(result["ant_legion_update_settings"]["auto_update_enabled"])
+
+
 if __name__ == "__main__":
     unittest.main()
