@@ -416,7 +416,10 @@ class MonkeyMultiPlayer:
         if not item:
             return
         def operation():
-            was_running = bool(item.get("running"))
+            live = manager.run_cli("instance-manager-status", timeout=60)
+            current = next((row for row in live.get("instances", []) if row.get("id") == item["id"]), item)
+            was_running = bool(current.get("running"))
+            was_foreground = bool(current.get("game_foreground_verified"))
             if was_running:
                 manager.run_cli("stop", item["id"], timeout=60)
             try:
@@ -424,6 +427,8 @@ class MonkeyMultiPlayer:
             finally:
                 if was_running:
                     manager.run_cli("start", item["id"], "--boot-timeout", "300", "--no-launch", timeout=480)
+                    if was_foreground:
+                        manager.run_cli("verify", item["id"], timeout=180)
         self._run_async("Creating safe snapshot backup", operation)
 
     def restore_selected(self) -> None:
@@ -666,7 +671,7 @@ class PortraitWindow:
 
     def extract_game(self):
         def operation():
-            return manager.run_cli("extract-apk", "--install", timeout=7200)
+            return manager.run_cli("extract-apk", "--serial", self.serial, "--install", timeout=7200)
         self.app._run_async("Extracting local Ant Legion package", operation)
 
     def auto_update_game(self):
@@ -678,7 +683,10 @@ class PortraitWindow:
 
     def pre_update_snapshot(self):
         def operation():
-            was_running = bool(self.item.get("running"))
+            live = manager.run_cli("instance-manager-status", timeout=60)
+            current = next((row for row in live.get("instances", []) if row.get("id") == self.instance_id), self.item)
+            was_running = bool(current.get("running"))
+            was_foreground = bool(current.get("game_foreground_verified"))
             if was_running:
                 manager.run_cli("stop", self.instance_id, timeout=60)
             try:
@@ -686,7 +694,14 @@ class PortraitWindow:
             finally:
                 if was_running:
                     manager.run_cli("start", self.instance_id, "--boot-timeout", "300", "--no-launch", timeout=480)
+                    if was_foreground:
+                        manager.run_cli("verify", self.instance_id, timeout=180)
         self.app._run_async("Creating pre-update snapshot", operation)
+
+    def auto_update_game(self):
+        def operation():
+            return manager.run_cli("sync-game-update", "--apply", timeout=7200)
+        self.app._run_async("Applying verified Ant Legion update", operation)
 
     def close(self):
         # The QEMU guest intentionally remains running. Persist player geometry
