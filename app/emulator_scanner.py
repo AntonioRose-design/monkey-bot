@@ -1224,6 +1224,12 @@ def _monkey_emulator_discovery_records() -> list[dict[str, Any]]:
 
 
 
+def _monkey_emulator_discovery_record() -> dict[str, Any] | None:
+    """Backward-compatible single-record view for existing integrations."""
+    records = _monkey_emulator_discovery_records()
+    return records[0] if records else None
+
+
 def scan_host_emulators_with_status() -> tuple[list[dict[str, Any]], set[str]]:
     """Discover LDPlayer, BlueStacks 5, MEmu, Nox, plus otherwise-unmanaged ADB devices."""
     if LINUX_HOST and not WINDOWS_ONLY:
