@@ -984,7 +984,7 @@ def probe_monkey_emulator() -> dict[str, Any]:
     except (TypeError, ValueError):
         port, port_configured = 5555, False
     if not 1024 <= port <= 65535:
-        port = 5555
+        port, port_configured = 5555, False
     adb_state, boot_verified = "Unavailable", False
     serial = f"127.0.0.1:{port}"
     if adb:
