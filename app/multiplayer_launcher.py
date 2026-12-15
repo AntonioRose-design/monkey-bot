@@ -609,6 +609,12 @@ class PortraitWindow:
         self.image_ref = None
         self.refreshing = False
         self.eco_on = bool(item.get("eco_mode", False))
+        try:
+            self.eco_fps = max(10, min(50, int(item.get("eco_fps") or 25)))
+        except (TypeError, ValueError):
+            self.eco_fps = 25
+        self.target_fps = self.eco_fps if self.eco_on else 60
+        self.last_capture_ms = None
         self.screen_file = Path(tempfile.gettempdir()) / f"monkey-multiplayer-{self.instance_id}.png"
         self._build()
         self.window.protocol("WM_DELETE_WINDOW", self.close)
@@ -670,14 +676,17 @@ class PortraitWindow:
         if self.refreshing or not self.window.winfo_exists():
             return
         self.refreshing = True
+        capture_started = time.monotonic()
         def worker():
             ok = self._capture()
+            capture_ms = max(0, int((time.monotonic() - capture_started) * 1000))
             def render():
                 self.refreshing = False
                 if not self.window.winfo_exists():
                     return
+                self.last_capture_ms = capture_ms if ok else None
                 if not ok:
-                    self.screen_status.set("ADB display: " + getattr(self, "capture_error", "waiting for guest screen")[:160])
+                    self.screen_status.set("ADB mirror: " + getattr(self, "capture_error", "waiting for guest screen")[:160])
                 if ok and self.screen_file.is_file():
                     try:
                         if Image and ImageTk:
@@ -688,10 +697,16 @@ class PortraitWindow:
                             self.image_ref = tk.PhotoImage(file=str(self.screen_file))
                         self.canvas.delete("all")
                         self.canvas.create_image(0, 0, anchor="nw", image=self.image_ref)
-                        self.screen_status.set(f"ADB · {self.serial}  ·  540 × 960")
+                        self.screen_status.set(
+                            f"ADB mirror · {self.serial} · 540 × 960 · target {self.target_fps} FPS · capture {capture_ms} ms"
+                        )
                     except Exception as exc:
                         self.screen_status.set("Display decode failed: " + str(exc)[:140])
-                self.window.after(1200, self.refresh_screen)
+                # ADB screencap is a polling bridge, not a native framebuffer.
+                # Schedule to the selected ceiling without overlapping captures.
+                interval_ms = int(1000 / max(1, self.target_fps))
+                delay_ms = max(1, interval_ms - capture_ms)
+                self.window.after(delay_ms, self.refresh_screen)
             try:
                 self.window.after(0, render)
             except tk.TclError:
@@ -735,7 +750,13 @@ class PortraitWindow:
 
     def toggle_eco(self):
         self.eco_on = not self.eco_on
+        self.target_fps = self.eco_fps if self.eco_on else 60
         args = ["configure", self.instance_id, "--eco-mode", str(self.eco_on).lower()]
+        if self.eco_on:
+            args.extend(["--eco-fps", str(self.eco_fps)])
+        self.screen_status.set(
+            f"ADB mirror · target {self.target_fps} FPS · local screencap performance may be lower"
+        )
         self.app._run_async("Applying Eco FPS", lambda: manager.run_cli(*args, timeout=45))
 
     def extract_game(self):
