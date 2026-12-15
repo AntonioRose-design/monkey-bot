@@ -265,7 +265,7 @@ def _ensure_local_desktop_auth(root: Path) -> dict[str, str]:
         logging.getLogger(__name__).warning("Local desktop auth file could not be read; regenerating local credentials: %s", exc)
 
     credentials: dict[str, str] = {}
-    for name in ("MONKEY_BOT_SESSION_SECRET", "MONKEY_BOT_BETA_ACCESS_KEY"):
+    for name in ("MONKEY_BOT_SESSION_SECRET", "MONKEY_BOT_BETA_ACCESS_KEY", "MONKEY_BOT_API_TOKEN"):
         value = os.environ.get(name, "").strip()
         if not value:
             value = str(stored.get(name, "") or "").strip()
@@ -273,7 +273,7 @@ def _ensure_local_desktop_auth(root: Path) -> dict[str, str]:
             value = (
                 DEFAULT_BETA_ACCESS_KEY
                 if name == "MONKEY_BOT_BETA_ACCESS_KEY"
-                else secrets.token_urlsafe(48)
+                else secrets.token_urlsafe(36 if name == "MONKEY_BOT_API_TOKEN" else 48)
             )
         os.environ[name] = value
         credentials[name] = value
@@ -313,7 +313,6 @@ def _configure_environment(root: Path) -> str:
     data_dir.mkdir(parents=True, exist_ok=True)
     os.environ["MONKEY_BOT_DB"] = os.environ.get("MONKEY_BOT_DB", "").strip() or str(data_dir / "monkey-bot.sqlite3")
     _ensure_local_desktop_auth(root)
-    os.environ["MONKEY_BOT_API_TOKEN"] = secrets.token_urlsafe(36)
     os.environ["MONKEY_BOT_DESKTOP"] = "1"
     os.environ["MONKEY_BOT_DIRECT_RUNTIME"] = "1"
     os.environ.setdefault("MONKEY_BOT_AUTOMATION_SCHEDULER", "1")
