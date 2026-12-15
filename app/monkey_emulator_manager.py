@@ -148,7 +148,7 @@ def install_qemu() -> dict[str, Any]:
             if not shutil.which("apt-get"):
                 raise RuntimeError("Automatic setup supports Debian/Ubuntu/ChromeOS Linux containers with apt-get.")
             prefix = [] if not hasattr(os, "geteuid") or os.geteuid() == 0 else ["sudo"]
-            commands.append(prefix + ["apt-get", "install", "-y", "qemu-system-x86", "qemu-utils"])
+            commands.append(prefix + ["apt-get", "install", "-y", "qemu-system-x86", "qemu-system-gui", "qemu-utils"])
         else:
             raise RuntimeError("Automatic QEMU setup supports Windows and Debian-family Linux only.")
     if not adb:
