@@ -1161,6 +1161,110 @@ def monkey_emulator_stop(payload: dict[str, Any]):
     return _monkey_emulator_action("stop", instance_id, timeout=45)
 
 
+@app.get('/api/monkey-emulator/instances')
+def monkey_emulator_instances():
+    """List Monkey MultiPlayer groups and live guest/process status."""
+    return _monkey_emulator_cli("instance-manager-status", timeout=90)
+
+
+@app.post('/api/monkey-emulator/groups')
+def monkey_emulator_create_group(payload: dict[str, Any]):
+    name = str(payload.get("name") or "").strip()
+    if not name or len(name) > 32 or any(ord(char) < 32 for char in name):
+        raise HTTPException(400, "Group names must contain 1–32 printable characters.")
+    return _monkey_emulator_action("create-group", name, timeout=30)
+
+
+@app.post('/api/monkey-emulator/instance/{instance_id}/group')
+def monkey_emulator_set_group(instance_id: str, payload: dict[str, Any]):
+    group = str(payload.get("group") or "").strip()
+    if not instance_id or len(instance_id) > 100 or "/" in instance_id or "\\\\" in instance_id:
+        raise HTTPException(400, "A valid instance_id is required.")
+    if not group or len(group) > 32:
+        raise HTTPException(400, "A valid group is required.")
+    return _monkey_emulator_action("set-group", instance_id, group, timeout=30)
+
+
+@app.post('/api/monkey-emulator/instance/{instance_id}/snapshot')
+def monkey_emulator_snapshot(instance_id: str):
+    if not instance_id or len(instance_id) > 100 or "/" in instance_id or "\\\\" in instance_id:
+        raise HTTPException(400, "A valid instance_id is required.")
+    return _monkey_emulator_action("snapshot", instance_id, "--label", "manual", timeout=3600)
+
+
+@app.get('/api/monkey-emulator/instance/{instance_id}/snapshots')
+def monkey_emulator_snapshots(instance_id: str):
+    if not instance_id or len(instance_id) > 100 or "/" in instance_id or "\\\\" in instance_id:
+        raise HTTPException(400, "A valid instance_id is required.")
+    return _monkey_emulator_cli("snapshots", instance_id, timeout=45)
+
+
+@app.post('/api/monkey-emulator/instance/{instance_id}/restore')
+def monkey_emulator_restore_snapshot(instance_id: str, payload: dict[str, Any]):
+    snapshot_id = str(payload.get("snapshot_id") or "").strip()
+    if not instance_id or len(instance_id) > 100 or "/" in instance_id or "\\\\" in instance_id:
+        raise HTTPException(400, "A valid instance_id is required.")
+    if not snapshot_id or len(snapshot_id) > 100 or "/" in snapshot_id or "\\\\" in snapshot_id:
+        raise HTTPException(400, "A valid snapshot_id is required.")
+    return _monkey_emulator_action("restore-snapshot", instance_id, snapshot_id, timeout=3600)
+
+
+@app.post('/api/monkey-emulator/instance/{instance_id}/settings')
+def monkey_emulator_instance_settings(instance_id: str, payload: dict[str, Any]):
+    if not instance_id or len(instance_id) > 100 or "/" in instance_id or "\\\\" in instance_id:
+        raise HTTPException(400, "A valid instance_id is required.")
+    args: list[str] = [instance_id]
+    boolean_flags = {
+        "eco_mode": "--eco-mode",
+        "mute_android_system": "--mute-android-system",
+        "remember_window": "--remember-window",
+    }
+    for field, flag in boolean_flags.items():
+        value = payload.get(field)
+        if value is not None:
+            if type(value) is not bool:
+                raise HTTPException(400, field + " must be a boolean.")
+            args.extend([flag, "true" if value else "false"])
+    if payload.get("eco_fps") is not None:
+        try:
+            fps = int(payload["eco_fps"])
+        except (TypeError, ValueError):
+            raise HTTPException(400, "eco_fps must be an integer.")
+        if not 10 <= fps <= 50:
+            raise HTTPException(400, "eco_fps must be between 10 and 50.")
+        args.extend(["--eco-fps", str(fps)])
+    geometry = payload.get("window_geometry")
+    if geometry is not None:
+        value = str(geometry).strip()
+        if len(value) > 64 or not re.fullmatch(r"\\d{3,4}x\\d{3,4}(?:[+-]\\d{1,5}){0,2}", value):
+            raise HTTPException(400, "window_geometry is invalid.")
+        args.extend(["--window-geometry", value])
+    display = payload.get("display_mode")
+    if display is not None:
+        if display not in {"auto", "gtk", "sdl", "vnc", "none"}:
+            raise HTTPException(400, "Unsupported display mode.")
+        args.extend(["--display", display])
+    return _monkey_emulator_action("configure", *args, timeout=45)
+
+
+@app.post('/api/monkey-emulator/open-multiplayer')
+def monkey_emulator_open_multiplayer():
+    """Open the standalone manager window on the local host."""
+    launcher = Path(__file__).resolve().parent / "multiplayer_launcher.py"
+    if not launcher.is_file():
+        raise HTTPException(503, "Monkey MultiPlayer launcher is not installed in this MonkeyBot build.")
+    try:
+        subprocess.Popen(
+            [sys.executable, str(launcher)],
+            cwd=str(launcher.parents[1]),
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            close_fds=True,
+        )
+    except OSError as exc:
+        raise HTTPException(503, f"Could not open Monkey MultiPlayer: {str(exc)[:180]}") from exc
+    return {"success": True, "message": "Monkey MultiPlayer window launched."}
+
+
 @app.post('/api/monkey-emulator/install-qemu')
 def monkey_emulator_install_qemu():
     """Install or detect QEMU/qemu-img using the supported host package manager."""
@@ -1174,7 +1278,7 @@ def monkey_emulator_install_qemu():
 
 @app.post('/api/monkey-emulator/provision-base')
 async def monkey_emulator_provision_base(request: Request):
-    """Fetch a SHA-256-verified HTTPS Android disk or import an uploaded/local disk."""
+    """Import a local disk with computed SHA-256 or fetch via a verified HTTPS manifest."""
     staged = None
     try:
         content_type = request.headers.get("content-type", "").lower()
@@ -1183,19 +1287,18 @@ async def monkey_emulator_provision_base(request: Request):
             result = monkey_emulator_manager.provision_base(
                 source_path=payload.get("source_path"),
                 url=payload.get("url"),
-                sha256=payload.get("sha256") or "",
+                sha256=payload.get("sha256") or None,
+                manifest_url=payload.get("manifest_url") or None,
             )
             return result
-        expected = request.headers.get("x-content-sha256", "").strip()
-        if not expected:
-            raise HTTPException(400, "X-Content-SHA256 is required when uploading a local disk.")
         staged, actual, filename = await monkey_emulator_manager.stage_upload(
             request, {".qcow2", ".img", ".raw", ".vmdk", ".iso"}, monkey_emulator_manager.MAX_DISK_UPLOAD
         )
-        if expected.lower() != actual:
-            raise HTTPException(400, "Uploaded disk SHA-256 does not match X-Content-SHA256.")
+        # stage_upload always computes SHA-256 and verifies X-Content-SHA256
+        # automatically when the caller supplies one. The header is optional.
         result = monkey_emulator_manager.provision_base(source_path=str(staged), sha256=actual)
         result["filename"] = filename
+        result["uploaded_sha256"] = actual
         return result
     except HTTPException:
         raise
