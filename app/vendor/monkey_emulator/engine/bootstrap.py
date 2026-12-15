@@ -100,7 +100,12 @@ def _manifest_digest(url, manifest_url=None):
         request = urllib.request.Request(str(candidate), headers={"User-Agent": "Monkey-Emulator/0.2"})
         try:
             with urllib.request.urlopen(request, timeout=20) as response:
+                final_url = getattr(response, "geturl", lambda: candidate)()
+                if not str(final_url).lower().startswith("https://"):
+                    raise ValueError("Disk checksum manifest redirected away from HTTPS.")
                 raw = response.read(8192).decode("utf-8", errors="replace")
+        except ValueError:
+            raise
         except Exception:
             if manifest_url:
                 raise ValueError("Could not fetch the configured Android disk SHA-256 manifest.")
@@ -138,6 +143,8 @@ def fetch_base(url, expected_sha256=None, qemu_img=None, manifest_url=None):
     total = 0
     try:
         with urllib.request.urlopen(request, timeout=45) as response, staged.open("wb") as output:
+            if not str(getattr(response, "geturl", lambda: url)()).lower().startswith("https://"):
+                raise ValueError("Android disk download redirected away from HTTPS.")
             while True:
                 chunk = response.read(1024 * 1024)
                 if not chunk: break
