@@ -106,6 +106,7 @@ class MonkeyMultiPlayer:
         root.minsize(960, 620)
         root.geometry(self.settings.get("window_geometry", "1180x780+60+40"))
         self.rows: dict[str, dict] = {}
+        self.groups: list[str] = ["Mains", "New Farms", "Events"]
         self.busy = False
         self.portrait_windows: dict[str, PortraitWindow] = {}
         self.search_var = tk.StringVar()
@@ -225,6 +226,7 @@ class MonkeyMultiPlayer:
             ("Snapshot Backup", self.snapshot_selected, False, False),
             ("Restore Snapshot", self.restore_selected, False, False),
             ("More Settings", self.settings_selected, False, False),
+            ("Assign Group", self.assign_group_selected, False, False),
             ("Run MonkeyBot", self.open_monkeybot, False, False),
         ):
             self._button(actions, label, callback, accent=accent, danger=danger).pack(side="left", padx=(0, 6))
@@ -281,7 +283,8 @@ class MonkeyMultiPlayer:
             return status
         def done(data):
             self.rows = {str(item["id"]): item for item in data.get("instances", []) if item.get("id")}
-            groups = ["All Groups", *(data.get("groups") or ["Mains", "New Farms", "Events"])]
+            self.groups = list(data.get("groups") or ["Mains", "New Farms", "Events"])
+            groups = ["All Groups", *self.groups]
             self.group_combo.configure(values=groups)
             if self.group_var.get() not in groups:
                 self.group_var.set("All Groups")
@@ -391,6 +394,38 @@ class MonkeyMultiPlayer:
             existing.window.lift()
             return
         self.portrait_windows[instance_id] = PortraitWindow(self, item)
+
+    def assign_group_selected(self) -> None:
+        item = self.selected()
+        if not item:
+            return
+        window = tk.Toplevel(self.root)
+        window.title("Assign Nest Group · " + item.get("name", "Nest"))
+        window.configure(bg=PANEL)
+        window.geometry("370x210")
+        window.resizable(False, False)
+        window.transient(self.root)
+        window.grab_set()
+        tk.Label(window, text="ASSIGN INSTANCE GROUP", bg=PANEL, fg=CYAN,
+                 font=("Segoe UI Semibold", 10)).pack(anchor="w", padx=20, pady=(20, 8))
+        choice = tk.StringVar(value=item.get("group") or "Mains")
+        combo = ttk.Combobox(window, textvariable=choice, values=self.groups,
+                             state="readonly", width=32)
+        combo.pack(fill="x", padx=20, pady=8)
+        def save():
+            group = choice.get().strip()
+            if group not in self.groups:
+                messagebox.showwarning("Assign Group", "Create the group before assigning this nest.", parent=window)
+                return
+            def assigned(_result):
+                window.destroy()
+                self.refresh()
+            self._run_async(
+                "Assigning " + item.get("name", "nest") + " to " + group,
+                lambda: manager.run_cli("set-group", item["id"], group, timeout=30),
+                assigned,
+            )
+        self._button(window, "Save Group", save, accent=True).pack(fill="x", padx=20, pady=(12, 18))
 
     def stop_selected(self) -> None:
         item = self.selected()
