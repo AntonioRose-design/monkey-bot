@@ -965,14 +965,19 @@ def _install_version_on_instance(item: dict, package: dict, *,
                                 restore_foreground: bool | None = None) -> dict:
     instance_id = str(item["id"])
     current = _find(instance_id)
-    was_running = bool(current.get("running")) if restore_running is None else bool(restore_running)
+    desired_running = bool(current.get("running")) if restore_running is None else bool(restore_running)
     was_foreground = bool(current.get("game_foreground_verified")) if restore_foreground is None else bool(restore_foreground)
-    if was_running:
+
+    # apply_game_update stops every guest before the shared base is swapped.
+    # Do not infer "should remain running" to mean it is still running now:
+    # boot a stopped overlay before installing, then restore its previous state.
+    if current.get("running"):
         boot = wait_for_boot(instance_id, timeout=120)
     else:
         boot = start(instance_id, 300, False)
     if not boot.get("boot_verified"):
         raise RuntimeError(f"Android guest {instance_id} could not verify boot before update.")
+
     serial = f"127.0.0.1:{int(current['adb_port'])}"
     if package_version(serial):
         _host_adb("-s", serial, "shell", "am", "force-stop", PACKAGE, timeout=20)
@@ -980,6 +985,7 @@ def _install_version_on_instance(item: dict, package: dict, *,
                                   expected_version_code=package.get("version_code"))
     current = _find(instance_id)
     current.update(
+        running=True,
         ant_legion_installed=True,
         ant_legion_package=PACKAGE,
         ant_legion_version_code=installed["version_code"],
@@ -989,13 +995,14 @@ def _install_version_on_instance(item: dict, package: dict, *,
         runtime_verified=False,
     )
     _write_record(current)
-    if was_running:
-        if was_foreground:
-            game = launch_ant_legion(instance_id)
-        else:
-            game = {"launched": False, "reason": "previously_running_in_background"}
+
+    if desired_running:
+        game = launch_ant_legion(instance_id) if was_foreground else {
+            "launched": False, "reason": "previously_running_in_background"
+        }
         return {"instance_id": instance_id, "updated": True, "version_code": installed["version_code"],
                 "version_name": installed.get("version_name"), "restored_running": True, "game": game}
+
     stop(instance_id)
     return {"instance_id": instance_id, "updated": True, "version_code": installed["version_code"],
             "version_name": installed.get("version_name"), "restored_running": False}
