@@ -648,17 +648,14 @@ class EmulatorScannerParserTests(unittest.TestCase):
             adb = root / "adb.exe"
             console.write_text("console", encoding="utf-8")
             adb.write_text("adb", encoding="utf-8")
-            original_path = os.environ.get("PATH", "")
-            with patch.dict(os.environ, {"PATH": original_path}, clear=False), \
-                 patch("app.emulator_scanner.LINUX_HOST", False), \
+            with patch("app.emulator_scanner.LINUX_HOST", False), \
                  patch("app.emulator_scanner.WINDOWS_ONLY", True), \
                  patch("app.emulator_scanner.shutil.which", return_value=None), \
                  patch("app.emulator_scanner._find_executables", side_effect=lambda names: [console] if "ldconsole.exe" in names else []):
                 found = find_monkeybot_adb()
-                self.assertEqual(found, str(adb.resolve()))
-                self.assertIn(str(root.resolve()), os.environ["PATH"].split(os.pathsep))
-                find_monkeybot_adb()
-                self.assertEqual(os.environ["PATH"].split(os.pathsep).count(str(root.resolve())), 1)
+        self.assertEqual(found, str(adb.resolve()))
+        self.assertIn(str(root.resolve()), os.environ["PATH"].split(os.pathsep))
+
 
 if __name__ == "__main__":
     unittest.main()

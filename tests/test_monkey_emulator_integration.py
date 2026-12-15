@@ -36,6 +36,7 @@ class MonkeyEmulatorProbeTests(unittest.TestCase):
              patch("app.emulator_scanner.shutil.which", side_effect=which), \
              patch("app.emulator_scanner._run", return_value="List of devices attached\n127.0.0.1:5555 device product:android\n"), \
              patch("app.emulator_scanner.run_hidden", side_effect=[
+                 subprocess.CompletedProcess([], 0, "not-json", ""),
                  subprocess.CompletedProcess([], 0, "1", ""),
                  subprocess.CompletedProcess([], 0, "Service package: found", ""),
              ]), \

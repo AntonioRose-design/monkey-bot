@@ -79,8 +79,8 @@ class MonkeyEmulatorManagerTests(unittest.TestCase):
             with patch.object(manager, "platform") as p, patch.dict(os.environ, {"ProgramFiles": folder}, clear=False):
                 p.system.return_value = "Windows"
                 found = manager._qemu_paths()
+                self.assertIn(str(qemu_dir.resolve()), os.environ["PATH"].split(os.pathsep))
         self.assertEqual(found, (str(qemu), str(qemu_img)))
-        self.assertIn(str(qemu_dir.resolve()), os.environ["PATH"].split(os.pathsep))
 
     def test_windows_setup_installs_qemu_with_winget_and_reuses_existing_adb(self):
         completed = type("Completed", (), {"returncode": 0, "stdout": "", "stderr": ""})()

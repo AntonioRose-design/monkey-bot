@@ -1056,6 +1056,8 @@ def probe_monkey_emulator() -> dict[str, Any]:
                                    encoding="utf-8", errors="replace", timeout=30, check=False)
             if completed.returncode == 0:
                 engine = json.loads(completed.stdout or "{}")
+                if not isinstance(engine, dict):
+                    raise TypeError("Monkey Emulator status must be a JSON object.")
                 instances = engine.get("instances") if isinstance(engine.get("instances"), list) else []
                 verified_instances = [row for row in instances if row.get("running") and row.get("boot_verified") and row.get("game_foreground_verified") and row.get("runtime_verified")]
                 running_instances = [row for row in instances if row.get("running")]
