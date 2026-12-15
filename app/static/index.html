@@ -395,6 +395,8 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
 .adb-quick-connect small{color:#929dad;font-size:9px;line-height:1.4}
 @media(max-width:560px){.adb-quick-row{align-items:stretch;flex-direction:column}.adb-quick-row button{width:100%}}
 .log-copy-report{margin-left:auto;align-self:center;flex:0 0 auto;padding:3px 7px;border:1px solid rgba(250,204,21,.35);border-radius:6px;background:rgba(250,204,21,.08);color:#fcd34d;font-size:9px;font-weight:800;cursor:pointer}.log-copy-report:disabled{opacity:.55;cursor:wait}
+
+.monkeyemu-drawer{border-color:rgba(250,204,21,.34)}.monkeyemu-drawer>summary{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;cursor:pointer;color:#fde68a;font-size:11px;font-weight:900;list-style:none}.monkeyemu-drawer>summary::-webkit-details-marker{display:none}.monkeyemu-status-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}.monkeyemu-status-grid>div{padding:8px;border:1px solid #30394a;border-radius:8px;background:#090e16;min-width:0}.monkeyemu-status-grid small,.monkeyemu-status-grid strong{display:block}.monkeyemu-status-grid small{color:var(--muted);font-size:9px}.monkeyemu-status-grid strong{margin-top:3px;color:#fde68a;font-size:11px;overflow-wrap:anywhere}.monkeyemu-actions{display:flex;gap:7px;flex-wrap:wrap;margin:9px 0}.monkeyemu-actions button{font-size:9px}.monkeyemu-drawer .fleet-note{margin-top:8px}@media(max-width:700px){.monkeyemu-status-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style>
 </head>
 <body>
@@ -438,6 +440,19 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
      </div>
      <div id="rotationSummary" class="rotation-summary">Rotation queue is idle. Select one or more LDPlayer instances above.</div>
      <div class="adb-quick-connect adb-connect-card"><label for="adbConnectEndpoint">Connect Android over Wi-Fi / TCP ADB</label><div class="adb-quick-row"><input id="adbConnectEndpoint" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="192.168.1.42:5555" aria-label="ADB device IP and port"><button type="button" class="primary" id="connectAdbDevice">+ Connect ADB Device</button></div><small>USB devices and connected TCP/IP devices are detected automatically. For Wi-Fi debugging, enter the device IP:port.</small></div>
+<details class="panel monkeyemu-drawer" id="monkeyEmulatorDrawer">
+ <summary><span>🐒 Monkey Emulator <span class="tag goldtag">EXPERIMENTAL QEMU</span></span><span class="tag" id="monkeyEmuDiscovery">PREREQUISITES CHECK</span></summary>
+ <div class="panel-body"><div class="monkeyemu-status-grid">
+  <div><small>Runtime</small><strong id="monkeyEmuRuntime">Checking…</strong></div><div><small>QEMU / qemu-img</small><strong id="monkeyEmuQemu">—</strong></div>
+  <div><small>ADB readiness</small><strong id="monkeyEmuAdb">—</strong></div><div><small>Android guest</small><strong id="monkeyEmuBoot">Not verified</strong></div>
+ </div><p class="small" id="monkeyEmuMessage">Read-only prerequisite detection. No runtime actions are enabled.</p>
+ <p class="small" id="monkeyEmuPaths">QEMU path and ADB mapping will appear after the prerequisite scan.</p>
+ <div class="monkeyemu-actions"><button type="button" id="refreshMonkeyEmu">Refresh prerequisites</button>
+ <button type="button" disabled title="Disabled until a bootable guest and stable CLI are verified">Launch Monkey Emulator</button>
+ <button type="button" disabled title="Instance creation is not implemented upstream">Create Instance</button>
+ <button type="button" disabled title="Auto-Link requires a verified Android ADB guest">Auto-Link ADB to Fleet</button></div>
+ <div class="fleet-note">Runtime actions are intentionally gated: upstream has an experimental QEMU launch configuration, but no verified bootable Android guest or stable instance-control interface. Browser Bridge is not implemented.</div></div>
+</details>
      <div id="fleetList" class="fleet-list"><div class="empty">Connect to the local API to scan Android emulator instances.</div></div>
       <details class="panel fleet-command-drawer" id="fleetCommandDrawer">
        <summary><span>Nest Fleet Command</span><span class="tag goldtag" id="fleetCommandCount">FLEET STATUS</span></summary>
@@ -848,7 +863,20 @@ async function refreshDesktopBuild(){
   byId('buildHash').textContent='COMMIT —';
  }
 }
-async function refreshAll(){await refreshDesktopBuild();await refreshFleet();await refreshFleetCommand();await refreshEventIntelligence();await refreshCommanderPlan();await refreshGallery();await refreshScreen();await refreshLogs();await refreshFarmLedger();await refreshFarmPresets()}
+async function refreshMonkeyEmulator(){
+ if(!token)return;
+ const runtime=byId('monkeyEmuRuntime');if(!runtime)return;
+ try{const data=await api('/api/monkey-emulator/status');
+  byId('monkeyEmuDiscovery').textContent=data.installation_detected?'[MonkeyEmu] DETECTED':'NOT DETECTED';
+  runtime.textContent=data.runtime_status||'Not detected';
+  byId('monkeyEmuQemu').textContent=(data.qemu_available?'QEMU detected':'QEMU missing')+' / '+(data.qemu_img_available?'qemu-img detected':'qemu-img missing');
+  byId('monkeyEmuAdb').textContent=data.adb_readiness||'Unavailable';
+  byId('monkeyEmuBoot').textContent=data.android_boot_verified?'ANDROID BOOT VERIFIED':'Not verified';
+  byId('monkeyEmuMessage').textContent=data.message||'Prerequisite scan complete.';
+  byId('monkeyEmuPaths').textContent='QEMU: '+(data.qemu_path||'not found')+' • ADB: '+(data.adb_path||'not found')+' • Port mapping: '+(data.adb_port||'not configured');
+ }catch(error){byId('monkeyEmuDiscovery').textContent='STATUS UNAVAILABLE';runtime.textContent='Probe unavailable';byId('monkeyEmuMessage').textContent=error.message||'Could not inspect Monkey Emulator prerequisites.'}
+}
+async function refreshAll(){await refreshDesktopBuild();await refreshMonkeyEmulator();await refreshFleet();await refreshFleetCommand();await refreshEventIntelligence();await refreshCommanderPlan();await refreshGallery();await refreshScreen();await refreshLogs();await refreshFarmLedger();await refreshFarmPresets()}
 async function refreshFleetCommand(){
  if(fleetCommandBusy||!token||document.hidden)return;
  fleetCommandBusy=true;
