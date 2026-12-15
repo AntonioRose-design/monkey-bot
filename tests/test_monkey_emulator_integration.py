@@ -47,7 +47,7 @@ class MonkeyEmulatorProbeTests(unittest.TestCase):
         self.assertEqual(result["adb_port"], 5555)
 
     def test_cli_status_surfaces_verified_runtime_and_local_agent_bridge(self):
-        status_json = {"runtime_verified": True, "guest_boot_verified": True, "instance_controls_enabled": True, "base_image_verified": True, "accelerator": "kvm", "instances": [{"id": "nest-01", "name": "Nest 01", "running": True, "adb_port": 5555, "boot_verified": True, "game_foreground_verified": True, "runtime_verified": True}]}
+        status_json = {"runtime_verified": True, "guest_boot_verified": True, "instance_controls_enabled": True, "base_image_verified": True, "accelerator": "kvm", "ant_legion_version": {"package": "com.global.antgame", "version_code": 123, "version_name": "8.1.0"}, "ant_legion_update_settings": {"auto_update_enabled": True, "update_url": "https://updates.example.invalid/manifest.json"}, "instances": [{"id": "nest-01", "name": "Nest 01", "running": True, "adb_port": 5555, "boot_verified": True, "game_foreground_verified": True, "runtime_verified": True}]}
         completed = subprocess.CompletedProcess([], 0, __import__("json").dumps(status_json), "")
         def which(name):
             return {"monkey-emu": "/opt/monkey-emu", "qemu-system-x86_64": "/usr/bin/qemu-system-x86_64", "qemu-img": "/usr/bin/qemu-img", "adb": "/usr/bin/adb"}.get(name)
@@ -58,6 +58,8 @@ class MonkeyEmulatorProbeTests(unittest.TestCase):
         self.assertTrue(result["browser_bridge_ready"])
         self.assertEqual(result["adb_readiness"], "Android Boot Verified")
         self.assertEqual(result["browser_bridge_transport"], "Authenticated MonkeyBot Local Agent HTTP API")
+        self.assertEqual(result["ant_legion_version"]["version_code"], 123)
+        self.assertEqual(result["ant_legion_update_settings"]["auto_update_enabled"], True)
 
     def test_create_endpoint_validates_and_dispatches_to_local_cli(self):
         status = {"cli_path": "/opt/monkey-emu", "installation_detected": True}
