@@ -978,10 +978,11 @@ def probe_monkey_emulator() -> dict[str, Any]:
                         return str(candidate.resolve())
         return None
     cli, qemu, qemu_img, adb = locate(cli_names), locate(qemu_names), locate(img_names), locate(adb_names)
+    port_configured = bool(os.environ.get("MONKEY_EMULATOR_ADB_PORT", "").strip())
     try:
         port = int(os.environ.get("MONKEY_EMULATOR_ADB_PORT", "5555"))
     except (TypeError, ValueError):
-        port = 5555
+        port, port_configured = 5555, False
     if not 1024 <= port <= 65535:
         port = 5555
     adb_state, boot_verified = "Unavailable", False
@@ -989,7 +990,7 @@ def probe_monkey_emulator() -> dict[str, Any]:
     if adb:
         adb_state = "Detected"
         try:
-            output = _run([adb, "devices", "-l"], timeout=5)
+            output = _run([adb, "devices", "-l"], timeout=5) if port_configured else ""
             row = next((line.split() for line in output.splitlines() if line.split() and line.split()[0] == serial), None)
             if row and len(row) > 1 and row[1] == "device":
                 adb_state = "Running"
@@ -1005,8 +1006,10 @@ def probe_monkey_emulator() -> dict[str, Any]:
         "installation_path": str(home.resolve()) if home and home.exists() else None,
         "cli_path": cli, "qemu_path": qemu, "qemu_img_path": qemu_img,
         "qemu_available": bool(qemu), "qemu_img_available": bool(qemu_img),
-        "adb_path": adb, "adb_port": port if adb else None,
-        "adb_serial": serial if adb else None, "adb_readiness": adb_state,
+        "adb_path": adb, "adb_port": port if adb and port_configured else None,
+        "adb_probe_target_port": port if adb else None,
+        "adb_port_configured": port_configured,
+        "adb_serial": serial if adb and port_configured else None, "adb_readiness": adb_state,
         "android_boot_verified": boot_verified,
         "runtime_status": "Experimental QEMU Runtime" if available else "Not detected",
         "runtime_verified": False, "instance_controls_enabled": False,
