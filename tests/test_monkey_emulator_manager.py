@@ -53,7 +53,7 @@ class MonkeyEmulatorManagerTests(unittest.TestCase):
 
     def test_invalid_digest_rejected_before_cli(self):
         with patch.object(manager, "run_cli") as run:
-            with self.assertRaisesRegex(ValueError, "64-character"):
+            with self.assertRaisesRegex(ValueError, "64 hexadecimal"):
                 manager.provision_base(url="https://images.example.invalid/android.qcow2", sha256="bad")
         run.assert_not_called()
 
