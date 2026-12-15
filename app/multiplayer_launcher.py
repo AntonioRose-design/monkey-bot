@@ -242,14 +242,13 @@ class MonkeyMultiPlayer:
             return
         self.busy = True
         self.status_var.set(label + "…")
+        results: queue.Queue = queue.Queue()
 
         def worker():
             try:
-                result = operation()
-                error = None
+                results.put((operation(), None))
             except Exception as exc:
-                result, error = None, str(exc)
-            self.root.after(0, lambda: finish(result, error))
+                results.put((None, str(exc)))
 
         def finish(result, error):
             self.busy = False
@@ -263,7 +262,17 @@ class MonkeyMultiPlayer:
             else:
                 self.refresh()
 
+        def poll():
+            try:
+                result, error = results.get_nowait()
+            except queue.Empty:
+                if self.root.winfo_exists():
+                    self.root.after(100, poll)
+                return
+            finish(result, error)
+
         threading.Thread(target=worker, daemon=True).start()
+        self.root.after(100, poll)
 
     def refresh(self) -> None:
         def operation():
@@ -399,23 +408,29 @@ class MonkeyMultiPlayer:
         item = self.selected()
         if not item:
             return
-        def operation():
-            rows = manager.run_cli("snapshots", item["id"], timeout=45).get("snapshots", [])
+        def loaded(result):
+            rows = result.get("snapshots", [])
             if not rows:
-                raise RuntimeError("No snapshot backups exist for this nest.")
-            labels = "\n".join(f"{index + 1}. {row['id']}" for index, row in enumerate(rows))
-            choice = simpledialog.askinteger("Restore Snapshot", "Choose a snapshot number:\n" + labels,
+                messagebox.showinfo("Restore Snapshot", "No snapshot backups exist for this nest.", parent=self.root)
+                return
+            labels = "\\n".join(f"{index + 1}. {row['id']}" for index, row in enumerate(rows))
+            choice = simpledialog.askinteger("Restore Snapshot", "Choose a snapshot number:\\n" + labels,
                                              minvalue=1, maxvalue=len(rows), parent=self.root)
             if choice is None:
-                return {"cancelled": True}
-            if item.get("running"):
-                raise RuntimeError("Stop the nest before restoring its snapshot.")
-            return manager.run_cli("restore-snapshot", item["id"], rows[choice - 1]["id"], timeout=3600)
-        def done(result):
-            if result and not result.get("cancelled"):
-                messagebox.showinfo("Snapshot restored", "A safety backup was created before restore.", parent=self.root)
-            self.refresh()
-        self._run_async("Preparing snapshot restore", operation, done)
+                return
+            def restore():
+                latest = manager.run_cli("instance-manager-status", timeout=60)
+                current = next((x for x in latest.get("instances", []) if x.get("id") == item["id"]), item)
+                if current.get("running"):
+                    raise RuntimeError("Stop the nest before restoring its snapshot.")
+                return manager.run_cli("restore-snapshot", item["id"], rows[choice - 1]["id"], timeout=3600)
+            def restored(result):
+                if result:
+                    messagebox.showinfo("Snapshot restored", "A safety backup was created before restore.", parent=self.root)
+                self.refresh()
+            self._run_async("Restoring selected snapshot", restore, restored)
+        self._run_async("Loading snapshot catalog",
+                        lambda: manager.run_cli("snapshots", item["id"], timeout=45), loaded)
 
     def settings_selected(self) -> None:
         item = self.selected()
@@ -493,7 +508,7 @@ class PortraitWindow:
         self.window = tk.Toplevel(app.root)
         self.window.title("Monkey Emulator · " + item.get("name", self.instance_id))
         self.window.configure(bg=BG)
-        self.window.geometry("720x980")
+        self.window.geometry(item.get("window_geometry") or "720x980+60+30")
         self.window.minsize(620, 760)
         self.image_ref = None
         self.refreshing = False
@@ -543,11 +558,7 @@ class PortraitWindow:
 
     def _capture(self):
         try:
-            result = _adb(self.serial, "exec-out", "screencap", "-p", timeout=8)
-            if result.returncode != 0:
-                raise RuntimeError(result.stderr or "ADB screenshot failed.")
-            # exec-out bytes are captured as text only by the generic wrapper;
-            # use a binary subprocess for PNG fidelity.
+            # Capture binary PNG bytes without text decoding.
             done = subprocess.run([_adb_path(), "-s", self.serial, "exec-out", "screencap", "-p"],
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=8, check=False)
             if done.returncode:
@@ -555,7 +566,7 @@ class PortraitWindow:
             self.screen_file.write_bytes(done.stdout)
             return True
         except Exception as exc:
-            self.app.root.after(0, lambda: self.screen_status.set("ADB display: " + str(exc)[:180]))
+            self.capture_error = str(exc)[:180]
             return False
 
     def refresh_screen(self):
@@ -646,14 +657,22 @@ class PortraitWindow:
         self.app._run_async("Creating pre-update snapshot", operation)
 
     def close(self):
-        # The QEMU guest intentionally remains running.
+        # The QEMU guest intentionally remains running. Persist player geometry
+        # for the next manual open when this instance's remember option is on.
         try:
+            geometry = self.window.geometry()
+            if self.item.get("remember_window", True):
+                threading.Thread(
+                    target=lambda: manager.run_cli(
+                        "configure", self.instance_id, "--window-geometry", geometry, timeout=30
+                    ),
+                    daemon=True,
+                ).start()
             self.screen_file.unlink(missing_ok=True)
-        except OSError:
+        except (OSError, RuntimeError):
             pass
         self.app.portrait_windows.pop(self.instance_id, None)
         self.window.destroy()
-
 
 def main() -> int:
     root = tk.Tk()
