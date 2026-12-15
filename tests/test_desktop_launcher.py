@@ -463,7 +463,9 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
                 stored = json.loads(auth_path.read_text(encoding="utf-8"))
                 session_secret = stored["MONKEY_BOT_SESSION_SECRET"]
                 beta_key = stored["MONKEY_BOT_BETA_ACCESS_KEY"]
+                api_token = stored["MONKEY_BOT_API_TOKEN"]
                 self.assertGreaterEqual(len(session_secret), 32)
+                self.assertGreaterEqual(len(api_token), 40)
                 self.assertEqual(beta_key, "MONKEY-BETA-2026")
                 self.assertEqual(
                     os.environ["DISCORD_REDIRECT_URI"],
@@ -471,9 +473,11 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
                 )
                 os.environ.pop("MONKEY_BOT_SESSION_SECRET")
                 os.environ.pop("MONKEY_BOT_BETA_ACCESS_KEY")
+                os.environ.pop("MONKEY_BOT_API_TOKEN")
                 launcher._configure_environment(root)
                 self.assertEqual(os.environ["MONKEY_BOT_SESSION_SECRET"], session_secret)
                 self.assertEqual(os.environ["MONKEY_BOT_BETA_ACCESS_KEY"], beta_key)
+                self.assertEqual(os.environ["MONKEY_BOT_API_TOKEN"], api_token)
 
     def test_configure_environment_loads_dotenv_and_preserves_process_environment(self):
         import app.desktop_launcher as launcher
