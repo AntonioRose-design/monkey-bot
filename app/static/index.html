@@ -873,7 +873,7 @@ async function refreshMonkeyEmulator(){
   byId('monkeyEmuAdb').textContent=data.adb_readiness||'Unavailable';
   byId('monkeyEmuBoot').textContent=data.android_boot_verified?'ANDROID BOOT VERIFIED':'Not verified';
   byId('monkeyEmuMessage').textContent=data.message||'Prerequisite scan complete.';
-  byId('monkeyEmuPaths').textContent='QEMU: '+(data.qemu_path||'not found')+' • ADB: '+(data.adb_path||'not found')+' • ADB probe target: '+(data.adb_port||'not configured');
+  byId('monkeyEmuPaths').textContent='QEMU: '+(data.qemu_path||'not found')+' • ADB: '+(data.adb_path||'not found')+' • ADB probe target: '+(data.adb_probe_target_port||'not configured')+(data.adb_port_configured?' (configured)':' (candidate only)');
  }catch(error){byId('monkeyEmuDiscovery').textContent='STATUS UNAVAILABLE';runtime.textContent='Probe unavailable';byId('monkeyEmuMessage').textContent=error.message||'Could not inspect Monkey Emulator prerequisites.'}
 }
 async function refreshAll(){await refreshDesktopBuild();await refreshMonkeyEmulator();await refreshFleet();await refreshFleetCommand();await refreshEventIntelligence();await refreshCommanderPlan();await refreshGallery();await refreshScreen();await refreshLogs();await refreshFarmLedger();await refreshFarmPresets()}
