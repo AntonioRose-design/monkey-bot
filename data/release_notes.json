@@ -2,6 +2,11 @@
   "version": 1,
   "cards": [
     {
+      "category": "EMULATOR DISCOVERY & EXPERIMENTAL RUNTIME",
+      "title": "Monkey Emulator Integration — Windows & Linux Prerequisite Discovery",
+      "description": "MonkeyBot now detects the experimental [MonkeyEmu] runtime and reports installation, QEMU/qemu-img availability, local ADB discovery and the configured ADB port. The new Monkey Emulator drawer exposes honest Detected / Running / Android Boot Verified states. Launch, Create Instance and Auto-Link ADB controls remain disabled until the upstream project provides a verified Android guest boot and stable instance-control interface; Browser Bridge is not implemented."
+    },
+    {
       "category": "SCREEN INTELLIGENCE & RUNTIME RESILIENCE",
       "title": "Vision Intelligence 5.0 — Self-Correcting Routes & Auto-Triage",
       "description": "Navigation recovery now supports a verified direct HUD/landmark/template attempt, a settled Build / Events / Quests drawer and OCR/template retry, then safe Traceback to Nest with a secondary entry point. Successful fallback paths are persisted in the shared UI graph. Failed recoveries produce annotated incident snapshots and root-cause reports; WARN/ERROR streaming log cards include one-click Copy Report. Execution log levels are normalized across Windows and Linux so lowercase INFO/WARN, WARNING, DEBUG and unknown variants cannot abort a routine."
