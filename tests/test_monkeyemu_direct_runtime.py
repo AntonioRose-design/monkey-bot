@@ -78,6 +78,7 @@ class MonkeyEmuDirectRuntimeTests(unittest.TestCase):
                     "console_path": "/opt/monkey-emulator/runner.py",
                     "adb_port": 5561,
                     "endpoint": "127.0.0.1:5561",
+                    "status": "online",
                 }
 
         manager = DirectRuntimeManager(executor=object())
