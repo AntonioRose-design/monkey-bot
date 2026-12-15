@@ -6,6 +6,7 @@ import json
 import secrets
 import shlex
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any, Literal
@@ -271,7 +272,7 @@ async def require_api_token(request: Request, call_next):
     public_auth_paths = {
         '/api/auth/options', '/api/auth/beta', '/api/auth/beta-key',
         '/api/auth/guest', '/api/auth/discord/start', '/api/auth/discord/login',
-        '/api/auth/discord/callback', '/api/auth/verify', '/api/desktop/build',
+        '/api/auth/discord/callback', '/api/auth/verify', '/api/desktop/build', '/api/universe/launch-desktop',
     }
     if request.url.path in public_auth_paths:
         protected = False
@@ -444,6 +445,34 @@ class CharacterIncludeUpdate(BaseModel):
 @app.get('/api/health')
 def health():
     return {'status': 'ok', 'service': 'monkey-bot-api', 'version': '0.6.0'}
+
+
+@app.post('/api/universe/launch-desktop')
+def launch_universe_desktop(request: Request):
+    """Launch the installed native Ant Legion Universe desktop app from the trusted web portal."""
+    origin = request.headers.get('origin', '').strip().rstrip('/')
+    if not re.fullmatch(r'https://(?:[a-z0-9-]+\.)?accountmaster\.pages\.dev', origin, flags=re.IGNORECASE):
+        raise HTTPException(403, 'The Universe desktop launcher only accepts the trusted HTTPS Pages portal.')
+    root = Path(__file__).resolve().parents[1]
+    launcher = root / 'app' / 'universe_desktop_launcher.py'
+    if not launcher.is_file():
+        raise HTTPException(503, 'Ant Legion Universe Desktop is not installed. Run the platform installer first.')
+    command = [sys.executable, '-m', 'app.universe_desktop_launcher']
+    options = {
+        'cwd': str(root),
+        'stdin': subprocess.DEVNULL,
+        'stdout': subprocess.DEVNULL,
+        'stderr': subprocess.DEVNULL,
+        'close_fds': os.name != 'nt',
+    }
+    if os.name == 'nt':
+        options['creationflags'] = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+    try:
+        process = subprocess.Popen(command, **options)
+    except OSError as exc:
+        logging.getLogger(__name__).exception('Could not start Ant Legion Universe Desktop.')
+        raise HTTPException(503, f'Could not start the native desktop application: {str(exc)[:160]}') from exc
+    return {'status': 'launched', 'application': 'Ant Legion Universe', 'pid': process.pid}
 
 
 RELEASE_NOTES_PATH = Path(__file__).resolve().parents[1] / "data" / "release_notes.json"
