@@ -5579,7 +5579,7 @@ class DirectRuntimeManager:
                 ordered_candidates = []
                 with connect() as db:
                     instance = db.execute(
-                        "SELECT bot_enabled,status,emulator_engine,emulator_index,console_path,endpoint "
+                        "SELECT bot_enabled,status,emulator_engine,emulator_index,console_path,endpoint,adb_port "
                         "FROM android_instances WHERE id=?",
                                           (instance_id,)).fetchone()
                     active_character = db.execute("""SELECT id FROM instance_characters
