@@ -23,7 +23,7 @@ from sqlite3 import IntegrityError
 from .database import connect, initialize_database
 from .maintenance import reconcile_stale_instances
 from .automation import router as automation_router, CATALOG, routine_order_for_profile
-from .emulator_scanner import (
+from .ant_legion_runtime_api import router as ant_legion_runtime_router\nfrom .emulator_scanner import (
     WINDOWS_ONLY, LINUX_HOST, scan_host_emulators, scan_host_emulators_with_status, connect_adb_device,
     launch_emulator_instance, launch_ant_legion_for_emulator,
     find_adb_for_console, resolve_ldplayer_adb_serial, probe_monkey_emulator,
@@ -206,7 +206,7 @@ app.include_router(ui_brain_router)
 app.include_router(beta_auth_router)
 app.include_router(commander_intent_router)
 app.include_router(event_intelligence_router)
-app.include_router(fleet_command_router)
+app.include_router(fleet_command_router)\napp.include_router(ant_legion_runtime_router)
 for _optional_router in (
     ui_brain_router,
     vision_intelligence_v3_router,
