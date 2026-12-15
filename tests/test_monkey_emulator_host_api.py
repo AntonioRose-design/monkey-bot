@@ -67,7 +67,7 @@ class MonkeyEmulatorHostApiTests(unittest.TestCase):
             response = self.client.post("/api/monkey-emulator/provision-base", json=payload)
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.json()["result"]["verified"])
-        provision.assert_called_once_with(source_path=None, url=payload["url"], sha256=payload["sha256"])
+        provision.assert_called_once_with(source_path=None, url=payload["url"], sha256=payload["sha256"], manifest_url=None)
 
     def test_provision_base_binary_upload_requires_and_preserves_expected_sha(self):
         staged = self.root / "android.qcow2"
@@ -238,9 +238,38 @@ class MonkeyEmulatorHostApiTests(unittest.TestCase):
             "--remember-window", "true", "--eco-fps", "25", "--window-geometry", "540x960+10+20",
         ))
 
+    def test_start_endpoint_registers_verified_guest_with_monkeybot_adb_fleet(self):
+        with patch("app.main._monkey_emulator_action", return_value={
+            "success": True, "result": {"boot_verified": True}
+        }) as action, \\
+             patch("app.main._monkey_emulator_cli", return_value={
+                 "instances": [{"id": "nest-01", "adb_port": 5561}]
+             }), \\
+             patch("app.main.connect_adb_device", return_value="connected") as connect, \\
+             patch("app.main.discover_and_register_instances", return_value={"registered": 1}) as discover:
+            response = self.client.post("/api/monkey-emulator/start", json={"instance_id": "nest-01"})
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["adb_link"]["connected"])
+        self.assertEqual(response.json()["fleet_discovery"], {"registered": 1})
+        action.assert_called_once_with("start", "nest-01", "--boot-timeout", "240", timeout=360)
+        connect.assert_called_once_with("127.0.0.1:5561")
+        discover.assert_called_once()
+
+    def test_open_player_endpoint_passes_selected_instance_to_native_launcher(self):
+        with patch("app.main.subprocess.Popen") as popen, \\
+             patch("app.main.Path.is_file", return_value=True):
+            response = self.client.post("/api/monkey-emulator/open-player", json={"instance_id": "nest-01"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["instance_id"], "nest-01")
+        self.assertIn("--instance-id", popen.call_args.args[0])
+        self.assertIn("nest-01", popen.call_args.args[0])
+
     def test_snapshot_routes_require_instance_and_snapshot_identity(self):
         with patch("app.main._monkey_emulator_action", return_value={"success": True}) as action, \\
-             patch("app.main._monkey_emulator_cli", return_value={"snapshots": []}) as read:
+             patch("app.main._monkey_emulator_cli", side_effect=[
+                 {"instances": [{"id": "nest-01", "running": False}]},
+                 {"snapshots": []},
+             ]) as read:
             saved = self.client.post("/api/monkey-emulator/instance/nest-01/snapshot")
             listed = self.client.get("/api/monkey-emulator/instance/nest-01/snapshots")
             restored = self.client.post(
