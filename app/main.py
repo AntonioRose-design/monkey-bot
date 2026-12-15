@@ -207,7 +207,8 @@ app.include_router(ui_brain_router)
 app.include_router(beta_auth_router)
 app.include_router(commander_intent_router)
 app.include_router(event_intelligence_router)
-app.include_router(fleet_command_router)\napp.include_router(ant_legion_runtime_router)
+app.include_router(fleet_command_router)
+app.include_router(ant_legion_runtime_router)
 for _optional_router in (
     ui_brain_router,
     vision_intelligence_v3_router,
