@@ -17,7 +17,7 @@ from typing import Any
 from .emulator_scanner import find_monkeybot_adb, probe_monkey_emulator
 from .process_utils import run_hidden
 
-MONKEY_EMULATOR_ENGINE_COMMIT = "afb6005042e05c421a0e28447105678967232deb"
+MONKEY_EMULATOR_ENGINE_COMMIT = "9c7610096dc14d0ed4e477d99eda8e1bc0de9a32"
 BUNDLED_ENGINE_ROOT = Path(__file__).resolve().parent / "vendor" / "monkey_emulator"
 BUNDLED_ENGINE_RUNNER = BUNDLED_ENGINE_ROOT / "runner.py"
 MAX_DISK_UPLOAD = 16 * 1024**3
