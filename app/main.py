@@ -318,24 +318,11 @@ app.add_middleware(
     allow_origins=[] if _desktop_mode else configured_cors_origins(),
     allow_origin_regex=_allowed_cors_origin_regex,
     allow_credentials=False,
+    allow_private_network=True,
     allow_methods=['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
     allow_headers=['Authorization', 'Content-Type', 'Bypass-Tunnel-Reminder'],
     max_age=600,
 )
-
-@app.middleware('http')
-async def allow_private_network_preflight(request: Request, call_next):
-    """Opt in to browser Private Network Access only after CORS approves the origin."""
-    response = await call_next(request)
-    requested = request.headers.get('access-control-request-private-network', '').strip().lower()
-    if (
-        request.method == 'OPTIONS'
-        and requested == 'true'
-        and response.status_code < 400
-        and response.headers.get('access-control-allow-origin')
-    ):
-        response.headers['Access-Control-Allow-Private-Network'] = 'true'
-    return response
 
 @app.on_event('startup')
 def startup():
