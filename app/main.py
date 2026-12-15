@@ -1205,8 +1205,32 @@ def monkey_emulator_set_group(instance_id: str, payload: dict[str, Any]):
 def monkey_emulator_snapshot(instance_id: str):
     if not instance_id or len(instance_id) > 100 or "/" in instance_id or "\\" in instance_id:
         raise HTTPException(400, "A valid instance_id is required.")
-    return _monkey_emulator_action("snapshot", instance_id, "--label", "manual", timeout=3600)
-
+    snapshot = _monkey_emulator_cli("status", timeout=60)
+    item = next((entry for entry in snapshot.get("instances", [])
+                 if str(entry.get("id")) == instance_id), None)
+    if not item:
+        raise HTTPException(404, "Monkey Emulator instance was not found.")
+    was_running = bool(item.get("running"))
+    was_foreground = bool(item.get("game_foreground_verified"))
+    if was_running:
+        _monkey_emulator_action("stop", instance_id, timeout=60)
+    backup = None
+    restart_error = None
+    try:
+        backup = _monkey_emulator_action("snapshot", instance_id, "--label", "manual", timeout=3600)
+    finally:
+        if was_running:
+            try:
+                _monkey_emulator_action("start", instance_id, "--boot-timeout", "300",
+                                        "--no-launch", timeout=480)
+                if was_foreground:
+                    _monkey_emulator_action("verify", instance_id, timeout=180)
+            except Exception as exc:
+                restart_error = str(exc)[:240]
+    if backup is not None:
+        backup["restored_running_state"] = was_running
+        backup["restart_error"] = restart_error
+    return backup
 
 @app.get('/api/monkey-emulator/instance/{instance_id}/snapshots')
 def monkey_emulator_snapshots(instance_id: str):
@@ -1261,6 +1285,27 @@ def monkey_emulator_instance_settings(instance_id: str, payload: dict[str, Any])
             raise HTTPException(400, "Unsupported display mode.")
         args.extend(["--display", display])
     return _monkey_emulator_action("configure", *args, timeout=45)
+
+
+@app.post('/api/monkey-emulator/open-player')
+def monkey_emulator_open_player(payload: dict[str, Any]):
+    """Launch the native 540×960 portrait player for one local guest."""
+    instance_id = str(payload.get("instance_id") or "").strip()
+    if not instance_id or len(instance_id) > 100 or "/" in instance_id or "\\" in instance_id:
+        raise HTTPException(400, "A valid instance_id is required.")
+    launcher = Path(__file__).resolve().parent / "multiplayer_launcher.py"
+    if not launcher.is_file():
+        raise HTTPException(503, "Monkey MultiPlayer launcher is not installed in this MonkeyBot build.")
+    try:
+        subprocess.Popen(
+            [sys.executable, str(launcher), "--instance-id", instance_id],
+            cwd=str(launcher.parents[1]),
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            close_fds=True,
+        )
+    except OSError as exc:
+        raise HTTPException(503, f"Could not open the portrait player: {str(exc)[:180]}") from exc
+    return {"success": True, "instance_id": instance_id, "message": "Portrait player launched."}
 
 
 @app.post('/api/monkey-emulator/open-multiplayer')
