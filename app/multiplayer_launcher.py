@@ -19,6 +19,7 @@ import tkinter as tk
 import webbrowser
 import urllib.error
 import urllib.request
+from urllib.parse import quote
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 from typing import Any
@@ -537,6 +538,44 @@ class MonkeyMultiPlayer:
     def open_monkeybot(self) -> None:
         host = "localhost" if os.name == "nt" else "127.0.0.1"
         url = f"http://{host}:8000"
+        item = self.selected()
+        token = os.environ.get("MONKEY_BOT_API_TOKEN", "").strip()
+        if item and token:
+            endpoint = (
+                url + "/api/monkey-emulator/instance/"
+                + quote(str(item["id"]), safe="") + "/start-bot"
+            )
+            request = urllib.request.Request(
+                endpoint, data=b"{}",
+                headers={
+                    "Authorization": "Bearer " + token,
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                },
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(request, timeout=15) as response:
+                    result = json.loads(response.read().decode("utf-8", "replace") or "{}")
+                self.status_var.set(
+                    "MonkeyBot running · " + str(result.get("message") or item.get("name", "selected nest"))
+                )
+                webbrowser.open(url)
+                return
+            except urllib.error.HTTPError as exc:
+                detail = exc.read().decode("utf-8", "replace")[-800:]
+                try:
+                    parsed = json.loads(detail)
+                    detail = str(parsed.get("detail") or parsed.get("message") or detail)
+                except ValueError:
+                    pass
+                messagebox.showwarning("Run MonkeyBot", detail or f"MonkeyBot returned HTTP {exc.code}.",
+                                       parent=self.root)
+                return
+            except (OSError, urllib.error.URLError, ValueError):
+                # The desktop engine may not be running yet; continue to launch it.
+                pass
+
         try:
             with urllib.request.urlopen(url + "/api/health", timeout=0.4) as response:
                 if response.status in (200, 401, 403):
@@ -565,7 +604,7 @@ class MonkeyMultiPlayer:
             )
             self.status_var.set("Starting MonkeyBot Desktop control deck…")
         except OSError as exc:
-            messagebox.showerror("MonkeyBot", f"Could not launch MonkeyBot Desktop: {exc}")
+            messagebox.showerror("MonkeyBot", f"Could not launch MonkeyBot Desktop: {exc}", parent=self.root)
 
     def arrange_windows(self) -> None:
         opened = [window for window in self.portrait_windows.values()
