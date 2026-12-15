@@ -120,8 +120,12 @@ def _adb_path() -> str | None:
         winget_root = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / "Microsoft" / "WinGet" / "Packages"
         roots.extend(winget_root.glob("Google.PlatformTools_*") if winget_root.is_dir() else [])
         for root in roots:
-            candidate = root / "adb.exe" if root.name == "platform-tools" else root / "platform-tools" / "adb.exe"
-            if candidate.is_file():
+            candidates = [root / "adb.exe"] if root.name == "platform-tools" else [
+                root / "adb.exe",
+                root / "platform-tools" / "adb.exe",
+            ]
+            candidate = next((item for item in candidates if item.is_file()), None)
+            if candidate is not None:
                 # Make the current MonkeyBot process and subsequent subprocesses
                 # able to resolve ADB without requiring a desktop restart.
                 os.environ["PATH"] = str(candidate.parent) + os.pathsep + os.environ.get("PATH", "")
