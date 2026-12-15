@@ -37,7 +37,7 @@ class UniverseDesktopLauncherTests(unittest.TestCase):
         self.assertIn("universe_icon.png", generator)
         self.assertIn("universe_icon.ico", generator)
         launcher = (ROOT / "app" / "universe_desktop_launcher.py").read_text(encoding="utf-8")
-        self.assertIn("icon=str(ROOT / \"assets\" / \"universe_icon.ico\")", launcher)
+        self.assertIn("_apply_windows_window_icon(ROOT / \"assets\" / \"universe_icon.ico\")", launcher)
         self.assertIn("QIcon(str(ICON_PNG))", launcher)
 
     def test_windows_and_linux_native_backends_are_explicit(self):
