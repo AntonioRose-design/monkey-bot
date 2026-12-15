@@ -148,14 +148,14 @@ def _launch_qt_window(url: str = BASE_URL) -> int:
 
 def run_desktop() -> int:
     os.chdir(ROOT)
-    from .desktop_launcher import _load_dotenv_environment
+    from .desktop_launcher import _ensure_local_desktop_auth, _load_dotenv_environment
 
     _load_dotenv_environment(ROOT)
     os.environ.setdefault("MONKEY_BOT_DB", str(ROOT / "data" / "monkey-bot.sqlite3"))
+    _ensure_local_desktop_auth(ROOT)
     os.environ["MONKEY_BOT_DESKTOP"] = "1"
     os.environ.setdefault("MONKEY_BOT_DIRECT_RUNTIME", "1")
     os.environ.setdefault("MONKEY_BOT_AUTOMATION_SCHEDULER", "1")
-    os.environ["MONKEY_BOT_API_TOKEN"] = secrets.token_urlsafe(36)
     os.environ["MONKEY_BOT_PORT"] = str(PORT)
 
     log_path = Path.home() / ".local" / "share" / "MonkeyBot" / "linux-launcher.log"

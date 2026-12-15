@@ -19,6 +19,7 @@ import tkinter as tk
 import webbrowser
 import urllib.error
 import urllib.request
+from urllib.parse import quote
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 from typing import Any
@@ -534,23 +535,119 @@ class MonkeyMultiPlayer:
                             lambda: manager.run_cli(*args, timeout=45), done)
         self._button(window, "Save Settings", save, accent=True).pack(fill="x", padx=22, pady=(0, 18))
 
+    def _local_api_token(self) -> str:
+        token = os.environ.get("MONKEY_BOT_API_TOKEN", "").strip()
+        if token:
+            return token
+        auth_file = Path(__file__).resolve().parents[1] / "data" / "desktop_auth.json"
+        try:
+            payload = json.loads(auth_file.read_text(encoding="utf-8"))
+            return str(payload.get("MONKEY_BOT_API_TOKEN") or "").strip()
+        except (OSError, ValueError, TypeError):
+            return ""
+
+    def _start_bot_after_desktop_boot(self, item: dict, attempts: int = 15) -> None:
+        host = "localhost" if os.name == "nt" else "127.0.0.1"
+        base_url = f"http://{host}:8000"
+
+        def worker():
+            token = self._local_api_token()
+            if not token:
+                self.root.after(
+                    1000,
+                    lambda: self._start_bot_after_desktop_boot(item, attempts - 1)
+                    if attempts > 1 else self.status_var.set(
+                        "MonkeyBot Desktop started, but its local API token is unavailable."
+                    ),
+                )
+                return
+            endpoint = (
+                base_url + "/api/monkey-emulator/instance/"
+                + quote(str(item["id"]), safe="") + "/start-bot"
+            )
+            request = urllib.request.Request(
+                endpoint, data=b"{}",
+                headers={
+                    "Authorization": "Bearer " + token,
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                },
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(request, timeout=4) as response:
+                    result = json.loads(response.read().decode("utf-8", "replace") or "{}")
+                def success():
+                    self.status_var.set(
+                        "MonkeyBot running · " + str(result.get("message") or item.get("name", "selected nest"))
+                    )
+                    webbrowser.open(base_url)
+                self.root.after(0, success)
+            except urllib.error.HTTPError as exc:
+                detail = exc.read().decode("utf-8", "replace")[-800:]
+                try:
+                    parsed = json.loads(detail)
+                    detail = str(parsed.get("detail") or parsed.get("message") or detail)
+                except ValueError:
+                    pass
+                status_code = exc.code
+                self.root.after(0, lambda message=detail, code=status_code: messagebox.showwarning(
+                    "Run MonkeyBot", message or f"MonkeyBot returned HTTP {code}.",
+                    parent=self.root,
+                ))
+            except (OSError, urllib.error.URLError, ValueError):
+                if attempts > 1:
+                    self.root.after(1000, lambda: self._start_bot_after_desktop_boot(item, attempts - 1))
+                else:
+                    self.root.after(0, lambda: self.status_var.set(
+                        "MonkeyBot Desktop started, but its local API did not become ready."
+                    ))
+
+        threading.Thread(target=worker, name="monkeybot-start-request", daemon=True).start()
+
     def open_monkeybot(self) -> None:
         host = "localhost" if os.name == "nt" else "127.0.0.1"
         url = f"http://{host}:8000"
-        try:
-            with urllib.request.urlopen(url + "/api/health", timeout=0.4) as response:
-                if response.status in (200, 401, 403):
-                    webbrowser.open(url)
-                    return
-        except urllib.error.HTTPError as exc:
-            if exc.code in (401, 403):
+        item = self.selected()
+        token = self._local_api_token()
+        if item and token:
+            endpoint = (
+                url + "/api/monkey-emulator/instance/"
+                + quote(str(item["id"]), safe="") + "/start-bot"
+            )
+            request = urllib.request.Request(
+                endpoint, data=b"{}",
+                headers={
+                    "Authorization": "Bearer " + token,
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                },
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(request, timeout=4) as response:
+                    result = json.loads(response.read().decode("utf-8", "replace") or "{}")
+                self.status_var.set(
+                    "MonkeyBot running · " + str(result.get("message") or item.get("name", "selected nest"))
+                )
                 webbrowser.open(url)
                 return
-        except (OSError, urllib.error.URLError):
-            pass
+            except urllib.error.HTTPError as exc:
+                detail = exc.read().decode("utf-8", "replace")[-800:]
+                try:
+                    parsed = json.loads(detail)
+                    detail = str(parsed.get("detail") or parsed.get("message") or detail)
+                except ValueError:
+                    pass
+                messagebox.showwarning("Run MonkeyBot", detail or f"MonkeyBot returned HTTP {exc.code}.",
+                                       parent=self.root)
+                return
+            except (OSError, urllib.error.URLError, ValueError):
+                pass
 
-        # MultiPlayer is independently launchable. Bring up the native MonkeyBot
-        # desktop shell when its local API is not already running.
+        # MultiPlayer can be launched independently. Start the native control
+        # deck, which provisions the protected local API token, then retry the
+        # selected-nest action after the API has had time to boot.
         module = "app.desktop_launcher" if os.name == "nt" else "app.linux_desktop_launcher"
         root = Path(__file__).resolve().parents[1]
         try:
@@ -563,9 +660,11 @@ class MonkeyMultiPlayer:
                 close_fds=True,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
-            self.status_var.set("Starting MonkeyBot Desktop control deck…")
+            self.status_var.set("Starting MonkeyBot Desktop and connecting to the selected nest…")
+            if item:
+                self.root.after(1200, lambda: self._start_bot_after_desktop_boot(item))
         except OSError as exc:
-            messagebox.showerror("MonkeyBot", f"Could not launch MonkeyBot Desktop: {exc}")
+            messagebox.showerror("MonkeyBot", f"Could not launch MonkeyBot Desktop: {exc}", parent=self.root)
 
     def arrange_windows(self) -> None:
         opened = [window for window in self.portrait_windows.values()
@@ -609,6 +708,12 @@ class PortraitWindow:
         self.image_ref = None
         self.refreshing = False
         self.eco_on = bool(item.get("eco_mode", False))
+        try:
+            self.eco_fps = max(10, min(50, int(item.get("eco_fps") or 25)))
+        except (TypeError, ValueError):
+            self.eco_fps = 25
+        self.target_fps = self.eco_fps if self.eco_on else 60
+        self.last_capture_ms = None
         self.screen_file = Path(tempfile.gettempdir()) / f"monkey-multiplayer-{self.instance_id}.png"
         self._build()
         self.window.protocol("WM_DELETE_WINDOW", self.close)
@@ -670,14 +775,17 @@ class PortraitWindow:
         if self.refreshing or not self.window.winfo_exists():
             return
         self.refreshing = True
+        capture_started = time.monotonic()
         def worker():
             ok = self._capture()
+            capture_ms = max(0, int((time.monotonic() - capture_started) * 1000))
             def render():
                 self.refreshing = False
                 if not self.window.winfo_exists():
                     return
+                self.last_capture_ms = capture_ms if ok else None
                 if not ok:
-                    self.screen_status.set("ADB display: " + getattr(self, "capture_error", "waiting for guest screen")[:160])
+                    self.screen_status.set("ADB mirror: " + getattr(self, "capture_error", "waiting for guest screen")[:160])
                 if ok and self.screen_file.is_file():
                     try:
                         if Image and ImageTk:
@@ -688,10 +796,16 @@ class PortraitWindow:
                             self.image_ref = tk.PhotoImage(file=str(self.screen_file))
                         self.canvas.delete("all")
                         self.canvas.create_image(0, 0, anchor="nw", image=self.image_ref)
-                        self.screen_status.set(f"ADB · {self.serial}  ·  540 × 960")
+                        self.screen_status.set(
+                            f"ADB mirror · {self.serial} · 540 × 960 · target {self.target_fps} FPS · capture {capture_ms} ms"
+                        )
                     except Exception as exc:
                         self.screen_status.set("Display decode failed: " + str(exc)[:140])
-                self.window.after(1200, self.refresh_screen)
+                # ADB screencap is a polling bridge, not a native framebuffer.
+                # Schedule to the selected ceiling without overlapping captures.
+                interval_ms = int(1000 / max(1, self.target_fps))
+                delay_ms = max(1, interval_ms - capture_ms)
+                self.window.after(delay_ms, self.refresh_screen)
             try:
                 self.window.after(0, render)
             except tk.TclError:
@@ -735,7 +849,13 @@ class PortraitWindow:
 
     def toggle_eco(self):
         self.eco_on = not self.eco_on
+        self.target_fps = self.eco_fps if self.eco_on else 60
         args = ["configure", self.instance_id, "--eco-mode", str(self.eco_on).lower()]
+        if self.eco_on:
+            args.extend(["--eco-fps", str(self.eco_fps)])
+        self.screen_status.set(
+            f"ADB mirror · target {self.target_fps} FPS · local screencap performance may be lower"
+        )
         self.app._run_async("Applying Eco FPS", lambda: manager.run_cli(*args, timeout=45))
 
     def extract_game(self):

@@ -5,6 +5,7 @@ import logging
 import math
 import os
 import re
+import sys
 from datetime import datetime,timedelta,timezone
 from uuid import uuid4
 from typing import Any
@@ -15,7 +16,10 @@ from .event_center_suite import event_paid_surface_reason
 from .event_phase_sync import (
     phase_for_routine, parse_colony_action_banner, select_phase_eligible_tasks,
 )
-from .emulator_scanner import find_adb_for_console, resolve_ldplayer_adb_serial
+from .emulator_scanner import (
+    find_adb_for_console, find_monkeybot_adb,
+    resolve_ldplayer_adb_serial, resolve_tcp_adb_serial,
+)
 from .automation import CATALOG, safe_execution_rules, routine_order_for_profile, lookup_verified_quiz_entry, normalize_quiz_text, train_ants_barracks
 from .auto_explorer import (
     ALLIANCE_COIN_ITEM_CATALOG,
@@ -80,6 +84,79 @@ def quiz_question_confidence_ok(regions, question, minimum_confidence):
         for token in tokens.intersection(label_tokens):
             observed[token]=max(observed.get(token,0.0),confidence)
     return all(observed.get(token,0.0)>=float(minimum_confidence) for token in tokens)
+
+
+def _instance_value(instance, key, default=None):
+    try:
+        return instance[key]
+    except (KeyError, IndexError, TypeError):
+        return getattr(instance, key, default)
+
+
+def _supports_direct_adb_instance(instance) -> bool:
+    """Only allow known local emulator providers with an explicit ADB route."""
+    if instance is None:
+        return False
+    engine = str(_instance_value(instance, "emulator_engine", "") or "").strip().casefold()
+    if engine == "ldplayer":
+        return (
+            _instance_value(instance, "emulator_index") is not None
+            and bool(str(_instance_value(instance, "console_path", "") or "").strip())
+        )
+    if engine == "monkeyemu":
+        try:
+            port = int(_instance_value(instance, "adb_port"))
+        except (TypeError, ValueError):
+            return False
+        if not 1024 <= port <= 65535:
+            return False
+        if str(_instance_value(instance, "status", "") or "").casefold() != "online":
+            return False
+        endpoint = str(_instance_value(instance, "endpoint", "") or "").strip()
+        if not endpoint:
+            return False
+        try:
+            host, endpoint_port = endpoint.rsplit(":", 1)
+            if host.strip("[]").casefold() not in {"127.0.0.1", "localhost"}:
+                return False
+            if not endpoint_port.isdigit() or int(endpoint_port) != port:
+                return False
+        except (TypeError, ValueError):
+            return False
+        return True
+    return False
+
+
+def _resolve_direct_adb_target(instance) -> tuple[str, str]:
+    """Resolve a local ADB binary/serial without assuming every guest is LDPlayer."""
+    engine = str(_instance_value(instance, "emulator_engine", "") or "").strip().casefold()
+    if engine == "monkeyemu":
+        if not _supports_direct_adb_instance(instance):
+            raise ValueError("Monkey Emulator guest has no validated localhost ADB port.")
+        adb_path = find_monkeybot_adb()
+        if not adb_path:
+            raise FileNotFoundError("Android Debug Bridge was not found for Monkey Emulator.")
+        port = int(_instance_value(instance, "adb_port"))
+        endpoint = str(_instance_value(instance, "endpoint", "") or "").strip()
+        if endpoint and endpoint not in {f"127.0.0.1:{port}", f"localhost:{port}"}:
+            raise ValueError("Monkey Emulator ADB endpoint must match its localhost-forwarded port.")
+        serial = resolve_tcp_adb_serial(str(adb_path), port, timeout=30)
+        return str(adb_path), serial
+    if engine == "ldplayer":
+        if not _supports_direct_adb_instance(instance):
+            raise ValueError("A confirmed LDPlayer console and emulator index are required.")
+        console = str(_instance_value(instance, "console_path"))
+        adb_path = find_adb_for_console(console)
+        serial = resolve_ldplayer_adb_serial(
+            console, int(_instance_value(instance, "emulator_index")),
+            adb_path=adb_path, known_serial=_instance_value(instance, "endpoint"),
+        )
+        return adb_path, serial
+    raise ValueError("Direct ADB automation supports only verified LDPlayer and Monkey Emulator guests.")
+
+
+def _direct_runtime_mode(instance) -> str:
+    return "monkeyemu_adb" if str(_instance_value(instance, "emulator_engine", "")).casefold() == "monkeyemu" else "windows_adb"
 
 
 def _execution_rules_for_nest(db,nest_id):
@@ -4981,13 +5058,9 @@ class DirectADBExecutor:
             "rules": policy_rules, "options": dict(options or {}),
         }
         self.resource_guardian.begin_run(instance_id)
-        adb_path = find_adb_for_console(str(instance["console_path"]))
-        adb_serial = resolve_ldplayer_adb_serial(
-            str(instance["console_path"]), int(instance["emulator_index"]),
-            adb_path=adb_path, known_serial=instance.get("endpoint"),
-        )
+        adb_path, adb_serial = _resolve_direct_adb_target(instance)
         record_execution_log(instance_id, CATALOG[routine_key][0], "INFO",
-            f"Direct Windows ADB execution started on confirmed serial {adb_serial}.")
+            f"Direct local ADB execution started on confirmed serial {adb_serial}.")
         self._brain_preflight(instance_id, adb_path, adb_serial, routine_key)
         talent_taps=self._prepare_task_talent_tree(
             task, instance_id, adb_path, adb_serial, routine_key, stop_event,
@@ -5235,9 +5308,13 @@ def _claim_direct_task(task_id: str, agent_id: str) -> dict | None:
         manual_test=task_payload.get("source")=="matrix_run_now"
         pre_sleep_task=task_payload.get("source")=="pre_sleep_sweep"
         instance = db.execute("""SELECT * FROM android_instances WHERE id=?""", (task["instance_id"],)).fetchone()
-        if not instance or instance["status"] != "online" or (not instance["bot_enabled"] and not manual_test):
+        if (
+            not instance or instance["status"] != "online"
+            or not _supports_direct_adb_instance(instance)
+            or (not instance["bot_enabled"] and not manual_test)
+        ):
             db.execute("UPDATE automation_tasks SET status='blocked',last_error=?,updated_at=? WHERE id=?",
-                       ("Desktop executor requires an online LDPlayer slot; ordinary automation also requires Bot enabled.", ts, task_id))
+                       ("Desktop executor requires an online supported local ADB guest; ordinary automation also requires Bot enabled.", ts, task_id))
             return None
         network = db.execute("SELECT connected,checked_at FROM network_guard_states WHERE instance_id=?",
                              (task["instance_id"],)).fetchone()
@@ -5379,41 +5456,44 @@ class DirectRuntimeManager:
 
     @staticmethod
     def enabled() -> bool:
-        return (os.name == "nt" and os.getenv("MONKEY_BOT_DESKTOP", "").strip() == "1"
+        supported_host = os.name == "nt" or sys.platform.startswith("linux")
+        return (supported_host and os.getenv("MONKEY_BOT_DESKTOP", "").strip() == "1"
                 and os.getenv("MONKEY_BOT_DIRECT_RUNTIME", "1").strip().lower() not in {"0", "false", "off", "no"})
 
     def start(self, instance_id: str) -> dict:
         if not self.enabled():
             return {"instance_id": instance_id, "active": False, "mode": "agent_queue"}
         with connect() as db:
-            slot = db.execute("""SELECT emulator_engine,emulator_index,console_path
+            slot = db.execute("""SELECT emulator_engine,emulator_index,console_path,adb_port,endpoint,status
                 FROM android_instances WHERE id=?""", (instance_id,)).fetchone()
-        if not slot or slot["emulator_engine"] != "LDPlayer" or slot["emulator_index"] is None or not slot["console_path"]:
+        if not _supports_direct_adb_instance(slot):
             return {"instance_id": instance_id, "active": False, "mode": "agent_queue"}
+        mode = _direct_runtime_mode(slot)
         with self._lock:
             current = self._workers.get(instance_id)
             if current and current[1].is_alive():
-                return {"instance_id": instance_id, "active": True, "mode": "windows_adb"}
+                return {"instance_id": instance_id, "active": True, "mode": mode}
             stop_event = threading.Event()
             thread = threading.Thread(target=self._run, args=(instance_id, stop_event),
                                       name=f"monkey-adb-{instance_id[:8]}", daemon=True)
             self._workers[instance_id] = (stop_event, thread)
             thread.start()
-        return {"instance_id": instance_id, "active": True, "mode": "windows_adb"}
+        return {"instance_id": instance_id, "active": True, "mode": mode}
 
     def run_once(self, instance_id: str, task_id: str) -> dict:
         """Execute exactly one queued Matrix test, or prioritize it in an active slot worker."""
         if not self.enabled():
             return {"instance_id":instance_id,"active":False,"mode":"agent_queue","queued":True}
         with connect() as db:
-            slot=db.execute("""SELECT emulator_engine,emulator_index,console_path,status
+            slot=db.execute("""SELECT emulator_engine,emulator_index,console_path,adb_port,endpoint,status
                 FROM android_instances WHERE id=?""",(instance_id,)).fetchone()
-        if not slot or slot["emulator_engine"]!="LDPlayer" or slot["emulator_index"] is None or not slot["console_path"]:
+        if not _supports_direct_adb_instance(slot):
             return {"instance_id":instance_id,"active":False,"mode":"agent_queue","queued":True}
+        mode = _direct_runtime_mode(slot)
         with self._lock:
             current=self._workers.get(instance_id)
             if current and current[1].is_alive():
-                return {"instance_id":instance_id,"active":True,"mode":"windows_adb","queued":True,"task_id":task_id}
+                return {"instance_id":instance_id,"active":True,"mode":mode,"queued":True,"task_id":task_id}
             stop_event=threading.Event()
             thread=threading.Thread(
                 target=self._run_once,args=(instance_id,task_id,stop_event),
@@ -5421,7 +5501,7 @@ class DirectRuntimeManager:
             )
             self._workers[instance_id]=(stop_event,thread)
             thread.start()
-        return {"instance_id":instance_id,"active":True,"mode":"windows_adb","queued":False,"task_id":task_id}
+        return {"instance_id":instance_id,"active":True,"mode":mode,"queued":False,"task_id":task_id}
 
     def _run_once(self, instance_id: str, task_id: str, stop_event: threading.Event) -> None:
         agent_id=f"{DIRECT_EXECUTOR_AGENT}:{socket.gethostname()}:matrix-run-now"
@@ -5495,14 +5575,14 @@ class DirectRuntimeManager:
         last_phase_notice_key = None
         last_phase_notice_at = 0.0
         record_execution_log(instance_id, "Direct ADB Runtime", "INFO",
-                             "Windows host-side runtime worker started; no external Android agent is required.")
+                             "Local host-side ADB runtime worker started; no external Android agent is required.")
         while not stop_event.is_set():
             try:
                 bedtime_events = []
                 ordered_candidates = []
                 with connect() as db:
                     instance = db.execute(
-                        "SELECT bot_enabled,status,emulator_engine,emulator_index,console_path,endpoint "
+                        "SELECT bot_enabled,status,emulator_engine,emulator_index,console_path,endpoint,adb_port "
                         "FROM android_instances WHERE id=?",
                                           (instance_id,)).fetchone()
                     active_character = db.execute("""SELECT id FROM instance_characters
@@ -5648,16 +5728,9 @@ class DirectRuntimeManager:
                     banner = None
                     capture_error = None
                     try:
-                        if (
-                            not instance or instance["emulator_engine"] != "LDPlayer"
-                            or instance["emulator_index"] is None or not instance["console_path"]
-                        ):
-                            raise RuntimeError("A confirmed LDPlayer ADB screen is required for Colony Action OCR.")
-                        adb_path = find_adb_for_console(str(instance["console_path"]))
-                        adb_serial = resolve_ldplayer_adb_serial(
-                            str(instance["console_path"]), int(instance["emulator_index"]),
-                            adb_path=adb_path, known_serial=instance["endpoint"],
-                        )
+                        if not _supports_direct_adb_instance(instance):
+                            raise RuntimeError("A confirmed local ADB guest is required for Colony Action OCR.")
+                        adb_path, adb_serial = _resolve_direct_adb_target(dict(instance))
                         phase_inspection = self.executor._capture_inspection(
                             instance_id, adb_path, adb_serial,
                         )
@@ -5711,12 +5784,8 @@ class DirectRuntimeManager:
                             )
                             if isinstance(result, dict) and result.get("verified"):
                                 try:
-                                    opportunistic_adb = find_adb_for_console(str(context["instance"]["console_path"]))
-                                    opportunistic_serial = resolve_ldplayer_adb_serial(
-                                        str(context["instance"]["console_path"]),
-                                        int(context["instance"]["emulator_index"]),
-                                        adb_path=opportunistic_adb,
-                                        known_serial=context["instance"].get("endpoint"),
+                                    opportunistic_adb, opportunistic_serial = _resolve_direct_adb_target(
+                                        context["instance"]
                                     )
                                     self.executor._run_opportunistic_actions(
                                         instance_id, opportunistic_adb, opportunistic_serial, stop_event,

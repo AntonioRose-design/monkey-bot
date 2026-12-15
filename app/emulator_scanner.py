@@ -1156,11 +1156,62 @@ def probe_monkey_emulator() -> dict[str, Any]:
     }
 
 
-def _monkey_emulator_discovery_record() -> dict[str, Any] | None:
+def _monkey_emulator_discovery_records() -> list[dict[str, Any]]:
+    """Expose each QEMU guest as its own host-managed Android instance."""
     status = probe_monkey_emulator()
-    if not status["installation_detected"]:
+    if not status.get("installation_detected"):
+        return []
+    raw_instances = status.get("instances")
+    if not isinstance(raw_instances, list):
+        raw_instances = []
+    records: list[dict[str, Any]] = []
+    for item in raw_instances:
+        if not isinstance(item, dict):
+            continue
+        instance_id = str(item.get("id") or "").strip()
+        if not instance_id or len(instance_id) > 100 or any(ord(char) < 32 for char in instance_id):
+            continue
+        try:
+            port = int(item.get("adb_port"))
+        except (TypeError, ValueError):
+            continue
+        if not 1024 <= port <= 65535:
+            continue
+        running = bool(item.get("running"))
+        boot_verified = bool(item.get("boot_verified"))
+        foreground_verified = bool(item.get("game_foreground_verified"))
+        endpoint = f"127.0.0.1:{port}" if running and boot_verified else None
+        records.append({
+            "discovery_key": f"monkeyemu:{instance_id}",
+            "name": str(item.get("name") or instance_id)[:80],
+            "provider": "MonkeyEmu",
+            "emulator_engine": "MonkeyEmu",
+            "emulator_index": None,
+            "adb_port": port,
+            "emulator_state": "running" if running else "stopped",
+            "status": "online" if boot_verified and running else "offline",
+            "endpoint": endpoint,
+            "console_path": status.get("cli_path") or status.get("qemu_path") or status.get("installation_path"),
+            "group": str(item.get("group") or "Mains")[:32],
+            "adb_status": "Android Boot Verified" if boot_verified else ("Running · Boot Pending" if running else "Stopped"),
+            "adb_message": str(item.get("note") or item.get("message") or status.get("message") or "")[:500],
+            "provider_badge": "MonkeyEmu",
+            "runtime_verified": bool(item.get("runtime_verified")),
+            "ant_legion_installed": bool(item.get("ant_legion_installed")),
+            "ant_legion_version_code": item.get("ant_legion_version_code"),
+            "game_foreground_verified": foreground_verified,
+            "instance_controls_enabled": bool(status.get("instance_controls_enabled")),
+            "browser_bridge_ready": bool(item.get("runtime_verified")),
+        })
+    return records
+
+
+def _monkey_emulator_discovery_record() -> dict[str, Any] | None:
+    """Backward-compatible read-only probe row for older integrations."""
+    status = probe_monkey_emulator()
+    if not status.get("installation_detected"):
         return None
-    running = status["adb_readiness"] in {"Running", "Android Boot Verified"}
+    running = status.get("adb_readiness") in {"Running", "Android Boot Verified"}
     return {
         "discovery_key": "monkeyemu:experimental-runtime",
         "name": "[MonkeyEmu] Experimental QEMU Runtime",
@@ -1170,20 +1221,19 @@ def _monkey_emulator_discovery_record() -> dict[str, Any] | None:
         "status": "online" if running else "offline",
         "endpoint": status.get("adb_serial") if running else None,
         "console_path": status.get("cli_path") or status.get("qemu_path") or status.get("installation_path"),
-        "adb_status": status["adb_readiness"], "adb_message": status["message"],
-        "provider_badge": "MonkeyEmu", "runtime_verified": bool(status.get("runtime_verified")),
+        "adb_status": status.get("adb_readiness", "Unavailable"),
+        "adb_message": status.get("message", ""),
+        "provider_badge": "MonkeyEmu",
+        "runtime_verified": bool(status.get("runtime_verified")),
         "instance_controls_enabled": bool(status.get("instance_controls_enabled")),
         "browser_bridge_ready": bool(status.get("browser_bridge_ready")),
     }
-
 
 def scan_host_emulators_with_status() -> tuple[list[dict[str, Any]], set[str]]:
     """Discover LDPlayer, BlueStacks 5, MEmu, Nox, plus otherwise-unmanaged ADB devices."""
     if LINUX_HOST and not WINDOWS_ONLY:
         linux_rows, scanned = _scan_linux_emulators_with_status()
-        monkey_row = _monkey_emulator_discovery_record()
-        if monkey_row:
-            linux_rows.append(monkey_row)
+        linux_rows.extend(_monkey_emulator_discovery_records())
         return linux_rows, scanned
     if not WINDOWS_ONLY:
         return [], set()
@@ -1198,9 +1248,7 @@ def scan_host_emulators_with_status() -> tuple[list[dict[str, Any]], set[str]]:
     )
     provider_records, provider_ports, provider_scanned = _provider_managed_records()
     discovered: list[dict[str, Any]] = [*ldplayer_records, *provider_records]
-    monkey_row = _monkey_emulator_discovery_record()
-    if monkey_row:
-        discovered.append(monkey_row)
+    discovered.extend(_monkey_emulator_discovery_records())
     managed_ports = {
         int(port) for port in (set(ld_ports) | set(provider_ports))
         if str(port).isdigit() and 1 <= int(port) <= 65535
