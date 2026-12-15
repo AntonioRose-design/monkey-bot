@@ -896,8 +896,10 @@ def monkey_emulator_create(payload: dict[str, Any]):
     display = str(payload.get("display") or "auto")
     if display not in {"auto", "gtk", "sdl", "vnc", "none"}:
         raise HTTPException(400, "Unsupported display mode.")
-    if not 1024 <= adb_port <= 65535 or (vnc_port is not None and not 1024 <= vnc_port <= 65535):
-        raise HTTPException(400, "ADB/VNC ports must be between 1024 and 65535.")
+    if not 1024 <= adb_port <= 65535 or (vnc_port is not None and not 5900 <= vnc_port <= 65535):
+        raise HTTPException(400, "ADB ports must be 1024–65535; VNC ports must be 5900–65535.")
+    if display == "vnc" and vnc_port is None:
+        raise HTTPException(400, "VNC display requires vnc_port (5900–65535).")
     args = [name, "--adb-port", str(adb_port), "--display", display]
     if vnc_port is not None:
         args.extend(["--vnc-port", str(vnc_port)])
@@ -920,7 +922,11 @@ def monkey_emulator_clone(payload: dict[str, Any]):
         raise HTTPException(400, "ADB and VNC ports must be integers.")
     args = [instance_id, name, "--adb-port", str(adb_port)]
     if vnc_port is not None:
+        if not 5900 <= vnc_port <= 65535:
+            raise HTTPException(400, "VNC ports must be 5900–65535.")
         args.extend(["--vnc-port", str(vnc_port)])
+    if not 1024 <= adb_port <= 65535:
+        raise HTTPException(400, "ADB ports must be 1024–65535.")
     return _monkey_emulator_action("clone", *args, timeout=180)
 
 
