@@ -1820,7 +1820,7 @@ def start_instance_bot(instance_id: str):
     ts = current.isoformat()
     with connect() as db:
         instance = db.execute("""SELECT id,name,status,bot_enabled,emulator_engine,emulator_index,
-            adb_port,console_path FROM android_instances WHERE id=?""", (instance_id,)).fetchone()
+            adb_port,console_path,endpoint FROM android_instances WHERE id=?""", (instance_id,)).fetchone()
         if not instance:
             raise HTTPException(404, 'Android emulator instance not found')
         engine = str(instance['emulator_engine'] or '')
@@ -1829,8 +1829,16 @@ def start_instance_bot(instance_id: str):
                 409,
                 'Direct routine automation is available only for verified LDPlayer and Monkey Emulator guests.',
             )
-        if engine == 'MonkeyEmu' and not instance['adb_port']:
-            raise HTTPException(409, 'Monkey Emulator guest has no validated local ADB port.')
+        if engine == 'MonkeyEmu':
+            try:
+                qemu_adb_port = int(instance['adb_port'])
+            except (TypeError, ValueError):
+                raise HTTPException(409, 'Monkey Emulator guest has no validated local ADB port.')
+            if not 1024 <= qemu_adb_port <= 65535:
+                raise HTTPException(409, 'Monkey Emulator guest has an invalid local ADB port.')
+            expected_serial = '127.0.0.1:' + str(qemu_adb_port)
+            if str(instance['endpoint'] or '') not in {expected_serial, 'localhost:' + str(qemu_adb_port)}:
+                raise HTTPException(409, 'Monkey Emulator ADB must be connected through its verified localhost port.')
         refresh_direct_pc_states(db)
         if instance['status'] != 'online':
             raise HTTPException(409, 'Launch the emulator and Ant Legion before starting its bot queue.')
@@ -1920,7 +1928,7 @@ def monkey_emulator_start_instance_bot(instance_id: str):
         raise HTTPException(400, 'A valid Monkey Emulator instance_id is required.')
     with connect() as db:
         row = db.execute(
-            """SELECT id,emulator_engine,status,adb_port
+            """SELECT id,emulator_engine,status,adb_port,endpoint
                FROM android_instances WHERE discovery_key=?""",
             ("monkeyemu:" + safe_id,),
         ).fetchone()
