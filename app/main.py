@@ -29,6 +29,7 @@ from .emulator_scanner import (
     launch_emulator_instance, launch_ant_legion_for_emulator,
     find_adb_for_console, resolve_ldplayer_adb_serial, probe_monkey_emulator,
 )
+from . import monkey_emulator_manager
 from .process_utils import run_hidden
 from .network_guard import refresh_direct_pc_states
 from .execution_logs import record_execution_log
@@ -999,13 +1000,126 @@ def monkey_emulator_stop(payload: dict[str, Any]):
     return _monkey_emulator_action("stop", instance_id, timeout=45)
 
 
+@app.post('/api/monkey-emulator/install-qemu')
+def monkey_emulator_install_qemu():
+    """Install or detect QEMU/qemu-img using the supported host package manager."""
+    try:
+        return monkey_emulator_manager.install_qemu()
+    except RuntimeError as exc:
+        raise HTTPException(502, str(exc)[:600]) from exc
+    except OSError as exc:
+        raise HTTPException(503, str(exc)[:400]) from exc
+
+
+@app.post('/api/monkey-emulator/provision-base')
+async def monkey_emulator_provision_base(request: Request):
+    """Fetch a SHA-256-verified HTTPS Android disk or import an uploaded/local disk."""
+    staged = None
+    try:
+        content_type = request.headers.get("content-type", "").lower()
+        if "application/json" in content_type:
+            payload = await request.json()
+            result = monkey_emulator_manager.provision_base(
+                source_path=payload.get("source_path"),
+                url=payload.get("url"),
+                sha256=payload.get("sha256") or "",
+            )
+            return result
+        expected = request.headers.get("x-content-sha256", "").strip()
+        if not expected:
+            raise HTTPException(400, "X-Content-SHA256 is required when uploading a local disk.")
+        staged, actual, filename = await monkey_emulator_manager.stage_upload(
+            request, {".qcow2", ".img", ".raw", ".vmdk", ".iso"}, monkey_emulator_manager.MAX_DISK_UPLOAD
+        )
+        if expected.lower() != actual:
+            raise HTTPException(400, "Uploaded disk SHA-256 does not match X-Content-SHA256.")
+        result = monkey_emulator_manager.provision_base(source_path=str(staged), sha256=actual)
+        result["filename"] = filename
+        return result
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except TimeoutError as exc:
+        raise HTTPException(504, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(502, str(exc)[:700]) from exc
+    finally:
+        if staged is not None:
+            staged.unlink(missing_ok=True)
+
+
 @app.post('/api/monkey-emulator/install-apk')
-def monkey_emulator_install_apk(payload: dict[str, Any]):
-    instance_id = str(payload.get("instance_id") or "").strip()
-    apk = Path(str(payload.get("apk_path") or "")).expanduser()
-    if not instance_id or not apk.is_file() or apk.suffix.lower() != ".apk":
-        raise HTTPException(400, "Provide a valid instance_id and an existing .apk path on the MonkeyBot host.")
-    return _monkey_emulator_action("install-apk", instance_id, str(apk.resolve()), timeout=240)
+async def monkey_emulator_install_apk(request: Request):
+    """Sideload a user-selected Ant Legion APK and verify com.global.antgame exists."""
+    staged = None
+    try:
+        content_type = request.headers.get("content-type", "").lower()
+        if "application/json" in content_type:
+            payload = await request.json()
+            apk = Path(str(payload.get("apk_path") or "")).expanduser().resolve(strict=True)
+            instance_id = str(payload.get("instance_id") or "").strip() or None
+            if apk.suffix.lower() != ".apk" or not apk.is_file():
+                raise HTTPException(400, "Provide an existing .apk file on the MonkeyBot host.")
+            result = monkey_emulator_manager.install_apk(str(apk), instance_id)
+            return result
+        staged, _digest, filename = await monkey_emulator_manager.stage_upload(
+            request, {".apk"}, monkey_emulator_manager.MAX_APK_UPLOAD
+        )
+        instance_id = str(request.query_params.get("instance_id") or "").strip() or None
+        result = monkey_emulator_manager.install_apk(str(staged), instance_id)
+        result["filename"] = filename
+        return result
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except TimeoutError as exc:
+        raise HTTPException(504, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(502, str(exc)[:700]) from exc
+    finally:
+        if staged is not None:
+            staged.unlink(missing_ok=True)
+
+
+@app.post('/api/monkey-emulator/launch')
+def monkey_emulator_launch(payload: dict[str, Any] | None = None):
+    """Create MonkeyEmu-01 when needed, boot and verify Android, launch Ant Legion, and link ADB."""
+    payload = payload or {}
+    try:
+        launched = monkey_emulator_manager.launch(
+            name=str(payload.get("name") or "MonkeyEmu-01"),
+            adb_port=int(payload.get("adb_port", 5555)),
+            vnc_port=int(payload.get("vnc_port", 5901)),
+            display=str(payload.get("display") or "auto"),
+            boot_timeout=int(payload.get("boot_timeout", 300)),
+        )
+        result = launched.get("result") or {}
+        serial = str(result.get("serial") or f"127.0.0.1:{int(payload.get('adb_port', 5555))}")
+        adb_link = None
+        discovery = None
+        if result.get("boot_verified"):
+            try:
+                adb_output = connect_adb_device(serial)
+                adb_link = {"connected": True, "serial": serial, "output": adb_output}
+                discovery = discover_and_register_instances()
+            except Exception as exc:
+                logging.getLogger(__name__).warning("Monkey Emulator boot verified but ADB fleet linking failed: %s", exc)
+                adb_link = {"connected": False, "serial": serial, "error": str(exc)[:240]}
+        return {**launched, "adb_link": adb_link, "fleet_discovery": discovery}
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except TimeoutError as exc:
+        raise HTTPException(504, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(502, str(exc)[:700]) from exc
 
 
 @app.post('/api/adb/connect')
