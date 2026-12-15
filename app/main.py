@@ -350,7 +350,7 @@ def startup():
     # Discovery is best-effort and runs once per server process. TestClient can
     # start the same app repeatedly inside one test process; rescanning Windows
     # install roots on every client startup would be wasteful.
-    if WINDOWS_ONLY and not _STARTUP_DISCOVERY_ATTEMPTED:
+    if (WINDOWS_ONLY or LINUX_HOST) and not _STARTUP_DISCOVERY_ATTEMPTED:
         _STARTUP_DISCOVERY_ATTEMPTED = True
         try:
             discover_and_register_instances()
