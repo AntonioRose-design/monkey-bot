@@ -368,6 +368,48 @@ class BetaAuthTests(unittest.TestCase):
                 token = parse_qs(destination.fragment)["monkey-bot-session"][0]
                 self.assertEqual(verify_session_token(token)["provider"], "discord")
 
+    def test_desktop_discord_callback_accepts_loopback_alias_and_returns_to_initiating_host(self):
+        with patch.dict(os.environ, {
+            "MONKEY_BOT_DESKTOP": "1",
+            "DISCORD_CLIENT_ID": "client-id",
+            "DISCORD_CLIENT_SECRET": "client-secret",
+            "DISCORD_REDIRECT_URI": "http://localhost:8000/api/auth/discord/callback",
+        }, clear=False):
+            with TestClient(
+                app,
+                base_url="http://localhost:8000",
+                client=("127.0.0.1", 50101),
+            ) as login_client:
+                started = login_client.get(
+                    "/api/auth/discord/login?return_to=http%3A%2F%2F127.0.0.1%3A8000%2F",
+                    follow_redirects=False,
+                )
+                self.assertEqual(started.status_code, 302)
+                authorization = parse_qs(urlparse(started.headers["location"]).query)
+                state = authorization["state"][0]
+                state_cookie = started.cookies.get("monkeybot_oauth_state")
+                self.assertTrue(state_cookie)
+                alias_client = TestClient(
+                    app,
+                    base_url="http://127.0.0.1:8000",
+                    client=("127.0.0.1", 50102),
+                )
+                alias_client.cookies.set("monkeybot_oauth_state", state_cookie, path="/api/auth/discord")
+                with patch("app.beta_auth._discord_json", side_effect=[
+                    {"access_token": "discord-access-token"},
+                    {"id": "123456789", "username": "MonkeyTester", "global_name": "Monkey Tester"},
+                ]):
+                    completed = alias_client.get(
+                        "/api/auth/discord/callback?code=valid-code&state=" + state,
+                        follow_redirects=False,
+                    )
+                self.assertEqual(completed.status_code, 302, completed.text)
+                destination = urlparse(completed.headers["location"])
+                self.assertEqual(destination.netloc, "127.0.0.1:8000")
+                self.assertEqual(destination.path, "/")
+                token = parse_qs(destination.fragment)["monkey-bot-session"][0]
+                self.assertEqual(verify_session_token(token)["provider"], "discord")
+
     def test_packaged_login_hero_is_served_from_the_static_asset_alias(self):
         response = self.client.get("/static/login-hero.png?v=99")
         self.assertEqual(response.status_code, 200, response.text)
@@ -385,6 +427,30 @@ class BetaAuthTests(unittest.TestCase):
         claims = verify_session_token(result["session_token"])
         self.assertEqual(claims["provider"], "guest")
         self.assertEqual(claims["sub"], "local-desktop-guest")
+
+    def test_guest_mode_is_available_on_both_supported_desktop_loopback_hosts(self):
+        with patch.dict(os.environ, {"MONKEY_BOT_DESKTOP": "1"}, clear=False):
+            for host in ("localhost", "127.0.0.1"):
+                with self.subTest(host=host):
+                    client = TestClient(
+                        app,
+                        base_url=f"http://{host}:8000",
+                        client=("127.0.0.1", 50100),
+                    )
+                    options = client.get("/api/auth/options")
+                    self.assertEqual(options.status_code, 200, options.text)
+                    self.assertTrue(options.json()["guest_mode_enabled"])
+                    guest = client.post(
+                        "/api/auth/guest",
+                        json={},
+                        headers={"Origin": f"http://{host}:8000"},
+                    )
+                    self.assertEqual(guest.status_code, 200, guest.text)
+                    self.assertEqual(guest.json()["provider"], "guest")
+                    self.assertEqual(
+                        verify_session_token(guest.json()["session_token"])["provider"],
+                        "guest",
+                    )
 
     def test_guest_mode_rejects_non_loopback_clients_without_desktop_flag(self):
         os.environ.pop("MONKEY_BOT_DESKTOP", None)
