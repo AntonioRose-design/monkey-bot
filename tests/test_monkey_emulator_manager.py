@@ -57,6 +57,39 @@ class MonkeyEmulatorManagerTests(unittest.TestCase):
                 manager.provision_base(url="https://images.example.invalid/android.qcow2", sha256="bad")
         run.assert_not_called()
 
+    def test_local_disk_import_computes_digest_without_user_supplied_hash(self):
+        with tempfile.TemporaryDirectory() as folder:
+            disk = Path(folder) / "android.qcow2"
+            disk.write_bytes(b"x" * 1024)
+            with patch.object(manager, "run_cli", return_value={"verified": True, "sha256": "a" * 64}) as run, \\
+                 patch.object(manager, "probe_monkey_emulator", return_value={}):
+                result = manager.provision_base(source_path=str(disk))
+            self.assertTrue(result["success"])
+            self.assertEqual(run.call_args.args, ("fetch-base-image", "--import", str(disk.resolve())))
+            self.assertNotIn("--sha256", run.call_args.args)
+
+    def test_remote_disk_uses_manifest_when_sha_is_not_entered(self):
+        with patch.object(manager, "run_cli", return_value={"verified": True}) as run, \\
+             patch.object(manager, "probe_monkey_emulator", return_value={}):
+            result = manager.provision_base(
+                url="https://images.example.invalid/android.qcow2",
+                manifest_url="https://images.example.invalid/manifest.json",
+            )
+        self.assertTrue(result["success"])
+        self.assertEqual(run.call_args.args, (
+            "fetch-base-image", "--url", "https://images.example.invalid/android.qcow2",
+            "--manifest-url", "https://images.example.invalid/manifest.json",
+        ))
+
+    def test_remote_disk_still_rejects_http_checksum_manifest(self):
+        with patch.object(manager, "run_cli") as run:
+            with self.assertRaisesRegex(ValueError, "HTTPS"):
+                manager.provision_base(
+                    url="https://images.example.invalid/android.qcow2",
+                    manifest_url="http://images.example.invalid/manifest.json",
+                )
+        run.assert_not_called()
+
     def test_adb_path_reuses_monkeybot_discovery_and_updates_process_path(self):
         with tempfile.TemporaryDirectory() as folder:
             adb_dir = Path(folder) / "LDPlayer" / "LDPlayer9"
