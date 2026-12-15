@@ -1203,25 +1203,7 @@ def _monkey_emulator_discovery_records() -> list[dict[str, Any]]:
             "instance_controls_enabled": bool(status.get("instance_controls_enabled")),
             "browser_bridge_ready": bool(item.get("runtime_verified")),
         })
-    if records:
-        return records
-
-    # Keep one non-launchable setup row when QEMU is installed but no guest
-    # profiles exist; it has no ADB port and cannot start a bot worker.
-    return [{
-        "discovery_key": "monkeyemu:runtime",
-        "name": "[MonkeyEmu] Experimental QEMU Runtime",
-        "provider": "MonkeyEmu", "emulator_engine": "MonkeyEmu",
-        "emulator_index": None, "adb_port": None,
-        "emulator_state": "stopped", "status": "offline", "endpoint": None,
-        "console_path": status.get("cli_path") or status.get("qemu_path") or status.get("installation_path"),
-        "adb_status": status.get("adb_readiness", "Unavailable"),
-        "adb_message": str(status.get("message") or "")[:500],
-        "provider_badge": "MonkeyEmu",
-        "runtime_verified": False,
-        "instance_controls_enabled": bool(status.get("instance_controls_enabled")),
-        "browser_bridge_ready": False,
-    }]
+    return records
 
 
 def _monkey_emulator_discovery_record() -> dict[str, Any] | None:
