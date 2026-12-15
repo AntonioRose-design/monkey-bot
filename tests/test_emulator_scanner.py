@@ -1,3 +1,4 @@
+import os
 import unittest
 import tempfile
 from io import BytesIO
@@ -14,7 +15,7 @@ from app.emulator_scanner import (
     capture_ldplayer_screen,
     _config_instance_index, _config_instance_name, _ldplayer_installation_records,
     _read_bluestacks_conf, read_ldplayer_adb_status, ldplayer_expected_adb_serials,
-    resolve_ldplayer_adb_serial, resolve_tcp_adb_serial,
+    resolve_ldplayer_adb_serial, resolve_tcp_adb_serial, find_monkeybot_adb,
 )
 
 
@@ -637,6 +638,24 @@ class EmulatorScannerParserTests(unittest.TestCase):
             with patch("app.emulator_scanner.run_hidden", return_value=completed_capture):
                 with self.assertRaisesRegex(RuntimeError, "device offline"):
                     capture_ldplayer_screen(str(adb), "127.0.0.1:5555")
+
+
+    def test_shared_adb_discovery_finds_ldplayer_bundled_adb(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / "LDPlayer" / "LDPlayer9"
+            root.mkdir(parents=True)
+            console = root / "ldconsole.exe"
+            adb = root / "adb.exe"
+            console.write_text("console", encoding="utf-8")
+            adb.write_text("adb", encoding="utf-8")
+            with patch("app.emulator_scanner.LINUX_HOST", False), \
+                 patch("app.emulator_scanner.WINDOWS_ONLY", True), \
+                 patch("app.emulator_scanner.shutil.which", return_value=None), \
+                 patch("app.emulator_scanner._find_executables", side_effect=lambda names: [console] if "ldconsole.exe" in names else []):
+                found = find_monkeybot_adb()
+        self.assertEqual(found, str(adb.resolve()))
+        self.assertIn(str(root.resolve()), os.environ["PATH"].split(os.pathsep))
+
 
 if __name__ == "__main__":
     unittest.main()

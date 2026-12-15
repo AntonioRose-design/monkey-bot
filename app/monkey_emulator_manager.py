@@ -14,11 +14,12 @@ from pathlib import Path
 from urllib.parse import urlparse
 from typing import Any
 
-from .emulator_scanner import probe_monkey_emulator
+from .emulator_scanner import find_monkeybot_adb, probe_monkey_emulator
 from .process_utils import run_hidden
 
-MONKEY_EMULATOR_ENGINE_REF = "7f8da4afec5d55f6e03d943082b50e62f09eb3ef"
-MONKEY_EMULATOR_ENGINE_URL = f"https://github.com/monkey1923/monkey-emulator/archive/{MONKEY_EMULATOR_ENGINE_REF}.zip"
+MONKEY_EMULATOR_ENGINE_COMMIT = "7f8da4afec5d55f6e03d943082b50e62f09eb3ef"
+BUNDLED_ENGINE_ROOT = Path(__file__).resolve().parent / "vendor" / "monkey_emulator"
+BUNDLED_ENGINE_RUNNER = BUNDLED_ENGINE_ROOT / "runner.py"
 MAX_DISK_UPLOAD = 16 * 1024**3
 MAX_APK_UPLOAD = 2 * 1024**3
 _DISK_SUFFIXES = {".qcow2", ".img", ".raw", ".vmdk"}
@@ -35,9 +36,10 @@ def _cli_path() -> str:
 
 def run_cli(command: str, *args: str, timeout: int = 240) -> dict[str, Any]:
     cli = _cli_path()
+    cli_command = [sys.executable, cli] if Path(cli).suffix.lower() == ".py" else [cli]
     try:
         completed = run_hidden(
-            [cli, command, *[str(value) for value in args]],
+            [*cli_command, command, *[str(value) for value in args]],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
             timeout=max(5, min(int(timeout), 1800)), check=False,
         )
@@ -61,127 +63,84 @@ def run_cli(command: str, *args: str, timeout: int = 240) -> dict[str, Any]:
     return result if isinstance(result, dict) else {"result": result}
 
 
+def _add_path_directory(directory: Path) -> None:
+    """Add an existing tool directory to this process PATH once."""
+    try:
+        if not directory.is_dir():
+            return
+        resolved = str(directory.resolve())
+    except OSError:
+        return
+    entries = os.environ.get("PATH", "").split(os.pathsep)
+    normalized = {os.path.normcase(os.path.abspath(item)) for item in entries if item}
+    if os.path.normcase(os.path.abspath(resolved)) not in normalized:
+        os.environ["PATH"] = resolved + (os.pathsep + os.environ["PATH"] if os.environ.get("PATH") else "")
+
+
 def _qemu_paths() -> tuple[str | None, str | None]:
-    candidates = []
     if platform.system() == "Windows":
-        candidates = [
-            Path(r"C:\Program Files\qemu\qemu-system-x86_64.exe"),
-            Path(r"C:\Program Files\QEMU\qemu-system-x86_64.exe"),
-        ]
-    else:
-        candidates = [Path("/usr/bin/qemu-system-x86_64")]
-    qemu = next((str(p) for p in candidates if p.is_file()), None) or shutil.which("qemu-system-x86_64")
-    img_candidates = [Path(r"C:\Program Files\qemu\qemu-img.exe"), Path(r"C:\Program Files\QEMU\qemu-img.exe")] if platform.system() == "Windows" else []
-    qemu_img = next((str(p) for p in img_candidates if p.is_file()), None) or shutil.which("qemu-img")
+        program_files = Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
+        directories = [program_files / "qemu", program_files / "QEMU", Path(r"C:\Program Files\qemu")]
+        for directory in directories:
+            _add_path_directory(directory)
+        qemu = next((str(p / "qemu-system-x86_64.exe") for p in directories if (p / "qemu-system-x86_64.exe").is_file()), None)
+        qemu_img = next((str(p / "qemu-img.exe") for p in directories if (p / "qemu-img.exe").is_file()), None)
+        return (qemu or shutil.which("qemu-system-x86_64.exe") or shutil.which("qemu-system-x86_64"),
+                qemu_img or shutil.which("qemu-img.exe") or shutil.which("qemu-img"))
+    qemu = next((str(p) for p in (Path("/usr/bin/qemu-system-x86_64"), Path("/usr/local/bin/qemu-system-x86_64")) if p.is_file()), None) or shutil.which("qemu-system-x86_64")
+    qemu_img = next((str(p) for p in (Path("/usr/bin/qemu-img"), Path("/usr/local/bin/qemu-img")) if p.is_file()), None) or shutil.which("qemu-img")
     return qemu, qemu_img
 
 
 def install_engine() -> dict[str, Any]:
-    """Install the pinned, dependency-light monkey-emu CLI into a private venv."""
-    existing = probe_monkey_emulator().get("cli_path")
-    if existing:
-        return {"installed": True, "already_present": True, "cli": str(existing)}
-    home = Path.home() / ".monkey-emulator" / "venv"
-    python = home / ("Scripts/python.exe" if platform.system() == "Windows" else "bin/python")
-    if not python.is_file():
-        created = run_hidden(
-            [sys.executable, "-m", "venv", str(home)],
-            capture_output=True, text=True, encoding="utf-8", errors="replace",
-            timeout=300, check=False,
-        )
-        if created.returncode:
-            detail = (created.stderr or created.stdout or "Could not create the Monkey Emulator virtual environment.")[-800:]
-            raise RuntimeError(detail)
-    if not python.is_file():
-        raise RuntimeError("Python virtual environment was created, but its interpreter is missing.")
-    installed = run_hidden(
-        [str(python), "-m", "pip", "install", "--no-input", "--disable-pip-version-check", MONKEY_EMULATOR_ENGINE_URL],
-        capture_output=True, text=True, encoding="utf-8", errors="replace",
-        timeout=1200, check=False,
-    )
-    if installed.returncode:
-        detail = (installed.stderr or installed.stdout or "Monkey Emulator CLI installation failed.")[-900:]
-        raise RuntimeError(detail)
-    cli = home / ("Scripts/monkey-emu.exe" if platform.system() == "Windows" else "bin/monkey-emu")
-    if not cli.is_file():
-        raise RuntimeError("Pinned Monkey Emulator installation completed, but the monkey-emu launcher was not created.")
-    return {"installed": True, "already_present": False, "cli": str(cli), "version_ref": MONKEY_EMULATOR_ENGINE_REF}
+    """Expose the vendored Monkey Emulator CLI without network or pip installation."""
+    if not BUNDLED_ENGINE_RUNNER.is_file():
+        raise RuntimeError("The bundled Monkey Emulator runtime is missing from this MonkeyBot installation.")
+    return {"installed": True, "already_present": True, "bundled": True,
+            "cli": str(BUNDLED_ENGINE_RUNNER), "source_commit": MONKEY_EMULATOR_ENGINE_COMMIT}
 
 
 def _adb_path() -> str | None:
-    found = shutil.which("adb") or shutil.which("adb.exe")
-    if found:
-        return str(Path(found).resolve())
-    if platform.system() == "Windows":
-        roots = [
-            Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / "Android" / "Sdk" / "platform-tools",
-            Path(os.environ.get("ProgramFiles", r"C:\\Program Files")) / "Android" / "platform-tools",
-        ]
-        winget_root = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / "Microsoft" / "WinGet" / "Packages"
-        roots.extend(winget_root.glob("Google.PlatformTools_*") if winget_root.is_dir() else [])
-        for root in roots:
-            candidates = [root / "adb.exe"] if root.name == "platform-tools" else [
-                root / "adb.exe",
-                root / "platform-tools" / "adb.exe",
-            ]
-            candidate = next((item for item in candidates if item.is_file()), None)
-            if candidate is not None:
-                # Make the current MonkeyBot process and subsequent subprocesses
-                # able to resolve ADB without requiring a desktop restart.
-                os.environ["PATH"] = str(candidate.parent) + os.pathsep + os.environ.get("PATH", "")
-                return str(candidate)
-    return None
+    """Reuse MonkeyBot's shared platform-tools / LDPlayer ADB discovery."""
+    found = find_monkeybot_adb()
+    if not found:
+        return None
+    _add_path_directory(Path(found).resolve().parent)
+    return str(Path(found).resolve())
 
 
 def install_qemu() -> dict[str, Any]:
+    """Install system QEMU directly; the emulator Python runtime is already bundled."""
     engine = install_engine()
     qemu, qemu_img = _qemu_paths()
-    adb = _adb_path()
     system = platform.system()
-    commands = []
+    commands: list[list[str]] = []
     if not (qemu and qemu_img):
         if system == "Windows":
             if not shutil.which("winget"):
                 raise RuntimeError("QEMU is missing and winget is unavailable. Install Windows App Installer, then retry.")
-            commands.append(["winget", "install", "-e", "--id", "SoftwareFreedomConservancy.QEMU", "--silent", "--accept-package-agreements", "--accept-source-agreements"])
+            commands.append(["winget", "install", "-e", "--id", "SoftwareFreedomConservancy.QEMU",
+                             "--accept-source-agreements", "--accept-package-agreements"])
         elif system == "Linux":
             if not shutil.which("apt-get"):
-                raise RuntimeError("Automatic setup supports Debian/Ubuntu/ChromeOS Linux containers with apt-get.")
+                raise RuntimeError("Automatic QEMU setup supports Debian/Ubuntu/ChromeOS Linux hosts with apt-get.")
             prefix = [] if not hasattr(os, "geteuid") or os.geteuid() == 0 else ["sudo"]
-            commands.append(prefix + ["apt-get", "install", "-y", "qemu-system-x86", "qemu-system-gui", "qemu-utils"])
+            commands.append(prefix + ["apt-get", "install", "-y", "qemu-system-x86", "qemu-utils"])
         else:
             raise RuntimeError("Automatic QEMU setup supports Windows and Debian-family Linux only.")
-    if not adb:
-        if system == "Windows":
-            if not shutil.which("winget"):
-                raise RuntimeError("Android Platform-Tools (ADB) is missing and winget is unavailable.")
-            commands.append(["winget", "install", "-e", "--id", "Google.PlatformTools", "--silent", "--accept-package-agreements", "--accept-source-agreements"])
-        elif system == "Linux":
-            if not shutil.which("apt-get"):
-                raise RuntimeError("ADB is missing and automatic setup requires apt-get on Linux.")
-            prefix = [] if not hasattr(os, "geteuid") or os.geteuid() == 0 else ["sudo"]
-            commands.append(prefix + ["apt-get", "install", "-y", "adb"])
     for command in commands:
-        completed = run_hidden(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1200, check=False)
+        completed = run_hidden(command, capture_output=True, text=True, encoding="utf-8",
+                               errors="replace", timeout=1200, check=False)
         if completed.returncode:
             detail = completed.stderr or completed.stdout or f"Installer exited with {completed.returncode}"
             raise RuntimeError(str(detail)[-900:])
-        # Refresh winget/package-manager PATH changes after each install.
         qemu, qemu_img = _qemu_paths()
-        adb = _adb_path()
     if not qemu or not qemu_img:
-        raise RuntimeError("Installer completed, but QEMU or qemu-img is not discoverable yet. Restart MonkeyBot Desktop or add the QEMU install folder to PATH.")
-    if not adb:
-        raise RuntimeError("Android Platform-Tools installation completed, but adb is not discoverable. Add platform-tools to PATH and retry.")
-    return {
-        "installed": True,
-        "already_present": not commands,
-        "engine": engine,
-        "qemu": qemu,
-        "qemu_img": qemu_img,
-        "adb": adb,
-        "commands": commands,
-    }
+        raise RuntimeError("The QEMU installer completed, but qemu-system-x86_64 or qemu-img is not discoverable. Check C:\\Program Files\\qemu and retry.")
+    adb = _adb_path()
+    return {"installed": True, "already_present": not commands, "engine": engine,
+            "qemu": qemu, "qemu_img": qemu_img, "adb": adb, "commands": commands}
+
 
 def provision_base(*, source_path: str | None = None, url: str | None = None, sha256: str) -> dict[str, Any]:
     if not isinstance(sha256, str) or not re.fullmatch(r"[a-fA-F0-9]{64}", sha256):
