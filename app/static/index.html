@@ -731,10 +731,15 @@ function setAuthStatus(message,isError){byId('authStatus').textContent=message||
  function localApiCandidates(){
   const candidates=[];
   const add=function(value){if(value&&!candidates.includes(value))candidates.push(value)};
-  const isIpv4Loopback=window.location.protocol==='http:'&&window.location.hostname==='127.0.0.1';
-  if(isIpv4Loopback)add(window.location.origin);
+  const isLocalHttp=window.location.protocol==='http:'&&
+   (window.location.hostname==='localhost'||window.location.hostname==='127.0.0.1');
+  // Prefer the exact origin hosting the login screen. This keeps the browser's
+  // auth navigation and session storage on the same loopback host whenever
+  // possible; the server safely canonicalizes OAuth to its registered callback.
+  if(isLocalHttp)add(window.location.origin);
+  add('http://localhost:8000');
   add('http://127.0.0.1:8000');
-  if(window.location.protocol==='http:'&&!isIpv4Loopback)add(window.location.origin);
+  if(!isLocalHttp&&window.location.protocol==='http:')add(window.location.origin);
   return candidates;
  }
  async function ensureLocalApiReady(timeoutMs){

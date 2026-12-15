@@ -200,19 +200,28 @@ def _discord_json(url: str, data: dict | None = None, bearer: str | None = None)
 
 
 def _is_local_guest_request(request: Request) -> bool:
-    """Accept Guest Mode only from a loopback client using a localhost URL."""
+    """Accept Guest Mode only on localhost/IPv4-loopback URLs from a loopback peer."""
     client_host = request.client.host if request.client else ""
+    normalized_client = client_host.split("%", 1)[0].strip().strip("[]")
     try:
-        is_loopback = ipaddress.ip_address(client_host.split("%", 1)[0]).is_loopback
+        client_ip = ipaddress.ip_address(normalized_client)
+        # Windows may report IPv4 loopback peers as IPv4-mapped IPv6 addresses.
+        if isinstance(client_ip, ipaddress.IPv6Address) and client_ip.ipv4_mapped:
+            client_ip = client_ip.ipv4_mapped
+        is_loopback = client_ip.is_loopback
     except ValueError:
-        is_loopback = client_host.casefold() == "localhost"
-    if not is_loopback or not _is_loopback_hostname(request.url.hostname):
+        is_loopback = normalized_client.casefold() == "localhost"
+    request_host = str(request.url.hostname or "").strip().strip("[]").rstrip(".").casefold()
+    is_local_host = request_host == "localhost" or _is_loopback_hostname(request_host)
+    if not is_loopback or not is_local_host:
         return False
     origin = request.headers.get("origin", "").strip()
     if origin:
         parsed_origin = urlparse(origin)
-        if (parsed_origin.scheme != request.url.scheme
-                or parsed_origin.netloc.casefold() != request.url.netloc.casefold()):
+        if (
+            parsed_origin.scheme.casefold() != request.url.scheme.casefold()
+            or parsed_origin.netloc.casefold() != request.url.netloc.casefold()
+        ):
             return False
     return True
 
@@ -278,8 +287,27 @@ def discord_start(request: Request, return_to: str = ""):
         if os.getenv("MONKEY_BOT_DESKTOP", "").strip() == "1":
             callback = urlparse(redirect_uri)
             if _is_loopback_hostname(callback.hostname):
-                desktop_root = urlunparse((callback.scheme, callback.netloc, "/", "", "", ""))
-                return_target = _validate_return_target(request, desktop_root)
+                callback_origin = urlunparse((callback.scheme, callback.netloc, "/", "", "", ""))
+                # Preserve the origin that opened the login screen. OAuth state
+                # cookies must be created on the registered callback host, so
+                # bounce a 127.0.0.1 (or alternate loopback) launch to that host
+                # before creating state. The signed session returns in the URL
+                # fragment to the original origin after Discord completes.
+                requested_origin = urlunparse((
+                    request.url.scheme, request.url.netloc, "/", "", "", ""
+                ))
+                return_target = _validate_return_target(
+                    request, return_to or requested_origin
+                )
+                if (
+                    request.url.scheme.casefold() != callback.scheme.casefold()
+                    or (request.url.netloc or "").casefold() != (callback.netloc or "").casefold()
+                ):
+                    canonical_login = callback_origin.rstrip("/") + "/api/auth/discord/login"
+                    return RedirectResponse(
+                        canonical_login + "?" + urlencode({"return_to": return_target}),
+                        status_code=302,
+                    )
             else:
                 return_target = _validate_return_target(request, return_to)
         else:
@@ -322,9 +350,22 @@ def discord_callback(request: Request, code: str = "", state: str = "", error: s
         if os.getenv("MONKEY_BOT_DESKTOP", "").strip() == "1" and _is_loopback_hostname(callback.hostname):
             request_port = request.url.port or (443 if request.url.scheme == "https" else 80)
             callback_port = callback.port or (443 if callback.scheme == "https" else 80)
+            callback_host = str(callback.hostname or "").casefold()
+            request_host = str(request.url.hostname or "").casefold()
+            # Discord normally returns to the registered callback host. Permit
+            # either supported loopback spelling when a valid signed state
+            # cookie is present; the signed session still returns only to the
+            # origin captured at login initiation.
+            same_loopback_host = (
+                request_host == callback_host
+                or (
+                    _is_loopback_hostname(request_host)
+                    and _is_loopback_hostname(callback_host)
+                )
+            )
             if (
-                request.url.scheme != callback.scheme
-                or request.url.hostname != callback.hostname
+                request.url.scheme.casefold() != callback.scheme.casefold()
+                or not same_loopback_host
                 or request_port != callback_port
             ):
                 raise HTTPException(
