@@ -26,5 +26,31 @@ $shortcut.Description = 'Ant Legion Universe — all Universes, one Legion'
 $shortcut.IconLocation = "$icon,0"
 $shortcut.WindowStyle = 7
 $shortcut.Save()
+
+# Standalone Monkey MultiPlayer shortcut on Desktop and Start Menu.
+$multiPath = Join-Path $desktop 'Monkey MultiPlayer.lnk'
+$multiShortcut = $shell.CreateShortcut($multiPath)
+$multiShortcut.TargetPath = $pythonw
+$multiShortcut.Arguments = '-m app.multiplayer_launcher'
+$multiShortcut.WorkingDirectory = $root
+$multiShortcut.Description = 'Monkey MultiPlayer — Ant Legion Android instance manager'
+$multiShortcut.IconLocation = "$icon,0"
+$multiShortcut.WindowStyle = 1
+$multiShortcut.Save()
+
+$programs = [Environment]::GetFolderPath('Programs')
+$monkeyFolder = Join-Path $programs 'Monkey Tools'
+New-Item -ItemType Directory -Force -Path $monkeyFolder | Out-Null
+$startShortcut = Join-Path $monkeyFolder 'Monkey MultiPlayer.lnk'
+$startMenu = $shell.CreateShortcut($startShortcut)
+$startMenu.TargetPath = $pythonw
+$startMenu.Arguments = '-m app.multiplayer_launcher'
+$startMenu.WorkingDirectory = $root
+$startMenu.Description = 'Monkey MultiPlayer — Ant Legion Android instance manager'
+$startMenu.IconLocation = "$icon,0"
+$startMenu.Save()
+
 Write-Host "Installed: $shortcutPath" -ForegroundColor Yellow
+Write-Host "Installed: $multiPath" -ForegroundColor Cyan
+Write-Host "Installed: $startShortcut" -ForegroundColor Cyan
 Start-Process -FilePath $pythonw -ArgumentList '-m app.universe_desktop_launcher' -WorkingDirectory $root
