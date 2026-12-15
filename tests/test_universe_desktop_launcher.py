@@ -1,0 +1,71 @@
+import unittest
+from pathlib import Path
+
+from app.universe_desktop_launcher import (
+    TITLE, UNIVERSE_URL, HOST, PORT, HEALTH_URL, SPLASH_HTML, ICON_PNG,
+)
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class UniverseDesktopLauncherTests(unittest.TestCase):
+    def test_launcher_targets_the_accountmaster_universe_portal_and_local_bridge(self):
+        self.assertEqual(TITLE, "Ant Legion Universe")
+        self.assertEqual(HOST, "127.0.0.1")
+        self.assertEqual(PORT, 8000)
+        self.assertEqual(HEALTH_URL, "http://127.0.0.1:8000/api/health")
+        self.assertTrue(UNIVERSE_URL.startswith("https://"))
+
+    def test_splash_contains_all_requested_branding_and_live_startup_steps(self):
+        for phrase in (
+            "ANT LEGION UNIVERSE",
+            "ALL UNIVERSES • ONE LEGION",
+            "BEARD & MONKEY",
+            "CO-FOUNDERS BEARD / MONKEY",
+            "Initializing Local Execution Engine...",
+            "Connecting Universe Bridge (localhost:8000)...",
+            "Loading Ant Legion Universe...",
+            "window.setProgress",
+            "0%",
+        ):
+            self.assertIn(phrase, SPLASH_HTML)
+
+    def test_icon_is_generated_by_installer_and_native_window_uses_it(self):
+        self.assertEqual(ICON_PNG, ROOT / "assets" / "universe_icon.png")
+        generator = (ROOT / "scripts" / "generate_universe_icon.py").read_text(encoding="utf-8")
+        self.assertIn("universe_icon.png", generator)
+        self.assertIn("universe_icon.ico", generator)
+        launcher = (ROOT / "app" / "universe_desktop_launcher.py").read_text(encoding="utf-8")
+        self.assertIn("icon=str(ROOT / \"assets\" / \"universe_icon.ico\")", launcher)
+        self.assertIn("QIcon(str(ICON_PNG))", launcher)
+
+    def test_windows_and_linux_native_backends_are_explicit(self):
+        launcher = (ROOT / "app" / "universe_desktop_launcher.py").read_text(encoding="utf-8")
+        self.assertIn("import webview", launcher)
+        self.assertIn("from PyQt6.QtWebEngineWidgets import QWebEngineView", launcher)
+        self.assertIn("return _run_windows() if os.name == \"nt\" else _run_linux()", launcher)
+
+    def test_existing_local_execution_engine_is_reused_instead_of_double_binding_port(self):
+        launcher = (ROOT / "app" / "universe_desktop_launcher.py").read_text(encoding="utf-8")
+        self.assertIn("engine_already_running = _health_ready(timeout=0.15)", launcher)
+        self.assertIn("if not engine_already_running:", launcher)
+        self.assertIn("Reuse that engine rather than binding port 8000 twice", launcher)
+
+    def test_linux_and_windows_installers_register_the_universe_app(self):
+        linux = (ROOT / "Create-Ant-Legion-Universe-Desktop.sh").read_text(encoding="utf-8")
+        windows = (ROOT / "install_windows.ps1").read_text(encoding="utf-8")
+        self.assertIn("ant-legion-universe.desktop", linux)
+        self.assertIn("Ant Legion Universe.desktop", linux)
+        self.assertIn("Ant Legion Universe.lnk", windows)
+        self.assertIn("app.universe_desktop_launcher", linux + windows)
+
+    def test_api_route_is_present_and_origin_limited(self):
+        api = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+        self.assertIn("@app.post('/api/universe/launch-desktop')", api)
+        self.assertIn("trusted HTTPS Pages portal", api)
+        self.assertIn("'/api/universe/launch-desktop'", api)
+
+
+if __name__ == "__main__":
+    unittest.main()
