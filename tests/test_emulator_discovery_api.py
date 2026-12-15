@@ -459,6 +459,7 @@ class EmulatorDiscoveryApiTests(unittest.TestCase):
                     "emulator_engine": "MonkeyEmu",
                     "status": "online",
                     "adb_port": 5561,
+                    "endpoint": "127.0.0.1:5561",
                 }
 
         with patch("app.main.connect", return_value=FakeDatabase()), \
