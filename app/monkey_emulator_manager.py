@@ -17,7 +17,7 @@ from typing import Any
 from .emulator_scanner import probe_monkey_emulator
 from .process_utils import run_hidden
 
-MONKEY_EMULATOR_ENGINE_REF = "8c4911ecbf1169702d2ece930a9bdce5466a8869"
+MONKEY_EMULATOR_ENGINE_REF = "7f8da4afec5d55f6e03d943082b50e62f09eb3ef"
 MONKEY_EMULATOR_ENGINE_URL = f"https://github.com/monkey1923/monkey-emulator/archive/{MONKEY_EMULATOR_ENGINE_REF}.zip"
 MAX_DISK_UPLOAD = 16 * 1024**3
 MAX_APK_UPLOAD = 2 * 1024**3
