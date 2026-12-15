@@ -7,6 +7,7 @@ is an explicit API action routed through each supported provider's native manage
 from __future__ import annotations
 
 import os
+import json
 import re
 import shutil
 import subprocess
@@ -952,21 +953,23 @@ def connect_adb_device(endpoint: str, timeout: int = 20) -> str:
 
 
 def probe_monkey_emulator() -> dict[str, Any]:
-    """Read-only prerequisite and local ADB probe for the experimental Monkey Emulator."""
+    """Read the Monkey Emulator CLI's live guest verification, with a safe prereq fallback."""
     home_raw = os.environ.get("MONKEY_EMULATOR_HOME", "").strip()
     home = Path(home_raw).expanduser() if home_raw else None
     if home is None:
         candidates = (
-            Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Monkey Emulator",
+            Path(os.environ.get("ProgramFiles", r"C:\\Program Files")) / "Monkey Emulator",
             Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / "Programs" / "Monkey Emulator",
             Path("/opt/monkey-emulator"),
             Path.home() / ".local" / "share" / "monkey-emulator",
         )
         home = next((candidate for candidate in candidates if candidate.is_dir()), None)
-    cli_names = ("monkey-emulator.exe", "monkey-emulator") if WINDOWS_ONLY else ("monkey-emulator",)
-    qemu_names = ("qemu-system-x86_64.exe", "qemu-system-aarch64.exe") if WINDOWS_ONLY else ("qemu-system-x86_64", "qemu-system-aarch64")
+
+    cli_names = ("monkey-emu.exe", "monkey-emu") if WINDOWS_ONLY else ("monkey-emu",)
+    qemu_names = ("qemu-system-x86_64.exe",) if WINDOWS_ONLY else ("qemu-system-x86_64",)
     img_names = ("qemu-img.exe", "qemu-img") if WINDOWS_ONLY else ("qemu-img",)
     adb_names = ("adb.exe", "adb") if WINDOWS_ONLY else ("adb",)
+
     def locate(names: tuple[str, ...]) -> str | None:
         for name in names:
             found = shutil.which(name)
@@ -977,7 +980,46 @@ def probe_monkey_emulator() -> dict[str, Any]:
                     if candidate.is_file():
                         return str(candidate.resolve())
         return None
+
     cli, qemu, qemu_img, adb = locate(cli_names), locate(qemu_names), locate(img_names), locate(adb_names)
+    if cli:
+        try:
+            completed = run_hidden([cli, "status"], capture_output=True, text=True,
+                                   encoding="utf-8", errors="replace", timeout=30, check=False)
+            if completed.returncode == 0:
+                engine = json.loads(completed.stdout or "{}")
+                instances = engine.get("instances") if isinstance(engine.get("instances"), list) else []
+                verified_instances = [row for row in instances if row.get("running") and row.get("boot_verified") and row.get("game_foreground_verified") and row.get("runtime_verified")]
+                running_instances = [row for row in instances if row.get("running")]
+                selected = verified_instances[0] if verified_instances else (running_instances[0] if running_instances else {})
+                runtime_verified = bool(engine.get("runtime_verified") and verified_instances)
+                boot_verified = bool(engine.get("guest_boot_verified") or any(row.get("boot_verified") for row in instances))
+                adb_state = "Android Boot Verified" if boot_verified else ("Running" if running_instances else ("Detected" if adb else "Unavailable"))
+                available = bool(cli and qemu and qemu_img)
+                return {
+                    "provider": "MonkeyEmu", "installation_detected": available,
+                    "installation_path": str(home.resolve()) if home and home.exists() else None,
+                    "cli_path": cli, "qemu_path": qemu, "qemu_img_path": qemu_img,
+                    "qemu_available": bool(qemu), "qemu_img_available": bool(qemu_img),
+                    "adb_path": adb or engine.get("adb"),
+                    "adb_port": selected.get("adb_port"),
+                    "adb_serial": selected.get("adb_serial") or (f"127.0.0.1:{selected['adb_port']}" if selected.get("adb_port") else None),
+                    "adb_readiness": adb_state, "android_boot_verified": boot_verified,
+                    "ant_legion_foreground_verified": runtime_verified,
+                    "runtime_status": "Ant Legion Runtime Verified" if runtime_verified else ("Android Guest Boot Verified" if boot_verified else "Experimental QEMU Runtime"),
+                    "runtime_verified": runtime_verified,
+                    "instance_controls_enabled": bool(engine.get("instance_controls_enabled") and available),
+                    # The authenticated local-agent API serving this probe is the browser bridge.
+                    "browser_bridge_ready": runtime_verified,
+                    "browser_bridge_transport": "Authenticated MonkeyBot Local Agent HTTP API" if runtime_verified else None,
+                    "instances": instances, "base_image_verified": bool(engine.get("base_image_verified")),
+                    "accelerator": engine.get("accelerator"),
+                    "display_modes": engine.get("display_modes", []),
+                    "message": engine.get("note") or "Readiness reflects live QEMU, ADB, package-manager and foreground-package checks."
+                }
+        except (OSError, subprocess.TimeoutExpired, ValueError, TypeError):
+            pass
+
     port_configured = bool(os.environ.get("MONKEY_EMULATOR_ADB_PORT", "").strip())
     try:
         port = int(os.environ.get("MONKEY_EMULATOR_ADB_PORT", "5555"))
@@ -998,8 +1040,7 @@ def probe_monkey_emulator() -> dict[str, Any]:
                     capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5, check=False)
                 if boot.returncode == 0 and (boot.stdout or "").strip() == "1":
                     package = run_hidden([adb, "-s", serial, "shell", "service", "check", "package"],
-                        capture_output=True, text=True, encoding="utf-8", errors="replace",
-                        timeout=5, check=False)
+                        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5, check=False)
                     if package.returncode == 0 and (package.stdout or "").strip() == "Service package: found":
                         boot_verified, adb_state = True, "Android Boot Verified"
         except (OSError, subprocess.TimeoutExpired):
@@ -1011,14 +1052,13 @@ def probe_monkey_emulator() -> dict[str, Any]:
         "cli_path": cli, "qemu_path": qemu, "qemu_img_path": qemu_img,
         "qemu_available": bool(qemu), "qemu_img_available": bool(qemu_img),
         "adb_path": adb, "adb_port": port if adb and port_configured else None,
-        "adb_probe_target_port": port if adb else None,
-        "adb_port_configured": port_configured,
+        "adb_probe_target_port": port if adb else None, "adb_port_configured": port_configured,
         "adb_serial": serial if adb and port_configured else None, "adb_readiness": adb_state,
-        "android_boot_verified": boot_verified,
+        "android_boot_verified": boot_verified, "ant_legion_foreground_verified": False,
         "runtime_status": "Experimental QEMU Runtime" if available else "Not detected",
         "runtime_verified": False, "instance_controls_enabled": False,
-        "browser_bridge_ready": False,
-        "message": "Prerequisites only. Upstream does not yet ship a verified Android guest boot or stable instance-control CLI; launch, stop and create actions remain disabled."
+        "browser_bridge_ready": False, "instances": [],
+        "message": "Install the monkey-emu CLI and provide a verified base image to enable host controls. Guest/game verification remains fail-closed."
     }
 
 
@@ -1037,8 +1077,9 @@ def _monkey_emulator_discovery_record() -> dict[str, Any] | None:
         "endpoint": status.get("adb_serial") if running else None,
         "console_path": status.get("cli_path") or status.get("qemu_path") or status.get("installation_path"),
         "adb_status": status["adb_readiness"], "adb_message": status["message"],
-        "provider_badge": "MonkeyEmu", "runtime_verified": False,
-        "instance_controls_enabled": False,
+        "provider_badge": "MonkeyEmu", "runtime_verified": bool(status.get("runtime_verified")),
+        "instance_controls_enabled": bool(status.get("instance_controls_enabled")),
+        "browser_bridge_ready": bool(status.get("browser_bridge_ready")),
     }
 
 

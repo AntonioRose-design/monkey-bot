@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 
 from app.emulator_scanner import probe_monkey_emulator, _monkey_emulator_discovery_record
-from app.main import monkey_emulator_status
+from app.main import monkey_emulator_status, monkey_emulator_create, monkey_emulator_start
 
 
 class MonkeyEmulatorProbeTests(unittest.TestCase):
@@ -44,6 +44,36 @@ class MonkeyEmulatorProbeTests(unittest.TestCase):
         self.assertEqual(result["adb_readiness"], "Android Boot Verified")
         self.assertTrue(result["android_boot_verified"])
         self.assertEqual(result["adb_port"], 5555)
+
+    def test_cli_status_surfaces_verified_runtime_and_local_agent_bridge(self):
+        status_json = {"runtime_verified": True, "guest_boot_verified": True, "instance_controls_enabled": True, "base_image_verified": True, "accelerator": "kvm", "instances": [{"id": "nest-01", "name": "Nest 01", "running": True, "adb_port": 5555, "boot_verified": True, "game_foreground_verified": True, "runtime_verified": True}]}
+        completed = subprocess.CompletedProcess([], 0, __import__("json").dumps(status_json), "")
+        def which(name):
+            return {"monkey-emu": "/opt/monkey-emu", "qemu-system-x86_64": "/usr/bin/qemu-system-x86_64", "qemu-img": "/usr/bin/qemu-img", "adb": "/usr/bin/adb"}.get(name)
+        with patch("app.emulator_scanner.WINDOWS_ONLY", False), patch("app.emulator_scanner.shutil.which", side_effect=which), patch("app.emulator_scanner.run_hidden", return_value=completed):
+            result = probe_monkey_emulator()
+        self.assertTrue(result["runtime_verified"])
+        self.assertTrue(result["instance_controls_enabled"])
+        self.assertTrue(result["browser_bridge_ready"])
+        self.assertEqual(result["adb_readiness"], "Android Boot Verified")
+        self.assertEqual(result["browser_bridge_transport"], "Authenticated MonkeyBot Local Agent HTTP API")
+
+    def test_create_endpoint_validates_and_dispatches_to_local_cli(self):
+        status = {"cli_path": "/opt/monkey-emu", "installation_detected": True}
+        completed = subprocess.CompletedProcess([], 0, '{"id":"nest-01","name":"Nest 01"}', "")
+        with patch("app.main.probe_monkey_emulator", return_value=status), patch("app.main.run_hidden", return_value=completed) as run:
+            response = monkey_emulator_create({"name": "Nest 01", "adb_port": 5555, "display": "gtk", "vnc_port": 5901})
+        self.assertTrue(response["success"])
+        self.assertEqual(response["result"]["id"], "nest-01")
+        self.assertEqual(run.call_args.args[0], ["/opt/monkey-emu", "create", "Nest 01", "--adb-port", "5555", "--display", "gtk", "--vnc-port", "5901"])
+
+    def test_start_endpoint_passes_boot_timeout_and_returns_readiness(self):
+        status = {"cli_path": "/opt/monkey-emu"}
+        completed = subprocess.CompletedProcess([], 0, '{"boot_verified":true,"runtime_verified":true}', "")
+        with patch("app.main.probe_monkey_emulator", return_value=status), patch("app.main.run_hidden", return_value=completed) as run:
+            response = monkey_emulator_start({"instance_id": "nest-01", "boot_timeout": 120})
+        self.assertTrue(response["success"])
+        self.assertEqual(run.call_args.args[0], ["/opt/monkey-emu", "start", "nest-01", "--boot-timeout", "120"])
 
     def test_discovery_record_is_explicitly_gated(self):
         status = {

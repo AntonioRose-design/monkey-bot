@@ -723,3 +723,31 @@ class RegistryTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class PrivateNetworkAccessCorsTests(unittest.TestCase):
+    def test_pages_dev_preflight_allows_private_network_access(self):
+        client = TestClient(app)
+        response = client.options(
+            "/api/health",
+            headers={
+                "Origin": "https://accountmaster.pages.dev",
+                "Access-Control-Request-Method": "GET",
+                "Access-Control-Request-Private-Network": "true",
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.headers.get("access-control-allow-origin"), "https://accountmaster.pages.dev")
+        self.assertEqual(response.headers.get("access-control-allow-private-network"), "true")
+
+    def test_unapproved_origin_does_not_receive_private_network_permission(self):
+        client = TestClient(app)
+        response = client.options(
+            "/api/health",
+            headers={
+                "Origin": "https://evil.example",
+                "Access-Control-Request-Method": "GET",
+                "Access-Control-Request-Private-Network": "true",
+            },
+        )
+        self.assertNotIn("access-control-allow-private-network", response.headers)
