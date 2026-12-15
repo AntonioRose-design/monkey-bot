@@ -685,9 +685,9 @@ class EmulatorScannerParserTests(unittest.TestCase):
                  patch("app.emulator_scanner._find_executables", side_effect=lambda names: [player] if "HD-Player.exe" in names else []), \
                  patch("app.emulator_scanner.find_adb_for_bluestacks", return_value=str(adb)):
                 found = find_monkeybot_adb()
-            self.assertEqual(found, str(adb.resolve()))
-            self.assertEqual(os.environ["MONKEY_EMULATOR_ADB"], str(adb.resolve()))
-            self.assertIn(str(root.resolve()), os.environ["PATH"].split(os.pathsep))
+                self.assertEqual(found, str(adb.resolve()))
+                self.assertEqual(os.environ["MONKEY_EMULATOR_ADB"], str(adb.resolve()))
+                self.assertIn(str(root.resolve()), os.environ["PATH"].split(os.pathsep))
 
 
 if __name__ == "__main__":
