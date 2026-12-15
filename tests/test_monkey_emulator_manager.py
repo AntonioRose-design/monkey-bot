@@ -61,7 +61,7 @@ class MonkeyEmulatorManagerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             disk = Path(folder) / "android.qcow2"
             disk.write_bytes(b"x" * 1024)
-            with patch.object(manager, "run_cli", return_value={"verified": True, "sha256": "a" * 64}) as run, \\
+            with patch.object(manager, "run_cli", return_value={"verified": True, "sha256": "a" * 64}) as run, \
                  patch.object(manager, "probe_monkey_emulator", return_value={}):
                 result = manager.provision_base(source_path=str(disk))
             self.assertTrue(result["success"])
@@ -69,7 +69,7 @@ class MonkeyEmulatorManagerTests(unittest.TestCase):
             self.assertNotIn("--sha256", run.call_args.args)
 
     def test_remote_disk_uses_manifest_when_sha_is_not_entered(self):
-        with patch.object(manager, "run_cli", return_value={"verified": True}) as run, \\
+        with patch.object(manager, "run_cli", return_value={"verified": True}) as run, \
              patch.object(manager, "probe_monkey_emulator", return_value={}):
             result = manager.provision_base(
                 url="https://images.example.invalid/android.qcow2",
