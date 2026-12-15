@@ -200,7 +200,7 @@ class MonkeyEmulatorHostApiTests(unittest.TestCase):
         staged = self.root / "android.qcow2"
         staged.write_bytes(b"qcow2-test" * 256)
         digest = "c" * 64
-        with patch("app.main.monkey_emulator_manager.stage_upload", new=AsyncMock(return_value=(staged, digest, "android.qcow2"))), \\
+        with patch("app.main.monkey_emulator_manager.stage_upload", new=AsyncMock(return_value=(staged, digest, "android.qcow2"))), \
              patch("app.main.monkey_emulator_manager.provision_base", return_value={"success": True}) as provision:
             response = self.client.post(
                 "/api/monkey-emulator/provision-base?filename=android.qcow2",
@@ -241,11 +241,11 @@ class MonkeyEmulatorHostApiTests(unittest.TestCase):
     def test_start_endpoint_registers_verified_guest_with_monkeybot_adb_fleet(self):
         with patch("app.main._monkey_emulator_action", return_value={
             "success": True, "result": {"boot_verified": True}
-        }) as action, \\
+        }) as action, \
              patch("app.main._monkey_emulator_cli", return_value={
                  "instances": [{"id": "nest-01", "adb_port": 5561}]
-             }), \\
-             patch("app.main.connect_adb_device", return_value="connected") as connect, \\
+             }), \
+             patch("app.main.connect_adb_device", return_value="connected") as connect, \
              patch("app.main.discover_and_register_instances", return_value={"registered": 1}) as discover:
             response = self.client.post("/api/monkey-emulator/start", json={"instance_id": "nest-01"})
         self.assertEqual(response.status_code, 200)
@@ -256,7 +256,7 @@ class MonkeyEmulatorHostApiTests(unittest.TestCase):
         discover.assert_called_once()
 
     def test_open_player_endpoint_passes_selected_instance_to_native_launcher(self):
-        with patch("app.main.subprocess.Popen") as popen, \\
+        with patch("app.main.subprocess.Popen") as popen, \
              patch("app.main.Path.is_file", return_value=True):
             response = self.client.post("/api/monkey-emulator/open-player", json={"instance_id": "nest-01"})
         self.assertEqual(response.status_code, 200)
@@ -265,7 +265,7 @@ class MonkeyEmulatorHostApiTests(unittest.TestCase):
         self.assertIn("nest-01", popen.call_args.args[0])
 
     def test_snapshot_routes_require_instance_and_snapshot_identity(self):
-        with patch("app.main._monkey_emulator_action", return_value={"success": True}) as action, \\
+        with patch("app.main._monkey_emulator_action", return_value={"success": True}) as action, \
              patch("app.main._monkey_emulator_cli", side_effect=[
                  {"instances": [{"id": "nest-01", "running": False}]},
                  {"snapshots": []},
