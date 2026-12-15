@@ -49,6 +49,7 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         self.assertEqual(HOST, "localhost")
         self.assertEqual(PORT, 8000)
         self.assertEqual(BASE_URL, "http://localhost:8000")
+        self.assertTrue(BASE_URL.startswith("http://localhost:"))
         self.assertEqual(HOST, "localhost")
         self.assertNotIn("127.0.0.1", BASE_URL)
         url = desktop_url("test-token+/", commit_hash="abc123def456")
