@@ -649,7 +649,11 @@ class EmulatorScannerParserTests(unittest.TestCase):
             console.write_text("console", encoding="utf-8")
             adb.write_text("adb", encoding="utf-8")
             original_path = os.environ.get("PATH", "")
-            with patch.dict(os.environ, {"PATH": original_path, "MONKEY_EMULATOR_ADB": ""}, clear=False), \
+            with patch.dict(os.environ, {
+                "PATH": original_path, "MONKEY_EMULATOR_ADB": "",
+                "LOCALAPPDATA": str(root / "LocalAppData"),
+                "ProgramFiles": str(root / "ProgramFiles"),
+            }, clear=False), \
                  patch("app.emulator_scanner.LINUX_HOST", False), \
                  patch("app.emulator_scanner.WINDOWS_ONLY", True), \
                  patch("app.emulator_scanner.shutil.which", return_value=None), \
@@ -670,7 +674,11 @@ class EmulatorScannerParserTests(unittest.TestCase):
             player.write_text("player", encoding="utf-8")
             adb.write_text("hd adb", encoding="utf-8")
             original_path = os.environ.get("PATH", "")
-            with patch.dict(os.environ, {"PATH": original_path, "MONKEY_EMULATOR_ADB": ""}, clear=False), \
+            with patch.dict(os.environ, {
+                "PATH": original_path, "MONKEY_EMULATOR_ADB": "",
+                "LOCALAPPDATA": str(root / "LocalAppData"),
+                "ProgramFiles": str(root / "ProgramFiles"),
+            }, clear=False), \
                  patch("app.emulator_scanner.LINUX_HOST", False), \
                  patch("app.emulator_scanner.WINDOWS_ONLY", True), \
                  patch("app.emulator_scanner.shutil.which", return_value=None), \
