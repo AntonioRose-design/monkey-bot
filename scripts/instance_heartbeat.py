@@ -210,50 +210,75 @@ def run_once(config: Config) -> dict:
     return result
 
 
-def install_service(config: Config) -> str:
-    """Register a per-user background service; only the non-secret URL and ID enter the service definition."""
+def install_service(
+    config: Config, *,
+    service_name: str = SERVICE_NAME,
+    script_path: str | Path | None = None,
+    extra_args: list[str] | None = None,
+) -> str:
+    """Register and start a per-user service without placing any bearer credential in its definition."""
     python = str(Path(sys.executable).resolve())
-    entry = str(Path(__file__).resolve())
-    service_args = [python, entry, "--base-url", config.base_url, "--instance-id", config.instance_id]
+    entry = str(Path(script_path or __file__).resolve())
+    working_directory = str(Path(entry).resolve().parents[1])
+    service_args = [
+        python, entry, "--base-url", config.base_url, "--instance-id", config.instance_id,
+        *(str(arg) for arg in (extra_args or [])),
+    ]
     import shlex
     command = subprocess.list2cmdline(service_args) if os.name == "nt" else shlex.join(service_args)
-    working_directory = str(Path(__file__).resolve().parents[1])
+    slug = re.sub(r"[^a-z0-9]+", "-", service_name.lower()).strip("-")
     if os.name == "nt":
         result = subprocess.run(
-            ["schtasks.exe", "/Create", "/TN", "MonkeyBot Host Heartbeat", "/SC", "ONLOGON",
+            ["schtasks.exe", "/Create", "/TN", service_name, "/SC", "ONLOGON",
              "/TR", command, "/F", "/RL", "LIMITED"],
             capture_output=True, text=True, timeout=30, check=False,
         )
         if result.returncode:
             raise RuntimeError((result.stderr or result.stdout or "Task Scheduler registration failed")[-500:])
+        started = subprocess.run(
+            ["schtasks.exe", "/Run", "/TN", service_name],
+            capture_output=True, text=True, timeout=20, check=False,
+        )
+        if started.returncode:
+            raise RuntimeError((started.stderr or started.stdout or "Task Scheduler could not start the new service")[-500:])
         return "windows-task-scheduler"
     if platform.system() == "Darwin":
+        label = "com.monkeybot." + slug
         launch_agents = Path.home() / "Library" / "LaunchAgents"
         launch_agents.mkdir(parents=True, exist_ok=True)
-        plist = launch_agents / "com.monkeybot.host-heartbeat.plist"
+        plist = launch_agents / (label + ".plist")
         payload = {
-            "Label": "com.monkeybot.host-heartbeat",
+            "Label": label,
             "ProgramArguments": service_args,
             "WorkingDirectory": working_directory,
             "RunAtLoad": True,
             "KeepAlive": True,
+            "StandardOutPath": str(Path.home() / "Library" / "Logs" / (slug + ".log")),
+            "StandardErrorPath": str(Path.home() / "Library" / "Logs" / (slug + ".err.log")),
         }
         import plistlib
         plist.write_bytes(plistlib.dumps(payload))
-        subprocess.run(["launchctl", "load", "-w", str(plist)], capture_output=True, timeout=20, check=False)
+        loaded = subprocess.run(
+            ["launchctl", "load", "-w", str(plist)],
+            capture_output=True, text=True, timeout=20, check=False,
+        )
+        if loaded.returncode:
+            raise RuntimeError((loaded.stderr or loaded.stdout or "launchd could not load the agent")[-500:])
         return "macos-launch-agent"
     service_dir = Path.home() / ".config" / "systemd" / "user"
     service_dir.mkdir(parents=True, exist_ok=True)
-    unit = service_dir / "monkeybot-host-heartbeat.service"
+    unit_name = "monkeybot-" + slug + ".service"
+    unit = service_dir / unit_name
+    description = service_name.replace("\\n", " ")[:100]
     unit.write_text(
-        "[Unit]\nDescription=MonkeyBot host heartbeat agent\nAfter=network-online.target\n"
+        "[Unit]\nDescription=" + description + "\nAfter=network-online.target\n"
         "[Service]\nType=simple\nWorkingDirectory=" + working_directory + "\nExecStart=" + command + "\nRestart=always\nRestartSec=15\n"
         "[Install]\nWantedBy=default.target\n",
         encoding="utf-8",
     )
     subprocess.run(["systemctl", "--user", "daemon-reload"], capture_output=True, timeout=20, check=False)
     enabled = subprocess.run(
-        ["systemctl", "--user", "enable", "--now", "monkeybot-host-heartbeat.service"],
+        ["systemctl", "--user", "enable", "--now", unit_name],
         capture_output=True, text=True, timeout=30, check=False,
     )
     if enabled.returncode:
