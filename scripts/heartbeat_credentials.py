@@ -2,21 +2,19 @@
 
 Preferred backend: the platform keyring (Windows Credential Locker, macOS
 Keychain, or Linux Secret Service). Windows also has a DPAPI-encrypted,
-per-user file fallback. No token is written to an environment file or a
-plaintext configuration file. On Linux without Secret Service, setup fails
-closed instead of silently downgrading storage security.
+per-user fallback. Linux uses a machine/user-bound AES-GCM encrypted file when
+Secret Service is absent or unavailable. The Linux fallback is local encrypted
+storage, not hardware-backed key protection. No token is written to an
+environment file or plaintext configuration file.
 """
 from __future__ import annotations
 
-import base64
-import hashlib
 import secrets
 import ctypes
 import json
 import os
 import platform
 from pathlib import Path
-from typing import Any
 
 
 class CredentialStoreError(RuntimeError):
