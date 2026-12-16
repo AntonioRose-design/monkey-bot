@@ -24,7 +24,9 @@ class MonkeyMultiPlayerNativeWindowTests(unittest.TestCase):
     def test_open_desktop_manager_endpoint_targets_the_native_web_view(self):
         source = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
         self.assertIn("@app.post('/api/monkey-emulator/open-multiplayer')", source)
-        self.assertIn('"--url", "http://localhost:8000/?view=multiplayer"', source)
+        route = source.split("@app.post('/api/monkey-emulator/open-multiplayer')", 1)[1].split("@app.post", 1)[0]
+        self.assertIn('[sys.executable, "-m", "app.multiplayer_launcher", "--url", "http://localhost:8000/?view=multiplayer"]', route)
+        self.assertIn("CREATE_NO_WINDOW", route)
 
     def test_multiplayer_page_uses_guest_auth_and_cyber_violet_cyan_theme(self):
         page = (ROOT / "app" / "static" / "multiplayer.html").read_text(encoding="utf-8")
