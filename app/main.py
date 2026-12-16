@@ -2319,14 +2319,22 @@ def auto_register_instance_heartbeat(instance_id: str, payload: dict[str, Any] |
     token = secrets.token_urlsafe(36)
     token_hash = hashlib.sha256(token.encode('utf-8')).hexdigest()
     with connect() as db:
+        instance = db.execute(
+            'SELECT id FROM android_instances WHERE id=? OR discovery_key=?',
+            (instance_id, f'monkeyemu:{instance_id}'),
+        ).fetchone()
+        if not instance:
+            raise HTTPException(404, 'Android instance not found; discover the verified local guest first.')
+        database_instance_id = str(instance['id'])
         cursor = db.execute(
             'UPDATE android_instances SET heartbeat_token_hash=?,updated_at=? WHERE id=?',
-            (token_hash, now(), instance_id),
+            (token_hash, now(), database_instance_id),
         )
         if cursor.rowcount == 0:
             raise HTTPException(404, 'Android instance not found')
     return {
-        'instance_id': instance_id,
+        'instance_id': database_instance_id,
+        'runtime_instance_id': instance_id,
         'heartbeat_token': token,
         'credential_storage': 'os-vault-required',
         'agent': str((payload or {}).get('agent') or 'host')[:24],
