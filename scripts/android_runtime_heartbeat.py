@@ -206,6 +206,25 @@ def runtime_probe(watchdog: bool = False, adb_serial: str | None = None,
                   instance_id: str | None = None) -> dict:
     if adb_serial:
         return runtime_probe_adb(adb_serial, watchdog=watchdog, instance_id=instance_id)
+    if not is_android_runtime():
+        return {
+            "agent_mode": "not-android",
+            "android_boot_completed": False,
+            "package": PACKAGE,
+            "ant_legion_installed": False,
+            "version_name": None,
+            "version_code": None,
+            "process_running": False,
+            "process_id": None,
+            "foreground": False,
+            "watchdog_enabled": watchdog,
+            "watchdog_restarted": False,
+            "termux_doze_exempt": False,
+            "termux_doze_exemption_attempted": False,
+            "battery_state_available": False,
+            "reason": "not_android_runtime",
+            "checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        }
     boot_completed = _getprop("sys.boot_completed") == "1"
     package_dump = _command("dumpsys", "package", PACKAGE, timeout=12) if boot_completed else ""
     installed = bool(package_dump and ("versionName=" in package_dump or "versionCode=" in package_dump))
