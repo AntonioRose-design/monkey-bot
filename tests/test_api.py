@@ -776,6 +776,28 @@ class RegistryTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 401)
 
+    def test_auto_register_resolves_emulator_runtime_id_to_registry_uuid(self):
+        instance = self.client.post('/api/instances', json={'name': 'MonkeyEmu-01'}).json()
+        runtime_id = 'monkeyemu-runtime-id-01'
+        with connect() as db:
+            db.execute(
+                'UPDATE android_instances SET discovery_key=? WHERE id=?',
+                ('monkeyemu:' + runtime_id, instance['id']),
+            )
+        response = self.client.post(
+            '/api/instances/' + runtime_id + '/heartbeat/auto-register',
+            json={'agent': 'host'},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['instance_id'], instance['id'])
+        self.assertEqual(response.json()['runtime_instance_id'], runtime_id)
+        agent = TestClient(app, headers={'Authorization': 'Bearer ' + response.json()['heartbeat_token']})
+        heartbeat = agent.post(
+            '/api/instances/' + instance['id'] + '/heartbeat',
+            json={'platform': 'Linux', 'uptime_seconds': 100},
+        )
+        self.assertEqual(heartbeat.status_code, 200, heartbeat.text)
+
     def test_auto_setup_returns_job_and_persisted_progress(self):
         def fake_setup(*, finalize=False, progress_callback=None, api_token=""):
             if progress_callback:
