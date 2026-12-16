@@ -183,7 +183,7 @@ def collect_runtime(config: Config) -> dict[str, Any]:
         errors.append("Foreground inspection: " + str(exc)[:180])
     foreground = PACKAGE in foreground_activity
     watchdog_restart_attempted = False
-    if config.watchdog and package["installed"] and boot_completed and (not process_running or not foreground):
+    if config.watchdog and package["installed"] and boot_completed and not process_running:
         watchdog_restart_attempted = True
         try:
             _adb_or_android(config.adb_serial, ["monkey", "-p", PACKAGE, "1"], timeout=25)
