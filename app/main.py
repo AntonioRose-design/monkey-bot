@@ -1358,16 +1358,28 @@ def monkey_emulator_auto_provision_all(
                 result['runtime_agent'] = monkey_emulator_deploy_android_agent({
                     'watchdog_enabled': True,
                 })
-            except HTTPException as agent_error:
+            except Exception as agent_error:
                 result['runtime_agent'] = {
                     'success': False,
                     'status': 'not_deployed',
-                    'detail': str(agent_error.detail)[:500],
+                    'detail': str(getattr(agent_error, 'detail', agent_error))[:500],
                     'deployment_mode': 'host_adb_monitor',
                 }
-        result['auto_update_settings'] = monkey_emulator_manager.run_cli(
-            'sync-game-update', timeout=60
-        ) if result.get('stage') == 'ready' else None
+        result['auto_update_settings'] = None
+        if result.get('stage') == 'ready':
+            try:
+                result['auto_update_settings'] = monkey_emulator_manager.run_cli(
+                    'sync-game-update', timeout=60
+                )
+            except Exception as update_error:
+                # Runtime launch is already verified; an unavailable external
+                # source must not roll that successful setup back.
+                result['auto_update_settings'] = {
+                    'success': False,
+                    'auto_update_enabled': True,
+                    'detail': str(update_error)[:500],
+                    'status': 'deferred',
+                }
         return result
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
