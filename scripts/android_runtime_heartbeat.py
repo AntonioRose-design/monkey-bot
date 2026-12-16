@@ -116,40 +116,77 @@ def _adb_shell(serial: str, *args: str, timeout: int = 8, instance_id: str | Non
 def runtime_probe_adb(serial: str, watchdog: bool = False, instance_id: str | None = None) -> dict:
     if not re.fullmatch(r"[A-Za-z0-9._:-]{1,160}", str(serial or "")):
         raise ValueError("ADB serial is invalid.")
-    boot_completed = _adb_shell(serial, "getprop", "sys.boot_completed", timeout=5, instance_id=instance_id) == "1"
-    package_dump = _adb_shell(serial, "dumpsys", "package", PACKAGE, timeout=12) if boot_completed else ""
+    boot_completed = _adb_shell(serial, "getprop", "sys.boot_completed",
+                                timeout=5, instance_id=instance_id) == "1"
+    package_dump = _adb_shell(serial, "dumpsys", "package", PACKAGE,
+                              timeout=12, instance_id=instance_id) if boot_completed else ""
     installed = bool(package_dump and ("versionName=" in package_dump or "versionCode=" in package_dump))
     version_name_match = re.search(r"versionName=([^\s]+)", package_dump)
     version_code_match = re.search(r"versionCode=(\d+)", package_dump)
-    pid = _adb_shell(serial, "pidof", PACKAGE, timeout=4) if installed else ""
+    pid = _adb_shell(serial, "pidof", PACKAGE, timeout=4,
+                     instance_id=instance_id) if installed else ""
     process_running = bool(pid)
-    activity_dump = _adb_shell(serial, "dumpsys", "activity", "activities", timeout=8) if installed else ""
-    foreground = PACKAGE in activity_dump and bool(re.search(r"ResumedActivity|mResumedActivity|topResumedActivity", activity_dump))
+    activity_dump = _adb_shell(serial, "dumpsys", "activity", "activities",
+                               timeout=8, instance_id=instance_id) if installed else ""
+    foreground = PACKAGE in activity_dump and bool(
+        re.search(r"ResumedActivity|mResumedActivity|topResumedActivity", activity_dump)
+    )
     restarted = False
     if watchdog and installed and not process_running:
-        started = _adb_shell(serial, "am", "start", "-a", "android.intent.action.MAIN",
-                             "-c", "android.intent.category.LAUNCHER", "-p", PACKAGE, timeout=12)
+        started = _adb_shell(
+            serial, "am", "start", "-a", "android.intent.action.MAIN",
+            "-c", "android.intent.category.LAUNCHER", "-p", PACKAGE,
+            timeout=12, instance_id=instance_id,
+        )
         if not started:
-            _adb_shell(serial, "monkey", "-p", PACKAGE, "-c", "android.intent.category.LAUNCHER", "1", timeout=12)
-        restarted = bool(_adb_shell(serial, "pidof", PACKAGE, timeout=5, instance_id=instance_id))
+            _adb_shell(
+                serial, "monkey", "-p", PACKAGE,
+                "-c", "android.intent.category.LAUNCHER", "1",
+                timeout=12, instance_id=instance_id,
+            )
+        restarted = bool(_adb_shell(serial, "pidof", PACKAGE, timeout=5,
+                                     instance_id=instance_id))
         time.sleep(2 if restarted else 0)
-        pid = _adb_shell(serial, "pidof", PACKAGE, timeout=4, instance_id=instance_id) if restarted else ""
+        pid = _adb_shell(serial, "pidof", PACKAGE, timeout=4,
+                         instance_id=instance_id) if restarted else ""
         process_running = bool(pid)
-        activity_dump = _adb_shell(serial, "dumpsys", "activity", "activities", timeout=8) if installed else ""
-        foreground = PACKAGE in activity_dump and bool(re.search(r"ResumedActivity|mResumedActivity|topResumedActivity", activity_dump))
-    whitelist = _adb_shell(serial, "dumpsys", "deviceidle", "whitelist", timeout=8)
+        activity_dump = _adb_shell(
+            serial, "dumpsys", "activity", "activities",
+            timeout=8, instance_id=instance_id,
+        ) if installed else ""
+        foreground = PACKAGE in activity_dump and bool(
+            re.search(r"ResumedActivity|mResumedActivity|topResumedActivity", activity_dump)
+        )
+    whitelist = _adb_shell(
+        serial, "dumpsys", "deviceidle", "whitelist",
+        timeout=8, instance_id=instance_id,
+    )
     doze_attempted = False
     if watchdog and "com.termux" not in whitelist:
         doze_attempted = True
-        _adb_shell(serial, "dumpsys", "deviceidle", "whitelist", "+com.termux", timeout=8)
-        whitelist = _adb_shell(serial, "dumpsys", "deviceidle", "whitelist", timeout=8)
-    battery_dump = _adb_shell(serial, "dumpsys", "battery", timeout=5)
+        _adb_shell(
+            serial, "dumpsys", "deviceidle", "whitelist", "+com.termux",
+            timeout=8, instance_id=instance_id,
+        )
+        whitelist = _adb_shell(
+            serial, "dumpsys", "deviceidle", "whitelist",
+            timeout=8, instance_id=instance_id,
+        )
+    battery_dump = _adb_shell(
+        serial, "dumpsys", "battery", timeout=5, instance_id=instance_id,
+    )
     return {
         "agent_mode": "host-managed-adb",
         "adb_serial": serial,
         "android_boot_completed": boot_completed,
-        "android_release": _adb_shell(serial, "getprop", "ro.build.version.release", timeout=5, instance_id=instance_id),
-        "android_sdk": _adb_shell(serial, "getprop", "ro.build.version.sdk", timeout=5, instance_id=instance_id),
+        "android_release": _adb_shell(
+            serial, "getprop", "ro.build.version.release",
+            timeout=5, instance_id=instance_id,
+        ),
+        "android_sdk": _adb_shell(
+            serial, "getprop", "ro.build.version.sdk",
+            timeout=5, instance_id=instance_id,
+        ),
         "package": PACKAGE,
         "ant_legion_installed": installed,
         "version_name": version_name_match.group(1) if version_name_match else None,
@@ -164,7 +201,6 @@ def runtime_probe_adb(serial: str, watchdog: bool = False, instance_id: str | No
         "battery_state_available": bool(battery_dump),
         "checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }
-
 
 def runtime_probe(watchdog: bool = False, adb_serial: str | None = None,
                   instance_id: str | None = None) -> dict:
