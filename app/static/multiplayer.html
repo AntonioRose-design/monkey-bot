@@ -108,7 +108,22 @@ main{max-width:1700px;margin:0 auto;padding:24px}.hero{display:grid;grid-templat
  $('create').addEventListener('click',()=>{const name=prompt('New Ant Legion nest name:');if(!name||!name.trim())return;const used=new Set(instances.map(x=>Number(x.adb_port)).filter(Number.isFinite));let port=5555;while(used.has(port)&&port<65535)port++;action('Creating '+name.trim(),()=>request('api/monkey-emulator/create',{name:name.trim(),adb_port:port,display:'auto'}))});
  $('newGroup').addEventListener('click',()=>{const name=prompt('New instance group name:');if(name&&name.trim())action('Creating group',()=>request('api/monkey-emulator/groups',{name:name.trim()}))});
  $('extract').addEventListener('click',()=>action('Extracting Ant Legion from local ADB',()=>request('api/monkey-emulator/extract-local-apk',{install:true})));
- $('autoSetup').addEventListener('click',()=>action('Running automatic host and Android setup',()=>request('api/monkey-emulator/auto-provision-all',{})));
+ $('autoSetup').addEventListener('click',()=>action('Running automatic host and Android setup',async()=>{
+  const finalize=$('autoSetup').dataset.finalize==='true';
+  const result=await request('api/monkey-emulator/auto-provision-all',{finalize});
+  if(result.requires_interactive_install){
+   $('autoSetup').dataset.finalize='true';
+   $('autoSetup').textContent='Complete Auto-Setup after Android Install';
+  }else if(result.stage==='android_base_ready'){
+   $('autoSetup').dataset.finalize='true';
+   $('autoSetup').textContent='Retry Ant Legion Auto-Link';
+  }else if(result.stage==='ready'){
+   $('autoSetup').dataset.finalize='true';
+   $('autoSetup').textContent='Setup Verified · Refresh Status';
+  }
+  if(result.message)say(result.message);
+  return result;
+ }));
  $('universe').addEventListener('click',()=>window.open('https://accountmaster.pages.dev','_blank','noopener,noreferrer'));
  $('search').addEventListener('input',render);$('group').addEventListener('change',render);$('sort').addEventListener('change',render);
  $('list').addEventListener('click',event=>{
