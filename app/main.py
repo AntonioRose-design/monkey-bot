@@ -209,6 +209,50 @@ _AUTO_SETUP_JOBS: dict[str, dict[str, Any]] = {}
 _AUTO_SETUP_LOCK = threading.Lock()
 
 
+_SMOKE_TEST_JOBS: dict[str, dict[str, Any]] = {}
+_SMOKE_TEST_LOCK = threading.Lock()
+
+
+def _set_smoke_test_job(job_id: str, **updates: Any) -> None:
+    with _SMOKE_TEST_LOCK:
+        current = _SMOKE_TEST_JOBS.get(job_id)
+        if current is None:
+            return
+        current.update(updates)
+        current["updated_at"] = now()
+
+
+def _run_smoke_test_job(job_id: str, skip_heartbeats: bool) -> None:
+    _set_smoke_test_job(
+        job_id, state="running", stage="starting", progress=2,
+        message="Starting non-destructive QEMU, ADB, Ant Legion and heartbeat checks.",
+    )
+    try:
+        result = monkey_emulator_manager.smoke_test_host(skip_heartbeats=skip_heartbeats)
+        passed = bool(result.get("ok"))
+        failed = [str(item.get("name") or "check")
+                  for item in result.get("checks", []) if not item.get("ok")]
+        _set_smoke_test_job(
+            job_id, state="completed" if passed else "needs_action",
+            stage="complete" if passed else "checks_failed", progress=100,
+            message=("All host smoke checks passed." if passed else
+                     "Host smoke checks need attention: " + ", ".join(failed[:8])),
+            result=result,
+        )
+    except (ValueError, FileNotFoundError, TimeoutError, RuntimeError) as exc:
+        _set_smoke_test_job(
+            job_id, state="failed", stage="error", progress=100,
+            message=str(exc)[:700], error_type=type(exc).__name__,
+        )
+    except Exception as exc:
+        logging.exception("Unexpected Monkey Emulator host smoke-test failure")
+        _set_smoke_test_job(
+            job_id, state="failed", stage="error", progress=100,
+            message="Unexpected smoke-test failure. See the local MonkeyBot logs for details.",
+            error_type=type(exc).__name__,
+        )
+
+
 def _set_auto_setup_job(job_id: str, **updates: Any) -> None:
     with _AUTO_SETUP_LOCK:
         current = _AUTO_SETUP_JOBS.get(job_id)
@@ -1445,6 +1489,42 @@ def monkey_emulator_auto_provision_progress(job_id: str):
         snapshot = dict(result) if result else None
     if not snapshot:
         raise HTTPException(404, "Auto-Setup job was not found or has expired.")
+    return snapshot
+
+
+@app.post('/api/monkey-emulator/smoke-test-host', status_code=202)
+def monkey_emulator_smoke_test_host(payload: dict[str, Any], background_tasks: BackgroundTasks,
+                                    request: Request):
+    """Queue non-destructive host checks and return a pollable diagnostic ID."""
+    authorization = request.headers.get("authorization", "")
+    desktop_token = authorization[7:].strip() if authorization.startswith("Bearer ") else ""
+    if not desktop_token:
+        raise HTTPException(401, "An authenticated local desktop session is required.")
+    skip_heartbeats = payload.get("skip_heartbeats", False)
+    if type(skip_heartbeats) is not bool:
+        raise HTTPException(400, "skip_heartbeats must be a boolean.")
+    job_id = uuid4().hex
+    with _SMOKE_TEST_LOCK:
+        _SMOKE_TEST_JOBS[job_id] = {
+            "job_id": job_id, "state": "queued", "stage": "queued",
+            "progress": 0,
+            "message": "Host smoke test queued on the local MonkeyBot host.",
+            "created_at": now(), "updated_at": now(),
+        }
+        for stale_id in list(_SMOKE_TEST_JOBS)[:-24]:
+            _SMOKE_TEST_JOBS.pop(stale_id, None)
+    background_tasks.add_task(_run_smoke_test_job, job_id, skip_heartbeats)
+    return {"job_id": job_id, "state": "queued", "stage": "queued", "progress": 0}
+
+
+@app.get('/api/monkey-emulator/smoke-test-host/{job_id}')
+def monkey_emulator_smoke_test_progress(job_id: str):
+    """Read current smoke-test progress and its full diagnostic report."""
+    with _SMOKE_TEST_LOCK:
+        result = _SMOKE_TEST_JOBS.get(job_id)
+        snapshot = dict(result) if result else None
+    if not snapshot:
+        raise HTTPException(404, "Host smoke-test job was not found or has expired.")
     return snapshot
 
 
