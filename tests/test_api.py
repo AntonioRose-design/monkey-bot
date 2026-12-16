@@ -456,7 +456,8 @@ class RegistryTests(unittest.TestCase):
             'instance_id': instance['id'],
             'runtime_instance_id': 'monkeyemu-01',
         }
-        with patch('app.main.monkey_emulator_manager.register_host_heartbeat_agent',
+        with patch('app.main._is_local_guest_request', return_value=True), \
+             patch('app.main.monkey_emulator_manager.register_host_heartbeat_agent',
                    return_value=expected) as register:
             response = self.client.post(
                 '/api/instances/monkeyemu-01/heartbeat/install-service'
@@ -470,13 +471,21 @@ class RegistryTests(unittest.TestCase):
             api_token='test-only-token',
         )
 
+    def test_host_heartbeat_service_installation_rejects_non_local_requests(self):
+        with patch('app.main._is_local_guest_request', return_value=False):
+            response = self.client.post(
+                '/api/instances/monkeyemu-01/heartbeat/install-service'
+            )
+        self.assertEqual(response.status_code, 403)
+
     def test_host_heartbeat_service_installation_surfaces_secure_vault_failure(self):
         result = {
             'registered': False,
             'service_registered': False,
             'reason': 'Secure credential storage is unavailable.',
         }
-        with patch('app.main.monkey_emulator_manager.register_host_heartbeat_agent',
+        with patch('app.main._is_local_guest_request', return_value=True), \
+             patch('app.main.monkey_emulator_manager.register_host_heartbeat_agent',
                    return_value=result):
             response = self.client.post(
                 '/api/instances/monkeyemu-01/heartbeat/install-service'
