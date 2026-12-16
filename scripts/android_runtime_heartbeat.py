@@ -48,8 +48,8 @@ class Config:
     adb_serial: str = ""
 
     @classmethod
-    def from_env(cls, *, instance_id: str = "", watchdog: bool = False, adb_serial: str = "") -> "Config":
-        base_url = os.environ.get("MONKEY_BOT_URL", DEFAULT_URL).strip().rstrip("/")
+    def from_env(cls, *, base_url_override: str = "", instance_id: str = "", watchdog: bool = False, adb_serial: str = "") -> "Config":
+        base_url = str(base_url_override or os.environ.get("MONKEY_BOT_URL", DEFAULT_URL)).strip().rstrip("/")
         selected_id = str(instance_id or os.environ.get("MONKEY_BOT_INSTANCE_ID", "")).strip()
         token = os.environ.get("MONKEY_BOT_HEARTBEAT_TOKEN", "").strip()
         if selected_id and not token:
@@ -234,6 +234,7 @@ def check_once(config: Config) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--once", action="store_true", help="send one check-in and exit")
+    parser.add_argument("--base-url", default="", help="MonkeyBot endpoint (non-secret)")
     parser.add_argument("--instance-id", default="")
     parser.add_argument("--adb-serial", default="", help="monitor an Android guest from the host over ADB")
     parser.add_argument("--watchdog", action="store_true", help="restart Ant Legion when not running in the foreground")
@@ -245,7 +246,7 @@ def main() -> int:
         )
         return 2
     try:
-        config = Config.from_env(instance_id=args.instance_id, watchdog=args.watchdog, adb_serial=args.adb_serial)
+        config = Config.from_env(base_url_override=args.base_url, instance_id=args.instance_id, watchdog=args.watchdog, adb_serial=args.adb_serial)
     except ValueError as exc:
         print(f"Configuration error: {exc}", file=sys.stderr)
         return 2
