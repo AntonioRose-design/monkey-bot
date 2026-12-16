@@ -446,6 +446,44 @@ class RegistryTests(unittest.TestCase):
             '/api/instances/missing/heartbeat')
         self.assertEqual(response.status_code, 404)
 
+    def test_host_heartbeat_service_installation_uses_the_authenticated_desktop_session(self):
+        instance = self.client.post('/api/instances', json={'name': 'heartbeat-service-target'}).json()
+        expected = {
+            'registered': True,
+            'service_registered': True,
+            'service': {'service': 'systemd --user'},
+            'credential_storage': 'os-vault',
+            'instance_id': instance['id'],
+            'runtime_instance_id': 'monkeyemu-01',
+        }
+        with patch('app.main.monkey_emulator_manager.register_host_heartbeat_agent',
+                   return_value=expected) as register:
+            response = self.client.post(
+                '/api/instances/monkeyemu-01/heartbeat/install-service'
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()['success'])
+        self.assertEqual(response.json()['service'], expected['service'])
+        register.assert_called_once_with(
+            'monkeyemu-01',
+            base_url='http://127.0.0.1:8000',
+            api_token='test-only-token',
+        )
+
+    def test_host_heartbeat_service_installation_surfaces_secure_vault_failure(self):
+        result = {
+            'registered': False,
+            'service_registered': False,
+            'reason': 'Secure credential storage is unavailable.',
+        }
+        with patch('app.main.monkey_emulator_manager.register_host_heartbeat_agent',
+                   return_value=result):
+            response = self.client.post(
+                '/api/instances/monkeyemu-01/heartbeat/install-service'
+            )
+        self.assertEqual(response.status_code, 503)
+        self.assertIn('Secure credential storage', response.json()['detail'])
+
     def test_heartbeat_token_issuance_remains_admin_protected(self):
         instance = self.client.post('/api/instances', json={'name':'android-admin'}).json()
         response = TestClient(app).post('/api/instances/' + instance['id'] + '/heartbeat-token')
