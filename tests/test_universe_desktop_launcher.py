@@ -49,6 +49,14 @@ class UniverseDesktopLauncherTests(unittest.TestCase):
         self.assertIn("_apply_windows_window_icon(ROOT / \"assets\" / \"universe_icon.ico\")", launcher)
         self.assertIn("QIcon(str(ICON_PNG))", launcher)
 
+    def test_universe_local_engine_process_does_not_flash_a_windows_console(self):
+        launcher = (ROOT / "app" / "universe_desktop_launcher.py").read_text(encoding="utf-8")
+        self.assertIn('"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)', launcher)
+        vendor = (ROOT / "app" / "vendor" / "monkey_emulator" / "engine" / "bootstrap.py").read_text(encoding="utf-8")
+        self.assertIn("def _run_hidden(", vendor)
+        self.assertIn("def _popen_hidden(", vendor)
+        self.assertIn('"CREATE_NO_WINDOW"', vendor)
+
     def test_windows_and_linux_native_backends_are_explicit(self):
         launcher = (ROOT / "app" / "universe_desktop_launcher.py").read_text(encoding="utf-8")
         self.assertIn("import webview", launcher)
