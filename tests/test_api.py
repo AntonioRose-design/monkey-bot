@@ -9,6 +9,7 @@ from app.auto_harvester import AutoHarvester
 from app.database import connect
 from PIL import Image
 from app.main import app
+import app.main as main
 
 class RegistryTests(unittest.TestCase):
     def setUp(self):
