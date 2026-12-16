@@ -36,10 +36,11 @@ class Config:
     timeout_seconds: int = 10
 
     @classmethod
-    def from_env(cls) -> "Config":
-        saved = read_saved_config()
+    def from_env(cls, instance_id_override: str | None = None) -> "Config":
+        requested_id = str(instance_id_override or os.environ.get("MONKEY_BOT_INSTANCE_ID") or "").strip()
+        saved = read_saved_config(requested_id or None)
         base_url = os.environ.get("MONKEY_BOT_URL", str(saved.get("base_url") or "")).strip().rstrip("/")
-        instance_id = os.environ.get("MONKEY_BOT_INSTANCE_ID", str(saved.get("instance_id") or "")).strip()
+        instance_id = requested_id or str(saved.get("instance_id") or "").strip()
         token = os.environ.get("MONKEY_BOT_HEARTBEAT_TOKEN", "").strip()
         if not token and instance_id:
             try:
@@ -112,9 +113,13 @@ def _adb_shell(serial: str, *args: str, timeout: int = 8) -> str:
     return (result.stdout or "").strip()
 
 
-def runtime_probe_adb(serial: str, watchdog: bool = False) -> dict:
+def runtime_probe_adb(serial: str, watchdog: bool = False, instance_id: str | None = None) -> dict:
     if not re.fullmatch(r"[A-Za-z0-9._:-]{1,160}", str(serial or "")):
         raise ValueError("ADB serial is invalid.")
+    saved = read_saved_config(instance_id)
+    configured_adb = str(saved.get("adb_path") or "").strip()
+    if configured_adb and not os.environ.get("MONKEY_BOT_ADB_PATH"):
+        os.environ["MONKEY_BOT_ADB_PATH"] = configured_adb
     boot_completed = _adb_shell(serial, "getprop", "sys.boot_completed", timeout=5) == "1"
     package_dump = _adb_shell(serial, "dumpsys", "package", PACKAGE, timeout=12) if boot_completed else ""
     installed = bool(package_dump and ("versionName=" in package_dump or "versionCode=" in package_dump))
@@ -159,9 +164,10 @@ def runtime_probe_adb(serial: str, watchdog: bool = False) -> dict:
     }
 
 
-def runtime_probe(watchdog: bool = False, adb_serial: str | None = None) -> dict:
+def runtime_probe(watchdog: bool = False, adb_serial: str | None = None,
+                  instance_id: str | None = None) -> dict:
     if adb_serial:
-        return runtime_probe_adb(adb_serial, watchdog=watchdog)
+        return runtime_probe_adb(adb_serial, watchdog=watchdog, instance_id=instance_id)
     boot_completed = _getprop("sys.boot_completed") == "1"
     package_dump = _command("dumpsys", "package", PACKAGE, timeout=12) if boot_completed else ""
     installed = bool(package_dump and ("versionName=" in package_dump or "versionCode=" in package_dump))
@@ -204,7 +210,7 @@ def runtime_probe(watchdog: bool = False, adb_serial: str | None = None) -> dict
 
 def send_runtime_heartbeat(config: Config, runtime: dict | None = None) -> dict:
     url = f"{config.base_url}/api/instances/{quote(config.instance_id, safe='')}/runtime-heartbeat"
-    body = {"runtime": runtime or runtime_probe()}
+    body = {"runtime": runtime or runtime_probe(instance_id=config.instance_id)}
     request = Request(url, data=json.dumps(body).encode("utf-8"),
                       headers={"Authorization": f"Bearer {config.token}",
                                "Content-Type": "application/json", "Accept": "application/json"},
@@ -218,7 +224,7 @@ def send_runtime_heartbeat(config: Config, runtime: dict | None = None) -> dict:
 def run(config: Config, watchdog: bool = False, adb_serial: str | None = None) -> None:
     while True:
         try:
-            report = runtime_probe(watchdog=watchdog, adb_serial=adb_serial)
+            report = runtime_probe(watchdog=watchdog, adb_serial=adb_serial, instance_id=config.instance_id)
             result = send_runtime_heartbeat(config, report)
             print(f"Android runtime accepted for {result.get('id', config.instance_id)}: "
                   f"boot={report['android_boot_completed']} game={report['ant_legion_installed']} "
@@ -249,13 +255,14 @@ def main() -> int:
     parser.add_argument("--watchdog", action="store_true", help="restart Ant Legion if its process exits")
     parser.add_argument("--run", action="store_true", help="run a background Android runtime check-in")
     parser.add_argument("--adb-serial", help="monitor an Android guest over host ADB instead of requiring Termux")
+    parser.add_argument("--instance-id", help="registered instance identity for this background service")
     args = parser.parse_args()
     if not args.adb_serial and not is_android_runtime():
         print("Platform error: this client must run inside Android (for example, in Termux).",
               file=sys.stderr)
         return 2
     try:
-        config = Config.from_env()
+        config = Config.from_env(args.instance_id)
     except (ValueError, RuntimeError) as exc:
         print(f"Configuration error: {exc}", file=sys.stderr)
         return 2
