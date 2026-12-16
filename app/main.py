@@ -2342,6 +2342,26 @@ def auto_register_instance_heartbeat(instance_id: str, payload: dict[str, Any] |
     }
 
 
+@app.post('/api/instances/{instance_id}/heartbeat/install-service')
+def install_instance_heartbeat_service(instance_id: str, request: Request):
+    """Enroll the host heartbeat agent for a discovered local Monkey Emulator instance."""
+    supplied = request.headers.get('authorization', '')
+    if not supplied.startswith('Bearer '):
+        raise HTTPException(401, 'A desktop session is required to install the host heartbeat service.')
+    try:
+        result = monkey_emulator_manager.register_host_heartbeat_agent(
+            instance_id, base_url='http://127.0.0.1:8000', api_token=supplied[7:],
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except Exception as exc:
+        logging.getLogger(__name__).exception("Host heartbeat service installation failed")
+        raise HTTPException(503, 'The host heartbeat service could not be installed securely.') from exc
+    if not result.get('registered') or not result.get('service_registered'):
+        raise HTTPException(503, str(result.get('reason') or 'The host heartbeat service could not be installed securely.'))
+    return {'success': True, **result}
+
+
 @app.post('/api/instances/{instance_id}/heartbeat-token')
 def issue_instance_heartbeat_token(instance_id: str):
     """Issue or rotate a one-time per-instance heartbeat credential."""
