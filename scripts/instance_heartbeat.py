@@ -162,7 +162,7 @@ class Config:
             token = secure_store_get(f"heartbeat:{instance_id}")
         if not base_url or not instance_id or not (token or admin_token):
             raise ValueError(
-                "Set MONKEY_BOT_INSTANCE_ID and provide an enrolled heartbeat credential or "
+                "Set MONKEY_BOT_URL, MONKEY_BOT_INSTANCE_ID and provide an enrolled heartbeat credential or "
                 "a local MONKEY_BOT_API_TOKEN for one-time auto-registration."
             )
         parsed = urlparse(base_url)
