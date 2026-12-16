@@ -1,13 +1,26 @@
-import os
+import argparse
 import unittest
 from unittest.mock import patch
 
-from scripts.android_runtime_heartbeat import (
-    Config,
-    is_android_runtime,
-    main,
-    send_runtime_heartbeat,
-)
+from scripts.android_runtime_heartbeat import Config, collect_runtime, is_android_runtime, main, send_runtime_heartbeat
+
+
+class FakeStore:
+    def __init__(self):
+        self.values = {}
+    def get_secret(self, key):
+        return self.values.get(key)
+    def set_secret(self, key, value):
+        self.values[key] = value
+
+
+def args(**overrides):
+    values = {
+        "base_url": None, "instance_id": "instance-1", "adb_serial": "127.0.0.1:5555",
+        "interval": None, "timeout": None, "watchdog": False
+    }
+    values.update(overrides)
+    return argparse.Namespace(**values)
 
 
 class AndroidRuntimeHeartbeatTests(unittest.TestCase):
@@ -25,83 +38,96 @@ class AndroidRuntimeHeartbeatTests(unittest.TestCase):
         with patch("scripts.android_runtime_heartbeat.shutil.which", return_value="/system/bin/getprop"):
             self.assertTrue(is_android_runtime({}))
 
-    def test_main_fails_closed_outside_android(self):
+    def test_config_requires_a_registered_instance(self):
+        with self.assertRaisesRegex(ValueError, "valid --instance-id"):
+            Config.from_args(args(instance_id=""))
+
+    def test_config_rejects_remote_plain_http(self):
+        with self.assertRaisesRegex(ValueError, "require HTTPS"):
+            Config.from_args(args(base_url="http://example.com"))
+
+    def test_config_accepts_local_host_and_adb_serial(self):
+        config = Config.from_args(args())
+        self.assertEqual(config.base_url, "http://127.0.0.1:8000")
+        self.assertEqual(config.adb_serial, "127.0.0.1:5555")
+
+    def test_config_validates_adb_serial(self):
+        with self.assertRaisesRegex(ValueError, "ADB serial"):
+            Config.from_args(args(adb_serial="bad serial"))
+
+    def test_guest_probe_reports_boot_package_version_foreground_and_doze(self):
+        def fake_shell(serial, command, timeout=12):
+            if command == ["getprop", "sys.boot_completed"]:
+                return "1"
+            if command == ["pm", "path", "com.global.antgame"]:
+                return "package:/data/app/base.apk"
+            if command == ["dumpsys", "package", "com.global.antgame"]:
+                return "versionCode=12345 minSdk=23 targetSdk=33\nversionName=8.1.0"
+            if command == ["pidof", "com.global.antgame"]:
+                return "5432"
+            if command == ["dumpsys", "activity", "activities"]:
+                return "mResumedActivity: ActivityRecord{ab12 com.global.antgame/.MainActivity}"
+            if command == ["pm", "list", "packages", "com.termux"]:
+                return "package:com.termux"
+            if command == ["dumpsys", "deviceidle", "whitelist"]:
+                return "Whitelist user apps: com.termux"
+            if command == ["dumpsys", "battery"]:
+                return "level: 84\nstatus: 2"
+            raise AssertionError(command)
+        config = Config("http://127.0.0.1:8000", "instance-1", "127.0.0.1:5555", 60, 10, False)
+        with patch("scripts.android_runtime_heartbeat._adb_or_android", side_effect=fake_shell):
+            result = collect_runtime(config)
+        self.assertTrue(result["boot_completed"])
+        self.assertTrue(result["package_installed"])
+        self.assertEqual(result["version_code"], 12345)
+        self.assertEqual(result["version_name"], "8.1.0")
+        self.assertTrue(result["process_running"])
+        self.assertTrue(result["foreground"])
+        self.assertTrue(result["doze_whitelisted"])
+        self.assertEqual(result["battery_state"], "84% · charging")
+
+    def test_watchdog_relaunches_closed_game_only_when_enabled(self):
+        calls = []
+        def fake_shell(serial, command, timeout=12):
+            calls.append(command)
+            if command == ["getprop", "sys.boot_completed"]: return "1"
+            if command == ["pm", "path", "com.global.antgame"]: return "package:/data/app/base.apk"
+            if command == ["dumpsys", "package", "com.global.antgame"]: return "versionCode=12 versionName=1.2"
+            if command == ["pidof", "com.global.antgame"]: return "" if calls.count(command) == 1 else "99"
+            if command == ["ps", "-A"]: return "USER PID NAME"
+            if command == ["dumpsys", "activity", "activities"]: return "mResumedActivity: com.global.antgame/.Main"
+            if command == ["monkey", "-p", "com.global.antgame", "1"]: return "Events injected: 1"
+            if command == ["pm", "list", "packages", "com.termux"]: return ""
+            raise AssertionError(command)
+        config = Config("http://127.0.0.1:8000", "instance-1", "127.0.0.1:5555", 60, 10, True)
+        with patch("scripts.android_runtime_heartbeat._adb_or_android", side_effect=fake_shell), \
+             patch("scripts.android_runtime_heartbeat.time.sleep"):
+            result = collect_runtime(config)
+        self.assertTrue(result["watchdog_restart_attempted"])
+        self.assertIn(["monkey", "-p", "com.global.antgame", "1"], calls)
+
+    def test_auto_registration_stores_instance_token_without_env_token(self):
+        config = Config("http://127.0.0.1:8000", "instance-1", "127.0.0.1:5555")
+        store = FakeStore()
+        calls = []
+        def fake_request(url, payload, token=None, timeout=10):
+            calls.append((url, payload, token))
+            if url.endswith("/heartbeat/auto-register"):
+                return {"heartbeat_token": "generated-token"}
+            self.assertEqual(token, "generated-token")
+            return {"id": "instance-1", "runtime_seen_at": "now"}
+        telemetry = {"boot_completed": True, "package_installed": True}
+        with patch("scripts.android_runtime_heartbeat.collect_runtime", return_value=telemetry), \
+             patch("scripts.android_runtime_heartbeat._request_json", side_effect=fake_request):
+            result = send_runtime_heartbeat(config, store)
+        self.assertTrue(result["success"])
+        self.assertEqual(store.values["instance:instance-1"], "generated-token")
+        self.assertTrue(calls[0][0].endswith("/api/instances/instance-1/heartbeat/auto-register"))
+
+    def test_main_fails_closed_on_desktop_without_adb_serial(self):
         with patch("scripts.android_runtime_heartbeat.is_android_runtime", return_value=False):
-            with patch("scripts.android_runtime_heartbeat.run") as run:
-                with patch("scripts.android_runtime_heartbeat.sys.stderr"):
-                    with patch("scripts.android_runtime_heartbeat.sys.argv", ["android_runtime_heartbeat"]):
-                        self.assertEqual(main(), 2)
-                run.assert_not_called()
-
-    def test_config_requires_credentials(self):
-        with patch.dict(os.environ, {}, clear=True):
-            with self.assertRaisesRegex(ValueError, "Set MONKEY_BOT_URL"):
-                Config.from_env()
-
-    def test_remote_endpoint_requires_https(self):
-        env = {
-            "MONKEY_BOT_URL": "http://example.com",
-            "MONKEY_BOT_INSTANCE_ID": "android-1",
-            "MONKEY_BOT_HEARTBEAT_TOKEN": "private-token",
-        }
-        with patch.dict(os.environ, env, clear=True):
-            with self.assertRaisesRegex(ValueError, "Use HTTPS"):
-                Config.from_env()
-
-    def test_runtime_interval_is_bounded(self):
-        env = {
-            "MONKEY_BOT_URL": "https://bot.example",
-            "MONKEY_BOT_INSTANCE_ID": "android-1",
-            "MONKEY_BOT_HEARTBEAT_TOKEN": "private-token",
-            "MONKEY_BOT_RUNTIME_INTERVAL": "5",
-        }
-        with patch.dict(os.environ, env, clear=True):
-            with self.assertRaisesRegex(ValueError, "between 15 and 3600"):
-                Config.from_env()
-
-    def test_check_once_reports_success(self):
-        from scripts.android_runtime_heartbeat import check_once
-        config = Config("https://bot.example", "android-1", "private-token")
-        with patch(
-            "scripts.android_runtime_heartbeat.send_runtime_heartbeat",
-            return_value={"id": "android-1"},
-        ):
-            with patch("scripts.android_runtime_heartbeat.sys.stdout"):
-                self.assertEqual(check_once(config), 0)
-
-    def test_check_once_reports_failure_without_exposing_token(self):
-        from scripts.android_runtime_heartbeat import check_once
-        config = Config("https://bot.example", "android-1", "do-not-print-this")
-        with patch(
-            "scripts.android_runtime_heartbeat.send_runtime_heartbeat",
-            side_effect=RuntimeError("request failed"),
-        ):
-            with patch("scripts.android_runtime_heartbeat.sys.stderr") as stderr:
-                self.assertEqual(check_once(config), 1)
-                self.assertNotIn("do-not-print-this", str(stderr.write.call_args_list))
-
-    def test_posts_to_android_runtime_endpoint_with_instance_token(self):
-        config = Config("https://bot.example", "android/one", "private-token")
-
-        class Response:
-            status = 200
-            def __enter__(self): return self
-            def __exit__(self, *args): pass
-            def read(self): return b'{"id":"android/one","runtime_seen_at":"2026-11-30T12:00:00+00:00"}'
-
-        def fake_urlopen(request, timeout):
-            self.assertEqual(
-                request.full_url,
-                "https://bot.example/api/instances/android%2Fone/runtime-heartbeat",
-            )
-            self.assertEqual(request.get_method(), "POST")
-            self.assertEqual(request.get_header("Authorization"), "Bearer private-token")
-            self.assertEqual(timeout, 10)
-            return Response()
-
-        with patch("scripts.android_runtime_heartbeat.urlopen", side_effect=fake_urlopen):
-            result = send_runtime_heartbeat(config)
-        self.assertEqual(result["id"], "android/one")
+            with patch("scripts.android_runtime_heartbeat.sys.stderr"):
+                self.assertEqual(main(["--instance-id", "instance-1"]), 2)
 
 
 if __name__ == "__main__":
