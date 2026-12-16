@@ -54,9 +54,12 @@ def _start_local_engine() -> subprocess.Popen:
     env["MONKEY_BOT_API_TOKEN"] = env.get("MONKEY_BOT_API_TOKEN") or os.urandom(32).hex()
     command = [sys.executable, "-m", "uvicorn", "app.main:app", "--host", HOST, "--port", str(PORT), "--log-level", "warning", "--no-access-log"]
     logging.info("Starting local engine: %s", command)
-    return subprocess.Popen(command, cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                            close_fds=(os.name != "nt"))
+    return subprocess.Popen(
+        command, cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        close_fds=(os.name != "nt"),
+        **({"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)} if os.name == "nt" else {}),
+    )
 
 
 def _health_ready(timeout: float = 18.0) -> bool:
