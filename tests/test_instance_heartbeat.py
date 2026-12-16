@@ -110,6 +110,7 @@ class HeartbeatAgentTests(unittest.TestCase):
     def test_service_registration_uses_os_service_and_never_embeds_bearer_token(self):
         config = Config("http://127.0.0.1:8000", "guest-1", "SECRET-BEARER", 60)
         with tempfile.TemporaryDirectory() as folder, \
+             patch("scripts.instance_heartbeat.os.name", "posix"), \
              patch("scripts.instance_heartbeat.Path.home", return_value=Path(folder)), \
              patch("scripts.instance_heartbeat.platform.system", return_value="Linux"), \
              patch("scripts.instance_heartbeat.subprocess.run") as run:
