@@ -45,7 +45,7 @@ main{max-width:1700px;margin:0 auto;padding:24px}.hero{display:grid;grid-templat
    <button class="primary" id="startAll">Start All Farms</button>
    <button class="danger" id="stopAll">Stop All</button>
    <button id="ecoAll">Eco Mode All · 15 FPS</button>
-   <button id="arrange">Open Native Manager</button>
+   <button id="arrange">Auto-Arrange Portrait Windows</button>
    <label class="auto-manage"><input id="autoManage" type="checkbox"> Auto-Manage game updates</label>
   </div>
   <div class="list" id="list"><div class="empty">Connecting to the local MonkeyBot engine…</div></div>
@@ -177,7 +177,11 @@ main{max-width:1700px;margin:0 auto;padding:24px}.hero{display:grid;grid-templat
   if(!targets.length){say('No managed nests are available for Eco Mode.');return}
   action('Applying Eco Mode at 15 FPS',()=>runBatch('Eco Mode All · 15 FPS',targets,item=>request('api/monkey-emulator/instance/'+encodeURIComponent(item.id)+'/settings',{eco_mode:true,eco_fps:15})));
  });
- $('arrange').addEventListener('click',()=>action('Opening native arrange deck',()=>request('api/monkey-emulator/open-multiplayer',{})));
+ $('arrange').addEventListener('click',()=>action('Arranging portrait windows',async()=>{
+  const result=await request('api/monkey-emulator/arrange-windows',{});
+  if(!result.supported)throw new Error(result.message||'Window arrangement is not supported on this host.');
+  say(result.message||('Arranged '+Number(result.arranged||0)+' window(s).'));
+ }));
  $('autoManage').addEventListener('change',event=>{
   const enabled=!!event.target.checked;
   action(enabled?'Enabling Auto-Manage updates':'Disabling Auto-Manage updates',()=>request('api/monkey-emulator/sync-game-update',{auto_update_enabled:enabled,apply:false,vision_check:false}));
