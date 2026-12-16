@@ -56,7 +56,7 @@ class Config:
             token = _secure_token(selected_id)
         if not base_url or not selected_id or not token:
             raise ValueError(
-                "An instance ID and OS-vault heartbeat credential are required. "
+                "Set MONKEY_BOT_URL and MONKEY_BOT_INSTANCE_ID; an OS-vault heartbeat credential is required. "
                 "Enroll the instance from MonkeyBot Desktop before starting this agent."
             )
         parsed = urlparse(base_url)
