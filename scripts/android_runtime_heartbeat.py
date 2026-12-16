@@ -126,7 +126,7 @@ def _inspect_android(*, watchdog: bool = False) -> dict:
         time.sleep(2)
         process = _android_shell(f"pidof {PACKAGE}")
         activity = _android_shell("dumpsys activity activities")
-        foreground = PACKAGE in activity and bool(re.search(r"mResumedActivity|topResumedActivity", activity))
+        foreground = _is_game_foreground(activity)
         restarts = 1
     doze = _android_shell("dumpsys deviceidle whitelist") 
     doze_exempt = "com.termux" in doze
@@ -161,7 +161,7 @@ def _inspect_via_adb(serial: str, *, watchdog: bool = False) -> dict:
     version_name, version_code = _version_from_package_dump(package_dump)
     process = shell(f"pidof {PACKAGE}")
     activity = shell("dumpsys activity activities")
-    foreground = PACKAGE in activity and bool(re.search(r"mResumedActivity|topResumedActivity", activity))
+    foreground = _is_game_foreground(activity)
     installed = bool(package_path)
     restarts = 0
     if watchdog and installed and (not process or not foreground):
@@ -169,7 +169,7 @@ def _inspect_via_adb(serial: str, *, watchdog: bool = False) -> dict:
         time.sleep(2)
         process = shell(f"pidof {PACKAGE}")
         activity = shell("dumpsys activity activities")
-        foreground = PACKAGE in activity and bool(re.search(r"mResumedActivity|topResumedActivity", activity))
+        foreground = _is_game_foreground(activity)
         restarts = 1
     doze = shell("dumpsys deviceidle whitelist")
     termux_installed = bool(shell("pm path com.termux"))
