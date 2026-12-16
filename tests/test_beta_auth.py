@@ -37,6 +37,7 @@ class BetaAuthTests(unittest.TestCase):
                 "MONKEY_BOT_AUTH_ALLOWED_REDIRECTS",
                 "MONKEY_BOT_DESKTOP",
                 "MONKEY_BOT_PORT",
+                "MONKEY_BOT_GUEST_ALLOWED_ORIGINS",
             )
         }
         os.environ["MONKEY_BOT_DB"] = str(Path(self.temp.name) / "beta-auth.sqlite3")
@@ -63,6 +64,34 @@ class BetaAuthTests(unittest.TestCase):
             else:
                 os.environ[key] = value
         self.temp.cleanup()
+
+    def test_trusted_accountmaster_origin_can_bootstrap_a_local_guest_session(self):
+        origin = {"Origin": "https://accountmaster.pages.dev"}
+        options = self.client.get("/api/auth/options", headers=origin)
+        self.assertEqual(options.status_code, 200, options.text)
+        self.assertTrue(options.json()["guest_mode_enabled"])
+
+        guest = self.client.post("/api/auth/guest", json={}, headers=origin)
+        self.assertEqual(guest.status_code, 200, guest.text)
+        claims = verify_session_token(guest.json()["session_token"])
+        self.assertEqual(claims["provider"], "guest")
+        self.assertEqual(claims["sub"], "local-desktop-guest")
+
+    def test_untrusted_remote_origin_cannot_bootstrap_local_guest_session(self):
+        origin = {"Origin": "https://evil.example"}
+        options = self.client.get("/api/auth/options", headers=origin)
+        self.assertEqual(options.status_code, 200, options.text)
+        self.assertFalse(options.json()["guest_mode_enabled"])
+        guest = self.client.post("/api/auth/guest", json={}, headers=origin)
+        self.assertEqual(guest.status_code, 403, guest.text)
+
+    def test_operator_can_add_a_trusted_guest_origin_explicitly(self):
+        os.environ["MONKEY_BOT_GUEST_ALLOWED_ORIGINS"] = "https://preview.accountmaster.pages.dev"
+        response = self.client.get(
+            "/api/auth/options",
+            headers={"Origin": "https://preview.accountmaster.pages.dev"},
+        )
+        self.assertTrue(response.json()["guest_mode_enabled"])
 
     def test_beta_key_issues_a_48_hour_all_features_session(self):
         response = self.client.post("/api/auth/beta-key", json={"access_key": "test-beta-key"})
