@@ -2855,6 +2855,23 @@ def activity_summary(account_id: str | None = None, activity_type: str | None = 
         'by_account_and_type': [dict(row) for row in rows],
     }
 
+@app.get("/", include_in_schema=False)
+def dashboard_entry(request: Request):
+    """Serve the correct first-party dashboard for the local desktop entry URL."""
+    static_root = Path(__file__).parent / "static"
+    if request.query_params.get("view", "").strip().casefold() == "multiplayer":
+        return FileResponse(
+            static_root / "multiplayer.html",
+            media_type="text/html; charset=utf-8",
+            headers={"Cache-Control": "no-store"},
+        )
+    return FileResponse(
+        static_root / "index.html",
+        media_type="text/html; charset=utf-8",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 # Make packaged assets available through an explicit /static URL without removing legacy root paths.
 app.mount('/static', UTF8StaticFiles(directory=Path(__file__).parent / 'static'), name='static-assets')
 # Keep the dashboard mount last so it cannot shadow API routes.
