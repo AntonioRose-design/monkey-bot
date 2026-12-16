@@ -22,7 +22,7 @@ class WindowArrangerTests(unittest.TestCase):
         self.assertEqual(result["arranged"], 0)
 
     def test_linux_arranger_does_not_select_unrelated_windows(self):
-        listing = type("Result", (), {"returncode": 0, "stdout": "0x01000001 0 100 host Monkey Emulator · Farm 1\n0x01000002 0 101 host Browser\n"})()
+        listing = type("Result", (), {"returncode": 0, "stdout": "0x01000001 0 host Monkey Emulator · Farm 1\n0x01000002 0 host Browser\n"})()
         desktop = type("Result", (), {"returncode": 0, "stdout": "0 * DG: 1920x1080 VP: 0,0 WA: 0,0 1920x1040\n"})()
         moved = type("Result", (), {"returncode": 0, "stdout": "", "stderr": ""})()
         with patch.object(window_arranger.platform, "system", return_value="Linux"), \
