@@ -44,7 +44,7 @@ class CredentialStore:
         except Exception:
             self._keyring = None
 
-        if self._keyring is None and platform.system() == "Windows":
+        if platform.system() == "Windows":
             root = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData/Local"))
             directory = root / "MonkeyBot"
             directory.mkdir(parents=True, exist_ok=True)
@@ -54,7 +54,7 @@ class CredentialStore:
                 pass
             self._dpapi_path = directory / "heartbeat-credentials.dpapi"
 
-        if self._keyring is None and self._dpapi_path is None and platform.system() == "Linux":
+        if platform.system() == "Linux":
             root = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share"))
             directory = root / "MonkeyBot"
             directory.mkdir(parents=True, exist_ok=True)
@@ -207,10 +207,15 @@ class CredentialStore:
             try:
                 return self._keyring.get_password(self.service, key)
             except Exception as exc:
-                raise CredentialStoreError("The OS keyring could not read the heartbeat credential.") from exc
+                if self._linux_path is not None or self._dpapi_path is not None:
+                    self._keyring = None
+                else:
+                    raise CredentialStoreError("The OS keyring could not read the heartbeat credential.") from exc
         if self._dpapi_path is not None:
             return self._read_dpapi().get(key)
-        return self._read_linux_encrypted().get(key)
+        if self._linux_path is not None:
+            return self._read_linux_encrypted().get(key)
+        raise CredentialStoreError("No secure credential backend is available.")
 
     def set_secret(self, name: str, value: str) -> None:
         key, secret = str(name).strip(), str(value)
@@ -221,7 +226,10 @@ class CredentialStore:
                 self._keyring.set_password(self.service, key, secret)
                 return
             except Exception as exc:
-                raise CredentialStoreError("The OS keyring could not save the heartbeat credential.") from exc
+                if self._linux_path is not None or self._dpapi_path is not None:
+                    self._keyring = None
+                else:
+                    raise CredentialStoreError("The OS keyring could not save the heartbeat credential.") from exc
         if self._dpapi_path is not None:
             values = self._read_dpapi()
             values[key] = secret
@@ -236,9 +244,12 @@ class CredentialStore:
         if self._keyring is not None:
             try:
                 self._keyring.delete_password(self.service, key)
+                return
             except Exception:
-                pass
-            return
+                if self._linux_path is not None or self._dpapi_path is not None:
+                    self._keyring = None
+                else:
+                    return
         if self._dpapi_path is not None:
             values = self._read_dpapi()
             values.pop(key, None)
