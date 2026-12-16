@@ -368,5 +368,59 @@ class MonkeyEmulatorHostApiTests(unittest.TestCase):
         self.assertTrue(saved["foreground"])
 
 
+    def test_host_heartbeat_install_service_uses_os_service_manager(self):
+        with patch("app.main._run_heartbeat_agent_script", return_value={
+            "platform": "Windows", "service": "Task Scheduler",
+            "name": "MonkeyBot Host Heartbeat",
+        }) as run_agent:
+            response = self.client.post("/api/heartbeat/agent/install-service")
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["success"])
+        self.assertEqual(response.json()["service"]["service"], "Task Scheduler")
+        run_agent.assert_called_once_with(
+            "instance_heartbeat.py", "--install-service", timeout=60
+        )
+
+    def test_deploy_android_agent_selects_local_guest_registers_and_starts_watchdog(self):
+        from app.database import connect
+        with connect() as db:
+            db.execute("""INSERT INTO android_instances
+                (id,name,provider,status,endpoint,created_at,updated_at,
+                 discovery_key,emulator_engine,adb_port,emulator_state,adb_status)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                ("agent-target-1","LDPlayer-1","LDPlayer","online","127.0.0.1:5555",
+                 "2026-12-16T00:00:00+00:00","2026-12-16T00:00:00+00:00",
+                 "ldplayer:test-agent-target","LDPlayer",5555,"running","connected"))
+        with patch("app.main.monkey_emulator_manager.run_cli", return_value={"instances": []}), \
+             patch("app.main.discover_and_register_instances", return_value={"discovered": 1}), \
+             patch("app.main.connect_adb_device", return_value="connected") as connect, \
+             patch("app.main._run_heartbeat_agent_script", side_effect=[
+                 {"success": True, "runtime": {"boot_completed": True}},
+                 {"service": "Task Scheduler", "name": "agent-target-1"},
+             ]) as run_agent:
+            response = self.client.post("/api/monkey-emulator/deploy-android-agent", json={
+                "instance_id": "agent-target-1", "watchdog_enabled": True
+            })
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertTrue(body["success"])
+        self.assertEqual(body["deployment_mode"], "host_adb_monitor")
+        self.assertEqual(body["adb_serial"], "127.0.0.1:5555")
+        self.assertTrue(body["watchdog_enabled"])
+        self.assertEqual(body["service"]["service"], "Task Scheduler")
+        connect.assert_called_once_with("127.0.0.1:5555")
+        self.assertEqual(run_agent.call_count, 2)
+        self.assertIn("--watchdog", run_agent.call_args_list[0].args)
+        self.assertIn("--once", run_agent.call_args_list[0].args)
+        self.assertIn("--install-service", run_agent.call_args_list[1].args)
+
+    def test_deploy_android_agent_rejects_public_adb_target(self):
+        with patch("app.main.monkey_emulator_manager.run_cli", return_value={"instances": []}):
+            response = self.client.post("/api/monkey-emulator/deploy-android-agent", json={
+                "adb_serial": "8.8.8.8:5555"
+            })
+        self.assertEqual(response.status_code, 403)
+
+
 if __name__ == "__main__":
     unittest.main()
