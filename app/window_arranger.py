@@ -6,7 +6,6 @@ titles begin with "Monkey Emulator".
 from __future__ import annotations
 
 import math
-import os
 import platform
 import re
 import shutil
@@ -34,7 +33,20 @@ def _arrange_windows() -> dict[str, Any]:
 
     user32 = ctypes.windll.user32
     visible: list[tuple[int, str]] = []
+    user32.IsWindowVisible.argtypes = [wintypes.HWND]
+    user32.IsWindowVisible.restype = wintypes.BOOL
+    user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+    user32.GetWindowTextLengthW.restype = ctypes.c_int
+    user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.GetWindowTextW.restype = ctypes.c_int
     enum_proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user32.EnumWindows.argtypes = [enum_proc, wintypes.LPARAM]
+    user32.EnumWindows.restype = wintypes.BOOL
+    user32.SetWindowPos.argtypes = [
+        wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
+        ctypes.c_int, ctypes.c_int, wintypes.UINT,
+    ]
+    user32.SetWindowPos.restype = wintypes.BOOL
 
     def collect(hwnd: int, _lparam: int) -> bool:
         if not user32.IsWindowVisible(hwnd):
@@ -56,6 +68,10 @@ def _arrange_windows() -> dict[str, Any]:
 
     rect = wintypes.RECT()
     SPI_GETWORKAREA = 0x0030
+    user32.SystemParametersInfoW.argtypes = [
+        wintypes.UINT, wintypes.UINT, wintypes.PVOID, wintypes.UINT,
+    ]
+    user32.SystemParametersInfoW.restype = wintypes.BOOL
     if user32.SystemParametersInfoW(SPI_GETWORKAREA, 0, ctypes.byref(rect), 0):
         width, height = rect.right - rect.left, rect.bottom - rect.top
         origin_x, origin_y = rect.left, rect.top
@@ -75,7 +91,7 @@ def _arrange_windows() -> dict[str, Any]:
 
 
 def _parse_desktop_size(output: str) -> tuple[int, int]:
-    match = re.search(r"\\bDG:\\s*(\\d+)x(\\d+)", output)
+    match = re.search(r"\bDG:\s*(\d+)x(\d+)", output)
     if match:
         return int(match.group(1)), int(match.group(2))
     return 1920, 1080
