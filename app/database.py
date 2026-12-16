@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS android_instances (
  CHECK(status IN ('planned','provisioning','online','offline','error')),
  endpoint TEXT, host_id TEXT REFERENCES compute_hosts(id), created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
  last_seen_at TEXT, heartbeat_token_hash TEXT, runtime_seen_at TEXT,
+ runtime_telemetry_json TEXT NOT NULL DEFAULT '{}',
  discovery_key TEXT, emulator_engine TEXT, emulator_index INTEGER,
  adb_port INTEGER, emulator_state TEXT, console_path TEXT,
  bot_enabled INTEGER NOT NULL DEFAULT 0 CHECK(bot_enabled IN (0,1))
@@ -258,6 +259,8 @@ def initialize_database(db_path: str | Path | None = None) -> None:
             connection.execute('ALTER TABLE android_instances ADD COLUMN heartbeat_token_hash TEXT')
         if 'runtime_seen_at' not in columns:
             connection.execute('ALTER TABLE android_instances ADD COLUMN runtime_seen_at TEXT')
+        if 'runtime_telemetry_json' not in columns:
+            connection.execute("ALTER TABLE android_instances ADD COLUMN runtime_telemetry_json TEXT NOT NULL DEFAULT '{}'")
         if 'host_id' not in columns:
             connection.execute('ALTER TABLE android_instances ADD COLUMN host_id TEXT REFERENCES compute_hosts(id)')
         # Additive metadata fields for host-local emulator discovery. console_path
