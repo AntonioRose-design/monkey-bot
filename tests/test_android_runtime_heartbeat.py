@@ -7,7 +7,8 @@ from scripts.android_runtime_heartbeat import (
     is_android_runtime,
     main,
     send_runtime_heartbeat,
-    _inspect_via_adb,\n    _is_game_foreground,
+    _inspect_via_adb,
+    _is_game_foreground,
 )
 
 
