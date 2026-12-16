@@ -979,7 +979,8 @@ def _run_native_manager_window(url: str = DEFAULT_MANAGER_URL, icon_variant: str
             resizable=True, fullscreen=False, frameless=False,
             background_color="#090b10", text_select=True,
         )
-        icon_name = "monkey_emulator" if icon_variant == "monkey_emulator" else "monkey_multiplayer"\n        icon = Path(__file__).resolve().parents[1] / "assets" / "icons" / f"{icon_name}.ico"
+        icon_name = "monkey_emulator" if icon_variant == "monkey_emulator" else "monkey_multiplayer"
+        icon = Path(__file__).resolve().parents[1] / "assets" / "icons" / f"{icon_name}.ico"
         def apply_native_icon():
             if not icon.is_file():
                 return
@@ -1018,7 +1019,8 @@ def _run_native_manager_window(url: str = DEFAULT_MANAGER_URL, icon_variant: str
     window = QMainWindow()
     window.setWindowTitle(title)
     window.resize(1440, 940)
-    icon_name = "monkey_emulator" if icon_variant == "monkey_emulator" else "monkey_multiplayer"\n    icon = Path(__file__).resolve().parents[1] / "assets" / "icons" / f"{icon_name}.png"
+    icon_name = "monkey_emulator" if icon_variant == "monkey_emulator" else "monkey_multiplayer"
+    icon = Path(__file__).resolve().parents[1] / "assets" / "icons" / f"{icon_name}.png"
     if icon.is_file():
         app.setWindowIcon(QIcon(str(icon)))
         window.setWindowIcon(QIcon(str(icon)))
@@ -1033,7 +1035,8 @@ def _run_native_manager_window(url: str = DEFAULT_MANAGER_URL, icon_variant: str
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="Monkey MultiPlayer")
     parser.add_argument("--instance-id", help="Open a specific Ant Legion nest in the portrait player.")
-    parser.add_argument("--url", default=DEFAULT_MANAGER_URL, help="Local MultiPlayer dashboard URL.")\n    parser.add_argument("--icon", choices=("monkey_multiplayer", "monkey_emulator"), default="monkey_multiplayer", help="Native window identity icon.")
+    parser.add_argument("--url", default=DEFAULT_MANAGER_URL, help="Local MultiPlayer dashboard URL.")
+    parser.add_argument("--icon", choices=("monkey_multiplayer", "monkey_emulator"), default="monkey_multiplayer", help="Native window identity icon.")
     args = parser.parse_args(argv)
     if args.instance_id:
         # Keep the original portrait ADB player and its own native title bar.
