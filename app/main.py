@@ -36,7 +36,7 @@ from .network_guard import refresh_direct_pc_states
 from .execution_logs import record_execution_log
 from .auto_harvester import AutoHarvester
 from .rotation_scheduler import rotation_scheduler
-from .beta_auth import DEFAULT_BETA_ACCESS_KEY, router as beta_auth_router, is_authorized_bearer
+from .beta_auth import DEFAULT_BETA_ACCESS_KEY, router as beta_auth_router, is_authorized_bearer, _is_local_guest_request
 from .character_switcher import CharacterSwitcher, character_key
 from .commander_intent import router as commander_intent_router
 from .event_intelligence import router as event_intelligence_router
@@ -2345,6 +2345,8 @@ def auto_register_instance_heartbeat(instance_id: str, payload: dict[str, Any] |
 @app.post('/api/instances/{instance_id}/heartbeat/install-service')
 def install_instance_heartbeat_service(instance_id: str, request: Request):
     """Enroll the host heartbeat agent for a discovered local Monkey Emulator instance."""
+    if not _is_local_guest_request(request):
+        raise HTTPException(403, 'Host heartbeat service installation is available only from the local MonkeyBot desktop.')
     supplied = request.headers.get('authorization', '')
     if not supplied.startswith('Bearer '):
         raise HTTPException(401, 'A desktop session is required to install the host heartbeat service.')
