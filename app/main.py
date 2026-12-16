@@ -1337,7 +1337,27 @@ def monkey_emulator_auto_provision_all(payload: dict[str, Any]):
     if type(finalize) is not bool:
         raise HTTPException(400, "finalize must be a boolean.")
     try:
-        return monkey_emulator_manager.auto_provision_all(finalize=finalize)
+        result = monkey_emulator_manager.auto_provision_all(finalize=finalize)
+        # The guest health monitor is part of successful first provisioning,
+        # not a separate token-copy or terminal step. Its failure is reported
+        # independently so a verified Android/Ant Legion installation remains
+        # a successful setup even on hosts without an OS keyring backend.
+        if result.get('stage') == 'ready' and result.get('runtime_verified'):
+            try:
+                result['runtime_agent'] = monkey_emulator_deploy_android_agent({
+                    'watchdog_enabled': True,
+                })
+            except HTTPException as agent_error:
+                result['runtime_agent'] = {
+                    'success': False,
+                    'status': 'not_deployed',
+                    'detail': str(agent_error.detail)[:500],
+                    'deployment_mode': 'host_adb_monitor',
+                }
+        result['auto_update_settings'] = monkey_emulator_manager.run_cli(
+            'sync-game-update', timeout=60
+        ) if result.get('stage') == 'ready' else None
+        return result
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     except FileNotFoundError as exc:
