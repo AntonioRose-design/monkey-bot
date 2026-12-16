@@ -12,48 +12,62 @@ if (-not (Test-Path $pythonw)) { throw 'Python 3.11+ with pythonw.exe is require
 if ($LASTEXITCODE -ne 0) { throw 'Could not install desktop dependencies.' }
 & $python -m pip install Pillow
 if ($LASTEXITCODE -ne 0) { throw 'Could not install Pillow for icon generation.' }
-& $python (Join-Path $root 'scripts\generate_universe_icon.py')
-& $python -m app.multiplayer_icon
-if ($LASTEXITCODE -ne 0) { throw 'Could not generate the Cyber Violet / Neon Cyan MultiPlayer icon.' }
-if ($LASTEXITCODE -ne 0) { throw 'Could not generate the Universe crest icon.' }
-$icon = Join-Path $root 'assets\universe_icon.ico'
-$multiIcon = Join-Path $root 'assets\monkey_multiplayer_icon.ico'
+
+# Regenerate the exact shared icon set before touching any existing shortcuts.
+& $python (Join-Path $root 'scripts\generate_universe_icons.py')
+if ($LASTEXITCODE -ne 0) { throw 'The four-Universe icon generator failed.' }
+$iconRoot = Join-Path $root 'assets\icons'
+$apps = @(
+    @{ Name = 'Ant Legion Universe'; Args = '-m app.universe_desktop_launcher'; Icon = (Join-Path $iconRoot 'ant_legion_universe.ico'); Description = 'Ant Legion Universe — all four Universes, one Legion' },
+    @{ Name = 'MonkeyBot Desktop'; Args = '-m app.desktop_launcher'; Icon = (Join-Path $iconRoot 'monkeybot_desktop.ico'); Description = 'MonkeyBot Desktop — local automation and Vision Intelligence 5.0' },
+    @{ Name = 'Monkey MultiPlayer'; Args = '-m app.multiplayer_launcher --icon monkey_multiplayer'; Icon = (Join-Path $iconRoot 'monkey_multiplayer.ico'); Description = 'Monkey MultiPlayer — Ant Legion Android instance manager' },
+    @{ Name = 'Monkey Emulator'; Args = '-m app.multiplayer_launcher --url http://localhost:8000/?view=multiplayer --icon monkey_emulator'; Icon = (Join-Path $iconRoot 'monkey_emulator.ico'); Description = 'Monkey Emulator — Android guest and ADB fleet control' }
+)
+foreach ($app in $apps) {
+    if (-not (Test-Path $app.Icon)) { throw "Missing generated icon: $($app.Icon)" }
+}
 $desktop = [Environment]::GetFolderPath('Desktop')
-$shortcutPath = Join-Path $desktop 'Ant Legion Universe.lnk'
-$shell = New-Object -ComObject WScript.Shell
-$shortcut = $shell.CreateShortcut($shortcutPath)
-$shortcut.TargetPath = $pythonw
-$shortcut.Arguments = '-m app.universe_desktop_launcher'
-$shortcut.WorkingDirectory = $root
-$shortcut.Description = 'Ant Legion Universe — all Universes, one Legion'
-$shortcut.IconLocation = "$icon,0"
-$shortcut.WindowStyle = 7
-$shortcut.Save()
-
-# Standalone Monkey MultiPlayer shortcut on Desktop and Start Menu.
-$multiPath = Join-Path $desktop 'Monkey MultiPlayer.lnk'
-$multiShortcut = $shell.CreateShortcut($multiPath)
-$multiShortcut.TargetPath = $pythonw
-$multiShortcut.Arguments = '-m app.multiplayer_launcher'
-$multiShortcut.WorkingDirectory = $root
-$multiShortcut.Description = 'Monkey MultiPlayer — Ant Legion Android instance manager'
-$multiShortcut.IconLocation = "$multiIcon,0"
-$multiShortcut.WindowStyle = 1
-$multiShortcut.Save()
-
 $programs = [Environment]::GetFolderPath('Programs')
-$monkeyFolder = Join-Path $programs 'Monkey Tools'
-New-Item -ItemType Directory -Force -Path $monkeyFolder | Out-Null
-$startShortcut = Join-Path $monkeyFolder 'Monkey MultiPlayer.lnk'
-$startMenu = $shell.CreateShortcut($startShortcut)
-$startMenu.TargetPath = $pythonw
-$startMenu.Arguments = '-m app.multiplayer_launcher'
-$startMenu.WorkingDirectory = $root
-$startMenu.Description = 'Monkey MultiPlayer — Ant Legion Android instance manager'
-$startMenu.IconLocation = "$multiIcon,0"
-$startMenu.Save()
+$startFolder = Join-Path $programs 'Ant Legion Universe'
+New-Item -ItemType Directory -Force -Path $desktop,$startFolder | Out-Null
+$shell = New-Object -ComObject WScript.Shell
 
-Write-Host "Installed: $shortcutPath" -ForegroundColor Yellow
-Write-Host "Installed: $multiPath" -ForegroundColor Cyan
-Write-Host "Installed: $startShortcut" -ForegroundColor Cyan
+function New-ProductShortcut([string]$directory, [hashtable]$app) {
+    $path = Join-Path $directory ($app.Name + '.lnk')
+    if (Test-Path $path) { Remove-Item -LiteralPath $path -Force }
+    $shortcut = $shell.CreateShortcut($path)
+    $shortcut.TargetPath = $pythonw
+    $shortcut.Arguments = $app.Args
+    $shortcut.WorkingDirectory = $root
+    $shortcut.Description = $app.Description
+    $shortcut.IconLocation = "$($app.Icon),0"
+    $shortcut.WindowStyle = 1
+    $shortcut.Save()
+    return $path
+}
+
+$installed = @()
+foreach ($app in $apps) {
+    $installed += New-ProductShortcut $desktop $app
+    $installed += New-ProductShortcut $startFolder $app
+}
+
+# Notify Explorer and the shell that icon associations and .lnk targets changed.
+try {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class MonkeyShellNotify {
+    [DllImport("shell32.dll")]
+    public static extern void SHChangeNotify(uint eventId, uint flags, IntPtr item1, IntPtr item2);
+}
+'@ -ErrorAction SilentlyContinue
+    [MonkeyShellNotify]::SHChangeNotify(0x08000000, 0x0000, [IntPtr]::Zero, [IntPtr]::Zero)
+} catch { Write-Warning "Explorer shell notification was unavailable: $($_.Exception.Message)" }
+$ie4uinit = Join-Path $env:WINDIR 'System32\ie4uinit.exe'
+if (Test-Path $ie4uinit) {
+    Start-Process -FilePath $ie4uinit -ArgumentList '-show' -WindowStyle Hidden -Wait
+}
+Write-Host 'Refreshed Desktop and Start Menu shortcuts:' -ForegroundColor Yellow
+$installed | ForEach-Object { Write-Host "  $_" -ForegroundColor Cyan }
 Start-Process -FilePath $pythonw -ArgumentList '-m app.universe_desktop_launcher' -WorkingDirectory $root

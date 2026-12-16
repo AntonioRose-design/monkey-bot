@@ -25,7 +25,7 @@ def _ensure_desktop_shortcut(root: Path) -> bool:
     """Repair the per-user Desktop shortcut so it launches pythonw directly."""
     pythonw = _preferred_pythonw(root)
     script = root / "scripts" / "create_desktop_shortcut.ps1"
-    icon = root / "assets" / "monkeybot.ico"
+    icon = root / "assets" / "icons" / "monkeybot_desktop.ico"
     if pythonw is None or not script.is_file() or not icon.is_file():
         logging.getLogger(__name__).warning(
             "Desktop shortcut repair skipped: pythonw, shortcut script, or icon is missing."
@@ -633,7 +633,7 @@ def run_desktop() -> int:
         if webview is not None:
             try:
                 logging.info("Starting native pywebview desktop window.")
-                icon_path = root / "assets" / "monkeybot.ico"
+                icon_path = root / "assets" / "icons" / "monkeybot_desktop.ico"
                 window = webview.create_window(
                     "MonkeyBot Desktop",
                     html=_SPLASH_HTML,
@@ -643,7 +643,7 @@ def run_desktop() -> int:
                     maximized=False,
                     resizable=True,
                     fullscreen=False,
-                    background_color="#07090e",
+                    background_color="#090b10",
                     text_select=True,
                     frameless=False,
                 )

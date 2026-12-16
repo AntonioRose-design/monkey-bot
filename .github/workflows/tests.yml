@@ -51,6 +51,10 @@ jobs:
           Path("/tmp/monkey-dashboard.js").write_text(scripts[0], encoding="utf-8")
           PY
           node --check /tmp/monkey-dashboard.js
+      - name: Install Playwright browser test dependency
+        run: python -m pip install playwright==1.66.0
+      - name: Install Playwright Chromium
+        run: python -m playwright install --with-deps chromium
       - name: Test harvest gallery change detection
         run: node --test tests/test_dashboard_gallery.mjs
       - name: Run test suite

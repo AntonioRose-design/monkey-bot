@@ -21,8 +21,8 @@ class UniverseDesktopLauncherTests(unittest.TestCase):
         for phrase in (
             "ANT LEGION UNIVERSE",
             "ALL UNIVERSES • ONE LEGION",
-            "BEARD & MONKEY",
-            "CO-FOUNDERS BEARD / MONKEY",
+            "CO-FOUNDERS BEARD / MONKEY PRESENT",
+            "CO-FOUNDERS BEARD / MONKEY PRESENT",
             "Initializing Local Execution Engine...",
             "Connecting Universe Bridge (localhost:8000)...",
             "Loading Ant Legion Universe...",
@@ -34,19 +34,24 @@ class UniverseDesktopLauncherTests(unittest.TestCase):
     def test_splash_has_no_crown_and_uses_founder_credit_above_title(self):
         self.assertNotIn("♛", SPLASH_HTML)
         self.assertNotIn('class="crest"', SPLASH_HTML)
-        self.assertIn("CO-FOUNDERS • BEARD & MONKEY", SPLASH_HTML)
+        self.assertIn("CO-FOUNDERS BEARD / MONKEY PRESENT", SPLASH_HTML)
         launcher = (ROOT / "app" / "universe_desktop_launcher.py").read_text(encoding="utf-8")
-        self.assertIn("PORTAL AVAILABLE — LOCAL ENGINE OFFLINE", launcher)
+        self.assertIn("PORTAL AVAILABLE — LOCAL ENGINE STARTING", launcher)
         self.assertIn("2.4 - (time.monotonic() - start)", launcher)
         self.assertIn("elapsed >= 2.4", launcher)
 
     def test_icon_is_generated_by_installer_and_native_window_uses_it(self):
-        self.assertEqual(ICON_PNG, ROOT / "assets" / "universe_icon.png")
-        generator = (ROOT / "scripts" / "generate_universe_icon.py").read_text(encoding="utf-8")
-        self.assertIn("universe_icon.png", generator)
-        self.assertIn("universe_icon.ico", generator)
+        self.assertEqual(ICON_PNG, ROOT / "assets" / "icons" / "ant_legion_universe.png")
+        generator = (ROOT / "scripts" / "generate_universe_icons.py").read_text(encoding="utf-8")
+        self.assertIn('"ant_legion_universe": universe_icon()', generator)
+        self.assertIn('"monkeybot_desktop": monkeybot_icon()', generator)
+        self.assertIn('"monkey_multiplayer": multiplayer_icon()', generator)
+        self.assertIn('"monkey_emulator": emulator_icon()', generator)
+        self.assertIn('png = OUT / f"{name}.png"', generator)
+        self.assertIn('ico = OUT / f"{name}.ico"', generator)
+        self.assertIn('sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (256, 256)]', generator)
         launcher = (ROOT / "app" / "universe_desktop_launcher.py").read_text(encoding="utf-8")
-        self.assertIn("_apply_windows_window_icon(ROOT / \"assets\" / \"universe_icon.ico\")", launcher)
+        self.assertIn("_apply_windows_window_icon(ROOT / \"assets\" / \"icons\" / \"ant_legion_universe.ico\")", launcher)
         self.assertIn("QIcon(str(ICON_PNG))", launcher)
 
     def test_universe_local_engine_process_does_not_flash_a_windows_console(self):
@@ -79,8 +84,10 @@ class UniverseDesktopLauncherTests(unittest.TestCase):
         linux = (ROOT / "Create-Ant-Legion-Universe-Desktop.sh").read_text(encoding="utf-8")
         windows = (ROOT / "install_windows.ps1").read_text(encoding="utf-8")
         self.assertIn("ant-legion-universe.desktop", linux)
-        self.assertIn("Ant Legion Universe.desktop", linux)
-        self.assertIn("Ant Legion Universe.lnk", windows)
+        self.assertIn("ant-legion-universe.desktop", linux)
+        self.assertIn("@{ Name = 'Ant Legion Universe'", windows)
+        self.assertIn("$app.Name + '.lnk'", windows)
+        self.assertIn("$shortcut.IconLocation", windows)
         self.assertIn("app.universe_desktop_launcher", linux + windows)
 
     def test_api_route_is_present_and_origin_limited(self):

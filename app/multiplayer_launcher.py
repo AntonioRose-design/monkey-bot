@@ -964,7 +964,7 @@ def _ensure_local_api():
     raise RuntimeError("MonkeyBot's local API did not become healthy on localhost:8000.")
 
 
-def _run_native_manager_window(url: str = DEFAULT_MANAGER_URL) -> int:
+def _run_native_manager_window(url: str = DEFAULT_MANAGER_URL, icon_variant: str = "monkey_multiplayer") -> int:
     """Open the dedicated MultiPlayer web control plane in a decorated OS window."""
     if not url.startswith("http://localhost:8000/"):
         raise ValueError("Monkey MultiPlayer must use the local http://localhost:8000 service.")
@@ -977,9 +977,10 @@ def _run_native_manager_window(url: str = DEFAULT_MANAGER_URL) -> int:
         window = webview.create_window(
             title, url=url, width=1440, height=940, min_size=(980, 660),
             resizable=True, fullscreen=False, frameless=False,
-            background_color="#080a12", text_select=True,
+            background_color="#090b10", text_select=True,
         )
-        icon = Path(__file__).resolve().parents[1] / "assets" / "monkey_multiplayer_icon.ico"
+        icon_name = "monkey_emulator" if icon_variant == "monkey_emulator" else "monkey_multiplayer"
+        icon = Path(__file__).resolve().parents[1] / "assets" / "icons" / f"{icon_name}.ico"
         def apply_native_icon():
             if not icon.is_file():
                 return
@@ -1018,7 +1019,8 @@ def _run_native_manager_window(url: str = DEFAULT_MANAGER_URL) -> int:
     window = QMainWindow()
     window.setWindowTitle(title)
     window.resize(1440, 940)
-    icon = Path(__file__).resolve().parents[1] / "assets" / "monkey_multiplayer_icon.png"
+    icon_name = "monkey_emulator" if icon_variant == "monkey_emulator" else "monkey_multiplayer"
+    icon = Path(__file__).resolve().parents[1] / "assets" / "icons" / f"{icon_name}.png"
     if icon.is_file():
         app.setWindowIcon(QIcon(str(icon)))
         window.setWindowIcon(QIcon(str(icon)))
@@ -1034,6 +1036,7 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="Monkey MultiPlayer")
     parser.add_argument("--instance-id", help="Open a specific Ant Legion nest in the portrait player.")
     parser.add_argument("--url", default=DEFAULT_MANAGER_URL, help="Local MultiPlayer dashboard URL.")
+    parser.add_argument("--icon", choices=("monkey_multiplayer", "monkey_emulator"), default="monkey_multiplayer", help="Native window identity icon.")
     args = parser.parse_args(argv)
     if args.instance_id:
         # Keep the original portrait ADB player and its own native title bar.
@@ -1045,7 +1048,7 @@ def main(argv=None) -> int:
 
     owned_server = _ensure_local_api()
     try:
-        return _run_native_manager_window(args.url)
+        return _run_native_manager_window(args.url, args.icon)
     finally:
         # An engine already owned by MonkeyBot Desktop is never stopped here.
         if owned_server is not None and owned_server.poll() is None:

@@ -6,8 +6,9 @@
 <meta name="theme-color" content="#090812">
 <title>Monkey MultiPlayer · Instance Command</title>
 <style>
-:root{color-scheme:dark;--bg:#080a12;--panel:rgba(18,20,34,.88);--panel2:#15172a;--line:rgba(139,92,246,.26);--violet:#8b5cf6;--cyan:#06b6d4;--text:#f4f6ff;--muted:#9aa4bd;--good:#7dd3fc;--warn:#fbbf24;--bad:#fb7185;--shadow:0 24px 70px rgba(0,0,0,.38)}
-*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:radial-gradient(ellipse at 12% -10%,rgba(139,92,246,.2),transparent 38%),radial-gradient(ellipse at 95% 10%,rgba(6,182,212,.13),transparent 34%),var(--bg);color:var(--text);font:14px/1.5 "Segoe UI",Inter,system-ui,sans-serif}
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap');
+:root{color-scheme:dark;--bg:#090b10;--panel:rgba(15,19,28,.96);--panel2:#0f131c;--line:rgba(139,92,246,.26);--violet:#8b5cf6;--cyan:#06b6d4;--text:#f4f6ff;--muted:#9aa4bd;--good:#7dd3fc;--warn:#fbbf24;--bad:#fb7185;--shadow:0 24px 70px rgba(0,0,0,.38)}
+*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:radial-gradient(ellipse at 12% -10%,rgba(139,92,246,.2),transparent 38%),radial-gradient(ellipse at 95% 10%,rgba(6,182,212,.13),transparent 34%),var(--bg);color:var(--text);font:14px/1.5 Inter,"Plus Jakarta Sans",system-ui,sans-serif}
 button,input,select{font:inherit}button{border:1px solid var(--line);border-radius:10px;background:#191a31;color:var(--text);padding:9px 13px;font-weight:750;cursor:pointer;transition:.16s ease}button:hover{border-color:var(--cyan);filter:brightness(1.12)}button:disabled{opacity:.45;cursor:not-allowed}button.primary{background:linear-gradient(110deg,#7c3aed,#2563eb);border-color:#8b5cf6;box-shadow:0 7px 24px rgba(139,92,246,.2)}button.cyan{background:rgba(6,182,212,.12);border-color:rgba(6,182,212,.42);color:#a5f3fc}button.danger{background:rgba(251,113,133,.08);border-color:rgba(251,113,133,.32);color:#fecdd3}
 input,select{min-width:0;background:#0d1020;border:1px solid #34324f;border-radius:9px;padding:9px 11px;color:var(--text);outline:none}input:focus,select:focus{border-color:var(--cyan);box-shadow:0 0 0 3px rgba(6,182,212,.1)}
 .top{height:76px;padding:0 26px;display:flex;align-items:center;justify-content:space-between;gap:16px;border-bottom:1px solid rgba(139,92,246,.2);background:rgba(8,10,18,.82);backdrop-filter:blur(18px);position:sticky;top:0;z-index:5}
@@ -20,13 +21,39 @@ main{max-width:1700px;margin:0 auto;padding:24px}.hero{display:grid;grid-templat
 .panel{overflow:hidden}.panel-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:15px 17px;border-bottom:1px solid rgba(148,163,184,.13)}.panel-head h3{font-size:14px;margin:0}.panel-head p{font-size:10px;color:var(--muted);margin:3px 0 0}.toolbar{padding:13px 16px;display:grid;grid-template-columns:minmax(190px,1fr) 190px 190px auto auto auto;gap:8px;border-bottom:1px solid rgba(148,163,184,.1)}.list{display:grid;gap:9px;padding:13px 16px}.instance{display:grid;grid-template-columns:minmax(180px,1fr) 150px auto;align-items:center;gap:15px;border:1px solid rgba(148,163,184,.13);border-radius:12px;background:rgba(9,12,22,.65);padding:12px 14px;min-width:0}.name{display:flex;align-items:center;gap:10px;min-width:0}.state{width:9px;height:9px;flex:none;border-radius:50%;background:#64748b}.state.running{background:var(--cyan);box-shadow:0 0 14px rgba(6,182,212,.7)}.name b{display:block;font-size:12px;overflow-wrap:anywhere}.name small{display:block;color:var(--muted);font-size:9px}.meta{font-size:10px;color:var(--muted)}.meta b{color:#dbeafe}.actions{display:flex;justify-content:flex-end;gap:6px;flex-wrap:wrap}.actions button{font-size:10px;padding:7px 9px}.fleet-controls{padding:12px 16px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;border-bottom:1px solid rgba(148,163,184,.1)}.fleet-controls button{font-size:10px;padding:8px 10px}.auto-manage{display:inline-flex;align-items:center;gap:7px;margin-left:auto;color:#c4b5fd;font-size:10px;font-weight:850}.auto-manage input{accent-color:var(--cyan);width:15px;height:15px}.sources-panel{margin-top:15px}.source-list{display:grid;gap:8px;padding:12px 16px}.source-row{display:grid;grid-template-columns:minmax(180px,1fr) minmax(130px,.7fr) minmax(180px,1fr);gap:12px;padding:10px 12px;background:rgba(9,12,22,.65);border:1px solid rgba(148,163,184,.13);border-radius:10px;font-size:10px;min-width:0}.source-row b{color:#dbeafe}.source-row small{color:var(--muted)}.empty{padding:35px 15px;text-align:center;color:var(--muted);font-size:12px}.notice{margin:12px 0 0;padding:10px 12px;border:1px solid rgba(6,182,212,.25);border-radius:10px;background:rgba(6,182,212,.07);color:#bae6fd;font-size:11px}.notice.error{border-color:rgba(251,113,133,.3);background:rgba(251,113,133,.08);color:#fecdd3}.footer{padding:12px 2px;color:#64748b;font-size:9px;text-align:right}
 @media(max-width:1000px){.hero{grid-template-columns:1fr}.toolbar{grid-template-columns:1fr 1fr 1fr}.instance{grid-template-columns:1fr auto}.meta{grid-column:1}.actions{grid-column:1/-1;justify-content:flex-start}.source-row{grid-template-columns:1fr 1fr}}
 @media(max-width:650px){.top{height:auto;min-height:68px;padding:12px 14px;align-items:flex-start}.top-actions .connection{display:none}.brand h1{font-size:15px}.top-actions button{padding:8px;font-size:10px}main{padding:13px}.hero-main{padding:19px}.hero-side{padding:15px}.kpis{gap:6px}.kpi{padding:9px}.kpi b{font-size:20px}.toolbar{grid-template-columns:1fr 1fr}.toolbar input{grid-column:1/-1}.instance{grid-template-columns:1fr}.meta{grid-column:auto}.actions{grid-column:auto}.auto-manage{margin-left:0}.source-row{grid-template-columns:1fr;gap:4px}}
+#quickActionsModal{position:fixed;inset:0;z-index:10000;display:none;place-items:start center;padding:9vh 14px;background:rgba(2,5,10,.8);backdrop-filter:blur(13px)}
+#quickActionsModal.is-open{display:grid}
+.quick-actions-panel{width:min(720px,100%);max-height:84vh;overflow:auto;border:1px solid rgba(245,197,66,.35);border-radius:18px;background:linear-gradient(150deg,#0f131c,#090b10);color:#f8fafc;box-shadow:0 30px 90px #000b}
+.quick-actions-header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 18px;border-bottom:1px solid rgba(148,163,184,.16)}
+.quick-actions-header strong{color:#f5c542;font:800 13px Inter,sans-serif;letter-spacing:.09em;text-transform:uppercase}
+.quick-actions-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;padding:14px}
+.quick-actions-grid button{display:grid;gap:4px;text-align:left;min-height:58px;background:#151b26;color:#f8fafc;border:1px solid rgba(245,197,66,.2)}
+.quick-actions-grid button:hover{border-color:#06b6d4}
+.quick-actions-grid small{color:#94a3b8;font:10px Inter,sans-serif}
+@media(max-width:600px){.quick-actions-grid{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
 <header class="top">
  <div class="brand"><div class="mark">🐒</div><div><small>ANT LEGION · LOCAL COMMAND</small><h1>Monkey MultiPlayer</h1><p>Instance manager / native desktop control</p></div></div>
- <div class="top-actions"><span class="connection"><i class="dot" id="dot"></i><span id="connection">CONNECTING</span></span><button class="cyan" id="refresh">Refresh</button></div>
+ <div class="top-actions"><span class="tag goldtag">VISION 5.0</span><button class="cyan" id="quickActions" type="button">⌘ Quick actions</button><span class="connection"><i class="dot" id="dot"></i><span id="connection">CONNECTING</span></span><button class="cyan" id="refresh">Refresh</button></div>
 </header>
+<div id="quickActionsModal" aria-hidden="true"><section class="quick-actions-panel" role="dialog" aria-modal="true" aria-label="Quick actions" data-testid="quick-actions-dialog">
+ <div class="quick-actions-header"><strong>Ant Legion Universe · Quick actions</strong><button id="closeQuickActions" type="button">Close ×</button></div>
+ <div class="quick-actions-grid">
+  <button type="button" data-quick-action="start-all-farms"><b>Start All Farms</b><small>Start eligible managed guest and farm queues</small></button>
+  <button type="button" data-quick-action="stop-all-farms"><b>Stop All Farms</b><small>Stop managed guest/farm queues safely</small></button>
+  <button type="button" data-quick-action="open-multiplayer"><b>Open Monkey MultiPlayer</b><small>Already open — refresh this command deck</small></button>
+  <button type="button" data-quick-action="auto-setup-emulator"><b>1-Click Auto-Setup Monkey Emulator</b><small>Verified QEMU + Android setup</small></button>
+  <button type="button" data-quick-action="scan-pc-emulators"><b>Scan PC Emulators</b><small>Discover local LDPlayer and ADB hosts</small></button>
+  <button type="button" data-quick-action="sync-ant-legion-apk"><b>Sync Ant Legion APK</b><small>Extract and sync from local ADB source</small></button>
+  <button type="button" data-quick-action="open-whats-new"><b>Open What's New</b><small>Open MonkeyBot release notes</small></button>
+  <button type="button" data-quick-action="switch-accountmaster"><b>Switch Universe · AccountMaster</b><small>Open the Universe portal</small></button>
+  <button type="button" data-quick-action="switch-ant-meta"><b>Switch Universe · Ant META</b><small>Open the Ant META portal</small></button>
+  <button type="button" data-quick-action="switch-monkeybot"><b>Switch Universe · MonkeyBot</b><small>Open MonkeyBot Desktop</small></button>
+  <button type="button" data-quick-action="switch-monkey-emulator"><b>Switch Universe · Monkey Emulator</b><small>Open the emulator manager</small></button>
+ </div><div id="quickActionsStatus" class="notice" role="status">Local commands are ready.</div>
+</section></div>
 <main>
  <section class="hero">
   <div class="hero-main"><span class="kicker">CYBER VIOLET · NEON CYAN</span><h2>One command deck.<br><em>Every Ant Legion nest.</em></h2><p>Manage isolated Android guests, open portrait controls, preserve instance data and extract Ant Legion from a connected local emulator. Native OS window controls remain available.</p></div>
@@ -44,9 +71,10 @@ main{max-width:1700px;margin:0 auto;padding:24px}.hero{display:grid;grid-templat
    <button class="cyan" id="discover">Discover &amp; Link Host Emulators</button>
    <button class="primary" id="startAll">Start All Farms</button>
    <button class="danger" id="stopAll">Stop All</button>
-   <button id="ecoAll">Eco Mode All · 15 FPS</button>
-   <button id="arrange">Auto-Arrange Portrait Windows</button>
-   <label class="auto-manage"><input id="autoManage" type="checkbox"> Auto-Manage game updates</label>
+   <button id="ecoAll">Eco Mode (15 FPS)</button>
+   <button id="arrange">Auto-Arrange Windows</button>
+   <button id="syncApk" class="cyan">Auto-Sync Ant Legion APK</button>
+   <label class="auto-manage"><input id="autoManage" type="checkbox"> Auto-Manage Nests</label>
   </div>
   <div class="list" id="list"><div class="empty">Connecting to the local MonkeyBot engine…</div></div>
  </section>
@@ -61,7 +89,7 @@ main{max-width:1700px;margin:0 auto;padding:24px}.hero{display:grid;grid-templat
 (function(){
  'use strict';
  const $=id=>document.getElementById(id);
- let token='',instances=[],hostInstances=[],groups=['Mains','New Farms','Events'],busy=false;
+ let token='',instances=[],hostInstances=[],groups=['Mains','New Farms','Events'],busy=false;let autoManageTimer=null;
  const base=window.location.origin;
  function say(message,error){$('notice').textContent=message;$('notice').classList.toggle('error',!!error)}
  function escapeHtml(value){return String(value==null?'':value).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]))}
@@ -100,14 +128,33 @@ main{max-width:1700px;margin:0 auto;padding:24px}.hero{display:grid;grid-templat
  }
  function render(){
   const q=$('search').value.trim().toLowerCase(),group=$('group').value,sort=$('sort').value;
-  let rows=instances.filter(item=>(!q||[item.name,item.id,item.group,item.adb_port].some(v=>String(v??'').toLowerCase().includes(q)))&&(group==='All Groups'||(item.group||'Mains')===group));
-  rows.sort((a,b)=>String(sort==='status'?(a.state_label||a.state||'') : sort==='group'?(a.group||'Mains'):(a.name||'')).localeCompare(String(sort==='status'?(b.state_label||b.state||'') : sort==='group'?(b.group||'Mains'):(b.name||''))));
+  const managed=instances.map(item=>({...item,_source:'qemu',_group:item.group||'Mains'}));
+  const external=hostInstances.map(item=>({...item,_source:'host',_group:item.group||'External'}));
+  let rows=[...managed,...external].filter(item=>
+   (!q||[item.name,item.id,item.group,item.adb_port,item.endpoint,item.provider].some(v=>String(v??'').toLowerCase().includes(q)))
+   &&(group==='All Groups'||item._group===group)
+  );
+  rows.sort((a,b)=>String(sort==='status'?(a.state_label||a.emulator_state||a.status||'') : sort==='group'?a._group:(a.name||''))
+   .localeCompare(String(sort==='status'?(b.state_label||b.emulator_state||b.status||'') : sort==='group'?b._group:(b.name||''))));
   $('list').innerHTML=rows.length?rows.map(item=>{
-   const running=!!item.running,status=item.state_label||(running?(item.game_foreground_verified?'Ant Legion Active':'Running'):'Stopped');
-   return '<article class="instance"><div class="name"><i class="state '+(running?'running':'')+'"></i><div><b>'+escapeHtml(item.name||item.id)+'</b><small>'+escapeHtml(item.id)+' · ADB '+escapeHtml(item.adb_port??'—')+'</small></div></div><div class="meta">GROUP <b>'+escapeHtml(item.group||'Mains')+'</b><br>RAM <b>'+escapeHtml(item.ram_mb??'—')+'</b> MB · '+escapeHtml(status)+'</div><div class="actions">'+(running?'<button class="danger" data-action="stop" data-id="'+escapeHtml(item.id)+'">Stop</button>':'<button class="primary" data-action="start" data-id="'+escapeHtml(item.id)+'">Start</button>')+'<button class="cyan" data-action="player" data-id="'+escapeHtml(item.id)+'">Open Portrait</button><button data-action="clone" data-id="'+escapeHtml(item.id)+'">Clone</button></div></article>';
-  }).join(''):'<div class="empty">'+(instances.length?'No nests match this filter.':'No Android guests yet. Create a nest or run Auto-Setup.')+'</div>';
-  $('total').textContent=instances.length;$('running').textContent=instances.filter(x=>x.running).length;$('active').textContent=instances.filter(x=>x.running&&x.game_foreground_verified).length;
+   if(item._source==='qemu'){
+    const running=!!item.running,status=item.state_label||(running?(item.game_foreground_verified?'Ant Legion Active':'Running'):'Stopped');
+    return '<article class="instance" data-instance-source="qemu"><div class="name"><i class="state '+(running?'running':'')+'"></i><div><b>'+escapeHtml(item.name||item.id)+'</b><small>MonkeyEmu · '+escapeHtml(item.id)+' · ADB '+escapeHtml(item.adb_port??'—')+'</small></div></div><div class="meta">GROUP <b>'+escapeHtml(item._group)+'</b><br>RAM <b>'+escapeHtml(item.ram_mb??'—')+'</b> MB · '+escapeHtml(status)+'</div><div class="actions">'+(running?'<button class="danger" data-action="stop" data-id="'+escapeHtml(item.id)+'">Stop</button>':'<button class="primary" data-action="start" data-id="'+escapeHtml(item.id)+'">Start</button>')+'<button class="cyan" data-action="player" data-id="'+escapeHtml(item.id)+'">Open Portrait</button><button data-action="clone" data-id="'+escapeHtml(item.id)+'">Clone</button></div></article>';
+   }
+   const provider=String(item.provider||item.emulator_engine||'ADB');
+   const isLd=provider.toLowerCase()==='ldplayer';
+   const isOnline=String(item.status||'').toLowerCase()==='online'||String(item.emulator_state||'').toLowerCase()==='running';
+   const botEnabled=Boolean(item.bot_enabled);
+   const status=String(item.adb_status||item.emulator_state||item.status||'Discovered');
+   const safeAction=isLd&&isOnline?(botEnabled?'<button class="danger" data-action="stop-bot" data-id="'+escapeHtml(item.id)+'" data-source="host">Stop Farm</button>':'<button class="primary" data-action="start-bot" data-id="'+escapeHtml(item.id)+'" data-source="host">Start Farm</button>'):'<span class="meta">READ-ONLY HOST</span>';
+   return '<article class="instance" data-instance-source="host"><div class="name"><i class="state '+(isOnline?'running':'')+'"></i><div><b>'+escapeHtml(item.name||item.id)+'</b><small>'+escapeHtml(provider)+' · '+escapeHtml(item.id)+' · '+escapeHtml(item.endpoint||('ADB '+(item.adb_port??'—')) )+'</small></div></div><div class="meta">GROUP <b>'+escapeHtml(item._group)+'</b><br>HOST STATUS <b>'+escapeHtml(status)+'</b> · '+(botEnabled?'BOT ENABLED':'BOT IDLE')+'</div><div class="actions">'+safeAction+'</div></article>';
+  }).join(''):'<div class="empty">'+(managed.length||external.length?'No nests match this filter.':'No Android guests yet. Create a nest or run Auto-Setup.')+'</div>';
+  $('total').textContent=managed.length+external.length;
+  $('running').textContent=managed.filter(x=>x.running).length+external.filter(x=>x.status==='online'||x.emulator_state==='running').length;
+  $('active').textContent=managed.filter(x=>x.running&&x.game_foreground_verified).length;
   const current=$('group').value;
+  const options=['Mains','New Farms','Events',...external.map(x=>x.group||'External')];
+  groups=[...new Set(groups.concat(options))];
   $('group').innerHTML='<option value="All Groups">All Groups</option>'+groups.map(x=>'<option value="'+escapeHtml(x)+'">'+escapeHtml(x)+'</option>').join('');
   $('group').value=groups.includes(current)?current:'All Groups';
  }
@@ -118,12 +165,15 @@ main{max-width:1700px;margin:0 auto;padding:24px}.hero{display:grid;grid-templat
     raw('api/monkey-emulator/status').catch(()=>({})),
     raw('api/instances').catch(()=>[])
    ]);
-   instances=data.instances||[];groups=data.groups||groups;hostInstances=Array.isArray(hostRows)?hostRows:[];
+   instances=data.instances||[];groups=data.groups||groups;
+   const qemuIds=new Set(instances.map(item=>String(item.id)));
+   hostInstances=(Array.isArray(hostRows)?hostRows:[]).filter(item=>!qemuIds.has(String(item.id))&&!String(item.provider||'').toLowerCase().includes('(retired)')&&String(item.provider||item.emulator_engine||'').toLowerCase()!=='monkeyemu');
    const updater=status.ant_legion_update_settings||{};
-   $('autoManage').checked=!!updater.auto_update_enabled;
+   if(document.activeElement!==$('autoManage'))$('autoManage').checked=localStorage.getItem('monkey-multiplayer-auto-manage-nests')==='true'||Boolean(updater.auto_update_enabled);
    $('dot').style.background='var(--cyan)';$('connection').textContent='LOCAL ENGINE CONNECTED';
    render();renderHostSources();
-   say('Connected · '+instances.length+' managed MonkeyEmu nest(s) · '+hostInstances.length+' discovered host source(s).');
+   const allKnown=instances.length+hostInstances.length;
+   say('Connected · '+allKnown+' local nest(s) · '+instances.length+' managed MonkeyEmu guest(s) · '+hostInstances.length+' external host/ADB source(s).');
   }catch(error){$('dot').style.background='var(--bad)';$('connection').textContent='ENGINE ERROR';say(error.message,true)}
  }
  async function discoverHost(){
@@ -161,21 +211,31 @@ main{max-width:1700px;margin:0 auto;padding:24px}.hero{display:grid;grid-templat
   say('Host discovery complete · '+result.discovered+' devices linked ('+result.running+' running, '+result.stopped+' stopped). Third-party hosts remain read-only here.');
  }));
  $('startAll').addEventListener('click',()=>{
-  const targets=instances.filter(item=>!item.running);
-  if(!targets.length){say('Every managed nest is already running.');return}
-  if(!window.confirm('Start '+targets.length+' stopped Monkey Emulator nest(s)? Two guests will be started at a time.'))return;
-  action('Starting all managed farms',()=>runBatch('Start All Farms',targets,item=>request('api/monkey-emulator/start',{instance_id:item.id,boot_timeout:300})));
+  const targets=[
+   ...instances.filter(item=>!item.running).map(item=>({...item,_target:'qemu'})),
+   ...hostInstances.filter(item=>String(item.provider||'')==='LDPlayer'&&item.status==='online'&&!item.bot_enabled).map(item=>({...item,_target:'ldplayer'}))
+  ];
+  if(!targets.length){say('No stopped managed QEMU guests or eligible online LDPlayer farm queues were found.');return}
+  if(!window.confirm('Start '+targets.length+' eligible local managed farm target(s)? Two actions will run at a time.'))return;
+  action('Starting all eligible farms',()=>runBatch('Start All Farms',targets,item=>item._target==='qemu'
+   ?request('api/monkey-emulator/start',{instance_id:item.id,boot_timeout:300})
+   :request('api/instances/'+encodeURIComponent(item.id)+'/start-bot',undefined,'POST')));
  });
  $('stopAll').addEventListener('click',()=>{
-  const targets=instances.filter(item=>item.running);
-  if(!targets.length){say('No managed nests are currently running.');return}
-  if(!window.confirm('Stop all '+targets.length+' running Monkey Emulator nest(s)?'))return;
-  action('Stopping all managed farms',()=>runBatch('Stop All',targets,item=>request('api/monkey-emulator/stop',{instance_id:item.id})));
+  const targets=[
+   ...instances.filter(item=>item.running).map(item=>({...item,_target:'qemu'})),
+   ...hostInstances.filter(item=>String(item.provider||'')==='LDPlayer'&&item.status==='online'&&item.bot_enabled).map(item=>({...item,_target:'ldplayer'}))
+  ];
+  if(!targets.length){say('No running managed nests or active LDPlayer farm queues were found.');return}
+  if(!window.confirm('Stop All on '+targets.length+' eligible managed target(s)? External emulator windows will remain open.'))return;
+  action('Stopping all eligible farms',()=>runBatch('Stop All',targets,item=>item._target==='qemu'
+   ?request('api/monkey-emulator/stop',{instance_id:item.id})
+   :request('api/instances/'+encodeURIComponent(item.id)+'/stop-bot',undefined,'POST')));
  });
  $('ecoAll').addEventListener('click',()=>{
   const targets=instances.filter(item=>item.id);
   if(!targets.length){say('No managed nests are available for Eco Mode.');return}
-  action('Applying Eco Mode at 15 FPS',()=>runBatch('Eco Mode All · 15 FPS',targets,item=>request('api/monkey-emulator/instance/'+encodeURIComponent(item.id)+'/settings',{eco_mode:true,eco_fps:15})));
+  action('Applying Eco Mode at 15 FPS',()=>runBatch('Eco Mode (15 FPS)',targets,item=>request('api/monkey-emulator/instance/'+encodeURIComponent(item.id)+'/settings',{eco_mode:true,eco_fps:15})));
  });
  $('arrange').addEventListener('click',()=>action('Arranging portrait windows',async()=>{
   const result=await request('api/monkey-emulator/arrange-windows',{});
@@ -184,7 +244,37 @@ main{max-width:1700px;margin:0 auto;padding:24px}.hero{display:grid;grid-templat
  }));
  $('autoManage').addEventListener('change',event=>{
   const enabled=!!event.target.checked;
-  action(enabled?'Enabling Auto-Manage updates':'Disabling Auto-Manage updates',()=>request('api/monkey-emulator/sync-game-update',{auto_update_enabled:enabled,apply:false,vision_check:false}));
+  try{localStorage.setItem('monkey-multiplayer-auto-manage-nests',String(enabled))}catch(_){}
+  action(enabled?'Enabling Auto-Manage Nests':'Disabling Auto-Manage Nests',async()=>{
+   await request('api/monkey-emulator/sync-game-update',{auto_update_enabled:enabled,apply:false,vision_check:false});
+   if(enabled){const result=await discoverHost();say('Auto-Manage Nests enabled · '+result.discovered+' local host source(s) discovered.')}
+  });
+ });
+ $('syncApk').addEventListener('click',()=>action('Auto-Sync Ant Legion APK',async()=>{
+  const extracted=await request('api/monkey-emulator/extract-local-apk',{install:true});
+  const update=await request('api/monkey-emulator/sync-game-update',{apply:true,vision_check:false});
+  say((extracted.message||'Local Ant Legion package extracted.')+' '+(update.message||update.update_status||'Update sync checked.'));
+ }));
+ const showQuickActions=()=>{$('quickActionsModal').classList.add('is-open');$('quickActionsModal').setAttribute('aria-hidden','false')};
+ const hideQuickActions=()=>{$('quickActionsModal').classList.remove('is-open');$('quickActionsModal').setAttribute('aria-hidden','true')};
+ $('quickActions').addEventListener('click',showQuickActions);
+ $('closeQuickActions').addEventListener('click',hideQuickActions);
+ $('quickActionsModal').addEventListener('click',event=>{if(event.target===$('quickActionsModal'))hideQuickActions()});
+ document.addEventListener('keydown',event=>{if((event.ctrlKey||event.metaKey)&&String(event.key).toLowerCase()==='k'){event.preventDefault();showQuickActions()}if(event.key==='Escape')hideQuickActions()});
+ $('quickActionsModal').addEventListener('click',async event=>{
+  const button=event.target.closest('[data-quick-action]');if(!button)return;
+  const actionName=button.dataset.quickAction,status=$('quickActionsStatus');
+  try{
+   if(actionName==='start-all-farms'){$('startAll').click();return}
+   if(actionName==='stop-all-farms'){$('stopAll').click();return}
+   if(actionName==='open-multiplayer'){await refresh();status.textContent='Monkey MultiPlayer is already open. Fleet inventory refreshed.';return}
+   if(actionName==='auto-setup-emulator'){$('autoSetup').click();return}
+   if(actionName==='scan-pc-emulators'){$('discover').click();return}
+   if(actionName==='sync-ant-legion-apk'){$('syncApk').click();return}
+   if(actionName==='open-whats-new'){window.open('http://localhost:8000/','_blank','noopener,noreferrer');status.textContent='Opened MonkeyBot Desktop. Use its What’s New control.';return}
+   const urls={'switch-accountmaster':'https://accountmaster.pages.dev/','switch-ant-meta':'https://accountmaster.pages.dev/ant-meta/index.html','switch-monkeybot':'http://localhost:8000/','switch-monkey-emulator':'http://localhost:8000/?view=multiplayer'};
+   if(urls[actionName]){window.open(urls[actionName],'_blank','noopener,noreferrer');status.textContent='Opened '+actionName.replace('switch-','')+'.'}
+  }catch(error){status.textContent=error.message||'Quick Action failed.'}
  });
  $('create').addEventListener('click',()=>{const name=prompt('New Ant Legion nest name:');if(!name||!name.trim())return;const used=new Set(instances.map(x=>Number(x.adb_port)).filter(Number.isFinite));let port=5555;while(used.has(port)&&port<65535)port++;action('Creating '+name.trim(),()=>request('api/monkey-emulator/create',{name:name.trim(),adb_port:port,display:'auto'}))});
  $('newGroup').addEventListener('click',()=>{const name=prompt('New instance group name:');if(name&&name.trim())action('Creating group',()=>request('api/monkey-emulator/groups',{name:name.trim()}))});
@@ -238,23 +328,27 @@ main{max-width:1700px;margin:0 auto;padding:24px}.hero{display:grid;grid-templat
  $('search').addEventListener('input',render);$('group').addEventListener('change',render);$('sort').addEventListener('change',render);
  $('list').addEventListener('click',event=>{
   const button=event.target.closest('button[data-action]');if(!button)return;
-  const id=button.dataset.id,entry=instances.find(x=>String(x.id)===id);if(!entry)return;
-  const actionName=button.dataset.action;
-  action(actionName==='player'?'Opening portrait player':actionName==='start'?'Starting '+entry.name:actionName==='stop'?'Stopping '+entry.name:'Cloning '+entry.name,async()=>{
+  const id=button.dataset.id,actionName=button.dataset.action;
+  const entry=button.dataset.source==='host'?hostInstances.find(x=>String(x.id)===id):instances.find(x=>String(x.id)===id);
+  if(!entry)return;
+  action(actionName==='player'?'Opening portrait player':actionName==='start'?'Starting '+entry.name:actionName==='stop'?'Stopping '+entry.name:actionName==='start-bot'?'Starting farm queue for '+entry.name:actionName==='stop-bot'?'Stopping farm queue for '+entry.name:'Cloning '+entry.name,async()=>{
    if(actionName==='player')return request('api/monkey-emulator/open-player',{instance_id:id});
    if(actionName==='start')return request('api/monkey-emulator/start',{instance_id:id,boot_timeout:300});
    if(actionName==='stop')return request('api/monkey-emulator/stop',{instance_id:id});
+   if(actionName==='start-bot')return request('api/instances/'+encodeURIComponent(id)+'/start-bot',undefined,'POST');
+   if(actionName==='stop-bot')return request('api/instances/'+encodeURIComponent(id)+'/stop-bot',undefined,'POST');
    if(actionName==='clone'){const name=prompt('Name for cloned nest:',entry.name+' Clone');if(!name)return;const used=new Set(instances.map(x=>Number(x.adb_port)).filter(Number.isFinite));let port=5555;while(used.has(port)&&port<65535)port++;return request('api/monkey-emulator/clone',{instance_id:id,name:name.trim(),adb_port:port})}
   });
  });
  // Auto-Manage's server-side updater runs independently of this window. While
  // the command deck is open, periodically refresh the read-only host inventory.
- window.setInterval(()=>{
+ autoManageTimer=window.setInterval(()=>{
   if(!$('autoManage').checked||document.hidden||busy)return;
-  discoverHost().then(result=>{
-   say('Auto-discovery linked '+result.discovered+' host source(s); game-update checks remain server-managed.');
+  discoverHost().then(async result=>{
+   await refresh();
+   say('Auto-Manage Nests · '+result.discovered+' discovered host source(s) · inventory refreshed.');
   }).catch(error=>say('Auto-discovery retry failed: '+error.message,true));
- },300000);
+ },30000);
  connect().then(async()=>{try{const result=await discoverHost();say('Initial host discovery linked '+result.discovered+' device(s).');}catch(error){say('Host discovery is unavailable: '+error.message,true)}await refresh()}).catch(error=>{say(error.message,true);$('connection').textContent='NOT CONNECTED';$('dot').style.background='var(--bad)'});
 })();
 </script>

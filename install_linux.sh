@@ -1,98 +1,92 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
-ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd -- "$(dirname -- "\${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 if ! command -v apt-get >/dev/null 2>&1; then
   echo "This installer supports Debian/Ubuntu Linux, including ChromeOS Crostini." >&2
   exit 1
 fi
-if [[ "${EUID}" -eq 0 ]]; then SUDO=(); else SUDO=(sudo); fi
-echo "[MonkeyBot] Installing Linux system dependencies…"
-"${SUDO[@]}" apt-get update
-"${SUDO[@]}" apt-get install -y tesseract-ocr adb psmisc python3-venv python3-tk python3-dev python3-pil hicolor-icon-theme build-essential pkg-config
-echo "[MonkeyBot] Creating/updating the Python virtual environment…"
+if [[ "\${EUID}" -eq 0 ]]; then SUDO=(); else SUDO=(sudo); fi
+
+echo "[Ant Legion Universe] Installing Linux system dependencies…"
+"\${SUDO[@]}" apt-get update
+"\${SUDO[@]}" apt-get install -y tesseract-ocr adb psmisc python3-venv python3-tk python3-dev python3-pil hicolor-icon-theme build-essential pkg-config desktop-file-utils
+echo "[Ant Legion Universe] Creating/updating the Python virtual environment…"
 python3 -m venv --system-site-packages .venv
 .venv/bin/python -m pip install --upgrade pip wheel
 .venv/bin/python -m pip install -r requirements-dev.txt fastapi "uvicorn[standard]" httpx pillow pytesseract PyQt6-WebEngine
-echo "[MonkeyBot] Verifying the complete FastAPI application imports cleanly…"
+
+echo "[Ant Legion Universe] Generating the four native desktop icons…"
+.venv/bin/python "$ROOT/scripts/generate_universe_icons.py"
 PYTHONPATH="$ROOT" .venv/bin/python -c "import app.main; print('MonkeyBot FastAPI import: OK')"
-python3 "$ROOT/scripts/generate_monkeybot_icon.py"
-.venv/bin/python -m app.multiplayer_icon
-ICON_SOURCE="$ROOT/assets/monkeybot_icon.png"
-ICON_HICOLOR="$HOME/.local/share/icons/hicolor/256x256/apps/monkeybot.png"
-ICON_LOCAL="$HOME/.local/share/icons/monkeybot.png"
-if [[ -f "$ICON_SOURCE" ]]; then
-  mkdir -p "$(dirname "$ICON_HICOLOR")" "$(dirname "$ICON_LOCAL")"
-  if [[ ! -f "$HOME/.local/share/icons/hicolor/index.theme" ]]; then
-    cat > "$HOME/.local/share/icons/hicolor/index.theme" <<'THEME'
-[Icon Theme]
-Name=Hicolor
-Comment=Fallback icon theme
-Directories=256x256/apps
-[256x256/apps]
-Size=256
-Context=Applications
-Type=Fixed
-THEME
-  fi
-  install -m 0644 "$ICON_SOURCE" "$ICON_HICOLOR"
-  install -m 0644 "$ICON_SOURCE" "$ICON_LOCAL"
-  if command -v gtk-update-icon-cache >/dev/null 2>&1; then
-    gtk-update-icon-cache -f "$HOME/.local/share/icons/hicolor" >/dev/null 2>&1 || true
-  fi
-else
-  echo "[MonkeyBot] Warning: assets/monkeybot_icon.png is missing." >&2
-fi
-if command -v update-desktop-database >/dev/null 2>&1; then
-  update-desktop-database "$HOME/.local/share/applications" >/dev/null 2>&1 || true
-fi
-chmod +x Create-MonkeyBot-Desktop.sh
-./Create-MonkeyBot-Desktop.sh
 
-# Install the separate four-Universe native desktop application.
-chmod +x Create-Ant-Legion-Universe-Desktop.sh
-./Create-Ant-Legion-Universe-Desktop.sh
+ICON_ROOT="$ROOT/assets/icons"
+for name in ant_legion_universe monkeybot_desktop monkey_multiplayer monkey_emulator; do
+  test -s "$ICON_ROOT/$name.png"
+  test -s "$ICON_ROOT/$name.ico"
+done
 
-# Register Monkey MultiPlayer as its own application in the desktop launcher.
 APP_DIR="$HOME/.local/share/applications"
-mkdir -p "$APP_DIR"
-cat > "$APP_DIR/monkey-multiplayer.desktop" <<DESKTOP
+ICON_THEME="$HOME/.local/share/icons/hicolor"
+DESKTOP_DIR="$HOME/Desktop"
+if command -v xdg-user-dir >/dev/null 2>&1; then
+  configured_desktop="$(xdg-user-dir DESKTOP 2>/dev/null || true)"
+  if [[ -n "$configured_desktop" ]]; then DESKTOP_DIR="$configured_desktop"; fi
+fi
+mkdir -p "$APP_DIR" "$DESKTOP_DIR" \
+  "$ICON_THEME/256x256/apps" "$ICON_THEME/512x512/apps"
+
+for name in ant_legion_universe monkeybot_desktop monkey_multiplayer monkey_emulator; do
+  install -m 0644 "$ICON_ROOT/$name.png" "$ICON_THEME/256x256/apps/$name.png"
+  install -m 0644 "$ICON_ROOT/$name.png" "$ICON_THEME/512x512/apps/$name.png"
+done
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+  gtk-update-icon-cache -f "$ICON_THEME" >/dev/null 2>&1 || true
+fi
+
+write_desktop_entry() {
+  local file="$1" name="$2" comment="$3" module="$4" icon="$5" extra_args="\${6:-}"
+  local target="$APP_DIR/$file"
+  rm -f "$target" "$DESKTOP_DIR/$name.desktop"
+  cat > "$target" <<DESKTOP
 [Desktop Entry]
 Version=1.0
 Type=Application
-Name=Monkey MultiPlayer
-GenericName=Android Instance Manager
-Comment=Manage Ant Legion Android nests with Monkey Emulator
-Exec="$ROOT/.venv/bin/python" -m app.multiplayer_launcher
+Name=$name
+GenericName=$name
+Comment=$comment
+Exec="$ROOT/.venv/bin/python" -m $module $extra_args
 Path=$ROOT
-Icon=$ROOT/assets/monkey_multiplayer_icon.png
+Icon=$ICON_ROOT/$icon.png
 Terminal=false
 Categories=Game;Utility;
 StartupNotify=true
 DESKTOP
-chmod 0644 "$APP_DIR/monkey-multiplayer.desktop"
+  chmod 0644 "$target"
+  cp "$target" "$DESKTOP_DIR/$name.desktop"
+  chmod 0755 "$DESKTOP_DIR/$name.desktop"
+}
 
-# Also place a direct desktop shortcut when a desktop folder is available.
-DESKTOP_DIR="$HOME/Desktop"
-if command -v xdg-user-dir >/dev/null 2>&1; then
-  configured_desktop="$(xdg-user-dir DESKTOP 2>/dev/null || true)"
-  if [ -n "$configured_desktop" ]; then
-    DESKTOP_DIR="$configured_desktop"
-  fi
-fi
-mkdir -p "$DESKTOP_DIR"
-cp "$APP_DIR/monkey-multiplayer.desktop" "$DESKTOP_DIR/Monkey MultiPlayer.desktop"
-chmod 0755 "$DESKTOP_DIR/Monkey MultiPlayer.desktop"
+write_desktop_entry "ant-legion-universe.desktop" "Ant Legion Universe" "Four connected Ant Legion universes" \
+  "app.universe_desktop_launcher" "ant_legion_universe"
+write_desktop_entry "monkeybot-desktop.desktop" "MonkeyBot Desktop" "Local Ant Legion automation and Vision Intelligence 5.0" \
+  "app.linux_desktop_launcher" "monkeybot_desktop"
+write_desktop_entry "monkey-multiplayer.desktop" "Monkey MultiPlayer" "Manage Ant Legion Android instances and farm queues" \
+  "app.multiplayer_launcher" "monkey_multiplayer" "--icon monkey_multiplayer"
+write_desktop_entry "monkey-emulator.desktop" "Monkey Emulator" "Android guest and ADB fleet control" \
+  "app.multiplayer_launcher" "monkey_emulator" "--url http://localhost:8000/?view=multiplayer --icon monkey_emulator"
 
 if command -v desktop-file-validate >/dev/null 2>&1; then
-  desktop-file-validate "$APP_DIR/monkey-multiplayer.desktop"
+  for file in "$APP_DIR/ant-legion-universe.desktop" "$APP_DIR/monkeybot-desktop.desktop" "$APP_DIR/monkey-multiplayer.desktop" "$APP_DIR/monkey-emulator.desktop"; do
+    desktop-file-validate "$file"
+  done
 fi
 if command -v update-desktop-database >/dev/null 2>&1; then
   update-desktop-database "$APP_DIR" >/dev/null 2>&1 || true
 fi
 
 echo
-echo "MonkeyBot Desktop setup complete. Launch it from Desktop or Applications."
-echo "Monkey MultiPlayer shortcut: $APP_DIR/monkey-multiplayer.desktop"
+echo "Ant Legion Universe desktop setup complete."
+echo "Desktop and Applications shortcuts regenerated for all four Universes."
 echo "ADB: $(command -v adb || true)"
 echo "Tesseract: $(command -v tesseract || true)"

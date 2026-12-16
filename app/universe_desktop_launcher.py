@@ -18,7 +18,7 @@ BASE_URL = f"http://{HOST}:{PORT}"
 HEALTH_URL = f"{BASE_URL}/api/health"
 UNIVERSE_URL = os.getenv("ANT_LEGION_UNIVERSE_URL", "https://accountmaster.pages.dev").strip()
 TITLE = "Ant Legion Universe"
-ICON_PNG = ROOT / "assets" / "universe_icon.png"
+ICON_PNG = ROOT / "assets" / "icons" / "ant_legion_universe.png"
 LOG_DIR = Path(os.getenv("LOCALAPPDATA") or Path.home() / ".local" / "share" / "AntLegionUniverse")
 LOG_PATH = LOG_DIR / "universe-desktop.log"
 _server: subprocess.Popen | None = None
@@ -35,7 +35,7 @@ h1{font-size:clamp(25px,5vw,39px);letter-spacing:.08em;margin:12px 0 8px;font-we
 .percent{display:flex;justify-content:space-between;margin:11px 0 24px;font:800 11px ui-monospace,monospace;color:#fcd34d}
 .steps{display:grid;gap:11px;text-align:left;max-width:510px;margin:auto}.step{display:flex;align-items:center;gap:11px;color:#687386;font:700 11px ui-monospace,monospace;letter-spacing:.04em}.dot{width:8px;height:8px;border-radius:50%;background:#374151;box-shadow:0 0 0 4px rgba(255,255,255,.025)}.step.active{color:#fef3c7}.step.active .dot{background:#facc15;box-shadow:0 0 14px #facc15}.step.done{color:#d6a83d}.step.done .dot{background:#d6a83d}
 .credit{margin-top:31px;color:#64748b;font:800 8px ui-monospace,monospace;letter-spacing:.2em}
-</style></head><body><main class="shell"><div class="eyebrow">CO-FOUNDERS • BEARD & MONKEY</div><h1>ANT LEGION UNIVERSE</h1><p class="sub">ALL UNIVERSES • ONE LEGION</p><div class="track"><div class="fill" id="fill"></div></div><div class="percent"><span id="status">INITIALIZING</span><b id="pct">0%</b></div><div class="steps"><div class="step active" id="s1"><i class="dot"></i>Initializing Local Execution Engine...</div><div class="step" id="s2"><i class="dot"></i>Connecting Universe Bridge (localhost:8000)...</div><div class="step" id="s3"><i class="dot"></i>Loading Ant Legion Universe...</div></div><div class="credit">CO-FOUNDERS BEARD / MONKEY</div></main>
+</style></head><body><main class="shell"><div class="eyebrow">CO-FOUNDERS BEARD / MONKEY PRESENT</div><h1>ANT LEGION UNIVERSE</h1><p class="sub">ALL UNIVERSES • ONE LEGION</p><div class="track"><div class="fill" id="fill"></div></div><div class="percent"><span id="status">INITIALIZING</span><b id="pct">0%</b></div><div class="steps"><div class="step active" id="s1"><i class="dot"></i>Initializing Local Execution Engine...</div><div class="step" id="s2"><i class="dot"></i>Connecting Universe Bridge (localhost:8000)...</div><div class="step" id="s3"><i class="dot"></i>Loading Ant Legion Universe...</div></div></main>
 <script>window.setProgress=(n,label)=>{n=Math.max(0,Math.min(100,Number(n)||0));document.getElementById('fill').style.width=n+'%';document.getElementById('pct').textContent=Math.round(n)+'%';if(label)document.getElementById('status').textContent=label.toUpperCase();['s1','s2','s3'].forEach((id,i)=>{let e=document.getElementById(id);e.classList.toggle('active',n<(i+1)*34&&n>=i*34);e.classList.toggle('done',n>=(i+1)*34)})};</script></body></html>"""
 
 
@@ -102,10 +102,12 @@ def _run_windows() -> int:
     def progress_worker():
         start = time.monotonic()
         # Animate immediately; health probing must never hold the splash at 0%.
+        # Keep the shell on a deterministic ~2.5 second schedule. The API health
+        # check never blocks the visual transition or leaves progress at 0%.
         for value, label, delay in (
-            (32, "INITIALIZING LOCAL ENGINE", .28),
-            (66, "CONNECTING UNIVERSE BRIDGE", .42),
-            (90, "LOADING ANT LEGION UNIVERSE", .42),
+            (35, "INITIALIZING LOCAL ENGINE", .35),
+            (70, "CONNECTING UNIVERSE BRIDGE", .55),
+            (100, "LOADING ANT LEGION UNIVERSE", .60),
         ):
             try:
                 window.evaluate_js(f"window.setProgress({value},{label!r})")
@@ -113,8 +115,8 @@ def _run_windows() -> int:
                 logging.exception("Could not update the Windows splash progress.")
                 return
             time.sleep(delay)
-        ready = _health_ready(timeout=12.0)
-        final_label = "UNIVERSE ONLINE" if ready else "PORTAL AVAILABLE — LOCAL ENGINE OFFLINE"
+        ready = _health_ready(timeout=.10)
+        final_label = "UNIVERSE ONLINE" if ready else "PORTAL AVAILABLE — LOCAL ENGINE STARTING"
         try:
             window.evaluate_js(f"window.setProgress(100,{final_label!r})")
             time.sleep(max(0, 2.4 - (time.monotonic() - start)))
@@ -124,7 +126,7 @@ def _run_windows() -> int:
     def on_shown():
         try:
             from .desktop_launcher import _apply_windows_window_icon
-            _apply_windows_window_icon(ROOT / "assets" / "universe_icon.ico")
+            _apply_windows_window_icon(ROOT / "assets" / "icons" / "ant_legion_universe.ico")
         except Exception:
             logging.exception("Could not apply the native Universe icon.")
         threading.Thread(target=progress_worker, name="universe-startup", daemon=True).start()
@@ -160,18 +162,15 @@ def _run_linux() -> int:
         nonlocal progress
         elapsed = time.monotonic() - started
         if elapsed < .45:
-            progress = max(progress, 34)
-            view.page().runJavaScript("window.setProgress(34,'INITIALIZING LOCAL ENGINE')")
+            progress = max(progress, 35)
+            view.page().runJavaScript("window.setProgress(35,'INITIALIZING LOCAL ENGINE')")
         elif elapsed < .95:
-            progress = max(progress, 68)
-            view.page().runJavaScript("window.setProgress(68,'CONNECTING UNIVERSE BRIDGE')")
-        elif elapsed < 1.4:
-            progress = max(progress, 90)
-            view.page().runJavaScript("window.setProgress(90,'LOADING ANT LEGION UNIVERSE')")
+            progress = max(progress, 70)
+            view.page().runJavaScript("window.setProgress(70,'CONNECTING UNIVERSE BRIDGE')")
         else:
             ready = _health_ready(timeout=.01)
             progress = 100
-            label = "UNIVERSE ONLINE" if ready else "PORTAL AVAILABLE — LOCAL ENGINE OFFLINE"
+            label = "UNIVERSE ONLINE" if ready else "PORTAL AVAILABLE — LOCAL ENGINE STARTING"
             view.page().runJavaScript(f"window.setProgress(100,{label!r})")
         # Always leave the splash on a bounded schedule. The localhost engine
         # continues independently if it is slower than the portal transition.

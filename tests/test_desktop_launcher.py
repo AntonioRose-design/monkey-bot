@@ -255,7 +255,7 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
             script = root / "scripts" / "create_desktop_shortcut.ps1"
             script.parent.mkdir(parents=True)
             script.write_text("$shortcut.TargetPath = $PythonwPath", encoding="utf-8")
-            icon = root / "assets" / "monkeybot.ico"
+            icon = root / "assets" / "icons" / "monkeybot_desktop.ico"
             icon.parent.mkdir(parents=True)
             icon.touch()
 
@@ -379,11 +379,11 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         self.assertIn("venv\\Scripts\\pythonw.exe", shortcut_script)
         self.assertIn("PYTHONW_EXE", shortcut)
         self.assertIn("_apply_windows_window_icon", launcher)
-        self.assertIn("monkeybot.ico", launcher)
+        self.assertIn("monkeybot_desktop.ico", launcher)
         self.assertIn("ensure_desktop_icons", launcher)
         icon_generator = (ROOT / "app" / "desktop_icon.py").read_text(encoding="utf-8")
         self.assertIn("PIL", icon_generator)
-        self.assertIn("monkeybot.ico", shortcut)
+        self.assertIn("monkeybot_desktop.ico", shortcut)
         self.assertIn("Up to Date", html)
 
     def test_harvest_gallery_renders_only_when_full_screen_or_template_signature_changes(self):
@@ -429,9 +429,9 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
             self.assertTrue(favicon_path.is_file())
             with Image.open(ico_path) as icon:
                 self.assertEqual(icon.format, "ICO")
-                self.assertTrue({(16, 16), (32, 32), (48, 48), (64, 64)}.issubset(icon.ico.sizes()))
+                self.assertTrue({(16, 16), (32, 32), (48, 48), (64, 64), (256, 256)}.issubset(icon.ico.sizes()))
             with Image.open(png_path) as image:
-                self.assertEqual(image.size, (256, 256))
+                self.assertEqual(image.size, (512, 512))
             with Image.open(favicon_path) as image:
                 self.assertEqual(image.size, (256, 256))
 

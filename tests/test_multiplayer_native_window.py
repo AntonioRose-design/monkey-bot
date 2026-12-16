@@ -59,9 +59,9 @@ class MonkeyMultiPlayerNativeWindowTests(unittest.TestCase):
             "Discover &amp; Link Host Emulators",
             "Start All Farms",
             "Stop All",
-            "Eco Mode All · 15 FPS",
-            "Auto-Arrange Portrait Windows",
-            "Auto-Manage game updates",
+            "Eco Mode (15 FPS)",
+            "Auto-Arrange Windows",
+            "Auto-Manage Nests",
             "api/instances/discover",
             "api/instances",
             "api/monkey-emulator/instance/'+encodeURIComponent(item.id)+'/settings",
@@ -69,7 +69,8 @@ class MonkeyMultiPlayerNativeWindowTests(unittest.TestCase):
         ):
             self.assertIn(value, page)
         self.assertIn("Math.min(2,targets.length)", page)
-        self.assertIn("window.confirm('Stop all '", page)
+        self.assertIn("window.confirm('Stop All on '", page)
+        self.assertIn("window.confirm('Start '", page)
         self.assertIn("external emulators are never batch-started or stopped here", page)
         self.assertIn("api/monkey-emulator/start", page)
         self.assertIn("api/monkey-emulator/stop", page)
@@ -84,13 +85,15 @@ class MonkeyMultiPlayerNativeWindowTests(unittest.TestCase):
         self.assertIn("@app.post('/api/monkey-emulator/arrange-windows')", api)
         self.assertIn("return arrange_windows()", api)
         page = (ROOT / "app" / "static" / "multiplayer.html").read_text(encoding="utf-8")
-        self.assertIn("Auto-Arrange Portrait Windows", page)
+        self.assertIn("Auto-Arrange Windows", page)
         self.assertIn("api/monkey-emulator/arrange-windows", page)
 
     def test_windows_and_linux_installers_already_register_the_manager_shortcut(self):
         windows = (ROOT / "install_windows.ps1").read_text(encoding="utf-8")
         linux = (ROOT / "install_linux.sh").read_text(encoding="utf-8")
-        self.assertIn("Monkey MultiPlayer.lnk", windows)
+        self.assertIn("@{ Name = 'Monkey MultiPlayer'", windows)
+        self.assertIn("$app.Name + '.lnk'", windows)
+        self.assertIn("$shortcut.IconLocation", windows)
         self.assertIn("app.multiplayer_launcher", windows)
         self.assertIn("monkey-multiplayer.desktop", linux)
         self.assertIn("app.multiplayer_launcher", linux)
