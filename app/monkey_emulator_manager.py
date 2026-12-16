@@ -158,7 +158,8 @@ def register_host_heartbeat_agent(instance_id: str, *, base_url: str = "http://1
                 "reason": "The local desktop API credential is unavailable; heartbeat auto-enrollment was not attempted.",
             }
         from urllib.request import Request, urlopen
-        endpoint = base_url.rstrip("/") + "/api/instances/" + __import__("urllib.parse").parse.quote(selected, safe="") + "/heartbeat/auto-register"
+        from urllib.parse import quote
+        endpoint = base_url.rstrip("/") + "/api/instances/" + quote(selected, safe="") + "/heartbeat/auto-register"
         request = Request(
             endpoint,
             data=b'{"agent":"host","version":"2.0"}',
@@ -279,9 +280,9 @@ def deploy_android_agent(*, instance_id: str, serial: str | None = None,
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise RuntimeError("Could not query connected ADB devices.") from exc
     available = [
-        line.split("\\t", 1)[0].strip()
+        line.split("\t", 1)[0].strip()
         for line in (devices.stdout or "").splitlines()[1:]
-        if "\\tdevice" in line
+        if "\tdevice" in line
     ]
     selected = str(serial or "").strip()
     if selected and selected not in available:
