@@ -37,7 +37,16 @@ class CredentialStore:
         try:
             import keyring  # type: ignore
             backend = keyring.get_keyring()
-            if float(getattr(backend, "priority", 0) or 0) > 0:
+            backend_module = type(backend).__module__.casefold()
+            platform_backends = {
+                "Windows": ("keyring.backends.windows", "keyring.backends.winvault"),
+                "Darwin": ("keyring.backends.macos",),
+                "Linux": ("keyring.backends.secretservice", "keyring.backends.kwallet"),
+            }.get(platform.system(), ())
+            is_platform_vault = any(
+                backend_module.startswith(prefix) for prefix in platform_backends
+            )
+            if float(getattr(backend, "priority", 0) or 0) > 0 and is_platform_vault:
                 self._keyring = keyring
         except Exception:
             self._keyring = None
