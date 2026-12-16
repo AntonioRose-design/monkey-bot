@@ -281,6 +281,10 @@ def _install_windows_task() -> None:
     )
     if result.returncode:
         raise RuntimeError((result.stderr or result.stdout or "Could not register the Windows Scheduled Task.")[-500:])
+    started = subprocess.run(["schtasks", "/Run", "/TN", "MonkeyBot Host Heartbeat"],
+                             capture_output=True, text=True, timeout=20, check=False)
+    if started.returncode:
+        raise RuntimeError((started.stderr or started.stdout or "Could not start the Windows Scheduled Task.")[-500:])
 
 
 def _install_systemd_user() -> None:
