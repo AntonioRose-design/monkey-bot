@@ -134,6 +134,26 @@ class AndroidRuntimeHeartbeatTests(unittest.TestCase):
         self.assertTrue(report["watchdog_enabled"])
         self.assertEqual(report["watchdog_restart_count"], 0)
 
+    def test_adb_watchdog_does_not_steal_foreground_when_game_process_is_alive(self):
+        commands = []
+        def fake_run(command, timeout=8):
+            joined = " ".join(command)
+            commands.append(joined)
+            if "getprop sys.boot_completed" in joined: return "1"
+            if "pm path com.global.antgame" in joined: return "package:/data/app/com.global.antgame/base.apk"
+            if "dumpsys package com.global.antgame" in joined: return "versionName=9.3.1 versionCode=931"
+            if "pidof com.global.antgame" in joined: return "2468"
+            if "dumpsys activity activities" in joined: return "mResumedActivity: com.android.launcher/.Launcher"
+            if "dumpsys deviceidle whitelist" in joined: return ""
+            return ""
+        with patch("scripts.android_runtime_heartbeat.shutil.which", return_value="/usr/bin/adb"), \
+             patch("scripts.android_runtime_heartbeat._run", side_effect=fake_run):
+            report = _inspect_via_adb("127.0.0.1:5555", watchdog=True)
+        self.assertTrue(report["game_process_running"])
+        self.assertFalse(report["game_foreground"])
+        self.assertEqual(report["watchdog_restart_count"], 0)
+        self.assertFalse(any("monkey -p com.global.antgame 1" in item for item in commands))
+
     def test_adb_watchdog_relaunches_ant_legion_when_not_foreground(self):
         activity_calls = {"count": 0}
         commands = []
