@@ -48,7 +48,7 @@ def read_saved_config() -> dict:
         return {}
 
 
-def save_config(base_url: str, instance_id: str, adb_serial: str | None = None) -> None:
+def save_config(base_url: str, instance_id: str, adb_serial: str | None = None, adb_path: str | None = None) -> None:
     parsed = urlparse(base_url)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         raise ValueError("MonkeyBot URL must be an absolute HTTP(S) URL.")
@@ -65,6 +65,11 @@ def save_config(base_url: str, instance_id: str, adb_serial: str | None = None) 
     serial = str(adb_serial if adb_serial is not None else previous.get("adb_serial") or "").strip()
     if serial:
         saved["adb_serial"] = serial
+    elif adb_serial is not None:
+        saved.pop("adb_serial", None)
+    resolved_adb = str(adb_path if adb_path is not None else previous.get("adb_path") or "").strip()
+    if resolved_adb:
+        saved["adb_path"] = resolved_adb
     temporary = path.with_suffix(".tmp")
     temporary.write_text(json.dumps(saved, indent=2) + "\n",
                          encoding="utf-8")
@@ -228,8 +233,8 @@ def send_heartbeat(config: Config) -> dict:
         return json.loads(response.read().decode("utf-8"))
 
 
-def configure_agent(base_url: str, instance_id: str, token: str, adb_serial: str | None = None) -> None:
-    save_config(base_url, instance_id, adb_serial=adb_serial)
+def configure_agent(base_url: str, instance_id: str, token: str, adb_serial: str | None = None, adb_path: str | None = None) -> None:
+    save_config(base_url, instance_id, adb_serial=adb_serial, adb_path=adb_path)
     set_secret(instance_id, token)
 
 

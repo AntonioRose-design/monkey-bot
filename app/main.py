@@ -2290,7 +2290,7 @@ def monkey_emulator_deploy_android_agent(payload: dict[str, Any]):
     if not re.fullmatch(r'[A-Za-z0-9._:-]{1,160}', serial):
         raise HTTPException(400, 'ADB serial contains unsupported characters.')
     runtime = probe_monkey_emulator()
-    adb_path = runtime.get('adb_path') or shutil.which('adb') or find_adb_for_console()
+    adb_path = runtime.get('adb_path') or shutil.which('adb')
     if not adb_path:
         raise HTTPException(503, 'ADB is not installed or could not be discovered on this host.')
     state = run_hidden([str(adb_path), '-s', serial, 'get-state'],
@@ -2315,7 +2315,7 @@ def monkey_emulator_deploy_android_agent(payload: dict[str, Any]):
                    (token_hash, now(), instance_id))
     try:
         from scripts.instance_heartbeat import configure_agent, install_service
-        configure_agent('http://127.0.0.1:8000', instance_id, token, adb_serial=serial)
+        configure_agent('http://127.0.0.1:8000', instance_id, token, adb_serial=serial, adb_path=str(adb_path))
         service = install_service(agent='android', adb_serial=serial, watchdog=watchdog)
         from scripts.android_runtime_heartbeat import runtime_probe_adb
         initial_report = runtime_probe_adb(serial, watchdog=False)
