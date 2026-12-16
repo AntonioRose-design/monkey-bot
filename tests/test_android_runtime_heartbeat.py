@@ -7,6 +7,8 @@ from scripts.android_runtime_heartbeat import (
     is_android_runtime,
     main,
     send_runtime_heartbeat,
+    _inspect_via_adb,
+    _is_game_foreground,
 )
 
 
@@ -102,6 +104,86 @@ class AndroidRuntimeHeartbeatTests(unittest.TestCase):
         with patch("scripts.android_runtime_heartbeat.urlopen", side_effect=fake_urlopen):
             result = send_runtime_heartbeat(config)
         self.assertEqual(result["id"], "android/one")
+
+
+    def test_foreground_requires_ant_legion_on_the_resumed_activity_line(self):
+        dump = """Hist #0: ActivityRecord{com.global.antgame/.MainActivity}
+        mResumedActivity: ActivityRecord{com.android.launcher/.Launcher}"""
+        self.assertFalse(_is_game_foreground(dump))
+        self.assertTrue(_is_game_foreground("topResumedActivity: ActivityRecord{com.global.antgame/.MainActivity}"))
+
+    def test_adb_agent_reports_boot_game_version_foreground_and_doze(self):
+        def fake_run(command, timeout=8):
+            joined = " ".join(command)
+            if "getprop sys.boot_completed" in joined:
+                return "1"
+            if "pm path" in joined:
+                return "package:/data/app/com.global.antgame/base.apk"
+            if "dumpsys package" in joined:
+                return "versionName=9.3.1 versionCode=931"
+            if "pidof" in joined:
+                return "2468"
+            if "dumpsys activity activities" in joined:
+                return "mResumedActivity: ActivityRecord{com.global.antgame/.MainActivity}"
+            if "dumpsys deviceidle whitelist" in joined:
+                return "system,com.termux"
+            return ""
+        with patch("scripts.android_runtime_heartbeat.shutil.which", return_value="/usr/bin/adb"), \
+             patch("scripts.android_runtime_heartbeat._run", side_effect=fake_run):
+            report = _inspect_via_adb("127.0.0.1:5555", watchdog=True)
+        self.assertTrue(report["boot_completed"])
+        self.assertTrue(report["package_installed"])
+        self.assertEqual(report["package_version_name"], "9.3.1")
+        self.assertEqual(report["package_version_code"], 931)
+        self.assertTrue(report["game_process_running"])
+        self.assertTrue(report["game_foreground"])
+        self.assertTrue(report["doze_exempt"])
+        self.assertTrue(report["watchdog_enabled"])
+        self.assertEqual(report["watchdog_restart_count"], 0)
+
+    def test_adb_watchdog_does_not_steal_foreground_when_game_process_is_alive(self):
+        commands = []
+        def fake_run(command, timeout=8):
+            joined = " ".join(command)
+            commands.append(joined)
+            if "getprop sys.boot_completed" in joined: return "1"
+            if "pm path com.global.antgame" in joined: return "package:/data/app/com.global.antgame/base.apk"
+            if "dumpsys package com.global.antgame" in joined: return "versionName=9.3.1 versionCode=931"
+            if "pidof com.global.antgame" in joined: return "2468"
+            if "dumpsys activity activities" in joined: return "mResumedActivity: com.android.launcher/.Launcher"
+            if "dumpsys deviceidle whitelist" in joined: return ""
+            return ""
+        with patch("scripts.android_runtime_heartbeat.shutil.which", return_value="/usr/bin/adb"), \
+             patch("scripts.android_runtime_heartbeat._run", side_effect=fake_run):
+            report = _inspect_via_adb("127.0.0.1:5555", watchdog=True)
+        self.assertTrue(report["game_process_running"])
+        self.assertFalse(report["game_foreground"])
+        self.assertEqual(report["watchdog_restart_count"], 0)
+        self.assertFalse(any("monkey -p com.global.antgame 1" in item for item in commands))
+
+    def test_adb_watchdog_relaunches_ant_legion_when_not_foreground(self):
+        activity_calls = {"count": 0}
+        commands = []
+        def fake_run(command, timeout=8):
+            joined = " ".join(command)
+            commands.append(joined)
+            if "getprop sys.boot_completed" in joined: return "1"
+            if "pm path" in joined: return "package:/data/app/com.global.antgame/base.apk"
+            if "dumpsys package" in joined: return "versionName=9.3.1 versionCode=931"
+            if "pidof" in joined: return ""
+            if "dumpsys activity activities" in joined:
+                activity_calls["count"] += 1
+                return "mResumedActivity: com.android.launcher/.Launcher"
+            if "dumpsys deviceidle whitelist" in joined: return ""
+            return ""
+        with patch("scripts.android_runtime_heartbeat.shutil.which", return_value="/usr/bin/adb"), \
+             patch("scripts.android_runtime_heartbeat._run", side_effect=fake_run), \
+             patch("scripts.android_runtime_heartbeat.time.sleep"):
+            report = _inspect_via_adb("127.0.0.1:5555", watchdog=True)
+        self.assertTrue(report["watchdog_enabled"])
+        self.assertEqual(report["watchdog_restart_count"], 1)
+        self.assertTrue(any("monkey -p com.global.antgame 1" in item for item in commands))
+
 
 
 if __name__ == "__main__":

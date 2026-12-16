@@ -21,6 +21,13 @@ class MonkeyMultiPlayerNativeWindowTests(unittest.TestCase):
         self.assertIn("app.start_instance(args.instance_id)", source)
         self.assertIn('window.protocol("WM_DELETE_WINDOW", self.close)', source)
 
+    def test_auto_setup_opens_the_portrait_player_only_after_runtime_verification(self):
+        page = (ROOT / "app" / "static" / "multiplayer.html").read_text(encoding="utf-8")
+        ready = page.index("if(result.stage==='ready'&&result.runtime_verified&&result.instance_id)")
+        launch = page.index("api/monkey-emulator/open-player", ready)
+        self.assertLess(ready, launch)
+        self.assertIn("Native 540 × 960 portrait player launched.", page)
+
     def test_open_desktop_manager_endpoint_targets_the_native_web_view(self):
         source = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
         self.assertIn("@app.post('/api/monkey-emulator/open-multiplayer')", source)

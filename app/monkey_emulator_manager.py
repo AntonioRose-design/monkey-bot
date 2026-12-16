@@ -143,19 +143,262 @@ def install_qemu() -> dict[str, Any]:
 
 
 
-def auto_provision_all(*, finalize: bool = False) -> dict[str, Any]:
+def register_host_heartbeat_agent(instance_id: str, *, base_url: str = "http://127.0.0.1:8000",
+                                  api_token: str = "") -> dict[str, Any]:
+    """Enroll a host monitor, persist its token in the OS vault and register its OS service."""
+    selected = str(instance_id or "").strip()
+    if not selected:
+        raise ValueError("instance_id is required.")
+    from scripts.instance_heartbeat import Config, install_service, secure_store_get, secure_store_set
+    admin_token = str(api_token or os.environ.get("MONKEY_BOT_API_TOKEN", "")).strip()
+    if not admin_token:
+        return {
+            "registered": False, "service_registered": False,
+            "reason": "The authenticated local desktop session is unavailable; heartbeat auto-enrollment was not attempted.",
+        }
+    from urllib.request import Request, urlopen
+    discovery = Request(
+        base_url.rstrip("/") + "/api/instances/discover",
+        data=b"{}",
+        headers={"Authorization": f"Bearer {admin_token}",
+                 "Content-Type": "application/json", "Accept": "application/json"},
+        method="POST",
+    )
+    try:
+        with urlopen(discovery, timeout=45) as response:
+            inventory = json.loads(response.read().decode("utf-8"))
+        registered_row = next(
+            (row for row in inventory.get("instances", [])
+             if row.get("discovery_key") == f"monkeyemu:{selected}"),
+            None,
+        )
+    except Exception as exc:
+        return {
+            "registered": False, "service_registered": False,
+            "reason": f"Could not synchronize the verified guest into the local instance registry: {type(exc).__name__}.",
+        }
+    database_instance_id = str((registered_row or {}).get("id") or selected).strip()
+    token = secure_store_get(f"heartbeat:{database_instance_id}")
+    if not token:
+        from urllib.parse import quote
+        endpoint = base_url.rstrip("/") + "/api/instances/" + quote(database_instance_id, safe="") + "/heartbeat/auto-register"
+        request = Request(
+            endpoint,
+            data=b'{"agent":"host","version":"2.0"}',
+            headers={"Authorization": f"Bearer {admin_token}",
+                     "Content-Type": "application/json", "Accept": "application/json"},
+            method="POST",
+        )
+        try:
+            with urlopen(request, timeout=12) as response:
+                registered = json.loads(response.read().decode("utf-8"))
+        except Exception as exc:
+            return {
+                "registered": False, "service_registered": False,
+                "reason": f"Heartbeat enrollment failed: {type(exc).__name__}.",
+            }
+        token = str(registered.get("heartbeat_token") or "").strip()
+        database_instance_id = str(registered.get("instance_id") or database_instance_id)
+        if not token:
+            return {
+                "registered": False, "service_registered": False,
+                "reason": "MonkeyBot did not return a host heartbeat credential.",
+            }
+        try:
+            secure_store_set(f"heartbeat:{database_instance_id}", token)
+        except RuntimeError as exc:
+            return {
+                "registered": False, "service_registered": False,
+                "reason": str(exc),
+            }
+    config = Config(base_url.rstrip("/"), database_instance_id, token)
+    try:
+        service = install_service(config)
+    except Exception as exc:
+        return {
+            "registered": True, "service_registered": False,
+            "credential_storage": "os-vault",
+            "reason": f"Credential enrolled securely; background service registration failed: {type(exc).__name__}.",
+        }
+    return {
+        "registered": True, "service_registered": True,
+        "service": service, "credential_storage": "os-vault",
+        "instance_id": database_instance_id,
+        "runtime_instance_id": selected,
+    }
+
+
+def auto_provision_all(*, finalize: bool = False, progress_callback=None,
+                       api_token: str = "") -> dict[str, Any]:
     """Install QEMU and run the bundled, verified Android-x86/Ant Legion setup flow."""
     if type(finalize) is not bool:
         raise ValueError("finalize must be a boolean.")
+
+    def report(stage: str, progress: int, message: str) -> None:
+        if callable(progress_callback):
+            try:
+                progress_callback(stage, progress, message)
+            except Exception:
+                pass
+
+    report("qemu", 8, "Checking QEMU and installing missing host tools.")
     host = install_qemu()
+    report("android", 24, "QEMU is ready. Resolving the verified Android-x86 installer and provisioning the isolated guest disk.")
     result = run_cli("auto-provision-all", *(["--finalize"] if finalize else []), timeout=7200)
     readiness = result.get("readiness") or probe_monkey_emulator()
     stage = str(result.get("stage") or "unknown")
+    agents = None
+    android_agent = None
+    instance_id = str(result.get("instance_id") or "").strip()
+    if stage == "ready" and result.get("runtime_verified") and instance_id:
+        report("heartbeat", 91, "Android and Ant Legion passed runtime verification. Enrolling the host heartbeat and installing the background service.")
+        agents = register_host_heartbeat_agent(instance_id, api_token=api_token)
+        if agents.get("registered"):
+            guest_rows = (readiness or {}).get("instances") or []
+            guest = next((item for item in guest_rows if str(item.get("id") or "") == instance_id), None)
+            adb_port = guest.get("adb_port") if isinstance(guest, dict) else None
+            if adb_port:
+                try:
+                    android_agent = deploy_android_agent(
+                        instance_id=str(agents.get("instance_id") or instance_id),
+                        serial=f"127.0.0.1:{int(adb_port)}",
+                        watchdog=True, api_token=api_token
+                    )
+                except Exception as exc:
+                    android_agent = {
+                        "success": False,
+                        "reason": f"Android watchdog deployment failed: {type(exc).__name__}.",
+                    }
+            else:
+                android_agent = {
+                    "success": False,
+                    "reason": "The verified guest did not expose an ADB port in the readiness report.",
+                }
+    report("complete", 100, str(result.get("message") or
+           ("Provisioning and runtime verification completed." if stage == "ready" else "Setup stage completed; review the returned next step.")))
     return {
         **result,
         "success": stage == "ready" and bool(result.get("runtime_verified")),
         "host_setup": host,
         "readiness": readiness,
+        "host_heartbeat": agents,
+        "android_runtime_agent": android_agent,
+    }
+
+
+def deploy_android_agent(*, instance_id: str, serial: str | None = None,
+                         watchdog: bool = True, api_token: str = "") -> dict[str, Any]:
+    """Start the host-side ADB runtime agent for one verified Android guest.
+
+    Android-x86, LDPlayer and BlueStacks images do not consistently ship Python or
+    an Android Keystore client. The production-safe mode therefore monitors the
+    guest over ADB from MonkeyBot Desktop; the heartbeat credential never enters
+    the guest filesystem or shell history.
+    """
+    requested_instance_id = str(instance_id or "").strip()
+    if not requested_instance_id:
+        raise ValueError("instance_id is required.")
+    selected_instance = requested_instance_id
+    admin_token = str(api_token or os.environ.get("MONKEY_BOT_API_TOKEN", "")).strip()
+    if admin_token:
+        from urllib.request import Request, urlopen
+        discovery = Request(
+            "http://127.0.0.1:8000/api/instances/discover",
+            data=b"{}",
+            headers={"Authorization": f"Bearer {admin_token}",
+                     "Content-Type": "application/json", "Accept": "application/json"},
+            method="POST",
+        )
+        try:
+            with urlopen(discovery, timeout=45) as response:
+                inventory = json.loads(response.read().decode("utf-8"))
+            mapped = next(
+                (row for row in inventory.get("instances", [])
+                 if row.get("discovery_key") == f"monkeyemu:{requested_instance_id}"
+                 or str(row.get("id") or "") == requested_instance_id),
+                None,
+            )
+            if mapped and mapped.get("id"):
+                selected_instance = str(mapped["id"])
+        except Exception as exc:
+            raise RuntimeError(
+                f"Could not resolve the Android guest to its persistent instance record: {type(exc).__name__}."
+            ) from exc
+    adb = _adb_path()
+    if not adb:
+        raise FileNotFoundError("ADB was not found on this host.")
+    try:
+        devices = run_hidden([adb, "devices"], capture_output=True, text=True,
+                             encoding="utf-8", errors="replace", timeout=12, check=False)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError("Could not query connected ADB devices.") from exc
+    available = [
+        line.split("\t", 1)[0].strip()
+        for line in (devices.stdout or "").splitlines()[1:]
+        if "\tdevice" in line
+    ]
+    selected = str(serial or "").strip()
+    if selected and selected not in available:
+        raise ValueError("The requested ADB serial is not connected and authorized.")
+    if not selected:
+        selected = next((item for item in available if item.startswith(("127.0.0.1:", "localhost:"))), "")
+        if not selected and len(available) == 1:
+            selected = available[0]
+    if not selected:
+        raise ValueError("Connect one Android guest over ADB or choose an explicit connected serial.")
+    boot = run_hidden([adb, "-s", selected, "shell", "getprop", "sys.boot_completed"],
+                      capture_output=True, text=True, encoding="utf-8", errors="replace",
+                      timeout=12, check=False)
+    if boot.returncode or (boot.stdout or "").strip() != "1":
+        raise RuntimeError("The selected Android guest has not completed boot; runtime monitoring was not started.")
+    package = run_hidden([adb, "-s", selected, "shell", "pm", "path", "com.global.antgame"],
+                         capture_output=True, text=True, encoding="utf-8", errors="replace",
+                         timeout=12, check=False)
+    if package.returncode or "package:" not in (package.stdout or ""):
+        raise RuntimeError("Ant Legion (com.global.antgame) is not installed on the selected Android guest.")
+    try:
+        from scripts.instance_heartbeat import secure_store_get, secure_store_set
+        token = secure_store_get(f"heartbeat:{selected_instance}")
+        if not token:
+            if not admin_token:
+                raise RuntimeError("The host heartbeat must be auto-registered before Android monitoring can start.")
+            from urllib.request import Request, urlopen
+            import urllib.parse
+            endpoint = "http://127.0.0.1:8000/api/instances/" + urllib.parse.quote(selected_instance, safe="") + "/heartbeat/auto-register"
+            request = Request(endpoint, data=b'{"agent":"android-adb","version":"2.0"}',
+                              headers={"Authorization": f"Bearer {admin_token}",
+                                       "Content-Type": "application/json", "Accept": "application/json"},
+                              method="POST")
+            with urlopen(request, timeout=10) as response:
+                registered = json.loads(response.read().decode("utf-8"))
+            token = str(registered.get("heartbeat_token") or "")
+            selected_instance = str(registered.get("instance_id") or selected_instance)
+            if not token:
+                raise RuntimeError("MonkeyBot did not return an Android monitor credential.")
+            secure_store_set(f"heartbeat:{selected_instance}", token)
+    except RuntimeError:
+        raise
+    except Exception as exc:
+        raise RuntimeError("The host OS credential vault is unavailable; no plaintext Android-agent token was written.") from exc
+    try:
+        from scripts.instance_heartbeat import Config, install_service
+        service = install_service(
+            Config("http://127.0.0.1:8000", selected_instance, token),
+            service_name="MonkeyBot Android Runtime Heartbeat",
+            script_path=Path(__file__).resolve().parents[1] / "scripts" / "android_runtime_heartbeat.py",
+            extra_args=["--adb-serial", selected, "--watchdog"] if watchdog else ["--adb-serial", selected],
+        )
+    except Exception as exc:
+        raise RuntimeError(f"Could not register Android runtime agent service: {type(exc).__name__}.") from exc
+    return {
+        "success": True,
+        "deployment_mode": "host-side-adb-monitor-service",
+        "instance_id": selected_instance,
+        "serial": selected,
+        "service": service,
+        "watchdog_enabled": bool(watchdog),
+        "credential_storage": "os-vault",
+        "message": "Android guest monitoring started on the host. ADB reads boot, package version, process, foreground and doze state; the heartbeat token stays in the host credential vault.",
     }
 
 

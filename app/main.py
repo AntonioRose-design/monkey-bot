@@ -5,6 +5,7 @@ import hashlib
 import json
 import secrets
 import shlex
+import threading
 import subprocess
 import sys
 import tempfile
@@ -35,7 +36,7 @@ from .network_guard import refresh_direct_pc_states
 from .execution_logs import record_execution_log
 from .auto_harvester import AutoHarvester
 from .rotation_scheduler import rotation_scheduler
-from .beta_auth import DEFAULT_BETA_ACCESS_KEY, router as beta_auth_router, is_authorized_bearer
+from .beta_auth import DEFAULT_BETA_ACCESS_KEY, router as beta_auth_router, is_authorized_bearer, _is_local_guest_request
 from .character_switcher import CharacterSwitcher, character_key
 from .commander_intent import router as commander_intent_router
 from .event_intelligence import router as event_intelligence_router
@@ -203,6 +204,55 @@ class UTF8StaticFiles(StaticFiles):
 
 
 app = FastAPI(title='Monkey Bot API', version='0.6.0')
+
+_AUTO_SETUP_JOBS: dict[str, dict[str, Any]] = {}
+_AUTO_SETUP_LOCK = threading.Lock()
+
+
+def _set_auto_setup_job(job_id: str, **updates: Any) -> None:
+    with _AUTO_SETUP_LOCK:
+        current = _AUTO_SETUP_JOBS.get(job_id)
+        if current is None:
+            return
+        current.update(updates)
+        current["updated_at"] = now()
+
+
+def _run_auto_setup_job(job_id: str, finalize: bool, api_token: str) -> None:
+    _set_auto_setup_job(
+        job_id, state="running", stage="starting", progress=2,
+        message="Starting the local QEMU and Android provisioning pipeline.",
+    )
+
+    def report(stage: str, progress: int, message: str) -> None:
+        _set_auto_setup_job(job_id, state="running", stage=stage,
+                            progress=max(0, min(99, int(progress))), message=str(message)[:400])
+
+    try:
+        result = monkey_emulator_manager.auto_provision_all(
+            finalize=finalize, progress_callback=report, api_token=api_token
+        )
+        completed = bool(result.get("success"))
+        _set_auto_setup_job(
+            job_id, state="completed" if completed else "needs_action",
+            stage=str(result.get("stage") or "complete"),
+            progress=100, message=str(result.get("message") or
+                ("Runtime verified. Host heartbeat enrollment result is available." if completed
+                 else "The current setup stage completed. Follow the next action shown below."))[:400],
+            result=result,
+        )
+    except (ValueError, FileNotFoundError, TimeoutError, RuntimeError) as exc:
+        _set_auto_setup_job(
+            job_id, state="failed", stage="error", progress=100,
+            message=str(exc)[:700], error_type=type(exc).__name__,
+        )
+    except Exception as exc:
+        logging.exception("Unexpected Monkey Emulator Auto-Setup failure")
+        _set_auto_setup_job(
+            job_id, state="failed", stage="error", progress=100,
+            message="Unexpected setup failure. See the local MonkeyBot logs for details.",
+            error_type=type(exc).__name__,
+        )
 app.include_router(automation_router)
 app.include_router(ui_brain_router)
 app.include_router(beta_auth_router)
@@ -1328,22 +1378,63 @@ def monkey_emulator_open_multiplayer():
     return {"success": True, "message": "Monkey MultiPlayer window launched."}
 
 
-@app.post('/api/monkey-emulator/auto-provision-all')
-def monkey_emulator_auto_provision_all(payload: dict[str, Any]):
-    """Run safe, staged QEMU + Android-x86 + local Ant Legion setup."""
-    finalize = payload.get("finalize", False)
-    if type(finalize) is not bool:
-        raise HTTPException(400, "finalize must be a boolean.")
+@app.post('/api/monkey-emulator/deploy-android-agent')
+def monkey_emulator_deploy_android_agent(payload: dict[str, Any], request: Request):
+    """Deploy the supported Android runtime monitor over a verified ADB connection."""
+    authorization = request.headers.get("authorization", "")
+    desktop_token = authorization[7:].strip() if authorization.startswith("Bearer ") else ""
+    serial = str(payload.get('serial') or '').strip()
+    instance_id = str(payload.get('instance_id') or '').strip()
+    watchdog = payload.get('watchdog', True)
+    if type(watchdog) is not bool:
+        raise HTTPException(400, 'watchdog must be a boolean.')
     try:
-        return monkey_emulator_manager.auto_provision_all(finalize=finalize)
+        return monkey_emulator_manager.deploy_android_agent(
+            instance_id=instance_id, serial=serial or None, watchdog=watchdog,
+            api_token=desktop_token
+        )
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     except FileNotFoundError as exc:
         raise HTTPException(503, str(exc)) from exc
-    except TimeoutError as exc:
-        raise HTTPException(504, str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(502, str(exc)[:700]) from exc
+
+
+@app.post('/api/monkey-emulator/auto-provision-all', status_code=202)
+def monkey_emulator_auto_provision_all(payload: dict[str, Any], background_tasks: BackgroundTasks,
+                                      request: Request):
+    """Queue the guided local provisioning flow and return a pollable live progress ID."""
+    authorization = request.headers.get("authorization", "")
+    desktop_token = authorization[7:].strip() if authorization.startswith("Bearer ") else ""
+    if not desktop_token:
+        raise HTTPException(401, "An authenticated local desktop session is required.")
+    finalize = payload.get("finalize", False)
+    if type(finalize) is not bool:
+        raise HTTPException(400, "finalize must be a boolean.")
+    job_id = uuid4().hex
+    with _AUTO_SETUP_LOCK:
+        _AUTO_SETUP_JOBS[job_id] = {
+            "job_id": job_id, "state": "queued", "stage": "queued",
+            "progress": 0, "message": "Auto-Setup queued on the local MonkeyBot host.",
+            "created_at": now(), "updated_at": now(),
+        }
+        # Bound in-memory job history; current requests are never evicted.
+        for stale_id in list(_AUTO_SETUP_JOBS)[:-24]:
+            _AUTO_SETUP_JOBS.pop(stale_id, None)
+    background_tasks.add_task(_run_auto_setup_job, job_id, finalize, desktop_token)
+    return {"job_id": job_id, "state": "queued", "stage": "queued", "progress": 0}
+
+
+@app.get('/api/monkey-emulator/auto-provision-all/{job_id}')
+def monkey_emulator_auto_provision_progress(job_id: str):
+    """Read current setup stage/progress. The endpoint stays on the authenticated local API."""
+    with _AUTO_SETUP_LOCK:
+        result = _AUTO_SETUP_JOBS.get(job_id)
+        snapshot = dict(result) if result else None
+    if not snapshot:
+        raise HTTPException(404, "Auto-Setup job was not found or has expired.")
+    return snapshot
 
 
 @app.post('/api/monkey-emulator/install-qemu')
@@ -2222,6 +2313,57 @@ def update_instance_status(instance_id: str, payload: InstanceStatusUpdate):
         updated = db.execute('SELECT * FROM android_instances WHERE id=?', (instance_id,)).fetchone()
     return dict(updated)
 
+@app.post('/api/instances/{instance_id}/heartbeat/auto-register')
+def auto_register_instance_heartbeat(instance_id: str, payload: dict[str, Any] | None = None):
+    """Issue a one-time host-agent credential; protected by the desktop API session."""
+    token = secrets.token_urlsafe(36)
+    token_hash = hashlib.sha256(token.encode('utf-8')).hexdigest()
+    with connect() as db:
+        instance = db.execute(
+            'SELECT id FROM android_instances WHERE id=? OR discovery_key=?',
+            (instance_id, f'monkeyemu:{instance_id}'),
+        ).fetchone()
+        if not instance:
+            raise HTTPException(404, 'Android instance not found; discover the verified local guest first.')
+        database_instance_id = str(instance['id'])
+        cursor = db.execute(
+            'UPDATE android_instances SET heartbeat_token_hash=?,updated_at=? WHERE id=?',
+            (token_hash, now(), database_instance_id),
+        )
+        if cursor.rowcount == 0:
+            raise HTTPException(404, 'Android instance not found')
+    return {
+        'instance_id': database_instance_id,
+        'runtime_instance_id': instance_id,
+        'heartbeat_token': token,
+        'credential_storage': 'os-vault-required',
+        'agent': str((payload or {}).get('agent') or 'host')[:24],
+        'registered_at': now(),
+    }
+
+
+@app.post('/api/instances/{instance_id}/heartbeat/install-service')
+def install_instance_heartbeat_service(instance_id: str, request: Request):
+    """Enroll the host heartbeat agent for a discovered local Monkey Emulator instance."""
+    if not _is_local_guest_request(request):
+        raise HTTPException(403, 'Host heartbeat service installation is available only from the local MonkeyBot desktop.')
+    supplied = request.headers.get('authorization', '')
+    if not supplied.startswith('Bearer '):
+        raise HTTPException(401, 'A desktop session is required to install the host heartbeat service.')
+    try:
+        result = monkey_emulator_manager.register_host_heartbeat_agent(
+            instance_id, base_url='http://127.0.0.1:8000', api_token=supplied[7:],
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except Exception as exc:
+        logging.getLogger(__name__).exception("Host heartbeat service installation failed")
+        raise HTTPException(503, 'The host heartbeat service could not be installed securely.') from exc
+    if not result.get('registered') or not result.get('service_registered'):
+        raise HTTPException(503, str(result.get('reason') or 'The host heartbeat service could not be installed securely.'))
+    return {'success': True, **result}
+
+
 @app.post('/api/instances/{instance_id}/heartbeat-token')
 def issue_instance_heartbeat_token(instance_id: str):
     """Issue or rotate a one-time per-instance heartbeat credential."""
@@ -2235,14 +2377,51 @@ def issue_instance_heartbeat_token(instance_id: str):
     return {'instance_id': instance_id, 'heartbeat_token': token}
 
 
+def _bounded_heartbeat_payload(request_payload: Any) -> dict[str, Any]:
+    """Keep agent telemetry small, typed and non-sensitive."""
+    if not isinstance(request_payload, dict):
+        return {}
+    allowed = {
+        'platform', 'architecture', 'cpu_percent', 'ram_total_mb', 'ram_used_mb',
+        'uptime_seconds', 'qemu_processes', 'ldplayer_processes',
+        'process_inventory_available', 'adb_available', 'adb_online_devices',
+        'adb_port_5555_healthy', 'agent_version', 'boot_completed',
+        'package_installed', 'package_version_name', 'package_version_code',
+        'game_foreground', 'game_process_running', 'doze_exempt',
+        'watchdog_enabled', 'watchdog_restart_count', 'recorded_at',
+    }
+    clean = {key: value for key, value in request_payload.items() if key in allowed}
+    for key in ('cpu_percent',):
+        if key in clean:
+            try: clean[key] = max(0.0, min(100.0, float(clean[key])))
+            except (TypeError, ValueError): clean.pop(key, None)
+    for key in ('ram_total_mb', 'ram_used_mb', 'uptime_seconds', 'qemu_processes',
+                'ldplayer_processes', 'adb_online_devices', 'package_version_code',
+                'watchdog_restart_count'):
+        if key in clean:
+            try: clean[key] = max(0, min(2**53 - 1, int(clean[key])))
+            except (TypeError, ValueError): clean.pop(key, None)
+    for key in ('process_inventory_available', 'adb_available', 'adb_port_5555_healthy',
+                'boot_completed', 'package_installed', 'game_foreground',
+                'game_process_running', 'doze_exempt', 'watchdog_enabled'):
+        if key in clean:
+            clean[key] = bool(clean[key])
+    return clean
+
+
 @app.post('/api/instances/{instance_id}/heartbeat')
-def instance_heartbeat(instance_id: str, request: Request):
-    """Record a check-in using this instance's dedicated credential."""
+async def instance_heartbeat(instance_id: str, request: Request):
+    """Record authenticated host telemetry using this instance's dedicated credential."""
     supplied = request.headers.get('authorization', '')
     if not supplied.startswith('Bearer '):
         raise HTTPException(401, 'Missing or invalid instance bearer token')
     token_hash = hashlib.sha256(supplied[7:].encode('utf-8')).hexdigest()
     checked_in_at = now()
+    try:
+        raw_payload = await request.json()
+    except Exception:
+        raw_payload = {}
+    telemetry = _bounded_heartbeat_payload(raw_payload)
     with connect() as db:
         instance = db.execute('SELECT * FROM android_instances WHERE id=?',
                               (instance_id,)).fetchone()
@@ -2251,22 +2430,31 @@ def instance_heartbeat(instance_id: str, request: Request):
         stored_hash = instance['heartbeat_token_hash']
         if not stored_hash or not hmac.compare_digest(token_hash, stored_hash):
             raise HTTPException(401, 'Missing or invalid instance bearer token')
-        db.execute('''UPDATE android_instances SET status='online',last_seen_at=?,updated_at=?
-            WHERE id=?''', (checked_in_at, checked_in_at, instance_id))
+        db.execute("UPDATE android_instances SET status='online',last_seen_at=?,updated_at=? WHERE id=?",
+                   (checked_in_at, checked_in_at, instance_id))
+        db.execute('''INSERT INTO instance_host_telemetry(instance_id,payload_json,recorded_at)
+            VALUES(?,?,?) ON CONFLICT(instance_id) DO UPDATE SET
+            payload_json=excluded.payload_json,recorded_at=excluded.recorded_at''',
+            (instance_id, json.dumps(telemetry, separators=(',', ':')), checked_in_at))
         updated = db.execute('''SELECT id,name,provider,region,status,endpoint,host_id,created_at,
             updated_at,last_seen_at FROM android_instances WHERE id=?''',
             (instance_id,)).fetchone()
-    return dict(updated)
+    return {**dict(updated), 'telemetry_recorded': bool(telemetry)}
 
 
 @app.post('/api/instances/{instance_id}/runtime-heartbeat')
-def instance_runtime_heartbeat(instance_id: str, request: Request):
-    """Record a distinct check-in from a component running inside Android."""
+async def instance_runtime_heartbeat(instance_id: str, request: Request):
+    """Persist the Android guest boot, package and foreground health report."""
     supplied = request.headers.get('authorization', '')
     if not supplied.startswith('Bearer '):
         raise HTTPException(401, 'Missing or invalid instance bearer token')
     token_hash = hashlib.sha256(supplied[7:].encode('utf-8')).hexdigest()
     checked_in_at = now()
+    try:
+        raw_payload = await request.json()
+    except Exception:
+        raw_payload = {}
+    telemetry = _bounded_heartbeat_payload(raw_payload)
     with connect() as db:
         instance = db.execute('SELECT heartbeat_token_hash FROM android_instances WHERE id=?',
                               (instance_id,)).fetchone()
@@ -2277,9 +2465,32 @@ def instance_runtime_heartbeat(instance_id: str, request: Request):
             raise HTTPException(401, 'Missing or invalid instance bearer token')
         db.execute('UPDATE android_instances SET runtime_seen_at=?,updated_at=? WHERE id=?',
                    (checked_in_at, checked_in_at, instance_id))
+        db.execute('''INSERT INTO android_runtime_reports(instance_id,payload_json,recorded_at)
+            VALUES(?,?,?) ON CONFLICT(instance_id) DO UPDATE SET
+            payload_json=excluded.payload_json,recorded_at=excluded.recorded_at''',
+            (instance_id, json.dumps(telemetry, separators=(',', ':')), checked_in_at))
         updated = db.execute('SELECT id,name,runtime_seen_at FROM android_instances WHERE id=?',
                              (instance_id,)).fetchone()
-    return dict(updated)
+    return {**dict(updated), 'runtime_report_recorded': bool(telemetry)}
+
+
+@app.get('/api/instances/{instance_id}/telemetry')
+def get_instance_telemetry(instance_id: str):
+    """Return the latest host/guest report after the admin API token middleware."""
+    with connect() as db:
+        host = db.execute('SELECT payload_json,recorded_at FROM instance_host_telemetry WHERE instance_id=?',
+                          (instance_id,)).fetchone()
+        guest = db.execute('SELECT payload_json,recorded_at FROM android_runtime_reports WHERE instance_id=?',
+                           (instance_id,)).fetchone()
+    if not host and not guest:
+        raise HTTPException(404, 'No agent telemetry has been recorded for this instance.')
+    return {
+        'instance_id': instance_id,
+        'host': json.loads(host['payload_json']) if host else None,
+        'host_recorded_at': host['recorded_at'] if host else None,
+        'android': json.loads(guest['payload_json']) if guest else None,
+        'android_recorded_at': guest['recorded_at'] if guest else None,
+    }
 
 
 @app.post('/api/instances/health/reconcile')

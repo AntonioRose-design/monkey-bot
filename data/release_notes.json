@@ -2,6 +2,26 @@
   "version": 1,
   "cards": [
     {
+      "category": "NATIVE MULTIPLAYER CONTROL DECK",
+      "title": "Monkey MultiPlayer — Dedicated Native Desktop Window",
+      "description": "Monkey MultiPlayer now opens in its own decorated OS window from the desktop shortcut and Open Desktop Manager action. The Violet & Neon Cyan glass command deck supports isolated instance management, local guest-session bootstrap, portrait player launch and local ADB APK extraction."
+    },
+    {
+      "category": "AUTOMATED EMULATOR PROVISIONING",
+      "title": "One-Click Monkey Emulator Setup & Live Progress",
+      "description": "The Setup & readiness flow checks or installs QEMU, resolves and verifies the bundled official Android-x86 installer, provisions an isolated QCOW2 disk, discovers local Android ADB sources, extracts Ant Legion and launches MonkeyEmu-01. Auto-Update is enabled by default and keeps pre-update guest snapshots plus a shared-base rollback image. First-time Android-x86 installation still requires completing the installer once in the native QEMU window; the second pass finalizes guest provisioning and runtime verification."
+    },
+    {
+      "category": "PRODUCTION HEARTBEAT AGENTS",
+      "title": "Cross-Platform Host Heartbeat & Android Runtime Watchdog",
+      "description": "The Host Heartbeat Agent reports CPU/RAM, uptime, QEMU/LDPlayer process counts and ADB health on Windows, macOS and Linux. Tokens are enrolled through the authenticated local API and stored in the operating-system credential vault; a user-level Scheduled Task, LaunchAgent or systemd service can keep the monitor alive. Android runtime telemetry verifies boot completion, Ant Legion package/version, process/foreground state and doze-whitelist status. MonkeyBot can start the watchdog over ADB without copying bearer credentials into the guest."
+    },
+    {
+      "category": "ZERO-TOUCH DESKTOP AUTHENTICATION",
+      "title": "Local MonkeyBot Sessions — Automatic Guest Unlock",
+      "description": "MonkeyBot Desktop and Monkey MultiPlayer now establish a local guest session during startup when local Guest Mode is enabled. The session is verified by the local API and cached by the desktop/browser session; AccountMaster can bootstrap its own loopback guest session after localhost health succeeds. No session token needs to be copied between Universes. Browser Local Network Access permissions remain controlled by the browser."
+    },
+    {
       "category": "EMULATOR DISCOVERY & EXPERIMENTAL RUNTIME",
       "title": "Monkey Emulator Integration — Windows & Linux Prerequisite Discovery",
       "description": "MonkeyBot now detects the experimental [MonkeyEmu] runtime and reports installation, QEMU/qemu-img availability, local ADB discovery and the configured ADB port. The new Monkey Emulator drawer exposes honest Detected / Running / Android Boot Verified states. Launch, Create Instance and Auto-Link ADB controls remain disabled until the upstream project provides a verified Android guest boot and stable instance-control interface; Browser Bridge is not implemented."

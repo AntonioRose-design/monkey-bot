@@ -1,7 +1,14 @@
 import unittest
+import tempfile
+import sys
+from pathlib import Path
 from unittest.mock import patch
 
 from app import main
+VENDORED_MONKEY_EMULATOR = Path(__file__).resolve().parents[1] / "app" / "vendor" / "monkey_emulator"
+if str(VENDORED_MONKEY_EMULATOR) not in sys.path:
+    sys.path.insert(0, str(VENDORED_MONKEY_EMULATOR))
+from engine import ant_legion_runtime
 
 
 class AntLegionUpdateMonitorTests(unittest.IsolatedAsyncioTestCase):
@@ -64,6 +71,15 @@ class AntLegionUpdateMonitorTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result, expected)
         run.assert_called_once_with("sync-game-update", timeout=7200)
+
+
+    def test_game_auto_update_defaults_to_enabled_without_saved_preferences(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "update-settings.json"
+            with patch.object(ant_legion_runtime, "game_update_settings_path", return_value=path):
+                settings = ant_legion_runtime.game_update_settings()
+        self.assertTrue(settings["auto_update_enabled"])
+
 
 
 if __name__ == "__main__":
