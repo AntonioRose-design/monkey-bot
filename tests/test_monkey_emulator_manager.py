@@ -178,5 +178,44 @@ class MonkeyEmulatorManagerTests(unittest.TestCase):
 
 
 
+    def test_auto_provision_enrolls_both_heartbeat_agents_only_after_verified_runtime(self):
+        ready = {
+            "stage": "ready", "runtime_verified": True, "instance_id": "farm-1",
+            "readiness": {"runtime_status": "ready", "instances": [{"id": "farm-1", "adb_port": 5557}]},
+            "message": "Runtime verified.",
+        }
+        host_agent = {"registered": True, "service_registered": True, "credential_storage": "os-vault"}
+        android_agent = {"success": True, "deployment_mode": "host-side-adb-monitor-service",
+                         "watchdog_enabled": True, "credential_storage": "os-vault"}
+        with patch.object(manager, "install_qemu", return_value={"installed": True}), \
+             patch.object(manager, "run_cli", return_value=ready), \
+             patch.object(manager, "register_host_heartbeat_agent", return_value=host_agent) as host, \
+             patch.object(manager, "deploy_android_agent", return_value=android_agent) as android:
+            result = manager.auto_provision_all(api_token="desktop-session-token")
+        self.assertTrue(result["success"])
+        self.assertEqual(result["host_heartbeat"], host_agent)
+        self.assertEqual(result["android_runtime_agent"], android_agent)
+        host.assert_called_once_with("farm-1", api_token="desktop-session-token")
+        android.assert_called_once_with(
+            instance_id="farm-1", serial="127.0.0.1:5557",
+            watchdog=True, api_token="desktop-session-token",
+        )
+
+    def test_auto_provision_does_not_install_heartbeat_agents_before_runtime_verification(self):
+        not_ready = {
+            "stage": "android_base_ready", "runtime_verified": False,
+            "readiness": {"instances": []}, "message": "Manual install is still required.",
+        }
+        with patch.object(manager, "install_qemu", return_value={"installed": True}), \
+             patch.object(manager, "run_cli", return_value=not_ready), \
+             patch.object(manager, "register_host_heartbeat_agent") as host, \
+             patch.object(manager, "deploy_android_agent") as android:
+            result = manager.auto_provision_all()
+        self.assertFalse(result["success"])
+        self.assertIsNone(result["host_heartbeat"])
+        self.assertIsNone(result["android_runtime_agent"])
+        host.assert_not_called()
+        android.assert_not_called()
+
 if __name__ == "__main__":
     unittest.main()
