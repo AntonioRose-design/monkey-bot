@@ -4,6 +4,7 @@ import json
 import sys
 from engine import ant_legion_runtime as runtime
 from engine import bootstrap
+from engine import android_runtime_agent
 
 
 def main(argv=None):
@@ -31,6 +32,16 @@ def main(argv=None):
     for command in ("stop", "verify"):
         p = sub.add_parser(command)
         p.add_argument("instance_id")
+
+    p = sub.add_parser("android-runtime-status")
+    p.add_argument("instance_id")
+    p.add_argument("--watchdog", action="store_true",
+                   help="relaunch Ant Legion if installed but not running")
+
+    p = sub.add_parser("deploy-android-agent")
+    p.add_argument("instance_id")
+    p.add_argument("--watchdog", action="store_true",
+                   help="enable the host-side ADB watchdog for Ant Legion")
 
     p = sub.add_parser("install-apk")
     p.add_argument("instance_id")
@@ -79,7 +90,11 @@ def main(argv=None):
 
     sub.add_parser("install-qemu")
     p = sub.add_parser("auto-provision-all")
-    p.add_argument("--finalize", action="store_true", help="Promote the completed isolated Android installer disk and finish guest setup")
+    p.add_argument("--finalize", action="store_true", help="Deprecated compatibility flag; first-time install is now unattended")
+    p.add_argument("--stream-progress", action="store_true", help="Emit @@MONKEY_PROGRESS JSON lines for desktop progress UIs")
+    p = sub.add_parser("smoke-test-host")
+    p.add_argument("--skip-heartbeats", action="store_true")
+    p.add_argument("--pretty", action="store_true")
     p = sub.add_parser("bootstrap")
     p.add_argument("--image")
     p.add_argument("--sha256")
@@ -123,7 +138,17 @@ def main(argv=None):
         if args.command == "install-qemu":
             result = bootstrap.install_qemu()
         elif args.command == "auto-provision-all":
-            result = bootstrap.auto_provision_all(finalize=args.finalize)
+            callback = None
+            if args.stream_progress:
+                callback = lambda stage, percent, message: print(
+                    "@@MONKEY_PROGRESS " + json.dumps({
+                        "stage": stage, "progress": int(percent), "message": str(message)
+                    }, separators=(",", ":")), flush=True
+                )
+            result = bootstrap.auto_provision_all(finalize=args.finalize, progress_callback=callback)
+        elif args.command == "smoke-test-host":
+            from engine.smoke_test_host import run_smoke_test
+            result = run_smoke_test(check_heartbeats=not args.skip_heartbeats)
         elif args.command == "fetch-base-image":
             result = bootstrap.import_base(args.source_path, args.sha256) if args.source_path else bootstrap.fetch_base(args.url, args.sha256, manifest_url=args.manifest_url)
         elif args.command == "bootstrap":
@@ -172,6 +197,17 @@ def main(argv=None):
             boot = runtime.wait_for_boot(args.instance_id)
             game = runtime.launch_ant_legion(args.instance_id) if boot["boot_verified"] else {"verified": False, "reason": boot["reason"]}
             result = {"boot": boot, "game": game, "runtime_verified": bool(game.get("verified"))}
+        elif args.command == "android-runtime-status":
+            result = android_runtime_agent.probe_instance(args.instance_id, watchdog=args.watchdog)
+        elif args.command == "deploy-android-agent":
+            result = android_runtime_agent.probe_instance(args.instance_id, watchdog=args.watchdog)
+            result["agent_deployed"] = bool(result.get("adb_connected"))
+            result["deployment_mode"] = "host_adb_monitor"
+            result["message"] = (
+                "Android guest monitored over its local ADB transport; no Python package was installed in the guest."
+                if result["agent_deployed"] else
+                "ADB guest is not connected; the runtime agent was not started."
+            )
         elif args.command == "status":
             result = runtime.status()
         elif args.command == "instance-manager-status":
@@ -263,6 +299,8 @@ def main(argv=None):
                 "Start reports Boot Verified only after ADB, sys.boot_completed=1 and Android package service readiness; runtime_verified additionally requires Ant Legion foreground confirmation."
             ]}
         print(json.dumps(result, indent=2))
+        if args.command == "smoke-test-host" and not result.get("ok"):
+            return 2
         return 0
     except Exception as exc:
         print(json.dumps({"error": str(exc)}, indent=2), file=sys.stderr)
