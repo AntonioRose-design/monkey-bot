@@ -536,14 +536,70 @@ class MonkeyMultiPlayer:
         self._button(window, "Save Settings", save, accent=True).pack(fill="x", padx=22, pady=(0, 18))
 
     def _local_api_token(self) -> str:
+        """Use the configured desktop token or bootstrap a protected localhost guest session."""
         token = os.environ.get("MONKEY_BOT_API_TOKEN", "").strip()
         if token:
             return token
         auth_file = Path(__file__).resolve().parents[1] / "data" / "desktop_auth.json"
         try:
             payload = json.loads(auth_file.read_text(encoding="utf-8"))
-            return str(payload.get("MONKEY_BOT_API_TOKEN") or "").strip()
+            token = str(payload.get("MONKEY_BOT_API_TOKEN") or "").strip()
+            if token:
+                return token
         except (OSError, ValueError, TypeError):
+            pass
+
+        host = "localhost" if os.name == "nt" else "127.0.0.1"
+        base_url = f"http://{host}:8000"
+        try:
+            from scripts.heartbeat_secrets import get_secret, set_secret
+        except ImportError:
+            from heartbeat_secrets import get_secret, set_secret
+
+        def read_json(path: str, method: str = "GET", bearer: str = "") -> dict:
+            headers = {"Accept": "application/json"}
+            body = None
+            if bearer:
+                headers["Authorization"] = "Bearer " + bearer
+            if method == "POST":
+                headers["Content-Type"] = "application/json"
+                body = b"{}"
+            request = urllib.request.Request(
+                base_url + path, data=body, headers=headers, method=method
+            )
+            with urllib.request.urlopen(request, timeout=4) as response:
+                if not 200 <= response.status < 300:
+                    raise RuntimeError(f"Local MonkeyBot returned HTTP {response.status}.")
+                result = json.loads(response.read().decode("utf-8", "replace") or "{}")
+            return result if isinstance(result, dict) else {}
+
+        # A saved local session lives only in the OS credential store, never in a
+        # plaintext config file. Expired sessions are replaced automatically.
+        try:
+            saved = get_secret("desktop-session")
+        except Exception:
+            saved = ""
+        if saved:
+            try:
+                read_json("/api/auth/verify", bearer=saved)
+                return saved
+            except Exception:
+                pass
+
+        try:
+            health = read_json("/api/health")
+            if health.get("status") not in (None, "ok", "healthy", "running"):
+                return ""
+            options = read_json("/api/auth/options")
+            if options.get("guest_mode_enabled") is not True:
+                return ""
+            session = read_json("/api/auth/guest", method="POST")
+            token = str(session.get("session_token") or "").strip()
+            if not token:
+                return ""
+            set_secret("desktop-session", token)
+            return token
+        except Exception:
             return ""
 
     def _start_bot_after_desktop_boot(self, item: dict, attempts: int = 15) -> None:
