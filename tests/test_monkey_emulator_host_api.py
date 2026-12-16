@@ -285,6 +285,43 @@ class MonkeyEmulatorHostApiTests(unittest.TestCase):
         read.assert_any_call("snapshots", "nest-01", timeout=45)
 
 
+    def test_host_agent_bootstrap_allows_loopback_and_trusted_accountmaster_origin(self):
+        from starlette.requests import Request
+        from app.main import _require_loopback_agent_request
+        scope = {
+            "type": "http", "method": "POST",
+            "path": "/api/heartbeat/agent/auto-register",
+            "headers": [(b"origin", b"https://accountmaster.pages.dev")],
+            "client": ("127.0.0.1", 54000), "server": ("127.0.0.1", 8000),
+            "scheme": "http", "query_string": b"", "root_path": "",
+        }
+        _require_loopback_agent_request(Request(scope))
+
+    def test_host_agent_bootstrap_rejects_remote_peer_and_untrusted_origin(self):
+        from starlette.requests import Request
+        from fastapi import HTTPException
+        from app.main import _require_loopback_agent_request
+        remote = {
+            "type": "http", "method": "POST",
+            "path": "/api/heartbeat/agent/auto-register",
+            "headers": [], "client": ("192.168.1.24", 54000),
+            "server": ("127.0.0.1", 8000), "scheme": "http",
+            "query_string": b"", "root_path": "",
+        }
+        with self.assertRaises(HTTPException) as error:
+            _require_loopback_agent_request(Request(remote))
+        self.assertEqual(error.exception.status_code, 403)
+        untrusted = {
+            "type": "http", "method": "POST",
+            "path": "/api/heartbeat/agent/auto-register",
+            "headers": [(b"origin", b"https://evil.example")],
+            "client": ("127.0.0.1", 54000), "server": ("127.0.0.1", 8000),
+            "scheme": "http", "query_string": b"", "root_path": "",
+        }
+        with self.assertRaises(HTTPException) as error:
+            _require_loopback_agent_request(Request(untrusted))
+        self.assertEqual(error.exception.status_code, 403)
+
     def test_local_host_agent_auto_registers_without_bearer_and_persists_only_hash(self):
         with patch("app.main._require_loopback_agent_request"):
             response = self.client.post("/api/heartbeat/agent/auto-register", json={
