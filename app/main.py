@@ -2,6 +2,7 @@
 from datetime import datetime, timezone, timedelta
 import asyncio
 import hashlib
+import ipaddress
 import json
 import secrets
 import shlex
@@ -17,6 +18,7 @@ from fastapi.responses import FileResponse, JSONResponse
 import hmac
 import os
 import logging
+import math
 import re
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -275,7 +277,7 @@ async def require_api_token(request: Request, call_next):
         '/api/auth/guest', '/api/auth/discord/start', '/api/auth/discord/login',
         '/api/auth/discord/callback', '/api/auth/verify', '/api/desktop/build', '/api/universe/launch-desktop',
     }
-    if request.url.path in public_auth_paths:
+    if request.url.path in public_auth_paths or local_agent_bootstrap:
         protected = False
     if protected:
         configured_token = os.getenv('MONKEY_BOT_API_TOKEN', '')
@@ -2417,13 +2419,118 @@ def issue_host_heartbeat_token(host_id: str):
     return {'host_id': host_id, 'heartbeat_token': token}
 
 
+def _require_loopback_agent_request(request: Request) -> None:
+    """Restrict passwordless agent registration to this machine and trusted local UIs."""
+    peer = request.client.host if request.client else ''
+    try:
+        if not ipaddress.ip_address(peer).is_loopback:
+            raise HTTPException(403, 'Heartbeat agent bootstrap is localhost-only.')
+    except ValueError as exc:
+        raise HTTPException(403, 'Heartbeat agent bootstrap is localhost-only.') from exc
+    origin = request.headers.get('origin')
+    if origin:
+        local_origin = re.fullmatch(r'http://(?:localhost|127\\.0\\.0\\.1)(?::[0-9]{1,5})?', origin)
+        trusted_portal = origin == 'https://accountmaster.pages.dev'
+        if not local_origin and not trusted_portal:
+            raise HTTPException(403, 'Heartbeat agent bootstrap rejected an untrusted browser origin.')
+
+
+@app.post('/api/heartbeat/agent/auto-register')
+def auto_register_host_heartbeat_agent(request: Request, payload: dict[str, Any]):
+    """Create/reuse a host identity and return its one-time OS-storable heartbeat token."""
+    _require_loopback_agent_request(request)
+    fingerprint = str(payload.get('machine_fingerprint') or '').strip()
+    if not re.fullmatch(r'[A-Za-z0-9._-]{16,80}', fingerprint):
+        raise HTTPException(422, 'machine_fingerprint must be a stable opaque identifier.')
+    host_name = str(payload.get('name') or 'MonkeyBot Host').strip()[:100] or 'MonkeyBot Host'
+    host_platform = str(payload.get('platform') or 'unknown').strip()[:60]
+    architecture = str(payload.get('architecture') or 'unknown').strip()[:60]
+    host_id = str(uuid4())
+    token = secrets.token_urlsafe(32)
+    token_hash = hashlib.sha256(token.encode('utf-8')).hexdigest()
+    checked_at = now()
+    with connect() as db:
+        existing = db.execute('SELECT id FROM compute_hosts WHERE machine_fingerprint=?',
+                              (fingerprint,)).fetchone()
+        if existing:
+            host_id = str(existing['id'])
+            db.execute('''UPDATE compute_hosts SET name=?,platform=?,architecture=?,
+                heartbeat_token_hash=?,updated_at=? WHERE id=?''',
+                (host_name, host_platform, architecture, token_hash, checked_at, host_id))
+        else:
+            db.execute('''INSERT INTO compute_hosts
+                (id,name,platform,architecture,status,capacity_slots,active_guests,
+                 created_at,updated_at,last_seen_at,heartbeat_token_hash,machine_fingerprint)
+                VALUES(?,?,?,?, 'planned', 0, 0, ?, ?, NULL, ?, ?)''',
+                (host_id, host_name, host_platform, architecture, checked_at,
+                 checked_at, token_hash, fingerprint))
+    return {'host_id': host_id, 'heartbeat_token': token, 'registered': True}
+
+
+@app.post('/api/instances/{instance_id}/heartbeat/auto-register')
+def auto_register_instance_heartbeat(instance_id: str, request: Request):
+    """Issue an instance heartbeat token only to a process on the same machine."""
+    _require_loopback_agent_request(request)
+    token = secrets.token_urlsafe(32)
+    token_hash = hashlib.sha256(token.encode('utf-8')).hexdigest()
+    with connect() as db:
+        cursor = db.execute('''UPDATE android_instances SET heartbeat_token_hash=?,updated_at=?
+            WHERE id=?''', (token_hash, now(), instance_id))
+        if cursor.rowcount == 0:
+            raise HTTPException(404, 'Android instance not found')
+    return {'instance_id': instance_id, 'heartbeat_token': token, 'registered': True}
+
+
 @app.post('/api/hosts/{host_id}/heartbeat')
-def host_heartbeat(host_id: str, request: Request):
-    """Accept a host-agent heartbeat using its dedicated credential."""
+async def host_heartbeat(host_id: str, request: Request):
+    """Record authenticated host telemetry and update the host's live health row."""
     supplied = request.headers.get('authorization', '')
     if not supplied.startswith('Bearer '):
         raise HTTPException(401, 'Missing or invalid host bearer token')
     supplied_hash = hashlib.sha256(supplied[7:].encode('utf-8')).hexdigest()
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+    if not isinstance(payload, dict):
+        raise HTTPException(422, 'Host heartbeat body must be a JSON object.')
+    processes = payload.get('processes') if isinstance(payload.get('processes'), dict) else {}
+    adb_ports = payload.get('adb_ports') if isinstance(payload.get('adb_ports'), dict) else {}
+    def bounded_int(value, maximum=1_000_000):
+        try:
+            parsed = int(value)
+            return max(0, min(maximum, parsed))
+        except (TypeError, ValueError, OverflowError):
+            return None
+    try:
+        cpu_value = float(payload.get('cpu_percent'))
+        cpu_percent = max(0.0, min(100.0, cpu_value)) if math.isfinite(cpu_value) else None
+    except (TypeError, ValueError, OverflowError):
+        cpu_percent = None
+    ram_total = bounded_int(payload.get('ram_total_mb'), 2_000_000_000)
+    ram_used = bounded_int(payload.get('ram_used_mb'), 2_000_000_000)
+    if ram_total is not None and ram_used is not None:
+        ram_used = min(ram_used, ram_total)
+    qemu_count = bounded_int(processes.get('qemu')) or 0
+    ldplayer_count = bounded_int(processes.get('ldplayer')) or 0
+    telemetry = {
+        'agent_version': str(payload.get('agent_version') or '')[:40],
+        'platform': str(payload.get('platform') or '')[:60],
+        'architecture': str(payload.get('architecture') or '')[:60],
+        'hostname': str(payload.get('hostname') or '')[:120],
+        'cpu_percent': cpu_percent,
+        'ram_total_mb': ram_total,
+        'ram_used_mb': ram_used,
+        'processes': {
+            'qemu': qemu_count,
+            'ldplayer': ldplayer_count,
+            'bluestacks': bounded_int(processes.get('bluestacks')) or 0,
+        },
+        'adb_server_healthy': bool(payload.get('adb_server_healthy')),
+        'adb_ports': {str(key)[:8]: bool(value) for key, value in list(adb_ports.items())[:16]},
+        'uptime_seconds': bounded_int(payload.get('uptime_seconds'), 100 * 365 * 86400),
+        'observed_at': str(payload.get('observed_at') or '')[:80],
+    }
     checked_in_at = now()
     with connect() as db:
         host = db.execute('SELECT heartbeat_token_hash FROM compute_hosts WHERE id=?',
@@ -2435,9 +2542,21 @@ def host_heartbeat(host_id: str, request: Request):
             raise HTTPException(401, 'Missing or invalid host bearer token')
         db.execute('''UPDATE compute_hosts SET status='ready',last_seen_at=?,updated_at=?
             WHERE id=?''', (checked_in_at, checked_in_at, host_id))
+        db.execute('''INSERT INTO host_metrics
+            (host_id,cpu_percent,ram_total_mb,ram_used_mb,active_ldplayer_slots,
+             max_ldplayer_slots,active_avd_slots,max_avd_slots,recorded_at,telemetry_json)
+            VALUES(?,?,?,?,?,0,?,0,?,?)
+            ON CONFLICT(host_id) DO UPDATE SET
+              cpu_percent=excluded.cpu_percent, ram_total_mb=excluded.ram_total_mb,
+              ram_used_mb=excluded.ram_used_mb,
+              active_ldplayer_slots=excluded.active_ldplayer_slots,
+              active_avd_slots=excluded.active_avd_slots,
+              recorded_at=excluded.recorded_at, telemetry_json=excluded.telemetry_json''',
+            (host_id,cpu_percent,ram_total,ram_used,ldplayer_count,qemu_count,
+             checked_in_at,json.dumps(telemetry,separators=(',',':'))))
         updated = db.execute('''SELECT id,name,status,capacity_slots,active_guests,last_seen_at
             FROM compute_hosts WHERE id=?''', (host_id,)).fetchone()
-    return dict(updated)
+    return {**dict(updated), 'telemetry': telemetry}
 
 
 @app.post('/api/hosts/{host_id}/instances/{instance_id}/attach')
