@@ -17,15 +17,34 @@ WINDOW_TITLE_PREFIX = "Monkey Emulator"
 
 
 def _grid(count: int, width: int, height: int) -> list[tuple[int, int, int, int]]:
-    columns = max(1, math.ceil(math.sqrt(count * max(0.6, width / max(1, height)))))
-    rows = math.ceil(count / columns)
-    cell_w = max(360, width // columns)
-    cell_h = max(480, height // rows)
+    """Choose the largest evenly spaced 3:4 portrait tiles that fit the screen."""
+    if count <= 0 or width <= 0 or height <= 0:
+        return []
+    best: tuple[int, int, int, int] | None = None
+    max_columns = min(count, max(1, width // 200))
+    for columns in range(1, max_columns + 1):
+        rows = math.ceil(count / columns)
+        available_width = max(1, width // columns)
+        available_height = max(1, height // rows)
+        cell_width = min(720, available_width, int(available_height * 0.75))
+        if cell_width < 160:
+            continue
+        cell_height = int(round(cell_width / 0.75))
+        score = cell_width * cell_height
+        candidate = (score, columns, cell_width, cell_height)
+        if best is None or candidate >= best:
+            best = candidate
+    if best is None:
+        columns = max_columns
+        rows = math.ceil(count / columns)
+        cell_width = max(1, min(width // columns, int((height // rows) * 0.75)))
+        cell_height = max(1, int(round(cell_width / 0.75)))
+    else:
+        _, columns, cell_width, cell_height = best
     return [
-        ((index % columns) * cell_w, (index // columns) * cell_h, cell_w, cell_h)
+        ((index % columns) * cell_width, (index // columns) * cell_height, cell_width, cell_height)
         for index in range(count)
     ]
-
 
 def _arrange_windows() -> dict[str, Any]:
     import ctypes
@@ -69,7 +88,7 @@ def _arrange_windows() -> dict[str, Any]:
     rect = wintypes.RECT()
     SPI_GETWORKAREA = 0x0030
     user32.SystemParametersInfoW.argtypes = [
-        wintypes.UINT, wintypes.UINT, wintypes.PVOID, wintypes.UINT,
+        wintypes.UINT, wintypes.UINT, ctypes.c_void_p, wintypes.UINT,
     ]
     user32.SystemParametersInfoW.restype = wintypes.BOOL
     if user32.SystemParametersInfoW(SPI_GETWORKAREA, 0, ctypes.byref(rect), 0):
@@ -81,13 +100,15 @@ def _arrange_windows() -> dict[str, Any]:
 
     placements = _grid(len(visible), int(width), int(height))
     flags = 0x0004 | 0x0010  # SWP_NOZORDER | SWP_NOACTIVATE
+    arranged = 0
     for (hwnd, _title), (x, y, w, h) in zip(visible, placements):
-        user32.SetWindowPos(hwnd, None, origin_x + x, origin_y + y, w, h, flags)
-    return {
-        "supported": True,
-        "arranged": len(visible),
-        "message": f"Arranged {len(visible)} Monkey Emulator portrait window(s).",
-    }
+        if user32.SetWindowPos(hwnd, None, origin_x + x, origin_y + y, w, h, flags):
+            arranged += 1
+    failed = len(visible) - arranged
+    message = f"Arranged {arranged} Monkey Emulator portrait window(s)."
+    if failed:
+        message += f" {failed} window(s) could not be repositioned."
+    return {"supported": True, "arranged": arranged, "failed": failed, "message": message}
 
 
 def _parse_desktop_size(output: str) -> tuple[int, int]:
