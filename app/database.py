@@ -275,3 +275,14 @@ def initialize_database(db_path: str | Path | None = None) -> None:
                 connection.execute(f'ALTER TABLE android_instances ADD COLUMN {column} {sql_type}')
         connection.execute('''CREATE UNIQUE INDEX IF NOT EXISTS ix_android_instances_discovery_key
             ON android_instances(discovery_key) WHERE discovery_key IS NOT NULL''')
+        # Structured, bounded host/guest telemetry is additive and separate from credentials.
+        connection.execute('''CREATE TABLE IF NOT EXISTS instance_host_telemetry (
+            instance_id TEXT PRIMARY KEY REFERENCES android_instances(id) ON DELETE CASCADE,
+            payload_json TEXT NOT NULL DEFAULT '{}',
+            recorded_at TEXT NOT NULL
+        )''')
+        connection.execute('''CREATE TABLE IF NOT EXISTS android_runtime_reports (
+            instance_id TEXT PRIMARY KEY REFERENCES android_instances(id) ON DELETE CASCADE,
+            payload_json TEXT NOT NULL DEFAULT '{}',
+            recorded_at TEXT NOT NULL
+        )''')
