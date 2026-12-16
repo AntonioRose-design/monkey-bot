@@ -974,11 +974,36 @@ def _run_native_manager_window(url: str = DEFAULT_MANAGER_URL) -> int:
             import webview
         except ImportError as exc:
             raise RuntimeError("Install the desktop requirements to enable the native WebView2 window.") from exc
-        webview.create_window(
+        window = webview.create_window(
             title, url=url, width=1440, height=940, min_size=(980, 660),
             resizable=True, fullscreen=False, frameless=False,
             background_color="#080a12", text_select=True,
         )
+        icon = Path(__file__).resolve().parents[1] / "assets" / "monkey_multiplayer_icon.ico"
+        def apply_native_icon():
+            if not icon.is_file():
+                return
+            try:
+                import ctypes
+                from ctypes import wintypes
+                user32 = ctypes.WinDLL("user32", use_last_error=True)
+                user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+                user32.FindWindowW.restype = wintypes.HWND
+                user32.LoadImageW.argtypes = [
+                    wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT,
+                    ctypes.c_int, ctypes.c_int, wintypes.UINT,
+                ]
+                user32.LoadImageW.restype = wintypes.HANDLE
+                hwnd = user32.FindWindowW(None, title)
+                if not hwnd:
+                    return
+                handle = user32.LoadImageW(None, str(icon), 1, 0, 0, 0x0010 | 0x0040)
+                if handle:
+                    user32.SendMessageW(hwnd, 0x0080, 1, handle)
+                    user32.SendMessageW(hwnd, 0x0080, 0, handle)
+            except Exception:
+                return
+        window.events.shown += apply_native_icon
         webview.start(gui="edgechromium", debug=False)
         return 0
 
@@ -993,8 +1018,9 @@ def _run_native_manager_window(url: str = DEFAULT_MANAGER_URL) -> int:
     window = QMainWindow()
     window.setWindowTitle(title)
     window.resize(1440, 940)
-    icon = Path(__file__).resolve().parents[1] / "assets" / "monkeybot_icon.png"
+    icon = Path(__file__).resolve().parents[1] / "assets" / "monkey_multiplayer_icon.png"
     if icon.is_file():
+        app.setWindowIcon(QIcon(str(icon)))
         window.setWindowIcon(QIcon(str(icon)))
     view = QWebEngineView(window)
     view.setUrl(QUrl(url))
