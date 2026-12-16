@@ -218,7 +218,7 @@ def _set_auto_setup_job(job_id: str, **updates: Any) -> None:
         current["updated_at"] = now()
 
 
-def _run_auto_setup_job(job_id: str, finalize: bool) -> None:
+def _run_auto_setup_job(job_id: str, finalize: bool, api_token: str) -> None:
     _set_auto_setup_job(
         job_id, state="running", stage="starting", progress=2,
         message="Starting the local QEMU and Android provisioning pipeline.",
@@ -230,7 +230,7 @@ def _run_auto_setup_job(job_id: str, finalize: bool) -> None:
 
     try:
         result = monkey_emulator_manager.auto_provision_all(
-            finalize=finalize, progress_callback=report
+            finalize=finalize, progress_callback=report, api_token=api_token
         )
         completed = bool(result.get("success"))
         _set_auto_setup_job(
@@ -1379,8 +1379,10 @@ def monkey_emulator_open_multiplayer():
 
 
 @app.post('/api/monkey-emulator/deploy-android-agent')
-def monkey_emulator_deploy_android_agent(payload: dict[str, Any]):
+def monkey_emulator_deploy_android_agent(payload: dict[str, Any], request: Request):
     """Deploy the supported Android runtime monitor over a verified ADB connection."""
+    authorization = request.headers.get("authorization", "")
+    desktop_token = authorization[7:].strip() if authorization.startswith("Bearer ") else ""
     serial = str(payload.get('serial') or '').strip()
     instance_id = str(payload.get('instance_id') or '').strip()
     watchdog = payload.get('watchdog', True)
@@ -1388,7 +1390,8 @@ def monkey_emulator_deploy_android_agent(payload: dict[str, Any]):
         raise HTTPException(400, 'watchdog must be a boolean.')
     try:
         return monkey_emulator_manager.deploy_android_agent(
-            instance_id=instance_id, serial=serial or None, watchdog=watchdog
+            instance_id=instance_id, serial=serial or None, watchdog=watchdog,
+            api_token=desktop_token
         )
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
@@ -1399,8 +1402,13 @@ def monkey_emulator_deploy_android_agent(payload: dict[str, Any]):
 
 
 @app.post('/api/monkey-emulator/auto-provision-all', status_code=202)
-def monkey_emulator_auto_provision_all(payload: dict[str, Any], background_tasks: BackgroundTasks):
+def monkey_emulator_auto_provision_all(payload: dict[str, Any], background_tasks: BackgroundTasks,
+                                      request: Request):
     """Queue the guided local provisioning flow and return a pollable live progress ID."""
+    authorization = request.headers.get("authorization", "")
+    desktop_token = authorization[7:].strip() if authorization.startswith("Bearer ") else ""
+    if not desktop_token:
+        raise HTTPException(401, "An authenticated local desktop session is required.")
     finalize = payload.get("finalize", False)
     if type(finalize) is not bool:
         raise HTTPException(400, "finalize must be a boolean.")
@@ -1414,7 +1422,7 @@ def monkey_emulator_auto_provision_all(payload: dict[str, Any], background_tasks
         # Bound in-memory job history; current requests are never evicted.
         for stale_id in list(_AUTO_SETUP_JOBS)[:-24]:
             _AUTO_SETUP_JOBS.pop(stale_id, None)
-    background_tasks.add_task(_run_auto_setup_job, job_id, finalize)
+    background_tasks.add_task(_run_auto_setup_job, job_id, finalize, desktop_token)
     return {"job_id": job_id, "state": "queued", "stage": "queued", "progress": 0}
 
 
