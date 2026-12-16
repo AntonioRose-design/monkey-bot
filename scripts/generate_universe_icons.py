@@ -112,7 +112,7 @@ def generate() -> list[Path]:
         png = OUT / f"{name}.png"
         ico = OUT / f"{name}.ico"
         image.resize((512, 512), Image.Resampling.LANCZOS).save(png, "PNG", optimize=True)
-        image.save(ico, "ICO", sizes=[(16, 16), (32, 32), (48, 48), (256, 256)])
+        image.save(ico, "ICO", sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (256, 256)])
         created.extend([png, ico])
     return created
 
