@@ -59,9 +59,9 @@ class MonkeyMultiPlayerNativeWindowTests(unittest.TestCase):
             "Discover &amp; Link Host Emulators",
             "Start All Farms",
             "Stop All",
-            "Eco Mode All · 15 FPS",
-            "Auto-Arrange Portrait Windows",
-            "Auto-Manage game updates",
+            "Eco Mode (15 FPS)",
+            "Auto-Arrange Windows",
+            "Auto-Manage Nests",
             "api/instances/discover",
             "api/instances",
             "api/monkey-emulator/instance/'+encodeURIComponent(item.id)+'/settings",
@@ -90,7 +90,9 @@ class MonkeyMultiPlayerNativeWindowTests(unittest.TestCase):
     def test_windows_and_linux_installers_already_register_the_manager_shortcut(self):
         windows = (ROOT / "install_windows.ps1").read_text(encoding="utf-8")
         linux = (ROOT / "install_linux.sh").read_text(encoding="utf-8")
-        self.assertIn("Monkey MultiPlayer.lnk", windows)
+        self.assertIn("@{ Name = 'Monkey MultiPlayer'", windows)
+        self.assertIn("$app.Name + '.lnk'", windows)
+        self.assertIn("$shortcut.IconLocation", windows)
         self.assertIn("app.multiplayer_launcher", windows)
         self.assertIn("monkey-multiplayer.desktop", linux)
         self.assertIn("app.multiplayer_launcher", linux)
