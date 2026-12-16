@@ -7,7 +7,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
 if ([string]::IsNullOrWhiteSpace($IconPath)) {
-    $IconPath = Join-Path $repoRoot 'assets\monkeybot.ico'
+    $IconPath = Join-Path $repoRoot 'assets\icons\monkeybot_desktop.ico'
 }
 if (-not (Test-Path -LiteralPath $IconPath)) {
     throw "The MonkeyBot Desktop icon was not found at $IconPath"
