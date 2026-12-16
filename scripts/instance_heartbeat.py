@@ -153,11 +153,11 @@ class Config:
     admin_token: str = ""
 
     @classmethod
-    def from_env(cls) -> "Config":
-        base_url = os.environ.get("MONKEY_BOT_URL", DEFAULT_URL).strip().rstrip("/")
-        instance_id = os.environ.get("MONKEY_BOT_INSTANCE_ID", "").strip()
+    def from_env(cls, *, base_url_override: str = "", instance_id_override: str = "") -> "Config":
+        base_url = str(base_url_override or os.environ.get("MONKEY_BOT_URL", DEFAULT_URL)).strip().rstrip("/")
+        instance_id = str(instance_id_override or os.environ.get("MONKEY_BOT_INSTANCE_ID", "")).strip()
         token = os.environ.get("MONKEY_BOT_HEARTBEAT_TOKEN", "").strip()
-        admin_token = os.environ.get("MONKEY_BOT_API_TOKEN", "").strip()
+        admin_token = os.environ.get("MONKEY_BOT_API_TOKEN", "").strip() or secure_store_get("desktop-api-token")
         if instance_id and not token:
             token = secure_store_get(f"heartbeat:{instance_id}")
         if not base_url or not instance_id or not (token or admin_token):
@@ -210,10 +210,14 @@ def run_once(config: Config) -> dict:
     return result
 
 
-def install_service() -> str:
-    """Register a per-user background service without putting credentials in its command line."""
+def install_service(config: Config) -> str:
+    """Register a per-user background service; only the non-secret URL and ID enter the service definition."""
     python = str(Path(sys.executable).resolve())
-    command = f'"{python}" -m scripts.instance_heartbeat'
+    entry = str(Path(__file__).resolve())
+    service_args = [python, entry, "--base-url", config.base_url, "--instance-id", config.instance_id]
+    import shlex
+    command = subprocess.list2cmdline(service_args) if os.name == "nt" else shlex.join(service_args)
+    working_directory = str(Path(__file__).resolve().parents[1])
     if os.name == "nt":
         result = subprocess.run(
             ["schtasks.exe", "/Create", "/TN", "MonkeyBot Host Heartbeat", "/SC", "ONLOGON",
@@ -229,7 +233,8 @@ def install_service() -> str:
         plist = launch_agents / "com.monkeybot.host-heartbeat.plist"
         payload = {
             "Label": "com.monkeybot.host-heartbeat",
-            "ProgramArguments": [python, "-m", "scripts.instance_heartbeat"],
+            "ProgramArguments": service_args,
+            "WorkingDirectory": working_directory,
             "RunAtLoad": True,
             "KeepAlive": True,
         }
@@ -242,7 +247,7 @@ def install_service() -> str:
     unit = service_dir / "monkeybot-host-heartbeat.service"
     unit.write_text(
         "[Unit]\nDescription=MonkeyBot host heartbeat agent\nAfter=network-online.target\n"
-        "[Service]\nType=simple\nExecStart=" + command + "\nRestart=always\nRestartSec=15\n"
+        "[Service]\nType=simple\nWorkingDirectory=" + working_directory + "\nExecStart=" + command + "\nRestart=always\nRestartSec=15\n"
         "[Install]\nWantedBy=default.target\n",
         encoding="utf-8",
     )
@@ -272,11 +277,13 @@ def run(config: Config) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--once", action="store_true", help="send one check-in and exit")
+    parser.add_argument("--base-url", default="", help="MonkeyBot endpoint (non-secret)")
+    parser.add_argument("--instance-id", default="", help="registered instance ID (non-secret)")
     parser.add_argument("--install-service", action="store_true", help="register a background OS service")
     parser.add_argument("--register-only", action="store_true", help="enroll and securely store the heartbeat token")
     args = parser.parse_args()
     try:
-        config = Config.from_env()
+        config = Config.from_env(base_url_override=args.base_url, instance_id_override=args.instance_id)
         if config.admin_token:
             secure_store_set("desktop-api-token", config.admin_token)
         config = auto_register(config)
@@ -284,7 +291,7 @@ def main() -> int:
             print(f"Heartbeat credential registered securely for {config.instance_id}.")
             return 0
         if args.install_service:
-            service = install_service()
+            service = install_service(config)
             print(f"Host heartbeat service registered: {service}.")
             return 0
         if args.once:
