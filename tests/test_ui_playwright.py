@@ -121,6 +121,8 @@ class MonkeyBotBrowserTests(unittest.TestCase):
         css = self.page.evaluate("""() => ({
           backgroundToken: getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(),
           panelToken: getComputedStyle(document.documentElement).getPropertyValue('--panel2').trim(),
+          backgroundColor: getComputedStyle(document.body).backgroundColor,
+          backgroundImage: getComputedStyle(document.body).backgroundImage,
           font: getComputedStyle(document.body).fontFamily,
           kpis: getComputedStyle(document.querySelector('.kpis')).display,
           fleetControls: getComputedStyle(document.querySelector('.fleet-controls')).display,
@@ -128,10 +130,17 @@ class MonkeyBotBrowserTests(unittest.TestCase):
         })""")
         self.assertEqual(css["backgroundToken"], "#090b10")
         self.assertEqual(css["panelToken"], "#0f131c")
+        self.assertEqual(css["backgroundColor"], "rgb(9, 11, 16)")
+        self.assertIn("radial-gradient", css["backgroundImage"])
         self.assertIn("Inter", css["font"])
         self.assertEqual(css["kpis"], "grid")
         self.assertEqual(css["fleetControls"], "flex")
         self.assertEqual(css["toolbar"], "grid")
+
+        for selector in ("#startAll", "#stopAll", "#ecoAll", "#arrange", "#syncApk"):
+            self.assertTrue(self.page.locator(selector).is_visible(), f"Missing visible fleet control: {selector}")
+        self.assertTrue(self.page.locator("#autoManage").is_visible())
+        self.assertTrue(self.page.locator("#autoManage").is_enabled())
 
         self.page.locator("#quickActions").click()
         self.assertTrue(self.page.locator("#quickActionsModal").evaluate("(el) => el.classList.contains('is-open')"))
