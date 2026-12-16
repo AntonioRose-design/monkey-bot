@@ -16,6 +16,19 @@ import shutil
 import socket
 import stat
 import subprocess
+
+def _run_hidden(*args, **kwargs):
+    """Run helper processes without creating console windows on Windows."""
+    if os.name == "nt":
+        kwargs.setdefault("creationflags", getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    return subprocess.run(*args, **kwargs)
+
+
+def _popen_hidden(*args, **kwargs):
+    """Start helper processes without creating console windows on Windows."""
+    if os.name == "nt":
+        kwargs.setdefault("creationflags", getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    return subprocess.Popen(*args, **kwargs)
 import threading
 import time
 import urllib.request
@@ -74,7 +87,7 @@ def host_accelerator() -> tuple[str, bool]:
     system = platform.system().lower()
     if system == "windows":
         try:
-            probe = subprocess.run([qemu_binary(), "-accel", "help"], capture_output=True, text=True, timeout=8, check=False)
+            probe = _run_hidden([qemu_binary(), "-accel", "help"], capture_output=True, text=True, timeout=8, check=False)
             if "whpx" in (probe.stdout + probe.stderr).lower():
                 return "whpx", True
         except (OSError, subprocess.TimeoutExpired):
@@ -94,7 +107,7 @@ def verify_base() -> Path:
 
 
 def _run(args: list[str], timeout: int = 90, check: bool = True):
-    return subprocess.run(args, check=check, capture_output=True, text=True, timeout=timeout)
+    return _run_hidden(args, check=check, capture_output=True, text=True, timeout=timeout)
 
 
 def _write_record(item: dict) -> None:
@@ -280,7 +293,7 @@ def launch_args(instance: dict) -> list[str]:
 
 
 def _adb(serial: str, *args: str, timeout: int = 8):
-    return subprocess.run(
+    return _run_hidden(
         [adb_binary(), "-s", serial, *args], capture_output=True,
         text=True, encoding="utf-8", errors="replace", timeout=timeout, check=False,
     )
@@ -294,7 +307,7 @@ def wait_for_boot(instance_id: str, timeout: int | None = None, interval: float 
     last_reason = "adb_connect_pending"
     while time.monotonic() < deadline:
         try:
-            subprocess.run([adb_binary(), "connect", serial], capture_output=True, text=True, timeout=8, check=False)
+            _run_hidden([adb_binary(), "connect", serial], capture_output=True, text=True, timeout=8, check=False)
             state = _adb(serial, "get-state")
             if state.returncode or (state.stdout or "").strip() != "device":
                 last_reason = "adb_device_unavailable"
@@ -407,7 +420,7 @@ def start(instance_id: str, boot_timeout: int | None = None, launch_game: bool =
             pidfile.unlink(missing_ok=True)
     log_path = Path(item["disk"]).with_suffix(".qemu.log")
     with log_path.open("ab") as log:
-        proc = subprocess.Popen(launch_args(item), stdin=subprocess.DEVNULL, stdout=log,
+        proc = _popen_hidden(launch_args(item), stdin=subprocess.DEVNULL, stdout=log,
                                 stderr=subprocess.STDOUT, start_new_session=(os.name != "nt"))
     pidfile.write_text(str(proc.pid), encoding="ascii")
     item.update(running=True, pid=proc.pid, boot_verified=False,
@@ -579,7 +592,7 @@ def save_game_update_settings(*, auto_update_enabled=None, source_serial=None,
 
 def _host_adb(*args: str, timeout: int = 30):
     try:
-        return subprocess.run(
+        return _run_hidden(
             [adb_binary(), *[str(value) for value in args]],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
             timeout=max(3, min(int(timeout), 900)), check=False,
@@ -665,7 +678,7 @@ def _safe_archive_member(name: str) -> PurePosixPath:
 def _apk_tool_metadata(apk_path: Path) -> dict | None:
     aapt = shutil.which("aapt") or shutil.which("aapt2")
     if aapt:
-        result = subprocess.run([aapt, "dump", "badging", str(apk_path)],
+        result = _run_hidden([aapt, "dump", "badging", str(apk_path)],
                                 capture_output=True, text=True, timeout=30, check=False)
         match = re.search(
             r"package:\s+name='([^']+)'\s+versionCode='([^']+)'\s+versionName='([^']*)'",
@@ -680,11 +693,11 @@ def _apk_tool_metadata(apk_path: Path) -> dict | None:
     analyzer = shutil.which("apkanalyzer")
     if analyzer:
         try:
-            package = subprocess.run([analyzer, "manifest", "application-id", str(apk_path)],
+            package = _run_hidden([analyzer, "manifest", "application-id", str(apk_path)],
                                      capture_output=True, text=True, timeout=30, check=True).stdout.strip()
-            code = subprocess.run([analyzer, "manifest", "version-code", str(apk_path)],
+            code = _run_hidden([analyzer, "manifest", "version-code", str(apk_path)],
                                   capture_output=True, text=True, timeout=30, check=True).stdout.strip()
-            name = subprocess.run([analyzer, "manifest", "version-name", str(apk_path)],
+            name = _run_hidden([analyzer, "manifest", "version-name", str(apk_path)],
                                   capture_output=True, text=True, timeout=30, check=True).stdout.strip()
             return {"package": package, "version_code": int(code), "version_name": name or None}
         except (OSError, subprocess.SubprocessError, ValueError):
@@ -1439,7 +1452,7 @@ def _process_metrics(pid: int | None, started_at: int | None = None) -> dict:
         ram_mb = None
         cpu_percent = None
         try:
-            result = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+            result = _run_hidden(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
                                     capture_output=True, text=True, timeout=5, check=False)
             match = re.search(r'"([\d,]+) K"', result.stdout or "")
             if match:
@@ -1450,7 +1463,7 @@ def _process_metrics(pid: int | None, started_at: int | None = None) -> dict:
             started = float(started_at or time.time())
             query = ("$p=Get-Process -Id " + str(int(pid)) +
                      " -ErrorAction Stop; [Console]::Write($p.CPU)")
-            result = subprocess.run(["powershell.exe", "-NoProfile", "-Command", query],
+            result = _run_hidden(["powershell.exe", "-NoProfile", "-Command", query],
                                     capture_output=True, text=True, timeout=5, check=False)
             elapsed = max(1.0, time.time() - started)
             if result.returncode == 0:
