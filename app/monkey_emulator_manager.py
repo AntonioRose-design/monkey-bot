@@ -159,6 +159,101 @@ def auto_provision_all(*, finalize: bool = False) -> dict[str, Any]:
     }
 
 
+def deploy_android_agent(*, instance_id: str, serial: str | None = None,
+                         watchdog: bool = True) -> dict[str, Any]:
+    """Start the host-side ADB runtime agent for one verified Android guest.
+
+    Android-x86, LDPlayer and BlueStacks images do not consistently ship Python or
+    an Android Keystore client. The production-safe mode therefore monitors the
+    guest over ADB from MonkeyBot Desktop; the heartbeat credential never enters
+    the guest filesystem or shell history.
+    """
+    selected_instance = str(instance_id or "").strip()
+    if not selected_instance:
+        raise ValueError("instance_id is required.")
+    adb = _adb_path()
+    if not adb:
+        raise FileNotFoundError("ADB was not found on this host.")
+    try:
+        devices = run_hidden([adb, "devices"], capture_output=True, text=True,
+                             encoding="utf-8", errors="replace", timeout=12, check=False)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError("Could not query connected ADB devices.") from exc
+    available = [
+        line.split("\\t", 1)[0].strip()
+        for line in (devices.stdout or "").splitlines()[1:]
+        if "\\tdevice" in line
+    ]
+    selected = str(serial or "").strip()
+    if selected and selected not in available:
+        raise ValueError("The requested ADB serial is not connected and authorized.")
+    if not selected:
+        selected = next((item for item in available if item.startswith(("127.0.0.1:", "localhost:"))), "")
+        if not selected and len(available) == 1:
+            selected = available[0]
+    if not selected:
+        raise ValueError("Connect one Android guest over ADB or choose an explicit connected serial.")
+    boot = run_hidden([adb, "-s", selected, "shell", "getprop", "sys.boot_completed"],
+                      capture_output=True, text=True, encoding="utf-8", errors="replace",
+                      timeout=12, check=False)
+    if boot.returncode or (boot.stdout or "").strip() != "1":
+        raise RuntimeError("The selected Android guest has not completed boot; runtime monitoring was not started.")
+    package = run_hidden([adb, "-s", selected, "shell", "pm", "path", "com.global.antgame"],
+                         capture_output=True, text=True, encoding="utf-8", errors="replace",
+                         timeout=12, check=False)
+    if package.returncode or "package:" not in (package.stdout or ""):
+        raise RuntimeError("Ant Legion (com.global.antgame) is not installed on the selected Android guest.")
+    try:
+        from scripts.instance_heartbeat import secure_store_get, secure_store_set
+        token = secure_store_get(f"heartbeat:{selected_instance}")
+        if not token:
+            admin_token = os.environ.get("MONKEY_BOT_API_TOKEN", "").strip()
+            if not admin_token:
+                raise RuntimeError("The host heartbeat must be auto-registered before Android monitoring can start.")
+            from urllib.request import Request, urlopen
+            import urllib.parse
+            endpoint = "http://127.0.0.1:8000/api/instances/" + urllib.parse.quote(selected_instance, safe="") + "/heartbeat/auto-register"
+            request = Request(endpoint, data=b'{"agent":"android-adb","version":"2.0"}',
+                              headers={"Authorization": f"Bearer {admin_token}",
+                                       "Content-Type": "application/json", "Accept": "application/json"},
+                              method="POST")
+            with urlopen(request, timeout=10) as response:
+                registered = json.loads(response.read().decode("utf-8"))
+            token = str(registered.get("heartbeat_token") or "")
+            if not token:
+                raise RuntimeError("MonkeyBot did not return an Android monitor credential.")
+            secure_store_set(f"heartbeat:{selected_instance}", token)
+    except RuntimeError:
+        raise
+    except Exception as exc:
+        raise RuntimeError("The host OS credential vault is unavailable; no plaintext Android-agent token was written.") from exc
+    command = [
+        sys.executable, "-m", "scripts.android_runtime_heartbeat",
+        "--instance-id", selected_instance, "--adb-serial", selected,
+    ]
+    if watchdog:
+        command.append("--watchdog")
+    try:
+        process = subprocess.Popen(
+            command, cwd=str(BUNDLED_ENGINE_ROOT.parents[2]),
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            close_fds=(os.name != "nt"),
+            **({"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)} if os.name == "nt" else {}),
+        )
+    except OSError as exc:
+        raise RuntimeError(f"Could not start the ADB runtime agent: {str(exc)[:180]}") from exc
+    return {
+        "success": True,
+        "deployment_mode": "host-side-adb-monitor",
+        "instance_id": selected_instance,
+        "serial": selected,
+        "agent_pid": process.pid,
+        "watchdog_enabled": bool(watchdog),
+        "credential_storage": "os-vault",
+        "message": "Android guest monitoring started on the host. ADB reads boot, package version, process, foreground and doze state; the heartbeat token stays in the host credential vault.",
+    }
+
+
 def provision_base(*, source_path: str | None = None, url: str | None = None,
                    sha256: str | None = None, manifest_url: str | None = None) -> dict[str, Any]:
     if sha256 not in (None, "") and (
