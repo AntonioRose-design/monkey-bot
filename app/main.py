@@ -2429,7 +2429,7 @@ def _require_loopback_agent_request(request: Request) -> None:
         raise HTTPException(403, 'Heartbeat agent bootstrap is localhost-only.') from exc
     origin = request.headers.get('origin')
     if origin:
-        local_origin = re.fullmatch(r'http://(?:localhost|127\\.0\\.0\\.1)(?::[0-9]{1,5})?', origin)
+        local_origin = re.fullmatch(r'http://(?:localhost|127\.0\.0\.1)(?::[0-9]{1,5})?', origin)
         trusted_portal = origin == 'https://accountmaster.pages.dev'
         if not local_origin and not trusted_portal:
             raise HTTPException(403, 'Heartbeat agent bootstrap rejected an untrusted browser origin.')
