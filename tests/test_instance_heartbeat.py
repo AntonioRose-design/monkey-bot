@@ -109,21 +109,27 @@ class HeartbeatAgentTests(unittest.TestCase):
 
     def test_service_registration_uses_os_service_and_never_embeds_bearer_token(self):
         config = Config("http://127.0.0.1:8000", "guest-1", "SECRET-BEARER", 60)
-        with tempfile.TemporaryDirectory() as folder, \
-             patch("scripts.instance_heartbeat.os.name", "posix"), \
-             patch("scripts.instance_heartbeat.Path.home", return_value=Path(folder)), \
-             patch("scripts.instance_heartbeat.platform.system", return_value="Linux"), \
-             patch("scripts.instance_heartbeat.subprocess.run") as run:
-            run.return_value = type("Result", (), {"returncode": 0, "stdout": "", "stderr": ""})()
-            service = install_service(
-                config,
-                service_name="MonkeyBot Android Runtime Heartbeat",
-                script_path=Path(folder) / "scripts" / "android_runtime_heartbeat.py",
-                extra_args=["--adb-serial", "127.0.0.1:5555", "--watchdog"],
-            )
-            unit = Path(folder) / ".config" / "systemd" / "user" / "monkeybot-android-runtime-heartbeat.service"
-            self.assertTrue(unit.is_file())
-            unit_text = unit.read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as folder:
+            # pathlib.Path selects its concrete implementation from os.name. Keep
+            # the runner's native path class while simulating the Linux service branch.
+            path_type = type(Path(folder))
+            home = path_type(folder)
+            script_path = home / "scripts" / "android_runtime_heartbeat.py"
+            unit = home / ".config" / "systemd" / "user" / "monkeybot-android-runtime-heartbeat.service"
+            with patch("scripts.instance_heartbeat.Path", path_type), \
+                 patch("scripts.instance_heartbeat.os.name", "posix"), \
+                 patch("scripts.instance_heartbeat.Path.home", return_value=home), \
+                 patch("scripts.instance_heartbeat.platform.system", return_value="Linux"), \
+                 patch("scripts.instance_heartbeat.subprocess.run") as run:
+                run.return_value = type("Result", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+                service = install_service(
+                    config,
+                    service_name="MonkeyBot Android Runtime Heartbeat",
+                    script_path=script_path,
+                    extra_args=["--adb-serial", "127.0.0.1:5555", "--watchdog"],
+                )
+                self.assertTrue(unit.is_file())
+                unit_text = unit.read_text(encoding="utf-8")
         self.assertEqual(service, "systemd-user")
         self.assertIn("--adb-serial", unit_text)
         self.assertIn("127.0.0.1:5555", unit_text)
