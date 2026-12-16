@@ -1376,7 +1376,6 @@ def monkey_emulator_auto_provision_all(
                 # source must not roll that successful setup back.
                 result['auto_update_settings'] = {
                     'success': False,
-                    'auto_update_enabled': True,
                     'detail': str(update_error)[:500],
                     'status': 'deferred',
                 }
