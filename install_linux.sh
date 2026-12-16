@@ -17,6 +17,7 @@ python3 -m venv --system-site-packages .venv
 echo "[MonkeyBot] Verifying the complete FastAPI application imports cleanly…"
 PYTHONPATH="$ROOT" .venv/bin/python -c "import app.main; print('MonkeyBot FastAPI import: OK')"
 python3 "$ROOT/scripts/generate_monkeybot_icon.py"
+.venv/bin/python -m app.multiplayer_icon
 ICON_SOURCE="$ROOT/assets/monkeybot_icon.png"
 ICON_HICOLOR="$HOME/.local/share/icons/hicolor/256x256/apps/monkeybot.png"
 ICON_LOCAL="$HOME/.local/share/icons/monkeybot.png"
@@ -64,7 +65,7 @@ GenericName=Android Instance Manager
 Comment=Manage Ant Legion Android nests with Monkey Emulator
 Exec="$ROOT/.venv/bin/python" -m app.multiplayer_launcher
 Path=$ROOT
-Icon=$ROOT/assets/monkeybot_icon.png
+Icon=$ROOT/assets/monkey_multiplayer_icon.png
 Terminal=false
 Categories=Game;Utility;
 StartupNotify=true
