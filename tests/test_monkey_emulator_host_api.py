@@ -285,5 +285,88 @@ class MonkeyEmulatorHostApiTests(unittest.TestCase):
         read.assert_any_call("snapshots", "nest-01", timeout=45)
 
 
+    def test_local_host_agent_auto_registers_without_bearer_and_persists_only_hash(self):
+        with patch("app.main._require_loopback_agent_request"):
+            response = self.client.post("/api/heartbeat/agent/auto-register", json={
+                "machine_fingerprint": "test-machine-identity-0001",
+                "name": "Test Workstation",
+                "platform": "Windows",
+                "architecture": "AMD64",
+                "agent_version": "2.0.0",
+            })
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertTrue(payload["registered"])
+        self.assertTrue(payload["heartbeat_token"])
+        from app.database import connect
+        with connect() as db:
+            row = db.execute("SELECT heartbeat_token_hash,machine_fingerprint FROM compute_hosts WHERE id=?",
+                             (payload["host_id"],)).fetchone()
+        self.assertNotEqual(row["heartbeat_token_hash"], payload["heartbeat_token"])
+        self.assertEqual(row["machine_fingerprint"], "test-machine-identity-0001")
+
+    def test_host_heartbeat_persists_bounded_telemetry(self):
+        with patch("app.main._require_loopback_agent_request"):
+            registered = self.client.post("/api/heartbeat/agent/auto-register", json={
+                "machine_fingerprint": "test-machine-identity-0002",
+                "name": "Telemetry Host",
+                "platform": "Linux",
+                "architecture": "x86_64",
+            }).json()
+        response = self.client.post(
+            f"/api/hosts/{registered['host_id']}/heartbeat",
+            headers={"Authorization": "Bearer " + registered["heartbeat_token"]},
+            json={
+                "cpu_percent": 130,
+                "ram_total_mb": 8192,
+                "ram_used_mb": 9000,
+                "processes": {"qemu": 2, "ldplayer": 3, "bluestacks": 1},
+                "adb_server_healthy": True,
+                "adb_ports": {"5037": True, "5555": False},
+                "uptime_seconds": 7200,
+                "agent_version": "2.0.0",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["telemetry"]["cpu_percent"], 100)
+        self.assertEqual(body["telemetry"]["ram_used_mb"], 8192)
+        self.assertEqual(body["telemetry"]["processes"]["qemu"], 2)
+        from app.database import connect
+        with connect() as db:
+            row = db.execute("SELECT telemetry_json FROM host_metrics WHERE host_id=?",
+                             (registered["host_id"],)).fetchone()
+        saved = __import__("json").loads(row["telemetry_json"])
+        self.assertTrue(saved["adb_server_healthy"])
+        self.assertEqual(saved["uptime_seconds"], 7200)
+
+    def test_instance_heartbeat_auto_register_is_loopback_guarded(self):
+        from app.database import connect
+        with connect() as db:
+            db.execute(
+                "INSERT INTO android_instances(id,name,created_at,updated_at) VALUES(?,?,?,?)",
+                ("guest-agent-1", "MonkeyEmu-01", "2026-12-16T00:00:00+00:00",
+                 "2026-12-16T00:00:00+00:00"),
+            )
+        with patch("app.main._require_loopback_agent_request"):
+            response = self.client.post("/api/instances/guest-agent-1/heartbeat/auto-register")
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["heartbeat_token"])
+        heartbeat = self.client.post(
+            "/api/instances/guest-agent-1/runtime-heartbeat",
+            headers={"Authorization": "Bearer " + response.json()["heartbeat_token"]},
+            json={"boot_completed": True, "package_installed": True,
+                  "version_name": "8.1.0", "version_code": 12345, "foreground": True},
+        )
+        self.assertEqual(heartbeat.status_code, 200)
+        self.assertTrue(heartbeat.json()["runtime"]["boot_completed"])
+        with connect() as db:
+            row = db.execute("SELECT runtime_telemetry_json FROM android_instances WHERE id=?",
+                             ("guest-agent-1",)).fetchone()
+        saved = __import__("json").loads(row["runtime_telemetry_json"])
+        self.assertEqual(saved["version_code"], 12345)
+        self.assertTrue(saved["foreground"])
+
+
 if __name__ == "__main__":
     unittest.main()
