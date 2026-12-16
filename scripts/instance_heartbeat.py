@@ -24,10 +24,28 @@ SERVICE_NAME = "MonkeyBot Host Heartbeat"
 DEFAULT_URL = "http://127.0.0.1:8000"
 
 
+def _secure_keyring():
+    """Return an OS vault backend and reject known plaintext or null fallback backends."""
+    import keyring
+    backend = keyring.get_keyring()
+    backend_type = type(backend)
+    identity = (backend_type.__module__ + "." + backend_type.__name__).casefold()
+    priority = float(getattr(backend, "priority", 0) or 0)
+    if (
+        priority <= 0
+        or "keyrings.alt" in identity
+        or "plaintext" in identity
+        or "nullkeyring" in identity
+        or ".fail." in identity
+    ):
+        raise RuntimeError("The selected keyring backend is not an encrypted OS credential vault.")
+    return keyring
+
+
 def secure_store_get(key: str) -> str:
-    """Read a secret from the OS credential vault; never read a plaintext fallback."""
+    """Read a secret from the operating-system credential vault; never read a plaintext fallback."""
     try:
-        import keyring
+        keyring = _secure_keyring()
         return str(keyring.get_password(SERVICE_NAME, key) or "").strip()
     except Exception:
         return ""
@@ -38,15 +56,15 @@ def secure_store_set(key: str, value: str) -> None:
     if not str(value or "").strip():
         raise ValueError("Refusing to store an empty credential.")
     try:
-        import keyring
+        keyring = _secure_keyring()
         keyring.set_password(SERVICE_NAME, key, str(value))
         if keyring.get_password(SERVICE_NAME, key) != str(value):
             raise RuntimeError("The operating-system credential vault did not verify the stored secret.")
     except Exception as exc:
         raise RuntimeError(
-            "Secure credential storage is unavailable. Configure Windows Credential Manager, "
-            "macOS Keychain or Linux Secret Service; MonkeyBot will not write heartbeat tokens "
-            "to plaintext files or environment files."
+            "Secure credential storage is unavailable or the selected backend is not an encrypted OS vault. "
+            "Configure Windows Credential Manager, macOS Keychain or Linux Secret Service; MonkeyBot will not "
+            "write heartbeat tokens to plaintext files or environment files."
         ) from exc
 
 
