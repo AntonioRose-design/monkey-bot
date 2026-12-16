@@ -4,7 +4,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#07090e">
-<script>if(new URLSearchParams(location.search).get("view")==="multiplayer"){location.replace("/multiplayer.html")}</script>
 <link rel="icon" type="image/png" href="/favicon.png">
 <title>MonkeyBot Desktop</title>
 <style>
@@ -631,6 +630,11 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
 </div>
 
 <script>
+const requestedView = new URLSearchParams(window.location.search).get("view");
+if (requestedView === "multiplayer") {
+ window.location.replace("/multiplayer.html");
+} else {
+
 const byId=function(id){return document.getElementById(id)};
 const esc=function(value){return String(value===null||value===undefined?'':value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'","&#39;")};
 const sleep=function(ms){return new Promise(function(resolve){setTimeout(resolve,ms)})};
@@ -2625,6 +2629,8 @@ else{
   }catch(error){setAuthStatus(error.message||'Local desktop authentication is unavailable.',true)}
   showLogin();
  });
+}
+
 }
 </script>
 </body>
