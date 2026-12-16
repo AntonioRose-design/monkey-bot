@@ -721,6 +721,61 @@ class RegistryTests(unittest.TestCase):
         self.assertNotEqual(response.headers.get('access-control-allow-origin'),
                             'https://random-subdomain.trycloudflare.com.attacker.example')
 
+
+    def test_auto_register_heartbeat_issues_one_time_agent_credential(self):
+        instance = self.client.post('/api/instances', json={'name': 'auto-heartbeat'}).json()
+        response = self.client.post(
+            '/api/instances/' + instance['id'] + '/heartbeat/auto-register',
+            json={'agent': 'host', 'version': '2.0'},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        token = response.json()['heartbeat_token']
+        self.assertTrue(token)
+        self.assertEqual(response.json()['credential_storage'], 'os-vault-required')
+        agent = TestClient(app, headers={'Authorization': 'Bearer ' + token})
+        heartbeat = agent.post('/api/instances/' + instance['id'] + '/heartbeat', json={
+            'platform': 'Windows', 'cpu_percent': 32.5, 'ram_total_mb': 16384,
+            'ram_used_mb': 8192, 'qemu_processes': 1, 'ldplayer_processes': 0,
+            'adb_available': True, 'adb_online_devices': 1,
+            'adb_port_5555_healthy': True, 'untrusted_secret': 'must-not-persist',
+        })
+        self.assertEqual(heartbeat.status_code, 200, heartbeat.text)
+        self.assertTrue(heartbeat.json()['telemetry_recorded'])
+        telemetry = self.client.get('/api/instances/' + instance['id'] + '/telemetry')
+        self.assertEqual(telemetry.status_code, 200, telemetry.text)
+        host = telemetry.json()['host']
+        self.assertEqual(host['platform'], 'Windows')
+        self.assertEqual(host['cpu_percent'], 32.5)
+        self.assertNotIn('untrusted_secret', host)
+
+    def test_android_runtime_report_persists_game_state_separately(self):
+        instance = self.client.post('/api/instances', json={'name': 'android-runtime-report'}).json()
+        token = self.client.post(
+            '/api/instances/' + instance['id'] + '/heartbeat/auto-register',
+            json={'agent': 'host'},
+        ).json()['heartbeat_token']
+        agent = TestClient(app, headers={'Authorization': 'Bearer ' + token})
+        response = agent.post('/api/instances/' + instance['id'] + '/runtime-heartbeat', json={
+            'boot_completed': True, 'package_installed': True,
+            'package_version_name': '9.4.1', 'package_version_code': 941,
+            'game_foreground': True, 'game_process_running': True,
+            'doze_exempt': True, 'watchdog_enabled': True,
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()['runtime_report_recorded'])
+        telemetry = self.client.get('/api/instances/' + instance['id'] + '/telemetry').json()
+        self.assertTrue(telemetry['android']['boot_completed'])
+        self.assertEqual(telemetry['android']['package_version_name'], '9.4.1')
+
+    def test_auto_register_requires_desktop_admin_session(self):
+        instance = self.client.post('/api/instances', json={'name': 'protected-heartbeat'}).json()
+        response = TestClient(app).post(
+            '/api/instances/' + instance['id'] + '/heartbeat/auto-register',
+            json={'agent': 'host'},
+        )
+        self.assertEqual(response.status_code, 401)
+
+
 if __name__ == '__main__':
     unittest.main()
 
