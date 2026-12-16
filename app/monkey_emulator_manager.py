@@ -150,17 +150,38 @@ def register_host_heartbeat_agent(instance_id: str, *, base_url: str = "http://1
     if not selected:
         raise ValueError("instance_id is required.")
     from scripts.instance_heartbeat import Config, install_service, secure_store_get, secure_store_set
-    token = secure_store_get(f"heartbeat:{selected}")
+    admin_token = str(api_token or os.environ.get("MONKEY_BOT_API_TOKEN", "")).strip()
+    if not admin_token:
+        return {
+            "registered": False, "service_registered": False,
+            "reason": "The authenticated local desktop session is unavailable; heartbeat auto-enrollment was not attempted.",
+        }
+    from urllib.request import Request, urlopen
+    discovery = Request(
+        base_url.rstrip("/") + "/api/instances/discover",
+        data=b"{}",
+        headers={"Authorization": f"Bearer {admin_token}",
+                 "Content-Type": "application/json", "Accept": "application/json"},
+        method="POST",
+    )
+    try:
+        with urlopen(discovery, timeout=45) as response:
+            inventory = json.loads(response.read().decode("utf-8"))
+        registered_row = next(
+            (row for row in inventory.get("instances", [])
+             if row.get("discovery_key") == f"monkeyemu:{selected}"),
+            None,
+        )
+    except Exception as exc:
+        return {
+            "registered": False, "service_registered": False,
+            "reason": f"Could not synchronize the verified guest into the local instance registry: {type(exc).__name__}.",
+        }
+    database_instance_id = str((registered_row or {}).get("id") or selected).strip()
+    token = secure_store_get(f"heartbeat:{database_instance_id}")
     if not token:
-        admin_token = str(api_token or os.environ.get("MONKEY_BOT_API_TOKEN", "")).strip()
-        if not admin_token:
-            return {
-                "registered": False, "service_registered": False,
-                "reason": "The local desktop API credential is unavailable; heartbeat auto-enrollment was not attempted.",
-            }
-        from urllib.request import Request, urlopen
         from urllib.parse import quote
-        endpoint = base_url.rstrip("/") + "/api/instances/" + quote(selected, safe="") + "/heartbeat/auto-register"
+        endpoint = base_url.rstrip("/") + "/api/instances/" + quote(database_instance_id, safe="") + "/heartbeat/auto-register"
         request = Request(
             endpoint,
             data=b'{"agent":"host","version":"2.0"}',
@@ -177,19 +198,20 @@ def register_host_heartbeat_agent(instance_id: str, *, base_url: str = "http://1
                 "reason": f"Heartbeat enrollment failed: {type(exc).__name__}.",
             }
         token = str(registered.get("heartbeat_token") or "").strip()
+        database_instance_id = str(registered.get("instance_id") or database_instance_id)
         if not token:
             return {
                 "registered": False, "service_registered": False,
                 "reason": "MonkeyBot did not return a host heartbeat credential.",
             }
         try:
-            secure_store_set(f"heartbeat:{selected}", token)
+            secure_store_set(f"heartbeat:{database_instance_id}", token)
         except RuntimeError as exc:
             return {
                 "registered": False, "service_registered": False,
                 "reason": str(exc),
             }
-    config = Config(base_url.rstrip("/"), selected, token)
+    config = Config(base_url.rstrip("/"), database_instance_id, token)
     try:
         service = install_service(config)
     except Exception as exc:
@@ -201,7 +223,8 @@ def register_host_heartbeat_agent(instance_id: str, *, base_url: str = "http://1
     return {
         "registered": True, "service_registered": True,
         "service": service, "credential_storage": "os-vault",
-        "instance_id": selected,
+        "instance_id": database_instance_id,
+        "runtime_instance_id": selected,
     }
 
 
@@ -237,7 +260,8 @@ def auto_provision_all(*, finalize: bool = False, progress_callback=None,
             if adb_port:
                 try:
                     android_agent = deploy_android_agent(
-                        instance_id=instance_id, serial=f"127.0.0.1:{int(adb_port)}",
+                        instance_id=str(agents.get("instance_id") or instance_id),
+                        serial=f"127.0.0.1:{int(adb_port)}",
                         watchdog=True, api_token=api_token
                     )
                 except Exception as exc:
