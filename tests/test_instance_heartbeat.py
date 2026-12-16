@@ -2,7 +2,7 @@ import os
 import unittest
 from unittest.mock import patch
 
-from scripts.instance_heartbeat import Config, send_heartbeat
+from scripts.instance_heartbeat import Config, auto_register, collect_host_telemetry, send_heartbeat
 
 
 class HeartbeatAgentTests(unittest.TestCase):
@@ -51,6 +51,49 @@ class HeartbeatAgentTests(unittest.TestCase):
         with patch("scripts.instance_heartbeat.urlopen", side_effect=fake_urlopen):
             result = send_heartbeat(config)
         self.assertEqual(result["status"], "online")
+
+
+    def test_config_loads_heartbeat_credential_from_os_vault(self):
+        env = {"MONKEY_BOT_URL": "https://bot.example", "MONKEY_BOT_INSTANCE_ID": "host-1"}
+        with patch.dict(os.environ, env, clear=True), \
+             patch("scripts.instance_heartbeat.secure_store_get", return_value="vault-token") as get:
+            config = Config.from_env()
+        self.assertEqual(config.token, "vault-token")
+        get.assert_called_once_with("heartbeat:host-1")
+
+    def test_auto_register_stores_rotated_token_only_in_os_vault(self):
+        config = Config("http://127.0.0.1:8000", "instance-7", "", admin_token="desktop-token")
+        with patch("scripts.instance_heartbeat._request_json", return_value={"heartbeat_token": "new-agent-token"}) as request, \
+             patch("scripts.instance_heartbeat.secure_store_set") as store:
+            enrolled = auto_register(config)
+        self.assertEqual(enrolled.token, "new-agent-token")
+        request.assert_called_once()
+        self.assertIn("/api/instances/instance-7/heartbeat/auto-register", request.call_args.args[0])
+        self.assertEqual(request.call_args.args[1], "desktop-token")
+        store.assert_called_once_with("heartbeat:instance-7", "new-agent-token")
+
+    def test_host_telemetry_contains_platform_process_and_adb_signals(self):
+        with patch("scripts.instance_heartbeat._safe_process_inventory", return_value={
+            "qemu_processes": 2, "ldplayer_processes": 1, "process_inventory_available": True
+        }), patch("scripts.instance_heartbeat._adb_status", return_value={
+            "adb_available": True, "adb_online_devices": 2, "adb_port_5555_healthy": True
+        }):
+            report = collect_host_telemetry()
+        self.assertIn(report["platform"], {"Windows", "Linux", "Darwin"})
+        self.assertIn("cpu_percent", report)
+        self.assertIn("ram_total_mb", report)
+        self.assertEqual(report["qemu_processes"], 2)
+        self.assertEqual(report["adb_online_devices"], 2)
+        self.assertIn("uptime_seconds", report)
+
+    def test_auto_register_rejects_missing_agent_token(self):
+        config = Config("http://127.0.0.1:8000", "instance-8", "", admin_token="desktop-token")
+        with patch("scripts.instance_heartbeat._request_json", return_value={}), \
+             patch("scripts.instance_heartbeat.secure_store_set") as store:
+            with self.assertRaisesRegex(RuntimeError, "did not return"):
+                auto_register(config)
+        store.assert_not_called()
+
 
 
 if __name__ == "__main__":
