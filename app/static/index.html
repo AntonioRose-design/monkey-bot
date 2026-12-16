@@ -9,9 +9,9 @@
 <style>
 /* Unified Universe design tokens and readable desktop typography. */
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap');
-:root{color-scheme:dark;--bg:#07090e;--panel:#10141d;--panel2:#151b26;--panel3:#1b2330;--line:#2a3342;--text:#f8fafc;--muted:#9ba6b6;--dim:#667286;--gold:#f5c542;--gold2:#d4a72c;--goldwash:rgba(245,197,66,.11);--cyan:#67d5ed;--red:#fb7185;--orange:#fb923c;--shadow:0 18px 60px rgba(0,0,0,.34)}
+:root{color-scheme:dark;--bg:#090b10;--panel:#0f131c;--panel2:#0f131c;--panel3:#151b26;--line:rgba(245,197,66,.18);--text:#f8fafc;--muted:#9ba6b6;--dim:#667286;--gold:#f5c542;--gold2:#d4a72c;--goldwash:rgba(245,197,66,.11);--cyan:#06b6d4;--red:#fb7185;--orange:#fb923c;--shadow:0 18px 60px rgba(0,0,0,.34)}
 *{box-sizing:border-box}
-html,body{margin:0;min-height:100%;background:var(--bg);color:var(--text);font:13px/1.45 "Segoe UI",Inter,system-ui,sans-serif}
+html,body{margin:0;min-height:100%;background:var(--bg);color:var(--text);font:13px/1.45 Inter,"Plus Jakarta Sans",system-ui,sans-serif}
 body{background:radial-gradient(ellipse at 45% -20%,rgba(245,197,66,.085),transparent 42%),var(--bg)}
 button,input,select{font:inherit}
 button{border:1px solid var(--line);border-radius:8px;background:var(--panel3);color:var(--text);padding:8px 11px;font-weight:750;cursor:pointer;transition:filter .15s,border-color .15s,transform .15s}
@@ -421,6 +421,15 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
 .quick-actions-status{min-height:35px;padding:0 17px 15px;color:#a5b4c6;font:11px/1.5 Inter,sans-serif}
 .quick-actions-section{padding:0 15px 7px;color:#f5c542;font:800 9px Inter,sans-serif;letter-spacing:.14em;text-transform:uppercase}
 @media(max-width:680px){#quickActionsModal{padding:4vh 9px}.quick-actions-grid{grid-template-columns:1fr}.quick-actions-panel{max-height:90vh}}
+.universe-orbitbar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 18px;background:linear-gradient(100deg,rgba(9,11,16,.98),rgba(15,19,28,.96));border-bottom:1px solid rgba(245,197,66,.24);box-shadow:0 8px 28px rgba(0,0,0,.22)}
+.universe-orbitnav{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.universe-orbitnav a{display:inline-flex;align-items:center;gap:6px;padding:7px 11px;border:1px solid rgba(148,163,184,.14);border-radius:999px;background:rgba(15,19,28,.88);color:#cbd5e1;text-decoration:none;font:700 10px Inter,sans-serif;letter-spacing:.04em}
+.universe-orbitnav a:hover,.universe-orbitnav a[aria-current="page"]{border-color:rgba(245,197,66,.5);color:#ffe49a;background:rgba(245,197,66,.09)}
+.universe-orbitnav a .orbit-dot{width:6px;height:6px;border-radius:50%;background:#06b6d4;box-shadow:0 0 10px #06b6d4}
+.universe-status-pills{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.universe-status-pills span{display:inline-flex;align-items:center;padding:6px 9px;border:1px solid rgba(245,197,66,.18);border-radius:999px;background:rgba(245,197,66,.045);color:#f5d77e;font:800 9px Inter,sans-serif;letter-spacing:.05em}
+.universe-status-pills .connected{color:#a5f3fc;border-color:rgba(6,182,212,.35)}
+@media(max-width:760px){.universe-orbitbar{padding:8px 10px}.universe-status-pills{width:100%}.universe-orbitnav{width:100%}.universe-orbitnav a{flex:1 1 auto;justify-content:center}}
 </style>
 </head>
 <body>
@@ -429,6 +438,15 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
  <div class="brand"><div class="brandmark">M</div><div><h1>MonkeyBot Desktop</h1><p>Local Ant Legion control deck • MONKEYBOT OPERATIONS</p></div></div>
  <div class="top-actions"><button class="quick-actions-trigger" type="button" id="quickActionsButton" data-testid="quick-actions-trigger" aria-haspopup="dialog" aria-controls="quickActionsModal">⌘ Quick actions <kbd>Ctrl K</kbd></button><span class="status-pill"><i class="status-dot"></i><span id="connectionState">LOCAL API STARTING</span></span><span class="tag goldtag" id="buildStatus">CHECKING UPDATE</span><button class="whats-new-pill" type="button" id="whatsNewButton">What’s New</button><button class="ghost" type="button" id="createLinuxShortcut">Create Linux Desktop App</button><span class="tag" id="buildHash">COMMIT —</span><button class="ghost" id="refreshAll">Refresh</button></div>
 </header>
+<nav class="universe-orbitbar" aria-label="Four Universe navigation">
+ <div class="universe-orbitnav">
+  <a href="https://accountmaster.pages.dev/" target="_blank" rel="noopener noreferrer"><i class="orbit-dot"></i>AccountMaster</a>
+  <a href="https://accountmaster.pages.dev/ant-meta/index.html" target="_blank" rel="noopener noreferrer"><i class="orbit-dot"></i>Ant META</a>
+  <a href="http://localhost:8000/" aria-current="page"><i class="orbit-dot"></i>MonkeyBot</a>
+  <a href="http://localhost:8000/?view=multiplayer"><i class="orbit-dot"></i>Monkey Emulator</a>
+ </div>
+ <div class="universe-status-pills"><span class="connected">Connected · localhost:8000</span><span>44+ Routines</span><span>36 Buildings</span><span>Vision 5.0</span></div>
+</nav>
 <div id="quickActionsModal" aria-hidden="true"><section class="quick-actions-panel" role="dialog" aria-modal="true" aria-label="Quick actions" data-testid="quick-actions-dialog">
  <div class="quick-actions-header"><div><b>Ant Legion Universe · Quick actions</b><small>Local-first commands · verified MonkeyBot session</small></div><button type="button" id="closeQuickActions" aria-label="Close Quick Actions">Close ×</button></div>
  <div class="quick-actions-grid">
@@ -587,7 +605,7 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
 
   <section class="column right">
    <article class="panel">
-    <div class="panel-head"><div><span class="upper">03 • Jungle Vision Relay</span><h2>Live ADB Screen Mirror</h2><p>Automatic refresh from a selected running LDPlayer slot.</p></div><div class="panel-tools"><button type="button" id="teachModeToggle" class="ghost" aria-pressed="false">TEACH MODE: OFF</button><button type="button" id="visionXrayToggle" class="ghost" aria-pressed="false">VISION X-RAY: OFF</button><span class="tag goldtag">1.5 SEC</span></div></div>
+    <div class="panel-head"><div><span class="upper">03 • Jungle Vision Relay · Vision Intelligence 5.0</span><h2>Live Vision X-Ray · ADB Screen Mirror</h2><p>Automatic refresh from a selected running LDPlayer slot.</p></div><div class="panel-tools"><button type="button" id="teachModeToggle" class="ghost" aria-pressed="false">TEACH MODE: OFF</button><button type="button" id="visionXrayToggle" class="ghost" aria-pressed="false">VISION X-RAY: OFF</button><span class="tag goldtag">1.5 SEC</span></div></div>
     <div class="panel-body screen-panel">
      <select id="screenInstance" class="screen-select"><option value="">Select running instance</option></select>
      <div class="screen-frame" id="screenFrame"><div class="screen-placeholder">Launch a named emulator to stream its live ADB screen here.</div></div>
