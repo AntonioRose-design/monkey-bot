@@ -51,7 +51,8 @@ CREATE TABLE IF NOT EXISTS compute_hosts (
  capacity_slots INTEGER NOT NULL DEFAULT 0 CHECK(capacity_slots >= 0),
  active_guests INTEGER NOT NULL DEFAULT 0 CHECK(active_guests >= 0),
  created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
- last_seen_at TEXT, heartbeat_token_hash TEXT
+ last_seen_at TEXT, heartbeat_token_hash TEXT,
+ machine_fingerprint TEXT UNIQUE
 );
 CREATE TABLE IF NOT EXISTS assignments (
  id TEXT PRIMARY KEY,
@@ -135,7 +136,8 @@ CREATE TABLE IF NOT EXISTS host_metrics (
  max_ldplayer_slots INTEGER NOT NULL DEFAULT 0 CHECK(max_ldplayer_slots >= 0),
  active_avd_slots INTEGER NOT NULL DEFAULT 0 CHECK(active_avd_slots >= 0),
  max_avd_slots INTEGER NOT NULL DEFAULT 0 CHECK(max_avd_slots >= 0),
- recorded_at TEXT NOT NULL
+ recorded_at TEXT NOT NULL,
+ telemetry_json TEXT NOT NULL DEFAULT '{}'
 );
 CREATE TABLE IF NOT EXISTS instance_screen_frames (
  instance_id TEXT PRIMARY KEY REFERENCES android_instances(id) ON DELETE CASCADE,
@@ -273,5 +275,13 @@ def initialize_database(db_path: str | Path | None = None) -> None:
         ):
             if column not in columns:
                 connection.execute(f'ALTER TABLE android_instances ADD COLUMN {column} {sql_type}')
+        host_columns = {row['name'] for row in connection.execute('PRAGMA table_info(compute_hosts)')}
+        if 'machine_fingerprint' not in host_columns:
+            connection.execute('ALTER TABLE compute_hosts ADD COLUMN machine_fingerprint TEXT')
+        connection.execute('''CREATE UNIQUE INDEX IF NOT EXISTS ix_compute_hosts_machine_fingerprint
+            ON compute_hosts(machine_fingerprint) WHERE machine_fingerprint IS NOT NULL''')
+        metrics_columns = {row['name'] for row in connection.execute('PRAGMA table_info(host_metrics)')}
+        if 'telemetry_json' not in metrics_columns:
+            connection.execute("ALTER TABLE host_metrics ADD COLUMN telemetry_json TEXT NOT NULL DEFAULT '{}'")
         connection.execute('''CREATE UNIQUE INDEX IF NOT EXISTS ix_android_instances_discovery_key
             ON android_instances(discovery_key) WHERE discovery_key IS NOT NULL''')
