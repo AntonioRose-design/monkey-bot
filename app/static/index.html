@@ -402,7 +402,7 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
 .monkeyemu-auto-toggle input{accent-color:#f5c542;width:15px;height:15px}
 .monkeyemu-auto-toggle small{margin-left:auto;color:var(--muted);font-size:9px;font-weight:600}
 .monkeyemu-version-status{padding:7px 9px;border:1px solid rgba(6,182,212,.2);border-radius:7px;background:rgba(6,182,212,.045);color:#bae6fd}
-.monkeyemu-input-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:12px 0}.monkeyemu-input-grid label{display:grid;gap:5px;color:#b8c5d8;font-size:10px;font-weight:800}.monkeyemu-input-grid input{width:100%;min-width:0;box-sizing:border-box;padding:8px 9px;border:1px solid #39475c;border-radius:7px;background:#080d15;color:#eef4ff;font:11px ui-monospace,monospace}.monkeyemu-input-grid input[type=file]{font:10px ui-sans-serif,system-ui}.monkeyemu-input-grid input:focus{outline:1px solid #f5c542;border-color:#f5c542}@media(max-width:700px){.monkeyemu-input-grid{grid-template-columns:1fr}.monkeyemu-setup-actions button{flex:1 1 100%}}</style>
+.monkeyemu-input-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:12px 0}.monkeyemu-one-click{width:100%;min-height:54px!important;margin:12px 0 8px!important;font-size:14px!important;font-weight:900!important;letter-spacing:.01em;box-shadow:0 12px 34px rgba(245,197,66,.18),inset 0 1px rgba(255,255,255,.12)}.monkeyemu-advanced{margin:12px 0;border:1px solid rgba(245,197,66,.2);border-radius:10px;background:rgba(8,12,19,.55);overflow:hidden}.monkeyemu-advanced>summary{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px;color:#f5d66c;font-size:11px;font-weight:850;cursor:pointer;list-style:none}.monkeyemu-advanced>summary::-webkit-details-marker{display:none}.monkeyemu-advanced>summary:after{content:"＋";font-size:16px;color:#f5c542}.monkeyemu-advanced[open]>summary:after{content:"−"}.monkeyemu-advanced[open]>summary{border-bottom:1px solid rgba(245,197,66,.15)}.monkeyemu-advanced>.monkeyemu-actions,.monkeyemu-advanced>.monkeyemu-input-grid{margin:13px}.monkeyemu-input-grid label{display:grid;gap:5px;color:#b8c5d8;font-size:10px;font-weight:800}.monkeyemu-input-grid input{width:100%;min-width:0;box-sizing:border-box;padding:8px 9px;border:1px solid #39475c;border-radius:7px;background:#080d15;color:#eef4ff;font:11px ui-monospace,monospace}.monkeyemu-input-grid input[type=file]{font:10px ui-sans-serif,system-ui}.monkeyemu-input-grid input:focus{outline:1px solid #f5c542;border-color:#f5c542}@media(max-width:700px){.monkeyemu-input-grid{grid-template-columns:1fr}.monkeyemu-setup-actions button{flex:1 1 100%}}</style>
 </head>
 <body>
 <div class="login-hero-media" aria-hidden="true"><img src="/static/login-hero.png?v=99" alt="" style="width:100%;height:100%;object-fit:contain;background:#07090e;image-rendering:auto;filter:none;"></div>
@@ -454,17 +454,19 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
  </div><p class="small" id="monkeyEmuMessage">Read-only prerequisite detection. No runtime actions are enabled.</p>
  <p class="small" id="monkeyEmuPaths">QEMU path and ADB mapping will appear after the prerequisite scan.</p>
  <p class="small monkeyemu-version-status" id="monkeyEmuUpdateStatus">Ant Legion update source has not been checked.</p>
- <div class="monkeyemu-actions monkeyemu-setup-actions">
-   <button type="button" id="refreshMonkeyEmu">Refresh prerequisites</button>
-   <button type="button" id="installMonkeyEmuQemu">1. Install QEMU</button>
-   <button type="button" id="provisionMonkeyEmuBase">2. Import / Fetch Android QCOW2 Disk</button>
-   <button type="button" id="installMonkeyEmuApk">3. Load Ant Legion APK/XAPK</button>
-   <button type="button" id="extractLocalAntLegion">Extract From Local Emulator</button>
-   <button type="button" id="checkAntLegionUpdate">Check / Update Now</button>
-   <button type="button" class="primary" id="launchMonkeyEmu">▶ Launch Monkey Emulator</button>
-  </div>
-  <label class="monkeyemu-auto-toggle"><input type="checkbox" id="monkeyEmuAutoUpdate"> Auto-Update Game <small>Check every 15 minutes when enabled.</small></label>
-  <div class="monkeyemu-input-grid">
+ <button type="button" class="primary monkeyemu-one-click" id="autoProvisionMonkeyEmu">⚡ 1-Click Auto-Setup &amp; Launch Monkey Emulator ▶</button>
+  <button type="button" id="refreshMonkeyEmu">Refresh prerequisites</button>
+  <details class="monkeyemu-advanced" id="monkeyEmuAdvancedOptions">
+   <summary><span>Advanced / Custom Image Options</span><small>Manual imports, custom sources and checksum overrides</small></summary>
+   <div class="monkeyemu-actions monkeyemu-setup-actions">
+    <button type="button" id="installMonkeyEmuQemu">1. Install QEMU</button>
+    <button type="button" id="provisionMonkeyEmuBase">2. Import / Fetch Android QCOW2 Disk</button>
+    <button type="button" id="installMonkeyEmuApk">3. Load Ant Legion APK/XAPK</button>
+    <button type="button" id="extractLocalAntLegion">Extract From Local Emulator</button>
+    <button type="button" id="checkAntLegionUpdate">Check / Update Now</button>
+    <button type="button" class="primary" id="launchMonkeyEmu">▶ Launch Monkey Emulator</button>
+   </div>
+   <div class="monkeyemu-input-grid">
    <label>Android disk HTTPS URL <input id="monkeyEmuBaseUrl" type="url" placeholder="https://host/path/android-x86_64.qcow2"></label>
    <label>Expected disk SHA-256 <input id="monkeyEmuBaseSha" type="text" spellcheck="false" placeholder="64-character SHA-256"></label>
    <label>Or import local disk <input id="monkeyEmuDiskFile" type="file" accept=".qcow2,.img,.raw,.vmdk,.iso"></label>
@@ -474,7 +476,10 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
    <label>Direct APK versionCode <input id="monkeyEmuUpdateVersionCode" type="number" min="0" step="1" placeholder="e.g. 12345"></label>
    <label>Direct APK versionName <input id="monkeyEmuUpdateVersionName" type="text" maxlength="120" placeholder="e.g. 8.1.0"></label>
   </div>
-  <div class="fleet-note" id="monkeyEmuSetupNote">Use a legally obtained, bootable Android x86_64 disk and verify its SHA-256. An .iso is installer media and needs Android installed onto a virtual disk first. APK readiness is confirmed only when com.global.antgame is present; runtime readiness requires guest boot and foreground verification. Benchmark status remains unverified until measured on this host.</div></div>
+   </div>
+  </details>
+  <label class="monkeyemu-auto-toggle"><input type="checkbox" id="monkeyEmuAutoUpdate" checked> Auto-Update Game <small>Enabled by default when a trusted update source is configured; QCOW2 snapshot backup precedes update.</small></label>
+  <div class="fleet-note" id="monkeyEmuSetupNote">The official installer and its release digest are resolved automatically. Android's first installation still requires one initial confirmation inside the QEMU installer; then rerun Auto-Setup to finalize, find a local Ant Legion package and launch MonkeyEmu-01. ADB permissions and host package-manager elevation remain controlled by the operating system. Runtime readiness is never marked verified until Android boot and game foreground are observed.</div></div>
 </details>
      <div id="fleetList" class="fleet-list"><div class="empty">Connect to the local API to scan Android emulator instances.</div></div>
       <details class="panel fleet-command-drawer" id="fleetCommandDrawer">
@@ -644,7 +649,7 @@ let tokenExpiresAt=Number(localStorage.getItem('monkeyBotSessionExpiresAt')||0);
 let instances=[],accounts=[],assignments=[],selectedInstanceId='',selectedNestId='',profile=null;
 let profileKey='',profileScope='instance',centerTab='matrix',screenBusy=false,logBusy=false,galleryBusy=false,harvestActive=false,exploreBusy=false,rotationBusy=false,autoScrollEnabled=true;
 let screenTimer=null,logTimer=null,fleetTimer=null,galleryTimer=null,rotationTimer=null,ledgerTimer=null,routineStatusTimer=null,visionHudTimer=null;
-let ledgerBusy=false,farmPresetBusy=false;
+let ledgerBusy=false,farmPresetBusy=false,monkeyEmuAutoFinalize=false;
 let lastGalleryRenderSignature='';
 let inspectedScreenFile=null,inspectedInstanceId=null,inspectedNode=null;
 
@@ -934,6 +939,47 @@ function monkeyEmuUploadHeaders(file,sha){
  const headers={'Authorization':'Bearer '+token,'Content-Type':'application/octet-stream','X-File-Name':file.name};
  if(sha)headers['X-Content-SHA256']=sha;
  return headers;
+}
+async function autoProvisionMonkeyEmu(){
+ const button=byId('autoProvisionMonkeyEmu');
+ const original=button.textContent;
+ button.disabled=true;
+ button.textContent=monkeyEmuAutoFinalize?'⚡ Finishing Android + Ant Legion setup…':'⚡ Preparing QEMU + Android + Ant Legion…';
+ byId('monkeyEmuMessage').textContent='Auto-Setup is checking QEMU, resolving the official Android-x86 release and preparing the isolated guest disk. This request reports only verified completed stages.';
+ try{
+  const result=await api('/api/monkey-emulator/auto-provision-all',{method:'POST',body:JSON.stringify({finalize:monkeyEmuAutoFinalize})});
+  if(result.requires_interactive_install){
+   monkeyEmuAutoFinalize=true;
+   button.textContent='⚡ Finish Auto-Setup & Launch Monkey Emulator ▶';
+   byId('monkeyEmuMessage').textContent='Stage 1/2 complete: QEMU is ready and the isolated Android-x86 installer is open. Complete Android installation in that guest window, close it, then click this same button again.';
+  }else if(result.stage==='android_base_ready'){
+   monkeyEmuAutoFinalize=true;
+   button.textContent='⚡ Retry Ant Legion Auto-Link & Launch ▶';
+   byId('monkeyEmuMessage').textContent=result.message||'Android base disk verified. Waiting for a trusted local Ant Legion ADB source.';
+  }else if(result.stage==='ready'&&result.runtime_verified){
+   monkeyEmuAutoFinalize=false;
+   button.textContent='✓ MonkeyEmu-01 Ready · Refresh Status';
+   byId('monkeyEmuMessage').textContent=result.message||'MonkeyEmu-01 launched; Android boot and Ant Legion foreground were verified.';
+   try{
+    await api('/api/monkey-emulator/sync-game-update',{method:'POST',body:JSON.stringify({auto_update_enabled:true})});
+    byId('monkeyEmuAutoUpdate').checked=true;
+   }catch(error){
+    byId('monkeyEmuMessage').textContent+=' Auto-update setup needs a trusted source: '+error.message;
+   }
+   try{await api('/api/instances/discover',{method:'POST'});}catch(_error){}
+  }else{
+   button.textContent=original;
+   byId('monkeyEmuMessage').textContent=result.message||'The setup stage completed without a verified Android/game runtime.';
+  }
+  await refreshMonkeyEmulator();
+  await refreshFleet();
+  toast(result.message||'Monkey Emulator setup stage completed.');
+  return result;
+ }catch(error){
+  byId('monkeyEmuMessage').textContent=error.message||'Automatic setup did not complete.';
+  toast('Auto-Setup: '+(error.message||error));
+  throw error;
+ }finally{button.disabled=false;}
 }
 async function installMonkeyEmuQemu(){
  return runMonkeyEmuAction('installMonkeyEmuQemu','Installing QEMU',()=>api('/api/monkey-emulator/install-qemu',{method:'POST'}));
@@ -2491,6 +2537,7 @@ byId('createLinuxShortcut').addEventListener('click',async function(){
  catch(error){toast(error.message||'Linux shortcut creation failed.');}
  finally{button.disabled=false;button.textContent='Create Linux Desktop App';}
 });
+byId('autoProvisionMonkeyEmu').addEventListener('click',autoProvisionMonkeyEmu);
 byId('installMonkeyEmuQemu').addEventListener('click',installMonkeyEmuQemu);
  byId('provisionMonkeyEmuBase').addEventListener('click',provisionMonkeyEmuBase);
  byId('installMonkeyEmuApk').addEventListener('click',installMonkeyEmuApk);
