@@ -267,6 +267,13 @@ async def require_api_token(request: Request, call_next):
     # Per-instance event ingestion authenticates against the instance heartbeat
     # credential inside the route; read/clear operations remain admin-token only.
     instance_log_event = request.method == 'POST' and request.url.path == '/api/logs'
+    local_agent_bootstrap = (
+        request.method == 'POST' and (
+            request.url.path == '/api/heartbeat/agent/auto-register' or
+            (request.url.path.startswith('/api/instances/') and
+             request.url.path.endswith('/heartbeat/auto-register'))
+        )
+    )
     protected = (request.url.path.startswith('/api/') and
         request.url.path not in {'/api/health'} and
         not instance_heartbeat and not host_heartbeat and not instance_log_event) or request.url.path in {
