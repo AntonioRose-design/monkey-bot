@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+import shutil
+import subprocess
+import sys
 
 try:
     from PIL import Image, ImageDraw
@@ -67,20 +70,18 @@ def _draw_icon(size: int = 512) -> Image.Image:
 
 
 def ensure_desktop_icons(repository_root: Path) -> tuple[Path, Path, Path]:
-    """Write ICO, brand PNG and static favicon to their stable app paths."""
-    root = Path(repository_root)
-    assets = root / "assets"
-    static = root / "app" / "static"
-    assets.mkdir(parents=True, exist_ok=True)
-    static.mkdir(parents=True, exist_ok=True)
-
-    icon = _draw_icon(512)
-    ico_path = assets / "monkeybot.ico"
-    png_path = assets / "monkeybot.png"
-    favicon_path = static / "favicon.png"
-
-    icon.save(ico_path, format="ICO", sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
-    brand_png = icon.resize((256, 256), Image.Resampling.LANCZOS)
-    brand_png.save(png_path, format="PNG", optimize=True)
-    brand_png.save(favicon_path, format="PNG", optimize=True)
+    """Generate all four canonical icons and keep the MonkeyBot web favicon current."""
+    root = Path(repository_root).resolve()
+    generator = root / "scripts" / "generate_universe_icons.py"
+    if not generator.is_file():
+        raise FileNotFoundError("The four-Universe icon generator is missing.")
+    subprocess.run([sys.executable, str(generator)], cwd=root, check=True, timeout=60)
+    icons = root / "assets" / "icons"
+    ico_path = icons / "monkeybot_desktop.ico"
+    png_path = icons / "monkeybot_desktop.png"
+    favicon_path = root / "app" / "static" / "favicon.png"
+    if not ico_path.is_file() or not png_path.is_file():
+        raise RuntimeError("The four-Universe icon generator did not create the MonkeyBot assets.")
+    favicon_path.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(png_path, favicon_path)
     return ico_path, png_path, favicon_path
