@@ -57,7 +57,18 @@ def _windows_protect(data: bytes, decrypt: bool = False) -> bytes:
 
 
 def _windows_path(account: str) -> Path:
-    root = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "MonkeyBot" / "secrets"
+    configured_root = (
+        os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
+        or os.environ.get("USERPROFILE") or os.environ.get("HOME")
+    )
+    if configured_root:
+        root = Path(configured_root)
+    else:
+        try:
+            root = Path.home()
+        except RuntimeError:
+            root = Path(os.environ.get("TEMP") or os.environ.get("TMP") or Path.cwd()) / "MonkeyBotData"
+    root = root / "MonkeyBot" / "secrets"
     root.mkdir(parents=True, exist_ok=True)
     try:
         os.chmod(root, 0o700)

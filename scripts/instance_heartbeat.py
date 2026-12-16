@@ -32,7 +32,19 @@ except ImportError:
 def config_path(instance_id: str | None = None) -> Path:
     system = platform.system()
     if system == "Windows":
-        root = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
+        configured_root = (
+            os.environ.get("APPDATA") or os.environ.get("LOCALAPPDATA")
+            or os.environ.get("USERPROFILE") or os.environ.get("HOME")
+        )
+        if configured_root:
+            root = Path(configured_root)
+        else:
+            try:
+                root = Path.home() / "AppData" / "Roaming"
+            except RuntimeError:
+                # CI and service accounts may not have a discoverable profile.
+                # This stores only non-secret metadata; bearer tokens stay in DPAPI/keyring.
+                root = Path(os.environ.get("TEMP") or os.environ.get("TMP") or Path.cwd()) / "MonkeyBotData"
     elif system == "Darwin":
         root = Path.home() / "Library" / "Application Support"
     else:
