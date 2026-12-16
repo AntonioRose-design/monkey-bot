@@ -369,8 +369,16 @@ def _install_macos_service(agent: str = "host", instance_id: str = "", adb_seria
                "RunAtLoad": True, "KeepAlive": True}
     plist.write_bytes(plistlib.dumps(payload))
     uid = os.getuid()
-    subprocess.run([launchctl, "bootstrap", f"gui/{uid}", str(plist)],
+    target = f"gui/{uid}"
+    # Replacing a previously registered LaunchAgent is idempotent; bootout may
+    # return non-zero when the label was not loaded, which is safe to ignore.
+    subprocess.run([launchctl, "bootout", target, str(plist)],
                    capture_output=True, text=True, timeout=20, check=False)
+    registered = subprocess.run([launchctl, "bootstrap", target, str(plist)],
+                                capture_output=True, text=True, timeout=20, check=False)
+    if registered.returncode:
+        raise RuntimeError((registered.stderr or registered.stdout or
+                            "launchctl could not register the MonkeyBot heartbeat agent.")[:400])
     return {"registered": True, "service": "macOS LaunchAgent", "plist": str(plist)}
 
 
