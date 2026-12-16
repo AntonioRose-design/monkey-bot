@@ -93,6 +93,13 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         for button in ("discordLogin", "showBetaLogin", "guestMode"):
             self.assertIn('id="' + button + '"', html)
 
+    def test_local_desktop_bootstrap_automatically_uses_guest_session_when_enabled(self):
+        html = (ROOT / "app" / "static" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("ensureLocalApiReady().then(async function(ready)", html)
+        self.assertIn("const options=await ensureAuthOptions()", html)
+        self.assertIn("if(options.guest_mode_enabled){await continueAsGuest();return}", html)
+        self.assertIn("location.replace(\"/multiplayer.html\")", html)
+
     def test_launcher_port_binder_skips_occupied_ports_without_reusing_them(self):
         import app.desktop_launcher as launcher
 
