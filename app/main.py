@@ -2262,12 +2262,43 @@ def instance_heartbeat(instance_id: str, request: Request):
 
 
 @app.post('/api/instances/{instance_id}/runtime-heartbeat')
-def instance_runtime_heartbeat(instance_id: str, request: Request):
-    """Record a distinct check-in from a component running inside Android."""
+async def instance_runtime_heartbeat(instance_id: str, request: Request):
+    """Record an authenticated Android guest boot, package, process and doze report."""
     supplied = request.headers.get('authorization', '')
     if not supplied.startswith('Bearer '):
         raise HTTPException(401, 'Missing or invalid instance bearer token')
     token_hash = hashlib.sha256(supplied[7:].encode('utf-8')).hexdigest()
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+    if not isinstance(payload, dict):
+        raise HTTPException(422, 'Android runtime heartbeat body must be a JSON object.')
+    def safe_int(value, maximum=2_000_000_000):
+        try:
+            return max(0, min(maximum, int(value)))
+        except (TypeError, ValueError, OverflowError):
+            return None
+    telemetry = {
+        'agent_version': str(payload.get('agent_version') or '')[:40],
+        'adb_serial': str(payload.get('adb_serial') or '')[:120],
+        'boot_completed': bool(payload.get('boot_completed')),
+        'package_installed': bool(payload.get('package_installed')),
+        'package_name': str(payload.get('package_name') or 'com.global.antgame')[:80],
+        'version_name': str(payload.get('version_name') or '')[:120],
+        'version_code': safe_int(payload.get('version_code')),
+        'process_running': bool(payload.get('process_running')),
+        'foreground': bool(payload.get('foreground')),
+        'watchdog_enabled': bool(payload.get('watchdog_enabled')),
+        'watchdog_restart_attempted': bool(payload.get('watchdog_restart_attempted')),
+        'doze_whitelist_checked': bool(payload.get('doze_whitelist_checked')),
+        'doze_whitelisted': bool(payload.get('doze_whitelisted')),
+        'doze_whitelist_attempted': bool(payload.get('doze_whitelist_attempted')),
+        'battery_state': str(payload.get('battery_state') or '')[:120],
+        'observed_at': str(payload.get('observed_at') or '')[:80],
+        'probe_errors': [str(value)[:180] for value in (payload.get('probe_errors') or [])[:8]]
+            if isinstance(payload.get('probe_errors'), list) else [],
+    }
     checked_in_at = now()
     with connect() as db:
         instance = db.execute('SELECT heartbeat_token_hash FROM android_instances WHERE id=?',
@@ -2276,12 +2307,13 @@ def instance_runtime_heartbeat(instance_id: str, request: Request):
             raise HTTPException(404, 'Android instance not found')
         stored_hash = instance['heartbeat_token_hash']
         if not stored_hash or not hmac.compare_digest(token_hash, stored_hash):
-            raise HTTPException(401, 'Missing or invalid instance bearer token')
-        db.execute('UPDATE android_instances SET runtime_seen_at=?,updated_at=? WHERE id=?',
-                   (checked_in_at, checked_in_at, instance_id))
+            raise HTTPException(401, 'Missing, invalid, or expired instance bearer token')
+        db.execute('''UPDATE android_instances SET runtime_seen_at=?,runtime_telemetry_json=?,updated_at=?
+            WHERE id=?''', (checked_in_at, json.dumps(telemetry,separators=(',',':')),
+                            checked_in_at, instance_id))
         updated = db.execute('SELECT id,name,runtime_seen_at FROM android_instances WHERE id=?',
                              (instance_id,)).fetchone()
-    return dict(updated)
+    return {**dict(updated), 'runtime': telemetry}
 
 
 @app.post('/api/instances/health/reconcile')
