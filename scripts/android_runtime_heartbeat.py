@@ -103,7 +103,7 @@ def _restart_game() -> bool:
 def _adb_shell(serial: str, *args: str, timeout: int = 8) -> str:
     saved = read_saved_config()
     adb = os.environ.get("MONKEY_BOT_ADB_PATH", "").strip() or str(saved.get("adb_path") or "").strip() or shutil.which("adb")
-    if not adb or not Path(adb).is_file():
+    if not adb:
         raise RuntimeError("ADB is not available on the host running the Android runtime service.")
     result = subprocess.run([adb, "-s", serial, "shell", *[str(value) for value in args]],
                             capture_output=True, text=True, timeout=timeout, check=False)
