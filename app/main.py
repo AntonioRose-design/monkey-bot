@@ -1332,11 +1332,14 @@ def monkey_emulator_open_multiplayer():
 def monkey_emulator_deploy_android_agent(payload: dict[str, Any]):
     """Deploy the supported Android runtime monitor over a verified ADB connection."""
     serial = str(payload.get('serial') or '').strip()
+    instance_id = str(payload.get('instance_id') or '').strip()
     watchdog = payload.get('watchdog', True)
     if type(watchdog) is not bool:
         raise HTTPException(400, 'watchdog must be a boolean.')
     try:
-        return monkey_emulator_manager.deploy_android_agent(serial=serial or None, watchdog=watchdog)
+        return monkey_emulator_manager.deploy_android_agent(
+            instance_id=instance_id, serial=serial or None, watchdog=watchdog
+        )
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     except FileNotFoundError as exc:
