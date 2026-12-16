@@ -2,6 +2,11 @@
   "version": 1,
   "cards": [
     {
+      "category": "NATIVE MULTIPLAYER CONTROL DECK",
+      "title": "Monkey MultiPlayer — Dedicated Native Desktop Window",
+      "description": "Monkey MultiPlayer now opens in its own decorated OS window from the desktop shortcut and Open Desktop Manager action. The Violet & Neon Cyan glass command deck supports isolated instance management, local guest-session bootstrap, portrait player launch and local ADB APK extraction."
+    },
+    {
       "category": "AUTOMATED EMULATOR PROVISIONING",
       "title": "One-Click Monkey Emulator Setup & Live Progress",
       "description": "The Setup & readiness flow checks or installs QEMU, resolves and verifies the bundled official Android-x86 installer, provisions an isolated QCOW2 disk, discovers local Android ADB sources, extracts Ant Legion and launches MonkeyEmu-01. Auto-Update is enabled by default and keeps pre-update guest snapshots plus a shared-base rollback image. First-time Android-x86 installation still requires completing the installer once in the native QEMU window; the second pass finalizes guest provisioning and runtime verification."
