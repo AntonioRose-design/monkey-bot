@@ -6,6 +6,7 @@ import json
 import secrets
 import shlex
 import subprocess
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -2224,29 +2225,120 @@ def update_instance_status(instance_id: str, payload: InstanceStatusUpdate):
 
 @app.post('/api/instances/{instance_id}/heartbeat/auto-register')
 def auto_register_instance_heartbeat(instance_id: str, request: Request):
-    """Mint a host-agent credential, store it in the OS keyring, and register its service."""
-    token = secrets.token_urlsafe(32)
-    token_hash = hashlib.sha256(token.encode('utf-8')).hexdigest()
+    """Mint or reuse a protected per-instance credential and install the host telemetry service."""
     with connect() as db:
-        instance = db.execute('SELECT id FROM android_instances WHERE id=?', (instance_id,)).fetchone()
+        instance = db.execute('SELECT id,heartbeat_token_hash FROM android_instances WHERE id=?',
+                               (instance_id,)).fetchone()
         if not instance:
             raise HTTPException(404, 'Android instance not found')
-        db.execute('''UPDATE android_instances SET heartbeat_token_hash=?,updated_at=?
-            WHERE id=?''', (token_hash, now(), instance_id))
+        stored_hash = str(instance['heartbeat_token_hash'] or '')
+    token = ''
+    created = False
+    try:
+        from scripts.heartbeat_secrets import get_secret
+        token = get_secret(instance_id)
+    except Exception:
+        token = ''
+    if not token or not stored_hash or not hmac.compare_digest(
+        hashlib.sha256(token.encode('utf-8')).hexdigest(), stored_hash
+    ):
+        token = secrets.token_urlsafe(32)
+        created = True
+    token_hash = hashlib.sha256(token.encode('utf-8')).hexdigest()
+    with connect() as db:
+        db.execute('UPDATE android_instances SET heartbeat_token_hash=?,updated_at=? WHERE id=?',
+                   (token_hash, now(), instance_id))
     try:
         from scripts.instance_heartbeat import configure_agent, install_service
         host_url = 'http://127.0.0.1:8000'
-        configure_agent(host_url, instance_id, token)
+        configure_agent(host_url, instance_id, token, adb_serial='')
         service = install_service()
     except Exception as exc:
-        # Revoke the just-issued credential when protected local storage or service
-        # registration fails; never return a bearer token for an uninstalled agent.
-        with connect() as db:
-            db.execute('UPDATE android_instances SET heartbeat_token_hash=NULL,updated_at=? WHERE id=?',
-                       (now(), instance_id))
+        if created:
+            with connect() as db:
+                db.execute('UPDATE android_instances SET heartbeat_token_hash=NULL,updated_at=? WHERE id=?',
+                           (now(), instance_id))
+            try:
+                from scripts.heartbeat_secrets import delete_secret
+                delete_secret(instance_id)
+            except Exception:
+                pass
         raise HTTPException(503, f'Host heartbeat was not installed: {str(exc)[:260]}') from exc
     return {'success': True, 'instance_id': instance_id, 'service': service,
             'credential_storage': 'OS-backed', 'message': 'Host heartbeat service registered.'}
+
+
+@app.post('/api/monkey-emulator/deploy-android-agent')
+def monkey_emulator_deploy_android_agent(payload: dict[str, Any]):
+    """Register a persistent Android runtime watchdog that inspects a guest over local ADB."""
+    instance_id = str(payload.get('instance_id') or '').strip()
+    if not instance_id or len(instance_id) > 100 or '/' in instance_id or '\\' in instance_id:
+        raise HTTPException(400, 'A valid instance_id is required.')
+    watchdog = payload.get('watchdog', True)
+    if type(watchdog) is not bool:
+        raise HTTPException(400, 'watchdog must be a boolean.')
+    with connect() as db:
+        instance = db.execute('''SELECT id,adb_port,endpoint,heartbeat_token_hash
+            FROM android_instances WHERE id=?''', (instance_id,)).fetchone()
+        if not instance:
+            raise HTTPException(404, 'Android instance not found')
+    serial = str(payload.get('serial') or instance['endpoint'] or '').strip()
+    if not serial and instance['adb_port']:
+        serial = f"127.0.0.1:{int(instance['adb_port'])}"
+    if not serial:
+        raise HTTPException(400, 'The selected instance has no registered ADB serial or port.')
+    if not re.fullmatch(r'[A-Za-z0-9._:-]{1,160}', serial):
+        raise HTTPException(400, 'ADB serial contains unsupported characters.')
+    runtime = probe_monkey_emulator()
+    adb_path = runtime.get('adb_path') or shutil.which('adb') or find_adb_for_console()
+    if not adb_path:
+        raise HTTPException(503, 'ADB is not installed or could not be discovered on this host.')
+    state = run_hidden([str(adb_path), '-s', serial, 'get-state'],
+                       capture_output=True, text=True, timeout=12, check=False)
+    if state.returncode != 0 or (state.stdout or '').strip() != 'device':
+        raise HTTPException(409, 'The selected Android guest is not authorized and online in ADB. Connect/authorize the device, then retry.')
+    stored_hash = str(instance['heartbeat_token_hash'] or '')
+    token = ''
+    try:
+        from scripts.heartbeat_secrets import get_secret
+        token = get_secret(instance_id)
+    except Exception:
+        token = ''
+    reusable = bool(token and stored_hash and hmac.compare_digest(
+        hashlib.sha256(token.encode('utf-8')).hexdigest(), stored_hash
+    ))
+    if not reusable:
+        token = secrets.token_urlsafe(32)
+    token_hash = hashlib.sha256(token.encode('utf-8')).hexdigest()
+    with connect() as db:
+        db.execute('UPDATE android_instances SET heartbeat_token_hash=?,updated_at=? WHERE id=?',
+                   (token_hash, now(), instance_id))
+    try:
+        from scripts.instance_heartbeat import configure_agent, install_service
+        configure_agent('http://127.0.0.1:8000', instance_id, token, adb_serial=serial)
+        service = install_service(agent='android', adb_serial=serial, watchdog=watchdog)
+        from scripts.android_runtime_heartbeat import runtime_probe_adb
+        initial_report = runtime_probe_adb(serial, watchdog=False)
+    except Exception as exc:
+        if not reusable:
+            with connect() as db:
+                db.execute('UPDATE android_instances SET heartbeat_token_hash=NULL,updated_at=? WHERE id=?',
+                           (now(), instance_id))
+            try:
+                from scripts.heartbeat_secrets import delete_secret
+                delete_secret(instance_id)
+            except Exception:
+                pass
+        raise HTTPException(503, f'Android runtime service could not be registered: {str(exc)[:280]}') from exc
+    return {
+        'success': True, 'instance_id': instance_id, 'adb_serial': serial,
+        'deployment_mode': 'host-managed-adb',
+        'service': service, 'watchdog_enabled': watchdog,
+        'initial_runtime': initial_report,
+        'credential_storage': 'OS-backed',
+        'message': 'Persistent runtime watchdog registered on the host; it checks Android over authorized ADB. No Termux shell setup is required for this ADB-managed mode.',
+        'limitations': ['The watchdog process runs on the MonkeyBot host and queries the Android guest through ADB; it does not install Python into Android. Android boot and ADB authorization remain platform-controlled.'],
+    }
 
 
 @app.post('/api/instances/{instance_id}/heartbeat-token')
