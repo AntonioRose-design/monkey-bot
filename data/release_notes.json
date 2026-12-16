@@ -2,9 +2,24 @@
   "version": 1,
   "cards": [
     {
-      "category": "EMULATOR DISCOVERY & EXPERIMENTAL RUNTIME",
-      "title": "Monkey Emulator Integration — Windows & Linux Prerequisite Discovery",
-      "description": "MonkeyBot now detects the experimental [MonkeyEmu] runtime and reports installation, QEMU/qemu-img availability, local ADB discovery and the configured ADB port. The new Monkey Emulator drawer exposes honest Detected / Running / Android Boot Verified states. Launch, Create Instance and Auto-Link ADB controls remain disabled until the upstream project provides a verified Android guest boot and stable instance-control interface; Browser Bridge is not implemented."
+      "category": "PRODUCTION HOST & ANDROID HEALTH",
+      "title": "Cross-Platform Heartbeat Services — Windows, Linux & macOS",
+      "description": "The Host Heartbeat Agent auto-registers against the local MonkeyBot API and reports CPU/RAM, QEMU, LDPlayer and BlueStacks process counts, ADB port health and host uptime. One-click service registration uses Windows Task Scheduler, systemd --user or launchd. Credentials prefer the OS keyring/Windows DPAPI; Linux uses Secret Service with a machine/user-bound AES-GCM encrypted fallback instead of plaintext token files."
+    },
+    {
+      "category": "ANDROID RUNTIME WATCHDOG",
+      "title": "Ant Legion Guest Health & Zero-Touch ADB Deployment",
+      "description": "MonkeyBot can discover a running local Monkey Emulator or managed emulator target, verify the ADB connection, issue a local instance credential, perform a first check-in and register a persistent host-side watchdog. Runtime reports include Android boot completion, com.global.antgame installation, versionName/versionCode, process/foreground state, battery data and Termux doze-whitelist status; watchdog mode can relaunch Ant Legion over ADB. Standard Android guests are monitored from the host rather than assuming Python is installed inside Android."
+    },
+    {
+      "category": "DESKTOP & COMMAND EXPERIENCE",
+      "title": "Monkey MultiPlayer, Vision Intelligence 5.0 & Quick Actions",
+      "description": "The native Monkey MultiPlayer manager and portrait guest surface use Cyber Electric Violet and Neon Cyan; MonkeyBot retains Solar Banana Gold and Vision Intelligence 5.0. AccountMaster's Quick Actions command bar/modal now layers above all four Universes, and Ant META's iframe shortcut is forwarded through a verified same-origin parent message."
+    },
+    {
+      "category": "ZERO-TOUCH EMULATOR AUTOMATION",
+      "title": "1-Click Monkey Emulator Setup & Launch",
+      "description": "MonkeyBot now installs or detects QEMU, resolves the official Android-x86 installer, calculates and verifies its digest automatically, and creates a dedicated isolated QCOW2 guest disk. After first-time Android installation is completed in the QEMU guest window, setup resumes to discover a local Android ADB source, extract/install com.global.antgame, provision MonkeyEmu-01, link its ADB transport and deploy the runtime watchdog when secure host credentials are available. Advanced URL, hash and local-file overrides are collapsed. No host disk is selected; the initial Android guest install is still a guided first-run step."
     },
     {
       "category": "SCREEN INTELLIGENCE & RUNTIME RESILIENCE",
