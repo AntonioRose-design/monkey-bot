@@ -1434,7 +1434,7 @@ async def monkey_emulator_install_apk(request: Request):
 
 
 @app.post('/api/monkey-emulator/launch')
-def monkey_emulator_launch(payload: dict[str, Any] | None = None):
+def monkey_emulator_launch(request: Request, payload: dict[str, Any] | None = None):
     """Create MonkeyEmu-01 when needed, boot and verify Android, launch Ant Legion, and link ADB."""
     payload = payload or {}
     try:
@@ -1449,15 +1449,54 @@ def monkey_emulator_launch(payload: dict[str, Any] | None = None):
         serial = str(result.get("serial") or f"127.0.0.1:{int(payload.get('adb_port', 5555))}")
         adb_link = None
         discovery = None
+        heartbeat_setup = {"host": None, "android": None}
         if result.get("boot_verified"):
             try:
                 adb_output = connect_adb_device(serial)
                 adb_link = {"connected": True, "serial": serial, "output": adb_output}
                 discovery = discover_and_register_instances()
+                # Persist a stable fleet identity for the QEMU guest. Desktop launch
+                # is the authenticated action that authorizes heartbeat auto-registration.
+                runtime_id = str(result.get("id") or result.get("instance_id") or "MonkeyEmu-01")
+                discovery_key = "monkey-emulator:" + runtime_id
+                checked_at = now()
+                with connect() as db:
+                    existing = db.execute("SELECT id FROM android_instances WHERE discovery_key=?",
+                                          (discovery_key,)).fetchone()
+                    if existing:
+                        registered_id = existing["id"]
+                        db.execute('''UPDATE android_instances SET name=?,provider=?,status='online',
+                            endpoint=?,updated_at=?,emulator_engine='Monkey Emulator',
+                            adb_port=?,emulator_state='running',discovery_key=? WHERE id=?''',
+                            ("MonkeyEmu-01", "Monkey Emulator", serial, checked_at,
+                             int(payload.get("adb_port", 5555)), discovery_key, registered_id))
+                    else:
+                        registered_id = str(uuid4())
+                        db.execute('''INSERT INTO android_instances
+                            (id,name,provider,region,status,endpoint,created_at,updated_at,
+                             discovery_key,emulator_engine,adb_port,emulator_state)
+                            VALUES(?,?,?,NULL,'online',?,?,?,?,?,?,?)''',
+                            (registered_id, "MonkeyEmu-01", "Monkey Emulator", serial,
+                             checked_at, checked_at, discovery_key, "Monkey Emulator",
+                             int(payload.get("adb_port", 5555)), "running"))
+                # Best-effort service installation cannot undo a verified guest boot.
+                try:
+                    heartbeat_setup["host"] = auto_register_instance_heartbeat(registered_id, request)
+                except Exception as heartbeat_error:
+                    heartbeat_setup["host"] = {"registered": False, "reason": str(heartbeat_error)[:240]}
+                    logging.getLogger(__name__).warning("Host heartbeat registration failed: %s", heartbeat_error)
+                try:
+                    heartbeat_setup["android"] = monkey_emulator_deploy_android_agent(
+                        {"instance_id": registered_id, "watchdog": True, "serial": serial}
+                    )
+                except Exception as runtime_error:
+                    heartbeat_setup["android"] = {"registered": False, "reason": str(runtime_error)[:240]}
+                    logging.getLogger(__name__).warning("Android runtime watchdog registration failed: %s", runtime_error)
             except Exception as exc:
                 logging.getLogger(__name__).warning("Monkey Emulator boot verified but ADB fleet linking failed: %s", exc)
                 adb_link = {"connected": False, "serial": serial, "error": str(exc)[:240]}
-        return {**launched, "adb_link": adb_link, "fleet_discovery": discovery}
+        return {**launched, "adb_link": adb_link, "fleet_discovery": discovery,
+                "heartbeat_setup": heartbeat_setup}
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     except FileNotFoundError as exc:
