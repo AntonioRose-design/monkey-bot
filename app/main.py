@@ -2365,9 +2365,9 @@ def monkey_emulator_deploy_android_agent(payload: dict[str, Any]):
     try:
         from scripts.instance_heartbeat import configure_agent, install_service
         configure_agent('http://127.0.0.1:8000', instance_id, token, adb_serial=serial, adb_path=str(adb_path))
-        service = install_service(agent='android', adb_serial=serial, watchdog=watchdog)
+        service = install_service(agent='android', instance_id=instance_id, adb_serial=serial, watchdog=watchdog)
         from scripts.android_runtime_heartbeat import runtime_probe_adb
-        initial_report = runtime_probe_adb(serial, watchdog=False)
+        initial_report = runtime_probe_adb(serial, watchdog=False, instance_id=instance_id)
     except Exception as exc:
         if not reusable:
             with connect() as db:

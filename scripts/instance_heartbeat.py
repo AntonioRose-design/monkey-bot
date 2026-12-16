@@ -334,7 +334,7 @@ def _install_linux_service(agent: str = "host", instance_id: str = "", adb_seria
         raise RuntimeError("systemd is not available on this Linux host.")
     directory = Path.home() / ".config" / "systemd" / "user"
     directory.mkdir(parents=True, exist_ok=True)
-    name, script, args = _service_details(agent, adb_serial, watchdog)
+    name, script, args = _service_details(agent, instance_id, adb_serial, watchdog)
     unit = directory / (name.lower() + ".service")
     command = " ".join(shlex.quote(value) for value in [sys.executable, str(script), *args])
     description = "MonkeyBot Android Runtime Heartbeat Agent" if agent == "android" else "MonkeyBot Host Heartbeat Agent"
@@ -358,7 +358,7 @@ def _install_macos_service(agent: str = "host", instance_id: str = "", adb_seria
         raise RuntimeError("launchctl is not available.")
     directory = Path.home() / "Library" / "LaunchAgents"
     directory.mkdir(parents=True, exist_ok=True)
-    name, script, args = _service_details(agent, adb_serial, watchdog)
+    name, script, args = _service_details(agent, instance_id, adb_serial, watchdog)
     suffix = re.sub(r"[^A-Za-z0-9_-]", "-", instance_id)[:100]
     label = ("com.monkeybot.android-runtime-heartbeat" if agent == "android"
              else "com.monkeybot.host-heartbeat") + "." + suffix
