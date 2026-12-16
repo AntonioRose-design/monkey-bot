@@ -295,9 +295,35 @@ def deploy_android_agent(*, instance_id: str, serial: str | None = None,
     guest over ADB from MonkeyBot Desktop; the heartbeat credential never enters
     the guest filesystem or shell history.
     """
-    selected_instance = str(instance_id or "").strip()
-    if not selected_instance:
+    requested_instance_id = str(instance_id or "").strip()
+    if not requested_instance_id:
         raise ValueError("instance_id is required.")
+    selected_instance = requested_instance_id
+    admin_token = str(api_token or os.environ.get("MONKEY_BOT_API_TOKEN", "")).strip()
+    if admin_token:
+        from urllib.request import Request, urlopen
+        discovery = Request(
+            "http://127.0.0.1:8000/api/instances/discover",
+            data=b"{}",
+            headers={"Authorization": f"Bearer {admin_token}",
+                     "Content-Type": "application/json", "Accept": "application/json"},
+            method="POST",
+        )
+        try:
+            with urlopen(discovery, timeout=45) as response:
+                inventory = json.loads(response.read().decode("utf-8"))
+            mapped = next(
+                (row for row in inventory.get("instances", [])
+                 if row.get("discovery_key") == f"monkeyemu:{requested_instance_id}"
+                 or str(row.get("id") or "") == requested_instance_id),
+                None,
+            )
+            if mapped and mapped.get("id"):
+                selected_instance = str(mapped["id"])
+        except Exception as exc:
+            raise RuntimeError(
+                f"Could not resolve the Android guest to its persistent instance record: {type(exc).__name__}."
+            ) from exc
     adb = _adb_path()
     if not adb:
         raise FileNotFoundError("ADB was not found on this host.")
@@ -334,7 +360,6 @@ def deploy_android_agent(*, instance_id: str, serial: str | None = None,
         from scripts.instance_heartbeat import secure_store_get, secure_store_set
         token = secure_store_get(f"heartbeat:{selected_instance}")
         if not token:
-            admin_token = str(api_token or os.environ.get("MONKEY_BOT_API_TOKEN", "")).strip()
             if not admin_token:
                 raise RuntimeError("The host heartbeat must be auto-registered before Android monitoring can start.")
             from urllib.request import Request, urlopen
@@ -347,6 +372,7 @@ def deploy_android_agent(*, instance_id: str, serial: str | None = None,
             with urlopen(request, timeout=10) as response:
                 registered = json.loads(response.read().decode("utf-8"))
             token = str(registered.get("heartbeat_token") or "")
+            selected_instance = str(registered.get("instance_id") or selected_instance)
             if not token:
                 raise RuntimeError("MonkeyBot did not return an Android monitor credential.")
             secure_store_set(f"heartbeat:{selected_instance}", token)
