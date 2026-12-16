@@ -1316,7 +1316,7 @@ def monkey_emulator_open_multiplayer():
         raise HTTPException(503, "Monkey MultiPlayer launcher is not installed in this MonkeyBot build.")
     try:
         subprocess.Popen(
-            [sys.executable, str(launcher)],
+            [sys.executable, str(launcher), "--url", "http://localhost:8000/?view=multiplayer"],
             cwd=str(launcher.parents[1]),
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             close_fds=True,
