@@ -7,6 +7,7 @@ Monkey Bot is being developed as a browser-accessible control center for managin
 ## Current development status
 
 - Host and Android runtime heartbeat agents are enrolled only after verified Android and Ant Legion readiness; credentials stay in the host OS credential vault. See [MultiPlayer heartbeat operations](docs/MULTIPLAYER_HEARTBEAT_OPERATIONS.md).
+- Monkey Emulator Auto-Setup installs Android-x86 9.0-r2 into an isolated managed QCOW2 only; a digest-bound `.installed` marker is written after live Android/ADB boot verification. Installer progress streams into the desktop job API. Run `python scripts/smoke_test_host.py --pretty` or `scripts/smoke_test.ps1` for QEMU, ADB, Ant Legion and heartbeat checks; the authenticated API provides `POST /api/monkey-emulator/smoke-test-host` and a pollable job URL.
 
 
 
