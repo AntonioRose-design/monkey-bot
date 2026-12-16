@@ -143,7 +143,8 @@ def install_qemu() -> dict[str, Any]:
 
 
 
-def register_host_heartbeat_agent(instance_id: str, *, base_url: str = "http://127.0.0.1:8000") -> dict[str, Any]:
+def register_host_heartbeat_agent(instance_id: str, *, base_url: str = "http://127.0.0.1:8000",
+                                  api_token: str = "") -> dict[str, Any]:
     """Enroll a host monitor, persist its token in the OS vault and register its OS service."""
     selected = str(instance_id or "").strip()
     if not selected:
@@ -151,7 +152,7 @@ def register_host_heartbeat_agent(instance_id: str, *, base_url: str = "http://1
     from scripts.instance_heartbeat import Config, install_service, secure_store_get, secure_store_set
     token = secure_store_get(f"heartbeat:{selected}")
     if not token:
-        admin_token = os.environ.get("MONKEY_BOT_API_TOKEN", "").strip()
+        admin_token = str(api_token or os.environ.get("MONKEY_BOT_API_TOKEN", "")).strip()
         if not admin_token:
             return {
                 "registered": False, "service_registered": False,
@@ -204,7 +205,8 @@ def register_host_heartbeat_agent(instance_id: str, *, base_url: str = "http://1
     }
 
 
-def auto_provision_all(*, finalize: bool = False, progress_callback=None) -> dict[str, Any]:
+def auto_provision_all(*, finalize: bool = False, progress_callback=None,
+                       api_token: str = "") -> dict[str, Any]:
     """Install QEMU and run the bundled, verified Android-x86/Ant Legion setup flow."""
     if type(finalize) is not bool:
         raise ValueError("finalize must be a boolean.")
@@ -227,7 +229,7 @@ def auto_provision_all(*, finalize: bool = False, progress_callback=None) -> dic
     instance_id = str(result.get("instance_id") or "").strip()
     if stage == "ready" and result.get("runtime_verified") and instance_id:
         report("heartbeat", 91, "Android and Ant Legion passed runtime verification. Enrolling the host heartbeat and installing the background service.")
-        agents = register_host_heartbeat_agent(instance_id)
+        agents = register_host_heartbeat_agent(instance_id, api_token=api_token)
         if agents.get("registered"):
             guest_rows = (readiness or {}).get("instances") or []
             guest = next((item for item in guest_rows if str(item.get("id") or "") == instance_id), None)
@@ -235,7 +237,8 @@ def auto_provision_all(*, finalize: bool = False, progress_callback=None) -> dic
             if adb_port:
                 try:
                     android_agent = deploy_android_agent(
-                        instance_id=instance_id, serial=f"127.0.0.1:{int(adb_port)}", watchdog=True
+                        instance_id=instance_id, serial=f"127.0.0.1:{int(adb_port)}",
+                        watchdog=True, api_token=api_token
                     )
                 except Exception as exc:
                     android_agent = {
@@ -260,7 +263,7 @@ def auto_provision_all(*, finalize: bool = False, progress_callback=None) -> dic
 
 
 def deploy_android_agent(*, instance_id: str, serial: str | None = None,
-                         watchdog: bool = True) -> dict[str, Any]:
+                         watchdog: bool = True, api_token: str = "") -> dict[str, Any]:
     """Start the host-side ADB runtime agent for one verified Android guest.
 
     Android-x86, LDPlayer and BlueStacks images do not consistently ship Python or
@@ -307,7 +310,7 @@ def deploy_android_agent(*, instance_id: str, serial: str | None = None,
         from scripts.instance_heartbeat import secure_store_get, secure_store_set
         token = secure_store_get(f"heartbeat:{selected_instance}")
         if not token:
-            admin_token = os.environ.get("MONKEY_BOT_API_TOKEN", "").strip()
+            admin_token = str(api_token or os.environ.get("MONKEY_BOT_API_TOKEN", "")).strip()
             if not admin_token:
                 raise RuntimeError("The host heartbeat must be auto-registered before Android monitoring can start.")
             from urllib.request import Request, urlopen
