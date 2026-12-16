@@ -101,6 +101,16 @@ def _version_from_package_dump(value: str) -> tuple[str | None, int | None]:
     return name.group(1) if name else None, int(code.group(1)) if code else None
 
 
+def _is_game_foreground(activity_dump: str) -> bool:
+    """Only inspect the active resumed activity; task-history mentions are not foreground."""
+    resumed = next(
+        (line for line in str(activity_dump or "").splitlines()
+         if "mResumedActivity" in line or "topResumedActivity" in line),
+        "",
+    )
+    return PACKAGE in resumed
+
+
 def _inspect_android(*, watchdog: bool = False) -> dict:
     boot = _android_shell("getprop sys.boot_completed") == "1"
     package_path = _android_shell(f"pm path {PACKAGE}")
@@ -108,7 +118,7 @@ def _inspect_android(*, watchdog: bool = False) -> dict:
     version_name, version_code = _version_from_package_dump(package_dump)
     process = _android_shell(f"pidof {PACKAGE}")
     activity = _android_shell("dumpsys activity activities")
-    foreground = PACKAGE in activity and bool(re.search(r"mResumedActivity|topResumedActivity", activity))
+    foreground = _is_game_foreground(activity)
     installed = bool(package_path)
     restarts = 0
     if watchdog and installed and not process:
