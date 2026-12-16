@@ -98,5 +98,7 @@ def ensure_desktop_icons(repository_root: Path) -> tuple[Path, Path, Path]:
     if not ico_path.is_file() or not png_path.is_file():
         raise RuntimeError("The four-Universe icon generator did not create the MonkeyBot assets.")
     favicon_path.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(png_path, favicon_path)
+    with Image.open(png_path) as source:
+        favicon = source.convert("RGBA").resize((256, 256), Image.Resampling.LANCZOS)
+        favicon.save(favicon_path, format="PNG", optimize=True)
     return ico_path, png_path, favicon_path
