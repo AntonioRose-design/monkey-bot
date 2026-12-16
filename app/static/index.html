@@ -805,7 +805,7 @@ async function runQuickAction(action){
   else if(action==='switch-accountmaster'){window.open('https://accountmaster.pages.dev/','_blank','noopener,noreferrer')}
   else if(action==='switch-ant-meta'){window.open('https://accountmaster.pages.dev/ant-meta/index.html','_blank','noopener,noreferrer')}
   else if(action==='switch-monkeybot'){window.open('http://localhost:8000/','_blank','noopener,noreferrer')}
-  else if(action==='switch-monkey-emulator'){window.open('https://accountmaster.pages.dev/','_blank','noopener,noreferrer')}
+  else if(action==='switch-monkey-emulator'){window.open('http://localhost:8000/?view=multiplayer','_blank','noopener,noreferrer')}
   if(action.startsWith('switch-'))status.textContent='Opened the selected Universe destination.';
   else status.textContent=status.textContent||label+' completed.';
  }catch(error){status.textContent=error.message||label+' failed.';toast(status.textContent)}
