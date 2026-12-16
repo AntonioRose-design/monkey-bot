@@ -2682,7 +2682,9 @@ def _require_loopback_agent_request(request: Request) -> None:
     """Restrict passwordless agent registration to this machine and trusted local UIs."""
     peer = request.client.host if request.client else ''
     try:
-        if not ipaddress.ip_address(peer).is_loopback:
+        peer_ip = ipaddress.ip_address(peer)
+        mapped = getattr(peer_ip, 'ipv4_mapped', None)
+        if not (peer_ip.is_loopback or (mapped is not None and mapped.is_loopback)):
             raise HTTPException(403, 'Heartbeat agent bootstrap is localhost-only.')
     except ValueError as exc:
         raise HTTPException(403, 'Heartbeat agent bootstrap is localhost-only.') from exc
