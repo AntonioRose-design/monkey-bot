@@ -1,17 +1,146 @@
-"""Minimal per-instance Monkey Bot heartbeat client.
+"""Cross-platform MonkeyBot host heartbeat and local service bootstrap.
 
-This agent only reports runtime health. It does not interact with game accounts.
+Credentials are stored only in the operating-system credential vault (via keyring).
+The agent reports host telemetry and never interacts with Ant Legion game accounts.
 """
 from __future__ import annotations
 
+import argparse
 import json
 import os
+import platform
+import shutil
+import subprocess
 import sys
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlparse
 from urllib.request import Request, urlopen
+
+SERVICE_NAME = "MonkeyBot Host Heartbeat"
+DEFAULT_URL = "http://127.0.0.1:8000"
+
+
+def secure_store_get(key: str) -> str:
+    """Read a secret from the OS credential vault; never read a plaintext fallback."""
+    try:
+        import keyring
+        return str(keyring.get_password(SERVICE_NAME, key) or "").strip()
+    except Exception:
+        return ""
+
+
+def secure_store_set(key: str, value: str) -> None:
+    """Persist a secret through Windows Credential Manager, macOS Keychain or Secret Service."""
+    if not str(value or "").strip():
+        raise ValueError("Refusing to store an empty credential.")
+    try:
+        import keyring
+        keyring.set_password(SERVICE_NAME, key, str(value))
+        if keyring.get_password(SERVICE_NAME, key) != str(value):
+            raise RuntimeError("The operating-system credential vault did not verify the stored secret.")
+    except Exception as exc:
+        raise RuntimeError(
+            "Secure credential storage is unavailable. Configure Windows Credential Manager, "
+            "macOS Keychain or Linux Secret Service; MonkeyBot will not write heartbeat tokens "
+            "to plaintext files or environment files."
+        ) from exc
+
+
+def _request_json(url: str, token: str, payload: dict | None = None, timeout: int = 10) -> dict:
+    headers = {"Accept": "application/json"}
+    data = None
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    if payload is not None:
+        data = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    request = Request(url, data=data, headers=headers, method="POST" if data is not None else "GET")
+    with urlopen(request, timeout=timeout) as response:
+        if response.status < 200 or response.status >= 300:
+            raise RuntimeError(f"MonkeyBot returned HTTP {response.status}.")
+        value = json.loads(response.read().decode("utf-8"))
+    if not isinstance(value, dict):
+        raise RuntimeError("MonkeyBot returned an invalid JSON response.")
+    return value
+
+
+def _safe_process_inventory() -> dict:
+    names: list[str] = []
+    if shutil.which("powershell.exe") or os.name == "nt":
+        try:
+            command = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+                       "Get-Process | Select-Object -ExpandProperty ProcessName"]
+            result = subprocess.run(command, capture_output=True, text=True, timeout=8, check=False)
+            names = [line.strip().lower() for line in result.stdout.splitlines() if line.strip()]
+        except (OSError, subprocess.TimeoutExpired):
+            names = []
+    else:
+        try:
+            result = subprocess.run(["ps", "-eo", "comm="], capture_output=True, text=True, timeout=8, check=False)
+            names = [Path(line.strip()).name.lower() for line in result.stdout.splitlines() if line.strip()]
+        except (OSError, subprocess.TimeoutExpired):
+            names = []
+    return {
+        "qemu_processes": sum(1 for name in names if "qemu-system" in name or name.startswith("qemu")),
+        "ldplayer_processes": sum(1 for name in names if "ldplayer" in name or name in {"dnplayer", "ldconsole"}),
+        "process_inventory_available": bool(names),
+    }
+
+
+def _adb_status() -> dict:
+    adb = os.environ.get("MONKEY_BOT_ADB") or shutil.which("adb")
+    if not adb:
+        return {"adb_available": False, "adb_online_devices": 0, "adb_port_5555_healthy": False}
+    try:
+        result = subprocess.run([adb, "devices"], capture_output=True, text=True, timeout=8, check=False)
+        devices = [line for line in result.stdout.splitlines()[1:] if "\tdevice" in line]
+        return {
+            "adb_available": result.returncode == 0,
+            "adb_online_devices": len(devices),
+            "adb_port_5555_healthy": any(line.startswith("127.0.0.1:5555") or line.startswith("localhost:5555") for line in devices),
+        }
+    except (OSError, subprocess.TimeoutExpired):
+        return {"adb_available": False, "adb_online_devices": 0, "adb_port_5555_healthy": False}
+
+
+def collect_host_telemetry() -> dict:
+    """Collect bounded CPU/RAM/process/ADB/uptime telemetry without shell secrets."""
+    cpu = ram_total = ram_used = uptime = None
+    try:
+        import psutil
+        cpu = round(float(psutil.cpu_percent(interval=0.1)), 1)
+        memory = psutil.virtual_memory()
+        ram_total = int(memory.total // (1024 * 1024))
+        ram_used = int(memory.used // (1024 * 1024))
+        uptime = max(0, int(time.time() - psutil.boot_time()))
+    except Exception:
+        if Path("/proc/meminfo").is_file():
+            try:
+                values = {}
+                for line in Path("/proc/meminfo").read_text(encoding="ascii").splitlines():
+                    name, raw = line.split(":", 1)
+                    values[name] = int(raw.strip().split()[0])
+                ram_total = values.get("MemTotal", 0) // 1024
+                ram_used = max(0, (values.get("MemTotal", 0) - values.get("MemAvailable", 0)) // 1024)
+                uptime = int(float(Path("/proc/uptime").read_text().split()[0]))
+            except (OSError, ValueError, IndexError):
+                pass
+    payload = {
+        "platform": platform.system(),
+        "architecture": platform.machine(),
+        "cpu_percent": cpu,
+        "ram_total_mb": ram_total,
+        "ram_used_mb": ram_used,
+        "uptime_seconds": uptime,
+        **_safe_process_inventory(),
+        **_adb_status(),
+        "agent_version": "2.0",
+        "recorded_at": int(time.time()),
+    }
+    return payload
 
 
 @dataclass(frozen=True)
@@ -21,16 +150,20 @@ class Config:
     token: str
     interval_seconds: int = 60
     timeout_seconds: int = 10
+    admin_token: str = ""
 
     @classmethod
     def from_env(cls) -> "Config":
-        base_url = os.environ.get("MONKEY_BOT_URL", "").strip().rstrip("/")
+        base_url = os.environ.get("MONKEY_BOT_URL", DEFAULT_URL).strip().rstrip("/")
         instance_id = os.environ.get("MONKEY_BOT_INSTANCE_ID", "").strip()
         token = os.environ.get("MONKEY_BOT_HEARTBEAT_TOKEN", "").strip()
-        if not base_url or not instance_id or not token:
+        admin_token = os.environ.get("MONKEY_BOT_API_TOKEN", "").strip()
+        if instance_id and not token:
+            token = secure_store_get(f"heartbeat:{instance_id}")
+        if not base_url or not instance_id or not (token or admin_token):
             raise ValueError(
-                "Set MONKEY_BOT_URL, MONKEY_BOT_INSTANCE_ID, and "
-                "MONKEY_BOT_HEARTBEAT_TOKEN."
+                "Set MONKEY_BOT_INSTANCE_ID and provide an enrolled heartbeat credential or "
+                "a local MONKEY_BOT_API_TOKEN for one-time auto-registration."
             )
         parsed = urlparse(base_url)
         if parsed.scheme not in {"http", "https"} or not parsed.netloc:
@@ -46,40 +179,90 @@ class Config:
             raise ValueError("Heartbeat interval must be between 15 and 3600 seconds.")
         if not 1 <= timeout <= 60:
             raise ValueError("Heartbeat timeout must be between 1 and 60 seconds.")
-        return cls(base_url, instance_id, token, interval, timeout)
+        return cls(base_url, instance_id, token, interval, timeout, admin_token)
+
+
+def auto_register(config: Config) -> Config:
+    """Enroll this instance using the already-authenticated local desktop API token."""
+    if config.token:
+        return config
+    if not config.admin_token:
+        raise RuntimeError("No enrolled heartbeat credential or local desktop API token is available.")
+    url = f"{config.base_url}/api/instances/{quote(config.instance_id, safe='')}/heartbeat/auto-register"
+    result = _request_json(url, config.admin_token, {"agent": "host", "version": "2.0"}, config.timeout_seconds)
+    token = str(result.get("heartbeat_token") or "").strip()
+    if not token:
+        raise RuntimeError("MonkeyBot did not return an instance heartbeat credential.")
+    secure_store_set(f"heartbeat:{config.instance_id}", token)
+    return Config(config.base_url, config.instance_id, token, config.interval_seconds, config.timeout_seconds, config.admin_token)
 
 
 def send_heartbeat(config: Config) -> dict:
-    url = (
-        f"{config.base_url}/api/instances/"
-        f"{quote(config.instance_id, safe='')}/heartbeat"
+    telemetry = collect_host_telemetry()
+    url = f"{config.base_url}/api/instances/{quote(config.instance_id, safe='')}/heartbeat"
+    return _request_json(url, config.token, telemetry, config.timeout_seconds)
+
+
+def run_once(config: Config) -> dict:
+    enrolled = auto_register(config)
+    result = send_heartbeat(enrolled)
+    print(f"Host heartbeat accepted for {result.get('id', enrolled.instance_id)}.", flush=True)
+    return result
+
+
+def install_service() -> str:
+    """Register a per-user background service without putting credentials in its command line."""
+    python = str(Path(sys.executable).resolve())
+    command = f'"{python}" -m scripts.instance_heartbeat'
+    if os.name == "nt":
+        result = subprocess.run(
+            ["schtasks.exe", "/Create", "/TN", "MonkeyBot Host Heartbeat", "/SC", "ONLOGON",
+             "/TR", command, "/F", "/RL", "LIMITED"],
+            capture_output=True, text=True, timeout=30, check=False,
+        )
+        if result.returncode:
+            raise RuntimeError((result.stderr or result.stdout or "Task Scheduler registration failed")[-500:])
+        return "windows-task-scheduler"
+    if platform.system() == "Darwin":
+        launch_agents = Path.home() / "Library" / "LaunchAgents"
+        launch_agents.mkdir(parents=True, exist_ok=True)
+        plist = launch_agents / "com.monkeybot.host-heartbeat.plist"
+        payload = {
+            "Label": "com.monkeybot.host-heartbeat",
+            "ProgramArguments": [python, "-m", "scripts.instance_heartbeat"],
+            "RunAtLoad": True,
+            "KeepAlive": True,
+        }
+        import plistlib
+        plist.write_bytes(plistlib.dumps(payload))
+        subprocess.run(["launchctl", "load", "-w", str(plist)], capture_output=True, timeout=20, check=False)
+        return "macos-launch-agent"
+    service_dir = Path.home() / ".config" / "systemd" / "user"
+    service_dir.mkdir(parents=True, exist_ok=True)
+    unit = service_dir / "monkeybot-host-heartbeat.service"
+    unit.write_text(
+        "[Unit]\nDescription=MonkeyBot host heartbeat agent\nAfter=network-online.target\n"
+        "[Service]\nType=simple\nExecStart=" + command + "\nRestart=always\nRestartSec=15\n"
+        "[Install]\nWantedBy=default.target\n",
+        encoding="utf-8",
     )
-    request = Request(
-        url,
-        data=b"{}",
-        headers={
-            "Authorization": f"Bearer {config.token}",
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-        },
-        method="POST",
+    subprocess.run(["systemctl", "--user", "daemon-reload"], capture_output=True, timeout=20, check=False)
+    enabled = subprocess.run(
+        ["systemctl", "--user", "enable", "--now", "monkeybot-host-heartbeat.service"],
+        capture_output=True, text=True, timeout=30, check=False,
     )
-    with urlopen(request, timeout=config.timeout_seconds) as response:
-        if response.status < 200 or response.status >= 300:
-            raise RuntimeError(f"Heartbeat returned HTTP {response.status}.")
-        return json.loads(response.read().decode("utf-8"))
+    if enabled.returncode:
+        raise RuntimeError((enabled.stderr or enabled.stdout or "systemd user service registration failed")[-500:])
+    return "systemd-user"
 
 
 def run(config: Config) -> None:
     while True:
         try:
+            config = auto_register(config)
             result = send_heartbeat(config)
-            print(
-                f"Heartbeat accepted for instance {result.get('id', config.instance_id)}.",
-                flush=True,
-            )
+            print(f"Heartbeat accepted for instance {result.get('id', config.instance_id)}.", flush=True)
         except (HTTPError, URLError, TimeoutError, OSError, ValueError, RuntimeError) as exc:
-            # Do not print request headers or credentials.
             status = getattr(exc, "code", None)
             detail = f"HTTP {status}" if status else type(exc).__name__
             print(f"Heartbeat failed ({detail}); will retry.", file=sys.stderr, flush=True)
@@ -87,12 +270,31 @@ def run(config: Config) -> None:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--once", action="store_true", help="send one check-in and exit")
+    parser.add_argument("--install-service", action="store_true", help="register a background OS service")
+    parser.add_argument("--register-only", action="store_true", help="enroll and securely store the heartbeat token")
+    args = parser.parse_args()
     try:
         config = Config.from_env()
-    except ValueError as exc:
-        print(f"Configuration error: {exc}", file=sys.stderr)
+        if config.admin_token:
+            secure_store_set("desktop-api-token", config.admin_token)
+        config = auto_register(config)
+        if args.register_only:
+            print(f"Heartbeat credential registered securely for {config.instance_id}.")
+            return 0
+        if args.install_service:
+            service = install_service()
+            print(f"Host heartbeat service registered: {service}.")
+            return 0
+        if args.once:
+            send_heartbeat(config)
+            print(f"Host heartbeat accepted for {config.instance_id}.")
+            return 0
+        run(config)
+    except (ValueError, RuntimeError) as exc:
+        print(f"Heartbeat agent error: {exc}", file=sys.stderr)
         return 2
-    run(config)
     return 0
 
 
