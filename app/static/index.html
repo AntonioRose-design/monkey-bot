@@ -955,6 +955,72 @@ function monkeyEmuUploadHeaders(file,sha){
  if(sha)headers['X-Content-SHA256']=sha;
  return headers;
 }
+let monkeyEmuFinalizeInstaller = false;
+try{monkeyEmuFinalizeInstaller=localStorage.getItem('monkeyEmuFinalizeInstaller')==='true'}catch(_error){}
+async function autoSetupMonkeyEmu(){
+ const button=byId('autoSetupMonkeyEmu'),progress=byId('monkeyEmuAutoSetupProgress');
+ if(!button||button.disabled)return;
+ const original=button.textContent;button.disabled=true;button.textContent='⚡ Setting up Monkey Emulator…';
+ const setProgress=message=>{if(progress)progress.textContent=message;if(message)byId('monkeyEmuMessage').textContent=message};
+ try{
+  setProgress('Step 1/4 • Detecting or installing QEMU and qemu-img on this host…');
+  await api('/api/monkey-emulator/install-qemu',{method:'POST'});
+  setProgress('Step 2/4 • Resolving the official Android-x86_64 release, calculating SHA-256 and preparing an isolated virtual disk…');
+  const finalize=monkeyEmuFinalizeInstaller;
+  const result=await api('/api/monkey-emulator/auto-provision-all?finalize='+(finalize?'true':'false'),{method:'POST'});
+  if(result.stage==='host_ready'){
+   monkeyEmuFinalizeInstaller=true;
+   try{localStorage.setItem('monkeyEmuFinalizeInstaller','true')}catch(_error){}
+   setProgress('Step 2/4 complete • QEMU, verified Android-x86 installer and isolated virtual disk are ready. Finish the Android installation in the Monkey Emulator window, then click this same button again to finalize.');
+   button.textContent='▶ Complete Android Install & Continue';
+   toast('Android installer is ready on its isolated virtual disk.');
+  }else if(result.stage==='android_base_ready'){
+   monkeyEmuFinalizeInstaller=false;
+   try{localStorage.removeItem('monkeyEmuFinalizeInstaller')}catch(_error){}
+   setProgress('Step 3/4 waiting • The Android base disk is ready. Connect a running LDPlayer, BlueStacks, Waydroid or other local ADB emulator with com.global.antgame installed, then click Auto-Setup again. APK extraction and installation are automatic once a valid source is detected.');
+   toast('Android base ready; waiting for a local Ant Legion source.');
+  }else if(result.stage==='ready'&&result.runtime_verified){
+   monkeyEmuFinalizeInstaller=false;
+   try{localStorage.removeItem('monkeyEmuFinalizeInstaller')}catch(_error){}
+   const agent=result.runtime_agent||{};
+   const agentText=agent.success?'Android runtime watchdog is registered.':('Runtime agent could not be registered automatically: '+(agent.detail||'OS keyring or ADB prerequisite is missing.'));
+   setProgress('Step 4/4 complete • MonkeyEmu-01 boot verified, Ant Legion installed and launched, ADB linked. '+agentText+' Auto-update remains enabled by default with pre-update QCOW2 snapshots.');
+   button.textContent='✓ Monkey Emulator Ready';
+   toast('Monkey Emulator is ready. '+agentText);
+  }else{
+   setProgress((result.message||'Setup paused at stage '+String(result.stage||'unknown'))+' Check the runtime status and retry Auto-Setup.');
+   toast('Auto-Setup paused: '+String(result.stage||'unknown'));
+  }
+  if(result.stage!=='host_ready'&&result.stage!=='android_base_ready'&&result.stage!=='ready')button.textContent=original;
+  await refreshMonkeyEmulator();
+  return result;
+ }catch(error){
+  setProgress('Auto-Setup could not continue: '+(error.message||String(error)));
+  toast('Auto-Setup failed: '+(error.message||error));
+ }finally{
+  button.disabled=false;
+  if(button.textContent==='⚡ Setting up Monkey Emulator…')button.textContent=original;
+ }
+}
+async function deployMonkeyEmuAgent(){
+ const button=byId('deployMonkeyEmuAgent');if(!button||button.disabled)return;
+ const original=button.textContent;button.disabled=true;button.textContent='Deploying ADB Watchdog…';
+ try{
+  const result=await api('/api/monkey-emulator/deploy-android-agent',{method:'POST',body:JSON.stringify({watchdog_enabled:true})});
+  const runtime=result.initial_checkin&&result.initial_checkin.runtime||{};
+  const message='Android runtime agent active on '+(result.adb_serial||'local ADB')+
+   ' • boot '+(runtime.boot_completed?'verified':'pending')+
+   ' • Ant Legion '+(runtime.package_installed?'installed':'not installed')+
+   ' • watchdog '+(result.watchdog_enabled?'ON':'OFF');
+  byId('monkeyEmuAutoSetupProgress').textContent=message;
+  toast('Android runtime watchdog registered.');
+  return result;
+ }catch(error){
+  const message=error.message||String(error);
+  byId('monkeyEmuAutoSetupProgress').textContent='Android runtime agent was not deployed: '+message;
+  toast('Android agent deployment failed: '+message);
+ }finally{button.disabled=false;button.textContent=original}
+}
 async function installMonkeyEmuQemu(){
  return runMonkeyEmuAction('installMonkeyEmuQemu','Installing QEMU',()=>api('/api/monkey-emulator/install-qemu',{method:'POST'}));
 }
@@ -2511,6 +2577,8 @@ byId('createLinuxShortcut').addEventListener('click',async function(){
  catch(error){toast(error.message||'Linux shortcut creation failed.');}
  finally{button.disabled=false;button.textContent='Create Linux Desktop App';}
 });
+byId('autoSetupMonkeyEmu').addEventListener('click',autoSetupMonkeyEmu);
+byId('deployMonkeyEmuAgent').addEventListener('click',deployMonkeyEmuAgent);
 byId('installMonkeyEmuQemu').addEventListener('click',installMonkeyEmuQemu);
  byId('provisionMonkeyEmuBase').addEventListener('click',provisionMonkeyEmuBase);
  byId('installMonkeyEmuApk').addEventListener('click',installMonkeyEmuApk);
