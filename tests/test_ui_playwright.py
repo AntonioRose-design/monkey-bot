@@ -62,7 +62,8 @@ class MonkeyBotBrowserTests(unittest.TestCase):
 
     def _mock_api(self, route):
         request = route.request
-        path = request.url.split("127.0.0.1", 1)[-1].split("?", 1)[0]
+        from urllib.parse import urlparse
+        path = urlparse(request.url).path
         method = request.method.upper()
         if method != "GET":
             self.api_calls.append((method, path))
