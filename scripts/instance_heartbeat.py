@@ -158,9 +158,11 @@ class Config:
         base_url = str(base_url_override or os.environ.get("MONKEY_BOT_URL", DEFAULT_URL)).strip().rstrip("/")
         instance_id = str(instance_id_override or os.environ.get("MONKEY_BOT_INSTANCE_ID", "")).strip()
         token = os.environ.get("MONKEY_BOT_HEARTBEAT_TOKEN", "").strip()
-        admin_token = os.environ.get("MONKEY_BOT_API_TOKEN", "").strip() or secure_store_get("desktop-api-token")
+        admin_token = os.environ.get("MONKEY_BOT_API_TOKEN", "").strip()
         if instance_id and not token:
             token = secure_store_get(f"heartbeat:{instance_id}")
+        if not token and not admin_token:
+            admin_token = secure_store_get("desktop-api-token")
         if not base_url or not instance_id or not (token or admin_token):
             raise ValueError(
                 "Set MONKEY_BOT_URL, MONKEY_BOT_INSTANCE_ID and provide an enrolled heartbeat credential or "
@@ -270,7 +272,7 @@ def install_service(
         return "macos-launch-agent"
     service_dir = Path.home() / ".config" / "systemd" / "user"
     service_dir.mkdir(parents=True, exist_ok=True)
-    unit_name = "monkeybot-" + slug + ".service"
+    unit_name = slug + ".service"
     unit = service_dir / unit_name
     description = service_name.replace("\\n", " ")[:100]
     unit.write_text(
