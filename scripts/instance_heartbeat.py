@@ -8,6 +8,7 @@ reports bounded host telemetry. No token environment variable or plaintext
 from __future__ import annotations
 
 import argparse
+import ctypes
 import csv
 import io
 import json
@@ -18,6 +19,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from dataclasses import dataclass
