@@ -1,98 +1,120 @@
-"""Android-side runtime check-in client for Termux or another Python Android runtime.
+"""Android guest runtime check-in for Termux or another Python Android runtime.
 
-This reports that this process is running inside the Android environment. It does
-not inspect or control the game, and it is not a native Android APK/service.
+Reports boot, Ant Legion package/version/process/foreground and battery-doze state.
+Optional watchdog relaunches the game only when the package is installed and the
+process is not running. It does not automate game play or bypass Android permissions.
 """
 from __future__ import annotations
 
 import argparse
 import json
 import os
+import re
 import shutil
+import subprocess
 import sys
 import time
-from dataclasses import dataclass
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlparse
 from urllib.request import Request, urlopen
 
+try:
+    from scripts.instance_heartbeat import Config, read_saved_config, config_path
+    from scripts.heartbeat_secrets import get_secret
+except ImportError:
+    from instance_heartbeat import Config, read_saved_config, config_path
+    from heartbeat_secrets import get_secret
+
+
+PACKAGE = "com.global.antgame"
+
 
 def is_android_runtime(environ: dict[str, str] | None = None) -> bool:
-    """Return whether Android runtime markers are present.
-
-    Termux exposes ANDROID_ROOT/ANDROID_DATA, and Android provides getprop.
-    A plain Linux host (including ChromeOS Linux) should fail this check.
-    """
     environment = os.environ if environ is None else environ
-    if environment.get("ANDROID_ROOT") or environment.get("ANDROID_DATA"):
-        return True
-    return shutil.which("getprop") is not None
+    return bool(environment.get("ANDROID_ROOT") or environment.get("ANDROID_DATA") or shutil.which("getprop"))
 
 
-@dataclass(frozen=True)
-class Config:
-    base_url: str
-    instance_id: str
-    token: str
-    interval_seconds: int = 60
-    timeout_seconds: int = 10
-
-    @classmethod
-    def from_env(cls) -> "Config":
-        base_url = os.environ.get("MONKEY_BOT_URL", "").strip().rstrip("/")
-        instance_id = os.environ.get("MONKEY_BOT_INSTANCE_ID", "").strip()
-        token = os.environ.get("MONKEY_BOT_HEARTBEAT_TOKEN", "").strip()
-        if not base_url or not instance_id or not token:
-            raise ValueError(
-                "Set MONKEY_BOT_URL, MONKEY_BOT_INSTANCE_ID, and "
-                "MONKEY_BOT_HEARTBEAT_TOKEN."
-            )
-        parsed = urlparse(base_url)
-        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-            raise ValueError("MONKEY_BOT_URL must be an absolute HTTP(S) URL.")
-        if parsed.scheme != "https" and parsed.hostname not in {"localhost", "127.0.0.1", "::1"}:
-            raise ValueError("Use HTTPS except for local loopback testing.")
-        try:
-            interval = int(os.environ.get("MONKEY_BOT_RUNTIME_INTERVAL", "60"))
-            timeout = int(os.environ.get("MONKEY_BOT_RUNTIME_TIMEOUT", "10"))
-        except ValueError as exc:
-            raise ValueError("Runtime interval and timeout must be integers.") from exc
-        if not 15 <= interval <= 3600:
-            raise ValueError("Runtime interval must be between 15 and 3600 seconds.")
-        if not 1 <= timeout <= 60:
-            raise ValueError("Runtime timeout must be between 1 and 60 seconds.")
-        return cls(base_url, instance_id, token, interval, timeout)
+def _command(*args: str, timeout: int = 8) -> str:
+    result = subprocess.run(list(args), capture_output=True, text=True, timeout=timeout, check=False)
+    if result.returncode:
+        return ""
+    return (result.stdout or "").strip()
 
 
-def send_runtime_heartbeat(config: Config) -> dict:
-    url = (
-        f"{config.base_url}/api/instances/"
-        f"{quote(config.instance_id, safe='')}/runtime-heartbeat"
-    )
-    request = Request(
-        url,
-        data=b"{}",
-        headers={
-            "Authorization": f"Bearer {config.token}",
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-        },
-        method="POST",
-    )
+def _getprop(name: str) -> str:
+    return _command("getprop", name, timeout=5)
+
+
+def _restart_game() -> bool:
+    if not shutil.which("monkey"):
+        return False
+    result = subprocess.run(["monkey", "-p", PACKAGE, "-c", "android.intent.category.LAUNCHER", "1"],
+                            capture_output=True, text=True, timeout=12, check=False)
+    return result.returncode == 0
+
+
+def runtime_probe(watchdog: bool = False) -> dict:
+    boot_completed = _getprop("sys.boot_completed") == "1"
+    package_dump = _command("dumpsys", "package", PACKAGE, timeout=12) if boot_completed else ""
+    installed = bool(package_dump and ("versionName=" in package_dump or "versionCode=" in package_dump))
+    version_name_match = re.search(r"versionName=([^\s]+)", package_dump)
+    version_code_match = re.search(r"versionCode=(\d+)", package_dump)
+    pid = _command("pidof", PACKAGE, timeout=4) if installed else ""
+    process_running = bool(pid)
+    activity_dump = _command("dumpsys", "activity", "activities", timeout=8) if installed else ""
+    foreground = PACKAGE in activity_dump and bool(re.search(r"ResumedActivity|mResumedActivity|topResumedActivity", activity_dump))
+    restarted = False
+    if watchdog and installed and not process_running:
+        restarted = _restart_game()
+        if restarted:
+            time.sleep(2)
+            pid = _command("pidof", PACKAGE, timeout=4)
+            process_running = bool(pid)
+            activity_dump = _command("dumpsys", "activity", "activities", timeout=8)
+            foreground = PACKAGE in activity_dump and bool(re.search(r"ResumedActivity|mResumedActivity|topResumedActivity", activity_dump))
+    whitelist = _command("dumpsys", "deviceidle", "whitelist", timeout=8)
+    battery_exempt = "com.termux" in whitelist
+    battery_dump = _command("dumpsys", "battery", timeout=5)
+    return {
+        "android_boot_completed": boot_completed,
+        "android_release": _getprop("ro.build.version.release"),
+        "android_sdk": _getprop("ro.build.version.sdk"),
+        "package": PACKAGE,
+        "ant_legion_installed": installed,
+        "version_name": version_name_match.group(1) if version_name_match else None,
+        "version_code": int(version_code_match.group(1)) if version_code_match else None,
+        "process_running": process_running,
+        "process_id": pid.split()[0] if pid else None,
+        "foreground": foreground,
+        "watchdog_enabled": watchdog,
+        "watchdog_restarted": restarted,
+        "termux_doze_exempt": battery_exempt,
+        "battery_state_available": bool(battery_dump),
+        "checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
+
+
+def send_runtime_heartbeat(config: Config, runtime: dict | None = None) -> dict:
+    url = f"{config.base_url}/api/instances/{quote(config.instance_id, safe='')}/runtime-heartbeat"
+    body = {"runtime": runtime or runtime_probe()}
+    request = Request(url, data=json.dumps(body).encode("utf-8"),
+                      headers={"Authorization": f"Bearer {config.token}",
+                               "Content-Type": "application/json", "Accept": "application/json"},
+                      method="POST")
     with urlopen(request, timeout=config.timeout_seconds) as response:
         if response.status < 200 or response.status >= 300:
             raise RuntimeError(f"Runtime heartbeat returned HTTP {response.status}.")
         return json.loads(response.read().decode("utf-8"))
 
 
-def run(config: Config) -> None:
+def run(config: Config, watchdog: bool = False) -> None:
     while True:
         try:
-            result = send_runtime_heartbeat(config)
-            print(
-                f"Android runtime check-in accepted for {result.get('id', config.instance_id)}.",
-                flush=True,
-            )
+            report = runtime_probe(watchdog=watchdog)
+            result = send_runtime_heartbeat(config, report)
+            print(f"Android runtime accepted for {result.get('id', config.instance_id)}: "
+                  f"boot={report['android_boot_completed']} game={report['ant_legion_installed']} "
+                  f"foreground={report['foreground']}.", flush=True)
         except (HTTPError, URLError, TimeoutError, OSError, ValueError, RuntimeError) as exc:
             status = getattr(exc, "code", None)
             detail = f"HTTP {status}" if status else type(exc).__name__
@@ -100,44 +122,36 @@ def run(config: Config) -> None:
         time.sleep(config.interval_seconds)
 
 
-def check_once(config: Config) -> int:
-    """Send one check-in for guided setup and return a process exit code."""
+def check_once(config: Config, watchdog: bool = False) -> int:
     try:
-        result = send_runtime_heartbeat(config)
+        report = runtime_probe(watchdog=watchdog)
+        result = send_runtime_heartbeat(config, report)
     except (HTTPError, URLError, TimeoutError, OSError, ValueError, RuntimeError) as exc:
         status = getattr(exc, "code", None)
         detail = f"HTTP {status}" if status else type(exc).__name__
         print(f"Runtime check-in failed ({detail}).", file=sys.stderr, flush=True)
         return 1
-    print(
-        f"Android runtime check-in accepted for {result.get('id', config.instance_id)}.",
-        flush=True,
-    )
+    print(f"Android runtime check-in accepted for {result.get('id', config.instance_id)}.", flush=True)
     return 0
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--once",
-        action="store_true",
-        help="send one check-in and exit (useful for validating setup)",
-    )
+    parser.add_argument("--once", action="store_true", help="send one runtime check-in")
+    parser.add_argument("--watchdog", action="store_true", help="restart Ant Legion if its process exits")
     args = parser.parse_args()
     if not is_android_runtime():
-        print(
-            "Platform error: this client must run inside Android (for example, in Termux).",
-            file=sys.stderr,
-        )
+        print("Platform error: this client must run inside Android (for example, in Termux).",
+              file=sys.stderr)
         return 2
     try:
         config = Config.from_env()
-    except ValueError as exc:
+    except (ValueError, RuntimeError) as exc:
         print(f"Configuration error: {exc}", file=sys.stderr)
         return 2
     if args.once:
-        return check_once(config)
-    run(config)
+        return check_once(config, watchdog=args.watchdog)
+    run(config, watchdog=args.watchdog)
     return 0
 
 

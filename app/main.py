@@ -2222,6 +2222,33 @@ def update_instance_status(instance_id: str, payload: InstanceStatusUpdate):
         updated = db.execute('SELECT * FROM android_instances WHERE id=?', (instance_id,)).fetchone()
     return dict(updated)
 
+@app.post('/api/instances/{instance_id}/heartbeat/auto-register')
+def auto_register_instance_heartbeat(instance_id: str, request: Request):
+    """Mint a host-agent credential, store it in the OS keyring, and register its service."""
+    token = secrets.token_urlsafe(32)
+    token_hash = hashlib.sha256(token.encode('utf-8')).hexdigest()
+    with connect() as db:
+        instance = db.execute('SELECT id FROM android_instances WHERE id=?', (instance_id,)).fetchone()
+        if not instance:
+            raise HTTPException(404, 'Android instance not found')
+        db.execute('''UPDATE android_instances SET heartbeat_token_hash=?,updated_at=?
+            WHERE id=?''', (token_hash, now(), instance_id))
+    try:
+        from scripts.instance_heartbeat import configure_agent, install_service
+        host_url = 'http://127.0.0.1:8000'
+        configure_agent(host_url, instance_id, token)
+        service = install_service()
+    except Exception as exc:
+        # Revoke the just-issued credential when protected local storage or service
+        # registration fails; never return a bearer token for an uninstalled agent.
+        with connect() as db:
+            db.execute('UPDATE android_instances SET heartbeat_token_hash=NULL,updated_at=? WHERE id=?',
+                       (now(), instance_id))
+        raise HTTPException(503, f'Host heartbeat was not installed: {str(exc)[:260]}') from exc
+    return {'success': True, 'instance_id': instance_id, 'service': service,
+            'credential_storage': 'OS-backed', 'message': 'Host heartbeat service registered.'}
+
+
 @app.post('/api/instances/{instance_id}/heartbeat-token')
 def issue_instance_heartbeat_token(instance_id: str):
     """Issue or rotate a one-time per-instance heartbeat credential."""
@@ -2236,16 +2263,24 @@ def issue_instance_heartbeat_token(instance_id: str):
 
 
 @app.post('/api/instances/{instance_id}/heartbeat')
-def instance_heartbeat(instance_id: str, request: Request):
-    """Record a check-in using this instance's dedicated credential."""
+async def instance_heartbeat(instance_id: str, request: Request):
+    """Record a host check-in and its bounded telemetry report."""
     supplied = request.headers.get('authorization', '')
     if not supplied.startswith('Bearer '):
         raise HTTPException(401, 'Missing or invalid instance bearer token')
     token_hash = hashlib.sha256(supplied[7:].encode('utf-8')).hexdigest()
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+    if not isinstance(payload, dict):
+        raise HTTPException(400, 'Heartbeat payload must be a JSON object')
+    telemetry = payload.get('telemetry') or {}
+    if not isinstance(telemetry, dict) or len(json.dumps(telemetry, ensure_ascii=True)) > 24000:
+        raise HTTPException(413, 'Heartbeat telemetry must be an object under 24 KB')
     checked_in_at = now()
     with connect() as db:
-        instance = db.execute('SELECT * FROM android_instances WHERE id=?',
-                              (instance_id,)).fetchone()
+        instance = db.execute('SELECT * FROM android_instances WHERE id=?', (instance_id,)).fetchone()
         if not instance:
             raise HTTPException(404, 'Android instance not found')
         stored_hash = instance['heartbeat_token_hash']
@@ -2253,19 +2288,31 @@ def instance_heartbeat(instance_id: str, request: Request):
             raise HTTPException(401, 'Missing or invalid instance bearer token')
         db.execute('''UPDATE android_instances SET status='online',last_seen_at=?,updated_at=?
             WHERE id=?''', (checked_in_at, checked_in_at, instance_id))
+        db.execute('''INSERT INTO instance_heartbeat_reports(instance_id,host_json,runtime_json,updated_at)
+            VALUES(?,?, '{}', ?) ON CONFLICT(instance_id) DO UPDATE SET
+            host_json=excluded.host_json,updated_at=excluded.updated_at''',
+            (instance_id, json.dumps(telemetry, ensure_ascii=True), checked_in_at))
         updated = db.execute('''SELECT id,name,provider,region,status,endpoint,host_id,created_at,
-            updated_at,last_seen_at FROM android_instances WHERE id=?''',
-            (instance_id,)).fetchone()
+            updated_at,last_seen_at FROM android_instances WHERE id=?''', (instance_id,)).fetchone()
     return dict(updated)
 
 
 @app.post('/api/instances/{instance_id}/runtime-heartbeat')
-def instance_runtime_heartbeat(instance_id: str, request: Request):
-    """Record a distinct check-in from a component running inside Android."""
+async def instance_runtime_heartbeat(instance_id: str, request: Request):
+    """Record Android boot, app and battery runtime health from the guest agent."""
     supplied = request.headers.get('authorization', '')
     if not supplied.startswith('Bearer '):
         raise HTTPException(401, 'Missing or invalid instance bearer token')
     token_hash = hashlib.sha256(supplied[7:].encode('utf-8')).hexdigest()
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+    if not isinstance(payload, dict):
+        raise HTTPException(400, 'Runtime payload must be a JSON object')
+    runtime = payload.get('runtime') or {}
+    if not isinstance(runtime, dict) or len(json.dumps(runtime, ensure_ascii=True)) > 24000:
+        raise HTTPException(413, 'Runtime report must be an object under 24 KB')
     checked_in_at = now()
     with connect() as db:
         instance = db.execute('SELECT heartbeat_token_hash FROM android_instances WHERE id=?',
@@ -2277,9 +2324,27 @@ def instance_runtime_heartbeat(instance_id: str, request: Request):
             raise HTTPException(401, 'Missing or invalid instance bearer token')
         db.execute('UPDATE android_instances SET runtime_seen_at=?,updated_at=? WHERE id=?',
                    (checked_in_at, checked_in_at, instance_id))
+        db.execute('''INSERT INTO instance_heartbeat_reports(instance_id,host_json,runtime_json,updated_at)
+            VALUES(?,'{}',?,?) ON CONFLICT(instance_id) DO UPDATE SET
+            runtime_json=excluded.runtime_json,updated_at=excluded.updated_at''',
+            (instance_id, json.dumps(runtime, ensure_ascii=True), checked_in_at))
         updated = db.execute('SELECT id,name,runtime_seen_at FROM android_instances WHERE id=?',
                              (instance_id,)).fetchone()
-    return dict(updated)
+    return {**dict(updated), 'runtime': runtime}
+
+
+@app.get('/api/instances/{instance_id}/heartbeat-report')
+def get_instance_heartbeat_report(instance_id: str):
+    """Return the latest host and Android runtime observations without credentials."""
+    with connect() as db:
+        row = db.execute('SELECT host_json,runtime_json,updated_at FROM instance_heartbeat_reports WHERE instance_id=?',
+                         (instance_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, 'No heartbeat report has been recorded for this instance')
+    return {'instance_id': instance_id,
+            'host': json.loads(row['host_json'] or '{}'),
+            'runtime': json.loads(row['runtime_json'] or '{}'),
+            'updated_at': row['updated_at']}
 
 
 @app.post('/api/instances/health/reconcile')

@@ -53,6 +53,10 @@ CREATE TABLE IF NOT EXISTS compute_hosts (
  created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
  last_seen_at TEXT, heartbeat_token_hash TEXT
 );
+CREATE TABLE IF NOT EXISTS instance_heartbeat_reports (
+ instance_id TEXT PRIMARY KEY REFERENCES android_instances(id) ON DELETE CASCADE,
+ host_json TEXT NOT NULL DEFAULT '{}', runtime_json TEXT NOT NULL DEFAULT '{}', updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS assignments (
  id TEXT PRIMARY KEY,
  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
