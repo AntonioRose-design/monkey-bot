@@ -69,7 +69,8 @@ class MonkeyMultiPlayerNativeWindowTests(unittest.TestCase):
         ):
             self.assertIn(value, page)
         self.assertIn("Math.min(2,targets.length)", page)
-        self.assertIn("window.confirm('Stop all '", page)
+        self.assertIn("window.confirm('Stop All on '", page)
+        self.assertIn("window.confirm('Start '", page)
         self.assertIn("external emulators are never batch-started or stopped here", page)
         self.assertIn("api/monkey-emulator/start", page)
         self.assertIn("api/monkey-emulator/stop", page)
@@ -84,7 +85,7 @@ class MonkeyMultiPlayerNativeWindowTests(unittest.TestCase):
         self.assertIn("@app.post('/api/monkey-emulator/arrange-windows')", api)
         self.assertIn("return arrange_windows()", api)
         page = (ROOT / "app" / "static" / "multiplayer.html").read_text(encoding="utf-8")
-        self.assertIn("Auto-Arrange Portrait Windows", page)
+        self.assertIn("Auto-Arrange Windows", page)
         self.assertIn("api/monkey-emulator/arrange-windows", page)
 
     def test_windows_and_linux_installers_already_register_the_manager_shortcut(self):
