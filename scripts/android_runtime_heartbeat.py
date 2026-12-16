@@ -32,6 +32,13 @@ def is_android_runtime(environ: dict[str, str] | None = None) -> bool:
 def _secure_token(instance_id: str) -> str:
     try:
         from scripts.instance_heartbeat import secure_store_get
+    except ModuleNotFoundError:
+        # The OS service may invoke this file directly from the scripts directory.
+        try:
+            from instance_heartbeat import secure_store_get
+        except Exception:
+            return ""
+    try:
         return secure_store_get(f"heartbeat:{instance_id}")
     except Exception:
         return ""
