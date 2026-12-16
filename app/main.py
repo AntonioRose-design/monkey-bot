@@ -2300,8 +2300,8 @@ def auto_register_instance_heartbeat(instance_id: str, request: Request):
     try:
         from scripts.instance_heartbeat import configure_agent, install_service
         host_url = 'http://127.0.0.1:8000'
-        configure_agent(host_url, instance_id, token, adb_serial='')
-        service = install_service()
+        configure_agent(host_url, instance_id, token)
+        service = install_service(instance_id=instance_id)
     except Exception as exc:
         if created:
             with connect() as db:

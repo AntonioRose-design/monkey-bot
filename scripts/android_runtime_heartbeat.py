@@ -169,7 +169,7 @@ def runtime_probe_adb(serial: str, watchdog: bool = False, instance_id: str | No
 def runtime_probe(watchdog: bool = False, adb_serial: str | None = None,
                   instance_id: str | None = None) -> dict:
     if adb_serial:
-        return runtime_probe_adb(adb_serial, watchdog=watchdog)
+        return runtime_probe_adb(adb_serial, watchdog=watchdog, instance_id=instance_id)
     boot_completed = _getprop("sys.boot_completed") == "1"
     package_dump = _command("dumpsys", "package", PACKAGE, timeout=12) if boot_completed else ""
     installed = bool(package_dump and ("versionName=" in package_dump or "versionCode=" in package_dump))
@@ -189,6 +189,11 @@ def runtime_probe(watchdog: bool = False, adb_serial: str | None = None,
             activity_dump = _command("dumpsys", "activity", "activities", timeout=8)
             foreground = PACKAGE in activity_dump and bool(re.search(r"ResumedActivity|mResumedActivity|topResumedActivity", activity_dump))
     whitelist = _command("dumpsys", "deviceidle", "whitelist", timeout=8)
+    doze_attempted = False
+    if watchdog and "com.termux" not in whitelist:
+        doze_attempted = True
+        _command("dumpsys", "deviceidle", "whitelist", "+com.termux", timeout=8)
+        whitelist = _command("dumpsys", "deviceidle", "whitelist", timeout=8)
     battery_exempt = "com.termux" in whitelist
     battery_dump = _command("dumpsys", "battery", timeout=5)
     return {
