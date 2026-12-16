@@ -1,7 +1,10 @@
 import os
+import asyncio
 import subprocess
 import unittest
 from unittest.mock import patch
+from types import SimpleNamespace
+from fastapi import BackgroundTasks
 
 from app.emulator_scanner import probe_monkey_emulator, _monkey_emulator_discovery_record
 from app.main import monkey_emulator_status, monkey_emulator_create, monkey_emulator_start, monkey_emulator_auto_provision_all
@@ -80,17 +83,28 @@ class MonkeyEmulatorProbeTests(unittest.TestCase):
         self.assertIn(["/opt/monkey-emu", "status"], commands)
         self.assertIn(["/opt/monkey-emu", "start", "nest-01", "--boot-timeout", "120"], commands)
 
-    def test_auto_provision_route_forwards_finalize_stage_to_manager(self):
+    def test_auto_provision_route_queues_authenticated_progress_job(self):
         staged = {"stage": "android_installer_open", "requires_interactive_install": True}
+        tasks = BackgroundTasks()
+        request = SimpleNamespace(headers={"authorization": "Bearer desktop-session"})
         with patch("app.main.monkey_emulator_manager.auto_provision_all", return_value=staged) as run:
-            response = monkey_emulator_auto_provision_all({"finalize": False})
-        self.assertTrue(response["requires_interactive_install"])
-        run.assert_called_once_with(finalize=False)
+            response = monkey_emulator_auto_provision_all({"finalize": False}, tasks, request)
+            self.assertEqual(response["state"], "queued")
+            asyncio.run(tasks())
+        from app import main
+        job = main._AUTO_SETUP_JOBS[response["job_id"]]
+        self.assertEqual(job["state"], "needs_action")
+        self.assertTrue(job["result"]["requires_interactive_install"])
+        self.assertEqual(run.call_args.kwargs["finalize"], False)
+        self.assertEqual(run.call_args.kwargs["api_token"], "desktop-session")
+        self.assertTrue(callable(run.call_args.kwargs["progress_callback"]))
 
     def test_auto_provision_route_rejects_non_boolean_finalize_flag(self):
         from fastapi import HTTPException
+        tasks = BackgroundTasks()
+        request = SimpleNamespace(headers={"authorization": "Bearer desktop-session"})
         with self.assertRaises(HTTPException) as caught:
-            monkey_emulator_auto_provision_all({"finalize": "yes"})
+            monkey_emulator_auto_provision_all({"finalize": "yes"}, tasks, request)
         self.assertEqual(caught.exception.status_code, 400)
 
     def test_discovery_record_is_explicitly_gated(self):
