@@ -7,7 +7,7 @@ from scripts.android_runtime_heartbeat import (
     is_android_runtime,
     main,
     send_runtime_heartbeat,
-    _inspect_via_adb,
+    _inspect_via_adb,\n    _is_game_foreground,
 )
 
 
@@ -104,6 +104,12 @@ class AndroidRuntimeHeartbeatTests(unittest.TestCase):
             result = send_runtime_heartbeat(config)
         self.assertEqual(result["id"], "android/one")
 
+
+    def test_foreground_requires_ant_legion_on_the_resumed_activity_line(self):
+        dump = """Hist #0: ActivityRecord{com.global.antgame/.MainActivity}
+        mResumedActivity: ActivityRecord{com.android.launcher/.Launcher}"""
+        self.assertFalse(_is_game_foreground(dump))
+        self.assertTrue(_is_game_foreground("topResumedActivity: ActivityRecord{com.global.antgame/.MainActivity}"))
 
     def test_adb_agent_reports_boot_game_version_foreground_and_doze(self):
         def fake_run(command, timeout=8):
