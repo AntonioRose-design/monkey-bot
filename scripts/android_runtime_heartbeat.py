@@ -111,7 +111,7 @@ def _inspect_android(*, watchdog: bool = False) -> dict:
     foreground = PACKAGE in activity and bool(re.search(r"mResumedActivity|topResumedActivity", activity))
     installed = bool(package_path)
     restarts = 0
-    if watchdog and installed and (not process or not foreground):
+    if watchdog and installed and not process:
         _android_shell(f"monkey -p {PACKAGE} 1")
         time.sleep(2)
         process = _android_shell(f"pidof {PACKAGE}")
@@ -162,6 +162,10 @@ def _inspect_via_adb(serial: str, *, watchdog: bool = False) -> dict:
         foreground = PACKAGE in activity and bool(re.search(r"mResumedActivity|topResumedActivity", activity))
         restarts = 1
     doze = shell("dumpsys deviceidle whitelist")
+    termux_installed = bool(shell("pm path com.termux"))
+    if termux_installed and "com.termux" not in doze:
+        shell("cmd deviceidle whitelist +com.termux")
+        doze = shell("dumpsys deviceidle whitelist")
     return {
         "boot_completed": boot,
         "package_installed": installed,
