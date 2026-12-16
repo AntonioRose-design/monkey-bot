@@ -405,6 +405,20 @@ class MonkeyEmulatorHostApiTests(unittest.TestCase):
         self.assertTrue(saved["foreground"])
 
 
+    def test_whats_new_feed_lists_zero_touch_setup_and_production_heartbeat_features(self):
+        response = self.client.get("/api/release-notes")
+        self.assertEqual(response.status_code, 200, response.text)
+        cards = response.json()["cards"]
+        content = " ".join(card["title"] + " " + card["description"] for card in cards)
+        for phrase in (
+            "Cross-Platform Heartbeat Services",
+            "Ant Legion Guest Health",
+            "1-Click Monkey Emulator Setup",
+            "Monkey MultiPlayer",
+            "Vision Intelligence 5.0",
+        ):
+            self.assertIn(phrase, content)
+
     def test_auto_provision_all_accepts_finalize_from_json_body(self):
         with patch("app.main.monkey_emulator_manager.auto_provision_all", return_value={
             "stage": "host_ready", "success": False, "requires_interactive_install": True
