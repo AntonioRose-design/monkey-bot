@@ -5,6 +5,7 @@ import hashlib
 import json
 import secrets
 import shlex
+import threading
 import subprocess
 import sys
 import tempfile
@@ -203,6 +204,55 @@ class UTF8StaticFiles(StaticFiles):
 
 
 app = FastAPI(title='Monkey Bot API', version='0.6.0')
+
+_AUTO_SETUP_JOBS: dict[str, dict[str, Any]] = {}
+_AUTO_SETUP_LOCK = threading.Lock()
+
+
+def _set_auto_setup_job(job_id: str, **updates: Any) -> None:
+    with _AUTO_SETUP_LOCK:
+        current = _AUTO_SETUP_JOBS.get(job_id)
+        if current is None:
+            return
+        current.update(updates)
+        current["updated_at"] = now()
+
+
+def _run_auto_setup_job(job_id: str, finalize: bool) -> None:
+    _set_auto_setup_job(
+        job_id, state="running", stage="starting", progress=2,
+        message="Starting the local QEMU and Android provisioning pipeline.",
+    )
+
+    def report(stage: str, progress: int, message: str) -> None:
+        _set_auto_setup_job(job_id, state="running", stage=stage,
+                            progress=max(0, min(99, int(progress))), message=str(message)[:400])
+
+    try:
+        result = monkey_emulator_manager.auto_provision_all(
+            finalize=finalize, progress_callback=report
+        )
+        completed = bool(result.get("success"))
+        _set_auto_setup_job(
+            job_id, state="completed" if completed else "needs_action",
+            stage=str(result.get("stage") or "complete"),
+            progress=100, message=str(result.get("message") or
+                ("Runtime verified. Host heartbeat enrollment result is available." if completed
+                 else "The current setup stage completed. Follow the next action shown below."))[:400],
+            result=result,
+        )
+    except (ValueError, FileNotFoundError, TimeoutError, RuntimeError) as exc:
+        _set_auto_setup_job(
+            job_id, state="failed", stage="error", progress=100,
+            message=str(exc)[:700], error_type=type(exc).__name__,
+        )
+    except Exception as exc:
+        logging.exception("Unexpected Monkey Emulator Auto-Setup failure")
+        _set_auto_setup_job(
+            job_id, state="failed", stage="error", progress=100,
+            message="Unexpected setup failure. See the local MonkeyBot logs for details.",
+            error_type=type(exc).__name__,
+        )
 app.include_router(automation_router)
 app.include_router(ui_brain_router)
 app.include_router(beta_auth_router)
@@ -1348,22 +1398,35 @@ def monkey_emulator_deploy_android_agent(payload: dict[str, Any]):
         raise HTTPException(502, str(exc)[:700]) from exc
 
 
-@app.post('/api/monkey-emulator/auto-provision-all')
-def monkey_emulator_auto_provision_all(payload: dict[str, Any]):
-    """Run safe, staged QEMU + Android-x86 + local Ant Legion setup."""
+@app.post('/api/monkey-emulator/auto-provision-all', status_code=202)
+def monkey_emulator_auto_provision_all(payload: dict[str, Any], background_tasks: BackgroundTasks):
+    """Queue the guided local provisioning flow and return a pollable live progress ID."""
     finalize = payload.get("finalize", False)
     if type(finalize) is not bool:
         raise HTTPException(400, "finalize must be a boolean.")
-    try:
-        return monkey_emulator_manager.auto_provision_all(finalize=finalize)
-    except ValueError as exc:
-        raise HTTPException(400, str(exc)) from exc
-    except FileNotFoundError as exc:
-        raise HTTPException(503, str(exc)) from exc
-    except TimeoutError as exc:
-        raise HTTPException(504, str(exc)) from exc
-    except RuntimeError as exc:
-        raise HTTPException(502, str(exc)[:700]) from exc
+    job_id = uuid4().hex
+    with _AUTO_SETUP_LOCK:
+        _AUTO_SETUP_JOBS[job_id] = {
+            "job_id": job_id, "state": "queued", "stage": "queued",
+            "progress": 0, "message": "Auto-Setup queued on the local MonkeyBot host.",
+            "created_at": now(), "updated_at": now(),
+        }
+        # Bound in-memory job history; current requests are never evicted.
+        for stale_id in list(_AUTO_SETUP_JOBS)[:-24]:
+            _AUTO_SETUP_JOBS.pop(stale_id, None)
+    background_tasks.add_task(_run_auto_setup_job, job_id, finalize)
+    return {"job_id": job_id, "state": "queued", "stage": "queued", "progress": 0}
+
+
+@app.get('/api/monkey-emulator/auto-provision-all/{job_id}')
+def monkey_emulator_auto_provision_progress(job_id: str):
+    """Read current setup stage/progress. The endpoint stays on the authenticated local API."""
+    with _AUTO_SETUP_LOCK:
+        result = _AUTO_SETUP_JOBS.get(job_id)
+        snapshot = dict(result) if result else None
+    if not snapshot:
+        raise HTTPException(404, "Auto-Setup job was not found or has expired.")
+    return snapshot
 
 
 @app.post('/api/monkey-emulator/install-qemu')
