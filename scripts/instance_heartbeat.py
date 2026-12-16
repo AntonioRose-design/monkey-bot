@@ -359,7 +359,9 @@ def _install_macos_service(agent: str = "host", instance_id: str = "", adb_seria
     directory = Path.home() / "Library" / "LaunchAgents"
     directory.mkdir(parents=True, exist_ok=True)
     name, script, args = _service_details(agent, adb_serial, watchdog)
-    label = "com.monkeybot.android-runtime-heartbeat" if agent == "android" else "com.monkeybot.host-heartbeat"
+    suffix = re.sub(r"[^A-Za-z0-9_-]", "-", instance_id)[:100]
+    label = ("com.monkeybot.android-runtime-heartbeat" if agent == "android"
+             else "com.monkeybot.host-heartbeat") + "." + suffix
     plist = directory / (label + ".plist")
     import plistlib
     payload = {"Label": label,

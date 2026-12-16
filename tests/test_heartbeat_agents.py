@@ -86,6 +86,40 @@ class HeartbeatAgentProbeTests(unittest.TestCase):
         self.assertTrue(report["process_running"])
 
 
+    def test_instance_configs_and_service_names_are_isolated(self):
+        self.assertNotEqual(
+            host_agent.config_path("nest-01"),
+            host_agent.config_path("nest-02"),
+        )
+        host_name, _, host_args = host_agent._service_details("host", "nest-01")
+        android_name, _, android_args = host_agent._service_details(
+            "android", "nest-02", "127.0.0.1:5557", watchdog=True
+        )
+        self.assertNotEqual(host_name, android_name)
+        self.assertIn("--instance-id", host_args)
+        self.assertIn("nest-01", host_args)
+        self.assertIn("--instance-id", android_args)
+        self.assertIn("nest-02", android_args)
+        self.assertIn("--adb-serial", android_args)
+
+    def test_android_check_once_passes_adb_watchdog_and_instance_identity(self):
+        config = android_agent.Config(
+            "http://127.0.0.1:8000", "nest-01", "secret-token"
+        )
+        with patch("scripts.android_runtime_heartbeat.runtime_probe",
+                   return_value={"android_boot_completed": True}) as probe, \
+             patch("scripts.android_runtime_heartbeat.send_runtime_heartbeat",
+                   return_value={"id": "nest-01"}), \
+             patch("scripts.android_runtime_heartbeat.sys.stdout"):
+            result = android_agent.check_once(
+                config, watchdog=True, adb_serial="127.0.0.1:5555"
+            )
+        self.assertEqual(result, 0)
+        probe.assert_called_once_with(
+            watchdog=True, adb_serial="127.0.0.1:5555", instance_id="nest-01"
+        )
+
+
 class HeartbeatApiTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
