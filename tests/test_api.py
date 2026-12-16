@@ -776,7 +776,7 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(response.status_code, 401)
 
     def test_auto_setup_returns_job_and_persisted_progress(self):
-        def fake_setup(*, finalize=False, progress_callback=None):
+        def fake_setup(*, finalize=False, progress_callback=None, api_token=""):
             if progress_callback:
                 progress_callback("qemu", 8, "QEMU is present.")
                 progress_callback("android", 24, "Android image ready.")
