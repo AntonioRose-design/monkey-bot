@@ -53,6 +53,27 @@ class MonkeyMultiPlayerNativeWindowTests(unittest.TestCase):
                       "api/monkey-emulator/open-player", "api/monkey-emulator/auto-provision-all"):
             self.assertIn(value, page)
 
+    def test_multi_player_deck_supports_host_discovery_safe_batching_and_auto_manage(self):
+        page = (ROOT / "app" / "static" / "multiplayer.html").read_text(encoding="utf-8")
+        for value in (
+            "Discover &amp; Link Host Emulators",
+            "Start All Farms",
+            "Stop All",
+            "Eco Mode All · 15 FPS",
+            "Open Native Arrange Deck",
+            "Auto-Manage game updates",
+            "api/instances/discover",
+            "api/instances",
+            "api/monkey-emulator/instance/'+encodeURIComponent(item.id)+'/settings",
+            "auto_update_enabled:enabled",
+        ):
+            self.assertIn(value, page)
+        self.assertIn("Math.min(2,targets.length)", page)
+        self.assertIn("window.confirm('Stop all '", page)
+        self.assertIn("external emulators are never batch-started or stopped here", page)
+        self.assertIn("api/monkey-emulator/start", page)
+        self.assertIn("api/monkey-emulator/stop", page)
+
     def test_windows_and_linux_installers_already_register_the_manager_shortcut(self):
         windows = (ROOT / "install_windows.ps1").read_text(encoding="utf-8")
         linux = (ROOT / "install_linux.sh").read_text(encoding="utf-8")
