@@ -46,6 +46,12 @@ class UniverseDesktopLauncherTests(unittest.TestCase):
         self.assertIn("from PyQt6.QtWebEngineWidgets import QWebEngineView", launcher)
         self.assertIn("return _run_windows() if os.name == \"nt\" else _run_linux()", launcher)
 
+    def test_all_universe_windows_keep_native_os_title_bar_controls(self):
+        launcher = (ROOT / "app" / "universe_desktop_launcher.py").read_text(encoding="utf-8")
+        self.assertIn("frameless=False", launcher)
+        self.assertNotIn("FramelessWindowHint", launcher)
+        self.assertNotIn("easy_drag=True", launcher)
+
     def test_existing_local_execution_engine_is_reused_instead_of_double_binding_port(self):
         launcher = (ROOT / "app" / "universe_desktop_launcher.py").read_text(encoding="utf-8")
         self.assertIn("engine_already_running = _health_ready(timeout=0.15)", launcher)
