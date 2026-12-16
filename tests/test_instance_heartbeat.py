@@ -1,8 +1,10 @@
 import os
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
-from scripts.instance_heartbeat import Config, auto_register, collect_host_telemetry, send_heartbeat
+from scripts.instance_heartbeat import Config, auto_register, collect_host_telemetry, install_service, send_heartbeat
 
 
 class HeartbeatAgentTests(unittest.TestCase):
