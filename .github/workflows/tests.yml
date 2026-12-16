@@ -23,13 +23,13 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements-dev.txt
-      - name: Check installer shell syntax
+      - name: Check installer shell syntax and Monkey Emulator smoke CLI
         run: |
           bash -n scripts/install_heartbeat_service.sh
           bash -n scripts/install_termux_runtime.sh
           bash -n install_linux.sh
           bash -n Create-MonkeyBot-Desktop.sh
-          python -m py_compile app/linux_desktop_launcher.py app/multiplayer_launcher.py
+          python -m py_compile app/linux_desktop_launcher.py app/multiplayer_launcher.py app/monkey_emulator_manager.py scripts/smoke_test_host.py
       - name: Set up Node.js for dashboard syntax checks
         uses: actions/setup-node@v4
         with:
@@ -75,5 +75,16 @@ jobs:
           node-version: "20"
       - name: Test harvest gallery change detection
         run: node --test tests/test_dashboard_gallery.mjs
+      - name: Compile Monkey Emulator smoke CLI
+        run: python -m py_compile app/monkey_emulator_manager.py scripts/smoke_test_host.py
+      - name: Verify PowerShell smoke launcher parses
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            "$PWD/scripts/smoke_test.ps1", [ref]$tokens, [ref]$errors
+          ) | Out-Null
+          if ($errors.Count -gt 0) { throw ($errors | Out-String) }
       - name: Run test suite on Windows
         run: python -m unittest discover -s tests -v
