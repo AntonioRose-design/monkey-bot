@@ -1,0 +1,47 @@
+from pathlib import Path
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class MonkeyMultiPlayerNativeWindowTests(unittest.TestCase):
+    def test_native_manager_url_and_decorated_platform_backends_are_configured(self):
+        source = (ROOT / "app" / "multiplayer_launcher.py").read_text(encoding="utf-8")
+        self.assertIn('DEFAULT_MANAGER_URL = "http://localhost:8000/?view=multiplayer"', source)
+        self.assertIn('frameless=False', source)
+        self.assertIn('webview.start(gui="edgechromium", debug=False)', source)
+        self.assertIn('from PyQt6.QtWebEngineWidgets import QWebEngineView', source)
+        self.assertIn('window.show()', source)
+        self.assertNotIn("FramelessWindowHint", source)
+
+    def test_portrait_player_launch_path_is_preserved(self):
+        source = (ROOT / "app" / "multiplayer_launcher.py").read_text(encoding="utf-8")
+        self.assertIn('parser.add_argument("--instance-id"', source)
+        self.assertIn("app.start_instance(args.instance_id)", source)
+        self.assertIn('window.protocol("WM_DELETE_WINDOW", self.close)', source)
+
+    def test_open_desktop_manager_endpoint_targets_the_native_web_view(self):
+        source = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+        self.assertIn("@app.post('/api/monkey-emulator/open-multiplayer')", source)
+        route = source.split("@app.post('/api/monkey-emulator/open-multiplayer')", 1)[1].split("@app.post", 1)[0]
+        self.assertIn('[sys.executable, "-m", "app.multiplayer_launcher", "--url", "http://localhost:8000/?view=multiplayer"]', route)
+        self.assertIn("CREATE_NO_WINDOW", route)
+
+    def test_multiplayer_page_uses_guest_auth_and_cyber_violet_cyan_theme(self):
+        page = (ROOT / "app" / "static" / "multiplayer.html").read_text(encoding="utf-8")
+        for value in ("#8b5cf6", "#06b6d4", "api/auth/guest", "api/monkey-emulator/instances",
+                      "api/monkey-emulator/open-player", "api/monkey-emulator/auto-provision-all"):
+            self.assertIn(value, page)
+
+    def test_windows_and_linux_installers_already_register_the_manager_shortcut(self):
+        windows = (ROOT / "install_windows.ps1").read_text(encoding="utf-8")
+        linux = (ROOT / "install_linux.sh").read_text(encoding="utf-8")
+        self.assertIn("Monkey MultiPlayer.lnk", windows)
+        self.assertIn("app.multiplayer_launcher", windows)
+        self.assertIn("monkey-multiplayer.desktop", linux)
+        self.assertIn("app.multiplayer_launcher", linux)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -31,8 +31,8 @@ try:
 except ImportError:  # Pillow is installed by the supported desktop installers.
     Image = ImageTk = None
 
-VIOLET = "#9B78FF"
-CYAN = "#42E8F5"
+VIOLET = "#8b5cf6"
+CYAN = "#06b6d4"
 BG = "#080B12"
 PANEL = "#111827"
 PANEL_2 = "#172033"
@@ -910,16 +910,125 @@ class PortraitWindow:
         self.app.portrait_windows.pop(self.instance_id, None)
         self.window.destroy()
 
+DEFAULT_MANAGER_URL = "http://localhost:8000/?view=multiplayer"
+LOCAL_HEALTH_URL = "http://localhost:8000/api/health"
+
+
+def _local_api_ready(timeout: float = 0.45) -> bool:
+    """Return true only when the local health route responds on the expected host."""
+    try:
+        with urllib.request.urlopen(LOCAL_HEALTH_URL, timeout=timeout) as response:
+            return response.status == 200
+    except urllib.error.HTTPError as exc:
+        return exc.code in (401, 403)
+    except (OSError, urllib.error.URLError, TimeoutError):
+        return False
+
+
+def _ensure_local_api():
+    """Start a private local MonkeyBot engine only when no healthy engine exists."""
+    if _local_api_ready():
+        return None
+    root = Path(__file__).resolve().parents[1]
+    from .desktop_launcher import _configure_environment
+    _configure_environment(root)
+    env = os.environ.copy()
+    env["MONKEY_BOT_PORT"] = "8000"
+    command = [
+        sys.executable, "-m", "uvicorn", "app.main:app",
+        "--host", "127.0.0.1", "--port", "8000",
+        "--log-level", "warning", "--no-access-log",
+    ]
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+    process = subprocess.Popen(
+        command, cwd=str(root), env=env, stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        close_fds=(os.name != "nt"), creationflags=creationflags,
+    )
+    deadline = time.monotonic() + 25.0
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError(
+                "MonkeyBot's local API stopped during startup. Open MonkeyBot Desktop once "
+                "to inspect its startup log, then retry Monkey MultiPlayer."
+            )
+        if _local_api_ready(timeout=0.35):
+            return process
+        time.sleep(0.15)
+    process.terminate()
+    try:
+        process.wait(timeout=4)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=3)
+    raise RuntimeError("MonkeyBot's local API did not become healthy on localhost:8000.")
+
+
+def _run_native_manager_window(url: str = DEFAULT_MANAGER_URL) -> int:
+    """Open the dedicated MultiPlayer web control plane in a decorated OS window."""
+    if not url.startswith("http://localhost:8000/"):
+        raise ValueError("Monkey MultiPlayer must use the local http://localhost:8000 service.")
+    title = "Monkey MultiPlayer"
+    if os.name == "nt":
+        try:
+            import webview
+        except ImportError as exc:
+            raise RuntimeError("Install the desktop requirements to enable the native WebView2 window.") from exc
+        webview.create_window(
+            title, url=url, width=1440, height=940, min_size=(980, 660),
+            resizable=True, fullscreen=False, frameless=False,
+            background_color="#080a12", text_select=True,
+        )
+        webview.start(gui="edgechromium", debug=False)
+        return 0
+
+    try:
+        from PyQt6.QtCore import QUrl
+        from PyQt6.QtGui import QIcon
+        from PyQt6.QtWidgets import QApplication, QMainWindow
+        from PyQt6.QtWebEngineWidgets import QWebEngineView
+    except ImportError as exc:
+        raise RuntimeError("Install PyQt6-WebEngine with ./install_linux.sh to open the native MultiPlayer window.") from exc
+    app = QApplication.instance() or QApplication(sys.argv[:1])
+    window = QMainWindow()
+    window.setWindowTitle(title)
+    window.resize(1440, 940)
+    icon = Path(__file__).resolve().parents[1] / "assets" / "monkeybot_icon.png"
+    if icon.is_file():
+        window.setWindowIcon(QIcon(str(icon)))
+    view = QWebEngineView(window)
+    view.setUrl(QUrl(url))
+    window.setCentralWidget(view)
+    # QMainWindow's normal platform flags retain native minimize/maximize/close.
+    window.show()
+    return app.exec()
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="Monkey MultiPlayer")
     parser.add_argument("--instance-id", help="Open a specific Ant Legion nest in the portrait player.")
+    parser.add_argument("--url", default=DEFAULT_MANAGER_URL, help="Local MultiPlayer dashboard URL.")
     args = parser.parse_args(argv)
-    root = tk.Tk()
-    app = MonkeyMultiPlayer(root)
     if args.instance_id:
+        # Keep the original portrait ADB player and its own native title bar.
+        root = tk.Tk()
+        app = MonkeyMultiPlayer(root)
         root.after(350, lambda: app.start_instance(args.instance_id))
-    root.mainloop()
-    return 0
+        root.mainloop()
+        return 0
+
+    owned_server = _ensure_local_api()
+    try:
+        return _run_native_manager_window(args.url)
+    finally:
+        # An engine already owned by MonkeyBot Desktop is never stopped here.
+        if owned_server is not None and owned_server.poll() is None:
+            owned_server.terminate()
+            try:
+                owned_server.wait(timeout=8)
+            except subprocess.TimeoutExpired:
+                owned_server.kill()
+                owned_server.wait(timeout=3)
 
 
 if __name__ == "__main__":

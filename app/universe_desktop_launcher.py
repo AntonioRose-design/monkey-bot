@@ -96,7 +96,7 @@ def _run_windows() -> int:
     except ImportError as exc:
         raise RuntimeError("Install pywebview and the Microsoft Edge WebView2 Runtime.") from exc
     window = webview.create_window(TITLE, html=SPLASH_HTML, width=1440, height=940,
-                                   min_size=(980, 680), frameless=True, easy_drag=True,
+                                   min_size=(980, 680), resizable=True, fullscreen=False, frameless=False,
                                    background_color="#090b10", text_select=True)
     def progress_worker():
         start = time.monotonic()
@@ -134,7 +134,6 @@ def _run_linux() -> int:
     app = QApplication(sys.argv[:1])
     window = QMainWindow()
     window.setWindowTitle(TITLE)
-    window.setWindowFlags(window.windowFlags() | __import__("PyQt6.QtCore", fromlist=["Qt"]).Qt.WindowType.FramelessWindowHint)
     window.resize(1440, 940)
     if ICON_PNG.is_file():
         from PyQt6.QtGui import QIcon

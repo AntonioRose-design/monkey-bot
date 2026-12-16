@@ -142,6 +142,23 @@ def install_qemu() -> dict[str, Any]:
             "qemu": qemu, "qemu_img": qemu_img, "adb": adb, "commands": commands}
 
 
+
+def auto_provision_all(*, finalize: bool = False) -> dict[str, Any]:
+    """Install QEMU and run the bundled, verified Android-x86/Ant Legion setup flow."""
+    if type(finalize) is not bool:
+        raise ValueError("finalize must be a boolean.")
+    host = install_qemu()
+    result = run_cli("auto-provision-all", *(["--finalize"] if finalize else []), timeout=7200)
+    readiness = result.get("readiness") or probe_monkey_emulator()
+    stage = str(result.get("stage") or "unknown")
+    return {
+        **result,
+        "success": stage == "ready" and bool(result.get("runtime_verified")),
+        "host_setup": host,
+        "readiness": readiness,
+    }
+
+
 def provision_base(*, source_path: str | None = None, url: str | None = None,
                    sha256: str | None = None, manifest_url: str | None = None) -> dict[str, Any]:
     if sha256 not in (None, "") and (

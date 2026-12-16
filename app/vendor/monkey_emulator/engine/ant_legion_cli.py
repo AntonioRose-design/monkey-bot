@@ -78,6 +78,8 @@ def main(argv=None):
     p.add_argument("--manifest-url")
 
     sub.add_parser("install-qemu")
+    p = sub.add_parser("auto-provision-all")
+    p.add_argument("--finalize", action="store_true", help="Promote the completed isolated Android installer disk and finish guest setup")
     p = sub.add_parser("bootstrap")
     p.add_argument("--image")
     p.add_argument("--sha256")
@@ -120,6 +122,8 @@ def main(argv=None):
     try:
         if args.command == "install-qemu":
             result = bootstrap.install_qemu()
+        elif args.command == "auto-provision-all":
+            result = bootstrap.auto_provision_all(finalize=args.finalize)
         elif args.command == "fetch-base-image":
             result = bootstrap.import_base(args.source_path, args.sha256) if args.source_path else bootstrap.fetch_base(args.url, args.sha256, manifest_url=args.manifest_url)
         elif args.command == "bootstrap":

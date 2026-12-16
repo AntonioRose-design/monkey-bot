@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 
 from app.emulator_scanner import probe_monkey_emulator, _monkey_emulator_discovery_record
-from app.main import monkey_emulator_status, monkey_emulator_create, monkey_emulator_start
+from app.main import monkey_emulator_status, monkey_emulator_create, monkey_emulator_start, monkey_emulator_auto_provision_all
 
 
 class MonkeyEmulatorProbeTests(unittest.TestCase):
@@ -79,6 +79,19 @@ class MonkeyEmulatorProbeTests(unittest.TestCase):
         commands = [call.args[0] for call in run.call_args_list]
         self.assertIn(["/opt/monkey-emu", "status"], commands)
         self.assertIn(["/opt/monkey-emu", "start", "nest-01", "--boot-timeout", "120"], commands)
+
+    def test_auto_provision_route_forwards_finalize_stage_to_manager(self):
+        staged = {"stage": "android_installer_open", "requires_interactive_install": True}
+        with patch("app.main.monkey_emulator_manager.auto_provision_all", return_value=staged) as run:
+            response = monkey_emulator_auto_provision_all({"finalize": False})
+        self.assertTrue(response["requires_interactive_install"])
+        run.assert_called_once_with(finalize=False)
+
+    def test_auto_provision_route_rejects_non_boolean_finalize_flag(self):
+        from fastapi import HTTPException
+        with self.assertRaises(HTTPException) as caught:
+            monkey_emulator_auto_provision_all({"finalize": "yes"})
+        self.assertEqual(caught.exception.status_code, 400)
 
     def test_discovery_record_is_explicitly_gated(self):
         status = {

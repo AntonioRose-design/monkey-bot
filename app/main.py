@@ -1298,10 +1298,11 @@ def monkey_emulator_open_player(payload: dict[str, Any]):
         raise HTTPException(503, "Monkey MultiPlayer launcher is not installed in this MonkeyBot build.")
     try:
         subprocess.Popen(
-            [sys.executable, str(launcher), "--instance-id", instance_id],
+            [sys.executable, "-m", "app.multiplayer_launcher", "--instance-id", instance_id],
             cwd=str(launcher.parents[1]),
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            close_fds=True,
+            close_fds=(os.name != "nt"),
+            **({"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)} if os.name == "nt" else {}),
         )
     except OSError as exc:
         raise HTTPException(503, f"Could not open the portrait player: {str(exc)[:180]}") from exc
@@ -1316,14 +1317,33 @@ def monkey_emulator_open_multiplayer():
         raise HTTPException(503, "Monkey MultiPlayer launcher is not installed in this MonkeyBot build.")
     try:
         subprocess.Popen(
-            [sys.executable, str(launcher)],
+            [sys.executable, "-m", "app.multiplayer_launcher", "--url", "http://localhost:8000/?view=multiplayer"],
             cwd=str(launcher.parents[1]),
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            close_fds=True,
+            close_fds=(os.name != "nt"),
+            **({"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)} if os.name == "nt" else {}),
         )
     except OSError as exc:
         raise HTTPException(503, f"Could not open Monkey MultiPlayer: {str(exc)[:180]}") from exc
     return {"success": True, "message": "Monkey MultiPlayer window launched."}
+
+
+@app.post('/api/monkey-emulator/auto-provision-all')
+def monkey_emulator_auto_provision_all(payload: dict[str, Any]):
+    """Run safe, staged QEMU + Android-x86 + local Ant Legion setup."""
+    finalize = payload.get("finalize", False)
+    if type(finalize) is not bool:
+        raise HTTPException(400, "finalize must be a boolean.")
+    try:
+        return monkey_emulator_manager.auto_provision_all(finalize=finalize)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except TimeoutError as exc:
+        raise HTTPException(504, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(502, str(exc)[:700]) from exc
 
 
 @app.post('/api/monkey-emulator/install-qemu')
