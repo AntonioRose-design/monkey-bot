@@ -35,6 +35,18 @@ class MonkeyMultiPlayerNativeWindowTests(unittest.TestCase):
         self.assertIn('[sys.executable, "-m", "app.multiplayer_launcher", "--url", "http://localhost:8000/?view=multiplayer"]', route)
         self.assertIn("CREATE_NO_WINDOW", route)
 
+    def test_multiplayer_route_serves_the_styled_dedicated_html_document(self):
+        page = (ROOT / "app" / "static" / "multiplayer.html").read_text(encoding="utf-8")
+        source = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+        self.assertIn('@app.get("/", include_in_schema=False)', source)
+        route = source.split('@app.get("/", include_in_schema=False)', 1)[1].split("# Make packaged assets", 1)[0]
+        self.assertIn('request.query_params.get("view"', route)
+        self.assertIn('static_root / "multiplayer.html"', route)
+        self.assertIn("--shadow:0 24px 70px rgba(0,0,0,.38)", page)
+        self.assertIn("<style>", page)
+        self.assertIn("#8b5cf6", page)
+        self.assertIn("#06b6d4", page)
+
     def test_multiplayer_page_uses_guest_auth_and_cyber_violet_cyan_theme(self):
         page = (ROOT / "app" / "static" / "multiplayer.html").read_text(encoding="utf-8")
         for value in ("#8b5cf6", "#06b6d4", "api/auth/guest", "api/monkey-emulator/instances",
