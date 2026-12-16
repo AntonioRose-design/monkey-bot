@@ -54,9 +54,13 @@ class UniverseIconAssetTests(unittest.TestCase):
 
     def test_linux_desktop_entries_use_distinct_icon_pngs(self):
         script = (ROOT / "install_linux.sh").read_text(encoding="utf-8")
-        for name in NAMES:
-            self.assertIn(f"{name}.png", script)
+        self.assertIn('ICON_ROOT="$ROOT/assets/icons"', script)
+        self.assertIn("for name in ant_legion_universe monkeybot_desktop monkey_multiplayer monkey_emulator; do", script)
+        self.assertIn('test -s "$ICON_ROOT/$name.png"', script)
+        self.assertIn('install -m 0644 "$ICON_ROOT/$name.png"', script)
+        self.assertIn("Icon=$ICON_ROOT/$icon.png", script)
         self.assertIn("gtk-update-icon-cache", script)
+        self.assertIn("update-desktop-database", script)
 
 
 if __name__ == "__main__":
