@@ -217,5 +217,49 @@ class MonkeyEmulatorManagerTests(unittest.TestCase):
         host.assert_not_called()
         android.assert_not_called()
 
+
+    def test_progress_cli_stream_forwards_phase_events_and_parses_final_json(self):
+        class FakeProcess:
+            def __init__(self):
+                self.stdout = iter([
+                    '@@MONKEY_PROGRESS {"stage":"extract_kernel","progress":12,"message":"Extracting boot kernel"}\n',
+                    '@@MONKEY_PROGRESS {"stage":"format_disk","progress":28,"message":"Formatting virtual disk"}\n',
+                    '{"stage":"ready","runtime_verified":true}\n',
+                ])
+                self.returncode = 0
+            def poll(self):
+                return self.returncode
+            def wait(self, timeout=None):
+                return self.returncode
+
+        events = []
+        process = FakeProcess()
+        with patch.object(manager, "_cli_path", return_value=str(manager.BUNDLED_ENGINE_RUNNER)), \
+             patch.object(manager.subprocess, "Popen", return_value=process) as popen:
+            result = manager.run_cli_with_progress(
+                "auto-provision-all", "--stream-progress",
+                progress_callback=lambda stage, percent, message: events.append((stage, percent, message)),
+            )
+        self.assertEqual(result["stage"], "ready")
+        self.assertEqual([event[0] for event in events], ["extract_kernel", "format_disk"])
+        self.assertEqual(popen.call_args.args[0][-2:], ["auto-provision-all", "--stream-progress"])
+
+    def test_smoke_test_host_preserves_structured_failure_diagnostics(self):
+        expected = {
+            "ok": False,
+            "checks": [{"name": "adb", "ok": False, "message": "Install platform-tools."}],
+        }
+        with patch.object(manager, "run_cli", return_value=expected) as run:
+            result = manager.smoke_test_host()
+        self.assertEqual(result, expected)
+        run.assert_called_once_with("smoke-test-host", timeout=1800, allow_nonzero=True)
+
+    def test_smoke_test_host_can_skip_heartbeat_checks(self):
+        with patch.object(manager, "run_cli", return_value={"ok": True}) as run:
+            result = manager.smoke_test_host(skip_heartbeats=True)
+        self.assertTrue(result["ok"])
+        run.assert_called_once_with("smoke-test-host", "--skip-heartbeats",
+                                    timeout=1800, allow_nonzero=True)
+
 if __name__ == "__main__":
     unittest.main()
