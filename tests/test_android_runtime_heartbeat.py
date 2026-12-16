@@ -6,7 +6,8 @@ from scripts.android_runtime_heartbeat import (
     Config,
     is_android_runtime,
     main,
-    send_runtime_heartbeat,\n    _inspect_via_adb,
+    send_runtime_heartbeat,
+    _inspect_via_adb,
 )
 
 
