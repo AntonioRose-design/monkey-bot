@@ -6,6 +6,10 @@ Monkey Bot is being developed as a browser-accessible control center for managin
 
 ## Current development status
 
+- Host and Android runtime heartbeat agents are enrolled only after verified Android and Ant Legion readiness; credentials stay in the host OS credential vault. See [MultiPlayer heartbeat operations](docs/MULTIPLAYER_HEARTBEAT_OPERATIONS.md).
+
+
+
 The current core includes:
 
 - FastAPI service with a public health endpoint and authenticated data APIs.
