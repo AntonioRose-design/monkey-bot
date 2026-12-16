@@ -60,7 +60,7 @@ class MonkeyMultiPlayerNativeWindowTests(unittest.TestCase):
             "Start All Farms",
             "Stop All",
             "Eco Mode All · 15 FPS",
-            "Open Native Arrange Deck",
+            "Open Native Manager",
             "Auto-Manage game updates",
             "api/instances/discover",
             "api/instances",
