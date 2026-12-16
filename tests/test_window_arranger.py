@@ -5,10 +5,17 @@ from app import window_arranger
 
 
 class WindowArrangerTests(unittest.TestCase):
-    def test_grid_produces_one_slot_per_window(self):
+    def test_grid_produces_portrait_tiles_that_fit_the_screen(self):
         placements = window_arranger._grid(5, 1920, 1080)
         self.assertEqual(len(placements), 5)
-        self.assertTrue(all(width >= 360 and height >= 480 for _, _, width, height in placements))
+        self.assertTrue(all(width >= 160 and height >= 200 for _, _, width, height in placements))
+        for x, y, width, height in placements:
+            self.assertAlmostEqual(width / height, 0.75, delta=0.01)
+            self.assertLessEqual(x + width, 1920)
+            self.assertLessEqual(y + height, 1080)
+        single = window_arranger._grid(1, 1920, 1080)[0]
+        self.assertLessEqual(single[2], 720)
+        self.assertLess(single[2], single[3])
 
     def test_wmctrl_desktop_geometry_is_parsed(self):
         self.assertEqual(window_arranger._parse_desktop_size("0 * DG: 2560x1440 VP: 0,0 WA: 0,0 2560x1400"), (2560, 1440))
