@@ -27,9 +27,7 @@ SPLASH_HTML = r"""<!doctype html><html><head><meta charset="utf-8"><meta name="v
 <style>
 *{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#090b10;color:#f8fafc;font-family:Segoe UI,Arial,sans-serif}
 body{display:grid;place-items:center;background:radial-gradient(ellipse at 50% 22%,rgba(245,158,11,.17),transparent 48%),linear-gradient(145deg,#151923,#080a0f 70%)}
-.shell{width:min(680px,88vw);text-align:center;padding:42px 30px}.crest{width:126px;height:126px;margin:0 auto 24px;border:2px solid rgba(245,197,66,.72);border-radius:32px;display:grid;place-items:center;background:linear-gradient(145deg,#282015,#11151d);box-shadow:0 0 48px rgba(245,158,11,.2),inset 0 0 24px rgba(245,158,11,.08);position:relative}
-.crest:before{content:"♛";font-size:42px;color:#facc15;text-shadow:0 0 18px rgba(250,204,21,.65);position:absolute;top:12px}
-.crest strong{font-size:12px;letter-spacing:.2em;color:#fef3c7;margin-top:46px}.eyebrow{font:800 10px ui-monospace,monospace;letter-spacing:.28em;color:#fbbf24}
+.shell{width:min(680px,88vw);text-align:center;padding:42px 30px}.eyebrow{font:800 10px ui-monospace,monospace;letter-spacing:.28em;color:#fbbf24}
 h1{font-size:clamp(25px,5vw,39px);letter-spacing:.08em;margin:12px 0 8px;font-weight:900;background:linear-gradient(90deg,#fff7d6,#fbbf24,#fff1b8);-webkit-background-clip:text;color:transparent}
 .sub{font:800 10px ui-monospace,monospace;letter-spacing:.22em;color:#9ca3af;margin:0 0 35px}
 .track{height:10px;border-radius:20px;background:#242a34;border:1px solid rgba(245,197,66,.35);overflow:hidden;box-shadow:0 0 22px rgba(245,158,11,.1)}
@@ -37,7 +35,7 @@ h1{font-size:clamp(25px,5vw,39px);letter-spacing:.08em;margin:12px 0 8px;font-we
 .percent{display:flex;justify-content:space-between;margin:11px 0 24px;font:800 11px ui-monospace,monospace;color:#fcd34d}
 .steps{display:grid;gap:11px;text-align:left;max-width:510px;margin:auto}.step{display:flex;align-items:center;gap:11px;color:#687386;font:700 11px ui-monospace,monospace;letter-spacing:.04em}.dot{width:8px;height:8px;border-radius:50%;background:#374151;box-shadow:0 0 0 4px rgba(255,255,255,.025)}.step.active{color:#fef3c7}.step.active .dot{background:#facc15;box-shadow:0 0 14px #facc15}.step.done{color:#d6a83d}.step.done .dot{background:#d6a83d}
 .credit{margin-top:31px;color:#64748b;font:800 8px ui-monospace,monospace;letter-spacing:.2em}
-</style></head><body><main class="shell"><div class="crest"><strong>BEARD & MONKEY</strong></div><div class="eyebrow">BEARD & MONKEY PRESENT</div><h1>ANT LEGION UNIVERSE</h1><p class="sub">ALL UNIVERSES • ONE LEGION</p><div class="track"><div class="fill" id="fill"></div></div><div class="percent"><span id="status">INITIALIZING</span><b id="pct">0%</b></div><div class="steps"><div class="step active" id="s1"><i class="dot"></i>Initializing Local Execution Engine...</div><div class="step" id="s2"><i class="dot"></i>Connecting Universe Bridge (localhost:8000)...</div><div class="step" id="s3"><i class="dot"></i>Loading Ant Legion Universe...</div></div><div class="credit">CO-FOUNDERS BEARD / MONKEY</div></main>
+</style></head><body><main class="shell"><div class="eyebrow">CO-FOUNDERS • BEARD & MONKEY</div><h1>ANT LEGION UNIVERSE</h1><p class="sub">ALL UNIVERSES • ONE LEGION</p><div class="track"><div class="fill" id="fill"></div></div><div class="percent"><span id="status">INITIALIZING</span><b id="pct">0%</b></div><div class="steps"><div class="step active" id="s1"><i class="dot"></i>Initializing Local Execution Engine...</div><div class="step" id="s2"><i class="dot"></i>Connecting Universe Bridge (localhost:8000)...</div><div class="step" id="s3"><i class="dot"></i>Loading Ant Legion Universe...</div></div><div class="credit">CO-FOUNDERS BEARD / MONKEY</div></main>
 <script>window.setProgress=(n,label)=>{n=Math.max(0,Math.min(100,Number(n)||0));document.getElementById('fill').style.width=n+'%';document.getElementById('pct').textContent=Math.round(n)+'%';if(label)document.getElementById('status').textContent=label.toUpperCase();['s1','s2','s3'].forEach((id,i)=>{let e=document.getElementById(id);e.classList.toggle('active',n<(i+1)*34&&n>=i*34);e.classList.toggle('done',n>=(i+1)*34)})};</script></body></html>"""
 
 
@@ -56,9 +54,12 @@ def _start_local_engine() -> subprocess.Popen:
     env["MONKEY_BOT_API_TOKEN"] = env.get("MONKEY_BOT_API_TOKEN") or os.urandom(32).hex()
     command = [sys.executable, "-m", "uvicorn", "app.main:app", "--host", HOST, "--port", str(PORT), "--log-level", "warning", "--no-access-log"]
     logging.info("Starting local engine: %s", command)
-    return subprocess.Popen(command, cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                            close_fds=(os.name != "nt"))
+    return subprocess.Popen(
+        command, cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        close_fds=(os.name != "nt"),
+        **({"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)} if os.name == "nt" else {}),
+    )
 
 
 def _health_ready(timeout: float = 18.0) -> bool:
@@ -100,15 +101,26 @@ def _run_windows() -> int:
                                    background_color="#090b10", text_select=True)
     def progress_worker():
         start = time.monotonic()
-        ready = _health_ready()
-        if not ready:
-            window.evaluate_js("window.setProgress(100,'Engine unavailable — check local log')")
-            return
-        for value, label in ((38,"ENGINE READY"),(72,"UNIVERSE BRIDGE CONNECTED"),(100,"UNIVERSE ONLINE")):
-            window.evaluate_js(f"window.setProgress({value},{label!r})")
-            time.sleep(.48)
-        time.sleep(max(0, 2.4 - (time.monotonic()-start)))
-        window.load_url(UNIVERSE_URL)
+        # Animate immediately; health probing must never hold the splash at 0%.
+        for value, label, delay in (
+            (32, "INITIALIZING LOCAL ENGINE", .28),
+            (66, "CONNECTING UNIVERSE BRIDGE", .42),
+            (90, "LOADING ANT LEGION UNIVERSE", .42),
+        ):
+            try:
+                window.evaluate_js(f"window.setProgress({value},{label!r})")
+            except Exception:
+                logging.exception("Could not update the Windows splash progress.")
+                return
+            time.sleep(delay)
+        ready = _health_ready(timeout=12.0)
+        final_label = "UNIVERSE ONLINE" if ready else "PORTAL AVAILABLE — LOCAL ENGINE OFFLINE"
+        try:
+            window.evaluate_js(f"window.setProgress(100,{final_label!r})")
+            time.sleep(max(0, 2.4 - (time.monotonic() - start)))
+            window.load_url(UNIVERSE_URL)
+        except Exception:
+            logging.exception("Could not complete the Windows splash transition.")
     def on_shown():
         try:
             from .desktop_launcher import _apply_windows_window_icon
@@ -146,20 +158,24 @@ def _run_linux() -> int:
     progress = 0
     def tick():
         nonlocal progress
-        if progress < 34:
-            progress = min(34, progress + 4)
-            view.page().runJavaScript(f"window.setProgress({progress},'INITIALIZING ENGINE')")
-        elif progress < 68:
-            if _health_ready(timeout=.01):
-                progress = 68
-                view.page().runJavaScript("window.setProgress(68,'UNIVERSE BRIDGE CONNECTED')")
-            else:
-                progress = min(65, progress + 1)
-                view.page().runJavaScript(f"window.setProgress({progress},'CONNECTING LOCAL BRIDGE')")
-        elif progress < 100:
-            progress = min(100, progress + 8)
-            view.page().runJavaScript(f"window.setProgress({progress},'LOADING UNIVERSE')")
-        elif time.monotonic() - started >= 2.4:
+        elapsed = time.monotonic() - started
+        if elapsed < .45:
+            progress = max(progress, 34)
+            view.page().runJavaScript("window.setProgress(34,'INITIALIZING LOCAL ENGINE')")
+        elif elapsed < .95:
+            progress = max(progress, 68)
+            view.page().runJavaScript("window.setProgress(68,'CONNECTING UNIVERSE BRIDGE')")
+        elif elapsed < 1.4:
+            progress = max(progress, 90)
+            view.page().runJavaScript("window.setProgress(90,'LOADING ANT LEGION UNIVERSE')")
+        else:
+            ready = _health_ready(timeout=.01)
+            progress = 100
+            label = "UNIVERSE ONLINE" if ready else "PORTAL AVAILABLE — LOCAL ENGINE OFFLINE"
+            view.page().runJavaScript(f"window.setProgress(100,{label!r})")
+        # Always leave the splash on a bounded schedule. The localhost engine
+        # continues independently if it is slower than the portal transition.
+        if elapsed >= 2.4:
             timer.stop()
             view.setUrl(QUrl(UNIVERSE_URL))
     timer = QTimer()

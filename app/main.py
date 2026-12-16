@@ -1378,6 +1378,17 @@ def monkey_emulator_open_multiplayer():
     return {"success": True, "message": "Monkey MultiPlayer window launched."}
 
 
+@app.post('/api/monkey-emulator/arrange-windows')
+def monkey_emulator_arrange_windows():
+    """Arrange only visible native windows belonging to Monkey Emulator guests."""
+    try:
+        from .window_arranger import arrange_windows
+        return arrange_windows()
+    except Exception as exc:
+        logging.getLogger(__name__).exception("Native Monkey Emulator window arrangement failed")
+        raise HTTPException(502, "Could not arrange Monkey Emulator windows on this host.") from exc
+
+
 @app.post('/api/monkey-emulator/deploy-android-agent')
 def monkey_emulator_deploy_android_agent(payload: dict[str, Any], request: Request):
     """Deploy the supported Android runtime monitor over a verified ADB connection."""
@@ -2854,6 +2865,23 @@ def activity_summary(account_id: str | None = None, activity_type: str | None = 
         'total_amount': totals['total_amount'],
         'by_account_and_type': [dict(row) for row in rows],
     }
+
+@app.get("/", include_in_schema=False)
+def dashboard_entry(request: Request):
+    """Serve the correct first-party dashboard for the local desktop entry URL."""
+    static_root = Path(__file__).parent / "static"
+    if request.query_params.get("view", "").strip().casefold() == "multiplayer":
+        return FileResponse(
+            static_root / "multiplayer.html",
+            media_type="text/html; charset=utf-8",
+            headers={"Cache-Control": "no-store"},
+        )
+    return FileResponse(
+        static_root / "index.html",
+        media_type="text/html; charset=utf-8",
+        headers={"Cache-Control": "no-store"},
+    )
+
 
 # Make packaged assets available through an explicit /static URL without removing legacy root paths.
 app.mount('/static', UTF8StaticFiles(directory=Path(__file__).parent / 'static'), name='static-assets')

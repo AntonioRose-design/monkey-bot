@@ -31,6 +31,15 @@ class UniverseDesktopLauncherTests(unittest.TestCase):
         ):
             self.assertIn(phrase, SPLASH_HTML)
 
+    def test_splash_has_no_crown_and_uses_founder_credit_above_title(self):
+        self.assertNotIn("♛", SPLASH_HTML)
+        self.assertNotIn('class="crest"', SPLASH_HTML)
+        self.assertIn("CO-FOUNDERS • BEARD & MONKEY", SPLASH_HTML)
+        launcher = (ROOT / "app" / "universe_desktop_launcher.py").read_text(encoding="utf-8")
+        self.assertIn("PORTAL AVAILABLE — LOCAL ENGINE OFFLINE", launcher)
+        self.assertIn("2.4 - (time.monotonic() - start)", launcher)
+        self.assertIn("elapsed >= 2.4", launcher)
+
     def test_icon_is_generated_by_installer_and_native_window_uses_it(self):
         self.assertEqual(ICON_PNG, ROOT / "assets" / "universe_icon.png")
         generator = (ROOT / "scripts" / "generate_universe_icon.py").read_text(encoding="utf-8")
@@ -39,6 +48,14 @@ class UniverseDesktopLauncherTests(unittest.TestCase):
         launcher = (ROOT / "app" / "universe_desktop_launcher.py").read_text(encoding="utf-8")
         self.assertIn("_apply_windows_window_icon(ROOT / \"assets\" / \"universe_icon.ico\")", launcher)
         self.assertIn("QIcon(str(ICON_PNG))", launcher)
+
+    def test_universe_local_engine_process_does_not_flash_a_windows_console(self):
+        launcher = (ROOT / "app" / "universe_desktop_launcher.py").read_text(encoding="utf-8")
+        self.assertIn('"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)', launcher)
+        vendor = (ROOT / "app" / "vendor" / "monkey_emulator" / "engine" / "bootstrap.py").read_text(encoding="utf-8")
+        self.assertIn("def _run_hidden(", vendor)
+        self.assertIn("def _popen_hidden(", vendor)
+        self.assertIn('"CREATE_NO_WINDOW"', vendor)
 
     def test_windows_and_linux_native_backends_are_explicit(self):
         launcher = (ROOT / "app" / "universe_desktop_launcher.py").read_text(encoding="utf-8")

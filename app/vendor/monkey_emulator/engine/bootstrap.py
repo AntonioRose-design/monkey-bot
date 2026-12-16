@@ -14,6 +14,20 @@ INSTALLER_DISK = BASE_DIR / "android-x86-9.0-r2-install.qcow2"
 INSTALLER_PID_FILE = BASE_DIR / "android-x86-installer.pid"
 
 
+def _run_hidden(*args, **kwargs):
+    """Run a host utility without flashing a console window on Windows."""
+    if platform.system() == "Windows":
+        kwargs.setdefault("creationflags", getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    return subprocess.run(*args, **kwargs)
+
+
+def _popen_hidden(*args, **kwargs):
+    """Start a host utility without flashing a console window on Windows."""
+    if platform.system() == "Windows":
+        kwargs.setdefault("creationflags", getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    return subprocess.Popen(*args, **kwargs)
+
+
 def locate_qemu():
     candidates = []
     if os.environ.get("MONKEY_EMULATOR_QEMU"):
@@ -44,7 +58,7 @@ def install_qemu():
         command = ([] if hasattr(os, "geteuid") and os.geteuid() == 0 else ["sudo"]) + ["apt-get", "install", "-y", "qemu-system-x86", "qemu-utils"]
     else:
         raise RuntimeError("Automatic QEMU installation is supported only on Windows and Debian-family Linux.")
-    done = subprocess.run(command, capture_output=True, text=True, timeout=900, check=False)
+    done = _run_hidden(command, capture_output=True, text=True, timeout=900, check=False)
     if done.returncode:
         raise RuntimeError((done.stderr or done.stdout or "QEMU installation failed")[-1200:])
     qemu, qemu_img = locate_qemu(), locate_qemu_img()
@@ -89,7 +103,7 @@ def import_base(source, expected_sha256=None, qemu_img=None):
         if not binary:
             raise FileNotFoundError("Install QEMU/qemu-img before converting this disk.")
         fmt = "vmdk" if ext == ".vmdk" else "raw"
-        subprocess.run([binary, "convert", "-p", "-f", fmt, "-O", "qcow2", str(source), str(tmp)], check=True, timeout=3600)
+        _run_hidden([binary, "convert", "-p", "-f", fmt, "-O", "qcow2", str(source), str(tmp)], check=True, timeout=3600)
     if not tmp.is_file() or tmp.stat().st_size < 1024 * 1024:
         tmp.unlink(missing_ok=True)
         raise RuntimeError("Imported disk is missing or unexpectedly small.")
@@ -231,7 +245,7 @@ def launch_android_x86_installer() -> dict:
     iso = download_official_android_x86_iso()
     BASE_DIR.mkdir(parents=True, exist_ok=True)
     if not INSTALLER_DISK.exists():
-        create = subprocess.run(
+        create = _run_hidden(
             [host["qemu_img"], "create", "-f", "qcow2", str(INSTALLER_DISK), "16G"],
             capture_output=True, text=True, timeout=120, check=False,
         )
@@ -253,7 +267,7 @@ def launch_android_x86_installer() -> dict:
     accelerator = "tcg"
     if platform.system() == "Windows":
         try:
-            capabilities = subprocess.run([qemu, "-accel", "help"], capture_output=True, text=True, timeout=8, check=False)
+            capabilities = _run_hidden([qemu, "-accel", "help"], capture_output=True, text=True, timeout=8, check=False)
             if "whpx" in (capabilities.stdout + capabilities.stderr).lower():
                 accelerator = "whpx"
         except (OSError, subprocess.TimeoutExpired):
@@ -268,7 +282,7 @@ def launch_android_x86_installer() -> dict:
         "-display", display, "-serial", "none", "-monitor", "none",
     ]
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if platform.system() == "Windows" else 0
-    process = subprocess.Popen(
+    process = _popen_hidden(
         command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL, close_fds=(platform.system() != "Windows"),
         creationflags=creationflags,
@@ -296,7 +310,7 @@ def finalize_android_x86_installer_disk() -> dict:
     qemu_img = locate_qemu_img()
     if not qemu_img:
         raise FileNotFoundError("qemu-img is unavailable; run Auto-Setup to install QEMU first.")
-    checked = subprocess.run([qemu_img, "check", str(INSTALLER_DISK)],
+    checked = _run_hidden([qemu_img, "check", str(INSTALLER_DISK)],
                              capture_output=True, text=True, timeout=900, check=False)
     if checked.returncode:
         raise RuntimeError((checked.stderr or checked.stdout or "The installed Android disk failed qemu-img check.")[-900:])

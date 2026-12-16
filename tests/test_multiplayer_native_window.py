@@ -35,11 +35,57 @@ class MonkeyMultiPlayerNativeWindowTests(unittest.TestCase):
         self.assertIn('[sys.executable, "-m", "app.multiplayer_launcher", "--url", "http://localhost:8000/?view=multiplayer"]', route)
         self.assertIn("CREATE_NO_WINDOW", route)
 
+    def test_multiplayer_route_serves_the_styled_dedicated_html_document(self):
+        page = (ROOT / "app" / "static" / "multiplayer.html").read_text(encoding="utf-8")
+        source = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+        self.assertIn('@app.get("/", include_in_schema=False)', source)
+        route = source.split('@app.get("/", include_in_schema=False)', 1)[1].split("# Make packaged assets", 1)[0]
+        self.assertIn('request.query_params.get("view"', route)
+        self.assertIn('static_root / "multiplayer.html"', route)
+        self.assertIn("--shadow:0 24px 70px rgba(0,0,0,.38)", page)
+        self.assertIn("<style>", page)
+        self.assertIn("#8b5cf6", page)
+        self.assertIn("#06b6d4", page)
+
     def test_multiplayer_page_uses_guest_auth_and_cyber_violet_cyan_theme(self):
         page = (ROOT / "app" / "static" / "multiplayer.html").read_text(encoding="utf-8")
         for value in ("#8b5cf6", "#06b6d4", "api/auth/guest", "api/monkey-emulator/instances",
                       "api/monkey-emulator/open-player", "api/monkey-emulator/auto-provision-all"):
             self.assertIn(value, page)
+
+    def test_multi_player_deck_supports_host_discovery_safe_batching_and_auto_manage(self):
+        page = (ROOT / "app" / "static" / "multiplayer.html").read_text(encoding="utf-8")
+        for value in (
+            "Discover &amp; Link Host Emulators",
+            "Start All Farms",
+            "Stop All",
+            "Eco Mode All · 15 FPS",
+            "Auto-Arrange Portrait Windows",
+            "Auto-Manage game updates",
+            "api/instances/discover",
+            "api/instances",
+            "api/monkey-emulator/instance/'+encodeURIComponent(item.id)+'/settings",
+            "auto_update_enabled:enabled",
+        ):
+            self.assertIn(value, page)
+        self.assertIn("Math.min(2,targets.length)", page)
+        self.assertIn("window.confirm('Stop all '", page)
+        self.assertIn("external emulators are never batch-started or stopped here", page)
+        self.assertIn("api/monkey-emulator/start", page)
+        self.assertIn("api/monkey-emulator/stop", page)
+
+    def test_auto_arrange_targets_only_native_monkey_emulator_portrait_windows(self):
+        source = (ROOT / "app" / "window_arranger.py").read_text(encoding="utf-8")
+        self.assertIn('WINDOW_TITLE_PREFIX = "Monkey Emulator"', source)
+        self.assertIn("SetWindowPos", source)
+        self.assertIn("wmctrl", source)
+        self.assertIn("xdotool", source)
+        api = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+        self.assertIn("@app.post('/api/monkey-emulator/arrange-windows')", api)
+        self.assertIn("return arrange_windows()", api)
+        page = (ROOT / "app" / "static" / "multiplayer.html").read_text(encoding="utf-8")
+        self.assertIn("Auto-Arrange Portrait Windows", page)
+        self.assertIn("api/monkey-emulator/arrange-windows", page)
 
     def test_windows_and_linux_installers_already_register_the_manager_shortcut(self):
         windows = (ROOT / "install_windows.ps1").read_text(encoding="utf-8")

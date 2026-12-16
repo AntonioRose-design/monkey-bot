@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#090812">
 <title>Monkey MultiPlayer · Instance Command</title>
 <style>
-:root{color-scheme:dark;--bg:#080a12;--panel:rgba(18,20,34,.88);--panel2:#15172a;--line:rgba(139,92,246,.26);--violet:#8b5cf6;--cyan:#06b6d4;--text:#f4f6ff;--muted:#9aa4bd;--good:#7dd3fc;--warn:#fbbf24;--bad:#fb7185;--shadow:0 24px 70px rgba(0,0,0,.38}
+:root{color-scheme:dark;--bg:#080a12;--panel:rgba(18,20,34,.88);--panel2:#15172a;--line:rgba(139,92,246,.26);--violet:#8b5cf6;--cyan:#06b6d4;--text:#f4f6ff;--muted:#9aa4bd;--good:#7dd3fc;--warn:#fbbf24;--bad:#fb7185;--shadow:0 24px 70px rgba(0,0,0,.38)}
 *{box-sizing:border-box}html,body{margin:0;min-height:100%;background:radial-gradient(ellipse at 12% -10%,rgba(139,92,246,.2),transparent 38%),radial-gradient(ellipse at 95% 10%,rgba(6,182,212,.13),transparent 34%),var(--bg);color:var(--text);font:14px/1.5 "Segoe UI",Inter,system-ui,sans-serif}
 button,input,select{font:inherit}button{border:1px solid var(--line);border-radius:10px;background:#191a31;color:var(--text);padding:9px 13px;font-weight:750;cursor:pointer;transition:.16s ease}button:hover{border-color:var(--cyan);filter:brightness(1.12)}button:disabled{opacity:.45;cursor:not-allowed}button.primary{background:linear-gradient(110deg,#7c3aed,#2563eb);border-color:#8b5cf6;box-shadow:0 7px 24px rgba(139,92,246,.2)}button.cyan{background:rgba(6,182,212,.12);border-color:rgba(6,182,212,.42);color:#a5f3fc}button.danger{background:rgba(251,113,133,.08);border-color:rgba(251,113,133,.32);color:#fecdd3}
 input,select{min-width:0;background:#0d1020;border:1px solid #34324f;border-radius:9px;padding:9px 11px;color:var(--text);outline:none}input:focus,select:focus{border-color:var(--cyan);box-shadow:0 0 0 3px rgba(6,182,212,.1)}
@@ -17,9 +17,9 @@ input,select{min-width:0;background:#0d1020;border:1px solid #34324f;border-radi
 main{max-width:1700px;margin:0 auto;padding:24px}.hero{display:grid;grid-template-columns:1.3fr .7fr;gap:15px;margin-bottom:16px}.hero-main,.hero-side,.panel{background:linear-gradient(155deg,rgba(24,25,46,.9),rgba(12,15,27,.93));border:1px solid var(--line);border-radius:17px;box-shadow:var(--shadow);min-width:0}
 .hero-main{padding:24px 26px;position:relative;overflow:hidden}.hero-main:after{content:"";position:absolute;width:290px;height:290px;border-radius:50%;right:-80px;top:-150px;border:1px solid rgba(6,182,212,.2);box-shadow:0 0 0 26px rgba(139,92,246,.035),0 0 0 58px rgba(6,182,212,.025);pointer-events:none}
 .kicker{font-size:9px;color:#a5f3fc;font-weight:900;letter-spacing:.2em}.hero h2{font-size:clamp(23px,3vw,34px);line-height:1.15;margin:9px 0 9px}.hero h2 em{font-style:normal;background:linear-gradient(95deg,#c4b5fd,#67e8f9);background-clip:text;color:transparent}.hero p{color:var(--muted);max-width:700px;margin:0;font-size:12px}.hero-side{padding:18px;display:flex;flex-direction:column;justify-content:center;gap:8px}.hero-side strong{font-size:11px;color:#c4b5fd;letter-spacing:.12em}.hero-side p{font-size:11px;color:var(--muted);margin:0 0 6px}.kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;margin-bottom:15px}.kpi{background:rgba(12,15,27,.7);border:1px solid rgba(148,163,184,.14);border-radius:12px;padding:12px 15px}.kpi small{display:block;color:var(--muted);font-size:9px;letter-spacing:.12em;font-weight:900}.kpi b{display:block;font-size:25px;color:#a5f3fc;font-variant-numeric:tabular-nums}
-.panel{overflow:hidden}.panel-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:15px 17px;border-bottom:1px solid rgba(148,163,184,.13)}.panel-head h3{font-size:14px;margin:0}.panel-head p{font-size:10px;color:var(--muted);margin:3px 0 0}.toolbar{padding:13px 16px;display:grid;grid-template-columns:minmax(190px,1fr) 190px 190px auto auto auto;gap:8px;border-bottom:1px solid rgba(148,163,184,.1)}.list{display:grid;gap:9px;padding:13px 16px}.instance{display:grid;grid-template-columns:minmax(180px,1fr) 150px auto;align-items:center;gap:15px;border:1px solid rgba(148,163,184,.13);border-radius:12px;background:rgba(9,12,22,.65);padding:12px 14px;min-width:0}.name{display:flex;align-items:center;gap:10px;min-width:0}.state{width:9px;height:9px;flex:none;border-radius:50%;background:#64748b}.state.running{background:var(--cyan);box-shadow:0 0 14px rgba(6,182,212,.7)}.name b{display:block;font-size:12px;overflow-wrap:anywhere}.name small{display:block;color:var(--muted);font-size:9px}.meta{font-size:10px;color:var(--muted)}.meta b{color:#dbeafe}.actions{display:flex;justify-content:flex-end;gap:6px;flex-wrap:wrap}.actions button{font-size:10px;padding:7px 9px}.empty{padding:35px 15px;text-align:center;color:var(--muted);font-size:12px}.notice{margin:12px 0 0;padding:10px 12px;border:1px solid rgba(6,182,212,.25);border-radius:10px;background:rgba(6,182,212,.07);color:#bae6fd;font-size:11px}.notice.error{border-color:rgba(251,113,133,.3);background:rgba(251,113,133,.08);color:#fecdd3}.footer{padding:12px 2px;color:#64748b;font-size:9px;text-align:right}
-@media(max-width:1000px){.hero{grid-template-columns:1fr}.toolbar{grid-template-columns:1fr 1fr 1fr}.instance{grid-template-columns:1fr auto}.meta{grid-column:1}.actions{grid-column:1/-1;justify-content:flex-start}}
-@media(max-width:650px){.top{height:auto;min-height:68px;padding:12px 14px;align-items:flex-start}.top-actions .connection{display:none}.brand h1{font-size:15px}.top-actions button{padding:8px;font-size:10px}main{padding:13px}.hero-main{padding:19px}.hero-side{padding:15px}.kpis{gap:6px}.kpi{padding:9px}.kpi b{font-size:20px}.toolbar{grid-template-columns:1fr 1fr}.toolbar input{grid-column:1/-1}.instance{grid-template-columns:1fr}.meta{grid-column:auto}.actions{grid-column:auto}}
+.panel{overflow:hidden}.panel-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:15px 17px;border-bottom:1px solid rgba(148,163,184,.13)}.panel-head h3{font-size:14px;margin:0}.panel-head p{font-size:10px;color:var(--muted);margin:3px 0 0}.toolbar{padding:13px 16px;display:grid;grid-template-columns:minmax(190px,1fr) 190px 190px auto auto auto;gap:8px;border-bottom:1px solid rgba(148,163,184,.1)}.list{display:grid;gap:9px;padding:13px 16px}.instance{display:grid;grid-template-columns:minmax(180px,1fr) 150px auto;align-items:center;gap:15px;border:1px solid rgba(148,163,184,.13);border-radius:12px;background:rgba(9,12,22,.65);padding:12px 14px;min-width:0}.name{display:flex;align-items:center;gap:10px;min-width:0}.state{width:9px;height:9px;flex:none;border-radius:50%;background:#64748b}.state.running{background:var(--cyan);box-shadow:0 0 14px rgba(6,182,212,.7)}.name b{display:block;font-size:12px;overflow-wrap:anywhere}.name small{display:block;color:var(--muted);font-size:9px}.meta{font-size:10px;color:var(--muted)}.meta b{color:#dbeafe}.actions{display:flex;justify-content:flex-end;gap:6px;flex-wrap:wrap}.actions button{font-size:10px;padding:7px 9px}.fleet-controls{padding:12px 16px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;border-bottom:1px solid rgba(148,163,184,.1)}.fleet-controls button{font-size:10px;padding:8px 10px}.auto-manage{display:inline-flex;align-items:center;gap:7px;margin-left:auto;color:#c4b5fd;font-size:10px;font-weight:850}.auto-manage input{accent-color:var(--cyan);width:15px;height:15px}.sources-panel{margin-top:15px}.source-list{display:grid;gap:8px;padding:12px 16px}.source-row{display:grid;grid-template-columns:minmax(180px,1fr) minmax(130px,.7fr) minmax(180px,1fr);gap:12px;padding:10px 12px;background:rgba(9,12,22,.65);border:1px solid rgba(148,163,184,.13);border-radius:10px;font-size:10px;min-width:0}.source-row b{color:#dbeafe}.source-row small{color:var(--muted)}.empty{padding:35px 15px;text-align:center;color:var(--muted);font-size:12px}.notice{margin:12px 0 0;padding:10px 12px;border:1px solid rgba(6,182,212,.25);border-radius:10px;background:rgba(6,182,212,.07);color:#bae6fd;font-size:11px}.notice.error{border-color:rgba(251,113,133,.3);background:rgba(251,113,133,.08);color:#fecdd3}.footer{padding:12px 2px;color:#64748b;font-size:9px;text-align:right}
+@media(max-width:1000px){.hero{grid-template-columns:1fr}.toolbar{grid-template-columns:1fr 1fr 1fr}.instance{grid-template-columns:1fr auto}.meta{grid-column:1}.actions{grid-column:1/-1;justify-content:flex-start}.source-row{grid-template-columns:1fr 1fr}}
+@media(max-width:650px){.top{height:auto;min-height:68px;padding:12px 14px;align-items:flex-start}.top-actions .connection{display:none}.brand h1{font-size:15px}.top-actions button{padding:8px;font-size:10px}main{padding:13px}.hero-main{padding:19px}.hero-side{padding:15px}.kpis{gap:6px}.kpi{padding:9px}.kpi b{font-size:20px}.toolbar{grid-template-columns:1fr 1fr}.toolbar input{grid-column:1/-1}.instance{grid-template-columns:1fr}.meta{grid-column:auto}.actions{grid-column:auto}.auto-manage{margin-left:0}.source-row{grid-template-columns:1fr;gap:4px}}
 </style>
 </head>
 <body>
@@ -40,7 +40,19 @@ main{max-width:1700px;margin:0 auto;padding:24px}.hero{display:grid;grid-templat
  <section class="panel">
   <div class="panel-head"><div><h3>Android Instance Fleet</h3><p>Live host state · ADB connectivity · account isolation</p></div><button class="primary" id="create">+ Create Nest</button></div>
   <div class="toolbar"><input id="search" placeholder="Search nests, instance IDs or ADB ports"><select id="group"><option value="All Groups">All Groups</option></select><select id="sort"><option value="name">Sort: Name</option><option value="status">Sort: Status</option><option value="group">Sort: Group</option></select><button id="extract">Extract Local Ant Legion</button><button id="universe">Open Ant Legion Universe</button></div>
+  <div class="fleet-controls">
+   <button class="cyan" id="discover">Discover &amp; Link Host Emulators</button>
+   <button class="primary" id="startAll">Start All Farms</button>
+   <button class="danger" id="stopAll">Stop All</button>
+   <button id="ecoAll">Eco Mode All · 15 FPS</button>
+   <button id="arrange">Auto-Arrange Portrait Windows</button>
+   <label class="auto-manage"><input id="autoManage" type="checkbox"> Auto-Manage game updates</label>
+  </div>
   <div class="list" id="list"><div class="empty">Connecting to the local MonkeyBot engine…</div></div>
+ </section>
+ <section class="panel sources-panel">
+  <div class="panel-head"><div><h3>Discovered Host Emulators &amp; ADB Sources</h3><p>Read-only inventory · external emulators are never batch-started or stopped here</p></div><span id="sourceCount" class="connection">0 SOURCES</span></div>
+  <div class="source-list" id="sourceList"><div class="empty">Run host discovery to list local ADB sources.</div></div>
  </section>
  <div class="notice" id="notice" role="status">Checking local engine and establishing a secure desktop session…</div>
  <div class="footer">LOCALHOST ONLY · SESSION TOKEN STAYS IN THIS WINDOW · NO CLOUD TUNNEL REQUIRED</div>
@@ -49,7 +61,7 @@ main{max-width:1700px;margin:0 auto;padding:24px}.hero{display:grid;grid-templat
 (function(){
  'use strict';
  const $=id=>document.getElementById(id);
- let token='',instances=[],groups=['Mains','New Farms','Events'],busy=false;
+ let token='',instances=[],hostInstances=[],groups=['Mains','New Farms','Events'],busy=false;
  const base=window.location.origin;
  function say(message,error){$('notice').textContent=message;$('notice').classList.toggle('error',!!error)}
  function escapeHtml(value){return String(value==null?'':value).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]))}
@@ -77,6 +89,15 @@ main{max-width:1700px;margin:0 auto;padding:24px}.hero{display:grid;grid-templat
  async function request(path,payload,method){
   return raw(path,{method:method||'POST',...(payload===undefined?{}:{body:JSON.stringify(payload)})});
  }
+ function renderHostSources(){
+  const rows=hostInstances||[];
+  $('sourceCount').textContent=rows.length+' SOURCE'+(rows.length===1?'':'S');
+  $('sourceList').innerHTML=rows.length?rows.map(item=>{
+   const status=item.adb_status||item.status||'Discovered';
+   const endpoint=item.endpoint||'ADB not connected';
+   return '<article class="source-row"><div><b>'+escapeHtml(item.name||item.id)+'</b><br><small>'+escapeHtml(item.provider||item.emulator_engine||'Android source')+' · '+escapeHtml(item.id)+'</small></div><div>STATUS <b>'+escapeHtml(status)+'</b></div><div>ENDPOINT <b>'+escapeHtml(endpoint)+'</b></div></article>';
+  }).join(''):'<div class="empty">No host emulator or ADB source is currently registered. Connect a local emulator/device and run discovery again.</div>';
+ }
  function render(){
   const q=$('search').value.trim().toLowerCase(),group=$('group').value,sort=$('sort').value;
   let rows=instances.filter(item=>(!q||[item.name,item.id,item.group,item.adb_port].some(v=>String(v??'').toLowerCase().includes(q)))&&(group==='All Groups'||(item.group||'Mains')===group));
@@ -92,11 +113,41 @@ main{max-width:1700px;margin:0 auto;padding:24px}.hero{display:grid;grid-templat
  }
  async function refresh(){
   try{
-   const data=await raw('api/monkey-emulator/instances');
-   instances=data.instances||[];groups=data.groups||groups;
+   const [data,status,hostRows]=await Promise.all([
+    raw('api/monkey-emulator/instances'),
+    raw('api/monkey-emulator/status').catch(()=>({})),
+    raw('api/instances').catch(()=>[])
+   ]);
+   instances=data.instances||[];groups=data.groups||groups;hostInstances=Array.isArray(hostRows)?hostRows:[];
+   const updater=status.ant_legion_update_settings||{};
+   $('autoManage').checked=!!updater.auto_update_enabled;
    $('dot').style.background='var(--cyan)';$('connection').textContent='LOCAL ENGINE CONNECTED';
-   render();say('Connected to localhost:8000. '+instances.length+' Android instance(s) discovered.');
+   render();renderHostSources();
+   say('Connected · '+instances.length+' managed MonkeyEmu nest(s) · '+hostInstances.length+' discovered host source(s).');
   }catch(error){$('dot').style.background='var(--bad)';$('connection').textContent='ENGINE ERROR';say(error.message,true)}
+ }
+ async function discoverHost(){
+  const result=await request('api/instances/discover',{});
+  const rows=await raw('api/instances');
+  hostInstances=Array.isArray(rows)?rows:[];
+  renderHostSources();
+  return {discovered:Number(result.discovered)||0,running:Number(result.running)||0,stopped:Number(result.stopped)||0};
+ }
+ async function runBatch(label,targets,operation){
+  if(!targets.length){say('No eligible managed Monkey Emulator nests to '+label.toLowerCase()+'.');return}
+  const failed=[];
+  let completed=0,cursor=0;
+  async function worker(){
+   while(cursor<targets.length){
+    const current=targets[cursor++];
+    try{await operation(current);completed++}
+    catch(error){failed.push((current.name||current.id)+': '+error.message)}
+   }
+  }
+  await Promise.all(Array.from({length:Math.min(2,targets.length)},()=>worker()));
+  await refresh();
+  const summary=label+': '+completed+'/'+targets.length+' succeeded.';
+  say(failed.length?summary+' '+failed.slice(0,3).join(' · '):summary,failed.length>0);
  }
  async function action(label,fn){
   if(busy)return;busy=true;say(label+'…');
@@ -105,6 +156,36 @@ main{max-width:1700px;margin:0 auto;padding:24px}.hero{display:grid;grid-templat
   finally{busy=false}
  }
  $('refresh').addEventListener('click',()=>action('Refreshing fleet',refresh));
+ $('discover').addEventListener('click',()=>action('Discovering and linking host emulators',async()=>{
+  const result=await discoverHost();
+  say('Host discovery complete · '+result.discovered+' devices linked ('+result.running+' running, '+result.stopped+' stopped). Third-party hosts remain read-only here.');
+ }));
+ $('startAll').addEventListener('click',()=>{
+  const targets=instances.filter(item=>!item.running);
+  if(!targets.length){say('Every managed nest is already running.');return}
+  if(!window.confirm('Start '+targets.length+' stopped Monkey Emulator nest(s)? Two guests will be started at a time.'))return;
+  action('Starting all managed farms',()=>runBatch('Start All Farms',targets,item=>request('api/monkey-emulator/start',{instance_id:item.id,boot_timeout:300})));
+ });
+ $('stopAll').addEventListener('click',()=>{
+  const targets=instances.filter(item=>item.running);
+  if(!targets.length){say('No managed nests are currently running.');return}
+  if(!window.confirm('Stop all '+targets.length+' running Monkey Emulator nest(s)?'))return;
+  action('Stopping all managed farms',()=>runBatch('Stop All',targets,item=>request('api/monkey-emulator/stop',{instance_id:item.id})));
+ });
+ $('ecoAll').addEventListener('click',()=>{
+  const targets=instances.filter(item=>item.id);
+  if(!targets.length){say('No managed nests are available for Eco Mode.');return}
+  action('Applying Eco Mode at 15 FPS',()=>runBatch('Eco Mode All · 15 FPS',targets,item=>request('api/monkey-emulator/instance/'+encodeURIComponent(item.id)+'/settings',{eco_mode:true,eco_fps:15})));
+ });
+ $('arrange').addEventListener('click',()=>action('Arranging portrait windows',async()=>{
+  const result=await request('api/monkey-emulator/arrange-windows',{});
+  if(!result.supported)throw new Error(result.message||'Window arrangement is not supported on this host.');
+  say(result.message||('Arranged '+Number(result.arranged||0)+' window(s).'));
+ }));
+ $('autoManage').addEventListener('change',event=>{
+  const enabled=!!event.target.checked;
+  action(enabled?'Enabling Auto-Manage updates':'Disabling Auto-Manage updates',()=>request('api/monkey-emulator/sync-game-update',{auto_update_enabled:enabled,apply:false,vision_check:false}));
+ });
  $('create').addEventListener('click',()=>{const name=prompt('New Ant Legion nest name:');if(!name||!name.trim())return;const used=new Set(instances.map(x=>Number(x.adb_port)).filter(Number.isFinite));let port=5555;while(used.has(port)&&port<65535)port++;action('Creating '+name.trim(),()=>request('api/monkey-emulator/create',{name:name.trim(),adb_port:port,display:'auto'}))});
  $('newGroup').addEventListener('click',()=>{const name=prompt('New instance group name:');if(name&&name.trim())action('Creating group',()=>request('api/monkey-emulator/groups',{name:name.trim()}))});
  $('extract').addEventListener('click',()=>action('Extracting Ant Legion from local ADB',()=>request('api/monkey-emulator/extract-local-apk',{install:true})));
@@ -166,7 +247,15 @@ main{max-width:1700px;margin:0 auto;padding:24px}.hero{display:grid;grid-templat
    if(actionName==='clone'){const name=prompt('Name for cloned nest:',entry.name+' Clone');if(!name)return;const used=new Set(instances.map(x=>Number(x.adb_port)).filter(Number.isFinite));let port=5555;while(used.has(port)&&port<65535)port++;return request('api/monkey-emulator/clone',{instance_id:id,name:name.trim(),adb_port:port})}
   });
  });
- connect().then(refresh).catch(error=>{say(error.message,true);$('connection').textContent='NOT CONNECTED';$('dot').style.background='var(--bad)'});
+ // Auto-Manage's server-side updater runs independently of this window. While
+ // the command deck is open, periodically refresh the read-only host inventory.
+ window.setInterval(()=>{
+  if(!$('autoManage').checked||document.hidden||busy)return;
+  discoverHost().then(result=>{
+   say('Auto-discovery linked '+result.discovered+' host source(s); game-update checks remain server-managed.');
+  }).catch(error=>say('Auto-discovery retry failed: '+error.message,true));
+ },300000);
+ connect().then(async()=>{try{const result=await discoverHost();say('Initial host discovery linked '+result.discovered+' device(s).');}catch(error){say('Host discovery is unavailable: '+error.message,true)}await refresh()}).catch(error=>{say(error.message,true);$('connection').textContent='NOT CONNECTED';$('dot').style.background='var(--bad)'});
 })();
 </script>
 </body>

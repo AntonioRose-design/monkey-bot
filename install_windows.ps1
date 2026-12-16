@@ -13,8 +13,11 @@ if ($LASTEXITCODE -ne 0) { throw 'Could not install desktop dependencies.' }
 & $python -m pip install Pillow
 if ($LASTEXITCODE -ne 0) { throw 'Could not install Pillow for icon generation.' }
 & $python (Join-Path $root 'scripts\generate_universe_icon.py')
+& $python -m app.multiplayer_icon
+if ($LASTEXITCODE -ne 0) { throw 'Could not generate the Cyber Violet / Neon Cyan MultiPlayer icon.' }
 if ($LASTEXITCODE -ne 0) { throw 'Could not generate the Universe crest icon.' }
 $icon = Join-Path $root 'assets\universe_icon.ico'
+$multiIcon = Join-Path $root 'assets\monkey_multiplayer_icon.ico'
 $desktop = [Environment]::GetFolderPath('Desktop')
 $shortcutPath = Join-Path $desktop 'Ant Legion Universe.lnk'
 $shell = New-Object -ComObject WScript.Shell
@@ -34,7 +37,7 @@ $multiShortcut.TargetPath = $pythonw
 $multiShortcut.Arguments = '-m app.multiplayer_launcher'
 $multiShortcut.WorkingDirectory = $root
 $multiShortcut.Description = 'Monkey MultiPlayer — Ant Legion Android instance manager'
-$multiShortcut.IconLocation = "$icon,0"
+$multiShortcut.IconLocation = "$multiIcon,0"
 $multiShortcut.WindowStyle = 1
 $multiShortcut.Save()
 
@@ -47,7 +50,7 @@ $startMenu.TargetPath = $pythonw
 $startMenu.Arguments = '-m app.multiplayer_launcher'
 $startMenu.WorkingDirectory = $root
 $startMenu.Description = 'Monkey MultiPlayer — Ant Legion Android instance manager'
-$startMenu.IconLocation = "$icon,0"
+$startMenu.IconLocation = "$multiIcon,0"
 $startMenu.Save()
 
 Write-Host "Installed: $shortcutPath" -ForegroundColor Yellow
