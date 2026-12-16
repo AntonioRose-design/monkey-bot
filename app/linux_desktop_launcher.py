@@ -150,7 +150,7 @@ def run_desktop() -> int:
     os.chdir(ROOT)
     from .desktop_launcher import _ensure_local_desktop_auth, _load_dotenv_environment
 
-    _load_dotenv_environment(ROOT)
+    _load_dotenv_environment(ROOT)\n    try:\n        from app.desktop_icon import ensure_desktop_icons\n        ensure_desktop_icons(ROOT)\n    except Exception:\n        logging.exception("Could not generate the four-universe desktop icon set.")
     os.environ.setdefault("MONKEY_BOT_DB", str(ROOT / "data" / "monkey-bot.sqlite3"))
     _ensure_local_desktop_auth(ROOT)
     os.environ["MONKEY_BOT_DESKTOP"] = "1"
