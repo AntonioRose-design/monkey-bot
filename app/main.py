@@ -1331,11 +1331,15 @@ def monkey_emulator_open_multiplayer():
 
 
 @app.post('/api/monkey-emulator/auto-provision-all')
-def monkey_emulator_auto_provision_all(payload: dict[str, Any]):
+def monkey_emulator_auto_provision_all(
+    payload: dict[str, Any] | None = None,
+    finalize: bool | None = None,
+):
     """Run safe, staged QEMU + Android-x86 + local Ant Legion setup."""
-    finalize = payload.get("finalize", False)
-    if type(finalize) is not bool:
+    body_finalize = payload.get("finalize") if isinstance(payload, dict) else None
+    if body_finalize is not None and type(body_finalize) is not bool:
         raise HTTPException(400, "finalize must be a boolean.")
+    finalize = body_finalize if body_finalize is not None else bool(finalize)
     try:
         result = monkey_emulator_manager.auto_provision_all(finalize=finalize)
         # The guest health monitor is part of successful first provisioning,
