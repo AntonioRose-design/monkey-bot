@@ -1330,13 +1330,23 @@ def monkey_emulator_open_multiplayer():
 
 
 @app.post('/api/monkey-emulator/auto-provision-all')
-def monkey_emulator_auto_provision_all(payload: dict[str, Any]):
-    """Run safe, staged QEMU + Android-x86 + local Ant Legion setup."""
+def monkey_emulator_auto_provision_all(request: Request, payload: dict[str, Any]):
+    """Run safe, staged QEMU + Android-x86 + Ant Legion setup, then register runtime agents."""
     finalize = payload.get("finalize", False)
     if type(finalize) is not bool:
         raise HTTPException(400, "finalize must be a boolean.")
     try:
-        return monkey_emulator_manager.auto_provision_all(finalize=finalize)
+        result = monkey_emulator_manager.auto_provision_all(finalize=finalize)
+        if result.get("stage") == "ready" and result.get("runtime_verified"):
+            # The staged provisioner has verified the actual Android/game runtime.
+            # Reuse the public launch integration once to register the stable fleet
+            # identity and install the background host + Android heartbeat services.
+            result["heartbeat_setup"] = monkey_emulator_launch(
+                request,
+                {"name": "MonkeyEmu-01", "adb_port": 5555, "vnc_port": 5901,
+                 "display": "auto", "boot_timeout": 300},
+            ).get("heartbeat_setup")
+        return result
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     except FileNotFoundError as exc:
