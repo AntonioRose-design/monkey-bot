@@ -34,7 +34,7 @@ def _cli_path() -> str:
     return path
 
 
-def run_cli(command: str, *args: str, timeout: int = 240) -> dict[str, Any]:
+def run_cli(command: str, *args: str, timeout: int = 240, allow_nonzero: bool = False) -> dict[str, Any]:
     cli = _cli_path()
     cli_command = [sys.executable, cli] if Path(cli).suffix.lower() == ".py" else [cli]
     try:
@@ -48,7 +48,7 @@ def run_cli(command: str, *args: str, timeout: int = 240) -> dict[str, Any]:
     except OSError as exc:
         raise RuntimeError(f"Could not start Monkey Emulator CLI: {exc}") from exc
     output = (completed.stdout or "").strip()
-    if completed.returncode:
+    if completed.returncode and not allow_nonzero:
         detail = (completed.stderr or output or f"CLI exited with {completed.returncode}").strip()
         try:
             parsed = json.loads(detail)
@@ -62,6 +62,108 @@ def run_cli(command: str, *args: str, timeout: int = 240) -> dict[str, Any]:
         raise RuntimeError("Monkey Emulator CLI returned invalid JSON.") from exc
     return result if isinstance(result, dict) else {"result": result}
 
+
+
+def run_cli_with_progress(command: str, *args: str, progress_callback=None,
+                          timeout: int = 7200, allow_nonzero: bool = False) -> dict[str, Any]:
+    """Run the bundled CLI while forwarding @@MONKEY_PROGRESS events to the UI."""
+    import queue
+    import threading
+    import time
+
+    cli = _cli_path()
+    cli_command = [sys.executable, cli] if Path(cli).suffix.lower() == ".py" else [cli]
+    argv = [*cli_command, command, *[str(value) for value in args]]
+    kwargs: dict[str, Any] = {
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.STDOUT,
+        "text": True,
+        "encoding": "utf-8",
+        "errors": "replace",
+        "bufsize": 1,
+    }
+    if os.name == "nt":
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        process = subprocess.Popen(argv, **kwargs)
+    except OSError as exc:
+        raise RuntimeError(f"Could not start Monkey Emulator CLI: {exc}") from exc
+
+    events: queue.Queue[str | None] = queue.Queue()
+    def read_output() -> None:
+        try:
+            if process.stdout:
+                for line in process.stdout:
+                    events.put(line.rstrip("\r\n"))
+        finally:
+            events.put(None)
+
+    reader = threading.Thread(target=read_output, name="MonkeyEmulatorCliOutput", daemon=True)
+    reader.start()
+    deadline = time.monotonic() + max(5, min(int(timeout), 7200))
+    output_lines: list[str] = []
+    stream_done = False
+    while not stream_done or process.poll() is None:
+        if time.monotonic() >= deadline:
+            try:
+                process.terminate()
+                process.wait(timeout=5)
+            except Exception:
+                try:
+                    process.kill()
+                except Exception:
+                    pass
+            raise TimeoutError(f"Monkey Emulator {command} timed out.")
+        try:
+            line = events.get(timeout=0.25)
+        except queue.Empty:
+            continue
+        if line is None:
+            stream_done = True
+            continue
+        prefix = "@@MONKEY_PROGRESS "
+        if line.startswith(prefix):
+            try:
+                event = json.loads(line[len(prefix):])
+                if callable(progress_callback):
+                    try:
+                        progress_callback(
+                            str(event.get("stage") or "installer"),
+                            max(0, min(100, int(event.get("progress") or 0))),
+                            str(event.get("message") or "")[:400],
+                        )
+                    except Exception:
+                        pass
+            except (ValueError, TypeError):
+                output_lines.append(line)
+        else:
+            output_lines.append(line)
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=5)
+    output = "\n".join(output_lines).strip()
+    if process.returncode and not allow_nonzero:
+        detail = output or f"CLI exited with {process.returncode}"
+        try:
+            parsed = json.loads(detail)
+            detail = parsed.get("error", detail) if isinstance(parsed, dict) else detail
+        except ValueError:
+            pass
+        raise RuntimeError(str(detail)[:900])
+    try:
+        result = json.loads(output) if output else {}
+    except ValueError as exc:
+        raise RuntimeError("Monkey Emulator CLI returned invalid JSON.") from exc
+    return result if isinstance(result, dict) else {"result": result}
+
+
+def smoke_test_host(*, skip_heartbeats: bool = False) -> dict[str, Any]:
+    """Run the bundled real-host check; preserve structured failure details."""
+    args = ["--skip-heartbeats"] if skip_heartbeats else []
+    return run_cli("smoke-test-host", *args, timeout=1800, allow_nonzero=True)
 
 def _add_path_directory(directory: Path) -> None:
     """Add an existing tool directory to this process PATH once."""
@@ -244,7 +346,7 @@ def auto_provision_all(*, finalize: bool = False, progress_callback=None,
     report("qemu", 8, "Checking QEMU and installing missing host tools.")
     host = install_qemu()
     report("android", 24, "QEMU is ready. Resolving the verified Android-x86 installer and provisioning the isolated guest disk.")
-    result = run_cli("auto-provision-all", *(["--finalize"] if finalize else []), timeout=7200)
+    result = run_cli_with_progress("auto-provision-all", *(["--finalize"] if finalize else []), "--stream-progress", progress_callback=report, timeout=7200)
     readiness = result.get("readiness") or probe_monkey_emulator()
     stage = str(result.get("stage") or "unknown")
     agents = None
