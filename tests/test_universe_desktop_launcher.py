@@ -36,15 +36,15 @@ class UniverseDesktopLauncherTests(unittest.TestCase):
         self.assertNotIn('class="crest"', SPLASH_HTML)
         self.assertIn("CO-FOUNDERS BEARD / MONKEY PRESENT", SPLASH_HTML)
         launcher = (ROOT / "app" / "universe_desktop_launcher.py").read_text(encoding="utf-8")
-        self.assertIn("PORTAL AVAILABLE — LOCAL ENGINE OFFLINE", launcher)
+        self.assertIn("PORTAL AVAILABLE — LOCAL ENGINE STARTING", launcher)
         self.assertIn("2.4 - (time.monotonic() - start)", launcher)
         self.assertIn("elapsed >= 2.4", launcher)
 
     def test_icon_is_generated_by_installer_and_native_window_uses_it(self):
         self.assertEqual(ICON_PNG, ROOT / "assets" / "icons" / "ant_legion_universe.png")
         generator = (ROOT / "scripts" / "generate_universe_icons.py").read_text(encoding="utf-8")
-        self.assertIn("universe_icon.png", generator)
-        self.assertIn("universe_icon.ico", generator)
+        self.assertIn("ant_legion_universe.png", generator)
+        self.assertIn("ant_legion_universe.ico", generator)
         launcher = (ROOT / "app" / "universe_desktop_launcher.py").read_text(encoding="utf-8")
         self.assertIn("_apply_windows_window_icon(ROOT / \"assets\" / \"icons\" / \"ant_legion_universe.ico\")", launcher)
         self.assertIn("QIcon(str(ICON_PNG))", launcher)
