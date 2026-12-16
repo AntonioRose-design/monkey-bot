@@ -31,8 +31,8 @@ try:
 except ImportError:  # Pillow is installed by the supported desktop installers.
     Image = ImageTk = None
 
-VIOLET = "#9B78FF"
-CYAN = "#42E8F5"
+VIOLET = "#8b5cf6"
+CYAN = "#06b6d4"
 BG = "#080B12"
 PANEL = "#111827"
 PANEL_2 = "#172033"
