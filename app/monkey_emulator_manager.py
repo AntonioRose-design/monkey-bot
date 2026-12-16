@@ -326,27 +326,22 @@ def deploy_android_agent(*, instance_id: str, serial: str | None = None,
         raise
     except Exception as exc:
         raise RuntimeError("The host OS credential vault is unavailable; no plaintext Android-agent token was written.") from exc
-    command = [
-        sys.executable, "-m", "scripts.android_runtime_heartbeat",
-        "--instance-id", selected_instance, "--adb-serial", selected,
-    ]
-    if watchdog:
-        command.append("--watchdog")
     try:
-        process = subprocess.Popen(
-            command, cwd=str(BUNDLED_ENGINE_ROOT.parents[2]),
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            close_fds=(os.name != "nt"),
-            **({"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)} if os.name == "nt" else {}),
+        from scripts.instance_heartbeat import Config, install_service
+        service = install_service(
+            Config("http://127.0.0.1:8000", selected_instance, token),
+            service_name="MonkeyBot Android Runtime Heartbeat",
+            script_path=Path(__file__).resolve().parents[1] / "scripts" / "android_runtime_heartbeat.py",
+            extra_args=["--adb-serial", selected, "--watchdog"] if watchdog else ["--adb-serial", selected],
         )
-    except OSError as exc:
-        raise RuntimeError(f"Could not start the ADB runtime agent: {str(exc)[:180]}") from exc
+    except Exception as exc:
+        raise RuntimeError(f"Could not register Android runtime agent service: {type(exc).__name__}.") from exc
     return {
         "success": True,
-        "deployment_mode": "host-side-adb-monitor",
+        "deployment_mode": "host-side-adb-monitor-service",
         "instance_id": selected_instance,
         "serial": selected,
-        "agent_pid": process.pid,
+        "service": service,
         "watchdog_enabled": bool(watchdog),
         "credential_storage": "os-vault",
         "message": "Android guest monitoring started on the host. ADB reads boot, package version, process, foreground and doze state; the heartbeat token stays in the host credential vault.",
