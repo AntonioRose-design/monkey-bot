@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from scripts.instance_heartbeat import Config, auto_register, collect_host_telemetry, install_service, send_heartbeat
+from scripts.instance_heartbeat import Config, auto_register, collect_host_telemetry, install_service, secure_store_set, send_heartbeat
 
 
 class HeartbeatAgentTests(unittest.TestCase):
@@ -12,6 +12,15 @@ class HeartbeatAgentTests(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=True):
             with self.assertRaisesRegex(ValueError, "Set MONKEY_BOT_URL"):
                 Config.from_env()
+
+    def test_secure_store_rejects_plaintext_keyring_backend(self):
+        import keyring
+        class PlaintextKeyring:
+            priority = 1
+        PlaintextKeyring.__module__ = "keyrings.alt.file"
+        with patch.object(keyring, "get_keyring", return_value=PlaintextKeyring()):
+            with self.assertRaisesRegex(RuntimeError, "not an encrypted OS vault"):
+                secure_store_set("heartbeat:instance-1", "secret-token")
 
     def test_config_rejects_non_https_remote_url(self):
         env = {
