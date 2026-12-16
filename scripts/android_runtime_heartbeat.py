@@ -282,6 +282,11 @@ def _install_windows_task(config: Config) -> None:
     )
     if result.returncode:
         raise RuntimeError((result.stderr or result.stdout or "Could not register Android runtime task.")[-500:])
+    task_name = "MonkeyBot Android Runtime " + config.instance_id[:48]
+    started = subprocess.run(["schtasks", "/Run", "/TN", task_name],
+                             capture_output=True, text=True, timeout=20, check=False)
+    if started.returncode:
+        raise RuntimeError((started.stderr or started.stdout or "Could not start Android runtime task.")[-500:])
 
 
 def install_service(config: Config) -> dict[str, str]:
