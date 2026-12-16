@@ -31,6 +31,15 @@ class UniverseDesktopLauncherTests(unittest.TestCase):
         ):
             self.assertIn(phrase, SPLASH_HTML)
 
+    def test_splash_has_no_crown_and_uses_founder_credit_above_title(self):
+        self.assertNotIn("♛", SPLASH_HTML)
+        self.assertNotIn('class="crest"', SPLASH_HTML)
+        self.assertIn("CO-FOUNDERS • BEARD &amp; MONKEY", SPLASH_HTML)
+        launcher = (ROOT / "app" / "universe_desktop_launcher.py").read_text(encoding="utf-8")
+        self.assertIn("PORTAL AVAILABLE — LOCAL ENGINE OFFLINE", launcher)
+        self.assertIn("2.4 - (time.monotonic() - start)", launcher)
+        self.assertIn("elapsed >= 2.4", launcher)
+
     def test_icon_is_generated_by_installer_and_native_window_uses_it(self):
         self.assertEqual(ICON_PNG, ROOT / "assets" / "universe_icon.png")
         generator = (ROOT / "scripts" / "generate_universe_icon.py").read_text(encoding="utf-8")
