@@ -3,3 +3,4 @@ uvicorn[standard]>=0.30,<1.0
 Pillow>=10.0,<12.0
 keyring>=25.6,<26
 cryptography>=44,<46
+psutil>=6,<8
