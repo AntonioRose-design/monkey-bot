@@ -526,7 +526,7 @@ def game_update_settings() -> dict:
     update_url = str(stored.get("update_url") or os.environ.get("APK_UPDATE_URL") or "").strip()
     digest = str(stored.get("update_sha256") or os.environ.get("APK_UPDATE_SHA256") or "").strip().lower()
     return {
-        "auto_update_enabled": bool(stored.get("auto_update_enabled", False)),
+        "auto_update_enabled": bool(stored.get("auto_update_enabled", True)),
         "source_serial": str(stored.get("source_serial") or "").strip() or None,
         "update_url": update_url or None,
         "update_sha256": digest or None,

@@ -2,9 +2,9 @@
   "version": 1,
   "cards": [
     {
-      "category": "EMULATOR DISCOVERY & EXPERIMENTAL RUNTIME",
-      "title": "Monkey Emulator Integration — Windows & Linux Prerequisite Discovery",
-      "description": "MonkeyBot now detects the experimental [MonkeyEmu] runtime and reports installation, QEMU/qemu-img availability, local ADB discovery and the configured ADB port. The new Monkey Emulator drawer exposes honest Detected / Running / Android Boot Verified states. Launch, Create Instance and Auto-Link ADB controls remain disabled until the upstream project provides a verified Android guest boot and stable instance-control interface; Browser Bridge is not implemented."
+      "category": "ZERO-TOUCH EMULATOR & PRODUCTION HEARTBEATS",
+      "title": "Monkey Emulator Auto-Setup, ADB Runtime Watchdog & Host Telemetry",
+      "description": "The desktop now has a 1-click Android-x86/QEMU setup flow with automatic official installer resolution, release-digest verification, isolated QCOW2 creation and resumable first-boot installation; manual URL, checksum and file inputs are collapsed under Advanced / Custom Image Options. Localhost guest authentication is bootstrapped automatically when browser Local Network Access permits it. The cross-platform Host Heartbeat Agent reports CPU, RAM, QEMU/LDPlayer/BlueStacks processes, ADB ports and uptime, using OS-protected credentials and Windows Task Scheduler, Linux systemd --user or macOS LaunchAgents. The Android Runtime Agent verifies Android boot, com.global.antgame package/version, process/foreground and Termux doze whitelist, with an optional ADB-managed host watchdog. Ant Legion auto-update defaults on and snapshots guest QCOW2 overlays plus the shared base before applying a verified upgrade. Monkey MultiPlayer opens in a native desktop window; Vision Intelligence 5.0 remains active. Android\u0027s initial installer and OS-controlled permissions are still user-confirmed; the release does not bypass them."
     },
     {
       "category": "SCREEN INTELLIGENCE & RUNTIME RESILIENCE",

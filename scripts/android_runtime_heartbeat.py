@@ -117,8 +117,8 @@ def runtime_probe_adb(serial: str, watchdog: bool = False) -> dict:
     boot_completed = _adb_shell(serial, "getprop", "sys.boot_completed", timeout=5) == "1"
     package_dump = _adb_shell(serial, "dumpsys", "package", PACKAGE, timeout=12) if boot_completed else ""
     installed = bool(package_dump and ("versionName=" in package_dump or "versionCode=" in package_dump))
-    version_name_match = re.search(r"versionName=([^\\s]+)", package_dump)
-    version_code_match = re.search(r"versionCode=(\\d+)", package_dump)
+    version_name_match = re.search(r"versionName=([^\s]+)", package_dump)
+    version_code_match = re.search(r"versionCode=(\d+)", package_dump)
     pid = _adb_shell(serial, "pidof", PACKAGE, timeout=4) if installed else ""
     process_running = bool(pid)
     activity_dump = _adb_shell(serial, "dumpsys", "activity", "activities", timeout=8) if installed else ""
