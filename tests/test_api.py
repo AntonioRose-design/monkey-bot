@@ -12,6 +12,15 @@ from app.main import app
 import app.main as main
 
 class RegistryTests(unittest.TestCase):
+    def test_multiplayer_view_parameter_serves_dedicated_command_page(self):
+        response = self.client.get('/?view=multiplayer')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIn('Monkey MultiPlayer', response.text)
+        self.assertIn('--violet:#8b5cf6', response.text)
+        self.assertIn('--cyan:#06b6d4', response.text)
+        self.assertEqual(response.headers.get('cache-control'), 'no-store')
+
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         os.environ['MONKEY_BOT_DB'] = str(Path(self.temp.name) / 'test.sqlite3')
