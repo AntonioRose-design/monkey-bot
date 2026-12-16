@@ -55,6 +55,34 @@ class MonkeyEmulatorHostApiTests(unittest.TestCase):
         self.assertIn("x-content-sha256", allowed)
         self.assertIn("x-file-name", allowed)
 
+    def test_smoke_test_endpoint_requires_authenticated_desktop_session(self):
+        unauthenticated = TestClient(app)
+        response = unauthenticated.post("/api/monkey-emulator/smoke-test-host", json={})
+        self.assertEqual(response.status_code, 401)
+
+    def test_smoke_test_endpoint_queues_and_returns_structured_diagnostics(self):
+        expected = {
+            "ok": False,
+            "checks": [{"name": "adb", "ok": False, "message": "Install Android platform-tools."}],
+            "warnings": [],
+        }
+        with patch("app.main.monkey_emulator_manager.smoke_test_host", return_value=expected) as smoke:
+            queued = self.client.post("/api/monkey-emulator/smoke-test-host", json={"skip_heartbeats": True})
+            self.assertEqual(queued.status_code, 202)
+            job_id = queued.json()["job_id"]
+            status = self.client.get(f"/api/monkey-emulator/smoke-test-host/{job_id}")
+        self.assertEqual(status.status_code, 200)
+        self.assertEqual(status.json()["state"], "needs_action")
+        self.assertEqual(status.json()["result"], expected)
+        smoke.assert_called_once_with(skip_heartbeats=True)
+
+    def test_smoke_test_endpoint_rejects_non_boolean_skip_heartbeats(self):
+        response = self.client.post(
+            "/api/monkey-emulator/smoke-test-host",
+            json={"skip_heartbeats": "yes"},
+        )
+        self.assertEqual(response.status_code, 400)
+
     def test_install_qemu_endpoint_invokes_host_manager(self):
         with patch("app.main.monkey_emulator_manager.install_qemu", return_value={"installed": True, "qemu": "/usr/bin/qemu-system-x86_64"}):
             response = self.client.post("/api/monkey-emulator/install-qemu")
