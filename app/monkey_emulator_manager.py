@@ -203,18 +203,31 @@ def register_host_heartbeat_agent(instance_id: str, *, base_url: str = "http://1
     }
 
 
-def auto_provision_all(*, finalize: bool = False) -> dict[str, Any]:
+def auto_provision_all(*, finalize: bool = False, progress_callback=None) -> dict[str, Any]:
     """Install QEMU and run the bundled, verified Android-x86/Ant Legion setup flow."""
     if type(finalize) is not bool:
         raise ValueError("finalize must be a boolean.")
+
+    def report(stage: str, progress: int, message: str) -> None:
+        if callable(progress_callback):
+            try:
+                progress_callback(stage, progress, message)
+            except Exception:
+                pass
+
+    report("qemu", 8, "Checking QEMU and installing missing host tools.")
     host = install_qemu()
+    report("android", 24, "QEMU is ready. Resolving the verified Android-x86 installer and provisioning the isolated guest disk.")
     result = run_cli("auto-provision-all", *(["--finalize"] if finalize else []), timeout=7200)
     readiness = result.get("readiness") or probe_monkey_emulator()
     stage = str(result.get("stage") or "unknown")
     agents = None
     instance_id = str(result.get("instance_id") or "").strip()
     if stage == "ready" and result.get("runtime_verified") and instance_id:
+        report("heartbeat", 91, "Android and Ant Legion passed runtime verification. Enrolling the host heartbeat and OS background service.")
         agents = register_host_heartbeat_agent(instance_id)
+    report("complete", 100, str(result.get("message") or
+           ("Provisioning and runtime verification completed." if stage == "ready" else "Setup stage completed; review the returned next step.")))
     return {
         **result,
         "success": stage == "ready" and bool(result.get("runtime_verified")),
