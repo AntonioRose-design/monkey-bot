@@ -143,6 +143,66 @@ def install_qemu() -> dict[str, Any]:
 
 
 
+def register_host_heartbeat_agent(instance_id: str, *, base_url: str = "http://127.0.0.1:8000") -> dict[str, Any]:
+    """Enroll a host monitor, persist its token in the OS vault and register its OS service."""
+    selected = str(instance_id or "").strip()
+    if not selected:
+        raise ValueError("instance_id is required.")
+    from scripts.instance_heartbeat import Config, install_service, secure_store_get, secure_store_set
+    token = secure_store_get(f"heartbeat:{selected}")
+    if not token:
+        admin_token = os.environ.get("MONKEY_BOT_API_TOKEN", "").strip()
+        if not admin_token:
+            return {
+                "registered": False, "service_registered": False,
+                "reason": "The local desktop API credential is unavailable; heartbeat auto-enrollment was not attempted.",
+            }
+        from urllib.request import Request, urlopen
+        endpoint = base_url.rstrip("/") + "/api/instances/" + __import__("urllib.parse").parse.quote(selected, safe="") + "/heartbeat/auto-register"
+        request = Request(
+            endpoint,
+            data=b'{"agent":"host","version":"2.0"}',
+            headers={"Authorization": f"Bearer {admin_token}",
+                     "Content-Type": "application/json", "Accept": "application/json"},
+            method="POST",
+        )
+        try:
+            with urlopen(request, timeout=12) as response:
+                registered = json.loads(response.read().decode("utf-8"))
+        except Exception as exc:
+            return {
+                "registered": False, "service_registered": False,
+                "reason": f"Heartbeat enrollment failed: {type(exc).__name__}.",
+            }
+        token = str(registered.get("heartbeat_token") or "").strip()
+        if not token:
+            return {
+                "registered": False, "service_registered": False,
+                "reason": "MonkeyBot did not return a host heartbeat credential.",
+            }
+        try:
+            secure_store_set(f"heartbeat:{selected}", token)
+        except RuntimeError as exc:
+            return {
+                "registered": False, "service_registered": False,
+                "reason": str(exc),
+            }
+    config = Config(base_url.rstrip("/"), selected, token)
+    try:
+        service = install_service(config)
+    except Exception as exc:
+        return {
+            "registered": True, "service_registered": False,
+            "credential_storage": "os-vault",
+            "reason": f"Credential enrolled securely; background service registration failed: {type(exc).__name__}.",
+        }
+    return {
+        "registered": True, "service_registered": True,
+        "service": service, "credential_storage": "os-vault",
+        "instance_id": selected,
+    }
+
+
 def auto_provision_all(*, finalize: bool = False) -> dict[str, Any]:
     """Install QEMU and run the bundled, verified Android-x86/Ant Legion setup flow."""
     if type(finalize) is not bool:
@@ -151,11 +211,16 @@ def auto_provision_all(*, finalize: bool = False) -> dict[str, Any]:
     result = run_cli("auto-provision-all", *(["--finalize"] if finalize else []), timeout=7200)
     readiness = result.get("readiness") or probe_monkey_emulator()
     stage = str(result.get("stage") or "unknown")
+    agents = None
+    instance_id = str(result.get("instance_id") or "").strip()
+    if stage == "ready" and result.get("runtime_verified") and instance_id:
+        agents = register_host_heartbeat_agent(instance_id)
     return {
         **result,
         "success": stage == "ready" and bool(result.get("runtime_verified")),
         "host_setup": host,
         "readiness": readiness,
+        "host_heartbeat": agents,
     }
 
 
