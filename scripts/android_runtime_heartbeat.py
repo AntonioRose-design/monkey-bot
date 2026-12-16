@@ -7,6 +7,7 @@ process is not running. It does not automate game play or bypass Android permiss
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
 import json
 import os
 import re
@@ -19,11 +20,49 @@ from urllib.parse import quote, urlparse
 from urllib.request import Request, urlopen
 
 try:
-    from scripts.instance_heartbeat import Config, read_saved_config, config_path
+    from scripts.instance_heartbeat import read_saved_config
     from scripts.heartbeat_secrets import get_secret
 except ImportError:
-    from instance_heartbeat import Config, read_saved_config, config_path
+    from instance_heartbeat import read_saved_config
     from heartbeat_secrets import get_secret
+
+
+@dataclass(frozen=True)
+class Config:
+    base_url: str
+    instance_id: str
+    token: str
+    interval_seconds: int = 60
+    timeout_seconds: int = 10
+
+    @classmethod
+    def from_env(cls) -> "Config":
+        saved = read_saved_config()
+        base_url = os.environ.get("MONKEY_BOT_URL", str(saved.get("base_url") or "")).strip().rstrip("/")
+        instance_id = os.environ.get("MONKEY_BOT_INSTANCE_ID", str(saved.get("instance_id") or "")).strip()
+        token = os.environ.get("MONKEY_BOT_HEARTBEAT_TOKEN", "").strip()
+        if not token and instance_id:
+            try:
+                token = get_secret(instance_id)
+            except RuntimeError:
+                token = ""
+        if not base_url or not instance_id or not token:
+            raise ValueError("Set MONKEY_BOT_URL, MONKEY_BOT_INSTANCE_ID, and MONKEY_BOT_HEARTBEAT_TOKEN or register this guest from MonkeyBot Desktop.")
+        parsed = urlparse(base_url)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise ValueError("MONKEY_BOT_URL must be an absolute HTTP(S) URL.")
+        if parsed.scheme != "https" and parsed.hostname not in {"localhost", "127.0.0.1", "::1"}:
+            raise ValueError("Use HTTPS except for local loopback testing.")
+        try:
+            interval = int(os.environ.get("MONKEY_BOT_RUNTIME_INTERVAL", "60"))
+            timeout = int(os.environ.get("MONKEY_BOT_RUNTIME_TIMEOUT", "10"))
+        except ValueError as exc:
+            raise ValueError("Runtime interval and timeout must be integers.") from exc
+        if not 15 <= interval <= 3600:
+            raise ValueError("Runtime interval must be between 15 and 3600 seconds.")
+        if not 1 <= timeout <= 60:
+            raise ValueError("Runtime timeout must be between 1 and 60 seconds.")
+        return cls(base_url, instance_id, token, interval, timeout)
 
 
 PACKAGE = "com.global.antgame"
@@ -46,11 +85,19 @@ def _getprop(name: str) -> str:
 
 
 def _restart_game() -> bool:
-    if not shutil.which("monkey"):
-        return False
-    result = subprocess.run(["monkey", "-p", PACKAGE, "-c", "android.intent.category.LAUNCHER", "1"],
-                            capture_output=True, text=True, timeout=12, check=False)
-    return result.returncode == 0
+    if shutil.which("am"):
+        result = subprocess.run(
+            ["am", "start", "-a", "android.intent.action.MAIN",
+             "-c", "android.intent.category.LAUNCHER", "-p", PACKAGE],
+            capture_output=True, text=True, timeout=12, check=False,
+        )
+        if result.returncode == 0:
+            return True
+    if shutil.which("monkey"):
+        result = subprocess.run(["monkey", "-p", PACKAGE, "-c", "android.intent.category.LAUNCHER", "1"],
+                                capture_output=True, text=True, timeout=12, check=False)
+        return result.returncode == 0
+    return False
 
 
 def runtime_probe(watchdog: bool = False) -> dict:

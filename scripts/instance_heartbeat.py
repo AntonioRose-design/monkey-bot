@@ -7,6 +7,7 @@ The agent reports host telemetry and never interacts with game accounts.
 from __future__ import annotations
 
 import argparse
+import argparse
 import json
 import os
 import platform
@@ -91,7 +92,7 @@ class Config:
             except RuntimeError:
                 token = ""
         if not instance_id or not token:
-            raise ValueError("No registered heartbeat identity is available. Register this host from MonkeyBot Desktop.")
+            raise ValueError("Set MONKEY_BOT_URL, MONKEY_BOT_INSTANCE_ID, and MONKEY_BOT_HEARTBEAT_TOKEN or register this host from MonkeyBot Desktop.")
         parsed = urlparse(base_url)
         if parsed.scheme not in {"http", "https"} or not parsed.netloc:
             raise ValueError("MONKEY_BOT_URL must be an absolute HTTP(S) URL.")
