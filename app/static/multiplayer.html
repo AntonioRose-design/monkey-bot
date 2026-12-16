@@ -138,10 +138,18 @@ main{max-width:1700px;margin:0 auto;padding:24px}.hero{display:grid;grid-templat
    $('autoSetup').dataset.finalize='true';
    $('autoSetup').textContent='Setup Verified · Refresh Status';
   }
-  if(result.host_heartbeat?.registered&&result.host_heartbeat?.service_registered&&result.android_runtime_agent?.success){
-   say('MonkeyEmu-01 verified. Host Heartbeat and Android Runtime Watchdog are enrolled as OS background services.');
-  }else if(result.host_heartbeat?.reason||result.android_runtime_agent?.reason){
-   say('Emulator setup completed with a heartbeat service warning: '+(result.host_heartbeat?.reason||result.android_runtime_agent?.reason),true);
+  const heartbeatWarning=result.host_heartbeat?.reason||result.android_runtime_agent?.reason||'';
+  if(result.stage==='ready'&&result.runtime_verified&&result.instance_id){
+   try{
+    await request('api/monkey-emulator/open-player',{instance_id:result.instance_id});
+    if(heartbeatWarning)say('MonkeyEmu-01 verified and portrait player launched. Heartbeat setup warning: '+heartbeatWarning,true);
+    else if(result.host_heartbeat?.registered&&result.host_heartbeat?.service_registered&&result.android_runtime_agent?.success)say('MonkeyEmu-01 verified. Native portrait player launched; Host Heartbeat and Android Runtime Watchdog are enrolled as OS background services.');
+    else say('MonkeyEmu-01 verified. Native 540 × 960 portrait player launched.');
+   }catch(error){
+    say('MonkeyEmu-01 is runtime-verified, but its portrait window could not open: '+error.message,true);
+   }
+  }else if(heartbeatWarning){
+   say('Emulator setup completed with a heartbeat service warning: '+heartbeatWarning,true);
   }else if(result.message)say(result.message);
   return result;
  }));
