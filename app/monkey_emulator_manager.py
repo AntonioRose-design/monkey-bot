@@ -222,10 +222,30 @@ def auto_provision_all(*, finalize: bool = False, progress_callback=None) -> dic
     readiness = result.get("readiness") or probe_monkey_emulator()
     stage = str(result.get("stage") or "unknown")
     agents = None
+    android_agent = None
     instance_id = str(result.get("instance_id") or "").strip()
     if stage == "ready" and result.get("runtime_verified") and instance_id:
-        report("heartbeat", 91, "Android and Ant Legion passed runtime verification. Enrolling the host heartbeat and OS background service.")
+        report("heartbeat", 91, "Android and Ant Legion passed runtime verification. Enrolling the host heartbeat and installing the background service.")
         agents = register_host_heartbeat_agent(instance_id)
+        if agents.get("registered"):
+            guest_rows = (readiness or {}).get("instances") or []
+            guest = next((item for item in guest_rows if str(item.get("id") or "") == instance_id), None)
+            adb_port = guest.get("adb_port") if isinstance(guest, dict) else None
+            if adb_port:
+                try:
+                    android_agent = deploy_android_agent(
+                        instance_id=instance_id, serial=f"127.0.0.1:{int(adb_port)}", watchdog=True
+                    )
+                except Exception as exc:
+                    android_agent = {
+                        "success": False,
+                        "reason": f"Android watchdog deployment failed: {type(exc).__name__}.",
+                    }
+            else:
+                android_agent = {
+                    "success": False,
+                    "reason": "The verified guest did not expose an ADB port in the readiness report.",
+                }
     report("complete", 100, str(result.get("message") or
            ("Provisioning and runtime verification completed." if stage == "ready" else "Setup stage completed; review the returned next step.")))
     return {
@@ -234,6 +254,7 @@ def auto_provision_all(*, finalize: bool = False, progress_callback=None) -> dic
         "host_setup": host,
         "readiness": readiness,
         "host_heartbeat": agents,
+        "android_runtime_agent": android_agent,
     }
 
 
