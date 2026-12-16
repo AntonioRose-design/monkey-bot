@@ -775,6 +775,23 @@ class RegistryTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 401)
 
+    def test_auto_setup_returns_job_and_persisted_progress(self):
+        def fake_setup(*, finalize=False, progress_callback=None):
+            if progress_callback:
+                progress_callback("qemu", 8, "QEMU is present.")
+                progress_callback("android", 24, "Android image ready.")
+                progress_callback("complete", 100, "Verification complete.")
+            return {"success": True, "stage": "ready", "runtime_verified": True, "instance_id": "none"}
+        with patch.object(main.monkey_emulator_manager, "auto_provision_all", side_effect=fake_setup):
+            response = self.client.post('/api/monkey-emulator/auto-provision-all', json={"finalize": False})
+        self.assertEqual(response.status_code, 202, response.text)
+        job_id = response.json()["job_id"]
+        progress = self.client.get('/api/monkey-emulator/auto-provision-all/' + job_id)
+        self.assertEqual(progress.status_code, 200, progress.text)
+        self.assertEqual(progress.json()["state"], "completed")
+        self.assertEqual(progress.json()["progress"], 100)
+        self.assertEqual(progress.json()["result"]["runtime_verified"], True)
+
 
 if __name__ == '__main__':
     unittest.main()
