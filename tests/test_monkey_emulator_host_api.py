@@ -368,6 +368,35 @@ class MonkeyEmulatorHostApiTests(unittest.TestCase):
         self.assertTrue(saved["foreground"])
 
 
+    def test_auto_provision_all_accepts_finalize_from_json_body(self):
+        with patch("app.main.monkey_emulator_manager.auto_provision_all", return_value={
+            "stage": "host_ready", "success": False, "requires_interactive_install": True
+        }) as provision:
+            response = self.client.post(
+                "/api/monkey-emulator/auto-provision-all",
+                json={"finalize": True},
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["stage"], "host_ready")
+        provision.assert_called_once_with(finalize=True)
+
+    def test_auto_provision_all_keeps_ready_setup_when_watchdog_backend_is_unavailable(self):
+        with patch("app.main.monkey_emulator_manager.auto_provision_all", return_value={
+            "stage": "ready", "runtime_verified": True, "success": True
+        }), patch("app.main.monkey_emulator_deploy_android_agent",
+                 side_effect=__import__("fastapi").HTTPException(503, "OS keyring unavailable")), \
+             patch("app.main.monkey_emulator_manager.run_cli",
+                   return_value={"success": True, "auto_update_enabled": True}):
+            response = self.client.post(
+                "/api/monkey-emulator/auto-provision-all",
+                json={"finalize": True},
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertTrue(body["success"])
+        self.assertEqual(body["runtime_agent"]["status"], "not_deployed")
+        self.assertTrue(body["auto_update_settings"]["auto_update_enabled"])
+
     def test_host_heartbeat_install_service_uses_os_service_manager(self):
         with patch("app.main._run_heartbeat_agent_script", return_value={
             "platform": "Windows", "service": "Task Scheduler",
