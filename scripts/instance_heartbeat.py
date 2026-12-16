@@ -29,7 +29,7 @@ except ImportError:
     from heartbeat_secrets import get_secret, set_secret
 
 
-def config_path() -> Path:
+def config_path(instance_id: str | None = None) -> Path:
     system = platform.system()
     if system == "Windows":
         root = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
@@ -37,12 +37,19 @@ def config_path() -> Path:
         root = Path.home() / "Library" / "Application Support"
     else:
         root = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
-    return root / "MonkeyBot" / "heartbeat-agent.json"
+    if instance_id is None:
+        filename = "heartbeat-agent.json"
+    else:
+        safe_id = str(instance_id).strip()
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", safe_id):
+            raise ValueError("Instance ID may contain only letters, numbers, underscores, and hyphens.")
+        filename = f"heartbeat-agent-{safe_id}.json"
+    return root / "MonkeyBot" / filename
 
 
-def read_saved_config() -> dict:
+def read_saved_config(instance_id: str | None = None) -> dict:
     try:
-        payload = json.loads(config_path().read_text(encoding="utf-8"))
+        payload = json.loads(config_path(instance_id).read_text(encoding="utf-8"))
         return payload if isinstance(payload, dict) else {}
     except (OSError, ValueError, TypeError):
         return {}
@@ -58,9 +65,9 @@ def save_config(base_url: str, instance_id: str, adb_serial: str | None = None, 
         raise ValueError("Instance ID may contain only letters, numbers, underscores, and hyphens.")
     if adb_serial is not None and (len(str(adb_serial)) > 160 or not re.fullmatch(r"[A-Za-z0-9._:-]{1,160}", str(adb_serial))):
         raise ValueError("ADB serial is invalid.")
-    path = config_path()
+    path = config_path(instance_id)
     path.parent.mkdir(parents=True, exist_ok=True)
-    previous = read_saved_config()
+    previous = read_saved_config(instance_id)
     saved = {"version": 1, "base_url": base_url.rstrip("/"), "instance_id": instance_id}
     serial = str(adb_serial if adb_serial is not None else previous.get("adb_serial") or "").strip()
     if serial:
@@ -89,12 +96,13 @@ class Config:
     timeout_seconds: int = 10
 
     @classmethod
-    def from_env(cls) -> "Config":
-        saved = read_saved_config()
+    def from_env(cls, instance_id_override: str | None = None) -> "Config":
+        requested_id = str(instance_id_override or os.environ.get("MONKEY_BOT_INSTANCE_ID") or "").strip()
+        saved = read_saved_config(requested_id or None)
         base_url = os.environ.get("MONKEY_BOT_URL", str(saved.get("base_url") or "127.0.0.1:8000")).strip().rstrip("/")
         if "://" not in base_url:
             base_url = "http://" + base_url
-        instance_id = os.environ.get("MONKEY_BOT_INSTANCE_ID", str(saved.get("instance_id") or "")).strip()
+        instance_id = requested_id or str(saved.get("instance_id") or "").strip()
         token = os.environ.get("MONKEY_BOT_HEARTBEAT_TOKEN", "").strip()
         if not token and instance_id:
             try:
@@ -283,25 +291,31 @@ def configure_agent(base_url: str, instance_id: str, token: str, adb_serial: str
     set_secret(instance_id, token)
 
 
-def _service_details(agent: str, adb_serial: str | None = None, watchdog: bool = False) -> tuple[str, Path, list[str]]:
+def _service_details(agent: str, instance_id: str, adb_serial: str | None = None,
+                    watchdog: bool = False) -> tuple[str, Path, list[str]]:
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", str(instance_id or "")):
+        raise ValueError("A valid registered instance_id is required for the heartbeat service.")
     if agent == "host":
-        return "MonkeyBot-Host-Heartbeat", Path(__file__).resolve(), ["--run"]
+        return f"MonkeyBot-Host-Heartbeat-{instance_id}", Path(__file__).resolve(), [
+            "--run", "--instance-id", instance_id
+        ]
     if agent == "android":
         if not adb_serial or not re.fullmatch(r"[A-Za-z0-9._:-]{1,160}", adb_serial):
             raise ValueError("An authorized ADB serial is required for Android runtime monitoring.")
         script = Path(__file__).with_name("android_runtime_heartbeat.py").resolve()
-        args = ["--run", "--adb-serial", adb_serial]
+        args = ["--run", "--instance-id", instance_id, "--adb-serial", adb_serial]
         if watchdog:
             args.append("--watchdog")
-        return "MonkeyBot-Android-Runtime-Heartbeat", script, args
+        return f"MonkeyBot-Android-Runtime-Heartbeat-{instance_id}", script, args
     raise ValueError("Unknown MonkeyBot heartbeat service type.")
 
 
-def _install_windows_service(agent: str = "host", adb_serial: str | None = None, watchdog: bool = False) -> dict:
+def _install_windows_service(agent: str = "host", instance_id: str = "",
+                             adb_serial: str | None = None, watchdog: bool = False) -> dict:
     executable = shutil.which("schtasks")
     if not executable:
         raise RuntimeError("Windows Task Scheduler (schtasks) is unavailable.")
-    name, script_path, args = _service_details(agent, adb_serial, watchdog)
+    name, script_path, args = _service_details(agent, instance_id, adb_serial, watchdog)
     command = subprocess.list2cmdline([sys.executable, str(script_path), *args])
     completed = subprocess.run([executable, "/Create", "/F", "/SC", "ONLOGON",
                                 "/TN", name, "/TR", command,
@@ -314,7 +328,7 @@ def _install_windows_service(agent: str = "host", adb_serial: str | None = None,
     return {"registered": True, "service": "Windows Scheduled Task", "name": name}
 
 
-def _install_linux_service(agent: str = "host", adb_serial: str | None = None, watchdog: bool = False) -> dict:
+def _install_linux_service(agent: str = "host", instance_id: str = "", adb_serial: str | None = None, watchdog: bool = False) -> dict:
     systemctl = shutil.which("systemctl")
     if not systemctl:
         raise RuntimeError("systemd is not available on this Linux host.")
@@ -338,7 +352,7 @@ def _install_linux_service(agent: str = "host", adb_serial: str | None = None, w
     return {"registered": True, "service": "systemd --user", "unit": str(unit)}
 
 
-def _install_macos_service(agent: str = "host", adb_serial: str | None = None, watchdog: bool = False) -> dict:
+def _install_macos_service(agent: str = "host", instance_id: str = "", adb_serial: str | None = None, watchdog: bool = False) -> dict:
     launchctl = shutil.which("launchctl")
     if not launchctl:
         raise RuntimeError("launchctl is not available.")
@@ -358,14 +372,15 @@ def _install_macos_service(agent: str = "host", adb_serial: str | None = None, w
     return {"registered": True, "service": "macOS LaunchAgent", "plist": str(plist)}
 
 
-def install_service(agent: str = "host", adb_serial: str | None = None, watchdog: bool = False) -> dict:
+def install_service(agent: str = "host", instance_id: str = "", adb_serial: str | None = None,
+                    watchdog: bool = False) -> dict:
     system = platform.system()
     if system == "Windows":
-        return _install_windows_service(agent, adb_serial, watchdog)
+        return _install_windows_service(agent, instance_id, adb_serial, watchdog)
     if system == "Linux":
-        return _install_linux_service(agent, adb_serial, watchdog)
+        return _install_linux_service(agent, instance_id, adb_serial, watchdog)
     if system == "Darwin":
-        return _install_macos_service(agent, adb_serial, watchdog)
+        return _install_macos_service(agent, instance_id, adb_serial, watchdog)
     raise RuntimeError(f"Heartbeat service registration is not supported on {system}.")
 
 
@@ -397,9 +412,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run", action="store_true", help="run as a background heartbeat agent")
     parser.add_argument("--once", action="store_true", help="send one heartbeat and exit")
+    parser.add_argument("--instance-id", help="registered instance identity for this background service")
     args = parser.parse_args()
     try:
-        config = Config.from_env()
+        config = Config.from_env(args.instance_id)
     except (ValueError, RuntimeError) as exc:
         print(f"Configuration error: {exc}", file=sys.stderr)
         return 2
