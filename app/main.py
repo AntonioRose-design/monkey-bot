@@ -1348,6 +1348,191 @@ def monkey_emulator_auto_provision_all(payload: dict[str, Any]):
         raise HTTPException(502, str(exc)[:700]) from exc
 
 
+def _run_heartbeat_agent_script(script_name: str, *arguments: str, timeout: int = 90) -> dict[str, Any]:
+    """Run one local, bundled heartbeat-agent command and parse its JSON result."""
+    root = Path(__file__).resolve().parents[1]
+    script = root / 'scripts' / script_name
+    if not script.is_file():
+        raise HTTPException(503, f'Heartbeat agent is missing: {script_name}')
+    try:
+        completed = run_hidden(
+            [sys.executable, str(script), *[str(value) for value in arguments]],
+            capture_output=True, text=True, encoding='utf-8', errors='replace',
+            timeout=max(5, min(int(timeout), 180)), check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise HTTPException(504, 'Heartbeat agent setup timed out.') from exc
+    except OSError as exc:
+        raise HTTPException(503, f'Could not start the heartbeat agent: {str(exc)[:240]}') from exc
+    output = (completed.stdout or '').strip()
+    if completed.returncode:
+        detail = (completed.stderr or output or f'Agent exited with {completed.returncode}').strip()
+        try:
+            detail = json.loads(detail).get('error', detail)
+        except (ValueError, AttributeError):
+            pass
+        raise HTTPException(502, str(detail)[:600])
+    try:
+        result = json.loads(output) if output else {}
+    except ValueError as exc:
+        raise HTTPException(502, 'Heartbeat agent returned invalid JSON.') from exc
+    if not isinstance(result, dict):
+        raise HTTPException(502, 'Heartbeat agent returned an unexpected response.')
+    return result
+
+
+@app.post('/api/heartbeat/agent/install-service')
+def install_host_heartbeat_service():
+    """Register the host agent with Task Scheduler, systemd --user or launchd."""
+    result = _run_heartbeat_agent_script('instance_heartbeat.py', '--install-service', timeout=60)
+    return {'success': True, 'agent': 'host-heartbeat', 'service': result}
+
+
+def _safe_local_adb_serial(value: str) -> str:
+    serial = str(value or '').strip()
+    if re.fullmatch(r'emulator-[0-9]{1,6}', serial):
+        return serial
+    match = re.fullmatch(r'([^:]{1,80}):([0-9]{1,5})', serial)
+    if not match:
+        raise HTTPException(400, 'ADB target must be a local emulator serial or private-network host:port.')
+    host, raw_port = match.groups()
+    try:
+        port = int(raw_port)
+    except ValueError as exc:
+        raise HTTPException(400, 'ADB target port is invalid.') from exc
+    if not 1 <= port <= 65535:
+        raise HTTPException(400, 'ADB target port must be between 1 and 65535.')
+    try:
+        address = ipaddress.ip_address(host)
+        if not (address.is_loopback or address.is_private or address.is_link_local):
+            raise HTTPException(403, 'ADB agent deployment is limited to local/private emulator networks.')
+    except ValueError:
+        if host.casefold() not in {'localhost', 'host.docker.internal', 'waydroid'}:
+            raise HTTPException(400, 'ADB host must be localhost or a private-network address.')
+    return serial
+
+
+def _ensure_agent_instance_record(serial: str, preferred_id: str | None = None) -> dict[str, Any]:
+    """Bind a local ADB transport to a stable MonkeyBot instance record."""
+    checked_at = now()
+    host, port_text = (serial.rsplit(':', 1) if ':' in serial else (serial, ''))
+    port = int(port_text) if port_text.isdigit() else None
+    discovery_key = 'android-agent:' + serial.lower()
+    with connect() as db:
+        row = None
+        if preferred_id:
+            row = db.execute('SELECT * FROM android_instances WHERE id=?', (preferred_id,)).fetchone()
+        if not row:
+            row = db.execute('SELECT * FROM android_instances WHERE discovery_key=?', (discovery_key,)).fetchone()
+        if not row and port is not None:
+            row = db.execute('''SELECT * FROM android_instances
+                WHERE adb_port=? AND (emulator_state='running' OR status='online')
+                ORDER BY CASE WHEN provider LIKE '%Monkey Emulator%' THEN 0 ELSE 1 END,
+                         updated_at DESC LIMIT 1''', (port,)).fetchone()
+        if row:
+            db.execute('''UPDATE android_instances SET adb_port=COALESCE(?,adb_port),
+                endpoint=?,emulator_state='running',status='online',adb_status='connected',
+                adb_message='Connected by Android runtime agent',updated_at=? WHERE id=?''',
+                (port, serial, checked_at, row['id']))
+            refreshed = db.execute('SELECT * FROM android_instances WHERE id=?', (row['id'],)).fetchone()
+            return dict(refreshed)
+        record = {
+            'id': str(uuid4()), 'name': 'Android Guest · ' + serial[:48],
+            'provider': 'Android ADB', 'status': 'online', 'endpoint': serial,
+            'created_at': checked_at, 'updated_at': checked_at,
+            'discovery_key': discovery_key, 'emulator_engine': 'ADB',
+            'emulator_index': None, 'adb_port': port, 'emulator_state': 'running',
+            'console_path': None, 'adb_status': 'connected',
+            'adb_message': 'Connected by Android runtime agent',
+        }
+        db.execute('''INSERT INTO android_instances
+            (id,name,provider,status,endpoint,created_at,updated_at,discovery_key,
+             emulator_engine,emulator_index,adb_port,emulator_state,console_path,
+             adb_status,adb_message)
+            VALUES(:id,:name,:provider,:status,:endpoint,:created_at,:updated_at,
+             :discovery_key,:emulator_engine,:emulator_index,:adb_port,:emulator_state,
+             :console_path,:adb_status,:adb_message)''', record)
+        return record
+
+
+@app.post('/api/monkey-emulator/deploy-android-agent')
+def monkey_emulator_deploy_android_agent(payload: dict[str, Any] | None = None):
+    """Start a persistent host-side ADB health agent for a running local Android guest."""
+    payload = payload or {}
+    preferred_id = str(payload.get('instance_id') or '').strip() or None
+    requested_serial = str(payload.get('adb_serial') or '').strip()
+    watchdog = payload.get('watchdog_enabled', True)
+    if type(watchdog) is not bool:
+        raise HTTPException(400, 'watchdog_enabled must be a boolean.')
+    if preferred_id and (len(preferred_id) > 160 or any(ord(char) < 32 for char in preferred_id)):
+        raise HTTPException(400, 'instance_id is invalid.')
+    try:
+        # Prefer a running Monkey Emulator guest; otherwise re-use a discovered
+        # LDPlayer/BlueStacks/MEmu/Nox guest. This never targets a USB handset by
+        # implicitly selecting it.
+        serial = requested_serial
+        engine_instance_id = None
+        if not serial:
+            try:
+                current = monkey_emulator_manager.run_cli('status', timeout=45)
+                guest = next((item for item in (current.get('instances') or [])
+                              if item.get('name') == 'MonkeyEmu-01' and item.get('running')), None)
+                if not guest:
+                    guest = next((item for item in (current.get('instances') or []) if item.get('running')), None)
+                if guest:
+                    engine_instance_id = str(guest.get('id') or '') or None
+                    serial = str(guest.get('serial') or f"127.0.0.1:{int(guest.get('adb_port') or 5555)}")
+            except Exception:
+                logging.getLogger(__name__).debug('Monkey Emulator guest discovery unavailable', exc_info=True)
+        if not serial:
+            try:
+                discover_and_register_instances()
+            except Exception:
+                logging.getLogger(__name__).debug('Managed emulator discovery unavailable', exc_info=True)
+            with connect() as db:
+                row = db.execute('''SELECT id,endpoint,adb_port FROM android_instances
+                    WHERE emulator_state='running' AND adb_port IS NOT NULL
+                      AND provider IN ('LDPlayer','BlueStacks','MEmu','Nox')
+                    ORDER BY CASE provider WHEN 'LDPlayer' THEN 0 WHEN 'BlueStacks' THEN 1 ELSE 2 END,
+                             updated_at DESC LIMIT 1''').fetchone()
+            if row:
+                preferred_id = preferred_id or str(row['id'])
+                serial = str(row['endpoint'] or f"127.0.0.1:{int(row['adb_port'])}")
+        if not serial:
+            raise HTTPException(409, 'No running local Android guest was found. Launch MonkeyEmu-01 or start a discovered LDPlayer/BlueStacks/Waydroid ADB target first.')
+        serial = _safe_local_adb_serial(serial)
+        try:
+            connect_adb_device(serial)
+        except Exception as exc:
+            raise HTTPException(409, f'ADB target is not reachable: {str(exc)[:240]}') from exc
+        instance = _ensure_agent_instance_record(serial, preferred_id)
+        agent_arguments = [
+            '--instance-id', str(instance['id']), '--adb-serial', serial,
+            '--base-url', 'http://127.0.0.1:8000',
+        ]
+        if watchdog:
+            agent_arguments.append('--watchdog')
+        # Run an immediate authenticated probe first. It creates and stores the
+        # token in the current OS keyring before the persistent service starts.
+        initial = _run_heartbeat_agent_script(
+            'android_runtime_heartbeat.py', *agent_arguments, '--once', timeout=90
+        )
+        service = _run_heartbeat_agent_script(
+            'android_runtime_heartbeat.py', *agent_arguments, '--install-service', timeout=60
+        )
+        return {
+            'success': True, 'instance': _instance_response(instance),
+            'adb_serial': serial, 'deployment_mode': 'host_adb_monitor',
+            'agent': 'android-runtime-heartbeat', 'watchdog_enabled': watchdog,
+            'initial_checkin': initial, 'service': service,
+            'message': 'Android guest health is now monitored over its local ADB transport. No Python runtime or token file was installed inside the Android guest.',
+        }
+    except HTTPException:
+        raise
+    except (ValueError, RuntimeError, OSError) as exc:
+        raise HTTPException(502, str(exc)[:600]) from exc
+
+
 @app.post('/api/monkey-emulator/install-qemu')
 def monkey_emulator_install_qemu():
     """Install or detect QEMU/qemu-img using the supported host package manager."""
