@@ -158,6 +158,19 @@ def _memory_percent() -> float | None:
         import psutil  # type: ignore
         return round(float(psutil.virtual_memory().percent), 1)
     except Exception:
+        if platform.system() == "Windows":
+            import ctypes
+            from ctypes import wintypes
+            class MEMORYSTATUSEX(ctypes.Structure):
+                _fields_ = [("dwLength", wintypes.DWORD), ("dwMemoryLoad", wintypes.DWORD),
+                            ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                            ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                            ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                            ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+            status = MEMORYSTATUSEX()
+            status.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+                return float(status.dwMemoryLoad)
         if Path("/proc/meminfo").is_file():
             try:
                 data = {}
@@ -177,6 +190,38 @@ def _cpu_percent() -> float | None:
         import psutil  # type: ignore
         return round(float(psutil.cpu_percent(interval=0.1)), 1)
     except Exception:
+        if platform.system() == "Windows":
+            import ctypes
+            from ctypes import wintypes
+            class FILETIME(ctypes.Structure):
+                _fields_ = [("low", wintypes.DWORD), ("high", wintypes.DWORD)]
+                def value(self):
+                    return (self.high << 32) | self.low
+            kernel, user, idle = FILETIME(), FILETIME(), FILETIME()
+            if not ctypes.windll.kernel32.GetSystemTimes(ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user)):
+                return None
+            first = (kernel.value(), user.value(), idle.value())
+            time.sleep(0.1)
+            if not ctypes.windll.kernel32.GetSystemTimes(ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user)):
+                return None
+            second = (kernel.value(), user.value(), idle.value())
+            total = (second[0] - first[0]) + (second[1] - first[1])
+            idle_delta = second[2] - first[2]
+            return round(max(0.0, min(100.0, (total - idle_delta) * 100.0 / total)), 1) if total > 0 else 0.0
+        if Path("/proc/stat").is_file():
+            try:
+                def sample():
+                    fields = Path("/proc/stat").read_text().splitlines()[0].split()[1:]
+                    values = [int(value) for value in fields]
+                    idle_value = values[3] + (values[4] if len(values) > 4 else 0)
+                    return sum(values), idle_value
+                first_total, first_idle = sample()
+                time.sleep(0.1)
+                second_total, second_idle = sample()
+                total_delta, idle_delta = second_total - first_total, second_idle - first_idle
+                return round(max(0.0, min(100.0, (total_delta - idle_delta) * 100.0 / total_delta)), 1) if total_delta > 0 else 0.0
+            except (OSError, ValueError, IndexError, ZeroDivisionError):
+                return None
         return None
 
 

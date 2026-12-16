@@ -74,8 +74,11 @@ def set_secret(instance_id: str, value: str) -> None:
         raise ValueError("Heartbeat credential cannot be empty.")
     kr = _keyring()
     if kr:
-        kr.set_password(_SERVICE, account, secret)
-        return
+        try:
+            kr.set_password(_SERVICE, account, secret)
+            return
+        except Exception:
+            pass
     system = platform.system()
     if system == "Windows":
         path = _windows_path(account)
@@ -112,9 +115,12 @@ def get_secret(instance_id: str) -> str:
     account = _ACCOUNT_PREFIX + str(instance_id)
     kr = _keyring()
     if kr:
-        value = kr.get_password(_SERVICE, account)
-        if value:
-            return value
+        try:
+            value = kr.get_password(_SERVICE, account)
+            if value:
+                return value
+        except Exception:
+            pass
     system = platform.system()
     if system == "Windows":
         path = _windows_path(account)
