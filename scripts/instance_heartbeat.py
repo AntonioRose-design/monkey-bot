@@ -247,6 +247,8 @@ def install_service(
         label = "com.monkeybot." + slug
         launch_agents = Path.home() / "Library" / "LaunchAgents"
         launch_agents.mkdir(parents=True, exist_ok=True)
+        log_dir = Path.home() / "Library" / "Logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
         plist = launch_agents / (label + ".plist")
         payload = {
             "Label": label,
