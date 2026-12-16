@@ -100,7 +100,67 @@ def _restart_game() -> bool:
     return False
 
 
-def runtime_probe(watchdog: bool = False) -> dict:
+def _adb_shell(serial: str, *args: str, timeout: int = 8) -> str:
+    adb = shutil.which("adb")
+    if not adb:
+        raise RuntimeError("ADB is not available on the host running the Android runtime service.")
+    result = subprocess.run([adb, "-s", serial, "shell", *[str(value) for value in args]],
+                            capture_output=True, text=True, timeout=timeout, check=False)
+    if result.returncode:
+        return ""
+    return (result.stdout or "").strip()
+
+
+def runtime_probe_adb(serial: str, watchdog: bool = False) -> dict:
+    if not re.fullmatch(r"[A-Za-z0-9._:-]{1,160}", str(serial or "")):
+        raise ValueError("ADB serial is invalid.")
+    boot_completed = _adb_shell(serial, "getprop", "sys.boot_completed", timeout=5) == "1"
+    package_dump = _adb_shell(serial, "dumpsys", "package", PACKAGE, timeout=12) if boot_completed else ""
+    installed = bool(package_dump and ("versionName=" in package_dump or "versionCode=" in package_dump))
+    version_name_match = re.search(r"versionName=([^\\s]+)", package_dump)
+    version_code_match = re.search(r"versionCode=(\\d+)", package_dump)
+    pid = _adb_shell(serial, "pidof", PACKAGE, timeout=4) if installed else ""
+    process_running = bool(pid)
+    activity_dump = _adb_shell(serial, "dumpsys", "activity", "activities", timeout=8) if installed else ""
+    foreground = PACKAGE in activity_dump and bool(re.search(r"ResumedActivity|mResumedActivity|topResumedActivity", activity_dump))
+    restarted = False
+    if watchdog and installed and not process_running:
+        started = _adb_shell(serial, "am", "start", "-a", "android.intent.action.MAIN",
+                             "-c", "android.intent.category.LAUNCHER", "-p", PACKAGE, timeout=12)
+        if not started:
+            _adb_shell(serial, "monkey", "-p", PACKAGE, "-c", "android.intent.category.LAUNCHER", "1", timeout=12)
+        restarted = bool(_adb_shell(serial, "pidof", PACKAGE, timeout=5))
+        time.sleep(2 if restarted else 0)
+        pid = _adb_shell(serial, "pidof", PACKAGE, timeout=4) if restarted else ""
+        process_running = bool(pid)
+        activity_dump = _adb_shell(serial, "dumpsys", "activity", "activities", timeout=8) if installed else ""
+        foreground = PACKAGE in activity_dump and bool(re.search(r"ResumedActivity|mResumedActivity|topResumedActivity", activity_dump))
+    whitelist = _adb_shell(serial, "dumpsys", "deviceidle", "whitelist", timeout=8)
+    battery_dump = _adb_shell(serial, "dumpsys", "battery", timeout=5)
+    return {
+        "agent_mode": "host-managed-adb",
+        "adb_serial": serial,
+        "android_boot_completed": boot_completed,
+        "android_release": _adb_shell(serial, "getprop", "ro.build.version.release", timeout=5),
+        "android_sdk": _adb_shell(serial, "getprop", "ro.build.version.sdk", timeout=5),
+        "package": PACKAGE,
+        "ant_legion_installed": installed,
+        "version_name": version_name_match.group(1) if version_name_match else None,
+        "version_code": int(version_code_match.group(1)) if version_code_match else None,
+        "process_running": process_running,
+        "process_id": pid.split()[0] if pid else None,
+        "foreground": foreground,
+        "watchdog_enabled": watchdog,
+        "watchdog_restarted": restarted,
+        "termux_doze_exempt": "com.termux" in whitelist,
+        "battery_state_available": bool(battery_dump),
+        "checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
+
+
+def runtime_probe(watchdog: bool = False, adb_serial: str | None = None) -> dict:
+    if adb_serial:
+        return runtime_probe_adb(adb_serial, watchdog=watchdog)
     boot_completed = _getprop("sys.boot_completed") == "1"
     package_dump = _command("dumpsys", "package", PACKAGE, timeout=12) if boot_completed else ""
     installed = bool(package_dump and ("versionName=" in package_dump or "versionCode=" in package_dump))
@@ -154,10 +214,10 @@ def send_runtime_heartbeat(config: Config, runtime: dict | None = None) -> dict:
         return json.loads(response.read().decode("utf-8"))
 
 
-def run(config: Config, watchdog: bool = False) -> None:
+def run(config: Config, watchdog: bool = False, adb_serial: str | None = None) -> None:
     while True:
         try:
-            report = runtime_probe(watchdog=watchdog)
+            report = runtime_probe(watchdog=watchdog, adb_serial=adb_serial)
             result = send_runtime_heartbeat(config, report)
             print(f"Android runtime accepted for {result.get('id', config.instance_id)}: "
                   f"boot={report['android_boot_completed']} game={report['ant_legion_installed']} "
@@ -169,7 +229,7 @@ def run(config: Config, watchdog: bool = False) -> None:
         time.sleep(config.interval_seconds)
 
 
-def check_once(config: Config, watchdog: bool = False) -> int:
+def check_once(config: Config, watchdog: bool = False, adb_serial: str | None = None) -> int:
     try:
         report = runtime_probe(watchdog=watchdog)
         result = send_runtime_heartbeat(config, report)
@@ -186,8 +246,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--once", action="store_true", help="send one runtime check-in")
     parser.add_argument("--watchdog", action="store_true", help="restart Ant Legion if its process exits")
+    parser.add_argument("--run", action="store_true", help="run a background Android runtime check-in")
+    parser.add_argument("--adb-serial", help="monitor an Android guest over host ADB instead of requiring Termux")
     args = parser.parse_args()
-    if not is_android_runtime():
+    if not args.adb_serial and not is_android_runtime():
         print("Platform error: this client must run inside Android (for example, in Termux).",
               file=sys.stderr)
         return 2
@@ -197,8 +259,8 @@ def main() -> int:
         print(f"Configuration error: {exc}", file=sys.stderr)
         return 2
     if args.once:
-        return check_once(config, watchdog=args.watchdog)
-    run(config, watchdog=args.watchdog)
+        return check_once(config, watchdog=args.watchdog, adb_serial=args.adb_serial)
+    run(config, watchdog=args.watchdog, adb_serial=args.adb_serial)
     return 0
 
 

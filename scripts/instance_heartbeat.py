@@ -7,7 +7,6 @@ The agent reports host telemetry and never interacts with game accounts.
 from __future__ import annotations
 
 import argparse
-import argparse
 import json
 import os
 import platform
@@ -49,7 +48,7 @@ def read_saved_config() -> dict:
         return {}
 
 
-def save_config(base_url: str, instance_id: str) -> None:
+def save_config(base_url: str, instance_id: str, adb_serial: str | None = None) -> None:
     parsed = urlparse(base_url)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         raise ValueError("MonkeyBot URL must be an absolute HTTP(S) URL.")
@@ -57,11 +56,17 @@ def save_config(base_url: str, instance_id: str) -> None:
         raise ValueError("Remote MonkeyBot connections require HTTPS.")
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", str(instance_id)):
         raise ValueError("Instance ID may contain only letters, numbers, underscores, and hyphens.")
+    if adb_serial is not None and (len(str(adb_serial)) > 160 or not re.fullmatch(r"[A-Za-z0-9._:-]{1,160}", str(adb_serial))):
+        raise ValueError("ADB serial is invalid.")
     path = config_path()
     path.parent.mkdir(parents=True, exist_ok=True)
+    previous = read_saved_config()
+    saved = {"version": 1, "base_url": base_url.rstrip("/"), "instance_id": instance_id}
+    serial = str(adb_serial if adb_serial is not None else previous.get("adb_serial") or "").strip()
+    if serial:
+        saved["adb_serial"] = serial
     temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps({"version": 1, "base_url": base_url.rstrip("/"),
-                                     "instance_id": instance_id}, indent=2) + "\n",
+    temporary.write_text(json.dumps(saved, indent=2) + "\n",
                          encoding="utf-8")
     try:
         os.chmod(temporary, 0o600)
@@ -223,41 +228,55 @@ def send_heartbeat(config: Config) -> dict:
         return json.loads(response.read().decode("utf-8"))
 
 
-def configure_agent(base_url: str, instance_id: str, token: str) -> None:
-    save_config(base_url, instance_id)
+def configure_agent(base_url: str, instance_id: str, token: str, adb_serial: str | None = None) -> None:
+    save_config(base_url, instance_id, adb_serial=adb_serial)
     set_secret(instance_id, token)
 
 
-def _install_windows_service() -> dict:
+def _service_details(agent: str, adb_serial: str | None = None, watchdog: bool = False) -> tuple[str, Path, list[str]]:
+    if agent == "host":
+        return "MonkeyBot-Host-Heartbeat", Path(__file__).resolve(), ["--run"]
+    if agent == "android":
+        if not adb_serial or not re.fullmatch(r"[A-Za-z0-9._:-]{1,160}", adb_serial):
+            raise ValueError("An authorized ADB serial is required for Android runtime monitoring.")
+        script = Path(__file__).with_name("android_runtime_heartbeat.py").resolve()
+        args = ["--run", "--adb-serial", adb_serial]
+        if watchdog:
+            args.append("--watchdog")
+        return "MonkeyBot-Android-Runtime-Heartbeat", script, args
+    raise ValueError("Unknown MonkeyBot heartbeat service type.")
+
+
+def _install_windows_service(agent: str = "host", adb_serial: str | None = None, watchdog: bool = False) -> dict:
     executable = shutil.which("schtasks")
     if not executable:
         raise RuntimeError("Windows Task Scheduler (schtasks) is unavailable.")
-    script = str(Path(__file__).resolve())
-    command = f'"{sys.executable}" "{script}" --run'
+    name, script_path, args = _service_details(agent, adb_serial, watchdog)
+    command = subprocess.list2cmdline([sys.executable, str(script_path), *args])
     completed = subprocess.run([executable, "/Create", "/F", "/SC", "ONLOGON",
-                                "/TN", "MonkeyBot-Host-Heartbeat", "/TR", command,
+                                "/TN", name, "/TR", command,
                                 "/RL", "LIMITED"],
                                capture_output=True, text=True, timeout=30, check=False)
     if completed.returncode:
         raise RuntimeError((completed.stderr or completed.stdout or "Could not register Windows heartbeat task.")[:400])
-    subprocess.run([executable, "/Run", "/TN", "MonkeyBot-Host-Heartbeat"],
+    subprocess.run([executable, "/Run", "/TN", name],
                    capture_output=True, text=True, timeout=15, check=False)
-    return {"registered": True, "service": "Windows Scheduled Task", "name": "MonkeyBot-Host-Heartbeat"}
+    return {"registered": True, "service": "Windows Scheduled Task", "name": name}
 
 
-def _install_linux_service() -> dict:
+def _install_linux_service(agent: str = "host", adb_serial: str | None = None, watchdog: bool = False) -> dict:
     systemctl = shutil.which("systemctl")
     if not systemctl:
         raise RuntimeError("systemd is not available on this Linux host.")
     directory = Path.home() / ".config" / "systemd" / "user"
     directory.mkdir(parents=True, exist_ok=True)
-    unit = directory / "monkeybot-host-heartbeat.service"
-    script = Path(__file__).resolve()
-    quoted = shlex.quote(str(script))
-    quoted_python = shlex.quote(sys.executable)
+    name, script, args = _service_details(agent, adb_serial, watchdog)
+    unit = directory / (name.lower() + ".service")
+    command = " ".join(shlex.quote(value) for value in [sys.executable, str(script), *args])
+    description = "MonkeyBot Android Runtime Heartbeat Agent" if agent == "android" else "MonkeyBot Host Heartbeat Agent"
     unit.write_text(
-        "[Unit]\nDescription=MonkeyBot Host Heartbeat Agent\nAfter=default.target\n\n"
-        "[Service]\nType=simple\nExecStart=" + quoted_python + " " + quoted + " --run\n"
+        "[Unit]\nDescription=" + description + "\nAfter=default.target\n\n"
+        "[Service]\nType=simple\nExecStart=" + command + "\n"
         "Restart=always\nRestartSec=10\nNoNewPrivileges=true\nUMask=0077\n\n"
         "[Install]\nWantedBy=default.target\n", encoding="utf-8")
     os.chmod(unit, 0o600)
@@ -269,16 +288,18 @@ def _install_linux_service() -> dict:
     return {"registered": True, "service": "systemd --user", "unit": str(unit)}
 
 
-def _install_macos_service() -> dict:
+def _install_macos_service(agent: str = "host", adb_serial: str | None = None, watchdog: bool = False) -> dict:
     launchctl = shutil.which("launchctl")
     if not launchctl:
         raise RuntimeError("launchctl is not available.")
     directory = Path.home() / "Library" / "LaunchAgents"
     directory.mkdir(parents=True, exist_ok=True)
-    plist = directory / "com.monkeybot.host-heartbeat.plist"
+    name, script, args = _service_details(agent, adb_serial, watchdog)
+    label = "com.monkeybot.android-runtime-heartbeat" if agent == "android" else "com.monkeybot.host-heartbeat"
+    plist = directory / (label + ".plist")
     import plistlib
-    payload = {"Label": "com.monkeybot.host-heartbeat",
-               "ProgramArguments": [sys.executable, str(Path(__file__).resolve()), "--run"],
+    payload = {"Label": label,
+               "ProgramArguments": [sys.executable, str(script), *args],
                "RunAtLoad": True, "KeepAlive": True}
     plist.write_bytes(plistlib.dumps(payload))
     uid = os.getuid()
@@ -287,14 +308,14 @@ def _install_macos_service() -> dict:
     return {"registered": True, "service": "macOS LaunchAgent", "plist": str(plist)}
 
 
-def install_service() -> dict:
+def install_service(agent: str = "host", adb_serial: str | None = None, watchdog: bool = False) -> dict:
     system = platform.system()
     if system == "Windows":
-        return _install_windows_service()
+        return _install_windows_service(agent, adb_serial, watchdog)
     if system == "Linux":
-        return _install_linux_service()
+        return _install_linux_service(agent, adb_serial, watchdog)
     if system == "Darwin":
-        return _install_macos_service()
+        return _install_macos_service(agent, adb_serial, watchdog)
     raise RuntimeError(f"Heartbeat service registration is not supported on {system}.")
 
 
