@@ -60,7 +60,7 @@ class MonkeyMultiPlayerNativeWindowTests(unittest.TestCase):
             "Start All Farms",
             "Stop All",
             "Eco Mode All · 15 FPS",
-            "Open Native Manager",
+            "Auto-Arrange Portrait Windows",
             "Auto-Manage game updates",
             "api/instances/discover",
             "api/instances",
@@ -73,6 +73,19 @@ class MonkeyMultiPlayerNativeWindowTests(unittest.TestCase):
         self.assertIn("external emulators are never batch-started or stopped here", page)
         self.assertIn("api/monkey-emulator/start", page)
         self.assertIn("api/monkey-emulator/stop", page)
+
+    def test_auto_arrange_targets_only_native_monkey_emulator_portrait_windows(self):
+        source = (ROOT / "app" / "window_arranger.py").read_text(encoding="utf-8")
+        self.assertIn('WINDOW_TITLE_PREFIX = "Monkey Emulator"', source)
+        self.assertIn("SetWindowPos", source)
+        self.assertIn("wmctrl", source)
+        self.assertIn("xdotool", source)
+        api = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+        self.assertIn("@app.post('/api/monkey-emulator/arrange-windows')", api)
+        self.assertIn("return arrange_windows()", api)
+        page = (ROOT / "app" / "static" / "multiplayer.html").read_text(encoding="utf-8")
+        self.assertIn("Auto-Arrange Portrait Windows", page)
+        self.assertIn("api/monkey-emulator/arrange-windows", page)
 
     def test_windows_and_linux_installers_already_register_the_manager_shortcut(self):
         windows = (ROOT / "install_windows.ps1").read_text(encoding="utf-8")
