@@ -1378,6 +1378,17 @@ def monkey_emulator_open_multiplayer():
     return {"success": True, "message": "Monkey MultiPlayer window launched."}
 
 
+@app.post('/api/monkey-emulator/arrange-windows')
+def monkey_emulator_arrange_windows():
+    """Arrange only visible native windows belonging to Monkey Emulator guests."""
+    try:
+        from .window_arranger import arrange_windows
+        return arrange_windows()
+    except Exception as exc:
+        logging.getLogger(__name__).exception("Native Monkey Emulator window arrangement failed")
+        raise HTTPException(502, "Could not arrange Monkey Emulator windows on this host.") from exc
+
+
 @app.post('/api/monkey-emulator/deploy-android-agent')
 def monkey_emulator_deploy_android_agent(payload: dict[str, Any], request: Request):
     """Deploy the supported Android runtime monitor over a verified ADB connection."""
