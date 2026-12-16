@@ -4,12 +4,14 @@
     {
       "category": "NATIVE MULTIPLAYER CONTROL DECK",
       "title": "Monkey MultiPlayer — Dedicated Native Desktop Window",
-      "description": "Monkey MultiPlayer now opens in its own decorated OS window from the desktop shortcut and Open Desktop Manager action. The Violet & Neon Cyan glass command deck supports isolated instance management, local guest-session bootstrap, portrait player launch and local ADB APK extraction."
+      "description": "Monkey MultiPlayer now opens in its own decorated OS window from the desktop shortcut and Open Desktop Manager action. The Violet & Neon Cyan glass command deck supports isolated instance management, local guest-session bootstrap, portrait player launch and local ADB APK extraction.",
+      "date": "Dec 16"
     },
     {
       "category": "AUTOMATED EMULATOR PROVISIONING",
       "title": "One-Click Monkey Emulator Setup & Live Progress",
-      "description": "The Setup & readiness flow checks or installs QEMU, resolves and verifies the bundled official Android-x86 installer, provisions an isolated QCOW2 disk, discovers local Android ADB sources, extracts Ant Legion and launches MonkeyEmu-01. Auto-Update is enabled by default and keeps pre-update guest snapshots plus a shared-base rollback image. First-time Android-x86 installation still requires completing the installer once in the native QEMU window; the second pass finalizes guest provisioning and runtime verification."
+      "description": "The Auto-Setup flow checks or installs QEMU, resolves and verifies the official Android-x86 9.0-r2 ISO, provisions the isolated managed QCOW2, discovers local Android ADB sources, extracts Ant Legion and prepares MonkeyEmu-01. Host/Android heartbeat monitoring and safe game-update snapshots are included. The upstream fully unattended first-install change is being verified against a real Android-x86 install and ADB boot before it is described as production-shipped.",
+      "date": "Dec 16"
     },
     {
       "category": "PRODUCTION HEARTBEAT AGENTS",
@@ -22,14 +24,10 @@
       "description": "MonkeyBot Desktop and Monkey MultiPlayer now establish a local guest session during startup when local Guest Mode is enabled. The session is verified by the local API and cached by the desktop/browser session; AccountMaster can bootstrap its own loopback guest session after localhost health succeeds. No session token needs to be copied between Universes. Browser Local Network Access permissions remain controlled by the browser."
     },
     {
-      "category": "EMULATOR DISCOVERY & EXPERIMENTAL RUNTIME",
-      "title": "Monkey Emulator Integration — Windows & Linux Prerequisite Discovery",
-      "description": "MonkeyBot now detects the experimental [MonkeyEmu] runtime and reports installation, QEMU/qemu-img availability, local ADB discovery and the configured ADB port. The new Monkey Emulator drawer exposes honest Detected / Running / Android Boot Verified states. Launch, Create Instance and Auto-Link ADB controls remain disabled until the upstream project provides a verified Android guest boot and stable instance-control interface; Browser Bridge is not implemented."
-    },
-    {
-      "category": "SCREEN INTELLIGENCE & RUNTIME RESILIENCE",
-      "title": "Vision Intelligence 5.0 — Self-Correcting Routes & Auto-Triage",
-      "description": "Navigation recovery now supports a verified direct HUD/landmark/template attempt, a settled Build / Events / Quests drawer and OCR/template retry, then safe Traceback to Nest with a secondary entry point. Successful fallback paths are persisted in the shared UI graph. Failed recoveries produce annotated incident snapshots and root-cause reports; WARN/ERROR streaming log cards include one-click Copy Report. Execution log levels are normalized across Windows and Linux so lowercase INFO/WARN, WARNING, DEBUG and unknown variants cannot abort a routine."
+      "category": "JUNGLE VISION RELAY",
+      "title": "Jungle Vision Relay — Vision Intelligence 5.0 · Live Vision X-Ray",
+      "description": "Jungle Vision Relay now presents Vision Intelligence 5.0 Live Vision X-Ray as the current visual intelligence identity. Self-correcting navigation, verified HUD/landmark/template recovery, settled drawer retries, safe Traceback to Nest and annotated incident reports remain guarded by screen-state evidence and Resource Guardian policy.",
+      "date": "Dec 16"
     },
     {
       "category": "ROTATING EVENT CENTER & LINUX PARITY",
