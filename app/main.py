@@ -1298,10 +1298,11 @@ def monkey_emulator_open_player(payload: dict[str, Any]):
         raise HTTPException(503, "Monkey MultiPlayer launcher is not installed in this MonkeyBot build.")
     try:
         subprocess.Popen(
-            [sys.executable, str(launcher), "--instance-id", instance_id],
+            [sys.executable, "-m", "app.multiplayer_launcher", "--instance-id", instance_id],
             cwd=str(launcher.parents[1]),
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            close_fds=True,
+            close_fds=(os.name != "nt"),
+            **({"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)} if os.name == "nt" else {}),
         )
     except OSError as exc:
         raise HTTPException(503, f"Could not open the portrait player: {str(exc)[:180]}") from exc
@@ -1316,10 +1317,11 @@ def monkey_emulator_open_multiplayer():
         raise HTTPException(503, "Monkey MultiPlayer launcher is not installed in this MonkeyBot build.")
     try:
         subprocess.Popen(
-            [sys.executable, str(launcher), "--url", "http://localhost:8000/?view=multiplayer"],
+            [sys.executable, "-m", "app.multiplayer_launcher", "--url", "http://localhost:8000/?view=multiplayer"],
             cwd=str(launcher.parents[1]),
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            close_fds=True,
+            close_fds=(os.name != "nt"),
+            **({"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)} if os.name == "nt" else {}),
         )
     except OSError as exc:
         raise HTTPException(503, f"Could not open Monkey MultiPlayer: {str(exc)[:180]}") from exc
