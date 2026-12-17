@@ -1014,7 +1014,7 @@ function setAuthStatus(message,isError){byId('authStatus').textContent=message||
 function showLogin(message){document.body.classList.add('login-mode');byId('loginGate').classList.remove('hidden');byId('appShell').classList.add('hidden');setConnection('LOCKED');if(message&&(authInteractionStarted||!/(missing, invalid, or expired monkeybot session)/i.test(message)))setAuthStatus(message,true)}
 async function unlock(value,expiresAt){token=String(value||'');try{const verified=await api('/api/auth/verify');tokenExpiresAt=Number(expiresAt||verified.expires_at*1000);if(!Number.isFinite(tokenExpiresAt)||tokenExpiresAt<=Date.now())throw new Error('Your beta session has expired. Sign in again.');localStorage.setItem('monkeyBotSessionToken',token);localStorage.setItem('monkeyBotSessionExpiresAt',String(tokenExpiresAt));showApp();refreshWhatsNew();await refreshAll();startPolling()}catch(error){token='';tokenExpiresAt=0;localStorage.removeItem('monkeyBotSessionToken');localStorage.removeItem('monkeyBotSessionExpiresAt');showLogin(error.message)}}
 function bootstrapSession(){const params=new URLSearchParams((location.hash||'').replace(/^#/,''));
- const fragmentToken=params.get('monkey-bot-session'),fragmentExpiry=Number(params.get('expires')||0)*1000;
+ const fragmentToken=params.get('monkey-bot-session')||params.get('universe-session'),fragmentExpiry=Number(params.get('expires')||0)*1000;
  if(fragmentToken){history.replaceState(null,'',location.pathname+location.search);return {token:fragmentToken,expiresAt:fragmentExpiry}}
  if(token&&tokenExpiresAt>Date.now())return {token:token,expiresAt:tokenExpiresAt};
  token='';tokenExpiresAt=0;localStorage.removeItem('monkeyBotSessionToken');localStorage.removeItem('monkeyBotSessionExpiresAt');return null;
