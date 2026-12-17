@@ -428,3 +428,13 @@ The previous image is retained as a rollback backup. Running guests are
 stopped cleanly and restored; package upgrades use `adb install-multiple -r`.
 No uninstall, `pm clear`, or factory reset is issued, preserving game login
 data stored in the guest. A cross-process lock serializes shared-image updates.
+
+
+## Ant Legion Universe documentation
+
+- [MonkeyBot documentation hub](docs/index.html)
+- [Cross-repository upgrade status](docs/UNIVERSE_UPGRADE_STATUS.md)
+- [AccountMaster documentation hub](https://github.com/AntonioRose-design/AccountMaster/blob/main/docs/index.html)
+- [Monkey Emulator runtime status](https://github.com/monkey1923/monkey-emulator/blob/main/docs/UNIVERSE_UPGRADE_STATUS.md)
+
+Status labels describe code and tests that exist today. Per-nest VPN, public mobile relay and subscription entitlement services remain unconnected until their infrastructure and security gates are implemented.
