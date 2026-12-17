@@ -42,7 +42,8 @@ class SelfHealingAdbTests(unittest.TestCase):
             )
         self.assertTrue(result["success"])
         self.assertEqual(result["action"], "reconnect_loopback")
-        self.assertEqual(calls[1], ["adb", "connect", "127.0.0.1:5555"])
+        self.assertIn(Path(calls[1][0]).name.lower(), {"adb", "adb.exe"})
+        self.assertEqual(calls[1][1:], ["connect", "127.0.0.1:5555"])
         self.assertTrue(all(isinstance(call, list) for call in calls))
 
     def test_unauthorized_device_requires_manual_confirmation(self):
