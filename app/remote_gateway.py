@@ -1,0 +1,438 @@
+"""Authenticated outbound WebSocket relay for remote fleet operations.
+
+This module is both the relay-side FastAPI router and the host-side outbound
+agent. The host agent opens WSS to a separately reachable relay; no inbound
+router port is opened on the operator's PC. Commands are a strict allowlist
+and are validated again on the host before execution.
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import time
+from collections import defaultdict
+from typing import Any, Awaitable, Callable
+from urllib.parse import urlparse
+
+from fastapi import APIRouter, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import JSONResponse
+
+
+router = APIRouter(tags=["remote-gateway"])
+_HOST_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_INSTANCE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$")
+_COMMANDS = {"start_all", "stop_all", "restart_frozen_nests"}
+_MAX_MESSAGE_BYTES = 256 * 1024
+_MAX_THUMBNAIL_BYTES = 96 * 1024
+_SESSION_TTL_SECONDS = 15 * 60
+_PIN_ITERATIONS = 310_000
+
+
+def _b64url(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def _unb64url(value: str) -> bytes:
+    return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+
+
+def _constant_equal(left: str, right: str) -> bool:
+    return hmac.compare_digest(str(left).encode("utf-8"), str(right).encode("utf-8"))
+
+
+def _derive_pin(pin: str, salt: str) -> str:
+    if not isinstance(pin, str) or not re.fullmatch(r"[0-9]{6,12}", pin):
+        raise ValueError("The remote access PIN must contain 6–12 digits.")
+    try:
+        salt_bytes = base64.b64decode(salt, validate=True)
+    except (ValueError, base64.binascii.Error) as exc:
+        raise ValueError("Remote PIN salt is not valid base64.") from exc
+    if len(salt_bytes) < 16:
+        raise ValueError("Remote PIN salt must contain at least 16 random bytes.")
+    digest = hashlib.pbkdf2_hmac("sha256", pin.encode("utf-8"), salt_bytes, _PIN_ITERATIONS)
+    return digest.hex()
+
+
+def make_pin_hash(pin: str, salt: str) -> str:
+    """Provisioning helper; store only the returned PBKDF2 digest in secrets."""
+    return _derive_pin(pin, salt)
+
+
+def _session_secret() -> bytes:
+    value = os.getenv("MONKEY_BOT_REMOTE_SESSION_SECRET", "")
+    if len(value) < 32:
+        raise RuntimeError("MONKEY_BOT_REMOTE_SESSION_SECRET must be at least 32 characters.")
+    return value.encode("utf-8")
+
+
+def _issue_session(subject: str) -> str:
+    now = int(time.time())
+    payload = {"sub": subject, "scope": "remote:operator", "iat": now, "exp": now + _SESSION_TTL_SECONDS}
+    encoded = _b64url(json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8"))
+    signature = hmac.new(_session_secret(), encoded.encode("ascii"), hashlib.sha256).digest()
+    return encoded + "." + _b64url(signature)
+
+
+def verify_session(token: str) -> dict[str, Any] | None:
+    try:
+        encoded, signature = str(token).split(".", 1)
+        expected = hmac.new(_session_secret(), encoded.encode("ascii"), hashlib.sha256).digest()
+        if not hmac.compare_digest(expected, _unb64url(signature)):
+            return None
+        payload = json.loads(_unb64url(encoded).decode("utf-8"))
+        if payload.get("scope") != "remote:operator" or int(payload.get("exp", 0)) <= int(time.time()):
+            return None
+        if not isinstance(payload.get("sub"), str) or not payload["sub"]:
+            return None
+        return payload
+    except (ValueError, TypeError, KeyError, json.JSONDecodeError, RuntimeError):
+        return None
+
+
+def _verify_operator_credentials(token: str, pin: str) -> bool:
+    configured_token = os.getenv("MONKEY_BOT_REMOTE_OPERATOR_TOKEN", "")
+    salt = os.getenv("MONKEY_BOT_REMOTE_PIN_SALT", "")
+    pin_hash = os.getenv("MONKEY_BOT_REMOTE_PIN_HASH", "")
+    if len(configured_token) < 32 or not _constant_equal(token, configured_token):
+        return False
+    try:
+        supplied = _derive_pin(pin, salt)
+    except ValueError:
+        return False
+    return _constant_equal(supplied, pin_hash)
+
+
+def _host_tokens() -> dict[str, str]:
+    try:
+        value = json.loads(os.getenv("MONKEY_BOT_REMOTE_HOST_TOKENS", "{}"))
+    except json.JSONDecodeError:
+        return {}
+    if not isinstance(value, dict):
+        return {}
+    return {
+        str(host_id): str(token)
+        for host_id, token in value.items()
+        if _HOST_ID.fullmatch(str(host_id)) and isinstance(token, str) and len(token) >= 32
+    }
+
+
+async def issue_operator_session(request: Request):
+    try:
+        payload = await request.json()
+    except Exception:
+        return JSONResponse({"error": "Expected a JSON login body."}, status_code=400)
+    if not isinstance(payload, dict):
+        return JSONResponse({"error": "Expected a JSON login body."}, status_code=400)
+    token, pin = payload.get("token"), payload.get("pin")
+    if not isinstance(token, str) or not isinstance(pin, str):
+        return JSONResponse({"error": "Token and PIN are required."}, status_code=400)
+    if not _verify_operator_credentials(token, pin):
+        # Keep credential failure messages identical to avoid account discovery.
+        return JSONResponse({"error": "Remote authentication failed."}, status_code=401)
+    try:
+        session = _issue_session("operator")
+    except RuntimeError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=503)
+    return JSONResponse({"access_token": session, "token_type": "bearer",
+                         "expires_in": _SESSION_TTL_SECONDS})
+
+
+router.add_api_route("/api/remote/session", issue_operator_session, methods=["POST"])
+
+
+class RemoteGatewayHub:
+    """Single-process relay registry. Use one sticky relay instance per host group."""
+
+    def __init__(self):
+        self._hosts: dict[str, WebSocket] = {}
+        self._viewers: dict[str, set[WebSocket]] = defaultdict(set)
+        self._lock = asyncio.Lock()
+
+    async def attach_host(self, host_id: str, websocket: WebSocket) -> None:
+        async with self._lock:
+            old = self._hosts.get(host_id)
+            self._hosts[host_id] = websocket
+        if old is not None and old is not websocket:
+            try:
+                await old.close(code=1012, reason="Host agent reconnected.")
+            except Exception:
+                pass
+
+    async def detach_host(self, host_id: str, websocket: WebSocket) -> None:
+        async with self._lock:
+            if self._hosts.get(host_id) is websocket:
+                self._hosts.pop(host_id, None)
+            viewers = list(self._viewers.get(host_id, set()))
+        for viewer in viewers:
+            try:
+                await viewer.send_json({"type": "host_status", "online": False})
+            except Exception:
+                pass
+
+    async def attach_viewer(self, host_id: str, websocket: WebSocket) -> bool:
+        async with self._lock:
+            self._viewers[host_id].add(websocket)
+            host = self._hosts.get(host_id)
+        await websocket.send_json({"type": "host_status", "online": host is not None})
+        return host is not None
+
+    async def detach_viewer(self, host_id: str, websocket: WebSocket) -> None:
+        async with self._lock:
+            viewers = self._viewers.get(host_id)
+            if viewers:
+                viewers.discard(websocket)
+                if not viewers:
+                    self._viewers.pop(host_id, None)
+
+    async def from_host(self, host_id: str, payload: dict[str, Any]) -> None:
+        kind = payload.get("type")
+        if kind == "thumbnail":
+            instance_id = str(payload.get("instance_id") or "")
+            mime = payload.get("mime")
+            image_data = payload.get("data")
+            if not _INSTANCE_ID.fullmatch(instance_id) or mime not in {"image/jpeg", "image/webp"}:
+                raise ValueError("Invalid thumbnail metadata.")
+            if not isinstance(image_data, str) or len(image_data) > _MAX_THUMBNAIL_BYTES * 2:
+                raise ValueError("Thumbnail payload is too large.")
+            try:
+                decoded = base64.b64decode(image_data, validate=True)
+            except (ValueError, base64.binascii.Error) as exc:
+                raise ValueError("Thumbnail must contain base64 image bytes.") from exc
+            if not decoded or len(decoded) > _MAX_THUMBNAIL_BYTES:
+                raise ValueError("Thumbnail payload is too large.")
+        elif kind == "fleet":
+            if not isinstance(payload.get("instances"), list) or len(payload["instances"]) > 2000:
+                raise ValueError("Fleet snapshot is malformed or exceeds 2,000 instances.")
+        elif kind == "command_result":
+            if payload.get("command") not in _COMMANDS:
+                raise ValueError("Unknown remote command result.")
+        elif kind != "heartbeat":
+            raise ValueError("Unsupported host message type.")
+
+        async with self._lock:
+            viewers = list(self._viewers.get(host_id, set()))
+        message = json.dumps(payload, separators=(",", ":"))
+        for viewer in viewers:
+            try:
+                await viewer.send_text(message)
+            except Exception:
+                await self.detach_viewer(host_id, viewer)
+
+    async def to_host(self, host_id: str, payload: dict[str, Any]) -> bool:
+        command = payload.get("command")
+        if command not in _COMMANDS:
+            raise ValueError("Remote command is not allowlisted.")
+        async with self._lock:
+            host = self._hosts.get(host_id)
+        if host is None:
+            return False
+        await host.send_json({"type": "command", "command": command,
+                              "request_id": secrets.token_urlsafe(12)})
+        return True
+
+
+hub = RemoteGatewayHub()
+
+
+def _host_authenticated(host_id: str, token: str) -> bool:
+    expected = _host_tokens().get(host_id)
+    return bool(expected and _constant_equal(token, expected))
+
+
+async def _first_message(websocket: WebSocket, timeout: float = 5.0) -> dict[str, Any]:
+    raw = await asyncio.wait_for(websocket.receive_text(), timeout=timeout)
+    if len(raw.encode("utf-8")) > _MAX_MESSAGE_BYTES:
+        raise ValueError("Remote handshake message is too large.")
+    payload = json.loads(raw)
+    if not isinstance(payload, dict):
+        raise ValueError("Remote handshake must be an object.")
+    return payload
+
+
+@router.websocket("/ws/remote/host")
+async def remote_host_socket(websocket: WebSocket):
+    await websocket.accept()
+    host_id = ""
+    try:
+        auth = await _first_message(websocket)
+        host_id = str(auth.get("host_id") or "")
+        if auth.get("type") != "authenticate" or not _HOST_ID.fullmatch(host_id) or not _host_authenticated(host_id, str(auth.get("token") or "")):
+            await websocket.close(code=4401, reason="Host authentication failed.")
+            return
+        await hub.attach_host(host_id, websocket)
+        await websocket.send_json({"type": "authenticated", "host_id": host_id})
+        while True:
+            raw = await websocket.receive_text()
+            if len(raw.encode("utf-8")) > _MAX_MESSAGE_BYTES:
+                await websocket.close(code=4400, reason="Message too large.")
+                return
+            payload = json.loads(raw)
+            if not isinstance(payload, dict):
+                raise ValueError("Host message must be an object.")
+            await hub.from_host(host_id, payload)
+    except WebSocketDisconnect:
+        pass
+    except (asyncio.TimeoutError, ValueError, json.JSONDecodeError):
+        try:
+            await websocket.close(code=4400, reason="Invalid remote host message.")
+        except Exception:
+            pass
+    finally:
+        if host_id:
+            await hub.detach_host(host_id, websocket)
+
+
+@router.websocket("/ws/remote/operator/{host_id}")
+async def remote_operator_socket(websocket: WebSocket, host_id: str):
+    await websocket.accept()
+    attached = False
+    try:
+        if not _HOST_ID.fullmatch(host_id):
+            await websocket.close(code=4400, reason="Invalid host ID.")
+            return
+        auth = await _first_message(websocket)
+        session = verify_session(str(auth.get("access_token") or ""))
+        if auth.get("type") != "authenticate" or not session:
+            await websocket.close(code=4401, reason="Operator session expired.")
+            return
+        attached = await hub.attach_viewer(host_id, websocket)
+        while True:
+            raw = await websocket.receive_text()
+            if len(raw.encode("utf-8")) > 4096:
+                await websocket.close(code=4400, reason="Command message too large.")
+                return
+            payload = json.loads(raw)
+            if not isinstance(payload, dict) or payload.get("type") != "command":
+                raise ValueError("Only remote fleet commands are accepted.")
+            queued = await hub.to_host(host_id, payload)
+            await websocket.send_json({"type": "command_ack", "command": payload.get("command"),
+                                       "queued": queued})
+    except WebSocketDisconnect:
+        pass
+    except (asyncio.TimeoutError, ValueError, json.JSONDecodeError):
+        try:
+            await websocket.close(code=4400, reason="Invalid remote operator message.")
+        except Exception:
+            pass
+    finally:
+        if attached:
+            await hub.detach_viewer(host_id, websocket)
+
+
+class RemoteGatewayAgent:
+    """Outbound WSS agent running beside the local MonkeyBot host API."""
+
+    def __init__(
+        self, relay_url: str, host_id: str, host_token: str,
+        command_handler: Callable[[str], Awaitable[dict[str, Any]] | dict[str, Any]],
+        fleet_supplier: Callable[[], list[dict[str, Any]]],
+        thumbnail_supplier: Callable[[], list[dict[str, Any]]] | None = None,
+        *, snapshot_interval: float = 5.0, thumbnail_interval: float = 10.0,
+    ):
+        parsed = urlparse(relay_url)
+        if parsed.scheme != "wss" or not parsed.netloc or parsed.username or parsed.password:
+            raise ValueError("Remote relay URL must be a credential-free wss:// URL.")
+        if not _HOST_ID.fullmatch(str(host_id)) or len(host_token) < 32:
+            raise ValueError("A valid host ID and 32-character host token are required.")
+        if not 1 <= snapshot_interval <= 60 or not 2 <= thumbnail_interval <= 120:
+            raise ValueError("Remote relay intervals are outside the supported range.")
+        self.relay_url = relay_url.rstrip("/") + "/ws/remote/host"
+        self.host_id = host_id
+        self.host_token = host_token
+        self.command_handler = command_handler
+        self.fleet_supplier = fleet_supplier
+        self.thumbnail_supplier = thumbnail_supplier or (lambda: [])
+        self.snapshot_interval = snapshot_interval
+        self.thumbnail_interval = thumbnail_interval
+        self._stop = asyncio.Event()
+
+    async def _send_periodic(self, websocket) -> None:
+        next_snapshot = 0.0
+        next_thumbnail = 0.0
+        while not self._stop.is_set():
+            now = time.monotonic()
+            if now >= next_snapshot:
+                instances = self.fleet_supplier()
+                if not isinstance(instances, list):
+                    instances = []
+                await websocket.send(json.dumps({"type": "fleet", "instances": instances[:2000]}, separators=(",", ":")))
+                next_snapshot = now + self.snapshot_interval
+            if now >= next_thumbnail:
+                for item in self.thumbnail_supplier()[:24]:
+                    if isinstance(item, dict):
+                        payload = {"type": "thumbnail", **item}
+                        encoded = json.dumps(payload, separators=(",", ":"))
+                        if len(encoded.encode("utf-8")) <= _MAX_MESSAGE_BYTES:
+                            await websocket.send(encoded)
+                next_thumbnail = now + self.thumbnail_interval
+            await asyncio.sleep(0.5)
+
+    async def run_once(self) -> None:
+        try:
+            from websockets.asyncio.client import connect
+        except ImportError:
+            try:
+                from websockets import connect
+            except ImportError as exc:
+                raise RuntimeError("Install uvicorn[standard] or the websockets package to use the remote relay agent.") from exc
+        async with connect(self.relay_url, max_size=_MAX_MESSAGE_BYTES, ping_interval=20, ping_timeout=20) as websocket:
+            await websocket.send(json.dumps({"type": "authenticate", "host_id": self.host_id,
+                                             "token": self.host_token}))
+            reply = json.loads(await asyncio.wait_for(websocket.recv(), timeout=8))
+            if reply.get("type") != "authenticated":
+                raise RuntimeError("Remote relay did not authenticate this host.")
+            sender = asyncio.create_task(self._send_periodic(websocket))
+            try:
+                while not self._stop.is_set():
+                    raw = await asyncio.wait_for(websocket.recv(), timeout=2.0)
+                    if len(str(raw).encode("utf-8")) > _MAX_MESSAGE_BYTES:
+                        continue
+                    payload = json.loads(raw)
+                    if not isinstance(payload, dict) or payload.get("type") != "command":
+                        continue
+                    command = payload.get("command")
+                    if command not in _COMMANDS:
+                        continue
+                    try:
+                        result = self.command_handler(command)
+                        if asyncio.iscoroutine(result):
+                            result = await result
+                        safe_result = result if isinstance(result, dict) else {"success": bool(result)}
+                    except Exception as exc:
+                        safe_result = {"success": False, "error": type(exc).__name__}
+                    await websocket.send(json.dumps({
+                        "type": "command_result", "command": command,
+                        "request_id": str(payload.get("request_id") or "")[:64],
+                        "result": safe_result,
+                    }, separators=(",", ":")))
+            except asyncio.TimeoutError:
+                pass
+            finally:
+                sender.cancel()
+                try:
+                    await sender
+                except asyncio.CancelledError:
+                    pass
+
+    async def run_forever(self, *, stop_event: asyncio.Event | None = None) -> None:
+        """Reconnect with bounded exponential backoff; no inbound host port is opened."""
+        stopped = stop_event or self._stop
+        delay = 1.0
+        while not stopped.is_set():
+            try:
+                await self.run_once()
+                delay = 1.0
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                await asyncio.sleep(delay)
+                delay = min(60.0, delay * 2.0)
+
+    def stop(self) -> None:
+        self._stop.set()
