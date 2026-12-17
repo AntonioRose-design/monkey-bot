@@ -11,8 +11,8 @@ class BootstrapTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             binary = Path(d) / "qemu-system-x86_64.exe"
             binary.touch()
-            with patch.object(bootstrap, "_host_system", return_value="Windows"), patch.object(bootstrap, "shutil") as shutil_mock:
-                shutil_mock.which.return_value = None
+            with patch.object(bootstrap, "_host_system", return_value="Windows"), \
+                 patch("engine.bootstrap.shutil.which", return_value=None):
                 with patch.object(Path, "is_file", autospec=True, side_effect=lambda p: str(p) == str(binary)):
                     with patch.dict("os.environ", {"MONKEY_EMULATOR_QEMU": str(binary)}):
                         self.assertEqual(bootstrap.locate_qemu(), str(binary))
