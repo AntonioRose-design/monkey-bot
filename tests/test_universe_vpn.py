@@ -99,7 +99,12 @@ class WireGuardConfigTests(unittest.TestCase):
             calls = []
             def runner(args, **kwargs):
                 calls.append(args)
-                return type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+                # The production helper checks with iptables -C and inserts
+                # only absent rules with -I. Model both outcomes explicitly.
+                return type("R", (), {
+                    "returncode": 1 if "-C" in args else 0,
+                    "stdout": "", "stderr": "",
+                })()
             manager = LinuxNamespaceWireGuard(state_root=folder, system="Linux", is_root=lambda: True,
                                               runner=runner)
             path = Path(folder) / "nest-01.json"
