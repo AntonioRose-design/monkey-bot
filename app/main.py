@@ -1371,8 +1371,8 @@ def monkey_emulator_instance_settings(instance_id: str, payload: dict[str, Any])
             fps = int(payload["eco_fps"])
         except (TypeError, ValueError):
             raise HTTPException(400, "eco_fps must be an integer.")
-        if not 10 <= fps <= 50:
-            raise HTTPException(400, "eco_fps must be between 10 and 50.")
+        if not 10 <= fps <= 60:
+            raise HTTPException(400, "eco_fps must be between 10 and 60.")
         args.extend(["--eco-fps", str(fps)])
     geometry = payload.get("window_geometry")
     if geometry is not None:
