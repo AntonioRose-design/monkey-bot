@@ -11,6 +11,21 @@ import os
 import re
 import shutil
 import subprocess
+
+
+
+def _run_hidden(*popenargs, **kwargs):
+    """Run host/ADB probes without flashing a Windows console window."""
+    if os.name == "nt":
+        kwargs["creationflags"] = (
+            int(kwargs.get("creationflags", 0) or 0)
+            | int(getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        )
+        startupinfo = kwargs.get("startupinfo") or subprocess.STARTUPINFO()
+        startupinfo.dwFlags |= int(getattr(subprocess, "STARTF_USESHOWWINDOW", 1))
+        startupinfo.wShowWindow = int(getattr(subprocess, "SW_HIDE", 0))
+        kwargs["startupinfo"] = startupinfo
+    return subprocess.run(*popenargs, **kwargs)
 import sys
 import time
 from dataclasses import dataclass
@@ -85,7 +100,7 @@ class Config:
 
 def _run(command: list[str], timeout: int = 8) -> str:
     try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=timeout, check=False)
+        result = _run_hidden(command, capture_output=True, text=True, timeout=timeout, check=False)
         return (result.stdout or "").strip() if result.returncode == 0 else ""
     except (OSError, subprocess.TimeoutExpired):
         return ""
