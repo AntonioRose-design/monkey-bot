@@ -390,7 +390,10 @@ class RemoteGatewayAgent:
             sender = asyncio.create_task(self._send_periodic(websocket))
             try:
                 while not self._stop.is_set():
-                    raw = await asyncio.wait_for(websocket.recv(), timeout=2.0)
+                    try:
+                        raw = await asyncio.wait_for(websocket.recv(), timeout=2.0)
+                    except asyncio.TimeoutError:
+                        continue
                     if len(str(raw).encode("utf-8")) > _MAX_MESSAGE_BYTES:
                         continue
                     payload = json.loads(raw)
@@ -411,8 +414,6 @@ class RemoteGatewayAgent:
                         "request_id": str(payload.get("request_id") or "")[:64],
                         "result": safe_result,
                     }, separators=(",", ":")))
-            except asyncio.TimeoutError:
-                pass
             finally:
                 sender.cancel()
                 try:
@@ -425,14 +426,128 @@ class RemoteGatewayAgent:
         stopped = stop_event or self._stop
         delay = 1.0
         while not stopped.is_set():
+            run_task = asyncio.create_task(self.run_once())
+            stop_task = asyncio.create_task(stopped.wait())
+            done, pending = await asyncio.wait(
+                {run_task, stop_task}, return_when=asyncio.FIRST_COMPLETED
+            )
+            if stop_task in done:
+                run_task.cancel()
+                try:
+                    await run_task
+                except asyncio.CancelledError:
+                    pass
+                break
+            stop_task.cancel()
             try:
-                await self.run_once()
+                await run_task
                 delay = 1.0
             except asyncio.CancelledError:
                 raise
             except Exception:
-                await asyncio.sleep(delay)
+                try:
+                    await asyncio.wait_for(stopped.wait(), timeout=delay)
+                except asyncio.TimeoutError:
+                    pass
                 delay = min(60.0, delay * 2.0)
 
     def stop(self) -> None:
         self._stop.set()
+
+
+def default_fleet_snapshot() -> list[dict[str, Any]]:
+    """Return small, non-secret fleet metadata for remote dashboards."""
+    from .fleet_command import fleet_status
+    data = fleet_status()
+    allowed = (
+        "instance_id", "name", "status", "health", "current_task",
+        "last_seen_at", "runtime_seen_at", "network_healthy", "adb_status",
+    )
+    result = []
+    for item in data.get("instances", [])[:2000]:
+        if not isinstance(item, dict):
+            continue
+        result.append({key: item.get(key) for key in allowed})
+    return result
+
+
+def default_thumbnail_snapshot() -> list[dict[str, Any]]:
+    """Relay at most 24 already-compressed JPEG/WebP frames, capped at 96 KiB each."""
+    import base64
+    from .database import connect
+    items = []
+    with connect() as db:
+        rows = db.execute(
+            "SELECT instance_id,frame,mime_type,screen_state,captured_at "
+            "FROM instance_screen_frames ORDER BY captured_at DESC LIMIT 24"
+        ).fetchall()
+        for row in rows:
+            frame = bytes(row["frame"])
+            if len(frame) > _MAX_THUMBNAIL_BYTES or row["mime_type"] not in {"image/jpeg", "image/webp"}:
+                continue
+            items.append({
+                "instance_id": str(row["instance_id"]),
+                "mime": str(row["mime_type"]),
+                "screen_state": str(row["screen_state"] or "")[:80],
+                "captured_at": str(row["captured_at"] or "")[:40],
+                "data": base64.b64encode(frame).decode("ascii"),
+            })
+    return items
+
+
+def execute_allowlisted_fleet_command(command: str) -> dict[str, Any]:
+    """Map three remote controls to existing, audited local fleet operations."""
+    if command not in _COMMANDS:
+        raise ValueError("Remote fleet command is not allowlisted.")
+    if command == "stop_all":
+        from .fleet_command import emergency_pause_fleet
+        result = emergency_pause_fleet()
+        return {"success": True, "command": command, "result": result,
+                "note": "Automation workers are stopped and queued leases revoked; QEMU guest windows are not forcibly terminated."}
+    if command == "restart_frozen_nests":
+        from .fleet_command import fleet_status, recover_slot_after_navigation_failure
+        results = []
+        for item in fleet_status().get("instances", []):
+            vision = item.get("vision_telemetry") or {}
+            if not vision.get("freeze_detected"):
+                continue
+            results.append({
+                "instance_id": item["instance_id"],
+                "result": recover_slot_after_navigation_failure(
+                    str(item["instance_id"]), "Vision watchdog verified an emulator freeze."
+                ),
+            })
+        return {"success": True, "command": command, "results": results}
+    from .database import connect
+    from .main import start_instance_bot
+    with connect() as db:
+        rows = db.execute(
+            "SELECT id FROM android_instances WHERE status='online' "
+            "AND (provider IS NULL OR provider NOT LIKE '%(retired)') ORDER BY name"
+        ).fetchall()
+    results = []
+    for row in rows:
+        instance_id = str(row["id"])
+        try:
+            results.append({"instance_id": instance_id, "result": start_instance_bot(instance_id)})
+        except Exception as exc:
+            results.append({"instance_id": instance_id, "error": type(exc).__name__})
+    return {"success": True, "command": command, "results": results}
+
+
+def configured_remote_agent() -> RemoteGatewayAgent | None:
+    """Create the outbound agent only when an operator explicitly enables it."""
+    if os.getenv("MONKEY_BOT_REMOTE_AGENT_ENABLED", "").strip().lower() not in {"1", "true", "yes"}:
+        return None
+    relay_url = os.getenv("MONKEY_BOT_REMOTE_GATEWAY_URL", "").strip()
+    host_id = os.getenv("MONKEY_BOT_REMOTE_HOST_ID", "").strip()
+    host_token = os.getenv("MONKEY_BOT_REMOTE_HOST_TOKEN", "").strip()
+    if not relay_url or not host_id or not host_token:
+        raise RuntimeError(
+            "Remote agent is enabled but MONKEY_BOT_REMOTE_GATEWAY_URL, "
+            "MONKEY_BOT_REMOTE_HOST_ID or MONKEY_BOT_REMOTE_HOST_TOKEN is missing."
+        )
+    return RemoteGatewayAgent(
+        relay_url, host_id, host_token, execute_allowlisted_fleet_command,
+        default_fleet_snapshot, default_thumbnail_snapshot,
+    )
