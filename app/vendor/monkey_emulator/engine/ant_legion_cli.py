@@ -94,7 +94,11 @@ def main(argv=None):
 
     sub.add_parser("install-qemu")
     p = sub.add_parser("auto-provision-all")
-    p.add_argument("--finalize", action="store_true", help="Promote the completed isolated Android installer disk and finish guest setup")
+    p.add_argument("--finalize", action="store_true", help="Deprecated compatibility flag; first-time installation is now unattended")
+    p.add_argument("--stream-progress", action="store_true", help="Emit @@MONKEY_PROGRESS JSON lines for desktop progress UIs")
+    p = sub.add_parser("smoke-test-host")
+    p.add_argument("--skip-heartbeats", action="store_true")
+    p.add_argument("--pretty", action="store_true")
     p = sub.add_parser("bootstrap")
     p.add_argument("--image")
     p.add_argument("--sha256")
@@ -160,7 +164,19 @@ def main(argv=None):
         if args.command == "install-qemu":
             result = bootstrap.install_qemu()
         elif args.command == "auto-provision-all":
-            result = bootstrap.auto_provision_all(finalize=args.finalize)
+            callback = None
+            if args.stream_progress:
+                callback = lambda stage, percent, message: print(
+                    "@@MONKEY_PROGRESS " + json.dumps({
+                        "stage": stage, "progress": int(percent), "message": str(message)
+                    }, separators=(",", ":")), flush=True
+                )
+            result = bootstrap.auto_provision_all(
+                finalize=args.finalize, progress_callback=callback
+            )
+        elif args.command == "smoke-test-host":
+            from engine.smoke_test_host import run_smoke_test
+            result = run_smoke_test(check_heartbeats=not args.skip_heartbeats)
         elif args.command == "fetch-base-image":
             result = bootstrap.import_base(args.source_path, args.sha256) if args.source_path else bootstrap.fetch_base(args.url, args.sha256, manifest_url=args.manifest_url)
         elif args.command == "bootstrap":
@@ -339,6 +355,8 @@ def main(argv=None):
                 "Start reports Boot Verified only after ADB, sys.boot_completed=1 and Android package service readiness; runtime_verified additionally requires Ant Legion foreground confirmation."
             ]}
         print(json.dumps(result, indent=2))
+        if args.command == "smoke-test-host" and not result.get("ok"):
+            return 2
         return 0
     except Exception as exc:
         print(json.dumps({"error": str(exc)}, indent=2), file=sys.stderr)
