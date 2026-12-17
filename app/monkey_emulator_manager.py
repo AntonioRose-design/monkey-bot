@@ -15,7 +15,7 @@ from urllib.parse import urlparse
 from typing import Any
 
 from .emulator_scanner import find_monkeybot_adb, probe_monkey_emulator
-from .process_utils import run_hidden
+from .process_utils import popen_hidden, run_hidden
 
 MONKEY_EMULATOR_ENGINE_COMMIT = "b5c88a8fd1c661b3c45e54ab3724d8bd02215ab9"
 BUNDLED_ENGINE_ROOT = Path(__file__).resolve().parent / "vendor" / "monkey_emulator"
@@ -34,12 +34,106 @@ def _cli_path() -> str:
     return path
 
 
-def run_cli(command: str, *args: str, timeout: int = 240) -> dict[str, Any]:
+def _run_cli_streaming(command: list[str], *, timeout: int,
+                       progress_callback) -> dict[str, Any]:
+    """Run the bundled CLI and forward flushed @@MONKEY_PROGRESS events."""
+    import queue
+    import threading
+    import time
+
+    process = popen_hidden(
+        command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True, encoding="utf-8", errors="replace", bufsize=1,
+        close_fds=(os.name != "nt"),
+    )
+    if process.stdout is None or process.stderr is None:
+        raise RuntimeError("Could not capture Monkey Emulator setup progress.")
+
+    messages: queue.Queue[str | None] = queue.Queue(maxsize=256)
+    stderr_chunks: list[str] = []
+
+    def read_stdout() -> None:
+        try:
+            for line in process.stdout:
+                messages.put(line)
+        finally:
+            messages.put(None)
+
+    def read_stderr() -> None:
+        stderr_chunks.append(process.stderr.read())
+
+    stdout_thread = threading.Thread(target=read_stdout, name="monkey-emu-progress", daemon=True)
+    stderr_thread = threading.Thread(target=read_stderr, name="monkey-emu-stderr", daemon=True)
+    stdout_thread.start()
+    stderr_thread.start()
+
+    output: list[str] = []
+    deadline = time.monotonic() + max(5, min(int(timeout), 7200))
+    eof = False
+    while not eof:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            process.kill()
+            process.wait(timeout=10)
+            raise TimeoutError("Monkey Emulator setup timed out while streaming progress.")
+        try:
+            line = messages.get(timeout=min(1.0, remaining))
+        except queue.Empty:
+            continue
+        if line is None:
+            eof = True
+            continue
+        if line.startswith("@@MONKEY_PROGRESS "):
+            try:
+                event = json.loads(line[len("@@MONKEY_PROGRESS "):])
+                if callable(progress_callback):
+                    progress_callback(
+                        str(event.get("stage") or "setup"),
+                        int(event.get("progress") or 0),
+                        str(event.get("message") or "Working…"),
+                    )
+            except (TypeError, ValueError, json.JSONDecodeError):
+                output.append(line)
+            except Exception:
+                # A UI progress listener must not terminate the host operation.
+                pass
+        else:
+            output.append(line)
+
+    returncode = process.wait(timeout=10)
+    stdout_thread.join(timeout=3)
+    stderr_thread.join(timeout=3)
+    stderr = "".join(stderr_chunks).strip()
+    stdout = "".join(output).strip()
+    if returncode:
+        detail = stderr or stdout or f"CLI exited with {returncode}"
+        try:
+            parsed = json.loads(detail)
+            detail = parsed.get("error", detail) if isinstance(parsed, dict) else detail
+        except ValueError:
+            pass
+        raise RuntimeError(str(detail)[:700])
+    try:
+        result = json.loads(stdout) if stdout else {}
+    except ValueError as exc:
+        raise RuntimeError("Monkey Emulator CLI returned invalid JSON after streaming setup progress.") from exc
+    return result if isinstance(result, dict) else {"result": result}
+
+
+def run_cli(command: str, *args: str, timeout: int = 240,
+            progress_callback=None) -> dict[str, Any]:
     cli = _cli_path()
     cli_command = [sys.executable, cli] if Path(cli).suffix.lower() == ".py" else [cli]
+    command_args = [*cli_command, command, *[str(value) for value in args]]
     try:
+        if progress_callback is not None and command == "auto-provision-all":
+            return _run_cli_streaming(
+                [*command_args, "--stream-progress"],
+                timeout=max(5, min(int(timeout), 7200)),
+                progress_callback=progress_callback,
+            )
         completed = run_hidden(
-            [*cli_command, command, *[str(value) for value in args]],
+            command_args,
             capture_output=True, text=True, encoding="utf-8", errors="replace",
             timeout=max(5, min(int(timeout), 7200)), check=False,
         )
@@ -244,7 +338,10 @@ def auto_provision_all(*, finalize: bool = False, progress_callback=None,
     report("qemu", 8, "Checking QEMU and installing missing host tools.")
     host = install_qemu()
     report("android", 24, "QEMU is ready. Resolving the verified Android-x86 installer and provisioning the isolated guest disk.")
-    result = run_cli("auto-provision-all", *(["--finalize"] if finalize else []), timeout=7200)
+    result = run_cli(
+        "auto-provision-all", *(["--finalize"] if finalize else []),
+        timeout=7200, progress_callback=progress_callback,
+    )
     readiness = result.get("readiness") or probe_monkey_emulator()
     stage = str(result.get("stage") or "unknown")
     agents = None
