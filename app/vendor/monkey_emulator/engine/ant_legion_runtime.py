@@ -17,6 +17,7 @@ import shutil
 import socket
 import stat
 import subprocess
+import sys
 import threading
 import time
 import urllib.request
@@ -24,6 +25,29 @@ import uuid
 import zipfile
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlparse
+
+
+def _host_system() -> str:
+    if os.name == "nt":
+        return "Windows"
+    if sys.platform == "darwin":
+        return "Darwin"
+    return "Linux"
+
+
+def _run_hidden(*args, **kwargs):
+    """Run helper processes without flashing a console window on Windows."""
+    if os.name == "nt":
+        kwargs.setdefault("creationflags", getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    return subprocess.run(*args, **kwargs)
+
+
+def _popen_hidden(*args, **kwargs):
+    """Start helper processes without flashing a console window on Windows."""
+    if os.name == "nt":
+        kwargs.setdefault("creationflags", getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    return subprocess.Popen(*args, **kwargs)
+
 
 from engine.guest_image import GuestImage
 
@@ -54,7 +78,7 @@ def qemu_binary() -> str:
     if configured:
         return configured
     candidates = [Path("/usr/bin/qemu-system-x86_64")]
-    if platform.system() == "Windows":
+    if _host_system() == "Windows":
         candidates = [Path("C:/Program Files/qemu/qemu-system-x86_64.exe"), Path("C:/Program Files/QEMU/qemu-system-x86_64.exe")]
     return next((str(path) for path in candidates if path.is_file()), None) or shutil.which("qemu-system-x86_64") or "qemu-system-x86_64"
 
@@ -63,7 +87,7 @@ def qemu_img_binary() -> str:
     configured = os.environ.get("MONKEY_EMULATOR_QEMU_IMG")
     if configured:
         return configured
-    candidates = [Path("C:/Program Files/qemu/qemu-img.exe"), Path("C:/Program Files/QEMU/qemu-img.exe")] if platform.system() == "Windows" else []
+    candidates = [Path("C:/Program Files/qemu/qemu-img.exe"), Path("C:/Program Files/QEMU/qemu-img.exe")] if _host_system() == "Windows" else []
     return next((str(path) for path in candidates if path.is_file()), None) or shutil.which("qemu-img") or "qemu-img"
 
 
@@ -72,10 +96,10 @@ def adb_binary() -> str:
 
 
 def host_accelerator() -> tuple[str, bool]:
-    system = platform.system().lower()
+    system = _host_system().lower()
     if system == "windows":
         try:
-            probe = subprocess.run([qemu_binary(), "-accel", "help"], capture_output=True, text=True, timeout=8, check=False)
+            probe = _run_hidden([qemu_binary(), "-accel", "help"], capture_output=True, text=True, timeout=8, check=False)
             if "whpx" in (probe.stdout + probe.stderr).lower():
                 return "whpx", True
         except (OSError, subprocess.TimeoutExpired):
@@ -95,7 +119,7 @@ def verify_base() -> Path:
 
 
 def _run(args: list[str], timeout: int = 90, check: bool = True):
-    return subprocess.run(args, check=check, capture_output=True, text=True, timeout=timeout)
+    return _run_hidden(args, check=check, capture_output=True, text=True, timeout=timeout)
 
 
 def _write_record(item: dict) -> None:
@@ -245,9 +269,9 @@ def list_instances() -> list[dict]:
 def _display_mode(instance: dict) -> str:
     mode = str(instance.get("display_mode") or os.environ.get("MONKEY_EMULATOR_DISPLAY", "auto")).lower()
     if mode == "auto":
-        if platform.system().lower() == "windows":
+        if _host_system().lower() == "windows":
             return "sdl"
-        if platform.system().lower() == "linux" and (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        if _host_system().lower() == "linux" and (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
             return "gtk"
         return "vnc" if instance.get("vnc_port") else "none"
     if mode == "vnc" and not instance.get("vnc_port"):
@@ -301,7 +325,7 @@ def launch_args(instance: dict) -> list[str]:
 
 
 def _adb(serial: str, *args: str, timeout: int = 8):
-    return subprocess.run(
+    return _run_hidden(
         [adb_binary(), "-s", serial, *args], capture_output=True,
         text=True, encoding="utf-8", errors="replace", timeout=timeout, check=False,
     )
@@ -315,7 +339,7 @@ def wait_for_boot(instance_id: str, timeout: int | None = None, interval: float 
     last_reason = "adb_connect_pending"
     while time.monotonic() < deadline:
         try:
-            subprocess.run([adb_binary(), "connect", serial], capture_output=True, text=True, timeout=8, check=False)
+            _run_hidden([adb_binary(), "connect", serial], capture_output=True, text=True, timeout=8, check=False)
             state = _adb(serial, "get-state")
             if state.returncode or (state.stdout or "").strip() != "device":
                 last_reason = "adb_device_unavailable"
@@ -434,19 +458,19 @@ def _validate_vpn_namespace(namespace: str, network_ip: str) -> tuple[str, str]:
     ip = shutil.which("ip")
     if not ip:
         raise FileNotFoundError("iproute2 is required for a per-nest WireGuard namespace.")
-    link = subprocess.run(
+    link = _run_hidden(
         [ip, "netns", "exec", namespace, "ip", "link", "show", "wg0"],
         capture_output=True, text=True, timeout=10, check=False,
     )
-    route = subprocess.run(
+    route = _run_hidden(
         [ip, "netns", "exec", namespace, "ip", "route", "show", "default"],
         capture_output=True, text=True, timeout=10, check=False,
     )
-    firewall4 = subprocess.run(
+    firewall4 = _run_hidden(
         [ip, "netns", "exec", namespace, "iptables", "-S", "OUTPUT"],
         capture_output=True, text=True, timeout=10, check=False,
     )
-    firewall6 = subprocess.run(
+    firewall6 = _run_hidden(
         [ip, "netns", "exec", namespace, "ip6tables", "-S", "OUTPUT"],
         capture_output=True, text=True, timeout=10, check=False,
     )
@@ -529,7 +553,7 @@ def start(instance_id: str, boot_timeout: int | None = None, launch_game: bool =
     log_path = Path(item["disk"]).with_suffix(".qemu.log")
     try:
         with log_path.open("ab") as log:
-            proc = subprocess.Popen(launch_args(item), stdin=subprocess.DEVNULL, stdout=log,
+            proc = _popen_hidden(launch_args(item), stdin=subprocess.DEVNULL, stdout=log,
                                     stderr=subprocess.STDOUT, start_new_session=(os.name != "nt"))
     except BaseException:
         item["qmp_port"] = None
@@ -707,7 +731,7 @@ def save_game_update_settings(*, auto_update_enabled=None, source_serial=None,
 
 def _host_adb(*args: str, timeout: int = 30):
     try:
-        return subprocess.run(
+        return _run_hidden(
             [adb_binary(), *[str(value) for value in args]],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
             timeout=max(3, min(int(timeout), 900)), check=False,
@@ -793,7 +817,7 @@ def _safe_archive_member(name: str) -> PurePosixPath:
 def _apk_tool_metadata(apk_path: Path) -> dict | None:
     aapt = shutil.which("aapt") or shutil.which("aapt2")
     if aapt:
-        result = subprocess.run([aapt, "dump", "badging", str(apk_path)],
+        result = _run_hidden([aapt, "dump", "badging", str(apk_path)],
                                 capture_output=True, text=True, timeout=30, check=False)
         match = re.search(
             r"package:\s+name='([^']+)'\s+versionCode='([^']+)'\s+versionName='([^']*)'",
@@ -808,11 +832,11 @@ def _apk_tool_metadata(apk_path: Path) -> dict | None:
     analyzer = shutil.which("apkanalyzer")
     if analyzer:
         try:
-            package = subprocess.run([analyzer, "manifest", "application-id", str(apk_path)],
+            package = _run_hidden([analyzer, "manifest", "application-id", str(apk_path)],
                                      capture_output=True, text=True, timeout=30, check=True).stdout.strip()
-            code = subprocess.run([analyzer, "manifest", "version-code", str(apk_path)],
+            code = _run_hidden([analyzer, "manifest", "version-code", str(apk_path)],
                                   capture_output=True, text=True, timeout=30, check=True).stdout.strip()
-            name = subprocess.run([analyzer, "manifest", "version-name", str(apk_path)],
+            name = _run_hidden([analyzer, "manifest", "version-name", str(apk_path)],
                                   capture_output=True, text=True, timeout=30, check=True).stdout.strip()
             return {"package": package, "version_code": int(code), "version_name": name or None}
         except (OSError, subprocess.SubprocessError, ValueError):
@@ -1541,7 +1565,7 @@ def _process_metrics(pid: int | None, started_at: int | None = None) -> dict:
                 "cpu_percent": round(cpu_seconds / elapsed / max(1, os.cpu_count() or 1) * 100, 1)}
     except Exception:
         pass
-    if platform.system() == "Linux":
+    if _host_system() == "Linux":
         ram_mb = None
         cpu_percent = None
         try:
@@ -1563,11 +1587,11 @@ def _process_metrics(pid: int | None, started_at: int | None = None) -> dict:
         except (OSError, ValueError, IndexError, StopIteration, AttributeError):
             pass
         return {"ram_mb": ram_mb, "cpu_percent": cpu_percent}
-    if platform.system() == "Windows":
+    if _host_system() == "Windows":
         ram_mb = None
         cpu_percent = None
         try:
-            result = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+            result = _run_hidden(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
                                     capture_output=True, text=True, timeout=5, check=False)
             match = re.search(r'"([\d,]+) K"', result.stdout or "")
             if match:
@@ -1578,7 +1602,7 @@ def _process_metrics(pid: int | None, started_at: int | None = None) -> dict:
             started = float(started_at or time.time())
             query = ("$p=Get-Process -Id " + str(int(pid)) +
                      " -ErrorAction Stop; [Console]::Write($p.CPU)")
-            result = subprocess.run(["powershell.exe", "-NoProfile", "-Command", query],
+            result = _run_hidden(["powershell.exe", "-NoProfile", "-Command", query],
                                     capture_output=True, text=True, timeout=5, check=False)
             elapsed = max(1.0, time.time() - started)
             if result.returncode == 0:
