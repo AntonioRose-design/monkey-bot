@@ -31,6 +31,27 @@ main{max-width:1700px;margin:0 auto;padding:24px}.hero{display:grid;grid-templat
 .quick-actions-grid button:hover{border-color:#06b6d4}
 .quick-actions-grid small{color:#94a3b8;font:10px Inter,sans-serif}
 @media(max-width:600px){.quick-actions-grid{grid-template-columns:1fr}}
+
+.runtime-control-strip{display:flex;align-items:center;gap:7px;flex-wrap:wrap;padding:9px 24px;background:rgba(8,10,18,.94);border-bottom:1px solid rgba(6,182,212,.2)}
+.runtime-control-strip .runtime-kicker{margin-right:4px;color:#9aa4bd;font-size:9px;font-weight:900;letter-spacing:.15em}
+.runtime-control-strip button{font-size:10px;padding:8px 11px}
+.runtime-control-strip .runtime-primary{background:linear-gradient(110deg,rgba(124,58,237,.3),rgba(6,182,212,.18));border-color:rgba(6,182,212,.45);color:#cffafe}
+.glass-dialog-overlay{position:fixed;inset:0;z-index:30000;display:none;place-items:center;padding:17px;background:rgba(2,5,10,.82);backdrop-filter:blur(15px)}
+.glass-dialog-overlay.is-open{display:grid}
+.glass-dialog-panel{width:min(520px,100%);border:1px solid rgba(6,182,212,.38);border-radius:18px;background:linear-gradient(150deg,rgba(27,30,52,.98),rgba(8,11,20,.99));color:#f8fafc;box-shadow:0 32px 100px rgba(0,0,0,.68),0 0 38px rgba(6,182,212,.09);overflow:hidden}
+.glass-dialog-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:17px 19px;border-bottom:1px solid rgba(148,163,184,.15)}
+.glass-dialog-head small{display:block;color:#67e8f9;font-size:9px;font-weight:900;letter-spacing:.16em}
+.glass-dialog-head h2{margin:5px 0 0;font-size:17px;font-weight:850}
+.glass-dialog-close{border:0;background:transparent;color:#9aa4bd;font-size:20px;padding:0 6px}
+.glass-dialog-body{padding:17px 19px}
+.glass-dialog-body p{margin:0 0 13px;color:#cbd5e1;font-size:12px;line-height:1.65;white-space:pre-line}
+.glass-dialog-input{display:grid;gap:6px;color:#9aa4bd;font-size:10px;font-weight:850;letter-spacing:.08em}
+.glass-dialog-input[hidden]{display:none}
+.glass-dialog-input input{width:100%;min-height:42px;background:#090e19;border:1px solid #414665;border-radius:9px;padding:10px 12px;color:#f8fafc}
+.glass-dialog-actions{display:flex;justify-content:flex-end;gap:8px;padding:0 19px 17px}
+.glass-dialog-actions .glass-primary{background:linear-gradient(110deg,#7c3aed,#0e7490);border-color:#8b5cf6;color:white}
+@media(max-width:700px){.top{flex-wrap:wrap}.top-actions{flex-wrap:wrap;justify-content:flex-end}.runtime-control-strip{padding:8px 13px}.runtime-control-strip .runtime-kicker{width:100%}.runtime-control-strip button{flex:1}}
+
 </style>
 </head>
 <body>
@@ -38,6 +59,13 @@ main{max-width:1700px;margin:0 auto;padding:24px}.hero{display:grid;grid-templat
  <div class="brand"><div class="mark">🐒</div><div><small>ANT LEGION · LOCAL COMMAND</small><h1>Monkey MultiPlayer</h1><p>Instance manager / native desktop control</p></div></div>
  <div class="top-actions"><span class="tag goldtag">VISION 5.0</span><button class="cyan" id="quickActions" type="button">⌘ Quick actions</button><span class="connection"><i class="dot" id="dot"></i><span id="connection">CONNECTING</span></span><button class="cyan" id="refresh">Refresh</button></div>
 </header>
+<nav class="runtime-control-strip" aria-label="Ghost Runtime, relay and recovery">
+ <span class="runtime-kicker">Ghost Runtime / Fleet Services</span>
+ <button type="button" id="ghostSetup" class="runtime-primary">1-Click Auto-Setup</button>
+ <button type="button" id="launchNest">Launch Nest</button>
+ <button type="button" id="remoteRelay">Remote Relay</button>
+ <button type="button" id="selfHealing">Self-Healing</button>
+</nav>
 <div id="quickActionsModal" aria-hidden="true"><section class="quick-actions-panel" role="dialog" aria-modal="true" aria-label="Quick actions" data-testid="quick-actions-dialog">
  <div class="quick-actions-header"><strong>Ant Legion Universe · Quick actions</strong><button id="closeQuickActions" type="button">Close ×</button></div>
  <div class="quick-actions-grid">
@@ -54,7 +82,14 @@ main{max-width:1700px;margin:0 auto;padding:24px}.hero{display:grid;grid-templat
   <button type="button" data-quick-action="switch-monkey-emulator"><b>Switch Universe · Monkey Emulator</b><small>Open the emulator manager</small></button>
  </div><div id="quickActionsStatus" class="notice" role="status">Local commands are ready.</div>
 </section></div>
-<main>
+<div id="glassDialog" class="glass-dialog-overlay" aria-hidden="true">
+ <section class="glass-dialog-panel" role="dialog" aria-modal="true" aria-labelledby="glassDialogTitle">
+  <header class="glass-dialog-head"><div><small>OBSIDIAN GLASS · MONKEY MULTIPLAYER</small><h2 id="glassDialogTitle">Confirm action</h2></div><button type="button" class="glass-dialog-close" id="glassDialogClose" aria-label="Close dialog">×</button></header>
+  <form id="glassDialogForm"><div class="glass-dialog-body"><p id="glassDialogMessage"></p><label class="glass-dialog-input" id="glassDialogInputWrap">NAME / VALUE<input id="glassDialogInput" type="text" maxlength="100" autocomplete="off"></label></div>
+   <footer class="glass-dialog-actions"><button type="button" id="glassDialogCancel">Cancel</button><button type="submit" class="glass-primary" id="glassDialogConfirm">Continue</button></footer>
+  </form>
+ </section>
+</div><main>
  <section class="hero">
   <div class="hero-main"><span class="kicker">CYBER VIOLET · NEON CYAN</span><h2>One command deck.<br><em>Every Ant Legion nest.</em></h2><p>Manage isolated Android guests, open portrait controls, preserve instance data and extract Ant Legion from a connected local emulator. Native OS window controls remain available.</p></div>
   <div class="hero-side"><strong>ZERO FILE HUNTING</strong><p>Automatic host checks, local session bootstrap and guided Android-x86 provisioning. A bootable guest is only marked ready after Android and Ant Legion are independently verified.</p><button class="primary" id="autoSetup">1-Click Auto-Setup · QEMU + Android + Ant Legion</button><button id="newGroup">+ Add Instance Group</button></div>
@@ -92,6 +127,24 @@ main{max-width:1700px;margin:0 auto;padding:24px}.hero{display:grid;grid-templat
  let token='',instances=[],hostInstances=[],groups=['Mains','New Farms','Events'],busy=false;let autoManageTimer=null;
  const base=window.location.origin;
  function say(message,error){$('notice').textContent=message;$('notice').classList.toggle('error',!!error)}
+ function showGlassDialog(options){
+  const settings=Object.assign({title:'Confirm action',message:'',input:false,value:'',placeholder:'',confirmLabel:'Continue',cancelLabel:'Cancel',showCancel:true},options||{});
+  const overlay=$('glassDialog'),form=$('glassDialogForm'),field=$('glassDialogInput'),inputWrap=$('glassDialogInputWrap');
+  const confirmButton=$('glassDialogConfirm'),cancelButton=$('glassDialogCancel');
+  $('glassDialogTitle').textContent=settings.title;$('glassDialogMessage').textContent=settings.message;
+  inputWrap.hidden=!settings.input;field.value=settings.value||'';field.placeholder=settings.placeholder||'';field.required=!!settings.input;
+  confirmButton.textContent=settings.confirmLabel;cancelButton.textContent=settings.cancelLabel;cancelButton.hidden=!settings.showCancel;
+  overlay.classList.add('is-open');overlay.setAttribute('aria-hidden','false');
+  return new Promise(resolve=>{
+   let settled=false;
+   const finish=value=>{if(settled)return;settled=true;overlay.classList.remove('is-open');overlay.setAttribute('aria-hidden','true');form.onsubmit=null;cancelButton.onclick=null;$('glassDialogClose').onclick=null;overlay.onclick=null;document.removeEventListener('keydown',escapeHandler);resolve(value)};
+   const escapeHandler=event=>{if(event.key==='Escape'){event.preventDefault();finish(null)}};
+   form.onsubmit=event=>{event.preventDefault();const value=settings.input?field.value.trim():true;if(settings.input&&!value){field.focus();return}finish(value)};
+   cancelButton.onclick=()=>finish(null);$('glassDialogClose').onclick=()=>finish(null);overlay.onclick=event=>{if(event.target===overlay)finish(null)};
+   document.addEventListener('keydown',escapeHandler);
+   if(settings.input){field.focus();field.select()}else confirmButton.focus();
+  });
+ }
  function escapeHtml(value){return String(value==null?'':value).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]))}
  async function raw(path,options){
   const headers=new Headers(options&&options.headers||{});
@@ -205,29 +258,59 @@ main{max-width:1700px;margin:0 auto;padding:24px}.hero{display:grid;grid-templat
   catch(error){say(error.message,true)}
   finally{busy=false}
  }
- $('refresh').addEventListener('click',()=>action('Refreshing fleet',refresh));
+ 
+ $('ghostSetup').addEventListener('click',()=>$('autoSetup').click());
+ $('launchNest').addEventListener('click',async()=>{
+  const target=instances.find(item=>item.id&&!item.running);
+  if(!target){say('No stopped managed nest is available to launch. Create a nest or refresh the fleet first.',true);return}
+  if(!await showGlassDialog({title:'Launch Nest',message:'Start '+(target.name||target.id)+' and open its portrait player?',input:false,confirmLabel:'Launch nest'}))return;
+  action('Launching '+(target.name||target.id),async()=>{
+   await request('api/monkey-emulator/start',{instance_id:target.id,boot_timeout:300});
+   await request('api/monkey-emulator/open-player',{instance_id:target.id});
+  });
+ });
+ $('remoteRelay').addEventListener('click',async()=>{
+  try{
+   const status=await raw('api/remote/status',{method:'GET'});
+   const message=['Outbound agent: '+(status.enabled?'Enabled':'Disabled'),'Relay settings: '+(status.configured?'Complete':'Incomplete'),'Relay URL: '+(status.relay_url_configured?'Configured':'Not configured'),'Host identity/token: '+(status.host_id_configured&&status.host_token_configured?'Configured':'Incomplete'),'Operator login: '+(status.operator_login_configured?'Configured':'Not configured'),'Connected hosts: '+Number(status.connected_hosts||0)+' / '+Number(status.configured_hosts||0),'',status.deployment_note||'A reachable HTTPS/WSS relay and separately provisioned credentials are required.'].join('\n');
+   await showGlassDialog({title:'Remote Relay Status',message,input:false,confirmLabel:'Close',showCancel:false});
+  }catch(error){say('Remote Relay status unavailable: '+error.message,true)}
+ });
+ $('selfHealing').addEventListener('click',async()=>{
+  try{
+   const audit=await raw('api/self-healing/audit?limit=5',{method:'GET'});
+   const records=Array.isArray(audit.records)?audit.records:[];
+   const recent=records.length?records.map(item=>(item.success?'OK':'CHECK')+' · '+(item.serial||'unknown')+' · '+(item.action||'probe')+' · '+(item.timestamp||'')).join('\n'):'No ADB recovery audit records yet.';
+   const serial=await showGlassDialog({title:'Self-Healing · Targeted ADB Recovery',message:'Recent recovery history:\n'+recent+'\n\nEnter one exact ADB serial or loopback host:port. Recovery never restarts the global ADB server or changes host keys.',input:true,placeholder:'127.0.0.1:5555',confirmLabel:'Review repair'});
+   if(!serial)return;
+   if(!await showGlassDialog({title:'Approve safe recovery',message:'Run the allowlisted ADB recovery probe for '+serial+'? Only this target is checked; unsafe or unauthorized cases are reported for manual action.',input:false,confirmLabel:'Run targeted repair'}))return;
+   const result=await request('api/self-healing/adb',{serial});
+   say((result.success?'Self-Healing verified: ':'Self-Healing needs attention: ')+(result.message||result.action||'Audit recorded.'));
+  }catch(error){say('Self-Healing could not run: '+error.message,true)}
+ });
+$('refresh').addEventListener('click',()=>action('Refreshing fleet',refresh));
  $('discover').addEventListener('click',()=>action('Discovering and linking host emulators',async()=>{
   const result=await discoverHost();
   say('Host discovery complete · '+result.discovered+' devices linked ('+result.running+' running, '+result.stopped+' stopped). Third-party hosts remain read-only here.');
  }));
- $('startAll').addEventListener('click',()=>{
+ $('startAll').addEventListener('click',async()=>{
   const targets=[
    ...instances.filter(item=>!item.running).map(item=>({...item,_target:'qemu'})),
    ...hostInstances.filter(item=>String(item.provider||'')==='LDPlayer'&&item.status==='online'&&!item.bot_enabled).map(item=>({...item,_target:'ldplayer'}))
   ];
   if(!targets.length){say('No stopped managed QEMU guests or eligible online LDPlayer farm queues were found.');return}
-  if(!window.confirm('Start '+targets.length+' eligible local managed farm target(s)? Two actions will run at a time.'))return;
+  if(!await showGlassDialog({title:'Start all eligible farms',message:'Start '+targets.length+' eligible managed target(s)? Two actions will run at a time.',input:false,confirmLabel:'Start farms'}))return;
   action('Starting all eligible farms',()=>runBatch('Start All Farms',targets,item=>item._target==='qemu'
    ?request('api/monkey-emulator/start',{instance_id:item.id,boot_timeout:300})
    :request('api/instances/'+encodeURIComponent(item.id)+'/start-bot',undefined,'POST')));
  });
- $('stopAll').addEventListener('click',()=>{
+ $('stopAll').addEventListener('click',async()=>{
   const targets=[
    ...instances.filter(item=>item.running).map(item=>({...item,_target:'qemu'})),
    ...hostInstances.filter(item=>String(item.provider||'')==='LDPlayer'&&item.status==='online'&&item.bot_enabled).map(item=>({...item,_target:'ldplayer'}))
   ];
   if(!targets.length){say('No running managed nests or active LDPlayer farm queues were found.');return}
-  if(!window.confirm('Stop All on '+targets.length+' eligible managed target(s)? External emulator windows will remain open.'))return;
+  if(!await showGlassDialog({title:'Stop all managed farms',message:'Stop '+targets.length+' eligible managed target(s)? External emulator windows will remain open.',input:false,confirmLabel:'Stop managed farms'}))return;
   action('Stopping all eligible farms',()=>runBatch('Stop All',targets,item=>item._target==='qemu'
    ?request('api/monkey-emulator/stop',{instance_id:item.id})
    :request('api/instances/'+encodeURIComponent(item.id)+'/stop-bot',undefined,'POST')));
@@ -292,8 +375,8 @@ main{max-width:1700px;margin:0 auto;padding:24px}.hero{display:grid;grid-templat
    if(urls[actionName]){window.open(urls[actionName],'_blank','noopener,noreferrer');status.textContent='Opened '+actionName.replace('switch-','')+'.'}
   }catch(error){status.textContent=error.message||'Quick Action failed.'}
  });
- $('create').addEventListener('click',()=>{const name=prompt('New Ant Legion nest name:');if(!name||!name.trim())return;const used=new Set(instances.map(x=>Number(x.adb_port)).filter(Number.isFinite));let port=5555;while(used.has(port)&&port<65535)port++;action('Creating '+name.trim(),()=>request('api/monkey-emulator/create',{name:name.trim(),adb_port:port,display:'auto'}))});
- $('newGroup').addEventListener('click',()=>{const name=prompt('New instance group name:');if(name&&name.trim())action('Creating group',()=>request('api/monkey-emulator/groups',{name:name.trim()}))});
+ $('create').addEventListener('click',async()=>{const name=await showGlassDialog({title:'Create Ant Legion nest',message:'Choose a unique name for this managed Android guest.',input:true,placeholder:'Nest name',confirmLabel:'Create nest'});if(!name)return;const used=new Set(instances.map(x=>Number(x.adb_port)).filter(Number.isFinite));let port=5555;while(used.has(port)&&port<65535)port++;action('Creating '+name.trim(),()=>request('api/monkey-emulator/create',{name:name.trim(),adb_port:port,display:'auto'}))});
+ $('newGroup').addEventListener('click',async()=>{const name=await showGlassDialog({title:'Create instance group',message:'Give this group a clear name for organizing your nests.',input:true,placeholder:'Group name',confirmLabel:'Create group'});if(name)action('Creating group',()=>request('api/monkey-emulator/groups',{name:name.trim()}))});
  $('extract').addEventListener('click',()=>action('Extracting Ant Legion from local ADB',()=>request('api/monkey-emulator/extract-local-apk',{install:true})));
  $('autoSetup').addEventListener('click',()=>action('Running automatic host and Android setup',async()=>{
   const finalize=$('autoSetup').dataset.finalize==='true';
@@ -353,7 +436,7 @@ main{max-width:1700px;margin:0 auto;padding:24px}.hero{display:grid;grid-templat
    if(actionName==='stop')return request('api/monkey-emulator/stop',{instance_id:id});
    if(actionName==='start-bot')return request('api/instances/'+encodeURIComponent(id)+'/start-bot',undefined,'POST');
    if(actionName==='stop-bot')return request('api/instances/'+encodeURIComponent(id)+'/stop-bot',undefined,'POST');
-   if(actionName==='clone'){const name=prompt('Name for cloned nest:',entry.name+' Clone');if(!name)return;const used=new Set(instances.map(x=>Number(x.adb_port)).filter(Number.isFinite));let port=5555;while(used.has(port)&&port<65535)port++;return request('api/monkey-emulator/clone',{instance_id:id,name:name.trim(),adb_port:port})}
+   if(actionName==='clone'){const name=await showGlassDialog({title:'Clone managed nest',message:'Choose a name for the new linked-overlay clone.',input:true,value:entry.name+' Clone',placeholder:'Clone name',confirmLabel:'Clone nest'});if(!name)return;const used=new Set(instances.map(x=>Number(x.adb_port)).filter(Number.isFinite));let port=5555;while(used.has(port)&&port<65535)port++;return request('api/monkey-emulator/clone',{instance_id:id,name:name.trim(),adb_port:port})}
   });
  });
  // Auto-Manage's server-side updater runs independently of this window. While

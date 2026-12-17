@@ -679,7 +679,7 @@ def _latest_git_commits() -> list[dict[str, str]]:
     try:
         result = subprocess.run(
             [
-                "git", "log", "-n", "5", "--date=short",
+                "git", "log", "-n", "10", "--date=short",
                 "--pretty=format:%h|%ad|%s",
             ],
             cwd=root,
@@ -696,7 +696,7 @@ def _latest_git_commits() -> list[dict[str, str]]:
     if result.returncode != 0:
         return []
     commits: list[dict[str, str]] = []
-    for line in result.stdout.splitlines()[:5]:
+    for line in result.stdout.splitlines()[:10]:
         commit_hash, separator, remainder = line.partition("|")
         date, date_separator, subject = remainder.partition("|")
         if not separator or not date_separator or not commit_hash.strip():
@@ -711,10 +711,11 @@ def _latest_git_commits() -> list[dict[str, str]]:
 
 @app.get('/api/release-notes')
 def release_notes():
-    """Serve curated release cards together with the five newest local Git commits."""
+    """Serve curated release cards together with the ten newest local Git commits."""
     return {
         "cards": _release_note_cards(),
         "commits": _latest_git_commits(),
+        "commit_limit": 10,
     }
 
 

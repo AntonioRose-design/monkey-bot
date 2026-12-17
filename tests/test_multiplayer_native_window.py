@@ -69,8 +69,11 @@ class MonkeyMultiPlayerNativeWindowTests(unittest.TestCase):
         ):
             self.assertIn(value, page)
         self.assertIn("Math.min(2,targets.length)", page)
-        self.assertIn("window.confirm('Stop All on '", page)
-        self.assertIn("window.confirm('Start '", page)
+        self.assertIn("showGlassDialog({title:'Stop all managed farms'", page)
+        self.assertIn("showGlassDialog({title:'Start all eligible farms'", page)
+        self.assertIn('id="glassDialog"', page)
+        self.assertNotIn("window.confirm(", page)
+        self.assertNotIn("window.prompt(", page)
         self.assertIn("external emulators are never batch-started or stopped here", page)
         self.assertIn("api/monkey-emulator/start", page)
         self.assertIn("api/monkey-emulator/stop", page)

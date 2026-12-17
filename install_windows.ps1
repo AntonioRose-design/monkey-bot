@@ -17,11 +17,21 @@ if ($LASTEXITCODE -ne 0) { throw 'Could not install Pillow for icon generation.'
 & $python (Join-Path $root 'scripts\generate_universe_icons.py')
 if ($LASTEXITCODE -ne 0) { throw 'The four-Universe icon generator failed.' }
 $iconRoot = Join-Path $root 'assets\icons'
+# Keep the four generated universe icon assets available to each app surface,
+# but only the three supported desktop launchers are materialized below.
+foreach ($iconName in @('ant_legion_universe', 'monkeybot_desktop', 'monkey_multiplayer', 'monkey_emulator')) {
+    # The legacy emulator icon remains an asset for the in-app Universe selector only.
+    $legacyEmulatorIcon = Join-Path $iconRoot 'monkey_emulator.ico'
+    $legacyEmulatorPng = Join-Path $iconRoot 'monkey_emulator.png'
+    foreach ($extension in @('.png', '.ico')) {
+        $iconPath = Join-Path $iconRoot ($iconName + $extension)
+        if (-not (Test-Path $iconPath)) { throw "Missing generated icon: $iconPath" }
+    }
+}
 $apps = @(
     @{ Name = 'Ant Legion Universe'; Args = '-m app.universe_desktop_launcher'; Icon = (Join-Path $iconRoot 'ant_legion_universe.ico'); Description = 'Ant Legion Universe — all four Universes, one Legion' },
     @{ Name = 'MonkeyBot Desktop'; Args = '-m app.desktop_launcher'; Icon = (Join-Path $iconRoot 'monkeybot_desktop.ico'); Description = 'MonkeyBot Desktop — local automation and Vision Intelligence 5.0' },
-    @{ Name = 'Monkey MultiPlayer'; Args = '-m app.multiplayer_launcher --icon monkey_multiplayer'; Icon = (Join-Path $iconRoot 'monkey_multiplayer.ico'); Description = 'Monkey MultiPlayer — Ant Legion Android instance manager' },
-    @{ Name = 'Monkey Emulator'; Args = '-m app.multiplayer_launcher --url http://localhost:8000/?view=multiplayer --icon monkey_emulator'; Icon = (Join-Path $iconRoot 'monkey_emulator.ico'); Description = 'Monkey Emulator — Android guest and ADB fleet control' }
+    @{ Name = 'Monkey MultiPlayer'; Args = '-m app.multiplayer_launcher --icon monkey_multiplayer'; Icon = (Join-Path $iconRoot 'monkey_multiplayer.ico'); Description = 'Monkey MultiPlayer — Ant Legion Android instance manager' }
 )
 foreach ($app in $apps) {
     if (-not (Test-Path $app.Icon)) { throw "Missing generated icon: $($app.Icon)" }
@@ -30,6 +40,16 @@ $desktop = [Environment]::GetFolderPath('Desktop')
 $programs = [Environment]::GetFolderPath('Programs')
 $startFolder = Join-Path $programs 'Ant Legion Universe'
 New-Item -ItemType Directory -Force -Path $desktop,$startFolder | Out-Null
+# Remove the retired duplicate launcher from previous installs before creating the three supported shortcuts.
+$legacyShortcuts = @(
+    (Join-Path $desktop 'Monkey Emulator.lnk'),
+    (Join-Path $startFolder 'Monkey Emulator.lnk')
+)
+foreach ($legacyPath in $legacyShortcuts) {
+    if (Test-Path -LiteralPath $legacyPath) {
+        Remove-Item -LiteralPath $legacyPath -Force
+    }
+}
 $shell = New-Object -ComObject WScript.Shell
 
 function New-ProductShortcut([string]$directory, [hashtable]$app) {

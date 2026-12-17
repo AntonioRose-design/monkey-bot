@@ -50,6 +50,28 @@ class RemoteGatewayAuthTests(unittest.TestCase):
                 await remote_gateway.hub.to_host("offline", {"command": "shell", "args": ["id"]})
         asyncio.run(check())
 
+    def test_public_relay_status_reports_readiness_without_returning_secrets(self):
+        with patch.dict(os.environ, {
+            "MONKEY_BOT_REMOTE_AGENT_ENABLED": "1",
+            "MONKEY_BOT_REMOTE_GATEWAY_URL": "wss://relay.example.test/private",
+            "MONKEY_BOT_REMOTE_HOST_ID": "host-01",
+            "MONKEY_BOT_REMOTE_HOST_TOKEN": "z" * 40,
+            "MONKEY_BOT_REMOTE_OPERATOR_TOKEN": "o" * 40,
+            "MONKEY_BOT_REMOTE_PIN_HASH": "private-pin-hash",
+            "MONKEY_BOT_REMOTE_HOST_TOKENS": json.dumps({"host-01": "h" * 40}),
+        }):
+            status = remote_gateway.public_relay_status()
+        self.assertTrue(status["enabled"])
+        self.assertTrue(status["configured"])
+        self.assertTrue(status["relay_url_configured"])
+        self.assertTrue(status["host_id_configured"])
+        self.assertTrue(status["host_token_configured"])
+        self.assertTrue(status["operator_login_configured"])
+        self.assertEqual(status["configured_hosts"], 1)
+        rendered = json.dumps(status)
+        for secret in ("wss://", "private", "z" * 40, "o" * 40, "h" * 40):
+            self.assertNotIn(secret, rendered)
+
     def test_remote_agent_rejects_non_tls_relay_url(self):
         with self.assertRaisesRegex(ValueError, "wss://"):
             remote_gateway.RemoteGatewayAgent(

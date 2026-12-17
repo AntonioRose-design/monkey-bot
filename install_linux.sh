@@ -44,6 +44,12 @@ if command -v gtk-update-icon-cache >/dev/null 2>&1; then
   gtk-update-icon-cache -f "$ICON_THEME" >/dev/null 2>&1 || true
 fi
 
+# Remove the legacy duplicate desktop launcher from both application menus and Desktop.
+rm -f "$APP_DIR/monkey-emulator.desktop" \
+  "$APP_DIR/Monkey Emulator.desktop" \
+  "$DESKTOP_DIR/Monkey Emulator.desktop" \
+  "$DESKTOP_DIR/monkey-emulator.desktop"
+
 write_desktop_entry() {
   local file="$1" name="$2" comment="$3" module="$4" icon="$5" extra_args="\${6:-}"
   local target="$APP_DIR/$file"
@@ -73,11 +79,9 @@ write_desktop_entry "monkeybot-desktop.desktop" "MonkeyBot Desktop" "Local Ant L
   "app.linux_desktop_launcher" "monkeybot_desktop"
 write_desktop_entry "monkey-multiplayer.desktop" "Monkey MultiPlayer" "Manage Ant Legion Android instances and farm queues" \
   "app.multiplayer_launcher" "monkey_multiplayer" "--icon monkey_multiplayer"
-write_desktop_entry "monkey-emulator.desktop" "Monkey Emulator" "Android guest and ADB fleet control" \
-  "app.multiplayer_launcher" "monkey_emulator" "--url http://localhost:8000/?view=multiplayer --icon monkey_emulator"
 
 if command -v desktop-file-validate >/dev/null 2>&1; then
-  for file in "$APP_DIR/ant-legion-universe.desktop" "$APP_DIR/monkeybot-desktop.desktop" "$APP_DIR/monkey-multiplayer.desktop" "$APP_DIR/monkey-emulator.desktop"; do
+  for file in "$APP_DIR/ant-legion-universe.desktop" "$APP_DIR/monkeybot-desktop.desktop" "$APP_DIR/monkey-multiplayer.desktop"; do
     desktop-file-validate "$file"
   done
 fi
@@ -87,6 +91,6 @@ fi
 
 echo
 echo "Ant Legion Universe desktop setup complete."
-echo "Desktop and Applications shortcuts regenerated for all four Universes."
+echo "Desktop and Applications shortcuts regenerated: Ant Legion Universe, MonkeyBot Desktop and Monkey MultiPlayer. Legacy Monkey Emulator duplicates removed."
 echo "ADB: $(command -v adb || true)"
 echo "Tesseract: $(command -v tesseract || true)"
