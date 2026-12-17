@@ -24,7 +24,7 @@ from .runtime_worker import enqueue_due_tasks, start_direct_runtime, stop_direct
 from .automation import safe_execution_rules
 from .watchdog import start_watchdog, stop_watchdog
 from .character_switcher import CharacterSwitcher
-from .resource_capacity import MAX_REQUESTED_CONCURRENCY, plan_rotation_capacity
+from .resource_capacity import plan_rotation_capacity
 
 
 def _parse_time(value: str | None) -> datetime | None:
@@ -63,10 +63,8 @@ class RotationScheduler:
         unique = list(dict.fromkeys(str(value) for value in instance_ids if str(value).strip()))
         if not unique:
             raise ValueError("Select at least one LDPlayer instance for the rotation queue.")
-        if type(max_concurrent_slots) is not int or not 1 <= max_concurrent_slots <= MAX_REQUESTED_CONCURRENCY:
-            raise ValueError(f"Requested concurrent slots must be between 1 and {MAX_REQUESTED_CONCURRENCY}.")
-        if len(unique) > 5000:
-            raise ValueError("A rotation queue can contain up to 5,000 selected slots.")
+        if type(max_concurrent_slots) is not int or max_concurrent_slots < 1:
+            raise ValueError("Requested concurrent slots must be a positive whole number.")
         try:
             capacity_plan = plan_rotation_capacity(max_concurrent_slots)
         except RuntimeError as exc:

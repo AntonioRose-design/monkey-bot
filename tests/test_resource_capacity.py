@@ -1,10 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-from app.resource_capacity import (
-    MAX_REQUESTED_CONCURRENCY,
-    plan_rotation_capacity,
-)
+from app.resource_capacity import plan_rotation_capacity
 
 
 class RotationCapacityTests(unittest.TestCase):
@@ -35,6 +32,18 @@ class RotationCapacityTests(unittest.TestCase):
         self.assertFalse(plan["admitted"])
         self.assertIn("memory", plan["limited_by"])
 
+    def test_very_large_request_is_admitted_only_to_current_host_capacity(self):
+        plan = plan_rotation_capacity(10**12, {
+            "logical_cpus": 64,
+            "available_memory_mb": 128_000,
+        })
+        self.assertEqual(plan["requested_concurrency"], 10**12)
+        self.assertEqual(plan["cpu_capacity"], 32)
+        self.assertEqual(plan["memory_capacity"], 82)
+        self.assertEqual(plan["effective_concurrency"], 32)
+        self.assertIn("cpu", plan["limited_by"])
+        self.assertIn("memory", plan["limited_by"])
+
     def test_memory_and_cpu_budgets_recalculate_from_fresh_snapshots(self):
         first = plan_rotation_capacity(20, {
             "logical_cpus": 32,
@@ -46,8 +55,8 @@ class RotationCapacityTests(unittest.TestCase):
         })
         self.assertGreater(first["effective_concurrency"], second["effective_concurrency"])
 
-    def test_requested_concurrency_has_a_guardrail(self):
-        for invalid in (0, -1, MAX_REQUESTED_CONCURRENCY + 1, True, "12"):
+    def test_requested_concurrency_is_unbounded_but_must_be_positive_integer(self):
+        for invalid in (0, -1, True, "12"):
             with self.subTest(invalid=invalid):
                 with self.assertRaises(ValueError):
                     plan_rotation_capacity(invalid, {

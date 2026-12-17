@@ -9,7 +9,7 @@ support that statement. A roadmap item is not a production capability.
 | Pillar | Current verified foundation | Remaining work / boundary |
 | --- | --- | --- |
 | Stored emulator profiles | Monkey Emulator keeps profiles in a local SQLite catalog; the existing suite exercises 501 saved entries. | Account/instance storage is still subject to database, disk and operator capacity. |
-| Active fleet scaling | MonkeyBot now accepts a larger queued fleet and admits active slots using fresh CPU/RAM capacity estimates. | Direct rotation remains Windows Desktop + LDPlayer only. It is not a promise of 500 simultaneous guests on ordinary hardware. |
+| Active fleet scaling | MonkeyBot accepts uncapped requested queue counts and selected IDs, validates selections in batches of 500, and admits active slots using fresh CPU/RAM capacity estimates. | Direct rotation remains Windows Desktop + LDPlayer only. Queue payload, process memory, database, CPU, RAM and I/O are finite; there is no promise of unlimited simultaneous guests. |
 | Subscription tiers | No production entitlement issuer, payment processor, signed public-key license distribution or billing UI is currently connected. | Add a server-issued entitlement contract, secure issuer/webhook, revocation and renewal tests before selling tiers. |
 | Per-nest VPN | MonkeyBot has a host-level direct/sticky-proxy network guard. | Per-instance WireGuard namespaces/WFP routing, DNS controls and a real gateway are not yet integrated. Do not treat host proxy verification as per-nest isolation. |
 | Remote access | MonkeyBot's local API is bound to loopback by its desktop launch path and uses authenticated sessions. AccountMaster is an installable PWA. | No production remote relay, iOS/Android live-stream channel or 2FA-backed remote action gateway is included. Keep the host API private. |
@@ -22,11 +22,12 @@ support that statement. A roadmap item is not a production capability.
 
 ## Fleet admission model
 
-MonkeyBot distinguishes **queued** instances from **active** instances. The
-operator may select up to 5,000 queue entries, while active concurrency is
-recomputed from the host's available memory and logical CPU count. Defaults
-reserve 2 GiB for the host, budget 1.5 GiB per guest and one slot per two
-logical CPUs. Operators can tune the estimates with:
+MonkeyBot distinguishes **queued** instances from **active** instances. The API and scheduler no longer impose fixed 500-slot request or
+5,000-entry selection ceilings. The selected queue is validated in SQLite
+batches of 500, while active concurrency is recomputed from the host's
+available memory and logical CPU count. Defaults reserve 2 GiB for the host,
+budget 1.5 GiB per guest and one slot per two logical CPUs. Operators can tune
+the estimates with:
 
 - `MONKEY_BOT_ROTATION_RESERVED_MEMORY_MB`
 - `MONKEY_BOT_ROTATION_SLOT_MEMORY_MB`
@@ -35,8 +36,10 @@ logical CPUs. Operators can tune the estimates with:
 These are conservative admission estimates, not hardware guarantees. The
 scheduler does not terminate already-running guests solely because a later
 telemetry sample lowers the admission budget; it stops admitting new guests
-until capacity becomes available. The API and UI report the requested and
-effective concurrency separately.
+until capacity becomes available. The API and UI report requested and resource-admitted concurrency separately.
+Queue size remains constrained by available process memory, request size,
+database storage and operator capacity; removing a fixed product ceiling does
+not create unlimited physical resources.
 
 ## Security and release gates
 

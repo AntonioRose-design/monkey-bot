@@ -9,7 +9,6 @@ import os
 from pathlib import Path
 from typing import Any
 
-MAX_REQUESTED_CONCURRENCY = 500
 DEFAULT_RESERVED_MEMORY_MB = 2048
 DEFAULT_MEMORY_PER_SLOT_MB = 1536
 DEFAULT_CPU_DIVISOR = 2
@@ -63,8 +62,8 @@ def plan_rotation_capacity(
     for their emulator profile using environment variables. The selected
     queue can be much larger than the active pool; excess slots stay queued.
     """
-    if type(requested) is not int or not 1 <= requested <= MAX_REQUESTED_CONCURRENCY:
-        raise ValueError(f"Requested concurrency must be between 1 and {MAX_REQUESTED_CONCURRENCY}.")
+    if type(requested) is not int or requested < 1:
+        raise ValueError("Requested concurrency must be a positive whole number.")
     snapshot = resources if resources is not None else host_resources()
     try:
         cpus = int(snapshot.get("logical_cpus") or 0)
@@ -79,7 +78,7 @@ def plan_rotation_capacity(
     cpu_divisor = _positive_setting("MONKEY_BOT_ROTATION_CPU_DIVISOR", DEFAULT_CPU_DIVISOR, maximum=64)
     cpu_budget = max(1, cpus // cpu_divisor)
     memory_budget = max(0, (available - reserved) // per_slot)
-    effective = min(requested, MAX_REQUESTED_CONCURRENCY, cpu_budget, memory_budget)
+    effective = min(requested, cpu_budget, memory_budget)
     limits = []
     if cpu_budget < requested:
         limits.append("cpu")

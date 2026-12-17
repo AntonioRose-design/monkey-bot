@@ -495,7 +495,7 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
     <div class="panel-body">
      <div class="selected-bar"><span class="small">Select emulator instances; the LDPlayer queue admits active slots using live host resources</span><span class="tag goldtag">HOST-AWARE CAPACITY</span></div>
      <div class="rotation-controls">
-      <label class="slot-stepper"><span>Requested Concurrent Slots (1–500 · host-limited)</span><input id="maxConcurrentSlots" type="number" min="1" max="500" step="1" value="3"></label>
+      <label class="slot-stepper"><span>Requested Concurrent Slots (resource-admitted by host)</span><input id="maxConcurrentSlots" type="number" min="1" step="1" value="3"></label>
       <button class="primary" id="startRotation">Start Rotation Queue</button>
       <button id="pauseRotation">Pause Rotation</button>
       <button class="ghost" id="stopRotation">Stop Rotation</button>
@@ -2170,7 +2170,7 @@ async function startRotation(){
  });
  const max=Number(byId('maxConcurrentSlots').value);
  if(!ids.length){toast('Check one or more LDPlayer instances before starting rotation.');return}
- if(!Number.isInteger(max)||max<1||max>500){toast('Requested concurrency must be a whole number from 1 to 500; the host will admit only what its current resources support.');return}
+ if(!Number.isSafeInteger(max)||max<1){toast('Requested concurrency must be a positive whole number. The host will admit only what its current resources support.');return}
  try{rotationStatus=await api('/api/rotation/start',{method:'POST',body:JSON.stringify({instance_ids:ids,max_concurrent_slots:max})});await refreshRotationStatus();toast('Rotation queue started for '+ids.length+' LDPlayer slot(s).')}
  catch(error){toast('Rotation could not start: '+error.message)}
 }

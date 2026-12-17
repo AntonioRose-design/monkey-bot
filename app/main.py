@@ -542,8 +542,8 @@ class HarvesterStart(BaseModel):
 
 
 class RotationStart(BaseModel):
-    instance_ids: list[str] = Field(min_length=1, max_length=5000)
-    max_concurrent_slots: int = Field(default=3, ge=1, le=500)
+    instance_ids: list[str] = Field(min_length=1)
+    max_concurrent_slots: int = Field(default=3, ge=1, strict=True)
 
 
 class RotationPause(BaseModel):
@@ -2179,21 +2179,34 @@ def stop_emulator(instance_id: str):
 
 @app.post('/api/rotation/start')
 def start_rotation(payload: RotationStart):
+    # De-duplicate once, then validate in bounded SQLite batches. There is no
+    # arbitrary queue-count ceiling; actual active workers remain resource-admitted.
+    instance_ids = list(dict.fromkeys(
+        str(value).strip() for value in payload.instance_ids if str(value).strip()
+    ))
+    if not instance_ids:
+        raise HTTPException(422, "Select at least one LDPlayer instance for the rotation queue.")
+
+    found = {}
     with connect() as db:
-        for instance_id in payload.instance_ids:
-            row = db.execute(
-                "SELECT id,emulator_engine FROM android_instances WHERE id=?",
-                (instance_id,),
-            ).fetchone()
-            if not row:
-                raise HTTPException(404, f"Android emulator instance {instance_id} was not found.")
-            if row['emulator_engine'] != 'LDPlayer':
-                raise HTTPException(
-                    409,
-                    "Unattended rotation currently supports LDPlayer slots only.",
-                )
+        for offset in range(0, len(instance_ids), 500):
+            chunk = instance_ids[offset:offset + 500]
+            placeholders = ",".join("?" for _ in chunk)
+            rows = db.execute(
+                f"SELECT id,emulator_engine FROM android_instances WHERE id IN ({placeholders})",
+                chunk,
+            ).fetchall()
+            found.update({row["id"]: row for row in rows})
+
+    missing = [item for item in instance_ids if item not in found]
+    if missing:
+        raise HTTPException(404, f"Android emulator instance {missing[0]} was not found.")
+    invalid = [item for item in instance_ids if found[item]["emulator_engine"] != "LDPlayer"]
+    if invalid:
+        raise HTTPException(409, "Unattended rotation currently supports LDPlayer slots only.")
+
     try:
-        return rotation_scheduler.start(payload.instance_ids, payload.max_concurrent_slots)
+        return rotation_scheduler.start(instance_ids, payload.max_concurrent_slots)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     except RuntimeError as exc:
