@@ -695,21 +695,64 @@ def execute_allowlisted_fleet_command(command: str) -> dict[str, Any]:
             results.append({"managed_runtime_id": instance_id, "result": started})
         except Exception as exc:
             results.append({"managed_runtime_id": instance_id, "error": type(exc).__name__})
+    from .resource_capacity import host_resources, plan_rotation_capacity
     from .database import connect
     from .main import start_instance_bot
+    running_count = sum(1 for item in managed_rows if item.get("running"))
+    candidates = [item for item in managed_rows if not item.get("running")]
+    results = []
+    started_ids: list[str] = []
+    deferred_ids: list[str] = []
+    host_snapshot = host_resources()
+    if candidates:
+        try:
+            plan = plan_rotation_capacity(max(1, len(candidates)), host_snapshot)
+            safe_to_start = max(0, min(
+                int(plan["memory_capacity"]),
+                int(plan["cpu_capacity"]) - running_count,
+            ))
+        except (RuntimeError, ValueError, TypeError):
+            safe_to_start = 0
+            plan = {"admitted": False, "reason": "CPU/RAM telemetry unavailable"}
+        for item in candidates:
+            instance_id = str(item["id"])
+            if len(started_ids) >= safe_to_start:
+                deferred_ids.append(instance_id)
+                continue
+            try:
+                # Re-sample before each launch so a long boot does not cause a
+                # stale one-time admission decision to start a whole fleet.
+                fresh = host_resources()
+                fresh_plan = plan_rotation_capacity(1, fresh)
+                if int(fresh_plan["effective_concurrency"]) < 1:
+                    deferred_ids.append(instance_id)
+                    continue
+                from .monkey_emulator_manager import run_cli
+                started = run_cli("start", instance_id, "--boot-timeout", "300", timeout=480)
+                results.append({"managed_runtime_id": instance_id, "result": started})
+                started_ids.append(instance_id)
+            except Exception as exc:
+                results.append({"managed_runtime_id": instance_id, "error": type(exc).__name__})
+                deferred_ids.append(instance_id)
     with connect() as db:
         rows = db.execute(
             "SELECT id FROM android_instances WHERE status='online' "
             "AND (provider IS NULL OR provider NOT LIKE '%(retired)') ORDER BY name"
         ).fetchall()
+    # Existing worker schedulers keep their own CPU/RAM admission controls.
+    # This endpoint only starts a conservative QEMU batch and reports the rest.
     for row in rows:
         instance_id = str(row["id"])
         try:
             results.append({"instance_id": instance_id, "result": start_instance_bot(instance_id)})
         except Exception as exc:
             results.append({"instance_id": instance_id, "error": type(exc).__name__})
-    return {"success": True, "command": command, "results": results,
-            "managed_runtime_count": len(managed_ids), "inventory_error": inventory_error}
+    return {
+        "success": True, "command": command, "results": results,
+        "managed_runtime_count": len(managed_ids), "inventory_error": inventory_error,
+        "managed_qemu_started": started_ids, "managed_qemu_deferred": deferred_ids,
+        "host_capacity_snapshot": host_snapshot,
+    }
 
 
 def configured_remote_agent() -> RemoteGatewayAgent | None:
