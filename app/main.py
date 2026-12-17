@@ -679,7 +679,7 @@ def _latest_git_commits() -> list[dict[str, str]]:
     try:
         result = subprocess.run(
             [
-                "git", "log", "-n", "5", "--date=short",
+                "git", "log", "-n", "10", "--date=short",
                 "--pretty=format:%h|%ad|%s",
             ],
             cwd=root,
