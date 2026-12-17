@@ -22,10 +22,15 @@
       ]
     },
     {
-      "category": "IN REVIEW / ANDROID-X86 FIRST BOOT",
-      "title": "AUTO_INSTALL=0 — Isolated Android-x86 9.0-r2 Installation",
-      "description": "Emulator PR #20 now extracts the verified ISO kernel/initrd and runs the unattended installer against base-android-antlegion.qcow2 as QEMU disk index 0. That QCOW2 is the only writable disk; the ISO is a read-only CD-ROM and no host disk is exposed. The installed marker is withheld until Android boot and authenticated ADB pass. This remains under review pending private CI and a real disposable-host install/ADB smoke test.",
-      "date": "Dec 16"
+      "category": "MONKEY EMULATOR / GHOST RUNTIME",
+      "title": "Monkey Emulator Ghost Runtime & Unattended Android-x86",
+      "description": "Monkey Emulator PR #20 ships the isolated AUTO_INSTALL=0 Android-x86 installation flow: only the managed QCOW2 is writable, the ISO remains read-only, and installation is marked complete only after Android boot and authenticated ADB verification. PR #25 adds bounded Ghost QMP framebuffer/checkpoint controls, linked QCOW2 overlays and the opt-in host resource governor.",
+      "date": "Dec 17",
+      "status": "shipped",
+      "pull_requests": [
+        20,
+        25
+      ]
     },
     {
       "category": "ACCOUNTMASTER / REMOTE FLEET COMMAND",
