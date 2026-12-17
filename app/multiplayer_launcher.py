@@ -25,6 +25,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 from typing import Any
 
 from app import monkey_emulator_manager as manager
+from app.process_utils import popen_hidden, run_hidden
 
 try:
     from PIL import Image, ImageTk
@@ -72,7 +73,7 @@ def _adb_path() -> str:
 
 
 def _adb(serial: str, *args: str, timeout: int = 10) -> subprocess.CompletedProcess:
-    return subprocess.run(
+    return run_hidden(
         [_adb_path(), "-s", serial, *args],
         capture_output=True, text=True, encoding="utf-8", errors="replace",
         timeout=timeout, check=False,
@@ -651,7 +652,7 @@ class MonkeyMultiPlayer:
         module = "app.desktop_launcher" if os.name == "nt" else "app.linux_desktop_launcher"
         root = Path(__file__).resolve().parents[1]
         try:
-            subprocess.Popen(
+            popen_hidden(
                 [sys.executable, "-m", module],
                 cwd=str(root),
                 stdin=subprocess.DEVNULL,
@@ -761,7 +762,7 @@ class PortraitWindow:
     def _capture(self):
         try:
             # Capture binary PNG bytes without text decoding.
-            done = subprocess.run([_adb_path(), "-s", self.serial, "exec-out", "screencap", "-p"],
+            done = run_hidden([_adb_path(), "-s", self.serial, "exec-out", "screencap", "-p"],
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=8, check=False)
             if done.returncode:
                 raise RuntimeError(done.stderr.decode("utf-8", "replace")[-200:])
@@ -839,7 +840,7 @@ class PortraitWindow:
         if target:
             try:
                 _adb(self.serial, "shell", "screencap", "-p", "/sdcard/monkey-screen.png")
-                done = subprocess.run([_adb_path(), "-s", self.serial, "pull", "/sdcard/monkey-screen.png", target],
+                done = run_hidden([_adb_path(), "-s", self.serial, "pull", "/sdcard/monkey-screen.png", target],
                                       capture_output=True, text=True, timeout=20, check=False)
                 if done.returncode:
                     raise RuntimeError(done.stderr or "Screenshot pull failed.")
@@ -940,7 +941,7 @@ def _ensure_local_api():
         "--log-level", "warning", "--no-access-log",
     ]
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
-    process = subprocess.Popen(
+    process = popen_hidden(
         command, cwd=str(root), env=env, stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         close_fds=(os.name != "nt"), creationflags=creationflags,
