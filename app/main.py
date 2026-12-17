@@ -1397,7 +1397,7 @@ def monkey_emulator_open_player(payload: dict[str, Any]):
     window_geometry = payload.get("window_geometry")
     if window_geometry is not None:
         window_geometry = str(window_geometry).strip()
-        if len(window_geometry) > 64 or not re.fullmatch(r"\\d{3,4}x\\d{3,4}(?:[+-]\\d{1,5}){0,2}", window_geometry):
+        if len(window_geometry) > 64 or not re.fullmatch(r"\d{3,4}x\d{3,4}(?:[+-]\d{1,5}){0,2}", window_geometry):
             raise HTTPException(400, "window_geometry is invalid.")
     launcher = Path(__file__).resolve().parent / "multiplayer_launcher.py"
     if not launcher.is_file():
