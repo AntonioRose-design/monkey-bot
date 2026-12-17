@@ -1,4 +1,3 @@
-import re
 import unittest
 from pathlib import Path
 
@@ -11,7 +10,7 @@ class DesktopShellControlTests(unittest.TestCase):
         for relative in ("app/static/index.html", "app/static/multiplayer.html"):
             with self.subTest(page=relative):
                 html = (ROOT / relative).read_text(encoding="utf-8")
-                self.assertNotRegex(html, r"\\b(?:window\\.)?(?:prompt|alert|confirm)\\s*\\(")
+                self.assertFalse(any(call in html for call in ("window.prompt(", "window.alert(", "window.confirm(", "prompt(", "alert(", "confirm(")))
                 self.assertIn('id="glassDialog"', html)
                 self.assertIn("glass-dialog-panel", html)
 
@@ -26,7 +25,7 @@ class DesktopShellControlTests(unittest.TestCase):
     def test_installers_only_create_three_desktop_shortcuts_and_remove_legacy_emulator_entry(self):
         windows = (ROOT / "install_windows.ps1").read_text(encoding="utf-8")
         linux = (ROOT / "install_linux.sh").read_text(encoding="utf-8")
-        windows_apps = re.findall(r"^\\s*@\\{ Name = '([^']+)'", windows, re.M)
+        windows_apps = [line.split("Name = '", 1)[1].split("'", 1)[0] for line in windows.splitlines() if line.lstrip().startswith("@{ Name = '")]
         self.assertEqual(windows_apps, ["Ant Legion Universe", "MonkeyBot Desktop", "Monkey MultiPlayer"])
         self.assertIn("Monkey Emulator.lnk", windows)
         self.assertNotIn("@{ Name = 'Monkey Emulator';", windows)
