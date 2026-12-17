@@ -75,7 +75,19 @@ class WireGuardConfigTests(unittest.TestCase):
             result = manager.import_config("nest-01", self.sample())
             stored = Path(result["path"])
             self.assertTrue(stored.is_file())
-            self.assertEqual(stored.stat().st_mode & 0o777, 0o600)
+            if os.name == "nt":
+                secured = __import__("subprocess").run(
+                    ["icacls", str(stored)], capture_output=True, text=True,
+                    encoding="utf-8", errors="replace", timeout=10, check=False,
+                )
+                self.assertEqual(secured.returncode, 0, secured.stderr or secured.stdout)
+                self.assertIn("S-1-5-18", secured.stdout + secured.stderr)
+                self.assertNotRegex(
+                    secured.stdout + secured.stderr,
+                    r"(?i)(Everyone|BUILTIN\\Users|Authenticated Users)",
+                )
+            else:
+                self.assertEqual(stored.stat().st_mode & 0o777, 0o600)
             self.assertEqual(manager.export_config("nest-01"), self.sample())
 
     def test_binding_requires_fresh_wireguard_handshake(self):
