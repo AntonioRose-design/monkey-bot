@@ -140,7 +140,8 @@ async def issue_operator_session(request: Request):
     except RuntimeError as exc:
         return JSONResponse({"error": str(exc)}, status_code=503)
     return JSONResponse({"access_token": session, "token_type": "bearer",
-                         "expires_in": _SESSION_TTL_SECONDS})
+                         "expires_in": _SESSION_TTL_SECONDS,
+                         "hosts": sorted(_host_tokens().keys())})
 
 
 router.add_api_route("/api/remote/session", issue_operator_session, methods=["POST"])
