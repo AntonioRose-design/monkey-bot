@@ -448,7 +448,7 @@ class RecoverySupervisor:
             return {"success": False, "stage": "approval_required"}
         target = _safe_child(self.managed_root, source_path)
         backup = _safe_child(self.managed_root, backup_path)
-        if not backup.is_file() or backup.suffix.find(".repair-backup") < 0:
+        if not backup.is_file() or ".repair-backup." not in backup.name:
             raise ValueError("Rollback source must be a recorded repair backup.")
         temporary = Path(str(target) + ".rollback.tmp")
         current_backup = Path(str(target) + ".pre-rollback." + str(int(time.time())))
