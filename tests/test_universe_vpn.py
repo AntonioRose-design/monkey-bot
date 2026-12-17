@@ -2,6 +2,7 @@ import base64
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from app.universe_vpn import (
@@ -121,6 +122,38 @@ class WireGuardConfigTests(unittest.TestCase):
             self.assertTrue(any("24567" in arg for cmd in calls for arg in cmd))
             self.assertTrue(all("169.254.1.1" in arg for cmd in calls for arg in cmd if "--dport" in arg))
             cli.assert_called_once()
+
+    def test_binding_rolls_back_guest_and_firewall_when_state_write_fails(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "nest-01.json"
+            path.write_text(json.dumps({
+                "schema": 1, "nest_id": "nest-01", "namespace": "mb-abcdef1",
+                "ns_ip": "169.254.1.2", "host_ip": "169.254.1.1",
+                "ns_veth": "mbnabcdef1", "kill_switch": True,
+            }), encoding="utf-8")
+            manager = LinuxNamespaceWireGuard(state_root=folder, system="Linux", is_root=lambda: True)
+            manager.status = lambda _nest: {"connected": True, "handshake_fresh": True}
+            manager._allow_control_ports = lambda *_args, **_kwargs: None
+            cleanup = []
+            manager._remove_control_ports = lambda state, ports: cleanup.append((state, ports))
+            calls = []
+            def fake_cli(command, instance_id, **_kwargs):
+                calls.append((command, instance_id))
+                if command == "bind-network-namespace":
+                    return {"adb_port": 5555, "qmp_port": 24567}
+                return {"unbound": True}
+            with patch("app.monkey_emulator_manager.run_cli", side_effect=fake_cli), \\
+                 patch("app.universe_vpn._atomic_private_write", side_effect=OSError("disk write failed")):
+                with self.assertRaisesRegex(OSError, "disk write failed"):
+                    manager.bind_instance("nest-01", "guest-01")
+            self.assertEqual(calls, [
+                ("bind-network-namespace", "guest-01"),
+                ("unbind-network-namespace", "guest-01"),
+            ])
+            self.assertEqual(len(cleanup), 1)
+            self.assertEqual(cleanup[0][1], [5555, 24567])
+            self.assertNotIn("bound_instance_id", json.loads(path.read_text(encoding="utf-8")))
+
 
     def test_disconnect_refuses_to_remove_bound_vpn_namespace(self):
         with tempfile.TemporaryDirectory() as folder:
