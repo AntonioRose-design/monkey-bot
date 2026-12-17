@@ -177,7 +177,7 @@ def clone(instance_id: str, name: str, adb_port: int = 5556,
     _ensure_unique_ports(adb_port, vnc_port)
     root = runtime_root() / "instances"
     folder = root / (source["id"] + "-clone-" + uuid.uuid4().hex[:8])
-    folder.mkdir(mode=0o700)
+    folder.mkdir(parents=True, mode=0o700)
     overlay = folder / "ant-legion.qcow2"
     try:
         if source.get("running"):
