@@ -678,8 +678,10 @@ def run_desktop() -> int:
             logging.info("pywebview is unavailable; trying Microsoft Edge/Chrome app mode.")
             _launch_browser_fallback(app_url, root)
 
-        server.should_exit = True
-        server_thread.join(timeout=8)
+        if server is not None:
+            server.should_exit = True
+        if server_thread is not None:
+            server_thread.join(timeout=8)
         logging.info("MonkeyBot Desktop closed.")
         return 0
     except Exception as exc:
