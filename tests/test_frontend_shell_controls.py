@@ -1,0 +1,39 @@
+import re
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class DesktopShellControlTests(unittest.TestCase):
+    def test_desktop_pages_use_glass_dialogs_not_native_browser_popups(self):
+        for relative in ("app/static/index.html", "app/static/multiplayer.html"):
+            with self.subTest(page=relative):
+                html = (ROOT / relative).read_text(encoding="utf-8")
+                self.assertNotRegex(html, r"\\b(?:window\\.)?(?:prompt|alert|confirm)\\s*\\(")
+                self.assertIn('id="glassDialog"', html)
+                self.assertIn("glass-dialog-panel", html)
+
+    def test_both_desktop_surfaces_show_runtime_relay_and_self_healing_controls(self):
+        desktop = (ROOT / "app/static/index.html").read_text(encoding="utf-8")
+        multiplayer = (ROOT / "app/static/multiplayer.html").read_text(encoding="utf-8")
+        for button_id in ("ghostRuntimeButton", "launchNestButton", "remoteRelayButton", "selfHealingButton"):
+            self.assertIn('id="' + button_id + '"', desktop)
+        for button_id in ("ghostSetup", "launchNest", "remoteRelay", "selfHealing"):
+            self.assertIn('id="' + button_id + '"', multiplayer)
+
+    def test_installers_only_create_three_desktop_shortcuts_and_remove_legacy_emulator_entry(self):
+        windows = (ROOT / "install_windows.ps1").read_text(encoding="utf-8")
+        linux = (ROOT / "install_linux.sh").read_text(encoding="utf-8")
+        windows_apps = re.findall(r"^\\s*@\\{ Name = '([^']+)'", windows, re.M)
+        self.assertEqual(windows_apps, ["Ant Legion Universe", "MonkeyBot Desktop", "Monkey MultiPlayer"])
+        self.assertIn("Monkey Emulator.lnk", windows)
+        self.assertNotIn("@{ Name = 'Monkey Emulator';", windows)
+        self.assertIn('rm -f "$APP_DIR/monkey-emulator.desktop"', linux)
+        self.assertIn('"$DESKTOP_DIR/Monkey Emulator.desktop"', linux)
+        self.assertNotIn('write_desktop_entry "monkey-emulator.desktop"', linux)
+
+
+if __name__ == "__main__":
+    unittest.main()
