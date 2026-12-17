@@ -21,7 +21,6 @@ $apps = @(
     @{ Name = 'Ant Legion Universe'; Args = '-m app.universe_desktop_launcher'; Icon = (Join-Path $iconRoot 'ant_legion_universe.ico'); Description = 'Ant Legion Universe — all four Universes, one Legion' },
     @{ Name = 'MonkeyBot Desktop'; Args = '-m app.desktop_launcher'; Icon = (Join-Path $iconRoot 'monkeybot_desktop.ico'); Description = 'MonkeyBot Desktop — local automation and Vision Intelligence 5.0' },
     @{ Name = 'Monkey MultiPlayer'; Args = '-m app.multiplayer_launcher --icon monkey_multiplayer'; Icon = (Join-Path $iconRoot 'monkey_multiplayer.ico'); Description = 'Monkey MultiPlayer — Ant Legion Android instance manager' },
-    @{ Name = 'Monkey Emulator'; Args = '-m app.multiplayer_launcher --url http://localhost:8000/?view=multiplayer --icon monkey_emulator'; Icon = (Join-Path $iconRoot 'monkey_emulator.ico'); Description = 'Monkey Emulator — Android guest and ADB fleet control' }
 )
 foreach ($app in $apps) {
     if (-not (Test-Path $app.Icon)) { throw "Missing generated icon: $($app.Icon)" }
@@ -30,6 +29,10 @@ $desktop = [Environment]::GetFolderPath('Desktop')
 $programs = [Environment]::GetFolderPath('Programs')
 $startFolder = Join-Path $programs 'Ant Legion Universe'
 New-Item -ItemType Directory -Force -Path $desktop,$startFolder | Out-Null
+# Remove the retired duplicate shortcut wherever older installers placed it.
+$legacyShortcutPaths = @((Join-Path $desktop 'Monkey Emulator.lnk'), (Join-Path $programs 'Monkey Emulator.lnk'), (Join-Path $startFolder 'Monkey Emulator.lnk'))
+foreach ($legacyPath in $legacyShortcutPaths) { if (Test-Path -LiteralPath $legacyPath) { Remove-Item -LiteralPath $legacyPath -Force } }
+if (Test-Path -LiteralPath $programs) { Get-ChildItem -LiteralPath $programs -Filter 'Monkey Emulator.lnk' -File -Recurse -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue }
 $shell = New-Object -ComObject WScript.Shell
 
 function New-ProductShortcut([string]$directory, [hashtable]$app) {

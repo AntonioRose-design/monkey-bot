@@ -642,34 +642,70 @@ def launch_universe_desktop(request: Request):
 
 
 RELEASE_NOTES_PATH = Path(__file__).resolve().parents[1] / "data" / "release_notes.json"
+GENERATED_RELEASE_NOTES_PATH = Path(__file__).resolve().parents[1] / "data" / "release_notes.generated.json"
+RELEASE_SYNC_SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "sync_release_history.mjs"
 
-
-def _release_note_cards() -> list[dict[str, str]]:
-    """Load the versioned release-card feed from the repository data directory."""
+def _sync_release_history_metadata() -> None:
+    """Refresh merged-PR metadata with a strict time budget; cached notes remain available offline."""
+    if not RELEASE_SYNC_SCRIPT.is_file():
+        return
     try:
-        payload = json.loads(RELEASE_NOTES_PATH.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        logging.getLogger(__name__).warning("Release notes file is missing: %s", RELEASE_NOTES_PATH)
-        return []
-    except (OSError, ValueError, TypeError) as exc:
-        logging.getLogger(__name__).warning("Release notes file could not be read: %s", exc)
-        return []
-    cards = payload.get("cards", []) if isinstance(payload, dict) else []
-    if not isinstance(cards, list):
-        return []
-    validated: list[dict[str, str]] = []
-    for item in cards:
-        if not isinstance(item, dict):
+        result = subprocess.run(["node", str(RELEASE_SYNC_SCRIPT)], cwd=RELEASE_SYNC_SCRIPT.parents[1],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2.5, check=False)
+        if result.returncode != 0:
+            logging.getLogger(__name__).warning("Release metadata sync skipped: %s", result.stderr[-300:])
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        logging.getLogger(__name__).info("Using cached release notes; metadata refresh unavailable: %s", exc)
+
+def _release_note_cards() -> list[dict[str, Any]]:
+    """Load curated and generated release cards, preserving shipped status and merge metadata."""
+    payloads = []
+    for path in (RELEASE_NOTES_PATH, GENERATED_RELEASE_NOTES_PATH):
+        try:
+            payloads.append(json.loads(path.read_text(encoding="utf-8")))
+        except FileNotFoundError:
             continue
-        category = str(item.get("category") or "").strip()[:80]
-        title = str(item.get("title") or "").strip()[:120]
-        description = str(item.get("description") or "").strip()[:1000]
-        if category and title and description:
-            validated.append({
-                "category": category,
-                "title": title,
-                "description": description,
-            })
+        except (OSError, ValueError, TypeError) as exc:
+            logging.getLogger(__name__).warning("Release notes file could not be read (%s): %s", path.name, exc)
+    validated: list[dict[str, Any]] = []
+    seen_prs: set[int] = set()
+    seen_titles: set[str] = set()
+    for payload in payloads:
+        cards = payload.get("cards", []) if isinstance(payload, dict) else []
+        if not isinstance(cards, list):
+            continue
+        for item in cards:
+            if not isinstance(item, dict):
+                continue
+            category = str(item.get("category") or "").strip()[:80]
+            title = str(item.get("title") or "").strip()[:120]
+            description = str(item.get("description") or "").strip()[:1000]
+            if not (category and title and description):
+                continue
+            raw_prs = item.get("pull_requests", [])
+            if not isinstance(raw_prs, list):
+                raw_prs = []
+            try:
+                pull_requests = sorted({int(value) for value in raw_prs if int(value) > 0})[:12]
+            except (TypeError, ValueError):
+                pull_requests = []
+            if any(number in seen_prs for number in pull_requests):
+                continue
+            key = title.casefold()
+            if key in seen_titles:
+                continue
+            card: dict[str, Any] = {"category": category, "title": title, "description": description}
+            status_value = str(item.get("status") or "").strip().lower()
+            if status_value in {"shipped", "planned", "in-review"}:
+                card["status"] = status_value
+            date_value = str(item.get("date") or "").strip()[:24]
+            if date_value:
+                card["date"] = date_value
+            if pull_requests:
+                card["pull_requests"] = pull_requests
+                seen_prs.update(pull_requests)
+            validated.append(card)
+            seen_titles.add(key)
     return validated
 
 
@@ -711,7 +747,8 @@ def _latest_git_commits() -> list[dict[str, str]]:
 
 @app.get('/api/release-notes')
 def release_notes():
-    """Serve curated release cards together with the five newest local Git commits."""
+    """Serve curated and recently merged release cards plus the newest local commits."""
+    _sync_release_history_metadata()
     return {
         "cards": _release_note_cards(),
         "commits": _latest_git_commits(),

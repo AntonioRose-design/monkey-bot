@@ -1,11 +1,25 @@
 {
-  "version": 1,
+  "version": 2,
   "cards": [
     {
-      "category": "FOUR-UNIVERSE ORBITAL PORTAL",
-      "title": "Four-Universe Orbital Portal — One installable home for all four worlds",
-      "description": "The installable Ant Legion Universe portal brings AccountMaster, Ant META, MonkeyBot Desktop and Monkey Emulator into one connected home. Shared navigation, Commander identity, What's New history, offline app-shell support and local execution-engine health make the four universes feel like one operating picture. The portal shell is shipped; optional public relay, per-nest VPN and new Ghost/CoW capabilities remain separately labelled in review.",
-      "status": "shipped"
+      "category": "ACCOUNTMASTER / REGISTRY",
+      "title": "Registry pagination beyond 50,000 records",
+      "description": "AccountMaster PR #144 removes the 50,000-record fetch ceiling in the active Registry loader by fetching ordered 500-row pages through the final page. Historical intelligence views retain their intentional bounded limits.",
+      "date": "Dec 17",
+      "status": "shipped",
+      "pull_requests": [
+        144
+      ]
+    },
+    {
+      "category": "ACCOUNTMASTER / INSTALLABLE UNIVERSE PWA",
+      "title": "Installable Universe Desktop PWA",
+      "description": "AccountMaster PR #122 shipped the installable four-Universe desktop PWA, offline app shell, install guidance, local MonkeyBot health indicator and unified navigation across AccountMaster, Ant META, MonkeyBot and Monkey Emulator.",
+      "status": "shipped",
+      "date": "Dec 15",
+      "pull_requests": [
+        122
+      ]
     },
     {
       "category": "IN REVIEW / ANDROID-X86 FIRST BOOT",
@@ -14,10 +28,24 @@
       "date": "Dec 16"
     },
     {
-      "category": "IN REVIEW / REMOTE COMMAND & GHOST RUNTIME",
-      "title": "Remote Fleet PWA, Per-Nest WireGuard & Ghost Runtime",
-      "description": "AccountMaster PR #145 adds the responsive Remote Fleet Command PWA; MonkeyBot PR #105 adds a token/PIN relay, outbound WSS agent, per-nest WireGuard namespace controls and approval-gated recovery; Emulator PR #25 adds bounded QMP framebuffer/checkpoints, linked QCOW2 overlays and an opt-in host governor. These are review-branch capabilities, not a deployed public relay or production network mesh.",
-      "date": "Dec 16"
+      "category": "ACCOUNTMASTER / REMOTE FLEET COMMAND",
+      "title": "Remote Fleet Command PWA",
+      "description": "AccountMaster PR #145 ships the responsive Remote Fleet PWA with short-lived operator sessions, in-memory credentials, enrolled-host selection and guarded allowlisted commands. The frontend does not provision a public relay service; outbound WSS host enrollment and operator credentials remain separate deployment configuration.",
+      "date": "Dec 17",
+      "status": "shipped",
+      "pull_requests": [
+        145
+      ]
+    },
+    {
+      "category": "MONKEY BOT / NETWORK & RECOVERY",
+      "title": "Per-Nest WireGuard, Remote Relay & Self-Healing",
+      "description": "MonkeyBot PR #105 ships per-nest WireGuard namespace isolation, default-drop network policy, authenticated token/PIN remote relay, outbound WSS host connections, rate-limited operator sessions and tiered recovery with approval-gated source repair and rollback.",
+      "date": "Dec 17",
+      "status": "shipped",
+      "pull_requests": [
+        105
+      ]
     },
     {
       "category": "LOCAL VERIFICATION / OPERATOR TOOLS",

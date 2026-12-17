@@ -35,6 +35,9 @@ if command -v xdg-user-dir >/dev/null 2>&1; then
 fi
 mkdir -p "$APP_DIR" "$DESKTOP_DIR" \
   "$ICON_THEME/256x256/apps" "$ICON_THEME/512x512/apps"
+# Remove the retired duplicate launcher from previous installs.
+rm -f "$APP_DIR/monkey-emulator.desktop" "$DESKTOP_DIR/monkey-emulator.desktop" \
+  "$APP_DIR/Monkey Emulator.desktop" "$DESKTOP_DIR/Monkey Emulator.desktop"
 
 for name in ant_legion_universe monkeybot_desktop monkey_multiplayer monkey_emulator; do
   install -m 0644 "$ICON_ROOT/$name.png" "$ICON_THEME/256x256/apps/$name.png"
@@ -73,11 +76,9 @@ write_desktop_entry "monkeybot-desktop.desktop" "MonkeyBot Desktop" "Local Ant L
   "app.linux_desktop_launcher" "monkeybot_desktop"
 write_desktop_entry "monkey-multiplayer.desktop" "Monkey MultiPlayer" "Manage Ant Legion Android instances and farm queues" \
   "app.multiplayer_launcher" "monkey_multiplayer" "--icon monkey_multiplayer"
-write_desktop_entry "monkey-emulator.desktop" "Monkey Emulator" "Android guest and ADB fleet control" \
-  "app.multiplayer_launcher" "monkey_emulator" "--url http://localhost:8000/?view=multiplayer --icon monkey_emulator"
 
 if command -v desktop-file-validate >/dev/null 2>&1; then
-  for file in "$APP_DIR/ant-legion-universe.desktop" "$APP_DIR/monkeybot-desktop.desktop" "$APP_DIR/monkey-multiplayer.desktop" "$APP_DIR/monkey-emulator.desktop"; do
+  for file in "$APP_DIR/ant-legion-universe.desktop" "$APP_DIR/monkeybot-desktop.desktop" "$APP_DIR/monkey-multiplayer.desktop"; do
     desktop-file-validate "$file"
   done
 fi

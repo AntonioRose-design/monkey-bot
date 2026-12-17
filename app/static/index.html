@@ -437,6 +437,16 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
 .universe-status-pills span{display:inline-flex;align-items:center;padding:6px 9px;border:1px solid rgba(245,197,66,.18);border-radius:999px;background:rgba(245,197,66,.045);color:#f5d77e;font:800 9px Inter,sans-serif;letter-spacing:.05em}
 .universe-status-pills .connected{color:#a5f3fc;border-color:rgba(6,182,212,.35)}
 @media(max-width:760px){.universe-orbitbar{padding:8px 10px}.universe-status-pills{width:100%}.universe-orbitnav{width:100%}.universe-orbitnav a{flex:1 1 auto;justify-content:center}}
+
+#glassDialogRoot{position:relative;z-index:30000}.glass-dialog-backdrop{position:fixed;inset:0;z-index:30000;display:grid;place-items:center;padding:18px;background:rgba(2,5,12,.78);backdrop-filter:blur(15px);-webkit-backdrop-filter:blur(15px)}
+.glass-dialog{width:min(520px,100%);padding:21px;border:1px solid rgba(125,211,252,.28);border-radius:18px;background:linear-gradient(145deg,rgba(20,27,41,.98),rgba(8,12,21,.98));box-shadow:0 28px 90px rgba(0,0,0,.62),inset 0 1px rgba(255,255,255,.045);color:#eef5ff}
+.glass-dialog-kicker{margin:0 0 8px;color:#7dd3fc;font:800 9px/1.4 Inter,system-ui,sans-serif;letter-spacing:.18em;text-transform:uppercase}.glass-dialog h2{margin:0 0 9px;color:#f4f7ff;font:800 20px/1.2 Inter,system-ui,sans-serif;letter-spacing:-.03em}
+.glass-dialog-message{margin:0;color:#a9b8cf;font:12px/1.7 Inter,system-ui,sans-serif;white-space:pre-wrap;overflow-wrap:anywhere}.glass-dialog input{display:block;width:100%;min-height:45px;margin-top:15px;padding:11px 13px;border:1px solid rgba(125,211,252,.28);border-radius:10px;background:#080e19;color:#f4f7ff;font:13px Inter,system-ui,sans-serif;outline:none}.glass-dialog input:focus{border-color:#38bdf8;box-shadow:0 0 0 3px rgba(56,189,248,.13)}
+.glass-dialog-actions{display:flex;justify-content:flex-end;gap:9px;margin-top:19px}.glass-dialog-actions button{min-width:94px;min-height:39px;padding:9px 13px;border:1px solid rgba(148,163,184,.22);border-radius:9px;background:rgba(30,41,59,.82);color:#dce8f8;font:800 11px Inter,system-ui,sans-serif;cursor:pointer}.glass-dialog-actions button.primary{border-color:rgba(56,189,248,.48);background:linear-gradient(115deg,rgba(37,99,235,.5),rgba(8,145,178,.35));color:#e6faff}.glass-dialog-actions button.danger{border-color:rgba(251,113,133,.45);background:rgba(159,18,57,.18);color:#fecdd3}
+.runtime-control-rail{display:grid;grid-template-columns:1.2fr 1fr 1fr;gap:10px;margin:12px 18px 16px}.runtime-control-card{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0;padding:12px 14px;border:1px solid rgba(125,211,252,.18);border-radius:13px;background:linear-gradient(140deg,rgba(20,29,45,.92),rgba(10,15,25,.94));box-shadow:0 9px 28px rgba(0,0,0,.18)}.runtime-control-card>div{min-width:0}.runtime-control-card b{display:block;color:#eaf4ff;font:800 11px Inter,system-ui,sans-serif;letter-spacing:.035em}.runtime-control-card small{display:block;margin-top:4px;color:#91a5bf;font:9px/1.45 Inter,system-ui,sans-serif}
+.runtime-control-actions{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}.runtime-control-actions button,.runtime-control-actions a{display:inline-flex;align-items:center;justify-content:center;min-height:33px;padding:7px 9px;border:1px solid rgba(56,189,248,.25);border-radius:8px;background:rgba(30,41,59,.75);color:#bfeeff;text-decoration:none;font:800 9px Inter,system-ui,sans-serif;white-space:nowrap;cursor:pointer}.runtime-control-actions .runtime-primary{background:linear-gradient(110deg,rgba(79,70,229,.35),rgba(8,145,178,.24));border-color:rgba(125,211,252,.42)}
+.whats-new-meta{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-bottom:8px}.whats-new-status{display:inline-flex;padding:4px 7px;border:1px solid rgba(56,189,248,.28);border-radius:999px;background:rgba(14,116,144,.13);color:#a5f3fc;font:800 8px Inter,system-ui,sans-serif;letter-spacing:.07em;text-transform:uppercase}.whats-new-date{color:#94a3b8;font:800 8px Inter,system-ui,sans-serif;letter-spacing:.05em}
+@media(max-width:1050px){.runtime-control-rail{grid-template-columns:1fr 1fr}.runtime-control-card:first-child{grid-column:1/-1}}@media(max-width:640px){.runtime-control-rail{grid-template-columns:1fr;margin:10px 10px 14px}.runtime-control-card:first-child{grid-column:auto}.runtime-control-card{align-items:flex-start;flex-direction:column}.runtime-control-actions{width:100%;justify-content:flex-start}.glass-dialog{padding:18px}}
 </style>
 </head>
 <body>
@@ -454,6 +464,12 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
  </div>
  <div class="universe-status-pills"><span class="connected">Connected · localhost:8000</span><span>44+ Routines</span><span>36 Buildings</span><span>Vision 5.0</span></div>
 </nav>
+<section class="runtime-control-rail" aria-label="Ghost Runtime, remote relay and self-healing">
+ <article class="runtime-control-card"><div><b>GHOST RUNTIME / NEST BOOT</b><small>Verified Android boot, Ant Legion readiness and host-side ADB watchdog.</small></div><div class="runtime-control-actions"><button class="runtime-primary" id="runtimeRailAutoSetup" type="button">1-Click Auto-Setup</button><button id="runtimeRailLaunchNest" type="button">Launch Nest</button></div></article>
+ <article class="runtime-control-card"><div><b>REMOTE RELAY</b><small>Outbound WSS relay. Operator token/PIN and host enrollment must be configured separately.</small></div><div class="runtime-control-actions"><a href="https://accountmaster.pages.dev/remote-fleet.html" target="_blank" rel="noopener noreferrer">Open Remote Fleet</a></div></article>
+ <article class="runtime-control-card"><div><b>SELF-HEALING / RECOVERY</b><small>Inspect the recovery audit or request the allowlisted ADB reconnect playbook.</small></div><div class="runtime-control-actions"><button id="runtimeRailRecoveryAudit" type="button">Recovery Audit</button><button id="runtimeRailAdbRepair" type="button">ADB Recovery</button></div></article>
+</section>
+<div id="glassDialogRoot"></div>
 <div id="quickActionsModal" aria-hidden="true"><section class="quick-actions-panel" role="dialog" aria-modal="true" aria-label="Quick actions" data-testid="quick-actions-dialog">
  <div class="quick-actions-header"><div><b>Ant Legion Universe · Quick actions</b><small>Local-first commands · verified MonkeyBot session</small></div><button type="button" id="closeQuickActions" aria-label="Close Quick Actions">Close ×</button></div>
  <div class="quick-actions-grid">
@@ -735,6 +751,14 @@ let fleetCommandData={instances:[],counts:{}},eventIntelData=null,commanderPlanD
 const lockedOptions=new Set(['strict_zero_diamond_spend','require_idle_march_queue','safe_red_dot_upgrades_only','block_paid_equipment_actions','bag_red_dot_only','aid_red_dot_only','owned_materials_only','block_paid_passes','auto_use_bag_resource_boxes','free_hatchery_only','block_diamond_spend','healing_pool_only','claim_available_only','claim_free_rewards_only','respect_daily_cap','block_paid_actions','avoid_premium_purchases','verified_answer_lookup_only','require_human_confirmation','collection_tile_guard','skip_occupied_tiles','exchange_shop_free_token_only','claim_milestone_chests','skip_buy_box','collect_free_checkins_only','require_resource_precheck','block_diamond_instant_upgrade','auto_follow_queen_prerequisites','unlocked_preset_only','use_free_actions_only','prefer_empty_tiles','block_occupied_limbs','inventory_shields_only','skip_if_outbound_combat_or_scout','avoid_diamond_spend','free_refresh_only','claim_foster_milestones','help_alliance_after_heal','skip_checkbox_required','npc_army_only','clear_completed_trials','repeat_victory_floors','block_svip_card','boost_item_only','require_loot_requirements','require_all_seven_map_shards','skip_animation','skip_treasure_animation','pets_blue_badge_only','pets_food_balance_required','skip_locked_pet_slot','contain_red_dot_only','skip_executing_quests','skip_insufficient_attempts','never_cancel_quest','never_tap_energy_plus']);
 
 function toast(message){const box=byId('toast');box.textContent=message;box.style.display='block';clearTimeout(toast.timer);toast.timer=setTimeout(function(){box.style.display='none'},5000)}
+function glassDialog(options){const config=options||{};return new Promise(resolve=>{const root=byId('glassDialogRoot');const overlay=document.createElement('div');overlay.className='glass-dialog-backdrop';const panel=document.createElement('section');panel.className='glass-dialog';panel.setAttribute('role','dialog');panel.setAttribute('aria-modal','true');panel.setAttribute('aria-labelledby','glass-dialog-title');const kicker=document.createElement('p');kicker.className='glass-dialog-kicker';kicker.textContent=config.kicker||'MONKEYBOT / OBSIDIAN GLASS';const title=document.createElement('h2');title.id='glass-dialog-title';title.textContent=config.title||'Confirm action';const message=document.createElement('p');message.className='glass-dialog-message';message.textContent=String(config.message||'');panel.append(kicker,title,message);let input=null;if(config.input){input=document.createElement('input');input.type='text';input.maxLength=config.maxLength||64;input.value=config.defaultValue||'';input.placeholder=config.placeholder||'Enter a name';input.setAttribute('aria-label',config.inputLabel||'Value');panel.append(input)}const actions=document.createElement('div');actions.className='glass-dialog-actions';let settled=false;const finish=value=>{if(settled)return;settled=true;document.removeEventListener('keydown',onKey);root.replaceChildren();resolve(value)};const onKey=event=>{if(event.key==='Escape'){event.preventDefault();finish(config.input?null:false)}};if(config.showCancel!==false){const cancel=document.createElement('button');cancel.type='button';cancel.textContent=config.cancelText||'Cancel';cancel.addEventListener('click',()=>finish(config.input?null:false));actions.append(cancel)}const confirm=document.createElement('button');confirm.type='button';confirm.className=config.danger?'danger':'primary';confirm.textContent=config.confirmText||(config.input?'Save':'Continue');confirm.addEventListener('click',()=>{const value=input?input.value.trim():true;if(input&&!value){input.focus();return}finish(value)});actions.append(confirm);panel.append(actions);overlay.append(panel);overlay.addEventListener('mousedown',event=>{if(event.target===overlay)finish(config.input?null:false)});document.addEventListener('keydown',onKey);root.replaceChildren(overlay);window.requestAnimationFrame(()=>input?input.focus():confirm.focus())})}
+function glassPrompt(message,defaultValue,options){return glassDialog({...options,title:(options&&options.title)||'Name this item',message,defaultValue:defaultValue||'',input:true,confirmText:(options&&options.confirmText)||'Save'})}
+function glassConfirm(message,options){return glassDialog({...options,title:(options&&options.title)||'Confirm operation',message,confirmText:(options&&options.confirmText)||'Continue',danger:!options||options.danger!==false})}
+function glassNotice(title,message){return glassDialog({title,message,showCancel:false,confirmText:'Close',danger:false})}
+async function runtimeRailLaunchNest(){const name=await glassPrompt('Choose a label for the managed Android guest. The host verifies Android and Ant Legion before reporting readiness.','MonkeyEmu-01',{title:'Launch a managed nest',maxLength:48});if(name===null)return;try{const result=await api('/api/monkey-emulator/launch',{method:'POST',body:JSON.stringify({name})});toast(result.message||'Launch request accepted.')}catch(error){toast('Launch Nest failed: '+error.message)}}
+async function runtimeRailRecoveryAudit(){try{const result=await api('/api/self-healing/audit?limit=8');const rows=Array.isArray(result.records)?result.records:[];const summary=rows.length?rows.map(item=>[item.created_at||item.timestamp||'Recent',item.action||item.kind||'Recovery event',item.success===false?'Failed':'Recorded'].join(' · ')).join('\n'):'No recovery audit entries are recorded yet.';await glassNotice('Self-Healing / Recovery Audit',summary)}catch(error){toast('Recovery audit unavailable: '+error.message)}}
+async function runtimeRailAdbRepair(){const serial=await glassPrompt('Enter an exact authorized ADB serial. Recovery uses the existing allowlisted reconnect playbook; it does not restart third-party emulator processes.','',{title:'ADB reconnect recovery',maxLength:128,placeholder:'127.0.0.1:5555'});if(serial===null)return;try{const result=await api('/api/self-healing/adb',{method:'POST',body:JSON.stringify({serial})});await glassNotice('ADB recovery result',JSON.stringify(result,null,2).slice(0,1800))}catch(error){toast('ADB recovery failed: '+error.message)}}
+
 let localApiBase='';
 function apiUrl(path){return new URL(path,localApiBase||window.location.origin).toString()}
 async function api(path,options){
@@ -765,7 +789,7 @@ async function runQuickBatch(action){
   return true;
  });
  if(!targets.length){toast('No eligible online managed farm instances. Scan PC Emulators and start Ant Legion first.');return}
- if(!window.confirm((action==='start-all-farms'?'Start':'Stop')+' farm routines on '+targets.length+' eligible registered instance(s)?'))return;
+ if(!await glassConfirm((action==='start-all-farms'?'Start':'Stop')+' farm routines on '+targets.length+' eligible registered instance(s)?'))return;
  let cursor=0,completed=0,failed=[];
  async function worker(){
   while(cursor<targets.length){
@@ -979,14 +1003,9 @@ function showDiscordAuthErrorFromUrl(){
  setAuthStatus(message,true);
 }
 function renderWhatsNew(feed){
- const cards=Array.isArray(feed&&feed.cards)?feed.cards:[];
- const commits=Array.isArray(feed&&feed.commits)?feed.commits.slice(0,5):[];
- byId('whatsNewGrid').innerHTML=cards.length?cards.map(function(card){
-  return '<article class="whats-new-item"><span>'+esc(card.category||'RELEASE')+'</span><h3>'+esc(card.title||'Update')+'</h3><p>'+esc(card.description||'')+'</p></article>';
- }).join(''):'<article class="whats-new-item"><p>No curated release notes are available in this checkout.</p></article>';
- byId('whatsNewCommits').innerHTML=commits.length?commits.map(function(commit){
-  return '<div class="whats-new-commit"><code>'+esc(commit.hash||'')+'</code><strong>'+esc(commit.subject||'Commit')+'</strong><time>'+esc(commit.date||'')+'</time></div>';
- }).join(''):'<p class="small">Git commit history is unavailable in this checkout.</p>';
+ const cards=Array.isArray(feed&&feed.cards)?feed.cards:[];const commits=Array.isArray(feed&&feed.commits)?feed.commits.slice(0,5):[];
+ byId('whatsNewGrid').innerHTML=cards.length?cards.map(function(card){const status=String(card.status||'').trim().toLowerCase();const label=status==='in-review'?'IN REVIEW':status?status.toUpperCase():'';const meta='<div class="whats-new-meta"><span>'+esc(card.category||'RELEASE')+'</span>'+(label?'<b class="whats-new-status">'+esc(label)+'</b>':'')+(card.date?'<time class="whats-new-date">'+esc(card.date)+'</time>':'')+'</div>';return '<article class="whats-new-item">'+meta+'<h3>'+esc(card.title||'Update')+'</h3><p>'+esc(card.description||'')+'</p></article>'}).join(''):'<article class="whats-new-item"><p>No curated release notes are available in this checkout.</p></article>';
+ byId('whatsNewCommits').innerHTML=commits.length?commits.map(function(commit){return '<div class="whats-new-commit"><code>'+esc(commit.hash||'')+'</code><strong>'+esc(commit.subject||'Commit')+'</strong><time>'+esc(commit.date||'')+'</time></div>'}).join(''):'<p class="small">Git commit history is unavailable in this checkout.</p>';
 }
 async function refreshWhatsNew(){
  try{
@@ -1243,7 +1262,7 @@ async function setFleetCommandAction(instanceId,action,button){
  finally{button.disabled=false}
 }
 async function emergencyPauseFleet(){
- if(!window.confirm('Pause automation across every registered nest? Running emulators will remain open.'))return;
+ if(!await glassConfirm('Pause automation across every registered nest? Running emulators will remain open.'))return;
  const button=byId('fleetEmergencyPause');button.disabled=true;
  try{const result=await api('/api/fleet/emergency-pause',{method:'POST'});toast('Global Emergency Pause • '+(result.paused_instance_ids||[]).length+' nest(s) disabled.');await refreshFleet();await refreshFleetCommand();await refreshRotationStatus()}
  catch(error){toast('Emergency Pause failed: '+error.message)}
@@ -2027,7 +2046,7 @@ async function applyFarmPreset(){
  if(!profile||!selectedInstanceId){toast('Select a slot and load its Matrix before applying a preset.');return}
  const presetId=byId('farmPresetSelect').value;if(!presetId){toast('Choose a preset first.');return}
  const presetLabel=byId('farmPresetSelect').selectedOptions[0].textContent;
- if(!window.confirm('Apply "'+presetLabel+'" to '+(profile.nest_label||'the selected nest')+'? This replaces its routine toggles, priority order, and Script Rules & Sleep settings.'))return;
+ if(!await glassConfirm('Apply "'+presetLabel+'" to '+(profile.nest_label||'the selected nest')+'? This replaces its routine toggles, priority order, and Script Rules & Sleep settings.'))return;
  const button=byId('applyFarmPreset');button.disabled=true;farmPresetBusy=true;
  try{
   profile=await api('/api/routines/presets/apply',{method:'POST',body:JSON.stringify({instance_id:selectedInstanceId,preset_id:presetId})});
@@ -2039,7 +2058,7 @@ async function applyFarmPreset(){
 }
 async function saveCustomFarmPreset(){
  if(!profile){toast('Load a Matrix profile before saving a custom preset.');return}
- const label=window.prompt('Name this custom Farm Command preset:');
+ const label=await glassPrompt('Name this custom Farm Command preset:');
  if(!label||!label.trim())return;
  const payload=collectProfile();
  try{
@@ -2069,7 +2088,7 @@ async function cloneSettingsToSelectedNests(){
     const summary='Clone '+(character?character.character_name+' • '+character.game_state:'source character')+
      ' settings to '+targets.length+' selected character profile(s)?\\n\\n'+names.join('\\n')+
      '\\n\\nRoutine profiles, cooldowns, priority order, barracks options and Script Rules & Sleep will be copied.';
-    if(!window.confirm(summary))return;
+    if(!await glassConfirm(summary))return;
     const result=await api('/api/routines/clone',{method:'POST',body:JSON.stringify({
      source_instance_id:selectedInstanceId,source_nest_id:sourceId,target_nest_ids:targets,confirmed:true
     })});
@@ -2086,7 +2105,7 @@ async function cloneSettingsToSelectedNests(){
   const source=instances.find(function(item){return item.id===selectedInstanceId});
   const names=targets.map(function(id){const item=instances.find(function(row){return row.id===id});return item?item.name:id});
   const summary='Clone '+(profile&&profile.nest_label||source&&source.name||'source slot')+' settings to '+targets.length+' selected nest(s)?\\n\\n'+names.join('\\n')+'\\n\\nAll routine profiles, cooldowns, priority order, barracks settings and effective Script Rules & Sleep will be copied.';
-  if(!window.confirm(summary))return;
+  if(!await glassConfirm(summary))return;
   const result=await api('/api/routines/clone',{method:'POST',body:JSON.stringify({source_instance_id:selectedInstanceId,target_instance_ids:targets,confirmed:true})});
   toast('Cloned '+result.routine_count+' routine profiles to '+result.target_count+' nest(s).');
   byId('profileStatus').textContent='Cloned settings to '+result.target_count+' nests.';
@@ -2514,7 +2533,7 @@ async function startAutoExplore(){
 }
 async function cleanHarvestLibrary(){
  const button=byId('cleanHarvestLibrary');
- if(!window.confirm('Clean duplicate screenshots, duplicate button crops, orphaned files, and enforce Harvest Library storage limits? Unique learned layouts are kept.'))return;
+ if(!await glassConfirm('Clean duplicate screenshots, duplicate button crops, orphaned files, and enforce Harvest Library storage limits? Unique learned layouts are kept.'))return;
  button.disabled=true;button.textContent='Cleaning…';
  try{
   const result=await api('/api/harvester/cleanup',{method:'POST'});
@@ -2605,6 +2624,10 @@ function setCenterTab(tab){
 }
 document.querySelectorAll('[data-center-tab]').forEach(function(button){button.addEventListener('click',function(){setCenterTab(button.dataset.centerTab)})});
 byId('quickActionsButton').addEventListener('click',openQuickActions);
+byId('runtimeRailAutoSetup').addEventListener('click',function(){runQuickAction('auto-setup-emulator')});
+byId('runtimeRailLaunchNest').addEventListener('click',runtimeRailLaunchNest);
+byId('runtimeRailRecoveryAudit').addEventListener('click',runtimeRailRecoveryAudit);
+byId('runtimeRailAdbRepair').addEventListener('click',runtimeRailAdbRepair);
 byId('closeQuickActions').addEventListener('click',closeQuickActions);
 byId('quickActionsModal').addEventListener('click',function(event){if(event.target===byId('quickActionsModal'))closeQuickActions()});
 byId('quickActionsModal').addEventListener('click',function(event){const button=event.target.closest('[data-quick-action]');if(!button)return;const action=button.dataset.quickAction;if(action==='open-whats-new'){runQuickAction(action);return}if(action.startsWith('switch-')){runQuickAction(action);return}runQuickAction(action)});
