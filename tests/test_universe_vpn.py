@@ -82,9 +82,13 @@ class WireGuardConfigTests(unittest.TestCase):
                     encoding="utf-8", errors="replace", timeout=10, check=False,
                 )
                 self.assertEqual(secured.returncode, 0, secured.stderr or secured.stdout)
-                self.assertIn("S-1-5-18", secured.stdout + secured.stderr)
+                acl_output = secured.stdout + secured.stderr
+                self.assertTrue(
+                    "S-1-5-18" in acl_output or "NT AUTHORITY\\SYSTEM" in acl_output,
+                    acl_output,
+                )
                 self.assertNotRegex(
-                    secured.stdout + secured.stderr,
+                    acl_output,
                     r"(?i)(Everyone|BUILTIN\\Users|Authenticated Users)",
                 )
             else:
