@@ -32,6 +32,9 @@ class DesktopShellControlTests(unittest.TestCase):
         self.assertIn('rm -f "$APP_DIR/monkey-emulator.desktop"', linux)
         self.assertIn('"$DESKTOP_DIR/Monkey Emulator.desktop"', linux)
         self.assertNotIn('write_desktop_entry "monkey-emulator.desktop"', linux)
+        desktop_page = (ROOT / 'app/static/index.html').read_text(encoding='utf-8')
+        self.assertIn('LATEST 10 GIT COMMITS', desktop_page)
+        self.assertIn('feed.commits.slice(0,10)', desktop_page)
 
 
 if __name__ == "__main__":
