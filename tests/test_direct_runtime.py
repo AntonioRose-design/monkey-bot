@@ -475,11 +475,11 @@ class DirectRuntimeSafetyTests(unittest.TestCase):
         self.assertIsNone(routine_action_plan("arena", {}, "Arena"))
         self.assertIsNone(routine_action_plan("daily_quest", {}, "Daily Quest"))
 
-    def test_rotation_rejects_concurrency_outside_one_to_five_hundred(self):
+    def test_rotation_rejects_non_positive_concurrency(self):
         scheduler = RotationScheduler(slot_runner=lambda *_args: {"state": "completed"})
-        for invalid in (0, 501, -1, True):
+        for invalid in (0, -1, True):
             with self.subTest(invalid=invalid):
-                with self.assertRaisesRegex(ValueError, "between 1 and 500"):
+                with self.assertRaisesRegex(ValueError, "positive whole number"):
                     scheduler.start(["slot"], invalid)
 
     def test_rotation_pool_never_exceeds_configured_concurrency(self):
