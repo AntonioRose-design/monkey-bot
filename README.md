@@ -19,7 +19,7 @@ The current core includes:
 - Account activity log for stamina, rallies, event points, upgrades, and notes, with timezone-aware ISO 8601 timestamps.
 - Activity summary endpoint with grouped counts, summed amounts, and latest activity timestamps.
 - Host heartbeat API and Linux-side heartbeat client.
-- Separate Android runtime heartbeat API and a Python client intended for Termux. The client checks for Android environment markers and refuses to start on an ordinary Linux/ChromeOS environment. This is a best-effort platform check, not proof that the game is running.
+- Separate Android runtime heartbeat API and host-side ADB monitor. It verifies boot completion, the Ant Legion package/version and foreground state without installing Python or a bearer credential inside the Android guest.
 - Guided Termux installer that can create a Termux:Boot launcher. Automatic startup requires the separate Termux:Boot app to be installed and opened once.
 
 The host heartbeat and Android runtime heartbeat are intentionally separate: a host check-in does not verify that Android itself is running. Neither heartbeat client controls the game.
