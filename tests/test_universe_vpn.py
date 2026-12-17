@@ -76,6 +76,90 @@ class WireGuardConfigTests(unittest.TestCase):
             self.assertEqual(stored.stat().st_mode & 0o777, 0o600)
             self.assertEqual(manager.export_config("nest-01"), self.sample())
 
+    def test_binding_requires_fresh_wireguard_handshake(self):
+        with tempfile.TemporaryDirectory() as folder:
+            manager = LinuxNamespaceWireGuard(state_root=folder, system="Linux", is_root=lambda: True,
+                                              runner=lambda *_a, **_k: type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})())
+            path = Path(folder) / "nest-01.json"
+            path.write_text(json.dumps({
+                "schema": 1, "nest_id": "nest-01", "namespace": "mb-abcdef1",
+                "ns_ip": "169.254.1.2", "host_ip": "169.254.1.1",
+                "ns_veth": "mbnabcdef1", "kill_switch": True,
+            }), encoding="utf-8")
+            manager.status = lambda _nest: {"connected": True, "handshake_fresh": False}
+            with patch("app.monkey_emulator_manager.run_cli") as cli:
+                with self.assertRaisesRegex(VPNError, "handshake is not fresh"):
+                    manager.bind_instance("nest-01", "guest-01")
+                cli.assert_not_called()
+
+    def test_binding_creates_only_private_adb_and_qmp_firewall_rules(self):
+        with tempfile.TemporaryDirectory() as folder:
+            calls = []
+            def runner(args, **kwargs):
+                calls.append(args)
+                return type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+            manager = LinuxNamespaceWireGuard(state_root=folder, system="Linux", is_root=lambda: True,
+                                              runner=runner)
+            path = Path(folder) / "nest-01.json"
+            path.write_text(json.dumps({
+                "schema": 1, "nest_id": "nest-01", "namespace": "mb-abcdef1",
+                "ns_ip": "169.254.1.2", "host_ip": "169.254.1.1",
+                "ns_veth": "mbnabcdef1", "kill_switch": True,
+            }), encoding="utf-8")
+            manager.status = lambda _nest: {"connected": True, "handshake_fresh": True}
+            with patch("app.monkey_emulator_manager.run_cli", return_value={
+                "adb_port": 5555, "qmp_port": 24567, "adb_endpoint": "169.254.1.2:5555",
+                "qmp_host": "169.254.1.2",
+            }) as cli:
+                result = manager.bind_instance("nest-01", "guest-01")
+            self.assertTrue(result["bound"])
+            state = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(state["bound_instance_id"], "guest-01")
+            self.assertEqual(result["network_ip"], "169.254.1.2")
+            self.assertTrue(any("5555" in arg for cmd in calls for arg in cmd))
+            self.assertTrue(any("24567" in arg for cmd in calls for arg in cmd))
+            self.assertTrue(all("169.254.1.1" in arg for cmd in calls for arg in cmd if "--dport" in arg))
+            cli.assert_called_once()
+
+    def test_disconnect_refuses_to_remove_bound_vpn_namespace(self):
+        with tempfile.TemporaryDirectory() as folder:
+            manager = LinuxNamespaceWireGuard(state_root=folder, system="Linux", is_root=lambda: True)
+            path = Path(folder) / "nest-01.json"
+            path.write_text(json.dumps({
+                "schema": 1, "nest_id": "nest-01", "namespace": "mb-abcdef1",
+                "host_veth": "mbhabcdef1", "ns_veth": "mbnabcdef1",
+                "network": "169.254.1.0/30", "host_ip": "169.254.1.1",
+                "ns_ip": "169.254.1.2", "uplink": "eth0", "bound_instance_id": "guest-01",
+                "bound_adb_port": 5555, "bound_qmp_port": 24567, "kill_switch": True,
+            }), encoding="utf-8")
+            with self.assertRaisesRegex(VPNError, "Unbind and stop"):
+                manager.disconnect("nest-01")
+            self.assertTrue(path.is_file())
+
+    def test_unbind_keeps_kill_switch_until_explicit_disconnect(self):
+        with tempfile.TemporaryDirectory() as folder:
+            calls = []
+            def runner(args, **kwargs):
+                calls.append(args)
+                return type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+            manager = LinuxNamespaceWireGuard(state_root=folder, system="Linux", is_root=lambda: True,
+                                              runner=runner)
+            path = Path(folder) / "nest-01.json"
+            path.write_text(json.dumps({
+                "schema": 1, "nest_id": "nest-01", "namespace": "mb-abcdef1",
+                "host_veth": "mbhabcdef1", "ns_veth": "mbnabcdef1",
+                "network": "169.254.1.0/30", "host_ip": "169.254.1.1",
+                "ns_ip": "169.254.1.2", "uplink": "eth0", "bound_instance_id": "guest-01",
+                "bound_adb_port": 5555, "bound_qmp_port": 24567, "kill_switch": True,
+            }), encoding="utf-8")
+            with patch("app.monkey_emulator_manager.run_cli", return_value={"unbound": True}):
+                result = manager.unbind_instance("nest-01")
+            state = json.loads(path.read_text(encoding="utf-8"))
+            self.assertTrue(result["unbound"])
+            self.assertTrue(state["kill_switch"])
+            self.assertNotIn("bound_instance_id", state)
+            self.assertTrue(any("-D" in cmd for cmd in calls))
+
     def test_non_linux_runtime_fails_closed_but_keeps_config_support(self):
         with tempfile.TemporaryDirectory() as folder:
             manager = LinuxNamespaceWireGuard(state_root=folder, system="Windows", is_root=lambda: True)
