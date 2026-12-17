@@ -120,7 +120,15 @@ class WireGuardConfigTests(unittest.TestCase):
             self.assertEqual(result["network_ip"], "169.254.1.2")
             self.assertTrue(any("5555" in arg for cmd in calls for arg in cmd))
             self.assertTrue(any("24567" in arg for cmd in calls for arg in cmd))
-            self.assertTrue(all("169.254.1.1" in arg for cmd in calls for arg in cmd if "--dport" in arg))
+            allowed = [cmd for cmd in calls if "-I" in cmd and "INPUT" in cmd]
+            self.assertEqual(len(allowed), 2)
+            self.assertTrue(all("169.254.1.1" in cmd for cmd in allowed))
+            self.assertTrue(all("mbnabcdef1" in cmd for cmd in allowed))
+            self.assertEqual(
+                {cmd[cmd.index("--dport") + 1] for cmd in allowed},
+                {"5555", "24567"},
+            )
+            self.assertTrue(all(cmd[cmd.index("-s") + 1] == "169.254.1.1" for cmd in allowed))
             cli.assert_called_once()
 
     def test_binding_rolls_back_guest_and_firewall_when_state_write_fails(self):
