@@ -1,0 +1,259 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from engine import bootstrap, unattended_install
+
+
+class UnattendedInstallSafetyTests(unittest.TestCase):
+    def test_managed_disk_allowlist_accepts_only_base_qcow2(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder) / "base"
+            base.mkdir()
+            target = base / unattended_install.DISK_NAME
+            accepted = unattended_install.validate_managed_disk(base, target)
+            self.assertEqual(accepted.name, unattended_install.DISK_NAME)
+            self.assertEqual(accepted.parent, base.resolve())
+
+    def test_managed_disk_allowlist_rejects_host_block_devices(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder) / "base"
+            base.mkdir()
+            forbidden = [
+                r"\\.\PhysicalDrive0",
+                "/dev/sda",
+                "/dev/sda1",
+                "/dev/nvme0n1",
+                "/dev/mmcblk0p1",
+                "/dev/mapper/root",
+            ]
+            for path in forbidden:
+                with self.subTest(path=path):
+                    with self.assertRaisesRegex(ValueError, "Host block devices are forbidden"):
+                        unattended_install.validate_managed_disk(base, path)
+
+    def test_allowlist_rejects_other_files_inside_base_folder(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder) / "base"
+            base.mkdir()
+            with self.assertRaisesRegex(ValueError, "expected exactly"):
+                unattended_install.validate_managed_disk(base, base / "other.qcow2")
+
+    def test_qemu_installer_graph_contains_only_managed_disk_and_read_only_iso(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            disk = base / unattended_install.DISK_NAME
+            iso = base / "android-x86_64-9.0-r2.iso"
+            kernel = base / "kernel"
+            initrd = base / "initrd.img"
+            for path in (disk, iso, kernel, initrd):
+                path.write_bytes(b"x" * 4096)
+            with patch.object(unattended_install, "verify_iso", return_value=iso.resolve()):
+                command = unattended_install.build_installer_command(
+                    "qemu-system-x86_64", iso, disk, kernel, initrd,
+                    base / "installer.serial.log", 19055, "tcg",
+                )
+            drive_args = [
+                command[index + 1] for index, item in enumerate(command[:-1])
+                if item == "-drive"
+            ]
+            self.assertEqual(len(drive_args), 2)
+            # Exactly one writable storage device (the allowlisted managed
+            # QCOW2) and one immutable installer ISO may be attached.
+            writable = [arg for arg in drive_args if "readonly=on" not in arg]
+            readonly = [arg for arg in drive_args if "readonly=on" in arg]
+            self.assertEqual(len(writable), 1)
+            self.assertEqual(len(readonly), 1)
+            # AUTO_INSTALL=0 targets the first enumerated hard disk. The only
+            # writable disk is the managed QCOW2 on AHCI slot 0; the ISO is a
+            # read-only CD-ROM on slot 1, so no host disk is exposed.
+            device_args = [
+                command[index + 1] for index, item in enumerate(command[:-1])
+                if item == "-device"
+            ]
+            self.assertIn(
+                "ide-hd,drive=managed_disk,bus=installer_ahci.0,bootindex=1",
+                device_args,
+            )
+            self.assertIn(
+                "ide-cd,drive=installer_media,bus=installer_ahci.1",
+                device_args,
+            )
+            self.assertTrue(Path(writable[0].split("file=", 1)[1].split(",", 1)[0]).samefile(disk))
+            self.assertTrue(any(
+                Path(arg.split("file=", 1)[1].split(",", 1)[0]).samefile(disk)
+                for arg in drive_args
+            ))
+            self.assertTrue(any(
+                "readonly=on" in arg
+                and Path(arg.split("file=", 1)[1].split(",", 1)[0]).samefile(iso)
+                for arg in drive_args
+            ))
+            joined = " ".join(command)
+            self.assertIn("-nodefaults", command)
+            self.assertIn("-nic none", joined)
+            self.assertIn("INSTALL=1", joined)
+            self.assertIn("AUTO_INSTALL=0", joined)
+            self.assertNotIn("AUTO_INSTALL=force", joined)
+            self.assertIn("-serial", command)
+            self.assertIn("stdio", command)
+            self.assertNotIn("file:" + str((base / "installer.serial.log").resolve()), joined)
+            self.assertNotIn("-virtfs", command)
+            self.assertNotIn("-fsdev", command)
+            self.assertNotIn("PhysicalDrive", joined)
+            self.assertNotIn("/dev/sda", joined)
+
+    def test_command_builder_rejects_host_disk_as_target(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            iso = base / "installer.iso"
+            kernel = base / "kernel"
+            initrd = base / "initrd.img"
+            for path in (iso, kernel, initrd):
+                path.write_bytes(b"x" * 4096)
+            with self.assertRaises(ValueError):
+                unattended_install.build_installer_command(
+                    "qemu", iso, "/dev/sda", kernel, initrd,
+                    base / "serial.log", 19056, "tcg",
+                )
+
+    def test_installed_marker_is_bound_to_disk_digest_and_live_boot(self):
+        with tempfile.TemporaryDirectory() as folder:
+            disk = Path(folder) / unattended_install.DISK_NAME
+            disk.write_bytes(b"android-system" * 100000)
+            unattended_install.write_installed_marker(disk, "a" * 64, verified_boot=True)
+            self.assertTrue(unattended_install.marker_is_valid(disk))
+            disk.write_bytes(b"modified-disk" * 100000)
+            self.assertFalse(unattended_install.marker_is_valid(disk))
+
+    def test_installer_final_confirmation_selects_yes_on_duplex_serial_console(self):
+        class SerialInput:
+            closed = False
+
+            def __init__(self):
+                self.written = []
+                self.flush_count = 0
+
+            def write(self, value):
+                self.written.append(value)
+
+            def flush(self):
+                self.flush_count += 1
+
+        serial = SerialInput()
+        unattended_install._confirm_yes_in_installer_dialog(serial)
+        self.assertEqual(serial.written, [b"\x1b[D", b"\r"])
+        self.assertEqual(serial.flush_count, 2)
+
+    def test_installer_confirmation_refuses_closed_serial_console(self):
+        class ClosedSerial:
+            closed = True
+
+        with self.assertRaisesRegex(RuntimeError, "serial console is not writable"):
+            unattended_install._confirm_yes_in_installer_dialog(ClosedSerial())
+
+    def test_installed_marker_requires_explicit_live_boot_proof(self):
+        with tempfile.TemporaryDirectory() as folder:
+            disk = Path(folder) / unattended_install.DISK_NAME
+            disk.write_bytes(b"android-system" * 100000)
+            with self.assertRaisesRegex(ValueError, "only be written after live Android/ADB boot verification"):
+                unattended_install.write_installed_marker(disk, "a" * 64)
+            self.assertFalse(unattended_install.marker_path(disk).exists())
+
+    def test_pending_install_digest_survives_until_marker_is_written(self):
+        with tempfile.TemporaryDirectory() as folder:
+            disk = Path(folder) / unattended_install.DISK_NAME
+            disk.write_bytes(b"x" * (1024 * 1024))
+            Path(str(disk) + unattended_install.PENDING).write_text(json.dumps({
+                "schema": 1, "disk": unattended_install.DISK_NAME,
+                "iso_sha256": "b" * 64,
+            }), encoding="utf-8")
+            self.assertEqual(unattended_install.pending_iso_digest(disk), "b" * 64)
+            unattended_install.write_installed_marker(disk, "b" * 64, verified_boot=True)
+            self.assertTrue(unattended_install.marker_is_valid(disk))
+            self.assertFalse(Path(str(disk) + unattended_install.PENDING).exists())
+
+    def test_resume_pending_install_persists_digest_before_runtime_verification(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder) / "base"
+            base.mkdir()
+            disk = base / unattended_install.DISK_NAME
+            disk.write_bytes(b"managed-android-image" * 100000)
+            pending = Path(str(disk) + unattended_install.PENDING)
+            pending.write_text(json.dumps({
+                "schema": 1,
+                "disk": unattended_install.DISK_NAME,
+                "iso_sha256": "d" * 64,
+            }), encoding="utf-8")
+
+            def verify_base_after_sidecar():
+                sidecar = Path(str(disk) + ".sha256")
+                self.assertTrue(sidecar.is_file())
+                self.assertEqual(
+                    sidecar.read_text(encoding="ascii").strip(),
+                    unattended_install.sha256(disk),
+                )
+                return disk
+
+            running_instance = {
+                "name": "MonkeyEmu-01", "id": "guest-01", "running": True,
+                "boot_verified": True, "adb_port": 5555,
+            }
+            with (
+                patch.object(bootstrap, "BASE_DIR", base),
+                patch.object(bootstrap, "BASE_IMAGE", disk),
+                patch.object(bootstrap, "install_qemu", return_value={
+                    "installed": True, "qemu": "qemu", "qemu_img": "qemu-img"
+                }),
+                patch("engine.ant_legion_runtime.verify_base", side_effect=verify_base_after_sidecar),
+                patch("engine.ant_legion_runtime.list_instances", return_value=[running_instance]),
+                patch("engine.ant_legion_runtime._find", return_value=running_instance),
+                patch("engine.ant_legion_runtime.extract_local_apk",
+                      side_effect=FileNotFoundError("no local Ant Legion APK source")),
+                patch("engine.ant_legion_runtime.status", return_value={"runtime_verified": False}),
+            ):
+                result = bootstrap.auto_provision_all()
+
+            self.assertEqual(result["stage"], "android_base_ready")
+            self.assertTrue(unattended_install.marker_is_valid(disk))
+            self.assertFalse(pending.exists())
+
+    def test_valid_marker_skips_iso_download_extraction_and_installer(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder) / "base"
+            base.mkdir()
+            disk = base / unattended_install.DISK_NAME
+            disk.write_bytes(b"installed-android" * 100000)
+            unattended_install.write_installed_marker(disk, "c" * 64, verified_boot=True)
+            with patch.object(bootstrap, "BASE_DIR", base), \
+                 patch.object(bootstrap, "BASE_IMAGE", disk), \
+                 patch.object(bootstrap, "install_qemu", return_value={
+                     "installed": True, "qemu": "qemu", "qemu_img": "qemu-img"
+                 }), \
+                 patch.object(bootstrap, "download_official_android_x86_iso") as download, \
+                 patch.object(unattended_install, "extract_boot_files") as extract, \
+                 patch.object(unattended_install, "install_android_x86") as install, \
+                 patch("engine.ant_legion_runtime.verify_base"), \
+                 patch("engine.ant_legion_runtime.list_instances", return_value=[{
+                     "name": "MonkeyEmu-01", "id": "guest-01", "running": True,
+                     "boot_verified": True, "adb_port": 5555,
+                 }]), \
+                 patch("engine.ant_legion_runtime._find", return_value={
+                     "id": "guest-01", "name": "MonkeyEmu-01", "running": True,
+                     "boot_verified": True, "adb_port": 5555,
+                 }), \
+                 patch("engine.ant_legion_runtime.extract_local_apk",
+                       side_effect=FileNotFoundError("no local Ant Legion APK source")), \
+                 patch("engine.ant_legion_runtime.status", return_value={"runtime_verified": False}):
+                result = bootstrap.auto_provision_all()
+            self.assertEqual(result["stage"], "android_base_ready")
+            self.assertTrue(result["image"]["already_installed"])
+            download.assert_not_called()
+            extract.assert_not_called()
+            install.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
