@@ -12,6 +12,21 @@ import platform
 import re
 import shutil
 import subprocess
+
+
+
+def _run_hidden(*popenargs, **kwargs):
+    """Run host/ADB probes without flashing a Windows console window."""
+    if os.name == "nt":
+        kwargs["creationflags"] = (
+            int(kwargs.get("creationflags", 0) or 0)
+            | int(getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        )
+        startupinfo = kwargs.get("startupinfo") or subprocess.STARTUPINFO()
+        startupinfo.dwFlags |= int(getattr(subprocess, "STARTF_USESHOWWINDOW", 1))
+        startupinfo.wShowWindow = int(getattr(subprocess, "SW_HIDE", 0))
+        kwargs["startupinfo"] = startupinfo
+    return subprocess.run(*popenargs, **kwargs)
 import sys
 import time
 from dataclasses import dataclass
@@ -92,13 +107,13 @@ def _safe_process_inventory() -> dict:
         try:
             command = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
                        "Get-Process | Select-Object -ExpandProperty ProcessName"]
-            result = subprocess.run(command, capture_output=True, text=True, timeout=8, check=False)
+            result = _run_hidden(command, capture_output=True, text=True, timeout=8, check=False)
             names = [line.strip().lower() for line in result.stdout.splitlines() if line.strip()]
         except (OSError, subprocess.TimeoutExpired):
             names = []
     else:
         try:
-            result = subprocess.run(["ps", "-eo", "comm="], capture_output=True, text=True, timeout=8, check=False)
+            result = _run_hidden(["ps", "-eo", "comm="], capture_output=True, text=True, timeout=8, check=False)
             names = [Path(line.strip()).name.lower() for line in result.stdout.splitlines() if line.strip()]
         except (OSError, subprocess.TimeoutExpired):
             names = []
@@ -114,7 +129,7 @@ def _adb_status() -> dict:
     if not adb:
         return {"adb_available": False, "adb_online_devices": 0, "adb_port_5555_healthy": False}
     try:
-        result = subprocess.run([adb, "devices"], capture_output=True, text=True, timeout=8, check=False)
+        result = _run_hidden([adb, "devices"], capture_output=True, text=True, timeout=8, check=False)
         devices = [line for line in result.stdout.splitlines()[1:] if "\tdevice" in line]
         return {
             "adb_available": result.returncode == 0,
@@ -249,14 +264,14 @@ def install_service(
     command = subprocess.list2cmdline(service_args) if os.name == "nt" else shlex.join(service_args)
     slug = re.sub(r"[^a-z0-9]+", "-", service_name.lower()).strip("-")
     if os.name == "nt":
-        result = subprocess.run(
+        result = _run_hidden(
             ["schtasks.exe", "/Create", "/TN", service_name, "/SC", "ONLOGON",
              "/TR", command, "/F", "/RL", "LIMITED"],
             capture_output=True, text=True, timeout=30, check=False,
         )
         if result.returncode:
             raise RuntimeError((result.stderr or result.stdout or "Task Scheduler registration failed")[-500:])
-        started = subprocess.run(
+        started = _run_hidden(
             ["schtasks.exe", "/Run", "/TN", service_name],
             capture_output=True, text=True, timeout=20, check=False,
         )
@@ -281,7 +296,7 @@ def install_service(
         }
         import plistlib
         plist.write_bytes(plistlib.dumps(payload))
-        loaded = subprocess.run(
+        loaded = _run_hidden(
             ["launchctl", "load", "-w", str(plist)],
             capture_output=True, text=True, timeout=20, check=False,
         )
@@ -299,8 +314,8 @@ def install_service(
         "[Install]\nWantedBy=default.target\n",
         encoding="utf-8",
     )
-    subprocess.run(["systemctl", "--user", "daemon-reload"], capture_output=True, timeout=20, check=False)
-    enabled = subprocess.run(
+    _run_hidden(["systemctl", "--user", "daemon-reload"], capture_output=True, timeout=20, check=False)
+    enabled = _run_hidden(
         ["systemctl", "--user", "enable", "--now", unit_name],
         capture_output=True, text=True, timeout=30, check=False,
     )
