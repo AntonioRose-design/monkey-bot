@@ -66,7 +66,21 @@ The Windows fleet scanner discovers named **LDPlayer 9 / 14 / 4**, **BlueStacks 
 
 Routine automation, screen mirroring, and rotation remain LDPlayer-only in this release. Other emulator providers are supported for inventory, native emulator launch, and Ant Legion auto-start; they are not silently passed into the LDPlayer-specific direct ADB automation pipeline.
 
-### Direct Windows ADB runtime
+### Deterministic ADB self-healing
+
+The authenticated local API exposes `POST /api/self-healing/adb` for a
+single target. It checks ADB state and can reconnect an offline loopback-only
+TCP guest before verifying it returns to `device`. Unauthorized devices
+require someone to approve the Android debugging prompt. Offline USB or
+non-loopback targets receive a manual-recovery result; there is no global
+ADB server restart, automatic host-key replacement, shell execution or
+arbitrary process termination. Recent repair records are available through
+`GET /api/self-healing/audit` and stored in
+`data/self_heal_audit.json` (override with
+`MONKEY_BOT_SELF_HEAL_AUDIT`). AI-generated source changes remain
+operator-reviewed proposals, not unattended hot patches.
+
+## Direct Windows ADB runtime
 
 In MonkeyBot Desktop on Windows, **Start Bot** uses the local host runtime to capture screens, inspect OCR/template matches, and issue taps through the selected LDPlayer installation's ADB executable. Each tap and detected screen transition is recorded in the existing `GET /api/logs` stream. The runtime is local-only; it does not require a separate Android agent for supported LDPlayer workflows. API-only / non-Windows modes can continue to use the existing external-agent task queue.
 
