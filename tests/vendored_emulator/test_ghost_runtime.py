@@ -78,6 +78,8 @@ class GhostRuntimeValidationTests(unittest.TestCase):
         completed = [
             type("R", (), {"returncode": 0, "stdout": "wg0: UP", "stderr": ""})(),
             type("R", (), {"returncode": 0, "stdout": "default via 169.254.1.1 dev mbnabcdef1", "stderr": ""})(),
+            type("R", (), {"returncode": 0, "stdout": "-P OUTPUT DROP", "stderr": ""})(),
+            type("R", (), {"returncode": 0, "stdout": "-P OUTPUT DROP", "stderr": ""})(),
         ]
         with patch.object(runtime, "_find", return_value={
             "id": "guest-1", "running": False, "adb_port": 5555,
