@@ -305,10 +305,20 @@ async def remote_host_socket(websocket: WebSocket):
             await hub.detach_host(host_id, websocket)
 
 
+async def _close_at_session_expiry(websocket: WebSocket, expires_at: int) -> None:
+    await asyncio.sleep(max(0, float(expires_at) - time.time()))
+    try:
+        await websocket.close(code=4401, reason="Operator session expired.")
+    except Exception:
+        pass
+
+
 @router.websocket("/ws/remote/operator/{host_id}")
 async def remote_operator_socket(websocket: WebSocket, host_id: str):
     await websocket.accept()
     attached = False
+    expiry_task: asyncio.Task | None = None
+    command_times: list[float] = []
     try:
         if not _HOST_ID.fullmatch(host_id):
             await websocket.close(code=4400, reason="Invalid host ID.")
@@ -319,6 +329,9 @@ async def remote_operator_socket(websocket: WebSocket, host_id: str):
             await websocket.close(code=4401, reason="Operator session expired.")
             return
         attached = await hub.attach_viewer(host_id, websocket)
+        expiry_task = asyncio.create_task(
+            _close_at_session_expiry(websocket, int(session.get("exp", 0)))
+        )
         while True:
             raw = await websocket.receive_text()
             if len(raw.encode("utf-8")) > 4096:
@@ -331,6 +344,12 @@ async def remote_operator_socket(websocket: WebSocket, host_id: str):
                 return
             if not isinstance(payload, dict) or payload.get("type") != "command":
                 raise ValueError("Only remote fleet commands are accepted.")
+            current = time.monotonic()
+            command_times = [stamp for stamp in command_times if current - stamp < 10.0]
+            if len(command_times) >= 12:
+                await websocket.close(code=4429, reason="Remote command rate limit exceeded.")
+                return
+            command_times.append(current)
             queued = await hub.to_host(host_id, payload)
             await websocket.send_json({"type": "command_ack", "command": payload.get("command"),
                                        "queued": queued})
@@ -342,6 +361,12 @@ async def remote_operator_socket(websocket: WebSocket, host_id: str):
         except Exception:
             pass
     finally:
+        if expiry_task is not None:
+            expiry_task.cancel()
+            try:
+                await expiry_task
+            except asyncio.CancelledError:
+                pass
         if attached:
             await hub.detach_viewer(host_id, websocket)
 
