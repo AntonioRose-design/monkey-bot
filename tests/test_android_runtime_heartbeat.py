@@ -158,8 +158,8 @@ class AndroidRuntimeHeartbeatTests(unittest.TestCase):
                 return "mResumedActivity: com.global.antgame/.MainActivity"
             if "dumpsys deviceidle whitelist" in joined: return "com.termux"
             return ""
-        with patch("scripts.android_runtime_heartbeat.shutil.which", return_value="/usr/bin/adb"), \\
-             patch("scripts.android_runtime_heartbeat._run", side_effect=fake_run), \\
+        with patch("scripts.android_runtime_heartbeat.shutil.which", return_value="/usr/bin/adb"), \
+             patch("scripts.android_runtime_heartbeat._run", side_effect=fake_run), \
              patch("scripts.android_runtime_heartbeat.time.sleep"):
             report = _inspect_via_adb("127.0.0.1:5555", watchdog=True)
         self.assertTrue(report["game_process_running"])
