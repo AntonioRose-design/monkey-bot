@@ -17,6 +17,14 @@ if ($LASTEXITCODE -ne 0) { throw 'Could not install Pillow for icon generation.'
 & $python (Join-Path $root 'scripts\generate_universe_icons.py')
 if ($LASTEXITCODE -ne 0) { throw 'The four-Universe icon generator failed.' }
 $iconRoot = Join-Path $root 'assets\icons'
+# Keep the four generated universe icon assets available to each app surface,
+# but only the three supported desktop launchers are materialized below.
+foreach ($iconName in @('ant_legion_universe', 'monkeybot_desktop', 'monkey_multiplayer', 'monkey_emulator')) {
+    foreach ($extension in @('.png', '.ico')) {
+        $iconPath = Join-Path $iconRoot ($iconName + $extension)
+        if (-not (Test-Path $iconPath)) { throw "Missing generated icon: $iconPath" }
+    }
+}
 $apps = @(
     @{ Name = 'Ant Legion Universe'; Args = '-m app.universe_desktop_launcher'; Icon = (Join-Path $iconRoot 'ant_legion_universe.ico'); Description = 'Ant Legion Universe — all four Universes, one Legion' },
     @{ Name = 'MonkeyBot Desktop'; Args = '-m app.desktop_launcher'; Icon = (Join-Path $iconRoot 'monkeybot_desktop.ico'); Description = 'MonkeyBot Desktop — local automation and Vision Intelligence 5.0' },
