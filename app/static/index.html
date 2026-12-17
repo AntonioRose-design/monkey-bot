@@ -835,6 +835,7 @@ async function runQuickBatch(action){
  await Promise.all(Array.from({length:Math.min(2,targets.length)},worker));
  await refreshFleet();await refreshFleetCommand();
  toast((action==='start-all-farms'?'Start All Farms':'Stop All Farms')+': '+completed+'/'+targets.length+' succeeded.'+(failed.length?' '+failed.slice(0,2).join(' · '):''));
+ byId('quickActionsStatus').textContent=(action==='start-all-farms'?'Start All Farms':'Stop All Farms')+': '+completed+'/'+targets.length+' succeeded.'+(failed.length?' · '+failed.slice(0,2).join(' · '):'');
  if(failed.length)throw new Error(failed.slice(0,3).join(' · '));
 }
 async function runQuickAction(action){
