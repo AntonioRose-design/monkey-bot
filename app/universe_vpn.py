@@ -9,6 +9,7 @@ packet needed to establish/re-establish the tunnel.
 from __future__ import annotations
 
 import base64
+import csv
 import ipaddress
 import json
 import os
@@ -209,12 +210,48 @@ def _safe_nest_id(nest_id: str) -> str:
     return value
 
 
+def _apply_windows_private_acl(path: Path, *, directory: bool = False) -> None:
+    """Restrict a Windows file/directory to the current user and LocalSystem."""
+    flags = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)} if os.name == "nt" else {}
+    identity = subprocess.run(
+        ["whoami", "/user", "/fo", "csv", "/nh"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        timeout=10, check=False, **flags,
+    )
+    if identity.returncode != 0:
+        raise PermissionError("Could not identify the current Windows account for private WireGuard storage.")
+    try:
+        rows = list(csv.reader(identity.stdout.splitlines()))
+        sid = rows[0][-1].strip() if rows and rows[0] else ""
+    except (csv.Error, IndexError):
+        sid = ""
+    if not re.fullmatch(r"S-\d-\d+(?:-\d+)+", sid):
+        raise PermissionError("Windows did not return a valid account SID; refusing insecure WireGuard storage.")
+    inherited = "(OI)(CI)" if directory else ""
+    grants = [
+        "*" + sid + ":" + inherited + "F",
+        "*S-1-5-18:" + inherited + "F",
+    ]
+    executable = shutil.which("icacls") or "icacls"
+    secured = subprocess.run(
+        [executable, str(path), "/inheritance:r", "/grant:r", *grants],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        timeout=15, check=False, **flags,
+    )
+    if secured.returncode != 0:
+        detail = (secured.stderr or secured.stdout or "icacls failed").strip()
+        raise PermissionError("Could not restrict Windows WireGuard storage ACL: " + detail[-400:])
+
+
 def _atomic_private_write(path: Path, value: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    try:
-        os.chmod(path.parent, 0o700)
-    except OSError:
-        pass
+    if os.name == "nt":
+        _apply_windows_private_acl(path.parent, directory=True)
+    else:
+        try:
+            os.chmod(path.parent, 0o700)
+        except OSError:
+            pass
     temporary = Path(str(path) + ".tmp")
     fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
@@ -222,7 +259,10 @@ def _atomic_private_write(path: Path, value: str) -> None:
             stream.write(value)
             stream.flush()
             os.fsync(stream.fileno())
-        os.chmod(temporary, 0o600)
+        if os.name == "nt":
+            _apply_windows_private_acl(temporary)
+        else:
+            os.chmod(temporary, 0o600)
         os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
@@ -291,7 +331,10 @@ class LinuxNamespaceWireGuard:
             allowed_ips=profile.allowed_ips, persistent_keepalive=profile.persistent_keepalive,
             preshared_key=profile.preshared_key,
         ))
-        return {"nest_id": safe, "stored": True, "path": str(path), "file_mode": "0600"}
+        return {
+            "nest_id": safe, "stored": True, "path": str(path),
+            "file_mode": "user+SYSTEM ACL" if os.name == "nt" else "0600",
+        }
 
     def generate_keypair(self) -> dict[str, str]:
         """Generate a new WireGuard keypair without exposing it in command arguments."""
