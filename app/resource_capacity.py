@@ -6,6 +6,7 @@ scheduler admits new workers only while the host has a CPU and RAM budget.
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from typing import Any
 
 MAX_REQUESTED_CONCURRENCY = 500
@@ -37,7 +38,7 @@ def host_resources() -> dict[str, int | None]:
         available_memory_mb = int(psutil.virtual_memory().available // (1024 * 1024))
     except (ImportError, OSError, RuntimeError):
         # Linux/ChromeOS fallback when psutil is unavailable.
-        meminfo = __import__("pathlib").Path("/proc/meminfo")
+        meminfo = Path("/proc/meminfo")
         if meminfo.is_file():
             try:
                 values = {}
