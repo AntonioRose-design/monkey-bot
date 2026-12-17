@@ -42,6 +42,10 @@ from .character_switcher import CharacterSwitcher, character_key
 from .commander_intent import router as commander_intent_router
 from .event_intelligence import router as event_intelligence_router
 from .fleet_command import router as fleet_command_router
+from .remote_gateway import (
+    router as remote_gateway_router, configured_remote_agent,
+)
+from .universe_vpn import router as universe_vpn_router
 
 # Vision and OCR are optional at API boot. A missing native/image wheel must
 # disable only the affected intelligence routes, never the local login API.
@@ -209,6 +213,39 @@ app = FastAPI(title='Monkey Bot API', version='0.6.0')
 _AUTO_SETUP_JOBS: dict[str, dict[str, Any]] = {}
 _AUTO_SETUP_LOCK = threading.Lock()
 
+_REMOTE_GATEWAY_AGENT = None
+_REMOTE_GATEWAY_AGENT_TASK: asyncio.Task | None = None
+
+
+@app.on_event("startup")
+async def _start_remote_gateway_agent() -> None:
+    """Start the outbound WSS connector only when explicitly enabled."""
+    global _REMOTE_GATEWAY_AGENT, _REMOTE_GATEWAY_AGENT_TASK
+    try:
+        _REMOTE_GATEWAY_AGENT = configured_remote_agent()
+        if _REMOTE_GATEWAY_AGENT is not None:
+            _REMOTE_GATEWAY_AGENT_TASK = asyncio.create_task(
+                _REMOTE_GATEWAY_AGENT.run_forever(),
+                name="monkeybot-remote-gateway-agent",
+            )
+    except Exception:
+        logging.exception("Remote gateway agent configuration is invalid; remote relay remains disabled.")
+
+
+@app.on_event("shutdown")
+async def _stop_remote_gateway_agent() -> None:
+    global _REMOTE_GATEWAY_AGENT, _REMOTE_GATEWAY_AGENT_TASK
+    if _REMOTE_GATEWAY_AGENT is not None:
+        _REMOTE_GATEWAY_AGENT.stop()
+    if _REMOTE_GATEWAY_AGENT_TASK is not None:
+        _REMOTE_GATEWAY_AGENT_TASK.cancel()
+        try:
+            await _REMOTE_GATEWAY_AGENT_TASK
+        except asyncio.CancelledError:
+            pass
+    _REMOTE_GATEWAY_AGENT = None
+    _REMOTE_GATEWAY_AGENT_TASK = None
+
 
 def _set_auto_setup_job(job_id: str, **updates: Any) -> None:
     with _AUTO_SETUP_LOCK:
@@ -260,6 +297,8 @@ app.include_router(beta_auth_router)
 app.include_router(commander_intent_router)
 app.include_router(event_intelligence_router)
 app.include_router(fleet_command_router)
+app.include_router(remote_gateway_router)
+app.include_router(universe_vpn_router)
 for _optional_router in (
     ui_brain_router,
     vision_intelligence_v3_router,
@@ -324,7 +363,7 @@ async def require_api_token(request: Request, call_next):
     public_auth_paths = {
         '/api/auth/options', '/api/auth/beta', '/api/auth/beta-key',
         '/api/auth/guest', '/api/auth/discord/start', '/api/auth/discord/login',
-        '/api/auth/discord/callback', '/api/auth/verify', '/api/desktop/build', '/api/universe/launch-desktop',
+        '/api/auth/discord/callback', '/api/auth/verify', '/api/desktop/build', '/api/universe/launch-desktop', '/api/remote/session',
     }
     if request.url.path in public_auth_paths:
         protected = False
