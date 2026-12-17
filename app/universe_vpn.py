@@ -565,11 +565,23 @@ class LinuxNamespaceWireGuard:
         if not state_path.is_file():
             raise VPNError("Connect the per-nest WireGuard tunnel before binding an emulator.")
         state = json.loads(state_path.read_text(encoding="utf-8"))
+        if state.get("bound_instance_id"):
+            raise VPNError("This nest VPN is already bound to a managed emulator; unbind it first.")
         if not state.get("kill_switch") or not state.get("namespace") or not state.get("ns_ip"):
             raise VPNError("VPN namespace does not have an active kill-switch.")
         current = self.status(safe)
         if not current.get("connected") or not current.get("handshake_fresh"):
             raise VPNError("WireGuard handshake is not fresh; refusing to bind a guest.")
+        # Prevent one guest from being attached to two nest namespaces.
+        for existing_path in self.state_root.glob("*.json"):
+            if existing_path == state_path:
+                continue
+            try:
+                existing_state = json.loads(existing_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError, TypeError):
+                continue
+            if existing_state.get("bound_instance_id") == instance_id:
+                raise VPNError("This managed emulator is already bound to another nest VPN.")
         from .monkey_emulator_manager import run_cli
         result = run_cli(
             "bind-network-namespace", instance_id,
@@ -577,7 +589,20 @@ class LinuxNamespaceWireGuard:
         )
         adb_port = int(result.get("adb_port") or 0)
         qmp_port = int(result.get("qmp_port") or 0)
-        self._allow_control_ports(state, [adb_port, qmp_port])
+        if not 1024 <= adb_port <= 65535 or not 1024 <= qmp_port <= 65535:
+            try:
+                run_cli("unbind-network-namespace", instance_id, timeout=45)
+            except Exception:
+                pass
+            raise VPNError("The managed emulator returned invalid ADB/QMP control ports.")
+        try:
+            self._allow_control_ports(state, [adb_port, qmp_port])
+        except Exception:
+            try:
+                run_cli("unbind-network-namespace", instance_id, timeout=45)
+            except Exception:
+                pass
+            raise
         state.update(
             bound_instance_id=instance_id,
             bound_adb_port=adb_port,
