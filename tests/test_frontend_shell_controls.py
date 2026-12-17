@@ -1,3 +1,4 @@
+import json
 import unittest
 from pathlib import Path
 
@@ -21,6 +22,20 @@ class DesktopShellControlTests(unittest.TestCase):
             self.assertIn('id="' + button_id + '"', desktop)
         for button_id in ("ghostSetup", "launchNest", "remoteRelay", "selfHealing"):
             self.assertIn('id="' + button_id + '"', multiplayer)
+
+
+    def test_whats_new_puts_live_commit_feed_before_curated_releases(self):
+        desktop = (ROOT / "app/static/index.html").read_text(encoding="utf-8")
+        self.assertLess(desktop.index('id="whatsNewCommits"'), desktop.index('id="whatsNewGrid"'))
+        self.assertIn("LATEST 10 GIT COMMITS", desktop)
+
+    def test_shipped_monkeybot_release_cards_have_no_planned_or_legacy_badges(self):
+        payload = json.loads((ROOT / "data/release_notes.json").read_text(encoding="utf-8"))
+        for card in payload.get("cards", []):
+            label = " ".join(str(card.get(key, "")) for key in ("category", "title", "status")).lower()
+            self.assertNotIn("planned", label)
+            self.assertNotIn("in review", label)
+            self.assertNotIn("command ops", label)
 
     def test_installers_only_create_three_desktop_shortcuts_and_remove_legacy_emulator_entry(self):
         windows = (ROOT / "install_windows.ps1").read_text(encoding="utf-8")
