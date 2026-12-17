@@ -1330,7 +1330,7 @@ async function refreshRotationStatus(){
   byId('pauseRotation').textContent=paused?'Resume Rotation':'Pause Rotation';
   byId('pauseRotation').disabled=!active;byId('stopRotation').disabled=!active;
   byId('rotationSummary').textContent=active?
-   (paused?'Rotation paused • ':'Rotation active • ')+(rotationStatus.active_count||0)+'/'+rotationStatus.max_concurrent_slots+' host-admitted slots running • '+rotationStatus.selected_count+' queued • requested '+(rotationStatus.requested_max_concurrent_slots||rotationStatus.max_concurrent_slots)+' • cycle '+rotationStatus.cycle:
+   (paused?'Rotation paused • ':'Rotation active • ')+(rotationStatus.active_count||0)+' active • current host budget '+rotationStatus.max_concurrent_slots+' • '+rotationStatus.selected_count+' queued • requested '+(rotationStatus.requested_max_concurrent_slots||rotationStatus.max_concurrent_slots)+' • cycle '+rotationStatus.cycle:
    'Rotation queue is idle.'+(rotationStatus.last_error?' Last error: '+rotationStatus.last_error:'');
   renderFleet();
  }catch(error){byId('rotationSummary').textContent='Rotation status unavailable: '+error.message}
