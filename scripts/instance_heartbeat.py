@@ -350,6 +350,8 @@ def main() -> int:
         if config.admin_token:
             secure_store_set("desktop-api-token", config.admin_token)
         config = auto_register(config)
+        if config.token and not config.admin_token:
+            secure_store_set(f"heartbeat:{config.instance_id}", config.token)
         if args.register_only:
             print(f"Heartbeat credential registered securely for {config.instance_id}.")
             return 0
