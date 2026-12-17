@@ -1,29 +1,35 @@
 """Host bootstrap and SHA-256 verified Android guest image provisioning."""
 from __future__ import annotations
-import hashlib, os, platform, re, shutil, subprocess, urllib.request
+import hashlib, os, platform, re, shutil, subprocess, sys, urllib.request
 from pathlib import Path
 from urllib.parse import urlparse
 
 RUNTIME_HOME = Path(os.environ.get("MONKEY_EMULATOR_HOME", Path.home() / ".monkey-emulator")).expanduser()
 BASE_DIR = RUNTIME_HOME / "base"
 BASE_IMAGE = BASE_DIR / "base-android-antlegion.qcow2"
+
+
+def _host_system() -> str:
+    if os.name == "nt":
+        return "Windows"
+    if sys.platform == "darwin":
+        return "Darwin"
+    return "Linux"
 ANDROID_X86_9R2_ISO_URL = "https://sourceforge.net/projects/android-x86/files/Release%209.0/android-x86_64-9.0-r2.iso/download"
 ANDROID_X86_9R2_ISO_SHA256 = "f7eb8fc56f29ad5432335dc054183acf086c539f3990f0b6e9ff58bd6df4604e"
 INSTALLER_ISO = BASE_DIR / "android-x86_64-9.0-r2.iso"
-INSTALLER_DISK = BASE_DIR / "android-x86-9.0-r2-install.qcow2"
-INSTALLER_PID_FILE = BASE_DIR / "android-x86-installer.pid"
 
 
 def _run_hidden(*args, **kwargs):
     """Run a host utility without flashing a console window on Windows."""
-    if platform.system() == "Windows":
+    if _host_system() == "Windows":
         kwargs.setdefault("creationflags", getattr(subprocess, "CREATE_NO_WINDOW", 0))
     return subprocess.run(*args, **kwargs)
 
 
 def _popen_hidden(*args, **kwargs):
     """Start a host utility without flashing a console window on Windows."""
-    if platform.system() == "Windows":
+    if _host_system() == "Windows":
         kwargs.setdefault("creationflags", getattr(subprocess, "CREATE_NO_WINDOW", 0))
     return subprocess.Popen(*args, **kwargs)
 
@@ -32,7 +38,7 @@ def locate_qemu():
     candidates = []
     if os.environ.get("MONKEY_EMULATOR_QEMU"):
         candidates.append(Path(os.environ["MONKEY_EMULATOR_QEMU"]).expanduser())
-    if platform.system() == "Windows":
+    if _host_system() == "Windows":
         candidates += [Path(r"C:\Program Files\qemu\qemu-system-x86_64.exe"), Path(r"C:\Program Files\QEMU\qemu-system-x86_64.exe")]
     else:
         candidates.append(Path("/usr/bin/qemu-system-x86_64"))
@@ -40,7 +46,7 @@ def locate_qemu():
 
 
 def locate_qemu_img():
-    candidates = [Path(r"C:\Program Files\qemu\qemu-img.exe"), Path(r"C:\Program Files\QEMU\qemu-img.exe")] if platform.system() == "Windows" else []
+    candidates = [Path(r"C:\Program Files\qemu\qemu-img.exe"), Path(r"C:\Program Files\QEMU\qemu-img.exe")] if _host_system() == "Windows" else []
     return next((str(p) for p in candidates if p.is_file()), None) or shutil.which("qemu-img")
 
 
@@ -48,11 +54,11 @@ def install_qemu():
     existing_qemu, existing_qemu_img = locate_qemu(), locate_qemu_img()
     if existing_qemu and existing_qemu_img:
         return {"installed": True, "already_present": True, "qemu": existing_qemu, "qemu_img": existing_qemu_img, "command": []}
-    if platform.system() == "Windows":
+    if _host_system() == "Windows":
         if not shutil.which("winget"):
             raise RuntimeError("winget is required. Install App Installer and retry.")
         command = ["winget", "install", "-e", "--id", "SoftwareFreedomConservancy.QEMU", "--accept-package-agreements", "--accept-source-agreements"]
-    elif platform.system() == "Linux":
+    elif _host_system() == "Linux":
         if not shutil.which("apt-get"):
             raise RuntimeError("Automatic installation supports Debian/Ubuntu/ChromeOS Linux containers with apt-get.")
         command = ([] if hasattr(os, "geteuid") and os.geteuid() == 0 else ["sudo"]) + ["apt-get", "install", "-y", "qemu-system-x86", "qemu-utils"]
@@ -219,128 +225,119 @@ def download_official_android_x86_iso() -> dict:
         raise
 
 
-def _installer_process_is_running() -> bool:
-    try:
-        pid = int(INSTALLER_PID_FILE.read_text(encoding="ascii").strip())
-    except (OSError, ValueError):
-        return False
-    try:
-        os.kill(pid, 0)
-        return True
-    except ProcessLookupError:
-        INSTALLER_PID_FILE.unlink(missing_ok=True)
-        return False
-    except PermissionError:
-        return True
+def launch_android_x86_installer(progress_callback=None) -> dict:
+    """Run the verified ISO installer in a storage-isolated QEMU device graph."""
+    from engine import unattended_install
 
-
-def launch_android_x86_installer() -> dict:
-    """Create a new isolated QCOW2 install target and open the official ISO installer.
-
-    Android-x86 9.0-r2 is distributed as an ISO, not a preinstalled QCOW2.
-    The installer must be completed inside this isolated virtual disk before
-    it can be promoted to the shared Monkey Emulator base image.
-    """
     host = install_qemu()
     iso = download_official_android_x86_iso()
-    BASE_DIR.mkdir(parents=True, exist_ok=True)
-    if not INSTALLER_DISK.exists():
-        create = _run_hidden(
-            [host["qemu_img"], "create", "-f", "qcow2", str(INSTALLER_DISK), "16G"],
-            capture_output=True, text=True, timeout=120, check=False,
-        )
-        if create.returncode:
-            raise RuntimeError((create.stderr or create.stdout or "Could not create the isolated Android installer disk.")[-900:])
-    elif not INSTALLER_DISK.is_file():
-        raise ValueError("The Android installer target exists but is not a regular file.")
-    if _installer_process_is_running():
-        return {
-            "stage": "android_installer_open",
-            "installer_running": True,
-            "requires_interactive_install": True,
-            "installer_iso": iso["path"],
-            "installer_disk": str(INSTALLER_DISK),
-            "message": "The Android-x86 installer window is already open. Finish the installation there; do not create or format another disk.",
-        }
-    qemu = host["qemu"]
-    display = "sdl" if platform.system() == "Windows" else "gtk"
-    accelerator = "tcg"
-    if platform.system() == "Windows":
-        try:
-            capabilities = _run_hidden([qemu, "-accel", "help"], capture_output=True, text=True, timeout=8, check=False)
-            if "whpx" in (capabilities.stdout + capabilities.stderr).lower():
-                accelerator = "whpx"
-        except (OSError, subprocess.TimeoutExpired):
-            pass
-    elif platform.system() == "Linux" and Path("/dev/kvm").exists() and os.access("/dev/kvm", os.R_OK | os.W_OK):
-        accelerator = "kvm"
-    command = [
-        qemu, "-machine", "q35", "-accel", accelerator, "-m", "2048", "-smp", "2",
-        "-drive", f"file={INSTALLER_DISK},format=qcow2,if=virtio",
-        "-cdrom", str(INSTALLER_ISO), "-boot", "order=d,menu=on",
-        "-nic", "user,model=virtio-net-pci", "-vga", "std",
-        "-display", display, "-serial", "none", "-monitor", "none",
-    ]
-    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if platform.system() == "Windows" else 0
-    process = _popen_hidden(
-        command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL, close_fds=(platform.system() != "Windows"),
-        creationflags=creationflags,
+    result = unattended_install.install_android_x86(
+        qemu=host["qemu"],
+        qemu_img=host["qemu_img"],
+        base_dir=BASE_DIR,
+        iso=iso["path"],
+        progress=progress_callback,
     )
-    INSTALLER_PID_FILE.write_text(str(process.pid), encoding="ascii")
     return {
-        "stage": "android_installer_open",
-        "installer_running": True,
-        "requires_interactive_install": True,
+        "stage": "android_install_complete",
+        "host": host,
         "installer_iso": iso["path"],
         "installer_iso_sha256": iso["sha256"],
-        "installer_disk": str(INSTALLER_DISK),
-        "disk_size_gib": 16,
-        "qemu_command": command,
-        "message": "Complete Android-x86 installation in the QEMU window. The 16 GiB target is a new isolated virtual disk; no host disk is touched. Close the installer window, then run Auto-Setup again to verify Android boot and finish Ant Legion linking.",
+        "image": result,
+        "message": "Android-x86 installation finished on the managed QCOW2 only. The base image still needs a live Android/ADB boot verification before it is marked installed.",
     }
 
 
 def finalize_android_x86_installer_disk() -> dict:
-    """Promote the isolated disk only after the installer process has exited."""
-    if _installer_process_is_running():
-        raise RuntimeError("Finish Android-x86 installation and close its QEMU window before completing Auto-Setup.")
-    if not INSTALLER_DISK.is_file() or INSTALLER_DISK.stat().st_size < 1024 * 1024:
-        raise FileNotFoundError("The isolated Android installer disk is missing or incomplete.")
-    qemu_img = locate_qemu_img()
-    if not qemu_img:
-        raise FileNotFoundError("qemu-img is unavailable; run Auto-Setup to install QEMU first.")
-    checked = _run_hidden([qemu_img, "check", str(INSTALLER_DISK)],
-                             capture_output=True, text=True, timeout=900, check=False)
-    if checked.returncode:
-        raise RuntimeError((checked.stderr or checked.stdout or "The installed Android disk failed qemu-img check.")[-900:])
-    return import_base(INSTALLER_DISK, qemu_img=qemu_img)
+    """Retained only to give older callers a clear migration diagnostic."""
+    raise RuntimeError(
+        "The interactive installer/finalize flow has been removed. Run Auto-Setup again; "
+        "Android-x86 is now installed unattended into the managed base QCOW2."
+    )
 
 
-def auto_provision_all(*, finalize: bool = False) -> dict:
-    """Install QEMU, stage the official Android installer, then verify and populate a guest."""
+def auto_provision_all(*, finalize: bool = False, progress_callback=None) -> dict:
+    """Install and verify Android-x86, then provision Ant Legion from a local ADB source.
+
+    The first installation is unattended and exposes only BASE_IMAGE (writable)
+    plus the SHA-256-verified ISO (read-only). A .installed marker is created
+    only after the new disk passes live ADB boot verification.
+    """
+    from engine import unattended_install
+
+    if type(finalize) is not bool:
+        raise ValueError("finalize must be a boolean.")
+
+    def report(stage: str, progress: int, message: str) -> None:
+        if callable(progress_callback):
+            progress_callback(stage, progress, message)
+
+    report("qemu", 5, "Checking QEMU and qemu-img host tools.")
     host = install_qemu()
-    image_exists = BASE_IMAGE.is_file()
-    if not image_exists and not finalize:
-        return {"stage": "host_ready", "host": host, **launch_android_x86_installer()}
-    if not image_exists and finalize:
-        image = finalize_android_x86_installer_disk()
-    else:
-        image = {"path": str(BASE_IMAGE), "sha256": sha256(BASE_IMAGE), "verified": True, "existing": True}
+    BASE_DIR.mkdir(parents=True, exist_ok=True)
+    marker = unattended_install.installed_marker_path(BASE_IMAGE)
+    fresh_install = False
+    iso_digest = ""
 
-    from engine import ant_legion_runtime as runtime
-    runtime.verify_base()
-    try:
-        package = runtime.extract_local_apk()
-    except FileNotFoundError as exc:
-        return {
-            "stage": "android_base_ready",
-            "host": host,
-            "image": image,
-            "requires_local_ant_legion_source": True,
-            "message": "Android base is in place. Start or connect LDPlayer/ADB with com.global.antgame installed, then run Auto-Setup again.",
-            "source_error": str(exc),
+    if BASE_IMAGE.is_file():
+        if marker.exists():
+            if not unattended_install.marker_is_valid(BASE_IMAGE, marker):
+                raise RuntimeError(
+                    "The Android .installed marker is invalid or the base QCOW2 changed. "
+                    "Auto-Setup will not overwrite or trust this disk; inspect the marker and image."
+                )
+            marker_data = __import__("json").loads(marker.read_text(encoding="utf-8"))
+            iso_digest = str(marker_data["iso_sha256"])
+            image = {
+                "path": str(BASE_IMAGE), "sha256": sha256(BASE_IMAGE),
+                "verified": True, "existing": True, "already_installed": True,
+                "marker": str(marker),
+            }
+            report("installed_marker", 18, "Valid .installed marker found; skipping ISO extraction and first-time installation.")
+        else:
+            pending_digest = unattended_install.pending_iso_digest(BASE_IMAGE)
+            if pending_digest:
+                iso_digest = pending_digest
+                fresh_install = True
+                image = {
+                    "path": str(BASE_IMAGE), "sha256": sha256(BASE_IMAGE),
+                    "verified": True, "existing": True,
+                    "marker_pending_boot_verification": True,
+                }
+                report("resume_install", 18, "A prior isolated installation is awaiting live boot verification; resuming without rewriting the disk.")
+            else:
+                image = {
+                    "path": str(BASE_IMAGE), "sha256": sha256(BASE_IMAGE),
+                    "verified": True, "existing": True, "already_installed": True,
+                }
+                report("base_present", 18, "A managed/imported Android base image already exists; validating it without reinstalling.")
+    else:
+        report("iso_download", 12, "Downloading and SHA-256 verifying the Android-x86 9.0-r2 ISO.")
+        iso = download_official_android_x86_iso()
+        iso_digest = iso["sha256"]
+        install_result = unattended_install.install_android_x86(
+            qemu=host["qemu"],
+            qemu_img=host["qemu_img"],
+            base_dir=BASE_DIR,
+            iso=iso["path"],
+            progress=report,
+        )
+        image = {
+            "path": str(BASE_IMAGE), "sha256": install_result["sha256"],
+            "verified": True, "existing": False,
+            "installer_accelerator": install_result.get("accelerator"),
+            "marker_pending_boot_verification": True,
         }
+        fresh_install = True
+
+    report("verify_base", 91, "Checking the QCOW2 image and preparing an isolated first Android boot.")
+    from engine import ant_legion_runtime as runtime
+    if fresh_install:
+        # Rebuild this sidecar when resuming an interrupted install: the
+        # installer may have been stopped after disk creation but before its
+        # normal post-QCOW2-check digest write.
+        unattended_install.write_disk_sha256_sidecar(BASE_IMAGE)
+    runtime.verify_base()
 
     instances = runtime.list_instances()
     instance = next((item for item in instances if item.get("name") == "MonkeyEmu-01"), None)
@@ -349,18 +346,46 @@ def auto_provision_all(*, finalize: bool = False) -> dict:
     instance_id = str(instance.get("id") or "")
     if not instance_id:
         raise RuntimeError("Could not create or locate MonkeyEmu-01.")
+
     current = runtime._find(instance_id)
     if not current.get("running") or not current.get("boot_verified"):
+        report("verify_android_boot", 94, "Booting Android and verifying authenticated ADB TCP connectivity.")
         boot = runtime.start(instance_id, boot_timeout=300, launch_game=False)
         if not boot.get("boot_verified"):
             return {
                 "stage": "android_boot_not_verified", "host": host, "image": image,
                 "instance_id": instance_id, "boot": boot,
-                "message": "The Android guest did not pass live ADB boot verification. Ant Legion was not installed or launched.",
+                "message": "Android did not pass live ADB boot verification. No .installed marker was written and Ant Legion was not installed or launched.",
             }
+
+    if fresh_install:
+        report("finalize_marker", 96, "Android boot verified. Writing the QCOW2 integrity digest and .installed marker.")
+        unattended_install.write_disk_sha256_sidecar(BASE_IMAGE)
+        unattended_install.write_installed_marker(
+            BASE_IMAGE, iso_digest, verified_boot=True
+        )
+        image["marker_pending_boot_verification"] = False
+        image["marker"] = str(marker)
+
     guest = runtime._find(instance_id)
     serial = f"127.0.0.1:{int(guest['adb_port'])}"
-    installed = runtime._install_multiple(serial, package["apk_paths"], package.get("obb_paths") or [])
+    try:
+        package = runtime.extract_local_apk()
+    except FileNotFoundError as exc:
+        readiness = runtime.status()
+        return {
+            "stage": "android_base_ready", "host": host, "image": image,
+            "instance_id": instance_id, "readiness": readiness,
+            "runtime_verified": False,
+            "requires_local_ant_legion_source": True,
+            "message": "Android-x86 is installed, marked, and boot-verified. Connect a local ADB source with com.global.antgame installed, then run Auto-Setup again to transfer the game.",
+            "source_error": str(exc),
+        }
+
+    report("install_ant_legion", 98, "Installing the locally sourced Ant Legion package into the verified Android guest.")
+    installed = runtime._install_multiple(
+        serial, package["apk_paths"], package.get("obb_paths") or []
+    )
     game = runtime.launch_ant_legion(instance_id, timeout=90)
     readiness = runtime.status()
     return {
@@ -372,8 +397,14 @@ def auto_provision_all(*, finalize: bool = False) -> dict:
         "runtime_verified": bool(readiness.get("runtime_verified")),
     }
 
-
 def status():
-    return {"qemu": locate_qemu(), "qemu_img": locate_qemu_img(),
-            "base_image": str(BASE_IMAGE) if BASE_IMAGE.is_file() else None,
-            "base_image_sha256": sha256(BASE_IMAGE) if BASE_IMAGE.is_file() else None}
+    marker = unattended_install.marker_path(BASE_IMAGE)
+    return {
+        "qemu": locate_qemu(),
+        "qemu_img": locate_qemu_img(),
+        "base_image": str(BASE_IMAGE) if BASE_IMAGE.is_file() else None,
+        "base_image_sha256": sha256(BASE_IMAGE) if BASE_IMAGE.is_file() else None,
+        "installed_marker": str(marker) if marker.is_file() else None,
+        "installed_marker_valid": unattended_install.marker_is_valid(BASE_IMAGE),
+        "install_pending": bool(unattended_install.pending_iso_digest(BASE_IMAGE)),
+    }

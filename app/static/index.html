@@ -404,6 +404,13 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
 .monkeyemu-auto-toggle input{accent-color:#f5c542;width:15px;height:15px}
 .monkeyemu-auto-toggle small{margin-left:auto;color:var(--muted);font-size:9px;font-weight:600}
 .monkeyemu-version-status{padding:7px 9px;border:1px solid rgba(6,182,212,.2);border-radius:7px;background:rgba(6,182,212,.045);color:#bae6fd}
+.monkeyemu-advanced-options{margin:11px 0;border:1px solid rgba(139,92,246,.34);border-radius:9px;background:linear-gradient(145deg,rgba(139,92,246,.075),rgba(6,182,212,.035));overflow:hidden}
+.monkeyemu-advanced-options>summary{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;cursor:pointer;list-style:none;color:#ddd0ff;font-size:10px;font-weight:900}
+.monkeyemu-advanced-options>summary::-webkit-details-marker{display:none}
+.monkeyemu-advanced-options>summary:after{content:"+";color:#67e8f9;font:900 16px/1 ui-monospace,monospace}
+.monkeyemu-advanced-options[open]>summary:after{content:"−"}
+.monkeyemu-advanced-options>summary small{color:var(--muted);font-size:9px;font-weight:600;margin-left:auto}
+.monkeyemu-advanced-options[open]>.monkeyemu-input-grid{padding:0 12px 10px;margin:0}
 .monkeyemu-input-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:12px 0}.monkeyemu-input-grid label{display:grid;gap:5px;color:#b8c5d8;font-size:10px;font-weight:800}.monkeyemu-input-grid input{width:100%;min-width:0;box-sizing:border-box;padding:8px 9px;border:1px solid #39475c;border-radius:7px;background:#080d15;color:#eef4ff;font:11px ui-monospace,monospace}.monkeyemu-input-grid input[type=file]{font:10px ui-sans-serif,system-ui}.monkeyemu-input-grid input:focus{outline:1px solid #f5c542;border-color:#f5c542}@media(max-width:700px){.monkeyemu-input-grid{grid-template-columns:1fr}.monkeyemu-setup-actions button{flex:1 1 100%}}
 /* Quick Actions — shared Obsidian / Solar Gold command surface. */
 .quick-actions-trigger{display:inline-flex;align-items:center;gap:7px;border:1px solid rgba(245,197,66,.52)!important;background:linear-gradient(135deg,rgba(245,197,66,.15),rgba(6,182,212,.06))!important;color:#ffe59a!important}
@@ -521,16 +528,19 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
    <button type="button" class="primary" id="launchMonkeyEmu">▶ Launch Monkey Emulator</button>
   </div>
   <label class="monkeyemu-auto-toggle"><input type="checkbox" id="monkeyEmuAutoUpdate"> Auto-Update Game <small>Check every 15 minutes when enabled.</small></label>
-  <div class="monkeyemu-input-grid">
-   <label>Android disk HTTPS URL <input id="monkeyEmuBaseUrl" type="url" placeholder="https://host/path/android-x86_64.qcow2"></label>
-   <label>Expected disk SHA-256 <input id="monkeyEmuBaseSha" type="text" spellcheck="false" placeholder="64-character SHA-256"></label>
-   <label>Or import local disk <input id="monkeyEmuDiskFile" type="file" accept=".qcow2,.img,.raw,.vmdk,.iso"></label>
-   <label>Ant Legion APK / XAPK <input id="monkeyEmuApkFile" type="file" accept=".apk,.xapk,application/vnd.android.package-archive"></label>
-   <label>Trusted HTTPS update manifest or APK URL <input id="monkeyEmuUpdateUrl" type="url" placeholder="https://host/ant-legion-update.json"></label>
-   <label>Direct APK SHA-256 (manifest URL already contains its own digest) <input id="monkeyEmuUpdateSha" type="text" spellcheck="false" maxlength="64" placeholder="64-character SHA-256"></label>
-   <label>Direct APK versionCode <input id="monkeyEmuUpdateVersionCode" type="number" min="0" step="1" placeholder="e.g. 12345"></label>
-   <label>Direct APK versionName <input id="monkeyEmuUpdateVersionName" type="text" maxlength="120" placeholder="e.g. 8.1.0"></label>
-  </div>
+  <details class="monkeyemu-advanced-options" id="monkeyEmuAdvancedOptions">
+   <summary><span>Advanced / Custom Image Options</span><small>Manual disk, hash and APK overrides</small></summary>
+   <div class="monkeyemu-input-grid">
+    <label>Android disk HTTPS URL <input id="monkeyEmuBaseUrl" type="url" placeholder="https://host/path/android-x86_64.qcow2"></label>
+    <label>Expected disk SHA-256 <input id="monkeyEmuBaseSha" type="text" spellcheck="false" placeholder="64-character SHA-256"></label>
+    <label>Or import local disk <input id="monkeyEmuDiskFile" type="file" accept=".qcow2,.img,.raw,.vmdk,.iso"></label>
+    <label>Ant Legion APK / XAPK <input id="monkeyEmuApkFile" type="file" accept=".apk,.xapk,application/vnd.android.package-archive"></label>
+    <label>Trusted HTTPS update manifest or APK URL <input id="monkeyEmuUpdateUrl" type="url" placeholder="https://host/ant-legion-update.json"></label>
+    <label>Direct APK SHA-256 (manifest URL already contains its own digest) <input id="monkeyEmuUpdateSha" type="text" spellcheck="false" maxlength="64" placeholder="64-character SHA-256"></label>
+    <label>Direct APK versionCode <input id="monkeyEmuUpdateVersionCode" type="number" min="0" step="1" placeholder="e.g. 12345"></label>
+    <label>Direct APK versionName <input id="monkeyEmuUpdateVersionName" type="text" maxlength="120" placeholder="e.g. 8.1.0"></label>
+   </div>
+  </details>
   <div class="fleet-note" id="monkeyEmuSetupNote">Use a legally obtained, bootable Android x86_64 disk and verify its SHA-256. An .iso is installer media and needs Android installed onto a virtual disk first. APK readiness is confirmed only when com.global.antgame is present; runtime readiness requires guest boot and foreground verification. Benchmark status remains unverified until measured on this host.</div></div>
 </details>
      <div id="fleetList" class="fleet-list"><div class="empty">Connect to the local API to scan Android emulator instances.</div></div>

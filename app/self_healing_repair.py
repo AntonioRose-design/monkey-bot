@@ -5,13 +5,18 @@ processes, executes shell strings, or connects to non-loopback TCP endpoints.
 """
 from __future__ import annotations
 
+import ast
+import importlib
 import json
 import os
 import re
 import shutil
 import subprocess
+import sys
+import tempfile
 import threading
 import time
+from functools import wraps
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
@@ -170,3 +175,330 @@ def repair_adb_target(
     }
     _write_audit(record, _audit_path(audit_file))
     return record
+
+
+# ---- Tiered repair supervisor ------------------------------------------------
+
+def _safe_child(root: str | Path, candidate: str | Path) -> Path:
+    base = Path(root).expanduser().resolve(strict=True)
+    value = Path(candidate).expanduser()
+    if value.is_symlink():
+        raise ValueError("Repair targets cannot be symlinks.")
+    resolved = value.resolve()
+    if resolved == base or base not in resolved.parents:
+        raise ValueError("Repair target must be a child of its configured managed root.")
+    return resolved
+
+
+def cleanup_orphan_qemu_lock(
+    lock_path: str | Path,
+    *,
+    managed_root: str | Path,
+    pid_probe: Callable[[int], bool] | None = None,
+) -> dict[str, Any]:
+    """Remove a stale PID/JSON lock only when its process is positively absent."""
+    path = _safe_child(managed_root, lock_path)
+    if not path.is_file():
+        return {"success": True, "action": "lock_absent", "path": str(path)}
+    if path.stat().st_size > 4096:
+        raise ValueError("QEMU lock file exceeds the 4 KiB safety bound.")
+    raw = path.read_text(encoding="utf-8").strip()
+    try:
+        parsed = json.loads(raw)
+        pid = int(parsed.get("pid", 0)) if isinstance(parsed, dict) else int(raw)
+    except (ValueError, TypeError, AttributeError):
+        return {"success": False, "action": "manual_review", "reason": "lock contents are malformed"}
+    if pid < 2:
+        return {"success": False, "action": "manual_review", "reason": "lock PID is not valid"}
+
+    def process_exists(value: int) -> bool:
+        try:
+            os.kill(value, 0)
+            return True
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            # Lack of permission is not proof that the process is gone.
+            return True
+        except OSError:
+            return True
+
+    exists = (pid_probe or process_exists)(pid)
+    if exists:
+        return {"success": False, "action": "lock_preserved", "pid": pid,
+                "reason": "QEMU process may still be running"}
+    path.unlink()
+    return {"success": True, "action": "orphan_lock_removed", "pid": pid, "path": str(path)}
+
+
+def restore_corrupt_json(
+    path: str | Path,
+    *,
+    managed_root: str | Path,
+    backup_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """Restore JSON from a valid sibling backup while preserving the corrupt file."""
+    target = _safe_child(managed_root, path)
+    backup = _safe_child(managed_root, backup_path or (str(target) + ".bak"))
+    if not backup.is_file() or backup.stat().st_size > 8 * 1024 * 1024:
+        return {"success": False, "action": "backup_unavailable"}
+    try:
+        current = json.loads(target.read_text(encoding="utf-8"))
+        return {"success": True, "action": "already_valid", "value": current}
+    except (OSError, ValueError, TypeError):
+        pass
+    raw = backup.read_bytes()
+    try:
+        restored = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, TypeError):
+        return {"success": False, "action": "backup_invalid"}
+    corrupt_copy = Path(str(target) + ".corrupt." + str(int(time.time())))
+    temporary = Path(str(target) + ".restore.tmp")
+    if target.exists():
+        shutil.copy2(target, corrupt_copy)
+    try:
+        with temporary.open("wb") as stream:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, target)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return {"success": True, "action": "json_restored", "path": str(target),
+            "preserved_corrupt_copy": str(corrupt_copy) if corrupt_copy.exists() else None,
+            "value": restored}
+
+
+class RecoverySupervisor:
+    """Tier-1 deterministic recovery and Tier-2 operator-approved source repair."""
+
+    def __init__(
+        self,
+        *,
+        audit_file: str | Path | None = None,
+        managed_root: str | Path | None = None,
+        adb_binary: str | None = None,
+        runner: Callable[..., Any] = subprocess.run,
+    ):
+        self.audit_file = _audit_path(audit_file)
+        self.managed_root = Path(managed_root or Path.cwd()).expanduser().resolve()
+        self.adb_binary = adb_binary
+        self.runner = runner
+
+    def _record(self, tier: int, action: str, success: bool, detail: dict[str, Any]) -> None:
+        _write_audit({
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "tier": tier, "action": action, "success": bool(success),
+            "detail": detail,
+        }, self.audit_file)
+
+    def recover(self, context: dict[str, Any]) -> dict[str, Any]:
+        """Run exactly one named Tier-1 playbook. Unknown playbooks do nothing."""
+        if not isinstance(context, dict):
+            raise TypeError("Recovery context must be an object.")
+        kind = str(context.get("playbook") or "")
+        try:
+            if kind == "adb_reconnect":
+                result = repair_adb_target(
+                    str(context.get("serial") or ""),
+                    adb_binary=self.adb_binary, audit_file=self.audit_file,
+                    runner=self.runner,
+                )
+                success = bool(result.get("success"))
+            elif kind == "vision_anchor_rescan":
+                callback = context.get("rescanner")
+                if not callable(callback):
+                    raise ValueError("Vision anchor rescan requires an injected safe rescanner callback.")
+                result = callback(str(context.get("instance_id") or ""))
+                success = bool(result.get("success", result))
+            elif kind == "orphan_qemu_lock":
+                result = cleanup_orphan_qemu_lock(
+                    str(context.get("lock_path") or ""),
+                    managed_root=self.managed_root,
+                    pid_probe=context.get("pid_probe"),
+                )
+                success = bool(result.get("success"))
+            elif kind == "restore_json":
+                result = restore_corrupt_json(
+                    str(context.get("path") or ""),
+                    managed_root=self.managed_root,
+                    backup_path=context.get("backup_path"),
+                )
+                success = bool(result.get("success"))
+            else:
+                result = {"success": False, "action": "no_safe_playbook",
+                          "reason": "No Tier-1 playbook matches this failure."}
+                success = False
+        except Exception as exc:
+            result = {"success": False, "action": "repair_error",
+                      "error_type": type(exc).__name__, "message": str(exc)[:240]}
+            success = False
+        self._record(1, kind or "unknown", success, result)
+        return result
+
+    def stage_patch(
+        self,
+        source_path: str | Path,
+        candidate_source: str,
+        *,
+        test_command: list[str],
+        module_name: str | None = None,
+        approved: bool = False,
+        timeout_seconds: int = 120,
+    ) -> dict[str, Any]:
+        """AST-parse and test a candidate in a disposable tree before any apply.
+
+        The test run is process-isolated and uses a temporary copy, but it is not
+        an OS security sandbox. Source application requires explicit approval.
+        """
+        if not isinstance(test_command, list) or not test_command or not all(
+            isinstance(part, str) and part and "\x00" not in part for part in test_command
+        ):
+            raise ValueError("Patch tests must be a non-empty argument array; shell strings are forbidden.")
+        if not 5 <= int(timeout_seconds) <= 600:
+            raise ValueError("Patch test timeout must be between 5 and 600 seconds.")
+        target = _safe_child(self.managed_root, source_path)
+        if target.suffix != ".py" or not target.is_file():
+            raise ValueError("Only an existing Python source file beneath the managed root can be patched.")
+        if len(candidate_source.encode("utf-8")) > 1024 * 1024:
+            raise ValueError("Patch candidate exceeds the 1 MiB source bound.")
+        try:
+            ast.parse(candidate_source, filename=str(target))
+            compile(candidate_source, str(target), "exec")
+        except (SyntaxError, ValueError) as exc:
+            self._record(2, "candidate_ast_rejected", False, {"path": str(target), "error": str(exc)[:240]})
+            return {"success": False, "stage": "ast_rejected", "error": str(exc)[:240]}
+
+        with tempfile.TemporaryDirectory(prefix="monkeybot-repair-") as folder:
+            staging_root = Path(folder) / "repo"
+            shutil.copytree(
+                self.managed_root, staging_root,
+                ignore=shutil.ignore_patterns(
+                    ".git", ".venv", "venv", "node_modules", "__pycache__",
+                    "*.sqlite3", "*.db", "dist", "build",
+                ),
+            )
+            staged_target = staging_root / target.relative_to(self.managed_root)
+            staged_target.parent.mkdir(parents=True, exist_ok=True)
+            staged_target.write_text(candidate_source, encoding="utf-8")
+            env = os.environ.copy()
+            env["PYTHONPATH"] = str(staging_root) + os.pathsep + env.get("PYTHONPATH", "")
+            try:
+                result = subprocess.run(
+                    test_command, cwd=staging_root, env=env,
+                    capture_output=True, text=True, timeout=timeout_seconds,
+                    check=False,
+                )
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                detail = {"path": str(target), "error_type": type(exc).__name__,
+                          "message": str(exc)[:240]}
+                self._record(2, "candidate_test_error", False, detail)
+                return {"success": False, "stage": "test_error", **detail}
+            if result.returncode != 0:
+                detail = {"path": str(target), "returncode": result.returncode,
+                          "stdout_tail": (result.stdout or "")[-1200:],
+                          "stderr_tail": (result.stderr or "")[-1200:]}
+                self._record(2, "candidate_test_failed", False, detail)
+                return {"success": False, "stage": "tests_failed", **detail}
+
+        if not approved:
+            detail = {"path": str(target), "tests": test_command,
+                      "message": "Candidate passed in a temporary copy; explicit operator approval is required to apply."}
+            self._record(2, "candidate_ready_for_review", True, detail)
+            return {"success": True, "stage": "approval_required", **detail}
+
+        backup = Path(str(target) + ".repair-backup." + str(int(time.time())))
+        temporary = Path(str(target) + ".repair.tmp")
+        shutil.copy2(target, backup)
+        try:
+            temporary.write_text(candidate_source, encoding="utf-8")
+            os.replace(temporary, target)
+            if module_name:
+                if not re.fullmatch(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*", module_name):
+                    raise ValueError("module_name must be a dotted Python import name.")
+                importlib.invalidate_caches()
+                module = sys.modules.get(module_name)
+                if module is not None:
+                    importlib.reload(module)
+        except Exception as exc:
+            shutil.copy2(backup, temporary)
+            os.replace(temporary, target)
+            if module_name and module_name in sys.modules:
+                try:
+                    importlib.invalidate_caches()
+                    importlib.reload(sys.modules[module_name])
+                except Exception:
+                    pass
+            detail = {"path": str(target), "backup": str(backup),
+                      "error_type": type(exc).__name__, "message": str(exc)[:240]}
+            self._record(3, "patch_rollback", True, detail)
+            return {"success": False, "stage": "rolled_back", **detail}
+        finally:
+            temporary.unlink(missing_ok=True)
+        detail = {"path": str(target), "backup": str(backup), "tests": test_command}
+        self._record(2, "approved_patch_applied", True, detail)
+        return {"success": True, "stage": "applied", **detail}
+
+    def rollback_patch(
+        self, source_path: str | Path, backup_path: str | Path, *,
+        approved: bool = False, module_name: str | None = None,
+    ) -> dict[str, Any]:
+        """Tier-3 rollback requires an explicit operator approval flag."""
+        if not approved:
+            return {"success": False, "stage": "approval_required"}
+        target = _safe_child(self.managed_root, source_path)
+        backup = _safe_child(self.managed_root, backup_path)
+        if not backup.is_file() or ".repair-backup." not in backup.name:
+            raise ValueError("Rollback source must be a recorded repair backup.")
+        temporary = Path(str(target) + ".rollback.tmp")
+        current_backup = Path(str(target) + ".pre-rollback." + str(int(time.time())))
+        shutil.copy2(target, current_backup)
+        try:
+            shutil.copy2(backup, temporary)
+            os.replace(temporary, target)
+            if module_name and module_name in sys.modules:
+                importlib.invalidate_caches()
+                importlib.reload(sys.modules[module_name])
+        except Exception:
+            shutil.copy2(current_backup, temporary)
+            os.replace(temporary, target)
+            if module_name and module_name in sys.modules:
+                try:
+                    importlib.invalidate_caches()
+                    importlib.reload(sys.modules[module_name])
+                except Exception:
+                    pass
+            self._record(3, "manual_rollback_failed", False, {"path": str(target)})
+            raise
+        finally:
+            temporary.unlink(missing_ok=True)
+        detail = {"path": str(target), "backup": str(backup),
+                  "pre_rollback_backup": str(current_backup)}
+        self._record(3, "manual_rollback_complete", True, detail)
+        return {"success": True, **detail}
+
+
+_DEFAULT_SUPERVISOR = RecoverySupervisor()
+
+
+def auto_heal(
+    *,
+    supervisor: RecoverySupervisor | None = None,
+    context_factory: Callable[..., dict[str, Any]] | None = None,
+):
+    """Retry a failed operation once only after its named Tier-1 playbook succeeds."""
+    active_supervisor = supervisor or _DEFAULT_SUPERVISOR
+
+    def decorate(function):
+        @wraps(function)
+        def wrapped(*args, **kwargs):
+            try:
+                return function(*args, **kwargs)
+            except Exception:
+                context = context_factory(*args, **kwargs) if context_factory else {}
+                result = active_supervisor.recover(context)
+                if result.get("success"):
+                    return function(*args, **kwargs)
+                raise
+        return wrapped
+    return decorate

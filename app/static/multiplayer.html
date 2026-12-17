@@ -247,7 +247,23 @@ main{max-width:1700px;margin:0 auto;padding:24px}.hero{display:grid;grid-templat
   try{localStorage.setItem('monkey-multiplayer-auto-manage-nests',String(enabled))}catch(_){}
   action(enabled?'Enabling Auto-Manage Nests':'Disabling Auto-Manage Nests',async()=>{
    await request('api/monkey-emulator/sync-game-update',{auto_update_enabled:enabled,apply:false,vision_check:false});
-   if(enabled){const result=await discoverHost();say('Auto-Manage Nests enabled · '+result.discovered+' local host source(s) discovered.')}
+   if(enabled){
+    const result=await discoverHost();
+    let packageMessage='No local Ant Legion APK source was available.';
+    try{
+     const extracted=await request('api/monkey-emulator/extract-local-apk',{install:true});
+     packageMessage=extracted.message||'Local Ant Legion split APK extracted and installed.';
+    }catch(error){
+     say('Local APK discovery skipped · '+error.message+' · trusted update scan will continue.',true);
+    }
+    const sync=await request('api/monkey-emulator/sync-game-update',{
+     auto_update_enabled:true,apply:false,vision_check:false
+    });
+    say('Auto-Manage Nests enabled · '+result.discovered+' local host source(s) discovered · '+
+     packageMessage+' · '+(sync.update_status||sync.message||'trusted version check complete')+
+     (sync.applied?' · pre-update snapshots and shared-base rollback created.':''));
+    await refresh();
+   }
   });
  });
  $('syncApk').addEventListener('click',()=>action('Auto-Sync Ant Legion APK',async()=>{
@@ -349,7 +365,34 @@ main{max-width:1700px;margin:0 auto;padding:24px}.hero{display:grid;grid-templat
    say('Auto-Manage Nests · '+result.discovered+' discovered host source(s) · inventory refreshed.');
   }).catch(error=>say('Auto-discovery retry failed: '+error.message,true));
  },30000);
- connect().then(async()=>{try{const result=await discoverHost();say('Initial host discovery linked '+result.discovered+' device(s).');}catch(error){say('Host discovery is unavailable: '+error.message,true)}await refresh()}).catch(error=>{say(error.message,true);$('connection').textContent='NOT CONNECTED';$('dot').style.background='var(--bad)'});
+ connect().then(async()=>{
+  try{
+   const result=await discoverHost();
+   say('Initial host discovery linked '+result.discovered+' device(s).');
+  }catch(error){say('Host discovery is unavailable: '+error.message,true)}
+  await refresh();
+  // With Auto-Manage opted in, immediately check the trusted local/HTTPS
+  // source after startup discovery. The server updater snapshots guest
+  // overlays and retains a shared-base rollback copy before applying.
+  if($('autoManage').checked){
+   let sourceMessage='No local Ant Legion APK source was available; checking the configured trusted update source.';
+   try{
+    const extracted=await request('api/monkey-emulator/extract-local-apk',{install:true});
+    sourceMessage=extracted.message||'Local Ant Legion split APK extracted and installed into eligible managed guests.';
+   }catch(error){
+    say('Local APK auto-sync skipped · '+error.message+' · continuing with trusted version check.',true);
+   }
+   try{
+    const sync=await request('api/monkey-emulator/sync-game-update',{
+     auto_update_enabled:true,apply:false,vision_check:false
+    });
+    say('Auto-Manage Nests · '+sourceMessage+' · '+
+     (sync.update_status||sync.message||'trusted version check complete')+
+     (sync.applied?' · update applied with rollback snapshots.':''));
+    await refresh();
+   }catch(error){say('Trusted Ant Legion version sync needs attention: '+error.message,true)}
+  }
+ }).catch(error=>{say(error.message,true);$('connection').textContent='NOT CONNECTED';$('dot').style.background='var(--bad)'});
 })();
 </script>
 </body>
