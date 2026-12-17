@@ -257,6 +257,32 @@ class RemoteGatewayHub:
 hub = RemoteGatewayHub()
 
 
+def public_relay_status() -> dict[str, Any]:
+    """Expose relay readiness without returning URLs, host IDs or secret material."""
+    enabled = os.getenv("MONKEY_BOT_REMOTE_AGENT_ENABLED", "").strip().lower() in {"1", "true", "yes"}
+    relay_url = os.getenv("MONKEY_BOT_REMOTE_GATEWAY_URL", "").strip()
+    host_id = os.getenv("MONKEY_BOT_REMOTE_HOST_ID", "").strip()
+    host_token = os.getenv("MONKEY_BOT_REMOTE_HOST_TOKEN", "").strip()
+    operator_token = os.getenv("MONKEY_BOT_REMOTE_OPERATOR_TOKEN", "").strip()
+    operator_pin_hash = os.getenv("MONKEY_BOT_REMOTE_PIN_HASH", "").strip()
+    host_tokens = _host_tokens()
+    return {
+        "enabled": enabled,
+        "configured": bool(enabled and relay_url and host_id and len(host_token) >= 32),
+        "relay_url_configured": bool(relay_url),
+        "host_id_configured": bool(host_id),
+        "host_token_configured": len(host_token) >= 32,
+        "operator_login_configured": len(operator_token) >= 32 and bool(operator_pin_hash),
+        "configured_hosts": len(host_tokens),
+        "connected_hosts": len(hub._hosts),
+        "transport": "WSS outbound",
+        "deployment_note": "A reachable HTTPS/WSS relay and separately provisioned host/operator credentials are required."
+    }
+
+
+router.add_api_route("/api/remote/status", public_relay_status, methods=["GET"])
+
+
 def _host_authenticated(host_id: str, token: str) -> bool:
     expected = _host_tokens().get(host_id)
     return bool(expected and _constant_equal(token, expected))
