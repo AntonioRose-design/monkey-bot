@@ -543,7 +543,7 @@ class HarvesterStart(BaseModel):
 
 class RotationStart(BaseModel):
     instance_ids: list[str] = Field(min_length=1)
-    max_concurrent_slots: int = Field(default=3, ge=1)
+    max_concurrent_slots: int = Field(default=3, ge=1, strict=True)
 
 
 class RotationPause(BaseModel):
