@@ -474,7 +474,7 @@ class LinuxNamespaceWireGuard:
                 "connected_at": int(time.time()), "kill_switch": True,
                 "dns": list(profile.dns),
             }
-        _atomic_private_write(state_path, json.dumps(state, indent=2) + "\n")
+            _atomic_private_write(state_path, json.dumps(state, indent=2) + "\n")
             return {"connected": True, **state}
         except BaseException:
             self._run(["ip", "netns", "del", namespace], check=False)
@@ -603,7 +603,7 @@ class LinuxNamespaceWireGuard:
                 bound_qmp_port=qmp_port,
                 bound_at=int(time.time()),
             )
-        _atomic_private_write(state_path, json.dumps(state, indent=2) + "\n")
+            _atomic_private_write(state_path, json.dumps(state, indent=2) + "\n")
         except BaseException:
             try:
                 self._remove_control_ports(state, [adb_port, qmp_port])
