@@ -20,6 +20,9 @@ $iconRoot = Join-Path $root 'assets\icons'
 # Keep the four generated universe icon assets available to each app surface,
 # but only the three supported desktop launchers are materialized below.
 foreach ($iconName in @('ant_legion_universe', 'monkeybot_desktop', 'monkey_multiplayer', 'monkey_emulator')) {
+    # The legacy emulator icon remains an asset for the in-app Universe selector only.
+    $legacyEmulatorIcon = Join-Path $iconRoot 'monkey_emulator.ico'
+    $legacyEmulatorPng = Join-Path $iconRoot 'monkey_emulator.png'
     foreach ($extension in @('.png', '.ico')) {
         $iconPath = Join-Path $iconRoot ($iconName + $extension)
         if (-not (Test-Path $iconPath)) { throw "Missing generated icon: $iconPath" }
