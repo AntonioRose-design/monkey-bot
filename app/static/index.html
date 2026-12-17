@@ -493,9 +493,9 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
     <div class="panel-head"><div><span class="upper">01 • Fleet Control</span><h2>Universal Emulator Fleet</h2><p id="fleetPlatformList">Waydroid • Genymotion • Android Studio AVD • MonkeyEmu (experimental) • USB / TCP ADB</p></div><div class="panel-tools"><button id="scanFleet">Scan Host</button></div></div>
     <div class="kpis"><div class="kpi"><small>Named slots</small><strong id="fleetTotal">—</strong></div><div class="kpi"><small>Running</small><strong id="fleetRunning">—</strong></div><div class="kpi"><small>Bot active</small><strong id="fleetBots">—</strong></div></div>
     <div class="panel-body">
-     <div class="selected-bar"><span class="small">Select emulator instances; rotation queue is currently available for LDPlayer slots</span><span class="tag goldtag">39 FARM SLOTS</span></div>
+     <div class="selected-bar"><span class="small">Select emulator instances; the LDPlayer queue admits active slots using live host resources</span><span class="tag goldtag">HOST-AWARE CAPACITY</span></div>
      <div class="rotation-controls">
-      <label class="slot-stepper"><span>Max Concurrent Slots (1–6)</span><input id="maxConcurrentSlots" type="number" min="1" max="6" step="1" value="3"></label>
+      <label class="slot-stepper"><span>Requested Concurrent Slots (1–500 · host-limited)</span><input id="maxConcurrentSlots" type="number" min="1" max="500" step="1" value="3"></label>
       <button class="primary" id="startRotation">Start Rotation Queue</button>
       <button id="pauseRotation">Pause Rotation</button>
       <button class="ghost" id="stopRotation">Stop Rotation</button>
@@ -714,7 +714,7 @@ function buildGallerySignature(gallery,screens,buttons){
 }
 let logFilterInstanceId=null,lastRenderedLogId=0;
 const renderedLogKeys=new Set();
-let rotationStatus={active:false,paused:false,max_concurrent_slots:3,slots:[]};
+let rotationStatus={active:false,paused:false,max_concurrent_slots:0,requested_max_concurrent_slots:3,capacity:{},slots:[]};
 const rotationSelection=new Set();
 let characterRosterByInstance={};
 let selectedCharacterId=null;
@@ -1330,7 +1330,7 @@ async function refreshRotationStatus(){
   byId('pauseRotation').textContent=paused?'Resume Rotation':'Pause Rotation';
   byId('pauseRotation').disabled=!active;byId('stopRotation').disabled=!active;
   byId('rotationSummary').textContent=active?
-   (paused?'Rotation paused • ':'Rotation active • ')+(rotationStatus.active_count||0)+'/'+rotationStatus.max_concurrent_slots+' slots running • '+rotationStatus.selected_count+' selected • cycle '+rotationStatus.cycle:
+   (paused?'Rotation paused • ':'Rotation active • ')+(rotationStatus.active_count||0)+'/'+rotationStatus.max_concurrent_slots+' host-admitted slots running • '+rotationStatus.selected_count+' queued • requested '+(rotationStatus.requested_max_concurrent_slots||rotationStatus.max_concurrent_slots)+' • cycle '+rotationStatus.cycle:
    'Rotation queue is idle.'+(rotationStatus.last_error?' Last error: '+rotationStatus.last_error:'');
   renderFleet();
  }catch(error){byId('rotationSummary').textContent='Rotation status unavailable: '+error.message}
@@ -2170,7 +2170,7 @@ async function startRotation(){
  });
  const max=Number(byId('maxConcurrentSlots').value);
  if(!ids.length){toast('Check one or more LDPlayer instances before starting rotation.');return}
- if(!Number.isInteger(max)||max<1||max>6){toast('Max Concurrent Slots must be a whole number from 1 to 6.');return}
+ if(!Number.isInteger(max)||max<1||max>500){toast('Requested concurrency must be a whole number from 1 to 500; the host will admit only what its current resources support.');return}
  try{rotationStatus=await api('/api/rotation/start',{method:'POST',body:JSON.stringify({instance_ids:ids,max_concurrent_slots:max})});await refreshRotationStatus();toast('Rotation queue started for '+ids.length+' LDPlayer slot(s).')}
  catch(error){toast('Rotation could not start: '+error.message)}
 }
