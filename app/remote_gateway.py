@@ -516,29 +516,123 @@ def default_thumbnail_snapshot() -> list[dict[str, Any]]:
     return items
 
 
+def _managed_qemu_instances() -> list[dict[str, Any]]:
+    """Read only Monkey Emulator's own inventory; never infer ownership from a process name."""
+    from .monkey_emulator_manager import run_cli
+    response = run_cli("instance-manager-status", timeout=45)
+    rows = response.get("instances") or []
+    return [row for row in rows if isinstance(row, dict) and row.get("id")]
+
+
+def _restart_managed_qemu(instance_id: str) -> dict[str, Any]:
+    """Gracefully stop/start exactly one registered Monkey Emulator guest and wait for ADB."""
+    from .monkey_emulator_manager import run_cli
+    try:
+        stopped = run_cli("stop", instance_id, timeout=90)
+    except Exception as exc:
+        # A stopped guest is still startable; only suppress a clearly-not-running result.
+        if "not running" not in str(exc).lower() and "already stopped" not in str(exc).lower():
+            raise
+        stopped = {"stopped": True, "already_stopped": True}
+    started = run_cli("start", instance_id, "--boot-timeout", "300", timeout=480)
+    verified = bool(
+        started.get("boot_verified")
+        and (started.get("runtime_verified") or started.get("instance_controls_enabled"))
+    )
+    if not verified:
+        raise RuntimeError("Managed guest did not pass post-restart Android/ADB readiness.")
+    return {"stopped": stopped, "started": started, "boot_verified": True}
+
+
 def execute_allowlisted_fleet_command(command: str) -> dict[str, Any]:
-    """Map three remote controls to existing, audited local fleet operations."""
+    """Map remote controls to audited automation controls and managed-QEMU lifecycle."""
     if command not in _COMMANDS:
         raise ValueError("Remote fleet command is not allowlisted.")
+
+    managed_rows: list[dict[str, Any]] = []
+    inventory_error = None
+    try:
+        managed_rows = _managed_qemu_instances()
+    except Exception as exc:
+        inventory_error = type(exc).__name__
+
     if command == "stop_all":
         from .fleet_command import emergency_pause_fleet
-        result = emergency_pause_fleet()
-        return {"success": True, "command": command, "result": result,
-                "note": "Automation workers are stopped and queued leases revoked; QEMU guest windows are not forcibly terminated."}
+        paused = emergency_pause_fleet()
+        stopped = []
+        for item in managed_rows:
+            if not item.get("running"):
+                continue
+            instance_id = str(item["id"])
+            try:
+                from .monkey_emulator_manager import run_cli
+                stopped.append({"instance_id": instance_id, "result": run_cli("stop", instance_id, timeout=90)})
+            except Exception as exc:
+                stopped.append({"instance_id": instance_id, "error": type(exc).__name__})
+        return {
+            "success": True, "command": command, "automation_pause": paused,
+            "managed_qemu": stopped, "inventory_error": inventory_error,
+            "note": "Automation is paused for all registered nests. Monkey Emulator guests are stopped gracefully. LDPlayer/BlueStacks/MEmu/Nox and other external emulator processes are not terminated.",
+        }
+
     if command == "restart_frozen_nests":
         from .fleet_command import fleet_status, recover_slot_after_navigation_failure
+        frozen = [
+            item for item in fleet_status().get("instances", [])
+            if isinstance(item, dict) and (item.get("vision_telemetry") or {}).get("freeze_detected")
+        ]
+        managed_by_port = {
+            int(row["adb_port"]): row for row in managed_rows
+            if row.get("adb_port") is not None and str(row.get("adb_port")).isdigit()
+        }
         results = []
-        for item in fleet_status().get("instances", []):
-            vision = item.get("vision_telemetry") or {}
-            if not vision.get("freeze_detected"):
-                continue
-            results.append({
-                "instance_id": item["instance_id"],
-                "result": recover_slot_after_navigation_failure(
-                    str(item["instance_id"]), "Vision watchdog verified an emulator freeze."
-                ),
-            })
-        return {"success": True, "command": command, "results": results}
+        for item in frozen:
+            instance_id = str(item.get("instance_id") or "")
+            port = item.get("adb_port")
+            managed = managed_by_port.get(int(port)) if port is not None and str(port).isdigit() else None
+            if managed:
+                try:
+                    results.append({
+                        "instance_id": instance_id,
+                        "managed_runtime_id": str(managed["id"]),
+                        "result": _restart_managed_qemu(str(managed["id"])),
+                    })
+                except Exception as exc:
+                    results.append({
+                        "instance_id": instance_id,
+                        "managed_runtime_id": str(managed["id"]),
+                        "error": type(exc).__name__,
+                    })
+            else:
+                # Third-party emulators are never killed or restarted. Use the
+                # existing single-slot, allowlisted navigation/ADB recovery only.
+                try:
+                    recovery = recover_slot_after_navigation_failure(
+                        instance_id, "Vision watchdog verified an emulator freeze."
+                    )
+                except Exception as exc:
+                    recovery = {"attempted": False, "recovered": False,
+                                "error": type(exc).__name__}
+                results.append({
+                    "instance_id": instance_id,
+                    "result": recovery,
+                    "note": "External emulator ownership is not verified; no process restart was attempted.",
+                })
+        return {"success": True, "command": command, "results": results,
+                "inventory_error": inventory_error}
+
+    results = []
+    managed_ids = {str(item["id"]) for item in managed_rows}
+    for item in managed_rows:
+        if item.get("running"):
+            continue
+        instance_id = str(item["id"])
+        try:
+            from .monkey_emulator_manager import run_cli
+            started = run_cli("start", instance_id, "--boot-timeout", "300", timeout=480)
+            results.append({"managed_runtime_id": instance_id, "result": started})
+        except Exception as exc:
+            results.append({"managed_runtime_id": instance_id, "error": type(exc).__name__})
     from .database import connect
     from .main import start_instance_bot
     with connect() as db:
@@ -546,14 +640,14 @@ def execute_allowlisted_fleet_command(command: str) -> dict[str, Any]:
             "SELECT id FROM android_instances WHERE status='online' "
             "AND (provider IS NULL OR provider NOT LIKE '%(retired)') ORDER BY name"
         ).fetchall()
-    results = []
     for row in rows:
         instance_id = str(row["id"])
         try:
             results.append({"instance_id": instance_id, "result": start_instance_bot(instance_id)})
         except Exception as exc:
             results.append({"instance_id": instance_id, "error": type(exc).__name__})
-    return {"success": True, "command": command, "results": results}
+    return {"success": True, "command": command, "results": results,
+            "managed_runtime_count": len(managed_ids), "inventory_error": inventory_error}
 
 
 def configured_remote_agent() -> RemoteGatewayAgent | None:
