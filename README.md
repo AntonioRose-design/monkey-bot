@@ -438,3 +438,9 @@ data stored in the guest. A cross-process lock serializes shared-image updates.
 - [Monkey Emulator runtime status](https://github.com/monkey1923/monkey-emulator/blob/main/docs/UNIVERSE_UPGRADE_STATUS.md)
 
 Status labels describe code and tests that exist today. Per-nest VPN, public mobile relay and subscription entitlement services remain unconnected until their infrastructure and security gates are implemented.
+
+## Standard remote infrastructure
+
+- [VPN, Remote Fleet relay, tiered recovery and Ghost runtime deployment boundaries](docs/STANDARD_REMOTE_INFRASTRUCTURE.md)
+- [Monkey Emulator Ghost/QMP and fleet governor review](https://github.com/monkey1923/monkey-emulator/pull/25)
+- [AccountMaster Remote Fleet PWA review](https://github.com/AntonioRose-design/AccountMaster/pull/145)
