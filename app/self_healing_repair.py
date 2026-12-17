@@ -32,6 +32,10 @@ def _resolve_adb(explicit: str | None = None) -> str:
         located = shutil.which(configured)
         if located:
             return located
+        # A bare executable name is also a valid subprocess target; the OS
+        # will resolve it at execution time, and the failure is audited.
+        if candidate.parent == Path("."):
+            return configured
         raise FileNotFoundError("Configured ADB binary was not found. Check MONKEY_BOT_ADB_PATH.")
     located = shutil.which("adb") or shutil.which("adb.exe")
     if located:
