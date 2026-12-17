@@ -293,6 +293,26 @@ class LinuxNamespaceWireGuard:
         ))
         return {"nest_id": safe, "stored": True, "path": str(path), "file_mode": "0600"}
 
+    def generate_keypair(self) -> dict[str, str]:
+        """Generate a new WireGuard keypair without exposing it in command arguments."""
+        if not shutil.which("wg"):
+            raise VPNError("WireGuard tools are required to generate a private/public keypair.")
+        private = self.runner(
+            ["wg", "genkey"], capture_output=True, text=True, timeout=10, check=False
+        )
+        if getattr(private, "returncode", 1) != 0:
+            raise VPNError("wg genkey failed.")
+        private_key = str(getattr(private, "stdout", "") or "").strip()
+        _key(private_key, "PrivateKey")
+        public = self.runner(
+            ["wg", "pubkey"], input=private_key + "\\n",
+            capture_output=True, text=True, timeout=10, check=False
+        )
+        if getattr(public, "returncode", 1) != 0:
+            raise VPNError("wg pubkey failed.")
+        public_key = _key(str(getattr(public, "stdout", "") or "").strip(), "PublicKey")
+        return {"private_key": private_key, "public_key": public_key}
+
     def export_config(self, nest_id: str) -> str:
         path = self.state_root / "profiles" / (_safe_nest_id(nest_id) + ".conf")
         profile = parse_wireguard_config(path.read_text(encoding="utf-8"))
@@ -337,9 +357,16 @@ class LinuxNamespaceWireGuard:
             ["iptables", "-t", "nat", action, "POSTROUTING", "-s", network, "-o", uplink, "-j", "MASQUERADE"],
         ]
         for args in commands:
+            if action == "-D":
+                # Cleanup is best-effort per rule; one missing rule must not
+                # prevent removal of the remaining host firewall entries.
+                self._run(args, check=False)
+                continue
             if action == "-I":
-                check = args.copy()
-                check[1] = "-C"
+                if len(args) > 3 and args[1] == "-t":
+                    check = [args[0], "-t", args[2], "-C", *args[4:]]
+                else:
+                    check = [args[0], "-C", *args[2:]]
                 exists = self._run(check, check=False).returncode == 0
                 if exists:
                     continue
@@ -579,6 +606,40 @@ async def api_import_nest_vpn_config(nest_id: str, request: Request):
         return VPN_MANAGER.import_config(nest_id, payload["config"])
     except (ValueError, OSError) as exc:
         raise HTTPException(422, str(exc)) from exc
+
+
+@router.post("/api/nests/{nest_id}/vpn/config/generate")
+async def api_generate_nest_vpn_config(nest_id: str, request: Request):
+    try:
+        payload = await request.json()
+    except Exception as exc:
+        raise HTTPException(400, "Expected a JSON body containing peer details.") from exc
+    if not isinstance(payload, dict):
+        raise HTTPException(400, "Expected a JSON object.")
+    try:
+        keypair = VPN_MANAGER.generate_keypair()
+        config = render_wireguard_config(
+            private_key=keypair["private_key"],
+            addresses=payload.get("addresses") or [],
+            dns=payload.get("dns") or [],
+            peer_public_key=payload.get("peer_public_key", ""),
+            endpoint=payload.get("endpoint", ""),
+            allowed_ips=payload.get("allowed_ips") or ["0.0.0.0/0", "::/0"],
+            persistent_keepalive=payload.get("persistent_keepalive", 25),
+            preshared_key=payload.get("preshared_key"),
+        )
+        saved = VPN_MANAGER.import_config(nest_id, config)
+        return {"config": config, "interface_public_key": keypair["public_key"], **saved}
+    except (ValueError, OSError, VPNError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.get("/api/nests/{nest_id}/vpn/config")
+def api_export_nest_vpn_config(nest_id: str):
+    try:
+        return {"config": VPN_MANAGER.export_config(nest_id)}
+    except (ValueError, OSError) as exc:
+        raise HTTPException(404, str(exc)) from exc
 
 
 @router.get("/api/nests/{nest_id}/vpn/status")
