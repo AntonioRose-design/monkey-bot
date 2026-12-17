@@ -136,7 +136,7 @@ def _inspect_android(*, watchdog: bool = False) -> dict:
     foreground = _is_game_foreground(activity)
     installed = bool(package_path)
     restarts = 0
-    if watchdog and installed and not process:
+    if watchdog and boot and installed and not foreground:
         _android_shell(f"monkey -p {PACKAGE} 1")
         time.sleep(2)
         process = _android_shell(f"pidof {PACKAGE}")
@@ -179,7 +179,7 @@ def _inspect_via_adb(serial: str, *, watchdog: bool = False) -> dict:
     foreground = _is_game_foreground(activity)
     installed = bool(package_path)
     restarts = 0
-    if watchdog and installed and not process:
+    if watchdog and boot and installed and not foreground:
         shell(f"monkey -p {PACKAGE} 1")
         time.sleep(2)
         process = shell(f"pidof {PACKAGE}")
