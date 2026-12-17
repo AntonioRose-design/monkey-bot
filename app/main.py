@@ -45,7 +45,7 @@ from .fleet_command import router as fleet_command_router
 from .remote_gateway import (
     router as remote_gateway_router, configured_remote_agent,
 )
-from .universe_vpn import router as universe_vpn_router
+from .universe_vpn import router as universe_vpn_router, start_vpn_reconnect_monitor, stop_vpn_reconnect_monitor
 
 # Vision and OCR are optional at API boot. A missing native/image wheel must
 # disable only the affected intelligence routes, never the local login API.
@@ -231,6 +231,11 @@ async def _start_remote_gateway_agent() -> None:
     except Exception:
         logging.exception("Remote gateway agent configuration is invalid; remote relay remains disabled.")
 
+    try:
+        start_vpn_reconnect_monitor()
+    except Exception:
+        logging.exception("Per-nest VPN reconnect monitor could not start; configured kill-switches remain unchanged.")
+
 
 @app.on_event("shutdown")
 async def _stop_remote_gateway_agent() -> None:
@@ -245,6 +250,7 @@ async def _stop_remote_gateway_agent() -> None:
             pass
     _REMOTE_GATEWAY_AGENT = None
     _REMOTE_GATEWAY_AGENT_TASK = None
+    stop_vpn_reconnect_monitor()
 
 
 def _set_auto_setup_job(job_id: str, **updates: Any) -> None:
