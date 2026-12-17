@@ -142,7 +142,10 @@ class WireGuardConfigTests(unittest.TestCase):
                 if command == "bind-network-namespace":
                     return {"adb_port": 5555, "qmp_port": 24567}
                 return {"unbound": True}
-            with patch("app.monkey_emulator_manager.run_cli", side_effect=fake_cli), \\
+            with (
+                patch("app.monkey_emulator_manager.run_cli", side_effect=fake_cli),
+                patch("app.universe_vpn._atomic_private_write", side_effect=OSError("disk write failed")),
+            ):
                  patch("app.universe_vpn._atomic_private_write", side_effect=OSError("disk write failed")):
                 with self.assertRaisesRegex(OSError, "disk write failed"):
                     manager.bind_instance("nest-01", "guest-01")
