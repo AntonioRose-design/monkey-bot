@@ -7,6 +7,7 @@ and foreground-package checks; host prerequisites alone never mark it ready.
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import os
 from contextlib import contextmanager
@@ -157,7 +158,10 @@ def clone(instance_id: str, name: str, adb_port: int = 5556,
     try:
         if source.get("running"):
             raise RuntimeError("Stop the source instance before cloning so the new nest receives a consistent independent disk copy.")
-        _run([qemu_img_binary(), "convert", "-p", "-O", "qcow2", str(source["disk"]), str(overlay)], 1800)
+        # A QCOW2 backing overlay is an independent writable CoW layer.
+        # The source guest must be stopped so the backing file is consistent.
+        _run([qemu_img_binary(), "create", "-f", "qcow2", "-F", "qcow2",
+              "-b", str(Path(source["disk"]).resolve(strict=True)), str(overlay)], 1800)
         _run([qemu_img_binary(), "check", str(overlay)], 900)
         record = {
             "id": folder.name, "name": name.strip() or source["name"] + " clone",
@@ -257,14 +261,27 @@ def launch_args(instance: dict) -> list[str]:
     if shutil.which(qemu) is None and not Path(qemu).is_file():
         raise FileNotFoundError("qemu-system-x86_64 not found")
     mode = _display_mode(instance)
+    network_namespace = instance.get("network_namespace")
+    network_ip = str(instance.get("network_ip") or "")
+    bind_host = "127.0.0.1"
+    qmp_host = "127.0.0.1"
+    prefix: list[str] = []
+    if network_namespace:
+        network_namespace, network_ip = _validate_vpn_namespace(str(network_namespace), network_ip)
+        bind_host = network_ip
+        qmp_host = network_ip
+        ip = shutil.which("ip")
+        if not ip:
+            raise FileNotFoundError("iproute2 is required to launch QEMU inside the bound VPN namespace.")
+        prefix = [ip, "netns", "exec", network_namespace]
     args = [
-        qemu, "-machine", "q35", "-accel", accel,
+        *prefix, qemu, "-machine", "q35", "-accel", accel,
         "-m", str(MEMORY_MB), "-smp", str(VCPUS),
         "-audiodev", "none,id=noaudio",
         "-monitor", "none",
         "-serial", "file:" + str(Path(instance["disk"]).with_suffix(".serial.log")),
         "-drive", f"file={instance['disk']},format=qcow2,if=virtio",
-        "-netdev", f"user,id=net0,hostfwd=tcp:127.0.0.1:{instance['adb_port']}-:5555",
+        "-netdev", f"user,id=net0,hostfwd=tcp:{bind_host}:{instance['adb_port']}-:5555",
         "-device", "virtio-net-pci,netdev=net0",
         "-device", "qemu-xhci", "-device", "usb-tablet", "-device", "usb-kbd",
         "-vga", "virtio",
@@ -273,9 +290,13 @@ def launch_args(instance: dict) -> list[str]:
         args.extend(["-display", mode])
     else:
         args.extend(["-display", "none"])
+    qmp_port = instance.get("qmp_port")
+    if qmp_port is not None:
+        _validate_port(int(qmp_port), "QMP")
+        args.extend(["-qmp", f"tcp:{qmp_host}:{int(qmp_port)},server=on,wait=off"])
     if instance.get("vnc_port") is not None:
         _validate_port(instance["vnc_port"], "VNC", minimum=5900)
-        args.extend(["-vnc", f"127.0.0.1:{instance['vnc_port'] - 5900}"])
+        args.extend(["-vnc", f"{bind_host}:{instance['vnc_port'] - 5900}"])
     return args
 
 
@@ -288,7 +309,7 @@ def _adb(serial: str, *args: str, timeout: int = 8):
 
 def wait_for_boot(instance_id: str, timeout: int | None = None, interval: float = 2.0) -> dict:
     item = _find(instance_id)
-    serial = f"127.0.0.1:{item['adb_port']}"
+    serial = _adb_serial(item)
     timeout = timeout if timeout is not None else int(os.environ.get("MONKEY_EMULATOR_BOOT_TIMEOUT", "240"))
     deadline = time.monotonic() + max(1, min(int(timeout), 900))
     last_reason = "adb_connect_pending"
@@ -339,7 +360,7 @@ def verify_game_foreground(serial: str) -> bool:
 
 def launch_ant_legion(instance_id: str, timeout: int = 60) -> dict:
     item = _find(instance_id)
-    serial = f"127.0.0.1:{item['adb_port']}"
+    serial = _adb_serial(item)
     if not item.get("boot_verified"):
         boot = wait_for_boot(instance_id)
         if not boot["boot_verified"]:
@@ -368,7 +389,7 @@ def launch_ant_legion(instance_id: str, timeout: int = 60) -> dict:
 def _apply_instance_android_settings(item: dict) -> None:
     if not item.get("running") or not item.get("boot_verified"):
         return
-    serial = f"127.0.0.1:{int(item['adb_port'])}"
+    serial = _adb_serial(item)
     fps = int(item.get("eco_fps", 30)) if item.get("eco_mode") else 60
     for setting in ("peak_refresh_rate", "min_refresh_rate"):
         _adb(serial, "shell", "settings", "put", "system", setting, str(fps), timeout=8)
@@ -394,6 +415,96 @@ def _apply_instance_android_settings(item: dict) -> None:
             _write_record(item)
 
 
+def _allocate_qmp_port() -> int:
+    """Reserve a loopback-only QMP port for one managed guest."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def _validate_vpn_namespace(namespace: str, network_ip: str) -> tuple[str, str]:
+    if not re.fullmatch(r"mb-[a-f0-9]{7}", str(namespace or "")):
+        raise ValueError("VPN namespace name is not a managed per-nest namespace.")
+    try:
+        address = ipaddress.IPv4Address(str(network_ip))
+    except ValueError as exc:
+        raise ValueError("VPN namespace endpoint must be an IPv4 address.") from exc
+    if not address.is_link_local:
+        raise ValueError("VPN namespace endpoint must use the host-only IPv4 link-local veth range.")
+    ip = shutil.which("ip")
+    if not ip:
+        raise FileNotFoundError("iproute2 is required for a per-nest WireGuard namespace.")
+    link = subprocess.run(
+        [ip, "netns", "exec", namespace, "ip", "link", "show", "wg0"],
+        capture_output=True, text=True, timeout=10, check=False,
+    )
+    route = subprocess.run(
+        [ip, "netns", "exec", namespace, "ip", "route", "show", "default"],
+        capture_output=True, text=True, timeout=10, check=False,
+    )
+    firewall4 = subprocess.run(
+        [ip, "netns", "exec", namespace, "iptables", "-S", "OUTPUT"],
+        capture_output=True, text=True, timeout=10, check=False,
+    )
+    firewall6 = subprocess.run(
+        [ip, "netns", "exec", namespace, "ip6tables", "-S", "OUTPUT"],
+        capture_output=True, text=True, timeout=10, check=False,
+    )
+    if link.returncode or "wg0" not in (link.stdout or ""):
+        raise RuntimeError("VPN namespace does not have an active wg0 interface.")
+    if route.returncode or not re.search(r"default\s+dev\s+wg0", route.stdout or ""):
+        raise RuntimeError("VPN namespace has no default route through wg0.")
+    if firewall4.returncode or "-P OUTPUT DROP" not in (firewall4.stdout or ""):
+        raise RuntimeError("IPv4 VPN kill-switch policy is not default DROP.")
+    if firewall6.returncode or "-P OUTPUT DROP" not in (firewall6.stdout or ""):
+        raise RuntimeError("IPv6 VPN kill-switch policy is not default DROP.")
+    return namespace, str(address)
+
+
+def bind_network_namespace(instance_id: str, namespace: str, network_ip: str) -> dict:
+    """Bind a stopped managed QEMU instance to an isolated WireGuard namespace."""
+    item = _find(instance_id)
+    if item.get("running"):
+        raise RuntimeError("Stop the managed guest before changing its network namespace.")
+    namespace, network_ip = _validate_vpn_namespace(namespace, network_ip)
+    item.update(
+        network_namespace=namespace,
+        network_ip=network_ip,
+        adb_endpoint=f"{network_ip}:{int(item['adb_port'])}",
+        qmp_host=network_ip,
+        qmp_port=item.get("qmp_port") or _allocate_qmp_port(),
+        suspended_by_governor=False,
+    )
+    _write_record(item)
+    return {
+        "instance_id": instance_id, "network_namespace": namespace,
+        "network_ip": network_ip, "adb_endpoint": item["adb_endpoint"],
+        "qmp_host": item["qmp_host"], "qmp_port": item["qmp_port"],
+        "adb_port": int(item["adb_port"]),
+        "bound": True,
+    }
+
+
+def unbind_network_namespace(instance_id: str) -> dict:
+    """Remove a VPN binding only while the managed guest is stopped."""
+    item = _find(instance_id)
+    if item.get("running"):
+        raise RuntimeError("Stop the managed guest before removing its network namespace binding.")
+    item.update(
+        network_namespace=None, network_ip=None, adb_endpoint=None,
+        qmp_host=None, qmp_port=None, suspended_by_governor=False,
+    )
+    _write_record(item)
+    return {"instance_id": instance_id, "bound": False, "unbound": True}
+
+
+def _adb_serial(item: dict) -> str:
+    endpoint = str(item.get("adb_endpoint") or "").strip()
+    if endpoint:
+        return endpoint
+    return f"127.0.0.1:{int(item['adb_port'])}"
+
+
 def start(instance_id: str, boot_timeout: int | None = None, launch_game: bool = True) -> dict:
     item = _find(instance_id)
     if not Path(item["disk"]).is_file():
@@ -405,10 +516,25 @@ def start(instance_id: str, boot_timeout: int | None = None, launch_game: bool =
             raise RuntimeError("Instance already running")
         except ProcessLookupError:
             pidfile.unlink(missing_ok=True)
+    # QMP is bound to loopback by default, or to the private veth address
+    # when this guest is explicitly tied to an isolated WireGuard namespace.
+    if item.get("network_namespace"):
+        _validate_vpn_namespace(str(item["network_namespace"]), str(item.get("network_ip") or ""))
+        item["qmp_host"] = str(item["network_ip"])
+    else:
+        item["qmp_host"] = "127.0.0.1"
+    item["qmp_port"] = item.get("qmp_port") or _allocate_qmp_port()
+    item["suspended_by_governor"] = False
+    _write_record(item)
     log_path = Path(item["disk"]).with_suffix(".qemu.log")
-    with log_path.open("ab") as log:
-        proc = subprocess.Popen(launch_args(item), stdin=subprocess.DEVNULL, stdout=log,
-                                stderr=subprocess.STDOUT, start_new_session=(os.name != "nt"))
+    try:
+        with log_path.open("ab") as log:
+            proc = subprocess.Popen(launch_args(item), stdin=subprocess.DEVNULL, stdout=log,
+                                    stderr=subprocess.STDOUT, start_new_session=(os.name != "nt"))
+    except BaseException:
+        item["qmp_port"] = None
+        _write_record(item)
+        raise
     pidfile.write_text(str(proc.pid), encoding="ascii")
     item.update(running=True, pid=proc.pid, boot_verified=False,
                 game_foreground_verified=False, runtime_verified=False,
@@ -448,7 +574,9 @@ def stop(instance_id: str) -> dict:
     except ProcessLookupError:
         pass
     pidfile.unlink(missing_ok=True)
-    item.update(running=False, pid=None, boot_verified=False,
+    item.update(running=False, pid=None,
+                qmp_port=(item.get("qmp_port") if item.get("network_namespace") else None),
+                suspended_by_governor=False, boot_verified=False,
                 game_foreground_verified=False, runtime_verified=False)
     _write_record(item)
     return {"id": instance_id, "stopped": True}
@@ -995,7 +1123,7 @@ def check_game_update(source_serial: str | None = None) -> dict:
         version_code = item.get("ant_legion_version_code")
         version_name = item.get("ant_legion_version_name")
         if item.get("running"):
-            live = package_version(f"127.0.0.1:{int(item['adb_port'])}")
+            live = package_version(_adb_serial(item))
             if live:
                 version_code, version_name = live["version_code"], live.get("version_name")
         installed.append({"target": item.get("name") or item["id"], "instance_id": item["id"],
@@ -1074,7 +1202,7 @@ def _install_version_on_instance(item: dict, package: dict, *,
     if not boot.get("boot_verified"):
         raise RuntimeError(f"Android guest {instance_id} could not verify boot before update.")
 
-    serial = f"127.0.0.1:{int(current['adb_port'])}"
+    serial = _adb_serial(current)
     if package_version(serial):
         _host_adb("-s", serial, "shell", "am", "force-stop", PACKAGE, timeout=20)
     installed = _install_multiple(serial, package["apk_paths"], package.get("obb_paths"),
@@ -1142,7 +1270,7 @@ def _apply_game_update_unlocked(package: dict) -> dict:
         boot = start(updater["id"], 360, False)
         if not boot.get("boot_verified"):
             raise RuntimeError("The isolated shared-base updater guest did not pass Android boot verification.")
-        serial = f"127.0.0.1:{updater['adb_port']}"
+        serial = _adb_serial(updater)
         installed = _install_multiple(serial, apk_paths, obb_paths, expected_version_code=version_code)
         stop(updater["id"])
         _run([qemu_img_binary(), "commit", "-p", updater["disk"]], 1800)
@@ -1328,7 +1456,7 @@ def apply_game_update(package: dict) -> dict:
 def install_apk(instance_id: str, apk: str) -> dict:
     item = _find(instance_id)
     bundle = _prepare_apk_bundle(apk)
-    serial = f"127.0.0.1:{item['adb_port']}"
+    serial = _adb_serial(item)
     _host_adb("connect", serial, timeout=15)
     installed = _install_multiple(serial, bundle["apk_paths"], bundle.get("obb_paths"),
                                   expected_version_code=bundle.get("version_code"))
@@ -1586,7 +1714,7 @@ def status() -> dict:
                         ant_legion_installed=bool(item.get("ant_legion_installed")),
                         game_foreground_verified=False, runtime_verified=False)
         else:
-            serial = f"127.0.0.1:{item['adb_port']}"
+            serial = _adb_serial(item)
             try:
                 boot = _adb(serial, "shell", "getprop", "sys.boot_completed")
                 package = _adb(serial, "shell", "service", "check", "package")
