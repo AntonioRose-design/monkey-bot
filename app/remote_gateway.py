@@ -518,55 +518,92 @@ def default_fleet_snapshot() -> list[dict[str, Any]]:
 
 
 def default_thumbnail_snapshot() -> list[dict[str, Any]]:
-    """Relay at most 24 already-compressed JPEG/WebP frames, capped at 96 KiB each."""
+    """Capture fresh managed-QEMU thumbnails over local QMP; fall back to stored relay frames."""
     import base64
-    from .database import connect
+    from pathlib import Path
     items = []
-    with connect() as db:
-        rows = db.execute(
-            "SELECT instance_id,frame,mime_type,screen_state,captured_at "
-            "FROM instance_screen_frames ORDER BY captured_at DESC LIMIT 24"
-        ).fetchall()
-        for row in rows:
-            frame = bytes(row["frame"])
-            if len(frame) > _MAX_THUMBNAIL_BYTES or row["mime_type"] not in {"image/jpeg", "image/webp"}:
-                continue
-            items.append({
-                "instance_id": str(row["instance_id"]),
-                "mime": str(row["mime_type"]),
-                "screen_state": str(row["screen_state"] or "")[:80],
-                "captured_at": str(row["captured_at"] or "")[:40],
-                "data": base64.b64encode(frame).decode("ascii"),
-            })
-    return items
+    captured: set[str] = set()
 
-
-def _managed_qemu_instances() -> list[dict[str, Any]]:
-    """Read only Monkey Emulator's own inventory; never infer ownership from a process name."""
-    from .monkey_emulator_manager import run_cli
-    response = run_cli("instance-manager-status", timeout=45)
-    rows = response.get("instances") or []
-    return [row for row in rows if isinstance(row, dict) and row.get("id")]
-
-
-def _restart_managed_qemu(instance_id: str) -> dict[str, Any]:
-    """Gracefully stop/start exactly one registered Monkey Emulator guest and wait for ADB."""
-    from .monkey_emulator_manager import run_cli
+    # New Monkey Emulator guests expose QMP on 127.0.0.1 only. The capture
+    # command writes a single compressed JPEG beneath the managed runtime
+    # capture directory; never collect raw desktop or unrelated windows.
     try:
-        stopped = run_cli("stop", instance_id, timeout=90)
-    except Exception as exc:
-        # A stopped guest is still startable; only suppress a clearly-not-running result.
-        if "not running" not in str(exc).lower() and "already stopped" not in str(exc).lower():
-            raise
-        stopped = {"stopped": True, "already_stopped": True}
-    started = run_cli("start", instance_id, "--boot-timeout", "300", timeout=480)
-    verified = bool(
-        started.get("boot_verified")
-        and (started.get("runtime_verified") or started.get("instance_controls_enabled"))
-    )
-    if not verified:
-        raise RuntimeError("Managed guest did not pass post-restart Android/ADB readiness.")
-    return {"stopped": stopped, "started": started, "boot_verified": True}
+        from .monkey_emulator_manager import run_cli
+        from .fleet_command import fleet_status
+        runtime_rows = run_cli("instance-manager-status", timeout=40).get("instances") or []
+        fleet_rows = fleet_status().get("instances") or []
+        fleet_by_port = {
+            int(row["adb_port"]): row for row in fleet_rows
+            if isinstance(row, dict) and row.get("adb_port") is not None
+            and str(row.get("adb_port")).isdigit()
+        }
+        for runtime_item in runtime_rows[:24]:
+            if not isinstance(runtime_item, dict) or not runtime_item.get("running"):
+                continue
+            port = runtime_item.get("adb_port")
+            fleet_item = fleet_by_port.get(int(port)) if port is not None and str(port).isdigit() else None
+            if not fleet_item:
+                continue
+            instance_id = str(fleet_item.get("instance_id") or "")
+            managed_id = str(runtime_item.get("id") or "")
+            if not instance_id or not managed_id:
+                continue
+            capture_path = None
+            try:
+                response = run_cli(
+                    "capture-frame", managed_id, "--format", "jpeg",
+                    "--max-width", "480", timeout=18,
+                )
+                capture_path = Path(str(response.get("path") or ""))
+                if not capture_path.is_file() or capture_path.is_symlink():
+                    continue
+                frame = capture_path.read_bytes()
+                if not frame.startswith(b"\\xff\\xd8") or not frame or len(frame) > _MAX_THUMBNAIL_BYTES:
+                    continue
+                items.append({
+                    "instance_id": instance_id, "mime": "image/jpeg",
+                    "data": base64.b64encode(frame).decode("ascii"),
+                })
+                captured.add(instance_id)
+            except Exception:
+                # Older QEMU guests may not yet have a QMP port. Stored
+                # screen frames remain the fallback for those slots.
+                continue
+            finally:
+                if capture_path is not None:
+                    try:
+                        capture_path.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+    except Exception:
+        pass
+
+    try:
+        from .database import connect
+        with connect() as db:
+            rows = db.execute(
+                "SELECT instance_id,frame,mime_type,screen_state,captured_at "
+                "FROM instance_screen_frames ORDER BY captured_at DESC LIMIT 24"
+            ).fetchall()
+            for row in rows:
+                instance_id = str(row["instance_id"])
+                if instance_id in captured:
+                    continue
+                frame = bytes(row["frame"])
+                if len(frame) > _MAX_THUMBNAIL_BYTES or row["mime_type"] not in {"image/jpeg", "image/webp"}:
+                    continue
+                items.append({
+                    "instance_id": instance_id,
+                    "mime": str(row["mime_type"]),
+                    "screen_state": str(row["screen_state"] or "")[:80],
+                    "captured_at": str(row["captured_at"] or "")[:40],
+                    "data": base64.b64encode(frame).decode("ascii"),
+                })
+                if len(items) >= 24:
+                    break
+    except Exception:
+        pass
+    return items[:24]
 
 
 def execute_allowlisted_fleet_command(command: str) -> dict[str, Any]:
