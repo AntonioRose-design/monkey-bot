@@ -21,7 +21,7 @@ echo "[Ant Legion Universe] Generating the four native desktop icons…"
 PYTHONPATH="$ROOT" .venv/bin/python -c "import app.main; print('MonkeyBot FastAPI import: OK')"
 
 ICON_ROOT="$ROOT/assets/icons"
-for name in ant_legion_universe monkeybot_desktop monkey_multiplayer; do
+for name in ant_legion_universe monkeybot_desktop monkey_multiplayer monkey_emulator; do
   test -s "$ICON_ROOT/$name.png"
   test -s "$ICON_ROOT/$name.ico"
 done
@@ -36,7 +36,7 @@ fi
 mkdir -p "$APP_DIR" "$DESKTOP_DIR" \
   "$ICON_THEME/256x256/apps" "$ICON_THEME/512x512/apps"
 
-for name in ant_legion_universe monkeybot_desktop monkey_multiplayer; do
+for name in ant_legion_universe monkeybot_desktop monkey_multiplayer monkey_emulator; do
   install -m 0644 "$ICON_ROOT/$name.png" "$ICON_THEME/256x256/apps/$name.png"
   install -m 0644 "$ICON_ROOT/$name.png" "$ICON_THEME/512x512/apps/$name.png"
 done
