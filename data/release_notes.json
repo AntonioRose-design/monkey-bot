@@ -2,6 +2,12 @@
   "version": 1,
   "cards": [
     {
+      "category": "FLEET SCALE & QUEUE",
+      "title": "No Fixed Fleet Queue Ceiling — Host-Bounded Active Slots",
+      "description": "MonkeyBot removes fixed product limits on requested rotation concurrency and selected LDPlayer queue size. Large selections are checked in bounded SQLite batches, while live CPU and available-memory admission still determine how many guest workers may run at once. Hardware, process memory, database size and I/O remain finite.",
+      "date": "Dec 17"
+    },
+    {
       "category": "NATIVE MULTIPLAYER CONTROL DECK",
       "title": "Monkey MultiPlayer — Dedicated Native Desktop Window",
       "description": "Monkey MultiPlayer now opens in its own decorated OS window from the desktop shortcut and Open Desktop Manager action. The Violet & Neon Cyan glass command deck supports isolated instance management, local guest-session bootstrap, portrait player launch and local ADB APK extraction.",
