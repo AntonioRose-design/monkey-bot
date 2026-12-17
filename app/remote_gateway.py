@@ -32,6 +32,10 @@ _MAX_MESSAGE_BYTES = 256 * 1024
 _MAX_THUMBNAIL_BYTES = 96 * 1024
 _SESSION_TTL_SECONDS = 15 * 60
 _PIN_ITERATIONS = 310_000
+_LOGIN_ATTEMPTS: dict[str, list[float]] = defaultdict(list)
+_LOGIN_RATE_LOCK = asyncio.Lock()
+_LOGIN_FAILURE_LIMIT = 5
+_LOGIN_WINDOW_SECONDS = 300
 
 
 def _b64url(data: bytes) -> str:
@@ -123,6 +127,14 @@ def _host_tokens() -> dict[str, str]:
 
 
 async def issue_operator_session(request: Request):
+    client_ip = str(getattr(getattr(request, 'client', None), 'host', '') or 'unknown')[:80]
+    now = time.monotonic()
+    async with _LOGIN_RATE_LOCK:
+        recent = [stamp for stamp in _LOGIN_ATTEMPTS.get(client_ip, []) if now - stamp < _LOGIN_WINDOW_SECONDS]
+        if len(recent) >= _LOGIN_FAILURE_LIMIT:
+            _LOGIN_ATTEMPTS[client_ip] = recent
+            return JSONResponse({'error': 'Remote authentication is temporarily rate-limited.'}, status_code=429)
+        _LOGIN_ATTEMPTS[client_ip] = recent
     try:
         payload = await request.json()
     except Exception:
@@ -134,7 +146,11 @@ async def issue_operator_session(request: Request):
         return JSONResponse({"error": "Token and PIN are required."}, status_code=400)
     if not _verify_operator_credentials(token, pin):
         # Keep credential failure messages identical to avoid account discovery.
+        async with _LOGIN_RATE_LOCK:
+            _LOGIN_ATTEMPTS.setdefault(client_ip, []).append(time.monotonic())
         return JSONResponse({"error": "Remote authentication failed."}, status_code=401)
+    async with _LOGIN_RATE_LOCK:
+        _LOGIN_ATTEMPTS.pop(client_ip, None)
     try:
         session = _issue_session("operator")
     except RuntimeError as exc:
@@ -309,6 +325,10 @@ async def remote_operator_socket(websocket: WebSocket, host_id: str):
                 await websocket.close(code=4400, reason="Command message too large.")
                 return
             payload = json.loads(raw)
+            session = verify_session(str(auth.get('access_token') or ''))
+            if not session or int(session.get('exp', 0)) <= int(time.time()):
+                await websocket.close(code=4401, reason='Operator session expired.')
+                return
             if not isinstance(payload, dict) or payload.get("type") != "command":
                 raise ValueError("Only remote fleet commands are accepted.")
             queued = await hub.to_host(host_id, payload)
