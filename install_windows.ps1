@@ -17,6 +17,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Could not install Pillow for icon generation.'
 & $python (Join-Path $root 'scripts\generate_universe_icons.py')
 if ($LASTEXITCODE -ne 0) { throw 'The four-Universe icon generator failed.' }
 $iconRoot = Join-Path $root 'assets\icons'
+# Keep the fourth generated runtime icon asset for in-app surfaces; do not create a separate shortcut for it.
+$runtimeIcon = Join-Path $iconRoot 'monkey_emulator.ico'
+if (-not (Test-Path $runtimeIcon)) { throw "Missing generated runtime icon: $runtimeIcon" }
 $apps = @(
     @{ Name = 'Ant Legion Universe'; Args = '-m app.universe_desktop_launcher'; Icon = (Join-Path $iconRoot 'ant_legion_universe.ico'); Description = 'Ant Legion Universe — all four Universes, one Legion' },
     @{ Name = 'MonkeyBot Desktop'; Args = '-m app.desktop_launcher'; Icon = (Join-Path $iconRoot 'monkeybot_desktop.ico'); Description = 'MonkeyBot Desktop — local automation and Vision Intelligence 5.0' },

@@ -69,8 +69,8 @@ class MonkeyMultiPlayerNativeWindowTests(unittest.TestCase):
         ):
             self.assertIn(value, page)
         self.assertIn("Math.min(2,targets.length)", page)
-        self.assertIn("window.confirm('Stop All on '", page)
-        self.assertIn("window.confirm('Start '", page)
+        self.assertIn("await glassConfirm('Stop All on '", page)
+        self.assertIn("await glassConfirm('Start '", page)
         self.assertIn("external emulators are never batch-started or stopped here", page)
         self.assertIn("api/monkey-emulator/start", page)
         self.assertIn("api/monkey-emulator/stop", page)
