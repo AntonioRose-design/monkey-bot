@@ -38,7 +38,7 @@ def _parse_time(value: str | None) -> datetime | None:
 
 
 class RotationScheduler:
-    """Run a bounded pool of selected LDPlayer slots, closing each on cooldown."""
+    """Run a resource-admitted pool of selected LDPlayer slots, closing each on cooldown."""
 
     def __init__(self, slot_runner: Callable | None = None):
         self._slot_runner = slot_runner or self._run_slot
