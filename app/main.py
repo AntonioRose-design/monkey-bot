@@ -1390,16 +1390,24 @@ def monkey_emulator_instance_settings(instance_id: str, payload: dict[str, Any])
 
 @app.post('/api/monkey-emulator/open-player')
 def monkey_emulator_open_player(payload: dict[str, Any]):
-    """Launch the native 540×960 portrait player for one local guest."""
+    """Launch the native portrait player, optionally positioned by the fleet arranger."""
     instance_id = str(payload.get("instance_id") or "").strip()
     if not instance_id or len(instance_id) > 100 or "/" in instance_id or "\\" in instance_id:
         raise HTTPException(400, "A valid instance_id is required.")
+    window_geometry = payload.get("window_geometry")
+    if window_geometry is not None:
+        window_geometry = str(window_geometry).strip()
+        if len(window_geometry) > 64 or not re.fullmatch(r"\\d{3,4}x\\d{3,4}(?:[+-]\\d{1,5}){0,2}", window_geometry):
+            raise HTTPException(400, "window_geometry is invalid.")
     launcher = Path(__file__).resolve().parent / "multiplayer_launcher.py"
     if not launcher.is_file():
         raise HTTPException(503, "Monkey MultiPlayer launcher is not installed in this MonkeyBot build.")
+    command = [sys.executable, "-m", "app.multiplayer_launcher", "--instance-id", instance_id]
+    if window_geometry:
+        command.extend(["--window-geometry", window_geometry])
     try:
         subprocess.Popen(
-            [sys.executable, "-m", "app.multiplayer_launcher", "--instance-id", instance_id],
+            command,
             cwd=str(launcher.parents[1]),
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             close_fds=(os.name != "nt"),
