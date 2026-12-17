@@ -16,7 +16,7 @@ class RotationCapacityTests(unittest.TestCase):
         self.assertEqual(plan["cpu_capacity"], 8)
         self.assertEqual(plan["memory_capacity"], 6)
         self.assertEqual(plan["effective_concurrency"], 6)
-        self.assertEqual(plan["limited_by"], ["memory", "cpu"] if False else ["cpu", "memory"])
+        self.assertEqual(plan["limited_by"], ["cpu", "memory"])
 
     def test_requested_limit_is_respected_when_host_has_more_capacity(self):
         plan = plan_rotation_capacity(4, {
