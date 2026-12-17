@@ -24,6 +24,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+from fastapi import APIRouter, HTTPException, Request
+
 
 class VPNError(RuntimeError):
     """A VPN profile or namespace operation could not be completed safely."""
@@ -208,7 +210,11 @@ def _safe_nest_id(nest_id: str) -> str:
 
 
 def _atomic_private_write(path: Path, value: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        os.chmod(path.parent, 0o700)
+    except OSError:
+        pass
     temporary = Path(str(path) + ".tmp")
     fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
@@ -304,6 +310,12 @@ class LinuxNamespaceWireGuard:
             return str(ipaddress.IPv4Address(profile.endpoint_host))
         except ValueError:
             try:
+                ipaddress.IPv6Address(profile.endpoint_host)
+            except ValueError:
+                pass
+            else:
+                raise VPNError("The current namespace backend requires an IPv4 WireGuard endpoint; IPv6 endpoint routing is not yet supported.")
+            try:
                 return socket.gethostbyname(profile.endpoint_host)
             except OSError as exc:
                 raise VPNError("WireGuard endpoint DNS resolution failed before tunnel setup.") from exc
@@ -378,6 +390,7 @@ class LinuxNamespaceWireGuard:
         if state_path.exists():
             raise VPNError("A VPN namespace record already exists; inspect status or disconnect it before reconnecting.")
 
+        uplink: str | None = None
         self._run(["ip", "netns", "add", namespace])
         try:
             self._run(["ip", "netns", "exec", namespace, "ip", "link", "set", "lo", "up"])
@@ -438,10 +451,12 @@ class LinuxNamespaceWireGuard:
             return {"connected": True, **state}
         except BaseException:
             self._run(["ip", "netns", "del", namespace], check=False)
-            try:
-                self._iptables_host("-D", host_veth, "unknown", network)
-            except Exception:
-                pass
+            if uplink:
+                try:
+                    self._iptables_host("-D", host_veth, uplink, network)
+                except Exception:
+                    pass
+            self._run(["ip", "link", "del", host_veth], check=False)
             (self.netns_root / namespace / "resolv.conf").unlink(missing_ok=True)
             try:
                 (self.netns_root / namespace).rmdir()
@@ -543,3 +558,68 @@ def make_wireguard_config(**kwargs: Any) -> str:
 
 def import_wireguard_config(nest_id: str, config_text: str, *, manager: LinuxNamespaceWireGuard | None = None) -> dict[str, Any]:
     return (manager or LinuxNamespaceWireGuard()).import_config(nest_id, config_text)
+
+
+router = APIRouter(tags=["universe-vpn"])
+VPN_MANAGER = LinuxNamespaceWireGuard(
+    state_root=os.getenv("MONKEY_BOT_VPN_STATE_ROOT", "data/universe-vpn"),
+    netns_root=os.getenv("MONKEY_BOT_VPN_NETNS_ROOT", "/etc/netns"),
+)
+
+
+@router.post("/api/nests/{nest_id}/vpn/config")
+async def api_import_nest_vpn_config(nest_id: str, request: Request):
+    try:
+        payload = await request.json()
+    except Exception as exc:
+        raise HTTPException(400, "Expected a JSON body containing a WireGuard config.") from exc
+    if not isinstance(payload, dict) or not isinstance(payload.get("config"), str):
+        raise HTTPException(400, "The config field must contain WireGuard .conf text.")
+    try:
+        return VPN_MANAGER.import_config(nest_id, payload["config"])
+    except (ValueError, OSError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.get("/api/nests/{nest_id}/vpn/status")
+def api_nest_vpn_status(nest_id: str):
+    try:
+        return VPN_MANAGER.status(nest_id)
+    except (ValueError, OSError, VPNError) as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+
+@router.post("/api/nests/{nest_id}/vpn/connect")
+def api_connect_nest_vpn(nest_id: str):
+    try:
+        return VPN_MANAGER.connect(nest_id)
+    except (ValueError, OSError, VPNError) as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.post("/api/nests/{nest_id}/vpn/reconnect")
+def api_reconnect_nest_vpn(nest_id: str):
+    try:
+        return VPN_MANAGER.reconnect(nest_id)
+    except (ValueError, OSError, VPNError) as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.post("/api/nests/{nest_id}/vpn/disconnect")
+def api_disconnect_nest_vpn(nest_id: str):
+    try:
+        return VPN_MANAGER.disconnect(nest_id)
+    except (ValueError, OSError, VPNError) as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+def start_vpn_reconnect_monitor() -> None:
+    if os.getenv("MONKEY_BOT_VPN_AUTO_RECONNECT", "").strip().lower() not in {"1", "true", "yes"}:
+        return
+    def configured_nests() -> list[str]:
+        return [path.stem for path in VPN_MANAGER.state_root.glob("*.json") if path.is_file()]
+    VPN_MANAGER.start_reconnect_monitor(configured_nests, interval=20)
+
+
+def stop_vpn_reconnect_monitor() -> None:
+    VPN_MANAGER.stop_reconnect_monitor()
