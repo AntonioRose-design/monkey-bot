@@ -1045,7 +1045,7 @@ def main(argv=None) -> int:
         root = tk.Tk()
         if args.window_geometry:
             import re
-            if len(args.window_geometry) > 64 or not re.fullmatch(r"\\d{3,4}x\\d{3,4}(?:[+-]\\d{1,5}){0,2}", args.window_geometry):
+            if len(args.window_geometry) > 64 or not re.fullmatch(r"\d{3,4}x\d{3,4}(?:[+-]\d{1,5}){0,2}", args.window_geometry):
                 raise ValueError("Invalid portrait window geometry.")
             root.geometry(args.window_geometry)
         app = MonkeyMultiPlayer(root)
