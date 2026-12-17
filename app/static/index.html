@@ -437,6 +437,28 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
 .universe-status-pills span{display:inline-flex;align-items:center;padding:6px 9px;border:1px solid rgba(245,197,66,.18);border-radius:999px;background:rgba(245,197,66,.045);color:#f5d77e;font:800 9px Inter,sans-serif;letter-spacing:.05em}
 .universe-status-pills .connected{color:#a5f3fc;border-color:rgba(6,182,212,.35)}
 @media(max-width:760px){.universe-orbitbar{padding:8px 10px}.universe-status-pills{width:100%}.universe-orbitnav{width:100%}.universe-orbitnav a{flex:1 1 auto;justify-content:center}}
+
+.runtime-control-strip{display:flex;align-items:center;gap:7px;flex-wrap:wrap;padding:8px 18px;background:rgba(9,11,16,.94);border-bottom:1px solid rgba(6,182,212,.18)}
+.runtime-control-strip .runtime-kicker{margin-right:4px;color:#94a3b8;font:800 9px Inter,sans-serif;letter-spacing:.14em;text-transform:uppercase}
+.runtime-control-strip button{font-size:10px;padding:7px 10px}
+.runtime-control-strip .runtime-primary{border-color:rgba(6,182,212,.4);background:linear-gradient(110deg,rgba(6,182,212,.16),rgba(99,102,241,.16));color:#bae6fd}
+.glass-dialog-overlay{position:fixed;inset:0;z-index:50000;display:none;place-items:center;padding:18px;background:rgba(2,5,10,.78);backdrop-filter:blur(15px)}
+.glass-dialog-overlay.is-open{display:grid}
+.glass-dialog-panel{width:min(520px,100%);border:1px solid rgba(6,182,212,.35);border-radius:18px;background:linear-gradient(150deg,rgba(25,31,45,.98),rgba(8,12,19,.99));color:#f8fafc;box-shadow:0 32px 100px rgba(0,0,0,.65),0 0 38px rgba(6,182,212,.08);overflow:hidden}
+.glass-dialog-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:17px 19px;border-bottom:1px solid rgba(148,163,184,.15)}
+.glass-dialog-head small{display:block;color:#67e8f9;font:850 9px Inter,sans-serif;letter-spacing:.16em;text-transform:uppercase}
+.glass-dialog-head h2{margin:5px 0 0;font:800 17px 'Plus Jakarta Sans',Inter,sans-serif}
+.glass-dialog-close{border:0;background:transparent;color:#94a3b8;font-size:18px;padding:2px 6px}
+.glass-dialog-body{padding:17px 19px}
+.glass-dialog-body p{margin:0 0 13px;color:#cbd5e1;font-size:12px;line-height:1.6;white-space:pre-line}
+.glass-dialog-input{display:grid;gap:6px;color:#94a3b8;font-size:10px;font-weight:800;letter-spacing:.08em;text-transform:uppercase}
+.glass-dialog-input[hidden]{display:none}
+.glass-dialog-input input{width:100%;min-height:42px;background:#080d15;border:1px solid #39465a;border-radius:9px;color:#f8fafc;padding:10px 12px}
+.glass-dialog-actions{display:flex;justify-content:flex-end;gap:8px;padding:0 19px 17px}
+.glass-dialog-actions button{min-width:90px}
+.glass-dialog-actions .glass-primary{border-color:rgba(6,182,212,.55);background:linear-gradient(110deg,#0e7490,#4338ca);color:#f8fafc}
+@media(max-width:640px){.runtime-control-strip{padding:8px 11px}.runtime-control-strip .runtime-kicker{width:100%}.runtime-control-strip button{flex:1}.glass-dialog-panel{max-height:88vh;overflow:auto}}
+
 </style>
 </head>
 <body>
@@ -454,6 +476,13 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
  </div>
  <div class="universe-status-pills"><span class="connected">Connected · localhost:8000</span><span>44+ Routines</span><span>36 Buildings</span><span>Vision 5.0</span></div>
 </nav>
+<section class="runtime-control-strip" aria-label="Ghost Runtime and host recovery controls">
+ <span class="runtime-kicker">Runtime command deck</span>
+ <button type="button" class="runtime-primary" id="ghostRuntimeButton">Ghost Runtime · 1-Click Auto-Setup</button>
+ <button type="button" id="launchNestButton">Launch Nest · MultiPlayer</button>
+ <button type="button" id="remoteRelayButton">Remote Relay</button>
+ <button type="button" id="selfHealingButton">Self-Healing</button>
+</section>
 <div id="quickActionsModal" aria-hidden="true"><section class="quick-actions-panel" role="dialog" aria-modal="true" aria-label="Quick actions" data-testid="quick-actions-dialog">
  <div class="quick-actions-header"><div><b>Ant Legion Universe · Quick actions</b><small>Local-first commands · verified MonkeyBot session</small></div><button type="button" id="closeQuickActions" aria-label="Close Quick Actions">Close ×</button></div>
  <div class="quick-actions-grid">
@@ -662,6 +691,14 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
  <div class="footer-note">Local-only desktop session • API bound to 127.0.0.1 • Gold & Obsidian operations console</div>
 </main>
 <div id="toast" role="status"></div>
+<div id="glassDialog" class="glass-dialog-overlay" aria-hidden="true">
+ <section class="glass-dialog-panel" role="dialog" aria-modal="true" aria-labelledby="glassDialogTitle">
+  <header class="glass-dialog-head"><div><small>OBSIDIAN GLASS · MONKEYBOT OPERATIONS</small><h2 id="glassDialogTitle">Confirm action</h2></div><button type="button" class="glass-dialog-close" id="glassDialogClose" aria-label="Close dialog">×</button></header>
+  <form id="glassDialogForm"><div class="glass-dialog-body"><p id="glassDialogMessage"></p><label class="glass-dialog-input" id="glassDialogInputWrap">NAME / VALUE<input id="glassDialogInput" type="text" maxlength="100" autocomplete="off"></label></div>
+   <footer class="glass-dialog-actions"><button type="button" class="ghost" id="glassDialogCancel">Cancel</button><button type="submit" class="glass-primary" id="glassDialogConfirm">Continue</button></footer>
+  </form>
+ </section>
+</div>
 <div id="brainInspector" class="brain-inspector" role="dialog" aria-modal="true" aria-labelledby="brainInspectorTitle">
  <div class="brain-modal">
   <div class="brain-modal-head"><div><span class="upper">Harvest Library • Screen Intelligence</span><h3 id="brainInspectorTitle">Screen State Inspector</h3><div class="brain-legend"><span><i class="safe"></i>Safe OCR / icon cue</span><span><i class="blocked"></i>BLOCKED • monetization</span><span style="color:#38bdf8"><i></i>Occupied tile</span></div></div><button type="button" id="closeBrainInspector" class="ghost">Close ✕</button></div>
@@ -735,6 +772,27 @@ let fleetCommandData={instances:[],counts:{}},eventIntelData=null,commanderPlanD
 const lockedOptions=new Set(['strict_zero_diamond_spend','require_idle_march_queue','safe_red_dot_upgrades_only','block_paid_equipment_actions','bag_red_dot_only','aid_red_dot_only','owned_materials_only','block_paid_passes','auto_use_bag_resource_boxes','free_hatchery_only','block_diamond_spend','healing_pool_only','claim_available_only','claim_free_rewards_only','respect_daily_cap','block_paid_actions','avoid_premium_purchases','verified_answer_lookup_only','require_human_confirmation','collection_tile_guard','skip_occupied_tiles','exchange_shop_free_token_only','claim_milestone_chests','skip_buy_box','collect_free_checkins_only','require_resource_precheck','block_diamond_instant_upgrade','auto_follow_queen_prerequisites','unlocked_preset_only','use_free_actions_only','prefer_empty_tiles','block_occupied_limbs','inventory_shields_only','skip_if_outbound_combat_or_scout','avoid_diamond_spend','free_refresh_only','claim_foster_milestones','help_alliance_after_heal','skip_checkbox_required','npc_army_only','clear_completed_trials','repeat_victory_floors','block_svip_card','boost_item_only','require_loot_requirements','require_all_seven_map_shards','skip_animation','skip_treasure_animation','pets_blue_badge_only','pets_food_balance_required','skip_locked_pet_slot','contain_red_dot_only','skip_executing_quests','skip_insufficient_attempts','never_cancel_quest','never_tap_energy_plus']);
 
 function toast(message){const box=byId('toast');box.textContent=message;box.style.display='block';clearTimeout(toast.timer);toast.timer=setTimeout(function(){box.style.display='none'},5000)}
+function showGlassDialog(options){
+ const settings=Object.assign({title:'Confirm action',message:'',input:false,value:'',placeholder:'',confirmLabel:'Continue',cancelLabel:'Cancel',showCancel:true},options||{});
+ const overlay=byId('glassDialog'),form=byId('glassDialogForm'),field=byId('glassDialogInput'),inputWrap=byId('glassDialogInputWrap');
+ const confirmButton=byId('glassDialogConfirm'),cancelButton=byId('glassDialogCancel');
+ byId('glassDialogTitle').textContent=settings.title;byId('glassDialogMessage').textContent=settings.message;
+ inputWrap.hidden=!settings.input;field.value=settings.value||'';field.placeholder=settings.placeholder||'';field.required=!!settings.input;
+ confirmButton.textContent=settings.confirmLabel;cancelButton.textContent=settings.cancelLabel;cancelButton.hidden=!settings.showCancel;
+ overlay.classList.add('is-open');overlay.setAttribute('aria-hidden','false');
+ return new Promise(resolve=>{
+  let settled=false;
+  const finish=value=>{if(settled)return;settled=true;overlay.classList.remove('is-open');overlay.setAttribute('aria-hidden','true');form.onsubmit=null;cancelButton.onclick=null;byId('glassDialogClose').onclick=null;overlay.onclick=null;document.removeEventListener('keydown',escapeHandler);resolve(value)};
+  const escapeHandler=event=>{if(event.key==='Escape'){event.preventDefault();finish(null)}};
+  form.onsubmit=event=>{event.preventDefault();const value=settings.input?field.value.trim():true;if(settings.input&&!value){field.focus();return}finish(value)};
+  cancelButton.onclick=()=>finish(null);byId('glassDialogClose').onclick=()=>finish(null);overlay.onclick=event=>{if(event.target===overlay)finish(null)};
+  document.addEventListener('keydown',escapeHandler);
+  if(settings.input){field.focus();field.select()}else confirmButton.focus();
+ });
+}
+async function confirmAction(message,title='Confirm action'){
+ return !!(await showGlassDialog({title,message,input:false,confirmLabel:'Continue'}));
+}
 let localApiBase='';
 function apiUrl(path){return new URL(path,localApiBase||window.location.origin).toString()}
 async function api(path,options){
@@ -765,7 +823,7 @@ async function runQuickBatch(action){
   return true;
  });
  if(!targets.length){toast('No eligible online managed farm instances. Scan PC Emulators and start Ant Legion first.');return}
- if(!window.confirm((action==='start-all-farms'?'Start':'Stop')+' farm routines on '+targets.length+' eligible registered instance(s)?'))return;
+ if(!await confirmAction((action==='start-all-farms'?'Start':'Stop')+' farm routines on '+targets.length+' eligible registered instance(s)?'))return;
  let cursor=0,completed=0,failed=[];
  async function worker(){
   while(cursor<targets.length){
@@ -1243,7 +1301,7 @@ async function setFleetCommandAction(instanceId,action,button){
  finally{button.disabled=false}
 }
 async function emergencyPauseFleet(){
- if(!window.confirm('Pause automation across every registered nest? Running emulators will remain open.'))return;
+ if(!await confirmAction('Pause automation across every registered nest? Running emulators will remain open.'))return;
  const button=byId('fleetEmergencyPause');button.disabled=true;
  try{const result=await api('/api/fleet/emergency-pause',{method:'POST'});toast('Global Emergency Pause • '+(result.paused_instance_ids||[]).length+' nest(s) disabled.');await refreshFleet();await refreshFleetCommand();await refreshRotationStatus()}
  catch(error){toast('Emergency Pause failed: '+error.message)}
@@ -2027,7 +2085,7 @@ async function applyFarmPreset(){
  if(!profile||!selectedInstanceId){toast('Select a slot and load its Matrix before applying a preset.');return}
  const presetId=byId('farmPresetSelect').value;if(!presetId){toast('Choose a preset first.');return}
  const presetLabel=byId('farmPresetSelect').selectedOptions[0].textContent;
- if(!window.confirm('Apply "'+presetLabel+'" to '+(profile.nest_label||'the selected nest')+'? This replaces its routine toggles, priority order, and Script Rules & Sleep settings.'))return;
+ if(!await confirmAction('Apply "'+presetLabel+'" to '+(profile.nest_label||'the selected nest')+'? This replaces its routine toggles, priority order, and Script Rules & Sleep settings.'))return;
  const button=byId('applyFarmPreset');button.disabled=true;farmPresetBusy=true;
  try{
   profile=await api('/api/routines/presets/apply',{method:'POST',body:JSON.stringify({instance_id:selectedInstanceId,preset_id:presetId})});
@@ -2039,8 +2097,7 @@ async function applyFarmPreset(){
 }
 async function saveCustomFarmPreset(){
  if(!profile){toast('Load a Matrix profile before saving a custom preset.');return}
- const label=window.prompt('Name this custom Farm Command preset:');
- if(!label||!label.trim())return;
+ const label=await showGlassDialog({title:'Save Farm Command Preset',message:'Give this custom routine preset a name.',input:true,placeholder:'Preset name',confirmLabel:'Save preset'});if(!label)return;
  const payload=collectProfile();
  try{
   const result=await api('/api/routines/presets',{method:'POST',body:JSON.stringify({label:label.trim(),routines:payload.routines,routine_order:payload.routine_order,execution_rules:payload.execution_rules})});
@@ -2069,7 +2126,7 @@ async function cloneSettingsToSelectedNests(){
     const summary='Clone '+(character?character.character_name+' • '+character.game_state:'source character')+
      ' settings to '+targets.length+' selected character profile(s)?\\n\\n'+names.join('\\n')+
      '\\n\\nRoutine profiles, cooldowns, priority order, barracks options and Script Rules & Sleep will be copied.';
-    if(!window.confirm(summary))return;
+    if(!await confirmAction(summary))return;
     const result=await api('/api/routines/clone',{method:'POST',body:JSON.stringify({
      source_instance_id:selectedInstanceId,source_nest_id:sourceId,target_nest_ids:targets,confirmed:true
     })});
@@ -2086,7 +2143,7 @@ async function cloneSettingsToSelectedNests(){
   const source=instances.find(function(item){return item.id===selectedInstanceId});
   const names=targets.map(function(id){const item=instances.find(function(row){return row.id===id});return item?item.name:id});
   const summary='Clone '+(profile&&profile.nest_label||source&&source.name||'source slot')+' settings to '+targets.length+' selected nest(s)?\\n\\n'+names.join('\\n')+'\\n\\nAll routine profiles, cooldowns, priority order, barracks settings and effective Script Rules & Sleep will be copied.';
-  if(!window.confirm(summary))return;
+  if(!await confirmAction(summary))return;
   const result=await api('/api/routines/clone',{method:'POST',body:JSON.stringify({source_instance_id:selectedInstanceId,target_instance_ids:targets,confirmed:true})});
   toast('Cloned '+result.routine_count+' routine profiles to '+result.target_count+' nest(s).');
   byId('profileStatus').textContent='Cloned settings to '+result.target_count+' nests.';
@@ -2514,7 +2571,7 @@ async function startAutoExplore(){
 }
 async function cleanHarvestLibrary(){
  const button=byId('cleanHarvestLibrary');
- if(!window.confirm('Clean duplicate screenshots, duplicate button crops, orphaned files, and enforce Harvest Library storage limits? Unique learned layouts are kept.'))return;
+ if(!await confirmAction('Clean duplicate screenshots, duplicate button crops, orphaned files, and enforce Harvest Library storage limits? Unique learned layouts are kept.'))return;
  button.disabled=true;button.textContent='Cleaning…';
  try{
   const result=await api('/api/harvester/cleanup',{method:'POST'});
@@ -2609,6 +2666,27 @@ byId('closeQuickActions').addEventListener('click',closeQuickActions);
 byId('quickActionsModal').addEventListener('click',function(event){if(event.target===byId('quickActionsModal'))closeQuickActions()});
 byId('quickActionsModal').addEventListener('click',function(event){const button=event.target.closest('[data-quick-action]');if(!button)return;const action=button.dataset.quickAction;if(action==='open-whats-new'){runQuickAction(action);return}if(action.startsWith('switch-')){runQuickAction(action);return}runQuickAction(action)});
 document.addEventListener('keydown',function(event){if((event.ctrlKey||event.metaKey)&&String(event.key).toLowerCase()==='k'){event.preventDefault();openQuickActions()}if(event.key==='Escape'&&byId('quickActionsModal').classList.contains('is-open'))closeQuickActions()});
+byId('ghostRuntimeButton').addEventListener('click',()=>runQuickAction('auto-setup-emulator'));
+byId('launchNestButton').addEventListener('click',()=>runQuickAction('open-multiplayer'));
+byId('remoteRelayButton').addEventListener('click',async()=>{
+ try{
+  const status=await api('/api/remote/status');
+  const message=['Outbound agent: '+(status.enabled?'Enabled':'Disabled'),'Relay settings: '+(status.configured?'Complete':'Incomplete'),'Relay URL: '+(status.relay_url_configured?'Configured':'Not configured'),'Host identity/token: '+(status.host_id_configured&&status.host_token_configured?'Configured':'Incomplete'),'Operator login: '+(status.operator_login_configured?'Configured':'Not configured'),'Connected hosts: '+Number(status.connected_hosts||0)+' / '+Number(status.configured_hosts||0),'',status.deployment_note||'A reachable HTTPS/WSS relay and separately provisioned credentials are required.'].join('\n');
+  await showGlassDialog({title:'Remote Relay Status',message,input:false,confirmLabel:'Close',showCancel:false});
+ }catch(error){toast('Remote Relay status unavailable: '+error.message)}
+});
+byId('selfHealingButton').addEventListener('click',async()=>{
+ try{
+  const audit=await api('/api/self-healing/audit?limit=5');
+  const records=Array.isArray(audit.records)?audit.records:[];
+  const recent=records.length?records.map(item=>(item.success?'OK':'CHECK')+' · '+(item.serial||'unknown')+' · '+(item.action||'probe')+' · '+(item.timestamp||'')).join('\n'):'No ADB recovery audit records yet.';
+  const serial=await showGlassDialog({title:'Self-Healing · Targeted ADB Recovery',message:'Recent recovery history:\n'+recent+'\n\nEnter one exact ADB serial or loopback host:port. Recovery never restarts the global ADB server or changes host keys.',input:true,placeholder:'127.0.0.1:5555',confirmLabel:'Review repair'});
+  if(!serial)return;
+  if(!await confirmAction('Run the allowlisted ADB recovery probe for '+serial+'? Only this target is checked; unsafe or unauthorized cases are reported for manual action.','Approve safe recovery'))return;
+  const result=await api('/api/self-healing/adb',{method:'POST',body:JSON.stringify({serial})});
+  toast((result.success?'Self-Healing verified: ':'Self-Healing needs attention: ')+(result.message||result.action||'Audit recorded.'));
+ }catch(error){toast('Self-Healing could not run: '+error.message)}
+});
 byId('discordLogin').addEventListener('click',startDiscordSignIn);
 byId('applyCommanderIntent').addEventListener('click',applyCommanderIntent);
 byId('fleetEmergencyPause').addEventListener('click',emergencyPauseFleet);
