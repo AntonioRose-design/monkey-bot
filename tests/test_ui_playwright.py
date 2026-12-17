@@ -144,10 +144,11 @@ class MonkeyBotBrowserTests(unittest.TestCase):
 
         self.page.locator("#quickActions").click()
         self.assertTrue(self.page.locator("#quickActionsModal").evaluate("(el) => el.classList.contains('is-open')"))
-        self.page.on("dialog", lambda dialog: dialog.accept())
         self.page.locator('[data-quick-action="start-all-farms"]').click()
+        self.page.locator("#glassDialog.is-open").wait_for(state="visible", timeout=5000)
+        self.page.locator("#glassDialogConfirm").click()
         self.page.wait_for_function(
-            "() => document.querySelector('#notice')?.textContent.includes('Start All Farms') || document.querySelector('#notice')?.textContent.includes('Starting all eligible farms')",
+            "() => document.querySelector('#quickActionsStatus')?.textContent.includes('Start All Farms:')",
             timeout=15000
         )
         self.page.wait_for_timeout(300)
