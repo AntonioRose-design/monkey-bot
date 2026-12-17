@@ -63,9 +63,9 @@ class GhostRuntimeValidationTests(unittest.TestCase):
         ]
         with patch.object(runtime, "_find", return_value={
             "id": "guest-1", "running": False, "adb_port": 5555, "qmp_port": None,
-        }), patch.object(runtime, "_allocate_qmp_port", return_value=24567), \\
-             patch.object(runtime, "_write_record") as write, \\
-             patch("engine.ant_legion_runtime.shutil.which", return_value="/usr/sbin/ip"), \\
+        }), patch.object(runtime, "_allocate_qmp_port", return_value=24567), \
+             patch.object(runtime, "_write_record") as write, \
+             patch("engine.ant_legion_runtime.shutil.which", return_value="/usr/sbin/ip"), \
              patch("engine.ant_legion_runtime.subprocess.run", side_effect=completed):
             result = runtime.bind_network_namespace("guest-1", "mb-abcdef1", "169.254.1.2")
         self.assertTrue(result["bound"])
@@ -81,7 +81,7 @@ class GhostRuntimeValidationTests(unittest.TestCase):
         ]
         with patch.object(runtime, "_find", return_value={
             "id": "guest-1", "running": False, "adb_port": 5555,
-        }), patch("engine.ant_legion_runtime.shutil.which", return_value="/usr/sbin/ip"), \\
+        }), patch("engine.ant_legion_runtime.shutil.which", return_value="/usr/sbin/ip"), \
              patch("engine.ant_legion_runtime.subprocess.run", side_effect=completed):
             with self.assertRaisesRegex(RuntimeError, "default route through wg0"):
                 runtime.bind_network_namespace("guest-1", "mb-abcdef1", "169.254.1.2")
@@ -93,9 +93,9 @@ class GhostRuntimeValidationTests(unittest.TestCase):
             type("R", (), {"returncode": 0, "stdout": "-P OUTPUT DROP", "stderr": ""})(),
             type("R", (), {"returncode": 0, "stdout": "-P OUTPUT DROP", "stderr": ""})(),
         ]
-        with patch.object(runtime, "host_accelerator", return_value=("tcg", False)), \\
-             patch.object(runtime, "qemu_binary", return_value="/usr/bin/qemu-system-x86_64"), \\
-             patch("engine.ant_legion_runtime.shutil.which", return_value="/usr/sbin/ip"), \\
+        with patch.object(runtime, "host_accelerator", return_value=("tcg", False)), \
+             patch.object(runtime, "qemu_binary", return_value="/usr/bin/qemu-system-x86_64"), \
+             patch("engine.ant_legion_runtime.shutil.which", return_value="/usr/sbin/ip"), \
              patch("engine.ant_legion_runtime.subprocess.run", side_effect=completed):
             args = runtime.launch_args({
                 "disk": "/tmp/guest.qcow2", "adb_port": 5555, "vnc_port": None,
