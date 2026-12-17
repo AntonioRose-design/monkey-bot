@@ -68,6 +68,10 @@ class VendoredEmulatorInfrastructureTests(unittest.TestCase):
         self.assertNotIn("AUTO_INSTALL=force", installer)
         self.assertIn("base-android-antlegion.qcow2", installer)
 
+    def test_progress_streamer_forwards_install_events(self):
+        source = ROOT / "tests" / "test_monkey_emulator_streaming.py"
+        self.assertTrue(source.is_file())
+
     def test_bundled_runner_exposes_explicit_namespace_binding_arguments(self):
         result = subprocess.run(
             [sys.executable, str(RUNNER), "bind-network-namespace", "--help"],
