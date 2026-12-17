@@ -139,11 +139,11 @@ class HeartbeatAgentTests(unittest.TestCase):
 
     def test_install_service_persists_supplied_heartbeat_token_in_os_vault(self):
         config = Config("https://bot.example", "guest-1", "one-time-agent-token")
-        with patch("scripts.instance_heartbeat.Config.from_env", return_value=config), \\
-             patch("scripts.instance_heartbeat.auto_register", return_value=config), \\
-             patch("scripts.instance_heartbeat.secure_store_set") as store, \\
-             patch("scripts.instance_heartbeat.install_service", return_value="systemd-user"), \\
-             patch("scripts.instance_heartbeat.sys.argv", ["instance_heartbeat.py", "--install-service"]), \\
+        with patch("scripts.instance_heartbeat.Config.from_env", return_value=config), \
+             patch("scripts.instance_heartbeat.auto_register", return_value=config), \
+             patch("scripts.instance_heartbeat.secure_store_set") as store, \
+             patch("scripts.instance_heartbeat.install_service", return_value="systemd-user"), \
+             patch("scripts.instance_heartbeat.sys.argv", ["instance_heartbeat.py", "--install-service"]), \
              patch("scripts.instance_heartbeat.sys.stdout"):
             self.assertEqual(main(), 0)
         store.assert_called_once_with("heartbeat:guest-1", "one-time-agent-token")
