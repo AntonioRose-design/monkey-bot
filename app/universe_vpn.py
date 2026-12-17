@@ -527,12 +527,100 @@ class LinuxNamespaceWireGuard:
         refreshed["reason"] = "WireGuard handshake verified" if refreshed["reconnected"] else "Tunnel is reconnecting; kill-switch remains active"
         return refreshed
 
+    def _allow_control_ports(self, state: dict[str, Any], ports: list[int]) -> None:
+        namespace = str(state["namespace"])
+        ns_veth = str(state["ns_veth"])
+        host_ip = str(state["host_ip"])
+        for port in sorted(set(int(value) for value in ports)):
+            if not 1024 <= port <= 65535:
+                raise ValueError("Private host-control port is outside the safe range.")
+            rule = [
+                "ip", "netns", "exec", namespace, "iptables", "-C", "INPUT",
+                "-i", ns_veth, "-s", host_ip, "-p", "tcp", "--dport", str(port), "-j", "ACCEPT",
+            ]
+            exists = self._run(rule, check=False).returncode == 0
+            if not exists:
+                self._run([
+                    "ip", "netns", "exec", namespace, "iptables", "-I", "INPUT", "1",
+                    "-i", ns_veth, "-s", host_ip, "-p", "tcp", "--dport", str(port), "-j", "ACCEPT",
+                ])
+
+    def _remove_control_ports(self, state: dict[str, Any], ports: list[int]) -> None:
+        namespace = str(state["namespace"])
+        ns_veth = str(state["ns_veth"])
+        host_ip = str(state["host_ip"])
+        for port in sorted(set(int(value) for value in ports)):
+            self._run([
+                "ip", "netns", "exec", namespace, "iptables", "-D", "INPUT",
+                "-i", ns_veth, "-s", host_ip, "-p", "tcp", "--dport", str(port), "-j", "ACCEPT",
+            ], check=False)
+
+    def bind_instance(self, nest_id: str, instance_id: str) -> dict[str, Any]:
+        """Attach a stopped Monkey Emulator QEMU guest to this nest's WireGuard namespace."""
+        safe = _safe_nest_id(nest_id)
+        instance_id = str(instance_id or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}", instance_id):
+            raise ValueError("Managed emulator instance ID is invalid.")
+        state_path = self._state_path(safe)
+        if not state_path.is_file():
+            raise VPNError("Connect the per-nest WireGuard tunnel before binding an emulator.")
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        if not state.get("kill_switch") or not state.get("namespace") or not state.get("ns_ip"):
+            raise VPNError("VPN namespace does not have an active kill-switch.")
+        current = self.status(safe)
+        if not current.get("connected") or not current.get("handshake_fresh"):
+            raise VPNError("WireGuard handshake is not fresh; refusing to bind a guest.")
+        from .monkey_emulator_manager import run_cli
+        result = run_cli(
+            "bind-network-namespace", instance_id,
+            str(state["namespace"]), str(state["ns_ip"]), timeout=45,
+        )
+        adb_port = int(result.get("adb_port") or 0)
+        qmp_port = int(result.get("qmp_port") or 0)
+        self._allow_control_ports(state, [adb_port, qmp_port])
+        state.update(
+            bound_instance_id=instance_id,
+            bound_adb_port=adb_port,
+            bound_qmp_port=qmp_port,
+            bound_at=int(time.time()),
+        )
+        _atomic_private_write(state_path, json.dumps(state, indent=2) + "\\n")
+        return {
+            "nest_id": safe, "instance_id": instance_id, "bound": True,
+            "namespace": state["namespace"], "network_ip": state["ns_ip"],
+            "adb_endpoint": result.get("adb_endpoint"),
+            "qmp_host": result.get("qmp_host"), "qmp_port": qmp_port,
+            "kill_switch": True,
+        }
+
+    def unbind_instance(self, nest_id: str) -> dict[str, Any]:
+        safe = _safe_nest_id(nest_id)
+        state_path = self._state_path(safe)
+        if not state_path.is_file():
+            raise VPNError("VPN namespace is not connected.")
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        instance_id = str(state.get("bound_instance_id") or "")
+        if not instance_id:
+            return {"nest_id": safe, "unbound": True, "already_unbound": True}
+        from .monkey_emulator_manager import run_cli
+        result = run_cli("unbind-network-namespace", instance_id, timeout=45)
+        self._remove_control_ports(
+            state, [int(state.get("bound_adb_port") or 0), int(state.get("bound_qmp_port") or 0)]
+        )
+        for key in ("bound_instance_id", "bound_adb_port", "bound_qmp_port", "bound_at"):
+            state.pop(key, None)
+        _atomic_private_write(state_path, json.dumps(state, indent=2) + "\\n")
+        return {"nest_id": safe, "instance_id": instance_id, "unbound": True,
+                "runtime": result, "kill_switch_remains_active": True}
+
     def disconnect(self, nest_id: str) -> dict[str, Any]:
         safe = _safe_nest_id(nest_id)
         state_path = self._state_path(safe)
         if not state_path.is_file():
             return {"nest_id": safe, "disconnected": True, "already_disconnected": True}
         state = json.loads(state_path.read_text(encoding="utf-8"))
+        if state.get("bound_instance_id"):
+            raise VPNError("Unbind and stop the managed emulator guest before disconnecting its WireGuard namespace.")
         # Delete the namespace first; it removes the peer veth and all in-namespace
         # OUTPUT/INPUT policies as one isolated unit. Then remove only our host rules.
         self._run(["ip", "netns", "del", str(state["namespace"])], check=False)
@@ -640,6 +728,28 @@ def api_export_nest_vpn_config(nest_id: str):
         return {"config": VPN_MANAGER.export_config(nest_id)}
     except (ValueError, OSError) as exc:
         raise HTTPException(404, str(exc)) from exc
+
+
+@router.post("/api/nests/{nest_id}/vpn/bind")
+async def api_bind_nest_vpn_instance(nest_id: str, request: Request):
+    try:
+        payload = await request.json()
+    except Exception as exc:
+        raise HTTPException(400, "Expected a JSON body containing instance_id.") from exc
+    if not isinstance(payload, dict) or not payload.get("instance_id"):
+        raise HTTPException(400, "instance_id is required.")
+    try:
+        return VPN_MANAGER.bind_instance(nest_id, str(payload["instance_id"]))
+    except (ValueError, OSError, VPNError, RuntimeError) as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.post("/api/nests/{nest_id}/vpn/unbind")
+def api_unbind_nest_vpn_instance(nest_id: str):
+    try:
+        return VPN_MANAGER.unbind_instance(nest_id)
+    except (ValueError, OSError, VPNError, RuntimeError) as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 @router.get("/api/nests/{nest_id}/vpn/status")
