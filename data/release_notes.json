@@ -1,28 +1,28 @@
 {
-  "version": 1,
+  "version": 2,
   "cards": [
     {
       "category": "FOUR-UNIVERSE ORBITAL PORTAL",
       "title": "Four-Universe Orbital Portal — One installable home for all four worlds",
-      "description": "The installable Ant Legion Universe portal brings AccountMaster, Ant META, MonkeyBot Desktop and Monkey Emulator into one connected home. Shared navigation, Commander identity, What's New history, offline app-shell support and local execution-engine health make the four universes feel like one operating picture. The portal shell is shipped; optional public relay, per-nest VPN and new Ghost/CoW capabilities remain separately labelled in review.",
+      "description": "The installable Ant Legion Universe portal brings AccountMaster, Ant META, MonkeyBot Desktop and Monkey Emulator into one connected home. Shared navigation, Commander identity, What's New history, offline app-shell support and local execution-engine health make the four universes feel like one operating picture. Ghost Runtime, bounded CoW fleet controls, per-nest VPN safeguards, outbound relay and tiered recovery code have also landed; a public relay endpoint, host enrollment and real-host acceptance remain separate operator setup steps.",
       "status": "shipped"
     },
     {
-      "category": "IN REVIEW / ANDROID-X86 FIRST BOOT",
+      "category": "SHIPPED · DEC 16",
       "title": "AUTO_INSTALL=0 — Isolated Android-x86 9.0-r2 Installation",
-      "description": "Emulator PR #20 now extracts the verified ISO kernel/initrd and runs the unattended installer against base-android-antlegion.qcow2 as QEMU disk index 0. That QCOW2 is the only writable disk; the ISO is a read-only CD-ROM and no host disk is exposed. The installed marker is withheld until Android boot and authenticated ADB pass. This remains under review pending private CI and a real disposable-host install/ADB smoke test.",
+      "description": "Emulator PR #20 and the combined Ghost Runtime PR #25 are merged. The verified Android-x86 9.0-r2 kernel/initrd launch the unattended installer against one managed 16 GiB QCOW2 as the only writable disk; the ISO remains a read-only CD-ROM and no host disk is exposed. An installed marker is withheld until Android boot and authenticated ADB pass. The implementation is shipped; the first destructive install and live Android/ADB/game foreground acceptance must still be performed on a disposable operator host.",
       "date": "Dec 16"
     },
     {
-      "category": "IN REVIEW / REMOTE COMMAND & GHOST RUNTIME",
+      "category": "SHIPPED · DEC 16 / 17",
       "title": "Remote Fleet PWA, Per-Nest WireGuard & Ghost Runtime",
-      "description": "AccountMaster PR #145 adds the responsive Remote Fleet Command PWA; MonkeyBot PR #105 adds a token/PIN relay, outbound WSS agent, per-nest WireGuard namespace controls and approval-gated recovery; Emulator PR #25 adds bounded QMP framebuffer/checkpoints, linked QCOW2 overlays and an opt-in host governor. These are review-branch capabilities, not a deployed public relay or production network mesh.",
+      "description": "AccountMaster PR #145 (Remote Fleet Command PWA), MonkeyBot PR #105 (outbound WSS relay agent, per-nest WireGuard namespace controls and approval-gated self-healing) and Emulator PR #25 (Ghost Runtime QMP framebuffer/checkpoints, linked QCOW2 overlays and opt-in host governor) are merged. The code is shipped, but no public relay endpoint or production VPN mesh is provisioned by these PRs; configure a reachable HTTPS/WSS relay, operator/host credentials and WireGuard peer settings before remote use.",
       "date": "Dec 16"
     },
     {
-      "category": "LOCAL VERIFICATION / OPERATOR TOOLS",
+      "category": "SHIPPED · DEC 16 / 17",
       "title": "Android Boot & Remote Relay Smoke Verifiers",
-      "description": "Review branches add explicit local checks for the managed Android guest (boot completion, ADB authorization and com.global.antgame) and for remote relay HTTPS/session authentication. The relay check never prints session tokens and does not claim a host is online.",
+      "description": "Merged verification tools cover the managed Android guest (boot completion, ADB authorization and com.global.antgame) and remote relay HTTPS/session authentication. The relay verifier never prints session tokens and does not claim a host is online. The scripts are shipped; their real-host acceptance runs remain operator checks.",
       "date": "Dec 16"
     },
     {
@@ -38,15 +38,15 @@
       "date": "Dec 16"
     },
     {
-      "category": "AUTOMATED EMULATOR PROVISIONING",
+      "category": "SHIPPED · DEC 16",
       "title": "One-Click Monkey Emulator Setup & Live Progress",
-      "description": "Auto-Setup verifies the official Android-x86 9.0-r2 ISO, extracts kernel/initrd and targets the managed 16 GiB base-android-antlegion.qcow2 using AUTO_INSTALL=0. The installer QEMU exposes that single writable disk plus the read-only ISO only; live stage progress is forwarded to the UI. Auto-snapshots and a shared-base rollback copy protect updates. The first-install PR remains in review until CI and a real Android/ADB boot are verified.",
+      "description": "Auto-Setup verifies the official Android-x86 9.0-r2 ISO, extracts kernel/initrd and targets the managed 16 GiB base-android-antlegion.qcow2 using AUTO_INSTALL=0. Installer QEMU exposes that single writable disk plus the read-only ISO only; live stage progress is forwarded to the UI. Auto-snapshots and a shared-base rollback copy protect updates. The installer implementation is merged; the first-install Android boot and ADB/game foreground smoke remains a manual operator acceptance test.",
       "date": "Dec 16"
     },
     {
-      "category": "PRODUCTION HEARTBEAT AGENTS",
+      "category": "SHIPPED · DEC 17",
       "title": "Cross-Platform Host Heartbeat & Android Runtime Watchdog",
-      "description": "The Host Heartbeat Agent reports CPU/RAM, uptime, QEMU/LDPlayer process counts and ADB health on Windows, macOS and Linux. Tokens are enrolled through the authenticated local API and stored in the operating-system credential vault; a user-level Scheduled Task, LaunchAgent or systemd service can keep the monitor alive. Android runtime telemetry verifies boot completion, Ant Legion package/version, process/foreground state and doze-whitelist status. MonkeyBot can start the watchdog over ADB without copying bearer credentials into the guest."
+      "description": "The Host Heartbeat Agent reports CPU/RAM, uptime, QEMU/LDPlayer process counts and ADB health on Windows, macOS and Linux. Tokens are enrolled through the authenticated local API and stored in the operating-system credential vault; a user-level Scheduled Task, LaunchAgent or systemd service can keep the monitor alive. Android runtime telemetry verifies boot completion, Ant Legion package/version, process/foreground state and doze-whitelist status. MonkeyBot can start the watchdog over ADB without copying bearer credentials into the guest. The cross-platform heartbeat and Android runtime watchdog implementation is included in the merged MonkeyBot fleet automation work; enrollment and a real device check-in must be verified on each operator host."
     },
     {
       "category": "ZERO-TOUCH DESKTOP AUTHENTICATION",
