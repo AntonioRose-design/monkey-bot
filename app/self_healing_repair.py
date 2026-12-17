@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -19,6 +20,7 @@ _DEFAULT_AUDIT_PATH = Path(__file__).resolve().parents[1] / "data" / "self_heal_
 _SERIAL_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 _LOOPBACK_RE = re.compile(r"^(?:127\.0\.0\.1|localhost):([1-9][0-9]{0,4})$")
 _MAX_AUDIT_RECORDS = 500
+_AUDIT_LOCK = threading.RLock()
 
 
 def _resolve_adb(explicit: str | None = None) -> str:
@@ -69,19 +71,21 @@ def _read_audit(path: Path) -> list[dict[str, Any]]:
 
 
 def _write_audit(record: dict[str, Any], path: Path) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    records = _read_audit(path)
-    records.append(record)
-    payload = {"schema": 1, "records": records[-_MAX_AUDIT_RECORDS:]}
-    temp = Path(str(path) + ".tmp")
-    temp.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    os.replace(temp, path)
+    with _AUDIT_LOCK:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        records = _read_audit(path)
+        records.append(record)
+        payload = {"schema": 1, "records": records[-_MAX_AUDIT_RECORDS:]}
+        temp = Path(str(path) + ".tmp")
+        temp.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        os.replace(temp, path)
 
 
 def read_self_heal_audit(limit: int = 50, *, audit_file: str | Path | None = None) -> list[dict[str, Any]]:
     if type(limit) is not int or not 1 <= limit <= 100:
         raise ValueError("Audit limit must be between 1 and 100.")
-    return list(reversed(_read_audit(_audit_path(audit_file))[-limit:]))
+    with _AUDIT_LOCK:
+        return list(reversed(_read_audit(_audit_path(audit_file))[-limit:]))
 
 
 def repair_adb_target(
