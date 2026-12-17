@@ -145,7 +145,8 @@ class WireGuardConfigTests(unittest.TestCase):
             cleanup = []
             manager._remove_control_ports = lambda state, ports: cleanup.append((state, ports))
             calls = []
-            def fake_cli(command, instance_id, **_kwargs):
+            def fake_cli(command, *args, **_kwargs):
+                instance_id = args[0]
                 calls.append((command, instance_id))
                 if command == "bind-network-namespace":
                     return {"adb_port": 5555, "qmp_port": 24567}
