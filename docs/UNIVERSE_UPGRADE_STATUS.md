@@ -22,11 +22,12 @@ support that statement. A roadmap item is not a production capability.
 
 ## Fleet admission model
 
-MonkeyBot distinguishes **queued** instances from **active** instances. The
-operator may select up to 5,000 queue entries, while active concurrency is
-recomputed from the host's available memory and logical CPU count. Defaults
-reserve 2 GiB for the host, budget 1.5 GiB per guest and one slot per two
-logical CPUs. Operators can tune the estimates with:
+MonkeyBot distinguishes **queued** instances from **active** instances. The API and scheduler no longer impose fixed 500-slot request or
+5,000-entry selection ceilings. The selected queue is validated in SQLite
+batches of 500, while active concurrency is recomputed from the host's
+available memory and logical CPU count. Defaults reserve 2 GiB for the host,
+budget 1.5 GiB per guest and one slot per two logical CPUs. Operators can tune
+the estimates with:
 
 - `MONKEY_BOT_ROTATION_RESERVED_MEMORY_MB`
 - `MONKEY_BOT_ROTATION_SLOT_MEMORY_MB`
@@ -35,8 +36,10 @@ logical CPUs. Operators can tune the estimates with:
 These are conservative admission estimates, not hardware guarantees. The
 scheduler does not terminate already-running guests solely because a later
 telemetry sample lowers the admission budget; it stops admitting new guests
-until capacity becomes available. The API and UI report the requested and
-effective concurrency separately.
+until capacity becomes available. The API and UI report requested and resource-admitted concurrency separately.
+Queue size remains constrained by available process memory, request size,
+database storage and operator capacity; removing a fixed product ceiling does
+not create unlimited physical resources.
 
 ## Security and release gates
 
