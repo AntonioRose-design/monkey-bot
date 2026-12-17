@@ -718,7 +718,7 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
 <div id="whatsNewModal" class="whats-new-overlay hidden" aria-hidden="true">
  <section class="whats-new-dialog" role="dialog" aria-modal="true" aria-labelledby="whatsNewTitle">
   <header class="whats-new-head">
-   <div><small>MONKEYBOT DESKTOP • RELEASE NOTES</small><h2 id="whatsNewTitle">What’s New</h2><p>Latest curated releases and the five newest commits in this checkout.</p></div>
+   <div><small>MONKEYBOT DESKTOP • RELEASE NOTES</small><h2 id="whatsNewTitle">What’s New</h2><p>Latest curated releases and the ten newest commits in this checkout.</p></div>
    <button type="button" class="ghost" id="closeWhatsNew" aria-label="Close What’s New">✕</button>
   </header>
   <div class="whats-new-grid" id="whatsNewGrid" aria-live="polite">
@@ -726,7 +726,7 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
   </div>
   <section class="whats-event-status" id="whatsNewEventStatus"><h3>Live Event Objective Intelligence</h3><p>Event completion and reset states load when a fleet nest is selected.</p></section>
    <section class="whats-new-commit-wrap" aria-label="Latest Git commits">
-   <div class="whats-new-commit-heading">LATEST 5 GIT COMMITS</div>
+   <div class="whats-new-commit-heading">LATEST 10 GIT COMMITS</div>
    <div class="whats-new-commits" id="whatsNewCommits" aria-live="polite"><p class="small">Loading commit history…</p></div>
   </section>
   <footer class="whats-new-foot"><span>Solar Banana Gold • Deep Obsidian</span><button type="button" class="primary" id="doneWhatsNew">Done</button></footer>
@@ -1038,7 +1038,7 @@ function showDiscordAuthErrorFromUrl(){
 }
 function renderWhatsNew(feed){
  const cards=Array.isArray(feed&&feed.cards)?feed.cards:[];
- const commits=Array.isArray(feed&&feed.commits)?feed.commits.slice(0,5):[];
+ const commits=Array.isArray(feed&&feed.commits)?feed.commits.slice(0,10):[];
  byId('whatsNewGrid').innerHTML=cards.length?cards.map(function(card){
   return '<article class="whats-new-item"><span>'+esc(card.category||'RELEASE')+'</span><h3>'+esc(card.title||'Update')+'</h3><p>'+esc(card.description||'')+'</p></article>';
  }).join(''):'<article class="whats-new-item"><p>No curated release notes are available in this checkout.</p></article>';
