@@ -2,6 +2,24 @@
   "version": 1,
   "cards": [
     {
+      "category": "IN REVIEW / ANDROID-X86 FIRST BOOT",
+      "title": "AUTO_INSTALL=0 — Isolated Android-x86 9.0-r2 Installation",
+      "description": "Emulator PR #20 now extracts the verified ISO kernel/initrd and runs the unattended installer against base-android-antlegion.qcow2 as QEMU disk index 0. That QCOW2 is the only writable disk; the ISO is a read-only CD-ROM and no host disk is exposed. The installed marker is withheld until Android boot and authenticated ADB pass. This remains under review pending private CI and a real disposable-host install/ADB smoke test.",
+      "date": "Dec 16"
+    },
+    {
+      "category": "IN REVIEW / REMOTE COMMAND & GHOST RUNTIME",
+      "title": "Remote Fleet PWA, Per-Nest WireGuard & Ghost Runtime",
+      "description": "AccountMaster PR #145 adds the responsive Remote Fleet Command PWA; MonkeyBot PR #105 adds a token/PIN relay, outbound WSS agent, per-nest WireGuard namespace controls and approval-gated recovery; Emulator PR #25 adds bounded QMP framebuffer/checkpoints, linked QCOW2 overlays and an opt-in host governor. These are review-branch capabilities, not a deployed public relay or production network mesh.",
+      "date": "Dec 16"
+    },
+    {
+      "category": "LOCAL VERIFICATION / OPERATOR TOOLS",
+      "title": "Android Boot & Remote Relay Smoke Verifiers",
+      "description": "Review branches add explicit local checks for the managed Android guest (boot completion, ADB authorization and com.global.antgame) and for remote relay HTTPS/session authentication. The relay check never prints session tokens and does not claim a host is online.",
+      "date": "Dec 16"
+    },
+    {
       "category": "FLEET SCALE & QUEUE",
       "title": "No Fixed Fleet Queue Ceiling — Host-Bounded Active Slots",
       "description": "MonkeyBot removes fixed product limits on requested rotation concurrency and selected LDPlayer queue size. Large selections are checked in bounded SQLite batches, while live CPU and available-memory admission still determine how many guest workers may run at once. Hardware, process memory, database size and I/O remain finite.",
@@ -10,13 +28,13 @@
     {
       "category": "NATIVE MULTIPLAYER CONTROL DECK",
       "title": "Monkey MultiPlayer — Dedicated Native Desktop Window",
-      "description": "Monkey MultiPlayer now opens in its own decorated OS window from the desktop shortcut and Open Desktop Manager action. The Violet & Neon Cyan glass command deck supports isolated instance management, local guest-session bootstrap, portrait player launch and local ADB APK extraction.",
+      "description": "Monkey MultiPlayer opens in its own decorated OS window with the Obsidian glass deck, Cyber Violet and Neon Cyan styling, distinct native icon, first-load ADB/emulator discovery, Start All Farms, Stop All, Eco Mode at 15 FPS, Auto-Arrange Windows, Auto-Sync Ant Legion and Auto-Manage Nests.",
       "date": "Dec 16"
     },
     {
       "category": "AUTOMATED EMULATOR PROVISIONING",
       "title": "One-Click Monkey Emulator Setup & Live Progress",
-      "description": "The Auto-Setup flow checks or installs QEMU, resolves and verifies the official Android-x86 9.0-r2 ISO, provisions the isolated managed QCOW2, discovers local Android ADB sources, extracts Ant Legion and prepares MonkeyEmu-01. Host/Android heartbeat monitoring and safe game-update snapshots are included. The upstream fully unattended first-install change is being verified against a real Android-x86 install and ADB boot before it is described as production-shipped.",
+      "description": "Auto-Setup verifies the official Android-x86 9.0-r2 ISO, extracts kernel/initrd and targets the managed 16 GiB base-android-antlegion.qcow2 using AUTO_INSTALL=0. The installer QEMU exposes that single writable disk plus the read-only ISO only; live stage progress is forwarded to the UI. Auto-snapshots and a shared-base rollback copy protect updates. The first-install PR remains in review until CI and a real Android/ADB boot are verified.",
       "date": "Dec 16"
     },
     {
