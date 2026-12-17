@@ -2,8 +2,13 @@
 import argparse
 import json
 import sys
+import time
+import os
 from engine import ant_legion_runtime as runtime
+from engine import ghost_runtime
+from engine.fleet_governor import FleetGovernor
 from engine import bootstrap
+from engine import android_runtime_agent
 
 
 def main(argv=None):
@@ -31,6 +36,16 @@ def main(argv=None):
     for command in ("stop", "verify"):
         p = sub.add_parser(command)
         p.add_argument("instance_id")
+
+    p = sub.add_parser("android-runtime-status")
+    p.add_argument("instance_id")
+    p.add_argument("--watchdog", action="store_true",
+                   help="relaunch Ant Legion if installed but not running")
+
+    p = sub.add_parser("deploy-android-agent")
+    p.add_argument("instance_id")
+    p.add_argument("--watchdog", action="store_true",
+                   help="enable the host-side ADB watchdog for Ant Legion")
 
     p = sub.add_parser("install-apk")
     p.add_argument("instance_id")
@@ -100,6 +115,28 @@ def main(argv=None):
     p = sub.add_parser("set-group")
     p.add_argument("instance_id")
     p.add_argument("group")
+    p = sub.add_parser("bind-network-namespace")
+    p.add_argument("instance_id")
+    p.add_argument("namespace")
+    p.add_argument("network_ip")
+    p = sub.add_parser("unbind-network-namespace")
+    p.add_argument("instance_id")
+    p = sub.add_parser("capture-frame")
+    p.add_argument("instance_id")
+    p.add_argument("--format", choices=("webp", "jpeg", "ppm"), default="webp")
+    p.add_argument("--max-width", type=int, default=640)
+    p = sub.add_parser("save-checkpoint")
+    p.add_argument("instance_id")
+    p.add_argument("--label", required=True)
+    p = sub.add_parser("load-checkpoint")
+    p.add_argument("instance_id")
+    p.add_argument("label")
+    p = sub.add_parser("list-checkpoints")
+    p.add_argument("instance_id")
+    p = sub.add_parser("fleet-governor")
+    p.add_argument("--watch", action="store_true",
+                   help="Continuously sample host CPU/RAM and pause/resume managed guests.")
+    p.add_argument("--interval", type=int, default=20)
     p = sub.add_parser("snapshot")
     p.add_argument("instance_id")
     p.add_argument("--label", default="manual")
@@ -172,6 +209,17 @@ def main(argv=None):
             boot = runtime.wait_for_boot(args.instance_id)
             game = runtime.launch_ant_legion(args.instance_id) if boot["boot_verified"] else {"verified": False, "reason": boot["reason"]}
             result = {"boot": boot, "game": game, "runtime_verified": bool(game.get("verified"))}
+        elif args.command == "android-runtime-status":
+            result = android_runtime_agent.probe_instance(args.instance_id, watchdog=args.watchdog)
+        elif args.command == "deploy-android-agent":
+            result = android_runtime_agent.probe_instance(args.instance_id, watchdog=args.watchdog)
+            result["agent_deployed"] = bool(result.get("adb_connected"))
+            result["deployment_mode"] = "host_adb_monitor"
+            result["message"] = (
+                "Android guest monitored over its local ADB transport; no Python package was installed in the guest."
+                if result["agent_deployed"] else
+                "ADB guest is not connected; the runtime agent was not started."
+            )
         elif args.command == "status":
             result = runtime.status()
         elif args.command == "instance-manager-status":
@@ -180,6 +228,34 @@ def main(argv=None):
             result = runtime.create_group(args.name)
         elif args.command == "set-group":
             result = runtime.set_instance_group(args.instance_id, args.group)
+        elif args.command == "bind-network-namespace":
+            result = runtime.bind_network_namespace(
+                args.instance_id, args.namespace, args.network_ip
+            )
+        elif args.command == "unbind-network-namespace":
+            result = runtime.unbind_network_namespace(args.instance_id)
+        elif args.command == "capture-frame":
+            result = ghost_runtime.capture_frame(
+                args.instance_id, output_format=args.format, max_width=args.max_width
+            )
+        elif args.command == "save-checkpoint":
+            result = ghost_runtime.save_checkpoint(args.instance_id, args.label)
+        elif args.command == "load-checkpoint":
+            result = ghost_runtime.load_checkpoint(args.instance_id, args.label)
+        elif args.command == "list-checkpoints":
+            result = ghost_runtime.list_internal_checkpoints(args.instance_id)
+        elif args.command == "fleet-governor":
+            governor = FleetGovernor(interval_seconds=args.interval)
+            if args.watch:
+                if os.getenv("MONKEY_EMULATOR_AUTO_GOVERNOR", "").strip().lower() not in {"1", "true", "yes"}:
+                    raise RuntimeError("Set MONKEY_EMULATOR_AUTO_GOVERNOR=1 before enabling governor watch mode.")
+                print(json.dumps({"watching": True, "interval_seconds": args.interval}), flush=True)
+                while True:
+                    decision = governor.tick()
+                    if decision.get("action") != "no_change":
+                        print(json.dumps(decision), flush=True)
+                    time.sleep(args.interval)
+            result = governor.tick()
         elif args.command == "snapshot":
             result = runtime.snapshot_instance(args.instance_id, args.label)
         elif args.command == "snapshots":
