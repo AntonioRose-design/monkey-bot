@@ -409,7 +409,7 @@ _desktop_mode = os.getenv('MONKEY_BOT_DESKTOP', '').strip() == '1'
 # Localhost and IPv4 loopback are distinct browser origins. Both are valid
 # local desktop hosts for authentication; hosted origins remain HTTPS-only.
 _local_cors_regex = r'https?://(?:localhost|127\.0\.0\.1)(?::\d+)?'
-_hosted_cors_regex = r'https://(?:[a-z0-9-]+\.)?(?:pages\.dev|trycloudflare\.com)'
+_hosted_cors_regex = r'https://(?:(?:[a-z0-9-]+\.)?pages\.dev|(?:[a-z0-9-]+\.)+accountmaster\.pages\.dev|[a-z0-9-]+\.trycloudflare\.com)'
 _allowed_cors_origin_regex = rf'^(?:{_local_cors_regex}|{_hosted_cors_regex})\Z'
 app.add_middleware(
     CORSMiddleware,
