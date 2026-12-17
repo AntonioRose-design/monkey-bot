@@ -36,6 +36,7 @@ from .network_guard import refresh_direct_pc_states
 from .execution_logs import record_execution_log
 from .auto_harvester import AutoHarvester
 from .rotation_scheduler import rotation_scheduler
+from .self_healing_repair import read_self_heal_audit, repair_adb_target
 from .beta_auth import DEFAULT_BETA_ACCESS_KEY, router as beta_auth_router, is_authorized_bearer, _is_local_guest_request
 from .character_switcher import CharacterSwitcher, character_key
 from .commander_intent import router as commander_intent_router
@@ -547,6 +548,10 @@ class RotationStart(BaseModel):
 
 class RotationPause(BaseModel):
     paused: bool
+
+
+class AdbRepairRequest(BaseModel):
+    serial: str = Field(min_length=1, max_length=128)
 
 
 class CharacterRotationUpdate(BaseModel):
@@ -2211,6 +2216,24 @@ def stop_rotation():
 @app.get('/api/rotation/status')
 def get_rotation_status():
     return rotation_scheduler.status()
+
+@app.post('/api/self-healing/adb')
+def self_heal_adb_target(payload: AdbRepairRequest):
+    """Run the narrowly allowlisted ADB reconnect playbook for one target."""
+    try:
+        return repair_adb_target(payload.serial)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+
+@app.get('/api/self-healing/audit')
+def get_self_healing_audit(limit: int = 50):
+    try:
+        return {"records": read_self_heal_audit(limit)}
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @app.get('/api/harvester/status')
