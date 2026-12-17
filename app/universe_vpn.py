@@ -474,7 +474,7 @@ class LinuxNamespaceWireGuard:
                 "connected_at": int(time.time()), "kill_switch": True,
                 "dns": list(profile.dns),
             }
-            _atomic_private_write(state_path, json.dumps(state, indent=2) + "\n")
+        _atomic_private_write(state_path, json.dumps(state, indent=2) + "\n")
             return {"connected": True, **state}
         except BaseException:
             self._run(["ip", "netns", "del", namespace], check=False)
@@ -597,19 +597,23 @@ class LinuxNamespaceWireGuard:
             raise VPNError("The managed emulator returned invalid ADB/QMP control ports.")
         try:
             self._allow_control_ports(state, [adb_port, qmp_port])
-        except Exception:
+            state.update(
+                bound_instance_id=instance_id,
+                bound_adb_port=adb_port,
+                bound_qmp_port=qmp_port,
+                bound_at=int(time.time()),
+            )
+        _atomic_private_write(state_path, json.dumps(state, indent=2) + "\n")
+        except BaseException:
+            try:
+                self._remove_control_ports(state, [adb_port, qmp_port])
+            except Exception:
+                pass
             try:
                 run_cli("unbind-network-namespace", instance_id, timeout=45)
             except Exception:
                 pass
             raise
-        state.update(
-            bound_instance_id=instance_id,
-            bound_adb_port=adb_port,
-            bound_qmp_port=qmp_port,
-            bound_at=int(time.time()),
-        )
-        _atomic_private_write(state_path, json.dumps(state, indent=2) + "\\n")
         return {
             "nest_id": safe, "instance_id": instance_id, "bound": True,
             "namespace": state["namespace"], "network_ip": state["ns_ip"],
@@ -634,7 +638,7 @@ class LinuxNamespaceWireGuard:
         )
         for key in ("bound_instance_id", "bound_adb_port", "bound_qmp_port", "bound_at"):
             state.pop(key, None)
-        _atomic_private_write(state_path, json.dumps(state, indent=2) + "\\n")
+        _atomic_private_write(state_path, json.dumps(state, indent=2) + "\n")
         return {"nest_id": safe, "instance_id": instance_id, "unbound": True,
                 "runtime": result, "kill_switch_remains_active": True}
 
