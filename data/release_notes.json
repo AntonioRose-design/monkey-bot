@@ -2,6 +2,12 @@
   "version": 1,
   "cards": [
     {
+      "category": "FOUR-UNIVERSE ORBITAL PORTAL",
+      "title": "Four- Universe Orbital Portal — One installable home for all four worlds",
+      "description": "The installable Ant Legion Universe portal brings AccountMaster, Ant META, MonkeyBot Desktop and Monkey Emulator into one connected home. Shared navigation, Commander identity, What's New history, offline app-shell support and local execution-engine health make the four universes feel like one operating picture. The portal shell is shipped; optional public relay, per-nest VPN and new Ghost/CoW capabilities remain separately labelled in review.",
+      "status": "shipped"
+    },
+    {
       "category": "IN REVIEW / ANDROID-X86 FIRST BOOT",
       "title": "AUTO_INSTALL=0 — Isolated Android-x86 9.0-r2 Installation",
       "description": "Emulator PR #20 now extracts the verified ISO kernel/initrd and runs the unattended installer against base-android-antlegion.qcow2 as QEMU disk index 0. That QCOW2 is the only writable disk; the ISO is a read-only CD-ROM and no host disk is exposed. The installed marker is withheld until Android boot and authenticated ADB pass. This remains under review pending private CI and a real disposable-host install/ADB smoke test.",
