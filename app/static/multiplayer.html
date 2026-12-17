@@ -446,6 +446,8 @@ $('refresh').addEventListener('click',()=>action('Refreshing fleet',refresh));
    if(actionName==='stop')return request('api/monkey-emulator/stop',{instance_id:id});
    if(actionName==='start-bot')return request('api/instances/'+encodeURIComponent(id)+'/start-bot',undefined,'POST');
    if(actionName==='stop-bot')return request('api/instances/'+encodeURIComponent(id)+'/stop-bot',undefined,'POST');
+   if(actionName==='snapshot')return request('api/monkey-emulator/instance/'+encodeURIComponent(id)+'/snapshot',undefined,'POST');
+   if(actionName==='settings'){const group=await showGlassDialog({title:'Nest Settings',message:'Set the group for '+entry.name+'.',input:true,value:entry.group||'Mains',confirmLabel:'Save settings'});if(!group)return;return request('api/monkey-emulator/instance/'+encodeURIComponent(id)+'/group',{group:group.trim()})}
    if(actionName==='clone'){const name=await showGlassDialog({title:'Clone managed nest',message:'Choose a name for the new linked-overlay clone.',input:true,value:entry.name+' Clone',placeholder:'Clone name',confirmLabel:'Clone nest'});if(!name)return;const used=new Set(instances.map(x=>Number(x.adb_port)).filter(Number.isFinite));let port=5555;while(used.has(port)&&port<65535)port++;return request('api/monkey-emulator/clone',{instance_id:id,name:name.trim(),adb_port:port})}
   });
  });
