@@ -9,8 +9,8 @@ from app import monkey_emulator_manager
 class _FakeProcess:
     def __init__(self):
         self.stdout = io.StringIO(
-            '@@MONKEY_PROGRESS {"stage":"extract_kernel","progress":12,"message":"Extracting kernel"}\\n'
-            + json.dumps({"success": True, "stage": "ready"}) + "\\n"
+            '@@MONKEY_PROGRESS {"stage":"extract_kernel","progress":12,"message":"Extracting kernel"}\n'
+            + json.dumps({"success": True, "stage": "ready"}) + "\n"
         )
         self.stderr = io.StringIO("")
 
