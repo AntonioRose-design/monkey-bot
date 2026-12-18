@@ -61,7 +61,8 @@ class VisionIntelligenceV7Tests(unittest.TestCase):
 
     def test_tactical_brain_selects_largest_upgrade_deficit(self):
         telemetry=tactical_brain.extract_telemetry("Food: 100K Water: 2M Leaves: 500K Queen Level 31 Upgrade Requirement: Water 4M\nMarch Queue Slots: 2/5")
-        self.assertEqual(telemetry["balances"]["Water"],2_000_000)\n        self.assertEqual(telemetry["march_slots"],{"used":2,"total":5})
+        self.assertEqual(telemetry["balances"]["Water"],2_000_000)
+        self.assertEqual(telemetry["march_slots"],{"used":2,"total":5})
         plan=tactical_brain.build_tactical_plan(telemetry,[
             {"id":"water-7","resource":"Water","level":7},
             {"id":"food-9","resource":"Food","level":9},
