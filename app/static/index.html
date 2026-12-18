@@ -884,7 +884,7 @@ async function runQuickAction(action){
  }catch(error){status.textContent=error.message||label+' failed.';toast(status.textContent)}
 }
 async function protectedImage(path){
- const endpoint=apiUrl('/api/harvest/image?path='+encodeURIComponent(path));
+ const endpoint=apiUrl('/api/harvest/image?path='+encodeURIComponent(path)+'&token='+encodeURIComponent(token));
  const response=await fetch(endpoint,{headers:{'Authorization':'Bearer '+token},cache:'no-store'});
  if(!response.ok)throw new Error('Could not load harvested image ('+response.status+').');
  const blob=await response.blob();
