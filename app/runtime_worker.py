@@ -1070,6 +1070,36 @@ class DirectADBExecutor:
                 "recognition_breakdown": {"error": str(exc)[:300]},
             }
         analysis = inspection.get("vision_intelligence", {})
+        # Vision 7.0 Threat Guard evaluates every live frame before a routine can
+        # continue. Peace Shields remain inventory-only and require manual use.
+        try:
+            from .threat_guard import handle_threat, _load_profiles
+            from .vision_detectors import detect_incoming_attack_border
+            threat_profile = (_load_profiles().get(str(instance_id)) or {})
+            edge_alert = detect_incoming_attack_border(inspection.get("image")).get("alert") if inspection.get("image") is not None else False
+            frame_text = str(inspection.get("text") or "")
+            alert_words = ("incoming scout", "scouted", "rally incoming", "rally against you", "under attack", "incoming attack", "attack warning")
+            threat_result = handle_threat(
+                str(instance_id), frame_text, threat_profile,
+                edge_flash=bool(edge_alert),
+                alert_indicator=any(word in frame_text.casefold() for word in alert_words),
+                pause_routines=lambda target: _pause_outbound_for_emergency(
+                    target, "Vision Intelligence 7.0 Threat Guard confirmed an incoming threat."
+                ),
+                recall_marches=getattr(self, "_recall_exposed_gathering_marches", None),
+            )
+            inspection["vision7_threat"] = threat_result
+            if threat_result.get("threat_confirmed"):
+                record_execution_log(
+                    instance_id, "Vision Intelligence 7.0 Threat Guard", "CRITICAL",
+                    "Incoming threat confirmed; non-critical outbound routines paused. "
+                    "Peace Shield activation remains manual/inventory-only.",
+                )
+                raise RuntimeError("Vision Intelligence 7.0 Threat Guard: incoming threat confirmed; routines paused.")
+        except RuntimeError:
+            raise
+        except Exception as exc:
+            log.warning("Vision 7.0 Threat Guard frame check skipped: %s", str(exc)[:200])
         try:
             temporal = self.vision_intelligence_v3.observe_frame(
                 instance_id, inspection.get("image"), inspection.get("regions", []),
@@ -1800,6 +1830,19 @@ class DirectADBExecutor:
                 )
             except Exception as exc:
                 log.warning("Vision 7.0 verified selector cache skipped: %s", str(exc)[:200])
+        if v4_transition.get("matched") and not v4_transition.get("uncertain"):
+            try:
+                from .event_mapper import record_verified_event_path, is_safe_event_action
+                if "event" in routine_label.casefold() or "quest" in routine_label.casefold() or is_safe_event_action(region_label):
+                    with connect() as db:
+                        active_rows = db.execute("SELECT id FROM android_instances WHERE status='online'").fetchall()
+                    record_verified_event_path(
+                        routine_label, [source_scene, str(after_v4.get("scene") or "unknown")],
+                        region_label, x, y, post_action_verified=True,
+                        active_instance_ids=[str(row["id"]) for row in active_rows],
+                    )
+            except Exception as exc:
+                log.warning("Vision 7.0 event map update skipped: %s", str(exc)[:180])
         if v4_transition.get("unexpected"):
             self.vision_intelligence_v4.record_tap_outcome(
                 SCENE_NODE.get(source_scene, "unknown"), region,
