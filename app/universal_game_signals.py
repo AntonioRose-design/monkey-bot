@@ -76,9 +76,30 @@ def detect_notification_badges(image: Any, *, exclude_top_left: float = 0.26) ->
 
 
 def button_cost_safe(text: str) -> bool:
-    """Reject price/purchase evidence found strictly within a candidate button box."""
-    value = str(text or "")
-    return not COST_RE.search(value) and not DIAMOND_RE.search(value)
+    """Reject empty OCR and price/purchase evidence within a candidate button box."""
+    value = str(text or "").strip()
+    return bool(value) and not COST_RE.search(value) and not DIAMOND_RE.search(value)
+
+
+def _diamond_icon_with_number(crop, text: str) -> bool:
+    """Detect a small diamond-shaped icon paired with a numeric cost in the same box."""
+    if not re.search(r"\d+", str(text or "")):
+        return False
+    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+    bright = cv2.inRange(hsv, np.array((0, 0, 150)), np.array((180, 110, 255)))
+    contours = _contours(cv2.morphologyEx(bright, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8)))
+    for contour in contours:
+        area = cv2.contourArea(contour)
+        if area < 12 or area > 700:
+            continue
+        perimeter = cv2.arcLength(contour, True)
+        polygon = cv2.approxPolyDP(contour, .07 * perimeter, True)
+        if len(polygon) != 4:
+            continue
+        x, y, w, h = cv2.boundingRect(polygon)
+        if .55 <= w / max(1, h) <= 1.8 and max(w, h) <= 34:
+            return True
+    return False
 
 
 def detect_action_buttons(image: Any, ocr: Callable[[Any], Any] | None = None) -> list[dict]:
@@ -110,7 +131,7 @@ def detect_action_buttons(image: Any, ocr: Callable[[Any], Any] | None = None) -
                     label = str(result.get("text", "") if isinstance(result, dict) else result or "")
                 except Exception:
                     label = ""
-            safe = button_cost_safe(label)
+            safe = button_cost_safe(label) and not _diamond_icon_with_number(crop, label)
             candidates.append({"kind": color, "left": x, "top": y, "width": bw, "height": bh,
                                "center_x": x + bw // 2, "center_y": y + bh // 2,
                                "ocr_text": label, "cost_safe": safe,
