@@ -149,17 +149,18 @@ def nest_hud_events_anchor(inspection: dict[str, Any]) -> dict[str, Any] | None:
     width, height = int(getattr(image, "width", 0) or 0), int(getattr(image, "height", 0) or 0)
     if width < 320 or height < 240:
         return None
-    # Ant Legion's compact Events launcher is in the top-right HUD cluster.
-    # Keep the hit box narrow to avoid neighboring currency and purchase icons.
+    # Live LD9 OCR places the clipped "Entra..." Events/Entrance launcher
+    # around normalized center (0.73, 0.10). Keep this small, scene-gated
+    # box away from the adjacent currency and purchase controls.
     return {
-        "label": "Events",
-        "left": round(width * 0.855), "top": round(height * 0.045),
-        "width": round(width * 0.105), "height": round(height * 0.115),
+        "label": "Entrance",
+        "left": round(width * 0.685), "top": round(height * 0.055),
+        "width": round(width * 0.09), "height": round(height * 0.09),
         "confidence": 86.0,
         "match_method": "nest_hud_spatial_memory_anchor",
         "spatial_memory_fallback": True,
         "source_scene": "nest_hud",
-        "anchor_id": "ant_legion.nest_hud.events.top_right",
+        "anchor_id": "ant_legion.nest_hud.entrance.events.top_right",
     }
 
 
