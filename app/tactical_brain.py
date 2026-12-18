@@ -36,11 +36,11 @@ def extract_gathering_tiles(text: str) -> list[dict[str,Any]]:
     """Extract only OCR-described resource tiles with an explicit level."""
     found=[]
     for index,line in enumerate(str(text or "").splitlines()):
-        resource=next((name for name in RESOURCES if re.search(rf"\\b{name}\\b",line,re.I)),None)
-        level=re.search(r"\\b(?:Lv\\.?|Level)\\s*(\\d+)\\b",line,re.I)
+        resource=next((name for name in RESOURCES if re.search(rf"\b{name}\b",line,re.I)),None)
+        level=re.search(r"\b(?:Lv\\.?|Level)\s*(\d+)\b",line,re.I)
         if not resource or not level: continue
         lowered=line.casefold()
-        if any(token in lowered for token in ("occupied by alliance","alliance member","occupied","claimed by ally")): continue
+        if re.search(r"(?<!un)\boccupied\b|alliance member|claimed by ally",lowered): continue
         tile_id=f"{resource.casefold()}-level-{level.group(1)}-{index}"
         found.append({"id":tile_id,"resource":resource,"level":int(level.group(1)),
           "level_weight":float(level.group(1)),"occupied_by_alliance":False,"ocr_line":line[:180]})
