@@ -8,6 +8,12 @@
       "status": "shipped"
     },
     {
+      "category": "VISION INTELLIGENCE 7.0 · DEC 18",
+      "title": "Vision Intelligence 7.0 — Tactical AI, Threat Guard & Safe Event Mapper",
+      "description": "Four modular engines add a fail-closed multimodal VLM fallback after two unsuccessful live OCR/template checks, resource-bottleneck and march prioritization, per-frame incoming-threat response, and persistent free-event path mapping. VLM candidates require confidence ≥ 0.80, safe classification and no nearby purchase/currency hazards; selectors are cached only after a verified post-tap transition. Peace Shields remain inventory-only and require manual activation; paid event controls and premium-spend actions remain blocked.",
+      "date": "Dec 18, 2026"
+    },
+    {
       "category": "SHIPPED · DEC 16",
       "title": "AUTO_INSTALL=0 — Isolated Android-x86 9.0-r2 Installation",
       "description": "Emulator PR #20 and the combined Ghost Runtime PR #25 are merged. The verified Android-x86 9.0-r2 kernel/initrd launch the unattended installer against one managed 16 GiB QCOW2 as the only writable disk; the ISO remains a read-only CD-ROM and no host disk is exposed. An installed marker is withheld until Android boot and authenticated ADB pass. The implementation is shipped; the first destructive install and live Android/ADB/game foreground acceptance must still be performed on a disposable operator host.",
