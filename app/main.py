@@ -1734,9 +1734,13 @@ def connect_adb(payload: dict[str, Any]):
 class FarmPresetCreate(BaseModel):
     preset_id: str = Field(min_length=1, max_length=80)
     label: str = Field(min_length=1, max_length=100)
-    preset: dict[str, Any]
+    preset: dict[str, Any] = Field(default_factory=dict)
+    routines: list[str] = Field(default_factory=list)
+    routine_order: list[str] = Field(default_factory=list)
+    execution_rules: dict[str, Any] = Field(default_factory=dict)
 
 
+@app.get('/api/presets')
 @app.get('/api/routines/presets')
 def list_farm_presets():
     """Return persisted user-created farm presets for MultiPlayer assignment."""
@@ -1754,9 +1758,19 @@ def list_farm_presets():
         {'preset_id': key, 'label': value[0], 'category': value[1], 'preset': value[2]}
         for key, value in CATALOG.items()
     ]
+    # Keep the stable daily-login preset available even if an older automation
+    # module is loaded by a packaged runtime.
+    if not any(item['preset_id'] == 'daily_login_rewards' for item in built_in):
+        built_in.insert(0, {
+            'preset_id': 'daily_login_rewards',
+            'label': 'Daily Login Rewards',
+            'category': 'Daily & Base',
+            'preset': {'claim_available_only': True},
+        })
     return {'built_in': built_in, 'custom': custom}
 
 
+@app.post('/api/presets', status_code=status.HTTP_201_CREATED)
 @app.post('/api/routines/presets', status_code=status.HTTP_201_CREATED)
 def create_farm_preset(payload: FarmPresetCreate):
     """Persist a named farm preset; assignment never starts or executes a routine."""
@@ -1764,7 +1778,11 @@ def create_farm_preset(payload: FarmPresetCreate):
     label = payload.label.strip()
     if not re.fullmatch(r'[A-Za-z0-9_.-]{1,80}', preset_id) or not label:
         raise HTTPException(422, 'preset_id must use letters, numbers, dot, underscore or hyphen; label must not be blank')
-    serialized = json.dumps(payload.preset, separators=(',', ':'), sort_keys=True)
+    preset_config = dict(payload.preset)
+    preset_config.setdefault('routines', payload.routines)
+    preset_config.setdefault('routine_order', payload.routine_order)
+    preset_config.setdefault('execution_rules', payload.execution_rules)
+    serialized = json.dumps(preset_config, separators=(',', ':'), sort_keys=True)
     if len(serialized) > 20000:
         raise HTTPException(413, 'Preset configuration exceeds 20 KB')
     timestamp = now()
@@ -1773,7 +1791,7 @@ def create_farm_preset(payload: FarmPresetCreate):
             raise HTTPException(409, 'A preset with this ID already exists')
         db.execute('INSERT INTO farm_presets(preset_id,label,preset_json,created_at,updated_at) VALUES(?,?,?,?,?)',
                    (preset_id, label, serialized, timestamp, timestamp))
-    return {'preset_id': preset_id, 'label': label, 'preset': payload.preset,
+    return {'preset_id': preset_id, 'label': label, 'preset': preset_config,
             'created_at': timestamp, 'updated_at': timestamp}
 
 
