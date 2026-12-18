@@ -1121,7 +1121,7 @@ class DirectADBExecutor:
                 record_execution_log(instance_id, "Vision Intelligence 3.0", "ERROR", message)
                 raise RuntimeError(message)
             tactical = temporal.get("tactical") or {}
-            if tactical.get("newly_detected"):
+            if tactical.get("newly_detected") and str(instance_id) not in self._vision7_recall_active:
                 reason = str(tactical.get("reason") or "incoming attack visual detected")
                 details = {
                     "priority": tactical.get("priority"), "border": tactical.get("border"),
@@ -1135,9 +1135,11 @@ class DirectADBExecutor:
                 self.resource_guardian.record_threat_alert(
                     instance_id, reason, details, scope_id=threat_scope_id,
                 )
-                shield_result = self._trigger_inventory_shield_on_threat(
-                    instance_id, adb_path, adb_serial,
-                )
+                # Peace Shields are inventory-only in Vision 7.0; never activate one automatically.
+                shield_result = {
+                    "attempted": False, "verified": False,
+                    "skipped": "inventory_only_manual_activation_required",
+                }
                 details["inventory_shield"] = {
                     "attempted": bool(shield_result.get("attempted")),
                     "verified": bool(shield_result.get("verified")),
