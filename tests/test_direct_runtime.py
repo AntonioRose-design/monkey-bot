@@ -6,7 +6,7 @@ import unittest
 from queue import Queue
 from pathlib import Path
 from subprocess import CompletedProcess
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from app.auto_harvester import AutoHarvester, canonical_button_label
 from app.runtime_worker import (
@@ -17,6 +17,7 @@ from app.runtime_worker import (
     routine_action_plan,
     shield_timer_seconds,
     tile_is_verified_empty,
+    target_has_monetization_hazard,
     routine_talent_tree,
     parse_compact_amount,
     parse_upgrade_resource_requirements,
@@ -221,8 +222,11 @@ class DirectRuntimeSafetyTests(unittest.TestCase):
         self.assertTrue(has_diamond_purchase_prompt("Confirm spend 500 Diamonds"))
         self.assertTrue(has_diamond_purchase_prompt("Buy pack with 💎"))
         self.assertFalse(has_diamond_purchase_prompt("Diamonds: 500"))
+        self.assertFalse(has_diamond_purchase_prompt("Use • Diamond 9,999 • Events • Mail"))
         self.assertFalse(has_diamond_purchase_prompt("Buy box x1"))
         self.assertFalse(has_diamond_purchase_prompt("Buy box x1 • Diamonds: 500"))
+        self.assertTrue(has_diamond_purchase_prompt("Top Up • Diamond Pack"))
+        self.assertTrue(has_diamond_purchase_prompt("Purchase Confirmation • 500 Diamonds"))
         self.assertTrue(tile_is_verified_empty("Tile is Unoccupied"))
         self.assertTrue(tile_is_verified_empty("Empty tile"))
         self.assertFalse(tile_is_verified_empty("Tile Occupied"))
@@ -637,6 +641,54 @@ class DirectRuntimeSafetyTests(unittest.TestCase):
         self.assertFalse(status["active"])
         self.assertEqual(status["max_concurrent_slots"], 3)
         self.assertEqual(status["active_count"], 0)
+
+
+
+class RoutineHudSafetyRegressionTests(unittest.TestCase):
+    def test_hud_diamond_counter_does_not_block_unrelated_world_map_tap(self):
+        from PIL import Image
+        image = Image.new("RGB", (800, 600), "black")
+        target = {"label": "Search", "left": 180, "top": 220, "width": 90, "height": 42}
+        with patch("app.runtime_worker.has_local_spend_hazard", return_value=False) as local_guard:
+            blocked = target_has_monetization_hazard(
+                "world_map", "Diamonds 9,999 • Events • Search", image, [], target,
+            )
+        self.assertFalse(blocked)
+        local_guard.assert_called_once_with(800, 600, [], target, padding=40)
+
+    def test_full_screen_confirmation_dialog_remains_globally_blocked(self):
+        from PIL import Image
+        image = Image.new("RGB", (800, 600), "black")
+        self.assertTrue(target_has_monetization_hazard(
+            "modal_dialog", "Confirm purchase with 100 diamonds",
+            image, [], {"label": "Confirm", "left": 300, "top": 250, "width": 100, "height": 40},
+        ))
+
+    def test_popup_safety_ignores_permanent_hud_diamond_balance(self):
+        executor = DirectADBExecutor.__new__(DirectADBExecutor)
+        inspection = {
+            "text": "Queen • Diamonds 9,999 • Events • Mail • Quests",
+            "regions": [{"label": "Diamond", "left": 760, "top": 8, "width": 32, "height": 20}],
+            "vision_intelligence_v4": {"scene": "nest_overview"},
+            "vision_intelligence": {"screen_state": "nest_hud", "overlay": {"blocked": False}},
+        }
+        with patch("app.runtime_worker.record_execution_log") as log:
+            self.assertFalse(executor._dismiss_safety_popup("adb", "serial", "slot", inspection))
+        log.assert_not_called()
+
+    def test_routine_entry_uses_first_visible_safe_hud_alias(self):
+        executor = DirectADBExecutor.__new__(DirectADBExecutor)
+        region = {"label": "Welfare", "left": 20, "top": 30, "width": 80, "height": 35}
+        after = {"text": "Daily Sign-In"}
+        executor._best_region = Mock(side_effect=[None, region])
+        executor._tap_verified_region = Mock(return_value=after)
+        result = executor._navigate_first_available(
+            "slot", "Daily Login Rewards", "adb", "serial",
+            {"text": "Events"}, ("Sign-In", "Welfare"), [], None,
+        )
+        self.assertEqual(result, after)
+        executor._tap_verified_region.assert_called_once()
+
 
 
 if __name__ == "__main__":
