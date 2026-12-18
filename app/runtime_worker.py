@@ -1333,7 +1333,7 @@ class DirectADBExecutor:
         if scene == "monetization_overlay" or any(word in popup_text for word in (
             "purchase", "buy", "diamond", "confirm", "spend", "cost:", "price:",
         )):
-            record_execution_log(instance_id, "Vision Intelligence 6.0", "WARN",
+            record_execution_log(instance_id, "Vision Intelligence 7.0", "WARN",
                                  "Popup dismissal withheld because the screen contains a spend or purchase signal.")
             return inspection
         safe_promo = any(marker in popup_text for marker in (
@@ -1342,7 +1342,7 @@ class DirectADBExecutor:
         has_continue = any(str(region.get("label") or "").strip().casefold() == "tap to continue"
                            for region in inspection.get("regions") or [])
         if scene == "modal_dialog" and not (safe_promo or has_continue):
-            record_execution_log(instance_id, "Vision Intelligence 6.0", "WARN",
+            record_execution_log(instance_id, "Vision Intelligence 7.0", "WARN",
                                  "Popup dismissal withheld because this confirmation dialog is unfamiliar.")
             return inspection
 
@@ -1578,17 +1578,17 @@ class DirectADBExecutor:
                         )
                         record_execution_log(
                             instance_id, CATALOG[routine_key][0], "WARN",
-                            "Vision 5.0 paused routine after self-correction. "
+                            "Vision 7.0 paused routine after self-correction. "
                             f"Expected={target_node}; detected={report.get('detected_screen_state')}; "
                             f"incident={report.get('screenshot_filename')}.",
                         )
                         raise RuntimeError(
-                            f"Vision 5.0 could not safely reach {target_node}; routine paused. "
+                            f"Vision 7.0 could not safely reach {target_node}; routine paused. "
                             f"Incident: {report.get('screenshot_filename')}."
                         )
                     record_execution_log(
                         instance_id, CATALOG[routine_key][0], "SUCCESS",
-                        f"Vision 5.0 recovered {target_node} via tier {recovery.get('tier')} "
+                        f"Vision 7.0 recovered {target_node} via tier {recovery.get('tier')} "
                         "and saved the verified route where an anchor was available.",
                     )
                 else:
