@@ -1301,7 +1301,7 @@ class DirectADBExecutor:
                 return False
             self._tap_verified_region(
                 key, "Recall Exposed Gathering Marches", adb_path, adb_serial,
-                inspection, region, [], require_transition=False, expected_scene="same_scene",
+                inspection, region, [], require_transition=True, expected_scene="same_scene",
             )
             record_execution_log(key, "Vision Intelligence 7.0 Threat Guard", "SUCCESS",
                 "Verified Recall control used on a visible gathering screen.")
