@@ -1766,7 +1766,7 @@ class DirectADBExecutor:
             try:
                 from .tactical_brain import parse_event_phase_context, event_phase_decision
                 active_event, phase = parse_event_phase_context(screen_context)
-                if active_event and not phase and not context.get("options", {}).get("override_event_phase"):
+                if active_event and not phase and not (context.get("options") or {}).get("override_event_phase"):
                     raise RuntimeError("Tactical Brain could not read the active event phase; stored-item action was withheld.")
                 phase_gate = event_phase_decision(
                     active_event, phase,
