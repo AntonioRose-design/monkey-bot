@@ -57,9 +57,9 @@ class RegistryTests(unittest.TestCase):
 
     def test_multiplayer_builtin_preset_can_be_assigned_without_custom_row(self):
         instance = self.client.post('/api/instances', json={'name': 'builtin-preset-target'}).json()
-        presets = self.client.get('/api/routines/presets').json()
+        presets = self.client.get('/api/presets').json()
         self.assertIn('daily_login_rewards', [item['preset_id'] for item in presets['built_in']])
-        assigned = self.client.post('/api/instances/' + instance['id'] + '/preset',
+        assigned = self.client.post('/api/instances/' + instance['id'] + '/farm-preset',
                                     json={'preset_id': 'daily_login_rewards'})
         self.assertEqual(assigned.status_code, 200, assigned.text)
         self.assertEqual(assigned.json()['preset_id'], 'daily_login_rewards')
@@ -69,7 +69,7 @@ class RegistryTests(unittest.TestCase):
                                             json={'preset_id': 'safe-daily'})
         self.assertEqual(missing_instance.status_code, 404)
         instance = self.client.post('/api/instances', json={'name': 'preset-target'}).json()
-        missing_preset = self.client.post('/api/instances/' + instance['id'] + '/preset',
+        missing_preset = self.client.post('/api/instances/' + instance['id'] + '/farm-preset',
                                            json={'preset_id': 'missing'})
         self.assertEqual(missing_preset.status_code, 404)
     def test_vision_intelligence_v3_status_endpoint_exposes_fail_safe_defaults(self):
