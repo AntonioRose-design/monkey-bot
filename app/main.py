@@ -2606,8 +2606,9 @@ def get_harvest_image(path: str):
     if image_path is None:
         raise HTTPException(404, 'Harvested image was not found.')
     return FileResponse(
-        image_path, media_type='image/png', filename=image_path.name,
-        headers={'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff'},
+        image_path, media_type='image/png',
+        headers={'Content-Disposition': 'inline', 'Cache-Control': 'private, no-store',
+                 'X-Content-Type-Options': 'nosniff'},
     )
 
 
@@ -2623,8 +2624,9 @@ def get_harvester_media(kind: str, filename: str):
     if path is None:
         raise HTTPException(404, 'Harvested image was not found.')
     return FileResponse(
-        path, media_type='image/png', filename=path.name,
-        headers={'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff'},
+        path, media_type='image/png',
+        headers={'Content-Disposition': 'inline', 'Cache-Control': 'private, no-store',
+                 'X-Content-Type-Options': 'nosniff'},
     )
 
 
