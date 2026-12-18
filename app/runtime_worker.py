@@ -5534,15 +5534,25 @@ class DirectADBExecutor:
             if not _is_nest_hud_scene(_inspection_scene(inspection)):
                 raise RuntimeError("Routine entry navigation requires a verified main nest HUD.")
             if routine_key == "daily_login_rewards":
-                events = self._best_region(inspection, ("Events",))
+                events = self._best_region(inspection, ("Events", "Event Center"))
+                if events is None:
+                    # Compact Events badge is frequently below OCR's readable text
+                    # threshold. Use the bounded nest-HUD spatial anchor only as a
+                    # fallback; _tap_verified_region still requires a real screen
+                    # transition before any further action is allowed.
+                    from .vision_verifier import nest_hud_events_anchor
+                    events = nest_hud_events_anchor(inspection)
                 if events is not None:
                     inspection = self._tap_verified_region(
                         instance_id, CATALOG[routine_key][0], adb_path, adb_serial,
-                        inspection, events, taps, stop_event,
+                        inspection, events, taps, stop_event, require_transition=True,
                     )
+                else:
+                    raise RuntimeError("Daily Login Rewards: Events entry was neither OCR-confirmed nor recoverable from the verified nest-HUD anchor.")
                 inspection = self._navigate_first_available(
                     instance_id, CATALOG[routine_key][0], adb_path, adb_serial,
-                    inspection, ("Sign-In", "Sign In", "Daily Sign-In", "Welfare", "Login Gift"),
+                    inspection, ("Sign-In", "Sign In", "Daily Sign-In", "Welfare", "Login Gift",
+                                 "Events", "Event Center", "Benefit", "Bonus", "Check-In", "Daily"),
                     taps, stop_event,
                 )
             elif routine_key == "base_rewards":
