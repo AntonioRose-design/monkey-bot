@@ -180,7 +180,7 @@ CREATE TABLE IF NOT EXISTS farm_presets (
 );
 CREATE TABLE IF NOT EXISTS instance_farm_presets (
  instance_id TEXT PRIMARY KEY REFERENCES android_instances(id) ON DELETE CASCADE,
- preset_id TEXT NOT NULL REFERENCES farm_presets(preset_id) ON DELETE RESTRICT,
+ preset_id TEXT NOT NULL,
  assigned_at TEXT NOT NULL,
  updated_at TEXT NOT NULL
 );

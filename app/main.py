@@ -1750,7 +1750,11 @@ def list_farm_presets():
             continue
         custom.append({'preset_id': row['preset_id'], 'label': row['label'], 'preset': config,
                        'created_at': row['created_at'], 'updated_at': row['updated_at']})
-    return {'built_in': [], 'custom': custom}
+    built_in = [
+        {'preset_id': key, 'label': value[0], 'category': value[1], 'preset': value[2]}
+        for key, value in CATALOG.items()
+    ]
+    return {'built_in': built_in, 'custom': custom}
 
 
 @app.post('/api/routines/presets', status_code=status.HTTP_201_CREATED)
@@ -1783,18 +1787,22 @@ def assign_instance_farm_preset(instance_id: str, payload: dict[str, Any]):
     with connect() as db:
         if not db.execute('SELECT 1 FROM android_instances WHERE id=?', (instance_id,)).fetchone():
             raise HTTPException(404, 'Android instance not found')
-        if not db.execute('SELECT 1 FROM farm_presets WHERE preset_id=?', (preset_id,)).fetchone():
+        custom_preset = db.execute('SELECT label,preset_json FROM farm_presets WHERE preset_id=?', (preset_id,)).fetchone()
+        builtin_preset = CATALOG.get(preset_id)
+        if custom_preset is None and builtin_preset is None:
             raise HTTPException(404, 'Farm preset not found')
         db.execute('''INSERT INTO instance_farm_presets(instance_id,preset_id,assigned_at,updated_at)
             VALUES(?,?,?,?) ON CONFLICT(instance_id) DO UPDATE SET
             preset_id=excluded.preset_id,updated_at=excluded.updated_at''',
             (instance_id, preset_id, timestamp, timestamp))
-        row = db.execute('''SELECT a.instance_id,a.preset_id,p.label,p.preset_json,
-            a.assigned_at,a.updated_at FROM instance_farm_presets a
-            JOIN farm_presets p ON p.preset_id=a.preset_id WHERE a.instance_id=?''',
-            (instance_id,)).fetchone()
+        row = db.execute('SELECT instance_id,preset_id,assigned_at,updated_at FROM instance_farm_presets WHERE instance_id=?',
+                         (instance_id,)).fetchone()
+    if custom_preset is not None:
+        label, config = custom_preset['label'], json.loads(custom_preset['preset_json'])
+    else:
+        label, _category, config = builtin_preset
     return {'instance_id': row['instance_id'], 'preset_id': row['preset_id'],
-            'label': row['label'], 'preset': json.loads(row['preset_json']),
+            'label': label, 'preset': config,
             'assigned_at': row['assigned_at'], 'updated_at': row['updated_at']}
 
 @app.get('/api/instances')
