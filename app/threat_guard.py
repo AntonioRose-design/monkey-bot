@@ -36,7 +36,8 @@ def handle_threat(instance_id: str, frame_text: str, profile: dict[str,Any], *,
     actions=[]
     if pause_routines: pause_routines(instance_id); actions.append("non_critical_routines_paused")
     if profile.get("auto_recall_on_attack") and recall_marches:
-        recall_marches(instance_id); actions.append("exposed_marches_recalled")
+        recalled=recall_marches(instance_id)
+        actions.append("exposed_marches_recalled" if recalled is True else "march_recall_not_verified_no_tap")
     # Peace Shields remain inventory-only. Never spend/activate one autonomously.
     if profile.get("auto_shield_on_attack") and not shield_timer_active:
         actions.append("shield_activation_blocked_inventory_only_manual_action_required")
