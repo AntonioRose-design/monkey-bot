@@ -5554,6 +5554,10 @@ class DirectADBExecutor:
         steps = (recording or {}).get("steps") or []
         if not steps:
             return None
+        if routine_key in {"shield", "rally", "hunt"}:
+            return {"success": False, "executor": "saved_visual_recording",
+                    "reason": "This routine is protected from unattended visual replay by its existing confirmation/inventory-only policy.",
+                    "completed_steps": 0, "taps": []}
         instance_id = str(instance["id"])
         taps = []
         for index, step in enumerate(steps, 1):
@@ -5626,9 +5630,43 @@ class DirectADBExecutor:
             taps.append({"step": index, "x": x, "y": y,
                          "template_confidence": round(float(match["confidence"]), 3),
                          "transition_verified": True})
+        # Always unwind the saved routine back to the nest HUD using only
+        # visually detected close/back affordances. Never confirm a dialog.
+        for _ in range(5):
+            scene = str((after.get("vision_intelligence_v4") or {}).get("scene") or "unknown")
+            if scene in {"nest_hud", "nest", "home"}:
+                break
+            if scene == "monetization_overlay":
+                return {"success": False, "executor": "saved_visual_recording",
+                        "reason": "Monetization overlay blocks safe return navigation.",
+                        "completed_steps": len(taps), "taps": taps}
+            nav = after.get("universal_navigation") or {}
+            targets = nav.get("close") if scene == "modal_dialog" else nav.get("back")
+            if not targets:
+                return {"success": False, "executor": "saved_visual_recording",
+                        "reason": f"No universal close/back control was detected from scene {scene}.",
+                        "completed_steps": len(taps), "taps": taps}
+            target = targets[0]
+            previous_fingerprint = after.get("fingerprint")
+            self._tap(adb_path, adb_serial, int(target["center_x"]), int(target["center_y"]))
+            self._sleep(.55)
+            after = self._capture_inspection(instance_id, adb_path, adb_serial)
+            if after.get("fingerprint") == previous_fingerprint:
+                return {"success": False, "executor": "saved_visual_recording",
+                        "reason": "Universal back/close navigation did not verify a screen transition.",
+                        "completed_steps": len(taps), "taps": taps}
+        else:
+            return {"success": False, "executor": "saved_visual_recording",
+                    "reason": "Return-to-nest navigation exceeded its bounded five-step limit.",
+                    "completed_steps": len(taps), "taps": taps}
+        final_scene = str((after.get("vision_intelligence_v4") or {}).get("scene") or "unknown")
+        if final_scene not in {"nest_hud", "nest", "home"}:
+            return {"success": False, "executor": "saved_visual_recording",
+                    "reason": f"Routine did not return to nest HUD; final scene is {final_scene}.",
+                    "completed_steps": len(taps), "taps": taps}
         return {"success": True, "executor": "saved_visual_recording",
                 "completed_steps": len(taps), "taps": taps,
-                "diamond_spend": 0, "verified": True}
+                "diamond_spend": 0, "verified": True, "returned_to_nest": True}
 
     def execute(self, task: dict, instance: dict, options: dict, stop_event: threading.Event | None = None, rules: dict | None = None) -> dict:
         instance_id = str(instance["id"])
