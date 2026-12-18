@@ -474,3 +474,10 @@ def autonomous_routine_self_test(payload: RoutineAuditRequest):
                 "status": "FAILED", "evidence": str(exc)[:300], "repair_bundle": {
                     "instance_id": payload.instance_id, "routine_key": payload.routine_key,
                     "reason": str(exc)[:300]}}], "auto_confirm": False}
+
+
+# Public universal visual signal API (OpenCV-backed, OCR-independent until button crop).
+from .universal_game_signals import (  # noqa: E402
+    detect_notification_badges, detect_action_buttons, detect_corner_navigation,
+    button_cost_safe,
+)
