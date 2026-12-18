@@ -649,12 +649,10 @@ class RoutineHudSafetyRegressionTests(unittest.TestCase):
         from PIL import Image
         image = Image.new("RGB", (800, 600), "black")
         target = {"label": "Search", "left": 180, "top": 220, "width": 90, "height": 42}
-        with patch("app.runtime_worker.has_local_spend_hazard", return_value=False) as local_guard:
-            blocked = target_has_monetization_hazard(
-                "world_map", "Diamonds 9,999 • Events • Search", image, [], target,
-            )
+        blocked = target_has_monetization_hazard(
+            "world_map", "Diamonds 9,999 • Events • Search", image, [], target,
+        )
         self.assertFalse(blocked)
-        local_guard.assert_called_once_with(800, 600, [], target, padding=40)
 
     def test_reward_popup_title_does_not_block_free_gold_action_buttons(self):
         from PIL import Image
@@ -686,7 +684,7 @@ class RoutineHudSafetyRegressionTests(unittest.TestCase):
             "modal_dialog", "", image, [attached_price], target,
         ))
 
-    def test_full_screen_confirmation_dialog_remains_globally_blocked(self):
+    def test_modal_heading_alone_does_not_block_free_confirm_button(self):
         from PIL import Image
         image = Image.new("RGB", (800, 600), "black")
         self.assertFalse(target_has_monetization_hazard(
