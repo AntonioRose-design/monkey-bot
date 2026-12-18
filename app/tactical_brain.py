@@ -70,9 +70,9 @@ def build_tactical_plan(telemetry: dict[str,Any], tiles: list[dict[str,Any]] | N
 def get_tactical_plan(instance_id: str):
     try:
         with connect() as db:
-            row=db.execute("SELECT last_screen_text FROM android_instances WHERE id=?",(instance_id,)).fetchone()
-        if row is None: raise HTTPException(404,"Instance not found")
-        text=row["last_screen_text"] if "last_screen_text" in row.keys() else ""
+            row=db.execute("SELECT raw_ocr FROM nest_ledger WHERE instance_id=?",(instance_id,)).fetchone()
+        if row is None: raise HTTPException(404,"No OCR telemetry has been captured for this instance")
+        text=row["raw_ocr"] or ""
     except HTTPException: raise
     except Exception as exc: raise HTTPException(503,"Tactical telemetry is unavailable") from exc
     telemetry=extract_telemetry(str(text or ""))
