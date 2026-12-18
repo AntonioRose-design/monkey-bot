@@ -112,6 +112,8 @@ main{max-width:1700px;margin:0 auto;padding:24px}.hero{display:grid;grid-templat
    <button id="ecoAll">Eco Mode (15 FPS)</button>
    <button id="arrange">Auto-Arrange Windows</button>
    <button id="syncApk" class="cyan">Auto-Sync Ant Legion APK</button>
+   <button id="routineAudit" class="cyan">Run Autonomous Routine Audit</button>
+   <button id="copyRepairBundle">Copy AI Repair Bundle</button>
    <label class="auto-manage"><input id="autoManage" type="checkbox"> Auto-Manage Nests</label>
   </div>
   <div class="fleet-ops"><span class="selection-count" id="selectionCount">0 SELECTED</span><button id="selectAll">Select All</button><select id="selectGroup"><option value="">Select Group…</option></select><button id="batchStart" class="primary">Batch Start · 3s stagger</button><button id="batchStop" class="danger">Batch Stop</button><button id="batchClone">Batch Clone</button><button id="snapshotSelected" class="cyan">Snapshot All Selected</button><select id="ecoFps" aria-label="Eco FPS"><option value="15">15 FPS</option><option value="30" selected>30 FPS</option><option value="60">60 FPS</option></select><button id="setEcoFps">Set Eco FPS</button></div><div class="fleet-layout-tools"><strong class="small">SMART MONITOR ARRANGER</strong><button data-layout="2x2">2×2</button><button data-layout="3x2">3×2</button><button data-layout="4x2">4×2</button><button data-layout="cascade">Cascade</button><span class="small">540×960 portrait windows</span></div><div class="list" id="list"><div class="empty">Connecting to the local MonkeyBot engine…</div></div>
@@ -128,6 +130,7 @@ main{max-width:1700px;margin:0 auto;padding:24px}.hero{display:grid;grid-templat
  'use strict';
  const $=id=>document.getElementById(id);
  let token='',instances=[],hostInstances=[],groups=['Mains','New Farms','Events'],busy=false;let autoManageTimer=null;const selectedFleet=new Set();
+ let lastRepairBundle=null;
  const base=window.location.origin;
  function say(message,error){$('notice').textContent=message;$('notice').classList.toggle('error',!!error)}
  function showGlassDialog(options){
@@ -195,7 +198,7 @@ main{max-width:1700px;margin:0 auto;padding:24px}.hero{display:grid;grid-templat
   $('list').innerHTML=rows.length?rows.map(item=>{
    if(item._source==='qemu'){
     const running=!!item.running,status=item.state_label||(running?(item.game_foreground_verified?'Ant Legion Active':'Running'):'Stopped');
-    const cpu=Math.max(0,Math.min(100,Number(item.cpu_percent)||0)),ramPct=Math.max(0,Math.min(100,Number(item.ram_percent)||0)),fpsPct=Math.max(0,Math.min(100,(Number(item.fps)||0)/60*100)),preview=item.thumbnail_url||item.preview_url||item.screen_thumbnail||"";return '<article class="instance pro-instance" data-instance-source="qemu"><input type="checkbox" aria-label="Select nest" data-fleet-select="'+escapeHtml(item.id)+'" '+(selectedFleet.has(String(item.id))?'checked':'')+'><div><div class="name"><i class="state '+(running?'running':'')+'"></i><div><b>'+escapeHtml(item.name||item.id)+'</b><small>MonkeyEmu · '+escapeHtml(item.id)+' · ADB '+escapeHtml(item.adb_port??'—')+'</small></div></div><div class="meta">GROUP <b>'+escapeHtml(item._group)+'</b> · '+escapeHtml(status)+'</div><div class="instance-preview">'+(preview?'<img loading="lazy" src="'+escapeHtml(preview)+'" alt="Latest nest screen">' :'LATEST SCREEN · NOT REPORTED')+'</div></div><div class="instance-meters">'+[['CPU',cpu,Math.round(cpu)+'%' ],['RAM',ramPct,escapeHtml(item.ram_mb??'—')+' MB'],['FPS',fpsPct,escapeHtml(item.fps??'—')]].map(m=>'<div class="meter-line"><b>'+m[0]+'</b><span class="meter-track"><i style="width:'+m[1]+'%"></i></span><span>'+m[2]+'</span></div>').join('')+'<small class="muted">Only engine-reported telemetry is shown.</small></div><div class="actions">'+(running?'<button class="danger" data-action="stop" data-id="'+escapeHtml(item.id)+'">■ Stop Window</button>':'<button class="primary" data-action="start" data-id="'+escapeHtml(item.id)+'">▶ Start Window</button>')+'<button class="cyan" data-action="player" data-id="'+escapeHtml(item.id)+'">Open Portrait</button><button data-action="clone" data-id="'+escapeHtml(item.id)+'">Clone</button><button data-action="snapshot" data-id="'+escapeHtml(item.id)+'">📸 Snapshot</button><button data-action="settings" data-id="'+escapeHtml(item.id)+'">⚙ Settings</button></div></article>';
+    const cpu=Number.isFinite(Number(item.cpu_percent))?Math.max(0,Math.min(100,Number(item.cpu_percent))):null,ramPct=0,fpsPct=Number.isFinite(Number(item.fps))?Math.max(0,Math.min(100,Number(item.fps)/60*100)):0,preview=item.thumbnail_url||item.preview_url||item.screen_thumbnail||"";return '<article class="instance pro-instance" data-instance-source="qemu"><input type="checkbox" aria-label="Select nest" data-fleet-select="'+escapeHtml(item.id)+'" '+(selectedFleet.has(String(item.id))?'checked':'')+'><div><div class="name"><i class="state '+(running?'running':'')+'"></i><div><b>'+escapeHtml(item.name||item.id)+'</b><small>MonkeyEmu · '+escapeHtml(item.id)+' · ADB '+escapeHtml(item.adb_port??'—')+'</small></div></div><div class="meta">GROUP <b>'+escapeHtml(item._group)+'</b> · '+escapeHtml(status)+'</div><div class="instance-preview">'+(preview?'<img loading="lazy" src="'+escapeHtml(preview)+'" alt="Latest nest screen">' :'LATEST SCREEN · NOT REPORTED')+'</div></div><div class="instance-meters">'+[['CPU',cpu,cpu===null?'—':Math.round(cpu)+'%'],['RAM',ramPct,escapeHtml(item.ram_mb??'—')+' MB'],['FPS',fpsPct,escapeHtml(item.fps??'—')]].map(m=>'<div class="meter-line"><b>'+m[0]+'</b><span class="meter-track"><i style="width:'+m[1]+'%"></i></span><span>'+m[2]+'</span></div>').join('')+'<small class="muted">Only engine-reported telemetry is shown.</small></div><div class="actions">'+(running?'<button class="danger" data-action="stop" data-id="'+escapeHtml(item.id)+'">■ Stop Window</button>':'<button class="primary" data-action="start" data-id="'+escapeHtml(item.id)+'">▶ Start Window</button>')+'<button data-action="preset" data-id="'+escapeHtml(item.id)+'">Assign MonkeyBot Preset</button><button class="cyan" data-action="player" data-id="'+escapeHtml(item.id)+'">Open Portrait</button><button data-action="clone" data-id="'+escapeHtml(item.id)+'">Clone</button><button data-action="snapshot" data-id="'+escapeHtml(item.id)+'">📸 Snapshot</button><button data-action="settings" data-id="'+escapeHtml(item.id)+'">⚙ Settings</button></div></article>';
    }
    const provider=String(item.provider||item.emulator_engine||'ADB');
    const isLd=provider.toLowerCase()==='ldplayer';
@@ -365,6 +368,21 @@ $('refresh').addEventListener('click',()=>action('Refreshing fleet',refresh));
   const update=await request('api/monkey-emulator/sync-game-update',{apply:true,vision_check:false});
   say((extracted.message||'Local Ant Legion package extracted.')+' '+(update.message||update.update_status||'Update sync checked.'));
  }));
+ $('routineAudit').addEventListener('click',async()=>{
+  const target=selectedManaged()[0]||instances.find(item=>item.running);
+  if(!target){say('Select or start a managed nest before running the audit.',true);return}
+  action('Running Autonomous Routine Audit',async()=>{
+   const result=await request('api/routines/self-test',{instance_id:String(target.id)});
+   const rows=result.scorecard||[];lastRepairBundle=rows.filter(row=>row.status==='FAILED').map(row=>row.repair_bundle).filter(Boolean);
+   const score=rows.map(row=>row.status+' · '+row.step+' · '+row.evidence).join('\n');
+   await showGlassDialog({title:'Autonomous Routine Audit',message:score||'No audit steps returned.',input:false,confirmLabel:'Close',showCancel:false});
+  });
+ });
+ $('copyRepairBundle').addEventListener('click',async()=>{
+  if(!lastRepairBundle||!lastRepairBundle.length){say('No failed audit steps have a repair bundle to copy.');return}
+  try{await navigator.clipboard.writeText(JSON.stringify({version:6,failed_steps:lastRepairBundle},null,2));say('AI Repair Bundle copied to clipboard.')}
+  catch(error){say('Clipboard unavailable: '+error.message,true)}
+ });
  const showQuickActions=()=>{$('quickActionsModal').classList.add('is-open');$('quickActionsModal').setAttribute('aria-hidden','false')};
  const hideQuickActions=()=>{$('quickActionsModal').classList.remove('is-open');$('quickActionsModal').setAttribute('aria-hidden','true')};
  $('quickActions').addEventListener('click',showQuickActions);
@@ -441,7 +459,8 @@ $('refresh').addEventListener('click',()=>action('Refreshing fleet',refresh));
   const id=button.dataset.id,actionName=button.dataset.action;
   const entry=button.dataset.source==='host'?hostInstances.find(x=>String(x.id)===id):instances.find(x=>String(x.id)===id);
   if(!entry)return;
-  action(actionName==='player'?'Opening portrait player':actionName==='start'?'Starting '+entry.name:actionName==='stop'?'Stopping '+entry.name:actionName==='start-bot'?'Starting farm queue for '+entry.name:actionName==='stop-bot'?'Stopping farm queue for '+entry.name:'Cloning '+entry.name,async()=>{
+  action(actionName==='preset'?'Assigning farm preset':actionName==='player'?'Opening portrait player':actionName==='start'?'Starting '+entry.name:actionName==='stop'?'Stopping '+entry.name:actionName==='start-bot'?'Starting farm queue for '+entry.name:actionName==='stop-bot'?'Stopping farm queue for '+entry.name:'Cloning '+entry.name,async()=>{
+   if(actionName==='preset'){const data=await raw('api/routines/presets',{method:'GET'}),all=[...(data.built_in||[]),...(data.custom||[])];const picked=await showGlassDialog({title:'Assign MonkeyBot Preset',message:all.map(p=>p.label+'  ·  '+p.preset_id).join('\n')||'No presets are available.',input:true,placeholder:'Enter preset ID',confirmLabel:'Assign preset'});if(!picked)return request('api/instances/'+encodeURIComponent(id)+'/preset',{preset_id:picked});}
    if(actionName==='player')return request('api/monkey-emulator/open-player',{instance_id:id});
    if(actionName==='start')return request('api/monkey-emulator/start',{instance_id:id,boot_timeout:300});
    if(actionName==='stop')return request('api/monkey-emulator/stop',{instance_id:id});
