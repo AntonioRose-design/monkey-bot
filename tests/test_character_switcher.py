@@ -320,8 +320,12 @@ class CharacterOCRTests(unittest.TestCase):
                  "top": 280, "width": 80, "height": 20},
             ]}
             settings_open = {"image": image, "lines": [
-                {"text": "Manage Char.", "confidence": 94, "left": 170,
+                {"text": "Account", "confidence": 94, "left": 170,
                  "top": 260, "width": 120, "height": 24},
+            ]}
+            account_open = {"image": image, "lines": [
+                {"text": "Character Management", "confidence": 95, "left": 160,
+                 "top": 260, "width": 160, "height": 24},
             ]}
             character_list = {"image": image, "lines": [
                 {"text": "S374 State", "confidence": 96, "left": 170,
@@ -329,13 +333,15 @@ class CharacterOCRTests(unittest.TestCase):
             ]}
             with patch.object(switcher, "_capture", return_value=hud), patch.object(
                 switcher, "_tap_line",
-                side_effect=[more_open, settings_open, character_list],
+                side_effect=[more_open, settings_open, account_open, character_list],
             ) as tap:
                 result = switcher._open_manage_characters("adb", "emulator-5554")
             self.assertIs(result, character_list)
             self.assertEqual(tap.call_args_list[0].args[3]["template_score"], 0.95)
-            self.assertEqual(tap.call_args_list[0].kwargs["settle_seconds"], 1.0)
+            self.assertEqual(tap.call_args_list[0].kwargs["settle_seconds"], 0.8)
             self.assertEqual(tap.call_args_list[1].kwargs["settle_seconds"], 1.0)
+            self.assertEqual(tap.call_args_list[2].kwargs["settle_seconds"], 1.0)
+            self.assertEqual(tap.call_args_list[3].kwargs["settle_seconds"], 1.0)
 
 
 if __name__ == "__main__":
