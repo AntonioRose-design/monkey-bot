@@ -37,8 +37,12 @@ def handle_threat(instance_id: str, frame_text: str, profile: dict[str,Any], *,
     actions=[]
     if pause_routines: pause_routines(instance_id); actions.append("non_critical_routines_paused")
     if profile.get("auto_recall_on_attack") and recall_marches:
-        recalled=recall_marches(instance_id)
-        actions.append("exposed_marches_recalled" if recalled is True else "march_recall_not_verified_no_tap")
+        try:
+            recalled=recall_marches(instance_id)
+            actions.append("exposed_marches_recalled" if recalled is True else "march_recall_not_verified_no_tap")
+        except Exception as exc:
+            log.warning("Vision 7.0 guarded march recall did not complete for %s: %s",instance_id,str(exc)[:160])
+            actions.append("march_recall_failed_no_unverified_tap")
     # Peace Shields remain inventory-only. Never spend/activate one autonomously.
     if profile.get("auto_shield_on_attack") and not shield_timer_active:
         actions.append("shield_activation_blocked_inventory_only_manual_action_required")
