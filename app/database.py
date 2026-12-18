@@ -225,6 +225,16 @@ CREATE TABLE IF NOT EXISTS event_intelligence_state (
 CREATE INDEX IF NOT EXISTS event_intelligence_reset
  ON event_intelligence_state(instance_id,reset_at,status);
 """
+def row_to_dict(row):
+    """Convert one SQLite row to a plain dict before application code uses dict APIs."""
+    return dict(row) if row is not None else None
+
+
+def rows_to_dicts(rows):
+    """Convert a fetched SQLite row collection to plain dictionaries."""
+    return [dict(row) for row in (rows or [])]
+
+
 def database_path() -> Path:
     return Path(os.environ.get('MONKEY_BOT_DB', str(DEFAULT_DB_PATH))).expanduser()
 
