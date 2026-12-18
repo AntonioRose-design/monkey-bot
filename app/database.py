@@ -35,6 +35,8 @@ CREATE TABLE IF NOT EXISTS instance_characters (
  game_state TEXT NOT NULL,
  character_name TEXT NOT NULL,
  queen_level INTEGER,
+ server_number INTEGER,
+ alliance_tag TEXT,
  is_active INTEGER NOT NULL DEFAULT 0 CHECK(is_active IN (0,1)),
  include_in_rotation INTEGER NOT NULL DEFAULT 1 CHECK(include_in_rotation IN (0,1)),
  discovered_at TEXT NOT NULL,
@@ -248,6 +250,11 @@ def initialize_database(db_path: str | Path | None = None) -> None:
         ledger_columns = {row['name'] for row in connection.execute('PRAGMA table_info(nest_ledger)')}
         if 'vip_level' not in ledger_columns:
             connection.execute('ALTER TABLE nest_ledger ADD COLUMN vip_level INTEGER')
+        character_columns = {row['name'] for row in connection.execute('PRAGMA table_info(instance_characters)')}
+        if 'server_number' not in character_columns:
+            connection.execute('ALTER TABLE instance_characters ADD COLUMN server_number INTEGER')
+        if 'alliance_tag' not in character_columns:
+            connection.execute('ALTER TABLE instance_characters ADD COLUMN alliance_tag TEXT')
         # Additive migration for databases created before instance heartbeats existed.
         columns = {row['name'] for row in connection.execute('PRAGMA table_info(android_instances)')}
         if 'last_seen_at' not in columns:

@@ -166,6 +166,13 @@ def parse_character_cards(data: dict[str, Any], width: int, height: int, image=N
             ),
         )
         name = re.sub(r"\s+", " ", name_line["text"]).strip()
+        alliance_candidates = [
+            match.group(1).upper()
+            for line in lines
+            if start_y <= int(line["top"]) <= end_y
+            and abs(int(line["top"]) - int(name_line["top"])) <= 90
+            and (match := re.fullmatch(r"\[([A-Z0-9]{2,6})\]", line["text"].strip(), re.I))
+        ]
         # Require a letter and reject common labels; do not guess from fragments.
         if not re.search(r"[A-Za-z]", name) or _norm(name) in _EXCLUDED_NAMES:
             incomplete.append(state)
@@ -178,6 +185,7 @@ def parse_character_cards(data: dict[str, Any], width: int, height: int, image=N
             "game_state": state,
             "character_name": name,
             "queen_level": _queen_level(queen_line["text"]),
+            "alliance_tag": alliance_candidates[0] if len(set(alliance_candidates)) == 1 else None,
             "is_active": _green_check(image, state_line, queen_line),
             "sort_order": len(cards),
             "_name_region": dict(name_line),

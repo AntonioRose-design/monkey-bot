@@ -27,7 +27,7 @@ class MonkeyEmulatorProbeTests(unittest.TestCase):
         self.assertTrue(result["installation_detected"])
         self.assertTrue(result["qemu_available"])
         self.assertTrue(result["qemu_img_available"])
-        self.assertEqual(result["runtime_status"], "Experimental QEMU Runtime")
+        self.assertEqual(result["runtime_status"], "Ghost Runtime (QEMU + WHPX/KVM)")
         self.assertFalse(result["runtime_verified"])
         self.assertFalse(result["instance_controls_enabled"])
         self.assertFalse(result["browser_bridge_ready"])

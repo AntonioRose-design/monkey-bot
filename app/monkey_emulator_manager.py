@@ -218,7 +218,10 @@ def _add_path_directory(directory: Path) -> None:
 def _qemu_paths() -> tuple[str | None, str | None]:
     if platform.system() == "Windows":
         program_files = Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
-        directories = [program_files / "qemu", program_files / "QEMU", Path(r"C:\Program Files\qemu")]
+        directories = [program_files / "qemu", program_files / "QEMU",
+                       Path(r"C:\Program Files\qemu"),
+                       Path(r"C:\Program Files (x86)\qemu"),
+                       Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "qemu"]
         for directory in directories:
             _add_path_directory(directory)
         qemu = next((str(p / "qemu-system-x86_64.exe") for p in directories if (p / "qemu-system-x86_64.exe").is_file()), None)

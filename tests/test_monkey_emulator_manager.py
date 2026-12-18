@@ -136,6 +136,21 @@ class MonkeyEmulatorManagerTests(unittest.TestCase):
                 self.assertIn(str(qemu_dir.resolve()), os.environ["PATH"].split(os.pathsep))
         self.assertEqual(found, (str(qemu), str(qemu_img)))
 
+    def test_qemu_paths_detects_program_files_x86_install(self):
+        with tempfile.TemporaryDirectory() as folder:
+            qemu_dir = Path(folder) / "qemu"
+            qemu_dir.mkdir()
+            qemu = qemu_dir / "qemu-system-x86_64.exe"
+            qemu_img = qemu_dir / "qemu-img.exe"
+            qemu.touch(); qemu_img.touch()
+            with patch.object(manager, "platform") as p, patch.dict(os.environ, {
+                "ProgramFiles": str(Path(folder) / "missing"),
+                "ProgramFiles(x86)": folder,
+            }, clear=False), patch.object(manager, "_add_path_directory") as add_path:
+                p.system.return_value = "Windows"
+                found = manager._qemu_paths()
+        self.assertIn(qemu_dir, [call.args[0] for call in add_path.call_args_list])
+
     def test_windows_setup_installs_qemu_with_winget_and_reuses_existing_adb(self):
         completed = type("Completed", (), {"returncode": 0, "stdout": "", "stderr": ""})()
         qemu = r"C:\Program Files\qemu\qemu-system-x86_64.exe"

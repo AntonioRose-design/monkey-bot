@@ -528,7 +528,7 @@ body.universe-embed{padding-top:0!important}
  <div class="deck">
   <section class="column left">
    <article class="panel">
-    <div class="panel-head"><div><span class="upper">01 • Fleet Control</span><h2>Universal Emulator Fleet</h2><p id="fleetPlatformList">Waydroid • Genymotion • Android Studio AVD • MonkeyEmu (experimental) • USB / TCP ADB</p></div><div class="panel-tools"><button id="scanFleet">Scan Host</button></div></div>
+    <div class="panel-head"><div><span class="upper">01 • Fleet Control</span><h2>Universal Emulator Fleet</h2><p id="fleetPlatformList">Waydroid • Genymotion • Android Studio AVD • Ghost Runtime • USB / TCP ADB</p></div><div class="panel-tools"><button id="scanAllCharacters" type="button">Scan All Characters</button><button id="scanFleet">Scan Host</button></div></div>
     <div class="kpis"><div class="kpi"><small>Named slots</small><strong id="fleetTotal">—</strong></div><div class="kpi"><small>Running</small><strong id="fleetRunning">—</strong></div><div class="kpi"><small>Bot active</small><strong id="fleetBots">—</strong></div></div>
     <div class="panel-body">
      <div class="selected-bar"><span class="small">Select emulator instances; the LDPlayer queue admits active slots using live host resources</span><span class="tag goldtag">HOST-AWARE CAPACITY</span></div>
@@ -539,9 +539,9 @@ body.universe-embed{padding-top:0!important}
       <button class="ghost" id="stopRotation">Stop Rotation</button>
      </div>
      <div id="rotationSummary" class="rotation-summary">Rotation queue is idle. Select one or more LDPlayer instances above.</div>
-     <div class="adb-quick-connect adb-connect-card"><label for="adbConnectEndpoint">Connect Android over Wi-Fi / TCP ADB</label><div class="adb-quick-row"><input id="adbConnectEndpoint" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="192.168.1.42:5555" aria-label="ADB device IP and port"><button type="button" class="primary" id="connectAdbDevice">+ Connect ADB Device</button></div><small>USB devices and connected TCP/IP devices are detected automatically. For Wi-Fi debugging, enter the device IP:port.</small></div>
+     <div class="adb-quick-connect adb-connect-card"><label for="adbConnectEndpoint">Connect Android over Wi-Fi / TCP ADB</label><div class="adb-quick-row"><input id="adbConnectEndpoint" type="text" list="adbEndpointSuggestions" inputmode="url" autocomplete="off" spellcheck="false" placeholder="192.168.1.42:5555" aria-label="ADB device IP and port"><datalist id="adbEndpointSuggestions"><option value="emulator-5554"><option value="127.0.0.1:5555"></datalist><button type="button" class="primary" id="connectAdbDevice">+ Connect ADB Device</button></div><small>USB devices and connected TCP/IP devices are detected automatically. For Wi-Fi debugging, enter the device IP:port.</small></div>
 <details class="panel monkeyemu-drawer" id="monkeyEmulatorDrawer">
- <summary><span>🐒 Monkey Emulator <span class="tag goldtag">EXPERIMENTAL QEMU</span></span><span class="tag" id="monkeyEmuDiscovery">PREREQUISITES CHECK</span></summary>
+ <summary><span>🐒 Monkey Emulator <span class="tag goldtag">GHOST RUNTIME</span></span><span class="tag" id="monkeyEmuDiscovery">PREREQUISITES CHECK</span></summary>
  <div class="panel-body"><div class="monkeyemu-status-grid">
   <div><small>Runtime</small><strong id="monkeyEmuRuntime">Checking…</strong></div><div><small>QEMU / qemu-img</small><strong id="monkeyEmuQemu">—</strong></div>
   <div><small>ADB readiness</small><strong id="monkeyEmuAdb">—</strong></div><div><small>Android guest</small><strong id="monkeyEmuBoot">Not verified</strong></div><div><small>Ant Legion APK</small><strong id="monkeyEmuApkReady">Not verified</strong></div>
@@ -560,7 +560,7 @@ body.universe-embed{padding-top:0!important}
   </div>
   <label class="monkeyemu-auto-toggle"><input type="checkbox" id="monkeyEmuAutoUpdate"> Auto-Update Game <small>Check every 15 minutes when enabled.</small></label>
   <details class="monkeyemu-advanced-options" id="monkeyEmuAdvancedOptions">
-   <summary><span>Advanced / Custom Image Options</span><small>Manual disk, hash and APK overrides</small></summary>
+   <summary><span>Advanced / Custom Image Options</span><small>Manual disk, hash and APK overrides</small></summary><p class="fleet-note">Use a legally obtained, bootable Android x86_64 disk and verify its SHA-256. An .iso is installer media and needs Android installed onto a virtual disk first.</p>
    <div class="monkeyemu-input-grid">
     <label>Android disk HTTPS URL <input id="monkeyEmuBaseUrl" type="url" placeholder="https://host/path/android-x86_64.qcow2"></label>
     <label>Expected disk SHA-256 <input id="monkeyEmuBaseSha" type="text" spellcheck="false" placeholder="64-character SHA-256"></label>
@@ -572,7 +572,7 @@ body.universe-embed{padding-top:0!important}
     <label>Direct APK versionName <input id="monkeyEmuUpdateVersionName" type="text" maxlength="120" placeholder="e.g. 8.1.0"></label>
    </div>
   </details>
-  <div class="fleet-note" id="monkeyEmuSetupNote">Use a legally obtained, bootable Android x86_64 disk and verify its SHA-256. An .iso is installer media and needs Android installed onto a virtual disk first. APK readiness is confirmed only when com.global.antgame is present; runtime readiness requires guest boot and foreground verification. Benchmark status remains unverified until measured on this host.</div></div>
+  <div class="fleet-note" id="monkeyEmuSetupNote">APK readiness is confirmed only when com.global.antgame is present; runtime readiness requires guest boot and foreground verification. Benchmark status remains unverified until measured on this host.</div></div>
 </details>
      <div id="fleetList" class="fleet-list"><div class="empty">Connect to the local API to scan Android emulator instances.</div></div>
       <details class="panel fleet-command-drawer" id="fleetCommandDrawer">
@@ -731,7 +731,7 @@ body.universe-embed{padding-top:0!important}
    <article class="whats-new-item"><p>Loading release notes…</p></article>
   </div>
   <section class="whats-event-status" id="whatsNewEventStatus"><h3>Live Event Objective Intelligence</h3><p>Event completion and reset states load when a fleet nest is selected.</p></section>
-   
+
   <footer class="whats-new-foot"><span>Solar Banana Gold • Deep Obsidian</span><button type="button" class="primary" id="doneWhatsNew">Done</button></footer>
  </section>
 </div>
@@ -860,7 +860,7 @@ async function runQuickAction(action){
    const start=await api('/api/monkey-emulator/auto-provision-all',{method:'POST',body:JSON.stringify({finalize:false})});
    let snapshot=start,polls=0;
    while(snapshot.job_id&&['queued','running'].includes(snapshot.state)&&polls<7200){
-    await sleep(1000);snapshot=await api('/api/monkey-emulator/auto-provision-all/'+encodeURIComponent(start.job_id));polls++;
+    await sleep(1000);try{snapshot=await api('/api/monkey-emulator/jobs/'+encodeURIComponent(start.job_id))}catch(pollError){const status=await api('/api/monkey-emulator/status');snapshot=(status.auto_setup_jobs||[]).find(job=>job.job_id===start.job_id);if(!snapshot)throw pollError}polls++;
     status.textContent=(Number(snapshot.progress)||0)+'% · '+(snapshot.stage||'Auto-Setup')+' — '+(snapshot.message||'Working…');
    }
    if(snapshot.state==='failed')throw new Error(snapshot.message||'Auto-Setup failed.');
@@ -1341,6 +1341,7 @@ function formatDuration(seconds){
 function rotationSlot(id){return (rotationStatus.slots||[]).find(function(slot){return slot.instance_id===id})||null}
 function renderFleet(){
  const root=byId('fleetList');
+ const suggestions=byId('adbEndpointSuggestions');if(suggestions){const endpoints=[...new Set(instances.map(item=>item.endpoint).filter(value=>typeof value==='string'&&value.trim()))];suggestions.innerHTML=['emulator-5554','127.0.0.1:5555',...endpoints].map(value=>'<option value="'+esc(value)+'">').join('')}
  if(!instances.length){root.innerHTML='<div class="empty">No emulator instances found. Select Scan PC to discover supported emulator managers.</div>';return}
  root.innerHTML=instances.map(function(item){
   const engine=String(item.emulator_engine||item.provider||'ADB');
@@ -1372,7 +1373,7 @@ function renderFleet(){
   const characterRows=characters.map(function(character){
    const identity='character:'+character.id;
    return '<div class="character-row">'+
-    '<label><input type="checkbox" data-character-include="'+esc(character.id)+'" data-character-instance="'+esc(item.id)+'" '+(character.include_in_rotation?'checked':'')+' title="Include in Rotation"><span class="character-name">'+esc(character.character_name)+'<small>'+esc(character.game_state)+' • Q'+esc(character.queen_level===null||character.queen_level===undefined?'—':character.queen_level)+'</small></span></label>'+
+    '<label><input type="checkbox" data-character-include="'+esc(character.id)+'" data-character-instance="'+esc(item.id)+'" '+(character.include_in_rotation?'checked':'')+' title="Include in Rotation"><span class="character-name">'+esc(character.character_name)+'<small>'+esc(character.game_state)+' • Server '+esc(character.server_number||'—')+' • Q'+esc(character.queen_level===null||character.queen_level===undefined?'—':character.queen_level)+' • Alliance '+esc(character.alliance_tag||'—')+'</small></span></label>'+
     '<button type="button" data-character-profile="'+esc(character.id)+'" data-character-instance="'+esc(item.id)+'">Profile</button>'+
     '<label class="clone-check"><input type="checkbox" data-character-clone="'+esc(identity)+'" '+(characterCloneSelection.has(identity)?'checked':'')+' title="Select as a Clone Settings destination">Clone</label>'+
     (character.is_active?'<span class="active-mark">✓ ACTIVE</span>':'')+
@@ -1385,7 +1386,7 @@ function renderFleet(){
      '<button type="button" data-character-select-all="'+esc(item.id)+'" '+(!characters.length?'disabled':'')+'>Select All</button>'+
      '<button type="button" data-character-select-none="'+esc(item.id)+'" '+(!characters.length?'disabled':'')+'>None</button></div>'+
      (characters.length?'<div class="character-list">'+characterRows+'</div>':'<div class="character-empty">No saved characters. Launch Ant Legion, then select Scan Characters.</div>')+
-     '</div></details><button type="button" data-scan-characters="'+esc(item.id)+'" '+(!isRunning(item)?'disabled title="Launch Ant Legion and open the Nest HUD before scanning"':'')+'>Scan Characters</button></div>':''; 
+     '</div></details><button type="button" data-scan-characters="'+esc(item.id)+'" '+(!isRunning(item)?'disabled title="Launch Ant Legion and open the Nest HUD before scanning"':'')+'>Scan Characters</button></div>':'';
    return '<article class="fleet-card '+(item.id===selectedInstanceId?'selected':'')+'" data-select-instance="'+esc(item.id)+'">'+
    '<div class="fleet-top">'+rotationControl+
    '<div class="fleet-title">'+esc(displayName)+'</div><span class="tag '+(isRunning(item)?'running':'')+'">'+(isRunning(item)?'RUNNING':'STOPPED')+'</span></div>'+
@@ -2683,7 +2684,7 @@ byId('remoteRelayButton').addEventListener('click',async()=>{
 byId('selfHealingButton').addEventListener('click',async()=>{
  try{
   const audit=await api('/api/self-healing/audit?limit=5');
-  const records=Array.isArray(audit.records)?audit.records:[];
+  const records=Array.isArray(audit.records)?audit.records.filter(item=>item&&typeof item.serial==='string'&&item.serial.trim()&&typeof item.action==='string'&&item.action.trim()&&!/^(unknown|test|synthetic)(?:[-_ ]|$)/i.test(item.serial+' '+item.action)):[];
   const recent=records.length?records.map(item=>(item.success?'OK':'CHECK')+' · '+(item.serial||'unknown')+' · '+(item.action||'probe')+' · '+(item.timestamp||'')).join('\n'):'No ADB recovery audit records yet.';
   const serial=await showGlassDialog({title:'Self-Healing · Targeted ADB Recovery',message:'Recent recovery history:\n'+recent+'\n\nEnter one exact ADB serial or loopback host:port. Recovery never restarts the global ADB server or changes host keys.',input:true,placeholder:'127.0.0.1:5555',confirmLabel:'Review repair'});
   if(!serial)return;
@@ -2736,6 +2737,7 @@ byId('launchMonkeyEmu').addEventListener('click',launchMonkeyEmu);
  finally{button.disabled=false;button.textContent='+ Connect ADB Device'}
 });
 byId('scanFleet').addEventListener('click',async function(){try{const result=await api('/api/instances/discover',{method:'POST'});await refreshFleet();toast('Found '+result.discovered+' validated named emulator(s).')}catch(error){toast(error.message)}});
+byId('scanAllCharacters').addEventListener('click',async function(event){const button=event.currentTarget;const eligible=instances.filter(function(item){return item.emulator_engine==='LDPlayer'&&isRunning(item)});if(!eligible.length){toast('No running LDPlayer nests are ready for a character scan.');return}button.disabled=true;let completed=0,failed=0;try{for(const item of eligible){try{await api('/api/instances/'+encodeURIComponent(item.id)+'/characters/scan',{method:'POST'});completed++}catch(error){failed++;console.warn('Character OCR scan failed for nest',item.id,error.message)}}await refreshFleet();toast('Character batch scan complete: '+completed+' saved, '+failed+' unavailable. Alliance remains blank unless visible to OCR.')}finally{button.disabled=false}});
 byId('fleetList').addEventListener('toggle',function(event){
  const roster=event.target.closest('[data-roster-instance]');if(!roster)return;
  if(roster.open)expandedCharacterRosters.add(roster.dataset.rosterInstance);

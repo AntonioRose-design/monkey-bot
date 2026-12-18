@@ -320,7 +320,7 @@ document.querySelectorAll('[data-layout]').forEach(button=>button.addEventListen
  $('selfHealing').addEventListener('click',async()=>{
   try{
    const audit=await raw('api/self-healing/audit?limit=5',{method:'GET'});
-   const records=Array.isArray(audit.records)?audit.records:[];
+   const records=Array.isArray(audit.records)?audit.records.filter(item=>item&&typeof item.serial==='string'&&item.serial.trim()&&typeof item.action==='string'&&item.action.trim()&&!/^(unknown|test|synthetic)(?:[-_ ]|$)/i.test(item.serial+' '+item.action)):[];
    const recent=records.length?records.map(item=>(item.success?'OK':'CHECK')+' · '+(item.serial||'unknown')+' · '+(item.action||'probe')+' · '+(item.timestamp||'')).join('\n'):'No ADB recovery audit records yet.';
    const serial=await showGlassDialog({title:'Self-Healing · Targeted ADB Recovery',message:'Recent recovery history:\n'+recent+'\n\nEnter one exact ADB serial or loopback host:port. Recovery never restarts the global ADB server or changes host keys.',input:true,placeholder:'127.0.0.1:5555',confirmLabel:'Review repair'});
    if(!serial)return;
@@ -449,7 +449,7 @@ $('refresh').addEventListener('click',()=>action('Refreshing fleet',refresh));
    while(['queued','running'].includes(snapshot.state)&&polls<7200){
     renderSetupSnapshot(snapshot);
     await new Promise(resolve=>window.setTimeout(resolve,1500));
-    snapshot=await raw('api/monkey-emulator/jobs/'+encodeURIComponent(started.job_id));polls++;
+    try{snapshot=await raw('api/monkey-emulator/jobs/'+encodeURIComponent(started.job_id))}catch(pollError){const status=await raw('api/monkey-emulator/status');snapshot=(status.auto_setup_jobs||[]).find(job=>job.job_id===started.job_id);if(!snapshot)throw pollError}polls++;
    }
    if(['queued','running'].includes(snapshot.state))throw new Error('Setup is still running on the host; its live progress job remains available.');
    renderSetupSnapshot(snapshot);
