@@ -645,6 +645,7 @@ class DirectRuntimeSafetyTests(unittest.TestCase):
 
 
 class RoutineHudSafetyRegressionTests(unittest.TestCase):
+    # Regression coverage for icon-only Daily Login navigation and reward popups.
     def test_hud_diamond_counter_does_not_block_unrelated_world_map_tap(self):
         from PIL import Image
         image = Image.new("RGB", (800, 600), "black")
