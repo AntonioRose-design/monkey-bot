@@ -7,6 +7,7 @@ from app import visual_routine_recorder as recorder
 
 
 def test_recording_persists_normalized_step_and_template(tmp_path, monkeypatch):
+    monkeypatch.setattr(recorder, "ROOT", tmp_path)
     monkeypatch.setattr(recorder, "DATA_FILE", tmp_path / "recorded_routines.json")
     monkeypatch.setattr(recorder, "TEMPLATE_DIR", tmp_path / "routine_templates")
     rng = np.random.default_rng(42)
