@@ -1890,6 +1890,7 @@ class DirectADBExecutor:
             )
         if (
             region.get("_vision7")
+            and changed
             and v4_transition.get("matched")
             and not v4_transition.get("uncertain")
         ):
@@ -1909,7 +1910,7 @@ class DirectADBExecutor:
                 )
             except Exception as exc:
                 log.warning("Vision 7.0 verified selector cache skipped: %s", str(exc)[:200])
-        if vision7_enabled() and v4_transition.get("matched") and not v4_transition.get("uncertain"):
+        if vision7_enabled() and changed and v4_transition.get("matched") and not v4_transition.get("uncertain"):
             try:
                 from .event_mapper import record_verified_event_path, is_safe_event_action
                 if "event" in routine_label.casefold() or "quest" in routine_label.casefold() or is_safe_event_action(region_label):
