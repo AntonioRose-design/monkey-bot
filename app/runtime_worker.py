@@ -1905,6 +1905,93 @@ class DirectADBExecutor:
         )
         return after
 
+    @staticmethod
+    def _navigation_state(inspection: dict) -> str:
+        from .vision_verifier import classify_screen_state
+        return classify_screen_state(inspection)
+
+    def navigate_to_screen(
+        self, instance_id: str, routine_label: str, adb_path: str, adb_serial: str,
+        destination: str, taps: list[dict], stop_event: threading.Event | None = None,
+        *, max_transitions: int = 8,
+    ) -> dict:
+        """Navigate by verified visual states, dismissing only safe blocking overlays."""
+        routes = {
+            ("Main Nest", "More Drawer Open"): ("More",),
+            ("More Drawer Open", "Settings"): ("Settings",),
+            ("Settings", "Account"): ("Account",),
+            ("Account", "Character List"): ("Switch Character", "Character Management", "Character List"),
+            ("Main Nest", "Daily Quests"): ("Quests", "Daily Quests"),
+            ("Main Nest", "World Map"): ("World Map", "Map", "Gather"),
+            ("World Map", "Daily Quests"): ("Quests", "Daily Quests"),
+        }
+        target = str(destination or "").strip()
+        if not target:
+            raise ValueError("A destination screen state is required.")
+        inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
+        for transition in range(max(1, min(8, int(max_transitions)))):
+            if stop_event is not None and stop_event.is_set():
+                raise RuntimeError("Screen navigation stopped by operator.")
+            state = self._navigation_state(inspection)
+            if state == target:
+                return inspection
+            if state == "Popup Overlay":
+                before = inspection.get("fingerprint")
+                inspection = self._intercept_v4_popup(
+                    instance_id, routine_label, adb_path, adb_serial, inspection, taps=taps,
+                )
+                if inspection.get("fingerprint") == before:
+                    raise RuntimeError(
+                        "Screen navigation is blocked by a popup without a verified harmless Close/Back control; "
+                        "purchase, confirmation, and unknown overlays are never auto-accepted."
+                    )
+                continue
+            labels = routes.get((state, target))
+            if not labels:
+                raise RuntimeError(
+                    f"No safe visual navigation edge from {state!r} to {target!r}; "
+                    f"transition {transition + 1}/{max_transitions}."
+                )
+            region = self._best_region(inspection, labels)
+            if region is None:
+                # AutoHarvester exposes individual OCR word boxes in regions and
+                # raw_regions. Retry exact phrase matching without guessing a point.
+                from .vision_verifier import ocr_target_candidates
+                candidates = []
+                for label in labels:
+                    candidates.extend(ocr_target_candidates(
+                        inspection.get("regions") or [], label,
+                        raw_regions=inspection.get("raw_regions") or [],
+                    ))
+                if len(candidates) == 1:
+                    region = candidates[0]
+                elif len(candidates) > 1:
+                    raise RuntimeError(
+                        f"Ambiguous OCR navigation target for {target!r}; "
+                        f"found {len(candidates)} verified candidates."
+                    )
+            if region is None:
+                raise RuntimeError(
+                    f"Could not visually locate a safe navigation control for {state} -> {target}; "
+                    "no blind coordinate tap was attempted."
+                )
+            before = inspection.get("fingerprint")
+            inspection = self._tap_verified_region(
+                instance_id, routine_label, adb_path, adb_serial,
+                inspection, region, taps, stop_event,
+            )
+            if inspection.get("fingerprint") == before:
+                raise RuntimeError(
+                    f"Navigation tap {region.get('label')!r} did not produce a verified screen transition."
+                )
+        final_state = self._navigation_state(inspection)
+        if final_state != target:
+            raise RuntimeError(
+                f"Screen navigation exhausted {max_transitions} transitions: "
+                f"wanted {target!r}, observed {final_state!r}."
+            )
+        return inspection
+
     def _tap_named(
         self,
         instance_id: str,
