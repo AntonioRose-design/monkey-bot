@@ -32,6 +32,20 @@ def extract_telemetry(text: str) -> dict[str,Any]:
     slots=re.search(r"(?:March\s+Queue|March|Queue)\s*(?:slots?)?\s*[:：]?\s*(\d+)\s*/\s*(\d+)",text,re.I)
     return {"balances":balances,"queen_level":int(queen.group(1)) if queen else None,
       "upgrade_requirements":req,"march_slots":{"used":int(slots.group(1)),"total":int(slots.group(2))} if slots else None}
+def extract_gathering_tiles(text: str) -> list[dict[str,Any]]:
+    """Extract only OCR-described resource tiles with an explicit level."""
+    found=[]
+    for index,line in enumerate(str(text or "").splitlines()):
+        resource=next((name for name in RESOURCES if re.search(rf"\\b{name}\\b",line,re.I)),None)
+        level=re.search(r"\\b(?:Lv\\.?|Level)\\s*(\\d+)\\b",line,re.I)
+        if not resource or not level: continue
+        lowered=line.casefold()
+        if any(token in lowered for token in ("occupied by alliance","alliance member","occupied","claimed by ally")): continue
+        tile_id=f"{resource.casefold()}-level-{level.group(1)}-{index}"
+        found.append({"id":tile_id,"resource":resource,"level":int(level.group(1)),
+          "level_weight":float(level.group(1)),"occupied_by_alliance":False,"ocr_line":line[:180]})
+    return found
+
 def choose_bottleneck(balances: dict[str,int], requirements: dict[str,int]) -> str | None:
     ratios={name:max(0.0,(need-balances.get(name,0))/need) for name,need in requirements.items() if need>0}
     return max(ratios,key=ratios.get) if ratios else None
@@ -89,4 +103,4 @@ def get_tactical_plan(instance_id: str):
     except HTTPException: raise
     except Exception as exc: raise HTTPException(503,"Tactical telemetry is unavailable") from exc
     telemetry=extract_telemetry(str(text or ""))
-    return {"instance_id":instance_id,**build_tactical_plan(telemetry)}
+    return {"instance_id":instance_id,**build_tactical_plan(telemetry,extract_gathering_tiles(str(text or "")))}
