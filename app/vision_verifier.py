@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import random
 import re
+import threading
 from difflib import SequenceMatcher
 from pathlib import Path
 from threading import Lock
@@ -152,28 +153,154 @@ def verify_action_transition(before: dict[str, Any], after: dict[str, Any],
 class RoutineAuditRequest(BaseModel):
     instance_id: str = Field(min_length=1, max_length=120)
     routine_key: str | None = Field(default=None, max_length=80)
+    execute_live: bool = False
+
+
+_LIVE_SAFE_ROUTINES = {"daily_login_rewards", "base_rewards", "quest_rewards"}
+
+
+def _repair_bundle(instance_id: str, routine_key: str | None, reason: str,
+                   before_text: str = "", after_text: str = "") -> dict[str, Any]:
+    return {"version": 6, "instance_id": instance_id, "routine_key": routine_key,
+            "reason": str(reason)[:500], "pre_tap_ocr": before_text[:1200],
+            "post_tap_ocr": after_text[:1200], "auto_confirm": False}
+
+
+def _live_safe_routine_audit(instance_id: str, routine_key: str) -> dict[str, Any]:
+    """Execute at most one verified free-claim action, then verify return to nest."""
+    scorecard: list[dict[str, Any]] = []
+    before_text = after_text = ""
+    executor = None
+    try:
+        if routine_key not in _LIVE_SAFE_ROUTINES:
+            raise ValueError("This routine is outside the live audit's confirmation-free allowlist.")
+        from .automation import CATALOG
+        from .database import connect
+        from .runtime_worker import DirectADBExecutor, _resolve_direct_adb_target, routine_action_plan
+        from .fleet_command import instance_screen_lock
+        from .ui_brain import brain, traceback_to_nest
+        from .automation import safe_execution_rules
+        with connect() as db:
+            row = db.execute("SELECT * FROM android_instances WHERE id=?", (instance_id,)).fetchone()
+        if not row:
+            raise ValueError("Instance was not found in the local fleet registry.")
+        instance = dict(row)
+        if str(instance.get("status") or "").casefold() != "online":
+            raise ValueError("Live audit requires an online, ADB-verified nest.")
+        adb_path, adb_serial = _resolve_direct_adb_target(instance)
+        executor = DirectADBExecutor()
+        rules = safe_execution_rules({})
+        executor._resource_guardian_context[instance_id] = {
+            "scope_id": f"instance:{instance_id}", "routine_key": routine_key,
+            "rules": rules, "options": {},
+        }
+        scorecard.append({"step": "Pre-Tap Frame", "status": "FAILED", "evidence": "Capture pending."})
+        with instance_screen_lock(instance_id):
+            before = executor._capture_inspection(instance_id, adb_path, adb_serial)
+            before_text = str(before.get("text") or "")
+            image = before.get("image")
+            if image is None:
+                raise RuntimeError("No pre-tap frame was captured.")
+            scene = str((before.get("vision_intelligence_v4") or {}).get("scene") or "unknown")
+            if scene in {"modal_dialog", "monetization_overlay", "reconnect_or_loading"}:
+                raise RuntimeError(f"Live routine audit refused the current {scene} screen.")
+            if (before.get("vision_intelligence") or {}).get("blocked"):
+                raise RuntimeError("Vision safety classified the pre-tap frame as blocked.")
+            regions, _screen_text, _status = _ocr_scan(image)
+            if any(re.search(r"\b(?:purchase|buy|diamond|confirm|spend|top[ -]?up|payment)\b",
+                             str(region.get("label") or ""), re.I) for region in regions):
+                raise RuntimeError("Spend or purchase controls are visible; audit stopped before tapping.")
+            scorecard[0] = {"step": "Pre-Tap Frame", "status": "PASS",
+                            "evidence": f"Captured {image.width}x{image.height}; scene={scene}."}
+
+            plan = routine_action_plan(routine_key, {}, before_text)
+            if not plan or len(plan) > 2:
+                raise RuntimeError("No bounded free-action plan was available on the current screen.")
+            allowed = {"free", "claim"}
+            labels = tuple(label for step in plan for label in step
+                           if str(label).strip().casefold() in allowed)
+            if not labels:
+                raise RuntimeError("The routine plan contains no free/claim control.")
+            target = executor._best_region(before, labels)
+            if not target:
+                raise RuntimeError("A sufficiently confident free/claim control was not visible.")
+            target_label = str(target.get("label") or "").casefold()
+            if target_label not in allowed:
+                raise RuntimeError("The selected control is outside the free-claim allowlist.")
+
+            scorecard.append({"step": "Action", "status": "FAILED", "evidence": "Tap pending."})
+            taps: list[dict[str, Any]] = []
+            after = executor._tap_verified_region(
+                instance_id, CATALOG[routine_key][0], adb_path, adb_serial,
+                before, target, taps, threading.Event(), require_transition=True,
+            )
+            after_text = str(after.get("text") or "")
+            result = verify_action_transition(
+                {"fingerprint": before.get("fingerprint"), "scene": scene},
+                {"fingerprint": after.get("fingerprint"),
+                 "scene": (after.get("vision_intelligence_v4") or {}).get("scene")},
+            )
+            if not result["verified"]:
+                raise RuntimeError("Post-tap frame did not verify a visible state transition.")
+            healed = any(tap.get("retry") or tap.get("fuzzy_ocr_score") for tap in taps)
+            scorecard[1] = {"step": "Action", "status": "AUTO-HEALED" if healed else "PASS",
+                            "evidence": f"Verified safe {target_label!r} tap; taps={len(taps)}."}
+            scorecard.append({"step": "Post-Tap State Assertion", "status": "PASS",
+                              "evidence": f"Frame changed; scene={(after.get('vision_intelligence_v4') or {}).get('scene')}."})
+
+            classified = brain.classify(after["image"], after.get("regions", []))
+            if classified.get("node_id") == "nest_hud":
+                returned = after
+            else:
+                recovery = traceback_to_nest(instance_id, max_hops=5)
+                if not recovery.get("recovered"):
+                    raise RuntimeError("Safe return to nest could not be verified.")
+                returned = executor._capture_inspection(instance_id, adb_path, adb_serial)
+                confirmed = brain.classify(returned["image"], returned.get("regions", []))
+                if confirmed.get("node_id") != "nest_hud" or confirmed.get("confidence", 0) < 55:
+                    raise RuntimeError("Safe return completed without a verified nest HUD.")
+            scorecard.append({"step": "Safe Return to Nest", "status": "PASS",
+                              "evidence": "Verified nest HUD is active."})
+        return {"instance_id": instance_id, "routine_key": routine_key,
+                "scorecard": scorecard, "auto_confirm": False, "execute_live": True}
+    except Exception as exc:
+        failed_step = "Pre-Tap Frame" if not scorecard or scorecard[-1].get("step") in {"Pre-Tap Frame", "Action"} else "Safe Return to Nest"
+        if scorecard and scorecard[-1].get("status") == "FAILED":
+            scorecard[-1]["evidence"] = str(exc)[:300]
+            scorecard[-1]["repair_bundle"] = _repair_bundle(instance_id, routine_key, str(exc), before_text, after_text)
+        else:
+            scorecard.append({"step": failed_step, "status": "FAILED", "evidence": str(exc)[:300],
+                              "repair_bundle": _repair_bundle(instance_id, routine_key, str(exc), before_text, after_text)})
+        for step in ("Pre-Tap Frame", "Action", "Post-Tap State Assertion", "Safe Return to Nest"):
+            if not any(item.get("step") == step for item in scorecard):
+                scorecard.append({"step": step, "status": "FAILED" if step == failed_step else "NOT RUN",
+                                  "evidence": "Audit stopped at the first failed guard or assertion."})
+        return {"instance_id": instance_id, "routine_key": routine_key,
+                "scorecard": scorecard, "auto_confirm": False, "execute_live": True}
 
 
 @router.post("/api/routines/self-test")
 def autonomous_routine_self_test(payload: RoutineAuditRequest):
-    """Report available visual-verification capability; audit does not issue game taps."""
+    """Run a read-only audit or one guarded live free-claim routine audit."""
+    if payload.execute_live:
+        return _live_safe_routine_audit(payload.instance_id,
+                                        payload.routine_key or "daily_login_rewards")
     try:
         from .ui_brain import _capture_instance, _screen_from_bytes, _ocr_scan
         _adb, _serial, raw = _capture_instance(payload.instance_id)
         image = _screen_from_bytes(raw)
         ocr = _ocr_scan(image)
-        text = str(ocr.get("text") if isinstance(ocr, dict) else ocr or "")
+        text = str(ocr[1] if isinstance(ocr, tuple) and len(ocr) > 1 else
+                   ocr.get("text") if isinstance(ocr, dict) else ocr or "")
         passed = bool(image and image.width > 0 and image.height > 0)
-        return {"instance_id": payload.instance_id, "scorecard": [{
-            "step": "Pre-Tap Frame", "status": "PASS" if passed else "FAILED",
-            "evidence": f"Captured {image.width}x{image.height}" if passed else "No frame captured",
-        }, {"step": "Action", "status": "PASS", "evidence": "Audit is read-only; no action issued."}, {
-            "step": "Post-Tap State Assertion", "status": "FAILED",
-            "evidence": "No action was issued, so no post-action state is asserted.",
-            "repair_bundle": {"instance_id": payload.instance_id, "routine_key": payload.routine_key,
-                              "ocr_excerpt": text[:1200], "reason": "Read-only audit has no action transition."},
-        }], "safe_popup_dismissal": "disabled_without_explicit_verified_close_control",
-                "auto_confirm": False}
+        return {"instance_id": payload.instance_id, "routine_key": payload.routine_key,
+                "scorecard": [{"step": "Pre-Tap Frame", "status": "PASS" if passed else "FAILED",
+                               "evidence": f"Captured {image.width}x{image.height}" if passed else "No frame captured"},
+                              {"step": "Action", "status": "NOT RUN", "evidence": "Read-only audit requested."},
+                              {"step": "Post-Tap State Assertion", "status": "NOT RUN", "evidence": "No action was issued."},
+                              {"step": "Safe Return to Nest", "status": "NOT RUN", "evidence": "No navigation was issued."}],
+                "safe_popup_dismissal": "disabled_without_explicit_verified_close_control",
+                "auto_confirm": False, "execute_live": False}
     except Exception as exc:
         return {"instance_id": payload.instance_id, "scorecard": [{"step": "Pre-Tap Frame",
                 "status": "FAILED", "evidence": str(exc)[:300], "repair_bundle": {

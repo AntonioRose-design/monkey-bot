@@ -13,7 +13,10 @@ class AntLegionRuntimeTests(unittest.TestCase):
                          ("com.global.antgame", 540, 960, 160, 1024, 1))
 
     def test_host_accelerator_falls_back_to_tcg(self):
-        with patch.object(r.platform, "system", return_value="Linux"), patch.object(Path, "exists", return_value=False):
+        # The runtime intentionally uses os.name/sys.platform for its host
+        # policy; patch that stable abstraction instead of platform.system,
+        # which does not affect Windows detection in _host_system().
+        with patch.object(r, "_host_system", return_value="Linux"), patch.object(Path, "exists", return_value=False):
             self.assertEqual(r.host_accelerator(), ("tcg", False))
 
     def test_create_refuses_missing_unverified_base(self):
@@ -118,7 +121,7 @@ class AntLegionRuntimeTests(unittest.TestCase):
             disk = folder / "disk.qcow2"
             disk.touch()
             (folder / "instance.json").write_text(json.dumps({"id": "nest-01", "disk": str(disk), "adb_port": 5555, "boot_verified": True, "game_foreground_verified": True, "runtime_verified": True, "created_at": 1}))
-            with patch.object(r, "runtime_root", return_value=Path(d)), patch.object(r, "verify_base", side_effect=FileNotFoundError("missing")), patch("shutil.which", return_value=None):
+            with patch.object(r, "runtime_root", return_value=Path(d)), patch.object(r, "verify_base", side_effect=FileNotFoundError("missing")), patch.object(r, "host_accelerator", return_value=("tcg", False)), patch("shutil.which", return_value=None):
                 result = r.status()
             self.assertFalse(result["guest_boot_verified"])
             self.assertFalse(result["runtime_verified"])
@@ -138,6 +141,7 @@ class AntLegionRuntimeTests(unittest.TestCase):
             (folder / "instance.json").write_text(json.dumps(record))
             with patch.object(r, "runtime_root", return_value=Path(d)), \
                  patch.object(r, "verify_base", return_value=Path(d) / "base.qcow2"), \
+                 patch.object(r, "host_accelerator", return_value=("tcg", False)), \
                  patch("shutil.which", return_value=None):
                 result = r.status()
             self.assertTrue(result["ant_legion_installed"])
@@ -147,7 +151,7 @@ class AntLegionRuntimeTests(unittest.TestCase):
             self.assertTrue(result["instances"][0]["ant_legion_installed"])
 
     def test_status_never_claims_guest_verified_without_running_guest(self):
-        with patch.object(r, "verify_base", side_effect=FileNotFoundError("missing")), patch("shutil.which", return_value=None):
+        with patch.object(r, "verify_base", side_effect=FileNotFoundError("missing")), patch.object(r, "host_accelerator", return_value=("tcg", False)), patch("shutil.which", return_value=None):
             status = r.status()
         self.assertFalse(status["runtime_verified"])
         self.assertFalse(status["browser_bridge_ready"])
@@ -195,7 +199,8 @@ class AntLegionRuntimeTests(unittest.TestCase):
             import zipfile
             with zipfile.ZipFile(xapk, "w") as archive:
                 archive.writestr("../escape.apk", b"apk")
-            with self.assertRaisesRegex(ValueError, "unsafe archive path"):
+            with patch.object(r, "game_cache_root", return_value=Path(folder) / "cache"), \
+                 self.assertRaisesRegex(ValueError, "unsafe archive path"):
                 r._prepare_apk_bundle(xapk)
 
     def test_install_multiple_uses_reinstall_flag_and_preserves_package_data(self):

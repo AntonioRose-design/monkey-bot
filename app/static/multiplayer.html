@@ -375,11 +375,12 @@ $('refresh').addEventListener('click',()=>action('Refreshing fleet',refresh));
  $('routineAudit').addEventListener('click',async()=>{
   const target=selectedManaged()[0]||instances.find(item=>item.running);
   if(!target){say('Select or start a managed nest before running the audit.',true);return}
-  action('Running Autonomous Routine Audit',async()=>{
-   const result=await request('api/routines/self-test',{instance_id:String(target.id)});
+  const executeLive=!!target.running;
+  action(executeLive?'Running live safe-routine audit':'Running read-only routine audit',async()=>{
+   const result=await request('api/routines/self-test',{instance_id:String(target.id),routine_key:'daily_login_rewards',execute_live:executeLive});
    const rows=result.scorecard||[];lastRepairBundle=rows.filter(row=>row.status==='FAILED').map(row=>row.repair_bundle).filter(Boolean);
    const score=rows.map(row=>row.status+' · '+row.step+' · '+row.evidence).join('\n');
-   await showGlassDialog({title:'Autonomous Routine Audit',message:score||'No audit steps returned.',input:false,confirmLabel:'Close',showCancel:false});
+   await showGlassDialog({title:'Routine Health Scorecard',message:score||'No audit steps returned.',input:false,confirmLabel:'Close',showCancel:false});
   });
  });
  $('copyRepairBundle').addEventListener('click',async()=>{

@@ -1,8 +1,10 @@
 import json
+from io import BytesIO
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from PIL import Image
 
 from app import vision_verifier as verifier
 
@@ -50,6 +52,27 @@ class VisionVerifierTests(unittest.TestCase):
         self.assertFalse(verifier.verify_action_transition(same, same, "world_map")['verified'])
         after = {"fingerprint": "b", "scene": "world_map"}
         self.assertTrue(verifier.verify_action_transition(same, after, "world_map")['verified'])
+
+    def test_live_audit_fails_closed_for_routines_outside_free_claim_allowlist(self):
+        result = verifier._live_safe_routine_audit("slot-1", "gather_resources")
+        self.assertFalse(result["auto_confirm"])
+        self.assertEqual(result["scorecard"][0]["status"], "FAILED")
+        self.assertIn("allowlist", result["scorecard"][0]["evidence"])
+        self.assertIn("repair_bundle", result["scorecard"][0])
+
+    def test_read_only_routine_audit_marks_live_steps_not_run(self):
+        image = Image.new("RGB", (64, 96), "black")
+        stream = BytesIO()
+        image.save(stream, format="PNG")
+        with patch("app.ui_brain._capture_instance", return_value=("adb", "serial", stream.getvalue())), \
+             patch("app.ui_brain._screen_from_bytes", return_value=image), \
+             patch("app.ui_brain._ocr_scan", return_value=([], "Nest", "ok")):
+            result = verifier.autonomous_routine_self_test(
+                verifier.RoutineAuditRequest(instance_id="slot-1", execute_live=False)
+            )
+        self.assertEqual(result["scorecard"][0]["status"], "PASS")
+        self.assertEqual(result["scorecard"][1]["status"], "NOT RUN")
+        self.assertFalse(result["execute_live"])
 
 
 if __name__ == "__main__":

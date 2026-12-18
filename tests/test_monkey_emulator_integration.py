@@ -19,6 +19,8 @@ class MonkeyEmulatorProbeTests(unittest.TestCase):
             }.get(name)
         with patch("app.emulator_scanner.WINDOWS_ONLY", False), \
              patch("app.emulator_scanner.shutil.which", side_effect=which), \
+             patch("app.emulator_scanner.find_monkeybot_adb", return_value=None), \
+             patch("app.emulator_scanner.run_hidden", return_value=subprocess.CompletedProcess([], 1, "", "")), \
              patch.dict(os.environ, {"MONKEY_EMULATOR_HOME": "", "MONKEY_EMULATOR_ADB_PORT": ""}, clear=False):
             result = probe_monkey_emulator()
         self.assertTrue(result["installation_detected"])
