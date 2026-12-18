@@ -2003,7 +2003,23 @@ class DirectADBExecutor:
         taps: list[dict],
         stop_event: threading.Event | None = None,
     ) -> dict | None:
-        region = self._best_region(inspection, labels)
+        from .vision_verifier import ocr_target_candidates
+        word_candidates = []
+        for label in labels:
+            word_candidates.extend(ocr_target_candidates(
+                inspection.get("regions") or [], label,
+                raw_regions=inspection.get("raw_regions") or [],
+            ))
+        # Prefer the actual OCR token bounds (e.g. Settings within a grouped
+        # "Guide | Rank | Settings" row) over the larger line rectangle.
+        if len(word_candidates) == 1:
+            region = word_candidates[0]
+        elif len(word_candidates) > 1:
+            raise RuntimeError(
+                f"Ambiguous live OCR target for {labels}: {len(word_candidates)} candidate boxes."
+            )
+        else:
+            region = self._best_region(inspection, labels)
         if region is None:
             return None
         return self._tap_verified_region(
