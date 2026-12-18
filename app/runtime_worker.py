@@ -9,7 +9,7 @@ import sys
 from datetime import datetime,timedelta,timezone
 from uuid import uuid4
 from typing import Any
-from .database import connect
+from .database import connect, row_to_dict, rows_to_dicts
 from .network_guard import refresh_direct_pc_states
 from .execution_logs import record_execution_log
 from .event_center_suite import event_paid_surface_reason
@@ -5456,7 +5456,7 @@ def _claim_direct_task(task_id: str, agent_id: str) -> dict | None:
     ts = current.isoformat()
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
-        task = db.execute("SELECT * FROM automation_tasks WHERE id=?", (task_id,)).fetchone()
+        task = row_to_dict(db.execute("SELECT * FROM automation_tasks WHERE id=?", (task_id,)).fetchone())
         if not task or task["status"] != "queued":
             return None
         try:
@@ -5465,7 +5465,7 @@ def _claim_direct_task(task_id: str, agent_id: str) -> dict | None:
             task_payload={}
         manual_test=task_payload.get("source")=="matrix_run_now"
         pre_sleep_task=task_payload.get("source")=="pre_sleep_sweep"
-        instance = db.execute("""SELECT * FROM android_instances WHERE id=?""", (task["instance_id"],)).fetchone()
+        instance = row_to_dict(db.execute("""SELECT * FROM android_instances WHERE id=?""", (task["instance_id"],)).fetchone())
         if (
             not instance or instance["status"] != "online"
             or not _supports_direct_adb_instance(instance)
@@ -5838,7 +5838,7 @@ class DirectRuntimeManager:
                             (instance_id, nest_id, datetime.now(timezone.utc).isoformat())).fetchall()
                     # sqlite3.Row supports keyed indexing but not dict.get(); all
                     # queue candidates become plain dictionaries before payload access.
-                    candidates = [dict(row) for row in candidates]
+                    candidates = rows_to_dicts(candidates)
                     if candidates:
                         order = routine_order_for_profile(db, nest_id)
                         rank = {key: index for index, key in enumerate(order)}
