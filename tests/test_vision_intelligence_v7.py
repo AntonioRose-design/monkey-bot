@@ -7,6 +7,15 @@ from unittest.mock import patch
 from app import vlm_fallback, tactical_brain, threat_guard, event_mapper
 
 class VisionIntelligenceV7Tests(unittest.TestCase):
+    def test_vlm_skips_cleanly_without_configured_provider_key(self):
+        vlm_fallback._failures.clear()
+        with patch.dict("os.environ", {"VISION7_VLM_API_KEY": "", "OPENAI_API_KEY": ""}):
+            first=vlm_fallback.maybe_solve("no-key-slot",b"png","Main Nest","Open quests",[],actionable_control_found=False)
+            second=vlm_fallback.maybe_solve("no-key-slot",b"png","Main Nest","Open quests",[],actionable_control_found=False)
+        self.assertEqual(first["status"],"waiting")
+        self.assertEqual(second["status"],"skipped")
+        self.assertIn("configure VISION7_VLM_API_KEY",second["reason"])
+
     def test_vlm_rejects_paid_context_and_caches_only_verified_coordinates(self):
         candidate={"target_label":"Claim","x":210,"y":430,"confidence":0.94,"is_safe":True,"reason":"Free claim"}
         accepted,reason=vlm_fallback.validate_vlm_result(candidate,["Diamond 500"])
@@ -62,6 +71,7 @@ class VisionIntelligenceV7Tests(unittest.TestCase):
         self.assertEqual(calls[0],("pause","nest-1"))
         self.assertEqual(calls[1],("recall","nest-1"))
         self.assertTrue(any("alert"==x[0] for x in calls))
+        self.assertIn("march_recall_not_verified_no_tap",result["actions"])
         self.assertIn("shield_activation_blocked_inventory_only_manual_action_required",result["actions"])
 
     def test_tactical_brain_holds_consumables_for_upcoming_points_phase(self):
@@ -85,5 +95,13 @@ class VisionIntelligenceV7Tests(unittest.TestCase):
                 self.assertFalse(event_mapper.record_verified_event_path("Daily","Rewards","Diamond Pack",1,2,post_action_verified=True))
                 self.assertTrue(event_mapper.record_verified_event_path("Daily","Rewards","Claim",20,30,post_action_verified=True,active_instance_ids=["a","b"]))
                 self.assertEqual(len(event_mapper.get_event_map()),1)
+
+    def test_legacy_version_labels_are_absent_from_monkeybot_surfaces(self):
+        root=Path(__file__).resolve().parents[1]
+        paths=["app/static/index.html","app/static/multiplayer.html","app/runtime_worker.py",
+               "app/vision_intelligence_v5.py","data/release_notes.json","README.md"]
+        for relative in paths:
+            text=(root/relative).read_text(encoding="utf-8")
+            self.assertNotRegex(text,r"(?i)vision\\s*[56]\\.0",relative)
 
 if __name__=="__main__": unittest.main()
