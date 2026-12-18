@@ -1035,6 +1035,21 @@ class DirectADBExecutor:
         inspection["_instance_id"] = str(instance_id)
         self._active_devices[str(instance_id)] = (str(adb_path), adb_serial)
         try:
+            from .vision_verifier import classify_screen_state
+            with connect() as db:
+                db.execute(
+                    """INSERT INTO vision7_frame_telemetry(instance_id,captured_at,raw_ocr,screen_state)
+                       VALUES(?,?,?,?)
+                       ON CONFLICT(instance_id) DO UPDATE SET
+                         captured_at=excluded.captured_at,
+                         raw_ocr=excluded.raw_ocr,
+                         screen_state=excluded.screen_state""",
+                    (str(instance_id), datetime.now(timezone.utc).isoformat(),
+                     str(inspection.get("text") or ""), str(classify_screen_state(inspection))),
+                )
+        except Exception as exc:
+            log.debug("Vision 7 frame telemetry snapshot skipped for %s: %s", instance_id, str(exc)[:160])
+        try:
             from .ui_brain import brain
             identified = brain.classify(inspection["image"], inspection.get("regions", []))
             analysis = self.vision_intelligence.analyze(
