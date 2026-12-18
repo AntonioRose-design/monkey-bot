@@ -675,7 +675,7 @@ def _explicit_paid_control_label(label: str) -> bool:
         return False
     if re.search(r"[$€£¥₩₹₽₺₫₴₦¢]|\b(?:buy|top[\s-]?up|recharge)\b", value, re.IGNORECASE):
         return True
-    if re.fullmatch(r"\s*(?:50|100|500)\s*", value):
+    if re.search(r"(?<!\d)(?:50|100|500)(?!\d)", value):
         return True
     return bool(re.search(
         r"\b(?:50|100|500)\s*(?:💎|diamonds?|gems?)\b|"
