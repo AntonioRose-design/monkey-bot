@@ -97,7 +97,9 @@ def build_tactical_plan(telemetry: dict[str,Any], tiles: list[dict[str,Any]] | N
 def get_tactical_plan(instance_id: str):
     try:
         with connect() as db:
-            row=db.execute("SELECT raw_ocr FROM nest_ledger WHERE instance_id=?",(instance_id,)).fetchone()
+            row=db.execute("SELECT raw_ocr FROM vision7_frame_telemetry WHERE instance_id=?",(instance_id,)).fetchone()
+            if row is None:
+                row=db.execute("SELECT raw_ocr FROM nest_ledger WHERE instance_id=?",(instance_id,)).fetchone()
         if row is None: raise HTTPException(404,"No OCR telemetry has been captured for this instance")
         text=row["raw_ocr"] or ""
     except HTTPException: raise
