@@ -29,7 +29,7 @@ def extract_telemetry(text: str) -> dict[str,Any]:
         if match:
             try: req[name]=_number(match.group(1))
             except ValueError: pass
-    slots=re.search(r"(?:March|Queue)\s*(?:slots?)?\s*[:：]?\s*(\d+)\s*/\s*(\d+)",text,re.I)
+    slots=re.search(r"(?:March\s+Queue|March|Queue)\s*(?:slots?)?\s*[:：]?\s*(\d+)\s*/\s*(\d+)",text,re.I)
     return {"balances":balances,"queen_level":int(queen.group(1)) if queen else None,
       "upgrade_requirements":req,"march_slots":{"used":int(slots.group(1)),"total":int(slots.group(2))} if slots else None}
 def choose_bottleneck(balances: dict[str,int], requirements: dict[str,int]) -> str | None:
