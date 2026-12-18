@@ -21,11 +21,14 @@ def extract_telemetry(text: str) -> dict[str,Any]:
             try: balances[name]=_number(match.group(1))
             except ValueError: pass
     queen=re.search(r"Queen\s*(?:Lv\.?|Level)?\s*[:#]?\s*(\d+)",text,re.I)
-    requirement=re.search(r"(?:next\s+)?(?:Queen\s+)?upgrade\s+requirement\s*[:：]?\s*(Food|Water|Leaves|Soil|Honeydew)\s*[:：]?\s*([\d,.]+\s*[KMB]?)",text,re.I)
     req={}
-    if requirement:
-        try: req[requirement.group(1).title()]=_number(requirement.group(2))
-        except ValueError: pass
+    requirement_block=re.search(r"(?:next\\s+)?(?:Queen\\s+)?upgrade\\s+requirements?\\s*[:：]?([^\\n]+)",text,re.I)
+    requirement_text=requirement_block.group(1) if requirement_block else text
+    for name in RESOURCES:
+        match=re.search(rf"\\b{name}\\s*[:：]?\\s*([\\d,.]+\\s*[KMB]?)",requirement_text,re.I)
+        if match:
+            try: req[name]=_number(match.group(1))
+            except ValueError: pass
     slots=re.search(r"(?:March|Queue)\s*(?:slots?)?\s*[:：]?\s*(\d+)\s*/\s*(\d+)",text,re.I)
     return {"balances":balances,"queen_level":int(queen.group(1)) if queen else None,
       "upgrade_requirements":req,"march_slots":{"used":int(slots.group(1)),"total":int(slots.group(2))} if slots else None}
@@ -39,13 +42,23 @@ def rank_gathering_targets(balances: dict[str,int], requirements: dict[str,int],
     for tile in tiles:
         tile_id=str(tile.get("id") or tile.get("coordinates") or "")
         resource=str(tile.get("resource") or "").title()
-        if not tile_id or tile_id in occupied or tile.get("occupied_by_alliance"): continue
+        if not tile_id or tile_id in occupied or tile.get("occupied_by_alliance") or tile.get("occupied_by") or tile.get("alliance_member"): continue
         need=int(requirements.get(resource,0) or 0)
         if need<=0: continue
         deficit=max(0,(need-int(balances.get(resource,0) or 0))/need)
         level=max(0.0,float(tile.get("level_weight",tile.get("level",1)) or 1))
         ranked.append({**tile,"score":round(deficit*level,6),"deficit_ratio":round(deficit,6)})
     return sorted(ranked,key=lambda x:x["score"],reverse=True)
+def parse_event_phase_context(text: str) -> tuple[str | None, str | None]:
+    value=str(text or "")
+    event=next((name for name in ("Colony Action","Global Ace Ant","Predator") if name.casefold() in value.casefold()),None)
+    if not event: return None,None
+    upcoming=re.search(r"(?:next|upcoming)\\s+phase\\s*[:：-]?\\s*([a-z ]{3,30})",value,re.I)
+    active=re.search(r"\\bphase\\s*[:：-]?\\s*([a-z ]{3,30})",value,re.I)
+    if upcoming: return event,"upcoming:"+upcoming.group(1).strip().casefold()
+    if active: return event,active.group(1).strip().casefold()
+    return event,None
+
 def event_phase_decision(active_event: str | None, phase: str | None, *, override: bool=False) -> dict[str,Any]:
     points={"colony action":{"construction","research","evolution","gathering","combat"},
       "global ace ant":{"construction","research","evolution","hatch","combat"},
