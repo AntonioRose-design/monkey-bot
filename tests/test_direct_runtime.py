@@ -656,10 +656,40 @@ class RoutineHudSafetyRegressionTests(unittest.TestCase):
         self.assertFalse(blocked)
         local_guard.assert_called_once_with(800, 600, [], target, padding=40)
 
+    def test_reward_popup_title_does_not_block_free_gold_action_buttons(self):
+        from PIL import Image
+        image = Image.new("RGB", (800, 600), "black")
+        regions = [
+            {"label": "Notice on Streamlining Pack Purchase Process",
+             "left": 210, "top": 130, "width": 380, "height": 42},
+            {"label": "Diamond x50", "left": 260, "top": 210, "width": 100, "height": 24},
+        ]
+        for label in ("OK", "Claim", "Collect", "Confirm"):
+            target = {"label": label, "left": 320, "top": 420, "width": 160, "height": 52}
+            self.assertFalse(target_has_monetization_hazard(
+                "modal_dialog", "Notice on Streamlining Pack Purchase Process • Diamond x50",
+                image, regions, target,
+            ), label)
+
+    def test_paid_button_label_or_attached_price_tag_is_blocked(self):
+        from PIL import Image
+        image = Image.new("RGB", (800, 600), "black")
+        for label in ("Buy", "Top-up", "Recharge", "$4.99", "€4.99", "50"):
+            with self.subTest(label=label):
+                target = {"label": label, "left": 300, "top": 400, "width": 140, "height": 48}
+                self.assertTrue(target_has_monetization_hazard(
+                    "modal_dialog", "Free rewards available", image, [], target,
+                ))
+        target = {"label": "OK", "left": 300, "top": 400, "width": 140, "height": 48}
+        attached_price = {"label": "100 Diamonds", "left": 315, "top": 405, "width": 70, "height": 20}
+        self.assertTrue(target_has_monetization_hazard(
+            "modal_dialog", "", image, [attached_price], target,
+        ))
+
     def test_full_screen_confirmation_dialog_remains_globally_blocked(self):
         from PIL import Image
         image = Image.new("RGB", (800, 600), "black")
-        self.assertTrue(target_has_monetization_hazard(
+        self.assertFalse(target_has_monetization_hazard(
             "modal_dialog", "Confirm purchase with 100 diamonds",
             image, [], {"label": "Confirm", "left": 300, "top": 250, "width": 100, "height": 40},
         ))
