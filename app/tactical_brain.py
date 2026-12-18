@@ -22,10 +22,10 @@ def extract_telemetry(text: str) -> dict[str,Any]:
             except ValueError: pass
     queen=re.search(r"Queen\s*(?:Lv\.?|Level)?\s*[:#]?\s*(\d+)",text,re.I)
     req={}
-    requirement_block=re.search(r"(?:next\\s+)?(?:Queen\\s+)?upgrade\\s+requirements?\\s*[:：]?([^\\n]+)",text,re.I)
+    requirement_block=re.search(r"(?:next\s+)?(?:Queen\s+)?upgrade\s+requirements?\s*[:：]?([^\n]+)",text,re.I)
     requirement_text=requirement_block.group(1) if requirement_block else text
     for name in RESOURCES:
-        match=re.search(rf"\\b{name}\\s*[:：]?\\s*([\\d,.]+\\s*[KMB]?)",requirement_text,re.I)
+        match=re.search(rf"\b{name}\s*[:：]?\s*([\d,.]+\s*[KMB]?)",requirement_text,re.I)
         if match:
             try: req[name]=_number(match.group(1))
             except ValueError: pass
@@ -53,8 +53,8 @@ def parse_event_phase_context(text: str) -> tuple[str | None, str | None]:
     value=str(text or "")
     event=next((name for name in ("Colony Action","Global Ace Ant","Predator") if name.casefold() in value.casefold()),None)
     if not event: return None,None
-    upcoming=re.search(r"(?:next|upcoming)\\s+phase\\s*[:：-]?\\s*([a-z ]{3,30})",value,re.I)
-    active=re.search(r"\\bphase\\s*[:：-]?\\s*([a-z ]{3,30})",value,re.I)
+    upcoming=re.search(r"(?:next|upcoming)\s+phase\s*[:：-]?\s*([a-z ]{3,30})",value,re.I)
+    active=re.search(r"\bphase\s*[:：-]?\s*([a-z ]{3,30})",value,re.I)
     if upcoming: return event,"upcoming:"+upcoming.group(1).strip().casefold()
     if active: return event,active.group(1).strip().casefold()
     return event,None
