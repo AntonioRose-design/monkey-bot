@@ -27,6 +27,8 @@ from app.runtime_worker import (
     honor_level_requirements_met,
 )
 from app.rotation_scheduler import RotationScheduler
+from app.database import connect, initialize_database
+from app.runtime_worker import _claim_direct_task, DirectRuntimeManager
 
 
 class BazaarAndHonorRequirementTests(unittest.TestCase):
@@ -80,6 +82,70 @@ class BazaarAndHonorRequirementTests(unittest.TestCase):
 
 
 class DirectRuntimeSafetyTests(unittest.TestCase):
+
+    def test_queued_routine_claim_converts_real_sqlite_rows_before_dict_access(self):
+        from datetime import datetime, timezone
+        with tempfile.TemporaryDirectory() as folder, patch.dict(
+            os.environ, {"MONKEY_BOT_DB": str(Path(folder) / "runtime.sqlite3")},
+        ):
+            initialize_database()
+            now = datetime.now(timezone.utc).isoformat()
+            with connect() as db:
+                db.execute(
+                    """INSERT INTO android_instances
+                    (id,name,status,endpoint,created_at,updated_at,emulator_engine,adb_port,bot_enabled)
+                    VALUES('slot-row','SQLite Row Slot','online','127.0.0.1:5555',?,?, 'monkeyemu',5555,1)""",
+                    (now, now),
+                )
+                db.execute(
+                    """INSERT INTO network_guard_states
+                    (instance_id,connected,checked_at,updated_at)
+                    VALUES('slot-row',1,?,?)""", (now, now),
+                )
+                db.execute(
+                    """INSERT INTO nest_routine_profiles
+                    (nest_id,routine_key,enabled,sub_options_json,cooldown_hours,updated_at)
+                    VALUES('nest-row','talents',1,'{}',0,?)""", (now,),
+                )
+                db.execute(
+                    """INSERT INTO automation_tasks
+                    (id,nest_id,routine_key,instance_id,status,payload_json,attempt_count,max_attempts,
+                     created_at,updated_at,available_at)
+                    VALUES('task-row','nest-row','talents','slot-row','queued','{}',0,3,?,?,?)""",
+                    (now, now, now),
+                )
+            context = _claim_direct_task("task-row", "test-agent")
+            self.assertIsInstance(context["task"], dict)
+            self.assertIsInstance(context["instance"], dict)
+            self.assertEqual(context["task"].get("id"), "task-row")
+            self.assertEqual(context["instance"].get("id"), "slot-row")
+            executor = DirectADBExecutor(harvester=object())
+            with patch("app.runtime_worker._resolve_direct_adb_target", return_value=("adb", "127.0.0.1:5555")), \
+                 patch.object(executor, "_brain_preflight"), \
+                 patch.object(executor, "_prepare_task_talent_tree", return_value=[]), \
+                 patch.object(executor, "_prepare_task_commander_gear", return_value=[]):
+                result = executor.execute(
+                    context["task"], context["instance"], context["options"],
+                    threading.Event(), context.get("rules"),
+                )
+            self.assertTrue(result["verified"])
+            self.assertEqual(result["executor"], "windows_adb_talent_preset")
+
+    def test_three_consecutive_slot_errors_pause_bot_once(self):
+        manager = DirectRuntimeManager(executor=DirectADBExecutor(harvester=object()))
+        event = threading.Event()
+        with patch("app.runtime_worker.connect") as db_connect, patch(
+            "app.runtime_worker.record_execution_log"
+        ) as record:
+            db = db_connect.return_value.__enter__.return_value
+            self.assertFalse(manager._record_slot_error("slot-cb", RuntimeError("one"), event))
+            self.assertFalse(manager._record_slot_error("slot-cb", RuntimeError("two"), event))
+            self.assertTrue(manager._record_slot_error("slot-cb", RuntimeError("three"), event))
+            self.assertTrue(event.is_set())
+            self.assertEqual(db.execute.call_count, 1)
+            self.assertTrue(any("SLOT PAUSED" in str(call.args[3]) for call in record.call_args_list))
+            manager._record_slot_error("slot-cb", RuntimeError("four"), event)
+            self.assertEqual(db.execute.call_count, 1)
 
     def test_windows_subprocess_helpers_return_create_no_window_flag(self):
         import subprocess
