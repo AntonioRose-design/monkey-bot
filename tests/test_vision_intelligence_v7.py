@@ -1,0 +1,60 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from app import vlm_fallback, tactical_brain, threat_guard, event_mapper
+
+class VisionIntelligenceV7Tests(unittest.TestCase):
+    def test_vlm_rejects_paid_context_and_caches_only_verified_coordinates(self):
+        candidate={"target_label":"Claim","x":210,"y":430,"confidence":0.94,"is_safe":True,"reason":"Free claim"}
+        accepted,reason=vlm_fallback.validate_vlm_result(candidate,["Diamond 500"])
+        self.assertIsNone(accepted)
+        self.assertIn("blocked_context",reason)
+        accepted,reason=vlm_fallback.validate_vlm_result(candidate,[])
+        self.assertIsNotNone(accepted)
+        with tempfile.TemporaryDirectory() as folder:
+            with patch.object(vlm_fallback,"DATA",Path(folder)), patch.object(vlm_fallback,"CACHE",Path(folder)/"healed_selectors.json"):
+                self.assertFalse(vlm_fallback.cache_verified_selector("abc","daily claim",candidate,post_tap_verified=False))
+                self.assertTrue(vlm_fallback.cache_verified_selector("abc","daily claim",candidate,post_tap_verified=True,active_instance_ids=["i-1","i-2"]))
+                cached=vlm_fallback.lookup_cached("abc","daily claim")
+                self.assertEqual(cached["source"],"vlm_7.0")
+                self.assertEqual(cached["x"],210)
+                self.assertEqual(cached["fleet_instances"],["i-1","i-2"])
+
+    def test_tactical_brain_selects_largest_upgrade_deficit(self):
+        telemetry=tactical_brain.extract_telemetry("Food: 100K Water: 2M Leaves: 500K Queen Level 31 Upgrade Requirement: Water 4M")
+        self.assertEqual(telemetry["balances"]["Water"],2_000_000)
+        plan=tactical_brain.build_tactical_plan(telemetry,[
+            {"id":"water-7","resource":"Water","level":7},
+            {"id":"food-9","resource":"Food","level":9},
+            {"id":"water-8","resource":"Water","level":8},
+        ],occupied={"water-8"})
+        self.assertEqual(plan["bottleneck_resource"],"Water")
+        self.assertEqual(plan["next_march_target"]["id"],"water-7")
+
+    def test_threat_guard_pauses_recalls_and_alerts_but_never_auto_activates_shield(self):
+        calls=[]
+        result=threat_guard.handle_threat("nest-1","Incoming scout detected",{
+            "auto_recall_on_attack":True,"auto_shield_on_attack":True
+        },alert_indicator=True,pause_routines=lambda x:calls.append(("pause",x)),
+          recall_marches=lambda x:calls.append(("recall",x)),webhook=lambda msg:calls.append(("alert",msg)) or True)
+        self.assertTrue(result["threat_confirmed"])
+        self.assertEqual(calls[0],("pause","nest-1"))
+        self.assertEqual(calls[1],("recall","nest-1"))
+        self.assertTrue(any("alert"==x[0] for x in calls))
+        self.assertIn("shield_activation_blocked_inventory_only_manual_action_required",result["actions"])
+
+    def test_event_mapper_ignores_paid_and_maps_only_free_claims(self):
+        regions=[{"label":"Claim","x":20,"y":30},{"label":"Free","x":40,"y":50},
+                 {"label":"Diamond Pack","x":60,"y":70},{"label":"Top-up Rebate","x":80,"y":90}]
+        found=event_mapper.discover_safe_actions(regions)
+        self.assertEqual([x["button_label"] for x in found],["Claim","Free"])
+        with tempfile.TemporaryDirectory() as folder:
+            with patch.object(event_mapper,"DATA",Path(folder)/"event_maps.json"):
+                self.assertFalse(event_mapper.record_verified_event_path("Daily","Rewards","Diamond Pack",1,2,post_action_verified=True))
+                self.assertTrue(event_mapper.record_verified_event_path("Daily","Rewards","Claim",20,30,post_action_verified=True,active_instance_ids=["a","b"]))
+                self.assertEqual(len(event_mapper.get_event_map()),1)
+
+if __name__=="__main__": unittest.main()
