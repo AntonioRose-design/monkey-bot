@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#090b10">
+<meta name="description" content="MonkeyBot — the local-first fleet control and runtime foundation of Ant Legion Universe.">
+<title>MonkeyBot | Ant Legion Universe</title>
+<style>
+:root{color-scheme:dark;--bg:#090b10;--panel:#121722;--panel2:#171e2b;--line:#293244;--gold:#f5c542;--violet:#8b5cf6;--cyan:#06b6d4;--text:#eef2f8;--muted:#9aa7bb}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 82% 2%,#31204b66,transparent 36%),radial-gradient(ellipse at 8% 0%,#5a491d33,transparent 28%),var(--bg);color:var(--text);font:15px/1.6 Inter,ui-sans-serif,system-ui,sans-serif}
+a{color:var(--cyan);text-decoration:none}a:hover{text-decoration:underline}.shell{max-width:1120px;margin:auto;padding:32px 22px 64px}
+nav{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:10px 0 34px}.brand{font-weight:850;letter-spacing:.08em;color:var(--gold)}.navlinks{display:flex;gap:18px;flex-wrap:wrap;color:var(--muted);font-size:13px}
+.hero{padding:44px 0 38px;max-width:850px}.eyebrow{color:var(--gold);font:700 11px/1.4 ui-monospace,monospace;letter-spacing:.18em}.hero h1{font-size:clamp(38px,7vw,68px);line-height:1.04;letter-spacing:-.055em;margin:12px 0 18px}.shine{background:linear-gradient(95deg,#fff0b1,var(--gold) 38%,#b79aff 72%,#66e5f4);background-clip:text;color:transparent}.hero p{max-width:700px;color:var(--muted);font-size:18px}.actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:25px}.action{padding:10px 15px;border:1px solid var(--line);border-radius:9px;background:#171c28;color:var(--text);font-weight:700}.action.primary{border-color:#927128;background:#3c3013;color:#ffe28a}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:10px 0 30px}.stat,.card{border:1px solid var(--line);background:linear-gradient(145deg,#171d29e8,#10141d);border-radius:14px;padding:18px}.stat b{display:block;color:var(--gold);font-size:23px}.stat span{color:var(--muted);font-size:12px}
+h2{font-size:23px;letter-spacing:-.025em;margin:40px 0 16px}.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.card h3{margin:8px 0;color:var(--text);font-size:16px}.card p{margin:0;color:var(--muted);font-size:13px}.tag{display:inline-block;font:700 10px/1.5 ui-monospace,monospace;letter-spacing:.1em;text-transform:uppercase;color:var(--cyan)}.tag.gold{color:var(--gold)}.tag.violet{color:#bca1ff}
+.note{margin-top:18px;padding:16px;border-left:3px solid var(--gold);background:#171717;border-radius:0 9px 9px 0;color:var(--muted)}footer{margin-top:42px;padding-top:20px;border-top:1px solid var(--line);color:var(--muted);font-size:12px}
+@media(max-width:760px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.stats{grid-template-columns:1fr 1fr}.hero{padding-top:20px}}
+@media(max-width:480px){.grid,.stats{grid-template-columns:1fr}.shell{padding:20px 15px 42px}.navlinks{gap:10px}}
+</style>
+</head>
+<body><div class="shell">
+<nav><div class="brand">ANT LEGION UNIVERSE / MONKEYBOT</div><div class="navlinks"><a href="#capabilities">Capabilities</a><a href="#status">Status</a><a href="https://github.com/AntonioRose-design/AccountMaster/blob/main/docs/index.html">AccountMaster</a><a href="https://github.com/monkey1923/monkey-emulator/blob/main/docs/index.html">Emulator</a><a href="https://github.com/AntonioRose-design/monkey-bot">GitHub</a></div></nav>
+<header class="hero"><div class="eyebrow">LOCAL-FIRST FLEET CONTROL · SOLAR GOLD EDITION</div><h1><span class="shine">Run the swarm.</span><br>Keep control.</h1><p>MonkeyBot is the local runtime and fleet-coordination layer for Ant Legion Universe. It connects to supported Android environments, manages queued work, and keeps critical host-side safety checks visible.</p><div class="actions"><a class="action primary" href="https://github.com/AntonioRose-design/monkey-bot">Explore source</a><a class="action" href="MULTIPLAYER_HEARTBEAT_OPERATIONS.md">Heartbeat guide</a><a class="action" href="UNIVERSE_UPGRADE_STATUS.md">Upgrade status</a></div></header>
+<section class="stats"><div class="stat"><b>No fixed cap</b><span>queued selection · bounded host admission</span></div><div class="stat"><b>Adaptive</b><span>active slots admitted by CPU/RAM</span></div><div class="stat"><b>Loopback</b><span>local desktop API boundary</span></div></section>
+<h2 id="capabilities">Runtime pillars</h2><div class="grid">
+<article class="card"><span class="tag gold">Available foundation</span><h3>Resource-aware fleet queue</h3><p>Uncapped product queue size with bounded SQLite validation and live CPU/RAM admission. Selected slots wait safely when the active budget is full.</p></article>
+<article class="card"><span class="tag">Available foundation</span><h3>Heartbeat & watchdog</h3><p>Separate host and Android runtime check-ins, watchdog monitoring and stale-instance reconciliation.</p></article>
+<article class="card"><span class="tag">Available foundation</span><h3>Vision & verified actions</h3><p>Current visual intelligence and action guardrails require evidence before automation proceeds.</p></article>
+<article class="card"><span class="tag violet">In review</span><h3>Universe VPN mesh</h3><p>WireGuard profiles, Linux per-nest namespaces, tunnel DNS, default-drop kill-switch and private QEMU control binding are implemented on a review branch. Live use requires an operator-provisioned peer and privileged Linux host.</p></article>
+<article class="card"><span class="tag violet">In review</span><h3>Remote command relay</h3><p>Token/PIN sessions, outbound WSS host agent, allowlisted controls and bounded thumbnails are implemented in source. No production relay endpoint or enrolled host credentials are deployed.</p></article>
+<article class="card"><span class="tag violet">Roadmap</span><h3>Subscription entitlements</h3><p>No production billing, tier issuer or offline-license service is connected yet.</p></article>
+<article class="card"><span class="tag">Available foundation</span><h3>Deterministic ADB recovery</h3><p>Authenticated loopback reconnect, device-state verification and repair audit. Unauthorized devices require approval; source-code hot-patching remains review-only.</p></article>
+<article class="card"><span class="tag violet">In review</span><h3>Tiered runtime self-repair</h3><p>Audited ADB/Vision/QEMU/JSON playbooks and review-gated AST repair with explicit approval and rollback; no unattended source mutation.</p></article>
+<article class="card"><span class="tag violet">Roadmap</span><h3>Swarm hive-mind</h3><p>Shared map-based dispatch across remote nests is not implemented as a production coordinator.</p></article>
+<article class="card"><span class="tag violet">In review</span><h3>Ghost / CoW runtime</h3><p>Loopback QMP, headless framebuffer captures, linked QCOW2 clones, savevm/loadvm checkpoints and opt-in CPU/RAM pause/resume are under review in Monkey Emulator.</p></article>
+<article class="card"><span class="tag">Available foundation</span><h3>Monkey MultiPlayer command deck</h3><p>Local emulator/ADB discovery, managed-nest Start All Farms and Stop All, 15 FPS Eco Mode, safe window arrangement, Ant Legion source sync and server-side Auto-Manage updates with pre-update snapshots.</p></article>
+<article class="card"><span class="tag violet">In review</span><h3>Unattended Android-x86 first install</h3><p>Android-x86 9.0-r2 kernel/initrd boot with AUTO_INSTALL=0 into one managed 16 GiB QCOW2 as the only writable disk. The ISO is read-only; no host raw disk is exposed. Promotion still requires CI plus a real Android boot and authenticated ADB smoke test.</p></article>
+</div>
+<h2 id="status">Run locally</h2><div class="card"><h3>Windows PowerShell</h3><p><code>py -3.11 -m venv .venv</code><br><code>.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt</code><br><code>.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000</code></p><p style="margin-top:12px">Linux: <code>python3 -m venv .venv && . .venv/bin/activate && pip install -r requirements-dev.txt && uvicorn app.main:app --host 127.0.0.1 --port 8000</code></p></div>
+<div class="note">Security boundary: never expose the local API directly to the public internet. Remote access requires a separately deployed, authenticated relay, a narrow action allowlist and explicit operator verification.</div>
+<footer>ANT LEGION UNIVERSE · Obsidian Glass / Solar Banana Gold / Cyber Violet / Neon Cyan · Status reflects verified repository capabilities, not roadmap promises.</footer>
+</div></body></html>

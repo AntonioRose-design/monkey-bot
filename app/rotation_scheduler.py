@@ -1,4 +1,4 @@
-"""Bounded multi-LDPlayer unattended rotation scheduler for MonkeyBot Desktop."""
+"""Resource-aware multi-LDPlayer rotation scheduler for MonkeyBot Desktop."""
 from __future__ import annotations
 
 import os
@@ -24,6 +24,7 @@ from .runtime_worker import enqueue_due_tasks, start_direct_runtime, stop_direct
 from .automation import safe_execution_rules
 from .watchdog import start_watchdog, stop_watchdog
 from .character_switcher import CharacterSwitcher
+from .resource_capacity import plan_rotation_capacity
 
 
 def _parse_time(value: str | None) -> datetime | None:
@@ -37,7 +38,7 @@ def _parse_time(value: str | None) -> datetime | None:
 
 
 class RotationScheduler:
-    """Run a bounded pool of selected LDPlayer slots, closing each on cooldown."""
+    """Run a resource-admitted pool of selected LDPlayer slots, closing each on cooldown."""
 
     def __init__(self, slot_runner: Callable | None = None):
         self._slot_runner = slot_runner or self._run_slot
@@ -47,6 +48,8 @@ class RotationScheduler:
         self._thread: threading.Thread | None = None
         self._instance_ids: list[str] = []
         self._max_slots = 3
+        self._requested_max_slots = 3
+        self._capacity_plan: dict[str, Any] = {}
         self._slots: dict[str, dict[str, Any]] = {}
         self._active: set[str] = set()
         self._character_completed: dict[str, list[str]] = {}
@@ -60,8 +63,18 @@ class RotationScheduler:
         unique = list(dict.fromkeys(str(value) for value in instance_ids if str(value).strip()))
         if not unique:
             raise ValueError("Select at least one LDPlayer instance for the rotation queue.")
-        if not 1 <= int(max_concurrent_slots) <= 6:
-            raise ValueError("Max Concurrent Slots must be between 1 and 6.")
+        if type(max_concurrent_slots) is not int or max_concurrent_slots < 1:
+            raise ValueError("Requested concurrent slots must be a positive whole number.")
+        try:
+            capacity_plan = plan_rotation_capacity(max_concurrent_slots)
+        except RuntimeError as exc:
+            capacity_plan = {
+                "requested_concurrency": max_concurrent_slots,
+                "effective_concurrency": 0,
+                "limited_by": ["telemetry"],
+                "admitted": False,
+                "error": str(exc),
+            }
         if os.name != "nt" or os.getenv("MONKEY_BOT_DESKTOP", "").strip() != "1":
             raise RuntimeError("Unattended direct ADB rotation is available only in MonkeyBot Desktop on Windows.")
         self._validate_slots(unique)
@@ -69,7 +82,9 @@ class RotationScheduler:
             if self._thread and self._thread.is_alive():
                 raise RuntimeError("A rotation queue is already active. Pause or stop it before starting another.")
             self._instance_ids = unique
-            self._max_slots = int(max_concurrent_slots)
+            self._requested_max_slots = max_concurrent_slots
+            self._capacity_plan = capacity_plan
+            self._max_slots = int(capacity_plan["effective_concurrency"])
             self._slots = {
                 instance_id: {
                     "instance_id": instance_id,
@@ -95,17 +110,22 @@ class RotationScheduler:
             self._thread = threading.Thread(target=self._run, name="monkeybot-rotation", daemon=True)
             self._thread.start()
         record_execution_log(None, "Rotation Scheduler", "SUCCESS",
-                             f"Started unattended rotation for {len(unique)} LDPlayer slot(s), max concurrency {self._max_slots}.")
+                             f"Queued {len(unique)} LDPlayer slot(s); requested concurrency {self._requested_max_slots}, "
+                             f"initial host-admitted concurrency {self._max_slots}.")
         return self.status()
 
     def _validate_slots(self, instance_ids: list[str]) -> None:
-        placeholders = ",".join("?" for _ in instance_ids)
+        # Chunk queries for SQLite builds whose bound-variable limit is 999.
+        rows = []
         with connect() as db:
-            rows = db.execute(
-                f"""SELECT id,name,emulator_engine,emulator_index,console_path
-                    FROM android_instances WHERE id IN ({placeholders})""",
-                instance_ids,
-            ).fetchall()
+            for offset in range(0, len(instance_ids), 500):
+                chunk = instance_ids[offset:offset + 500]
+                placeholders = ",".join("?" for _ in chunk)
+                rows.extend(db.execute(
+                    f"""SELECT id,name,emulator_engine,emulator_index,console_path
+                        FROM android_instances WHERE id IN ({placeholders})""",
+                    chunk,
+                ).fetchall())
         found = {row["id"]: row for row in rows}
         missing = [item for item in instance_ids if item not in found]
         if missing:
@@ -206,6 +226,8 @@ class RotationScheduler:
                 "paused": bool(self._pause_event.is_set()),
                 "paused_instances": sorted(self._paused_slots),
                 "max_concurrent_slots": self._max_slots,
+                "requested_max_concurrent_slots": self._requested_max_slots,
+                "capacity": dict(self._capacity_plan),
                 "selected_count": len(self._instance_ids),
                 "active_count": len(self._active),
                 "cycle": self._cycle,
@@ -229,6 +251,24 @@ class RotationScheduler:
             if state in {"completed", "cooldown", "error", "paused"}:
                 item["finished_at"] = datetime.now(timezone.utc).isoformat()
 
+    def _refresh_capacity(self) -> None:
+        """Refresh admission budget without interrupting guests already running."""
+        try:
+            plan = plan_rotation_capacity(self._requested_max_slots)
+        except (RuntimeError, ValueError) as exc:
+            plan = {
+                "requested_concurrency": self._requested_max_slots,
+                "effective_concurrency": 0,
+                "limited_by": ["telemetry_or_configuration"],
+                "admitted": False,
+                "error": str(exc),
+            }
+        with self._lock:
+            self._capacity_plan = plan
+            self._max_slots = int(plan.get("effective_concurrency") or 0)
+            if plan.get("error"):
+                self._last_error = str(plan["error"])[:500]
+
     def _run(self) -> None:
         try:
             while not self._stop_event.is_set():
@@ -250,7 +290,9 @@ class RotationScheduler:
                             item["queue_position"] = position
                 pending = list(order)
                 futures: dict[Future, tuple[str, int]] = {}
-                with ThreadPoolExecutor(max_workers=self._max_slots, thread_name_prefix="monkeybot-rotation-slot") as pool:
+                # The executor ceiling is the requested limit; submissions are
+                # admitted only up to the continuously refreshed hardware budget.
+                with ThreadPoolExecutor(max_workers=self._requested_max_slots, thread_name_prefix="monkeybot-rotation-slot") as pool:
                     while (pending or futures) and not self._stop_event.is_set():
                         if self._pause_event.is_set():
                             for instance_id, _slot in list(futures.values()):
@@ -261,6 +303,7 @@ class RotationScheduler:
                                 self._stop_event.wait(0.5)
                                 done = set()
                         else:
+                            self._refresh_capacity()
                             while pending and len(futures) < self._max_slots:
                                 instance_id = pending.pop(0)
                                 if self._slot_paused(instance_id):
@@ -276,7 +319,14 @@ class RotationScheduler:
                                 future = pool.submit(self._slot_runner, instance_id, self._stop_event,
                                                      self._pause_event, position, self._set_state)
                                 futures[future] = (instance_id, position)
-                            done, _ = wait(list(futures), timeout=1, return_when=FIRST_COMPLETED)
+                            if futures:
+                                done, _ = wait(list(futures), timeout=1, return_when=FIRST_COMPLETED)
+                            else:
+                                # A zero admission budget is a wait state, not
+                                # permission to overcommit CPU or RAM.
+                                self._slot_wakeup.wait(2)
+                                self._slot_wakeup.clear()
+                                done = set()
                         for future in done:
                             instance_id, _slot = futures.pop(future)
                             with self._lock:

@@ -1,0 +1,106 @@
+from pathlib import Path
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class MonkeyMultiPlayerNativeWindowTests(unittest.TestCase):
+    def test_native_manager_url_and_decorated_platform_backends_are_configured(self):
+        source = (ROOT / "app" / "multiplayer_launcher.py").read_text(encoding="utf-8")
+        self.assertIn('DEFAULT_MANAGER_URL = "http://localhost:8000/?view=multiplayer"', source)
+        self.assertIn('frameless=False', source)
+        self.assertIn('webview.start(gui="edgechromium", debug=False)', source)
+        self.assertIn('from PyQt6.QtWebEngineWidgets import QWebEngineView', source)
+        self.assertIn('window.show()', source)
+        self.assertNotIn("FramelessWindowHint", source)
+
+    def test_portrait_player_launch_path_is_preserved(self):
+        source = (ROOT / "app" / "multiplayer_launcher.py").read_text(encoding="utf-8")
+        self.assertIn('parser.add_argument("--instance-id"', source)
+        self.assertIn("app.start_instance(args.instance_id)", source)
+        self.assertIn('window.protocol("WM_DELETE_WINDOW", self.close)', source)
+
+    def test_auto_setup_opens_the_portrait_player_only_after_runtime_verification(self):
+        page = (ROOT / "app" / "static" / "multiplayer.html").read_text(encoding="utf-8")
+        ready = page.index("if(result.stage==='ready'&&result.runtime_verified&&result.instance_id)")
+        launch = page.index("api/monkey-emulator/open-player", ready)
+        self.assertLess(ready, launch)
+        self.assertIn("Native 540 × 960 portrait player launched.", page)
+
+    def test_open_desktop_manager_endpoint_targets_the_native_web_view(self):
+        source = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+        self.assertIn("@app.post('/api/monkey-emulator/open-multiplayer')", source)
+        route = source.split("@app.post('/api/monkey-emulator/open-multiplayer')", 1)[1].split("@app.post", 1)[0]
+        self.assertIn('[sys.executable, "-m", "app.multiplayer_launcher", "--url", "http://localhost:8000/?view=multiplayer"]', route)
+        self.assertIn("CREATE_NO_WINDOW", route)
+
+    def test_multiplayer_route_serves_the_styled_dedicated_html_document(self):
+        page = (ROOT / "app" / "static" / "multiplayer.html").read_text(encoding="utf-8")
+        source = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+        self.assertIn('@app.get("/", include_in_schema=False)', source)
+        route = source.split('@app.get("/", include_in_schema=False)', 1)[1].split("# Make packaged assets", 1)[0]
+        self.assertIn('request.query_params.get("view"', route)
+        self.assertIn('static_root / "multiplayer.html"', route)
+        self.assertIn("--shadow:0 24px 70px rgba(0,0,0,.38)", page)
+        self.assertIn("<style>", page)
+        self.assertIn("#8b5cf6", page)
+        self.assertIn("#06b6d4", page)
+
+    def test_multiplayer_page_uses_guest_auth_and_cyber_violet_cyan_theme(self):
+        page = (ROOT / "app" / "static" / "multiplayer.html").read_text(encoding="utf-8")
+        for value in ("#8b5cf6", "#06b6d4", "api/auth/guest", "api/monkey-emulator/instances",
+                      "api/monkey-emulator/open-player", "api/monkey-emulator/auto-provision-all"):
+            self.assertIn(value, page)
+
+    def test_multi_player_deck_supports_host_discovery_safe_batching_and_auto_manage(self):
+        page = (ROOT / "app" / "static" / "multiplayer.html").read_text(encoding="utf-8")
+        for value in (
+            "Discover &amp; Link Host Emulators",
+            "Start All Farms",
+            "Stop All",
+            "Eco Mode (15 FPS)",
+            "Auto-Arrange Windows",
+            "Auto-Manage Nests",
+            "api/instances/discover",
+            "api/instances",
+            "api/monkey-emulator/instance/'+encodeURIComponent(item.id)+'/settings",
+            "auto_update_enabled:enabled",
+        ):
+            self.assertIn(value, page)
+        self.assertIn("Math.min(2,targets.length)", page)
+        self.assertIn("showGlassDialog({title:'Stop all managed farms'", page)
+        self.assertIn("showGlassDialog({title:'Start all eligible farms'", page)
+        self.assertIn('id="glassDialog"', page)
+        self.assertNotIn("window.confirm(", page)
+        self.assertNotIn("window.prompt(", page)
+        self.assertIn("external emulators are never batch-started or stopped here", page)
+        self.assertIn("api/monkey-emulator/start", page)
+        self.assertIn("api/monkey-emulator/stop", page)
+
+    def test_auto_arrange_targets_only_native_monkey_emulator_portrait_windows(self):
+        source = (ROOT / "app" / "window_arranger.py").read_text(encoding="utf-8")
+        self.assertIn('WINDOW_TITLE_PREFIX = "Monkey Emulator"', source)
+        self.assertIn("SetWindowPos", source)
+        self.assertIn("wmctrl", source)
+        self.assertIn("xdotool", source)
+        api = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+        self.assertIn("@app.post('/api/monkey-emulator/arrange-windows')", api)
+        self.assertIn("return arrange_windows()", api)
+        page = (ROOT / "app" / "static" / "multiplayer.html").read_text(encoding="utf-8")
+        self.assertIn("Auto-Arrange Windows", page)
+        self.assertIn("api/monkey-emulator/arrange-windows", page)
+
+    def test_windows_and_linux_installers_already_register_the_manager_shortcut(self):
+        windows = (ROOT / "install_windows.ps1").read_text(encoding="utf-8")
+        linux = (ROOT / "install_linux.sh").read_text(encoding="utf-8")
+        self.assertIn("@{ Name = 'Monkey MultiPlayer'", windows)
+        self.assertIn("$app.Name + '.lnk'", windows)
+        self.assertIn("$shortcut.IconLocation", windows)
+        self.assertIn("app.multiplayer_launcher", windows)
+        self.assertIn("monkey-multiplayer.desktop", linux)
+        self.assertIn("app.multiplayer_launcher", linux)
+
+
+if __name__ == "__main__":
+    unittest.main()

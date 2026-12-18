@@ -1,9 +1,17 @@
 name: Tests
 
 on:
+  # PR branches are validated by pull_request only. Restrict push validation
+  # to main so a PR push does not start a second competing run in the same
+  # concurrency group and cancel its Windows/Ubuntu jobs.
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
+
+concurrency:
+  group: monkeybot-tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   unittest:
@@ -19,13 +27,13 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements-dev.txt
-      - name: Check installer shell syntax
+      - name: Check installer and Python source syntax
         run: |
           bash -n scripts/install_heartbeat_service.sh
-          bash -n scripts/install_termux_runtime.sh
           bash -n install_linux.sh
           bash -n Create-MonkeyBot-Desktop.sh
-          python -m py_compile app/linux_desktop_launcher.py
+          python -m py_compile app/linux_desktop_launcher.py app/multiplayer_launcher.py
+          python -m compileall -q app scripts tests
       - name: Set up Node.js for dashboard syntax checks
         uses: actions/setup-node@v4
         with:
@@ -36,17 +44,28 @@ jobs:
           from pathlib import Path
           import re
 
-          html = Path("app/static/index.html").read_text(encoding="utf-8")
-          scripts = re.findall(
-              r"<script[^>]*>(.*?)</script>",
-              html,
-              flags=re.IGNORECASE | re.DOTALL,
-          )
-          if len(scripts) != 1:
-              raise SystemExit(f"Expected exactly one inline script, found {len(scripts)}")
-          Path("/tmp/monkey-dashboard.js").write_text(scripts[0], encoding="utf-8")
+          for page, output in (
+              ("app/static/index.html", "/tmp/monkey-dashboard.js"),
+              ("app/static/multiplayer.html", "/tmp/monkey-multiplayer.js"),
+          ):
+              html = Path(page).read_text(encoding="utf-8")
+              scripts = re.findall(
+                  r"<script[^>]*>(.*?)</script>",
+                  html,
+                  flags=re.IGNORECASE | re.DOTALL,
+              )
+              if len(scripts) != 1:
+                  raise SystemExit(
+                      f"{page}: expected exactly one inline script, found {len(scripts)}"
+                  )
+              Path(output).write_text(scripts[0], encoding="utf-8")
           PY
           node --check /tmp/monkey-dashboard.js
+          node --check /tmp/monkey-multiplayer.js
+      - name: Install Playwright browser test dependency
+        run: python -m pip install playwright==1.66.0
+      - name: Install Playwright Chromium
+        run: python -m playwright install --with-deps chromium
       - name: Test harvest gallery change detection
         run: node --test tests/test_dashboard_gallery.mjs
       - name: Run test suite
@@ -72,4 +91,7 @@ jobs:
       - name: Test harvest gallery change detection
         run: node --test tests/test_dashboard_gallery.mjs
       - name: Run test suite on Windows
+        # unittest writes progress to stderr; Bash avoids PowerShell treating
+        # that successful native-process output as a terminating error.
+        shell: bash
         run: python -m unittest discover -s tests -v

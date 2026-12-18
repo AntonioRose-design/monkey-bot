@@ -475,11 +475,11 @@ class DirectRuntimeSafetyTests(unittest.TestCase):
         self.assertIsNone(routine_action_plan("arena", {}, "Arena"))
         self.assertIsNone(routine_action_plan("daily_quest", {}, "Daily Quest"))
 
-    def test_rotation_rejects_concurrency_outside_one_to_six(self):
+    def test_rotation_rejects_non_positive_concurrency(self):
         scheduler = RotationScheduler(slot_runner=lambda *_args: {"state": "completed"})
-        for invalid in (0, 7, -1):
+        for invalid in (0, -1, True):
             with self.subTest(invalid=invalid):
-                with self.assertRaisesRegex(ValueError, "between 1 and 6"):
+                with self.assertRaisesRegex(ValueError, "positive whole number"):
                     scheduler.start(["slot"], invalid)
 
     def test_rotation_pool_never_exceeds_configured_concurrency(self):
@@ -512,7 +512,20 @@ class DirectRuntimeSafetyTests(unittest.TestCase):
         scheduler._prioritized_order = lambda: list(ids)
         scheduler._seconds_until_next_due = lambda: 0
         scheduler._thread = threading.Thread(target=scheduler._run, daemon=True)
-        with patch("app.rotation_scheduler.record_execution_log"):
+        capacity = {
+            "requested_concurrency": 3,
+            "effective_concurrency": 3,
+            "logical_cpus": 16,
+            "available_memory_mb": 32768,
+            "reserved_memory_mb": 2048,
+            "estimated_memory_per_slot_mb": 1536,
+            "cpu_divisor": 2,
+            "cpu_capacity": 8,
+            "memory_capacity": 20,
+            "limited_by": [],
+            "admitted": True,
+        }
+        with patch("app.rotation_scheduler.plan_rotation_capacity", return_value=capacity), patch("app.rotation_scheduler.record_execution_log"):
             scheduler._thread.start()
 
             first_wave = [entered.get(timeout=2) for _ in range(3)]

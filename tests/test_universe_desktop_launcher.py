@@ -1,0 +1,101 @@
+import unittest
+from pathlib import Path
+
+from app.universe_desktop_launcher import (
+    TITLE, UNIVERSE_URL, HOST, PORT, HEALTH_URL, SPLASH_HTML, ICON_PNG,
+)
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class UniverseDesktopLauncherTests(unittest.TestCase):
+    def test_launcher_targets_the_accountmaster_universe_portal_and_local_bridge(self):
+        self.assertEqual(TITLE, "Ant Legion Universe")
+        self.assertEqual(HOST, "127.0.0.1")
+        self.assertEqual(PORT, 8000)
+        self.assertEqual(HEALTH_URL, "http://127.0.0.1:8000/api/health")
+        self.assertTrue(UNIVERSE_URL.startswith("https://"))
+
+    def test_splash_contains_all_requested_branding_and_live_startup_steps(self):
+        for phrase in (
+            "ANT LEGION UNIVERSE",
+            "ALL UNIVERSES • ONE LEGION",
+            "CO-FOUNDERS BEARD / MONKEY PRESENT",
+            "CO-FOUNDERS BEARD / MONKEY PRESENT",
+            "Initializing Local Execution Engine...",
+            "Connecting Universe Bridge (localhost:8000)...",
+            "Loading Ant Legion Universe...",
+            "window.setProgress",
+            "0%",
+        ):
+            self.assertIn(phrase, SPLASH_HTML)
+
+    def test_splash_has_no_crown_and_uses_founder_credit_above_title(self):
+        self.assertNotIn("♛", SPLASH_HTML)
+        self.assertNotIn('class="crest"', SPLASH_HTML)
+        self.assertIn("CO-FOUNDERS BEARD / MONKEY PRESENT", SPLASH_HTML)
+        launcher = (ROOT / "app" / "universe_desktop_launcher.py").read_text(encoding="utf-8")
+        self.assertIn("PORTAL AVAILABLE — LOCAL ENGINE STARTING", launcher)
+        self.assertIn("2.4 - (time.monotonic() - start)", launcher)
+        self.assertIn("elapsed >= 2.4", launcher)
+
+    def test_icon_is_generated_by_installer_and_native_window_uses_it(self):
+        self.assertEqual(ICON_PNG, ROOT / "assets" / "icons" / "ant_legion_universe.png")
+        generator = (ROOT / "scripts" / "generate_universe_icons.py").read_text(encoding="utf-8")
+        self.assertIn('"ant_legion_universe": universe_icon()', generator)
+        self.assertIn('"monkeybot_desktop": monkeybot_icon()', generator)
+        self.assertIn('"monkey_multiplayer": multiplayer_icon()', generator)
+        self.assertIn('"monkey_emulator": emulator_icon()', generator)
+        self.assertIn('png = OUT / f"{name}.png"', generator)
+        self.assertIn('ico = OUT / f"{name}.ico"', generator)
+        self.assertIn('sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (256, 256)]', generator)
+        launcher = (ROOT / "app" / "universe_desktop_launcher.py").read_text(encoding="utf-8")
+        self.assertIn("_apply_windows_window_icon(ROOT / \"assets\" / \"icons\" / \"ant_legion_universe.ico\")", launcher)
+        self.assertIn("QIcon(str(ICON_PNG))", launcher)
+
+    def test_universe_local_engine_process_does_not_flash_a_windows_console(self):
+        launcher = (ROOT / "app" / "universe_desktop_launcher.py").read_text(encoding="utf-8")
+        self.assertIn('"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)', launcher)
+        vendor = (ROOT / "app" / "vendor" / "monkey_emulator" / "engine" / "bootstrap.py").read_text(encoding="utf-8")
+        self.assertIn("def _run_hidden(", vendor)
+        self.assertIn("def _popen_hidden(", vendor)
+        self.assertIn('"CREATE_NO_WINDOW"', vendor)
+
+    def test_windows_and_linux_native_backends_are_explicit(self):
+        launcher = (ROOT / "app" / "universe_desktop_launcher.py").read_text(encoding="utf-8")
+        self.assertIn("import webview", launcher)
+        self.assertIn("from PyQt6.QtWebEngineWidgets import QWebEngineView", launcher)
+        self.assertIn("return _run_windows() if os.name == \"nt\" else _run_linux()", launcher)
+
+    def test_all_universe_windows_keep_native_os_title_bar_controls(self):
+        launcher = (ROOT / "app" / "universe_desktop_launcher.py").read_text(encoding="utf-8")
+        self.assertIn("frameless=False", launcher)
+        self.assertNotIn("FramelessWindowHint", launcher)
+        self.assertNotIn("easy_drag=True", launcher)
+
+    def test_existing_local_execution_engine_is_reused_instead_of_double_binding_port(self):
+        launcher = (ROOT / "app" / "universe_desktop_launcher.py").read_text(encoding="utf-8")
+        self.assertIn("engine_already_running = _health_ready(timeout=0.15)", launcher)
+        self.assertIn("if not engine_already_running:", launcher)
+        self.assertIn("Reuse that engine rather than binding port 8000 twice", launcher)
+
+    def test_linux_and_windows_installers_register_the_universe_app(self):
+        linux = (ROOT / "Create-Ant-Legion-Universe-Desktop.sh").read_text(encoding="utf-8")
+        windows = (ROOT / "install_windows.ps1").read_text(encoding="utf-8")
+        self.assertIn("ant-legion-universe.desktop", linux)
+        self.assertIn("ant-legion-universe.desktop", linux)
+        self.assertIn("@{ Name = 'Ant Legion Universe'", windows)
+        self.assertIn("$app.Name + '.lnk'", windows)
+        self.assertIn("$shortcut.IconLocation", windows)
+        self.assertIn("app.universe_desktop_launcher", linux + windows)
+
+    def test_api_route_is_present_and_origin_limited(self):
+        api = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+        self.assertIn("@app.post('/api/universe/launch-desktop')", api)
+        self.assertIn("trusted HTTPS Pages portal", api)
+        self.assertIn("'/api/universe/launch-desktop'", api)
+
+
+if __name__ == "__main__":
+    unittest.main()

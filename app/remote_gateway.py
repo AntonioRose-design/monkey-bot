@@ -1,0 +1,799 @@
+"""Authenticated outbound WebSocket relay for remote fleet operations.
+
+This module is both the relay-side FastAPI router and the host-side outbound
+agent. The host agent opens WSS to a separately reachable relay; no inbound
+router port is opened on the operator's PC. Commands are a strict allowlist
+and are validated again on the host before execution.
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import time
+from collections import defaultdict
+from typing import Any, Awaitable, Callable
+from urllib.parse import urlparse
+
+from fastapi import APIRouter, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import JSONResponse
+
+
+router = APIRouter(tags=["remote-gateway"])
+_HOST_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_INSTANCE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$")
+_COMMANDS = {"start_all", "stop_all", "restart_frozen_nests"}
+_MAX_MESSAGE_BYTES = 256 * 1024
+_MAX_THUMBNAIL_BYTES = 96 * 1024
+_SESSION_TTL_SECONDS = 15 * 60
+_PIN_ITERATIONS = 310_000
+_LOGIN_ATTEMPTS: dict[str, list[float]] = defaultdict(list)
+_LOGIN_RATE_LOCK = asyncio.Lock()
+_LOGIN_FAILURE_LIMIT = 5
+_LOGIN_WINDOW_SECONDS = 300
+
+
+def _b64url(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def _unb64url(value: str) -> bytes:
+    return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+
+
+def _constant_equal(left: str, right: str) -> bool:
+    return hmac.compare_digest(str(left).encode("utf-8"), str(right).encode("utf-8"))
+
+
+def _derive_pin(pin: str, salt: str) -> str:
+    if not isinstance(pin, str) or not re.fullmatch(r"[0-9]{6,12}", pin):
+        raise ValueError("The remote access PIN must contain 6–12 digits.")
+    try:
+        salt_bytes = base64.b64decode(salt, validate=True)
+    except (ValueError, base64.binascii.Error) as exc:
+        raise ValueError("Remote PIN salt is not valid base64.") from exc
+    if len(salt_bytes) < 16:
+        raise ValueError("Remote PIN salt must contain at least 16 random bytes.")
+    digest = hashlib.pbkdf2_hmac("sha256", pin.encode("utf-8"), salt_bytes, _PIN_ITERATIONS)
+    return digest.hex()
+
+
+def make_pin_hash(pin: str, salt: str) -> str:
+    """Provisioning helper; store only the returned PBKDF2 digest in secrets."""
+    return _derive_pin(pin, salt)
+
+
+def _session_secret() -> bytes:
+    value = os.getenv("MONKEY_BOT_REMOTE_SESSION_SECRET", "")
+    if len(value) < 32:
+        raise RuntimeError("MONKEY_BOT_REMOTE_SESSION_SECRET must be at least 32 characters.")
+    return value.encode("utf-8")
+
+
+def _issue_session(subject: str) -> str:
+    now = int(time.time())
+    payload = {"sub": subject, "scope": "remote:operator", "iat": now, "exp": now + _SESSION_TTL_SECONDS}
+    encoded = _b64url(json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8"))
+    signature = hmac.new(_session_secret(), encoded.encode("ascii"), hashlib.sha256).digest()
+    return encoded + "." + _b64url(signature)
+
+
+def verify_session(token: str) -> dict[str, Any] | None:
+    try:
+        encoded, signature = str(token).split(".", 1)
+        expected = hmac.new(_session_secret(), encoded.encode("ascii"), hashlib.sha256).digest()
+        if not hmac.compare_digest(expected, _unb64url(signature)):
+            return None
+        payload = json.loads(_unb64url(encoded).decode("utf-8"))
+        if payload.get("scope") != "remote:operator" or int(payload.get("exp", 0)) <= int(time.time()):
+            return None
+        if not isinstance(payload.get("sub"), str) or not payload["sub"]:
+            return None
+        return payload
+    except (ValueError, TypeError, KeyError, json.JSONDecodeError, RuntimeError):
+        return None
+
+
+def _verify_operator_credentials(token: str, pin: str) -> bool:
+    configured_token = os.getenv("MONKEY_BOT_REMOTE_OPERATOR_TOKEN", "")
+    salt = os.getenv("MONKEY_BOT_REMOTE_PIN_SALT", "")
+    pin_hash = os.getenv("MONKEY_BOT_REMOTE_PIN_HASH", "")
+    if len(configured_token) < 32 or not _constant_equal(token, configured_token):
+        return False
+    try:
+        supplied = _derive_pin(pin, salt)
+    except ValueError:
+        return False
+    return _constant_equal(supplied, pin_hash)
+
+
+def _host_tokens() -> dict[str, str]:
+    try:
+        value = json.loads(os.getenv("MONKEY_BOT_REMOTE_HOST_TOKENS", "{}"))
+    except json.JSONDecodeError:
+        return {}
+    if not isinstance(value, dict):
+        return {}
+    return {
+        str(host_id): str(token)
+        for host_id, token in value.items()
+        if _HOST_ID.fullmatch(str(host_id)) and isinstance(token, str) and len(token) >= 32
+    }
+
+
+async def issue_operator_session(request: Request):
+    client_ip = str(getattr(getattr(request, 'client', None), 'host', '') or 'unknown')[:80]
+    now = time.monotonic()
+    async with _LOGIN_RATE_LOCK:
+        recent = [stamp for stamp in _LOGIN_ATTEMPTS.get(client_ip, []) if now - stamp < _LOGIN_WINDOW_SECONDS]
+        if len(recent) >= _LOGIN_FAILURE_LIMIT:
+            _LOGIN_ATTEMPTS[client_ip] = recent
+            return JSONResponse({'error': 'Remote authentication is temporarily rate-limited.'}, status_code=429)
+        _LOGIN_ATTEMPTS[client_ip] = recent
+    try:
+        payload = await request.json()
+    except Exception:
+        return JSONResponse({"error": "Expected a JSON login body."}, status_code=400)
+    if not isinstance(payload, dict):
+        return JSONResponse({"error": "Expected a JSON login body."}, status_code=400)
+    token, pin = payload.get("token"), payload.get("pin")
+    if not isinstance(token, str) or not isinstance(pin, str):
+        return JSONResponse({"error": "Token and PIN are required."}, status_code=400)
+    if not _verify_operator_credentials(token, pin):
+        # Keep credential failure messages identical to avoid account discovery.
+        async with _LOGIN_RATE_LOCK:
+            _LOGIN_ATTEMPTS.setdefault(client_ip, []).append(time.monotonic())
+        return JSONResponse({"error": "Remote authentication failed."}, status_code=401)
+    async with _LOGIN_RATE_LOCK:
+        _LOGIN_ATTEMPTS.pop(client_ip, None)
+    try:
+        session = _issue_session("operator")
+    except RuntimeError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=503)
+    return JSONResponse({"access_token": session, "token_type": "bearer",
+                         "expires_in": _SESSION_TTL_SECONDS,
+                         "hosts": sorted(_host_tokens().keys())})
+
+
+router.add_api_route("/api/remote/session", issue_operator_session, methods=["POST"])
+
+
+class RemoteGatewayHub:
+    """Single-process relay registry. Use one sticky relay instance per host group."""
+
+    def __init__(self):
+        self._hosts: dict[str, WebSocket] = {}
+        self._viewers: dict[str, set[WebSocket]] = defaultdict(set)
+        self._lock = asyncio.Lock()
+
+    async def attach_host(self, host_id: str, websocket: WebSocket) -> None:
+        async with self._lock:
+            old = self._hosts.get(host_id)
+            self._hosts[host_id] = websocket
+        if old is not None and old is not websocket:
+            try:
+                await old.close(code=1012, reason="Host agent reconnected.")
+            except Exception:
+                pass
+
+    async def detach_host(self, host_id: str, websocket: WebSocket) -> None:
+        async with self._lock:
+            if self._hosts.get(host_id) is websocket:
+                self._hosts.pop(host_id, None)
+            viewers = list(self._viewers.get(host_id, set()))
+        for viewer in viewers:
+            try:
+                await viewer.send_json({"type": "host_status", "online": False})
+            except Exception:
+                pass
+
+    async def attach_viewer(self, host_id: str, websocket: WebSocket) -> bool:
+        async with self._lock:
+            self._viewers[host_id].add(websocket)
+            host = self._hosts.get(host_id)
+        await websocket.send_json({"type": "host_status", "online": host is not None})
+        return host is not None
+
+    async def detach_viewer(self, host_id: str, websocket: WebSocket) -> None:
+        async with self._lock:
+            viewers = self._viewers.get(host_id)
+            if viewers:
+                viewers.discard(websocket)
+                if not viewers:
+                    self._viewers.pop(host_id, None)
+
+    async def from_host(self, host_id: str, payload: dict[str, Any]) -> None:
+        kind = payload.get("type")
+        if kind == "thumbnail":
+            instance_id = str(payload.get("instance_id") or "")
+            mime = payload.get("mime")
+            image_data = payload.get("data")
+            if not _INSTANCE_ID.fullmatch(instance_id) or mime not in {"image/jpeg", "image/webp"}:
+                raise ValueError("Invalid thumbnail metadata.")
+            if not isinstance(image_data, str) or len(image_data) > _MAX_THUMBNAIL_BYTES * 2:
+                raise ValueError("Thumbnail payload is too large.")
+            try:
+                decoded = base64.b64decode(image_data, validate=True)
+            except (ValueError, base64.binascii.Error) as exc:
+                raise ValueError("Thumbnail must contain base64 image bytes.") from exc
+            if not decoded or len(decoded) > _MAX_THUMBNAIL_BYTES:
+                raise ValueError("Thumbnail payload is too large.")
+        elif kind == "fleet":
+            if not isinstance(payload.get("instances"), list) or len(payload["instances"]) > 2000:
+                raise ValueError("Fleet snapshot is malformed or exceeds 2,000 instances.")
+        elif kind == "command_result":
+            if payload.get("command") not in _COMMANDS:
+                raise ValueError("Unknown remote command result.")
+        elif kind != "heartbeat":
+            raise ValueError("Unsupported host message type.")
+
+        async with self._lock:
+            viewers = list(self._viewers.get(host_id, set()))
+        message = json.dumps(payload, separators=(",", ":"))
+        for viewer in viewers:
+            try:
+                await viewer.send_text(message)
+            except Exception:
+                await self.detach_viewer(host_id, viewer)
+
+    async def to_host(self, host_id: str, payload: dict[str, Any]) -> bool:
+        command = payload.get("command")
+        if command not in _COMMANDS:
+            raise ValueError("Remote command is not allowlisted.")
+        async with self._lock:
+            host = self._hosts.get(host_id)
+        if host is None:
+            return False
+        await host.send_json({"type": "command", "command": command,
+                              "request_id": secrets.token_urlsafe(12)})
+        return True
+
+
+hub = RemoteGatewayHub()
+
+
+def public_relay_status() -> dict[str, Any]:
+    """Expose relay readiness without returning URLs, host IDs or secret material."""
+    enabled = os.getenv("MONKEY_BOT_REMOTE_AGENT_ENABLED", "").strip().lower() in {"1", "true", "yes"}
+    relay_url = os.getenv("MONKEY_BOT_REMOTE_GATEWAY_URL", "").strip()
+    host_id = os.getenv("MONKEY_BOT_REMOTE_HOST_ID", "").strip()
+    host_token = os.getenv("MONKEY_BOT_REMOTE_HOST_TOKEN", "").strip()
+    operator_token = os.getenv("MONKEY_BOT_REMOTE_OPERATOR_TOKEN", "").strip()
+    operator_pin_hash = os.getenv("MONKEY_BOT_REMOTE_PIN_HASH", "").strip()
+    host_tokens = _host_tokens()
+    return {
+        "enabled": enabled,
+        "configured": bool(enabled and relay_url and host_id and len(host_token) >= 32),
+        "relay_url_configured": bool(relay_url),
+        "host_id_configured": bool(host_id),
+        "host_token_configured": len(host_token) >= 32,
+        "operator_login_configured": len(operator_token) >= 32 and bool(operator_pin_hash),
+        "configured_hosts": len(host_tokens),
+        "connected_hosts": len(hub._hosts),
+        "transport": "WSS outbound",
+        "deployment_note": "A reachable HTTPS/WSS relay and separately provisioned host/operator credentials are required."
+    }
+
+
+router.add_api_route("/api/remote/status", public_relay_status, methods=["GET"])
+
+
+def _host_authenticated(host_id: str, token: str) -> bool:
+    expected = _host_tokens().get(host_id)
+    return bool(expected and _constant_equal(token, expected))
+
+
+async def _first_message(websocket: WebSocket, timeout: float = 5.0) -> dict[str, Any]:
+    raw = await asyncio.wait_for(websocket.receive_text(), timeout=timeout)
+    if len(raw.encode("utf-8")) > _MAX_MESSAGE_BYTES:
+        raise ValueError("Remote handshake message is too large.")
+    payload = json.loads(raw)
+    if not isinstance(payload, dict):
+        raise ValueError("Remote handshake must be an object.")
+    return payload
+
+
+@router.websocket("/ws/remote/host")
+async def remote_host_socket(websocket: WebSocket):
+    await websocket.accept()
+    host_id = ""
+    try:
+        auth = await _first_message(websocket)
+        host_id = str(auth.get("host_id") or "")
+        if auth.get("type") != "authenticate" or not _HOST_ID.fullmatch(host_id) or not _host_authenticated(host_id, str(auth.get("token") or "")):
+            await websocket.close(code=4401, reason="Host authentication failed.")
+            return
+        await hub.attach_host(host_id, websocket)
+        await websocket.send_json({"type": "authenticated", "host_id": host_id})
+        while True:
+            raw = await websocket.receive_text()
+            if len(raw.encode("utf-8")) > _MAX_MESSAGE_BYTES:
+                await websocket.close(code=4400, reason="Message too large.")
+                return
+            payload = json.loads(raw)
+            if not isinstance(payload, dict):
+                raise ValueError("Host message must be an object.")
+            await hub.from_host(host_id, payload)
+    except WebSocketDisconnect:
+        pass
+    except (asyncio.TimeoutError, ValueError, json.JSONDecodeError):
+        try:
+            await websocket.close(code=4400, reason="Invalid remote host message.")
+        except Exception:
+            pass
+    finally:
+        if host_id:
+            await hub.detach_host(host_id, websocket)
+
+
+async def _close_at_session_expiry(websocket: WebSocket, expires_at: int) -> None:
+    await asyncio.sleep(max(0, float(expires_at) - time.time()))
+    try:
+        await websocket.close(code=4401, reason="Operator session expired.")
+    except Exception:
+        pass
+
+
+@router.websocket("/ws/remote/operator/{host_id}")
+async def remote_operator_socket(websocket: WebSocket, host_id: str):
+    await websocket.accept()
+    attached = False
+    expiry_task: asyncio.Task | None = None
+    command_times: list[float] = []
+    try:
+        if not _HOST_ID.fullmatch(host_id):
+            await websocket.close(code=4400, reason="Invalid host ID.")
+            return
+        auth = await _first_message(websocket)
+        session = verify_session(str(auth.get("access_token") or ""))
+        if auth.get("type") != "authenticate" or not session:
+            await websocket.close(code=4401, reason="Operator session expired.")
+            return
+        attached = await hub.attach_viewer(host_id, websocket)
+        expiry_task = asyncio.create_task(
+            _close_at_session_expiry(websocket, int(session.get("exp", 0)))
+        )
+        while True:
+            raw = await websocket.receive_text()
+            if len(raw.encode("utf-8")) > 4096:
+                await websocket.close(code=4400, reason="Command message too large.")
+                return
+            payload = json.loads(raw)
+            session = verify_session(str(auth.get('access_token') or ''))
+            if not session or int(session.get('exp', 0)) <= int(time.time()):
+                await websocket.close(code=4401, reason='Operator session expired.')
+                return
+            if not isinstance(payload, dict) or payload.get("type") != "command":
+                raise ValueError("Only remote fleet commands are accepted.")
+            current = time.monotonic()
+            command_times = [stamp for stamp in command_times if current - stamp < 10.0]
+            if len(command_times) >= 12:
+                await websocket.close(code=4429, reason="Remote command rate limit exceeded.")
+                return
+            command_times.append(current)
+            queued = await hub.to_host(host_id, payload)
+            await websocket.send_json({"type": "command_ack", "command": payload.get("command"),
+                                       "queued": queued})
+    except WebSocketDisconnect:
+        pass
+    except (asyncio.TimeoutError, ValueError, json.JSONDecodeError):
+        try:
+            await websocket.close(code=4400, reason="Invalid remote operator message.")
+        except Exception:
+            pass
+    finally:
+        if expiry_task is not None:
+            expiry_task.cancel()
+            try:
+                await expiry_task
+            except asyncio.CancelledError:
+                pass
+        if attached:
+            await hub.detach_viewer(host_id, websocket)
+
+
+class RemoteGatewayAgent:
+    """Outbound WSS agent running beside the local MonkeyBot host API."""
+
+    def __init__(
+        self, relay_url: str, host_id: str, host_token: str,
+        command_handler: Callable[[str], Awaitable[dict[str, Any]] | dict[str, Any]],
+        fleet_supplier: Callable[[], list[dict[str, Any]]],
+        thumbnail_supplier: Callable[[], list[dict[str, Any]]] | None = None,
+        *, snapshot_interval: float = 5.0, thumbnail_interval: float = 10.0,
+    ):
+        parsed = urlparse(relay_url)
+        if parsed.scheme != "wss" or not parsed.netloc or parsed.username or parsed.password:
+            raise ValueError("Remote relay URL must be a credential-free wss:// URL.")
+        if not _HOST_ID.fullmatch(str(host_id)) or len(host_token) < 32:
+            raise ValueError("A valid host ID and 32-character host token are required.")
+        if not 1 <= snapshot_interval <= 60 or not 2 <= thumbnail_interval <= 120:
+            raise ValueError("Remote relay intervals are outside the supported range.")
+        self.relay_url = relay_url.rstrip("/") + "/ws/remote/host"
+        self.host_id = host_id
+        self.host_token = host_token
+        self.command_handler = command_handler
+        self.fleet_supplier = fleet_supplier
+        self.thumbnail_supplier = thumbnail_supplier or (lambda: [])
+        self.snapshot_interval = snapshot_interval
+        self.thumbnail_interval = thumbnail_interval
+        self._stop = asyncio.Event()
+
+    async def _send_periodic(self, websocket) -> None:
+        next_snapshot = 0.0
+        next_thumbnail = 0.0
+        while not self._stop.is_set():
+            now = time.monotonic()
+            if now >= next_snapshot:
+                instances = self.fleet_supplier()
+                if not isinstance(instances, list):
+                    instances = []
+                await websocket.send(json.dumps({"type": "fleet", "instances": instances[:2000]}, separators=(",", ":")))
+                next_snapshot = now + self.snapshot_interval
+            if now >= next_thumbnail:
+                for item in self.thumbnail_supplier()[:24]:
+                    if isinstance(item, dict):
+                        payload = {"type": "thumbnail", **item}
+                        encoded = json.dumps(payload, separators=(",", ":"))
+                        if len(encoded.encode("utf-8")) <= _MAX_MESSAGE_BYTES:
+                            await websocket.send(encoded)
+                next_thumbnail = now + self.thumbnail_interval
+            await asyncio.sleep(0.5)
+
+    async def run_once(self) -> None:
+        try:
+            from websockets.asyncio.client import connect
+        except ImportError:
+            try:
+                from websockets import connect
+            except ImportError as exc:
+                raise RuntimeError("Install uvicorn[standard] or the websockets package to use the remote relay agent.") from exc
+        async with connect(self.relay_url, max_size=_MAX_MESSAGE_BYTES, ping_interval=20, ping_timeout=20) as websocket:
+            await websocket.send(json.dumps({"type": "authenticate", "host_id": self.host_id,
+                                             "token": self.host_token}))
+            reply = json.loads(await asyncio.wait_for(websocket.recv(), timeout=8))
+            if reply.get("type") != "authenticated":
+                raise RuntimeError("Remote relay did not authenticate this host.")
+            sender = asyncio.create_task(self._send_periodic(websocket))
+            try:
+                while not self._stop.is_set():
+                    try:
+                        raw = await asyncio.wait_for(websocket.recv(), timeout=2.0)
+                    except asyncio.TimeoutError:
+                        continue
+                    if len(str(raw).encode("utf-8")) > _MAX_MESSAGE_BYTES:
+                        continue
+                    payload = json.loads(raw)
+                    if not isinstance(payload, dict) or payload.get("type") != "command":
+                        continue
+                    command = payload.get("command")
+                    if command not in _COMMANDS:
+                        continue
+                    try:
+                        result = self.command_handler(command)
+                        if asyncio.iscoroutine(result):
+                            result = await result
+                        safe_result = result if isinstance(result, dict) else {"success": bool(result)}
+                    except Exception as exc:
+                        safe_result = {"success": False, "error": type(exc).__name__}
+                    await websocket.send(json.dumps({
+                        "type": "command_result", "command": command,
+                        "request_id": str(payload.get("request_id") or "")[:64],
+                        "result": safe_result,
+                    }, separators=(",", ":")))
+            finally:
+                sender.cancel()
+                try:
+                    await sender
+                except asyncio.CancelledError:
+                    pass
+
+    async def run_forever(self, *, stop_event: asyncio.Event | None = None) -> None:
+        """Reconnect with bounded exponential backoff; no inbound host port is opened."""
+        stopped = stop_event or self._stop
+        delay = 1.0
+        while not stopped.is_set():
+            run_task = asyncio.create_task(self.run_once())
+            stop_task = asyncio.create_task(stopped.wait())
+            done, pending = await asyncio.wait(
+                {run_task, stop_task}, return_when=asyncio.FIRST_COMPLETED
+            )
+            if stop_task in done:
+                run_task.cancel()
+                try:
+                    await run_task
+                except asyncio.CancelledError:
+                    pass
+                break
+            stop_task.cancel()
+            try:
+                await run_task
+                delay = 1.0
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                try:
+                    await asyncio.wait_for(stopped.wait(), timeout=delay)
+                except asyncio.TimeoutError:
+                    pass
+                delay = min(60.0, delay * 2.0)
+
+    def stop(self) -> None:
+        self._stop.set()
+
+
+def default_fleet_snapshot() -> list[dict[str, Any]]:
+    """Return small, non-secret fleet metadata for remote dashboards."""
+    from .fleet_command import fleet_status
+    data = fleet_status()
+    allowed = (
+        "instance_id", "name", "status", "health", "current_task",
+        "last_seen_at", "runtime_seen_at", "network_healthy", "adb_status",
+    )
+    result = []
+    for item in data.get("instances", [])[:2000]:
+        if not isinstance(item, dict):
+            continue
+        result.append({key: item.get(key) for key in allowed})
+    return result
+
+
+def default_thumbnail_snapshot() -> list[dict[str, Any]]:
+    """Capture fresh managed-QEMU thumbnails over local QMP; fall back to stored relay frames."""
+    import base64
+    from pathlib import Path
+    items = []
+    captured: set[str] = set()
+
+    # New Monkey Emulator guests expose QMP on 127.0.0.1 only. The capture
+    # command writes a single compressed JPEG beneath the managed runtime
+    # capture directory; never collect raw desktop or unrelated windows.
+    try:
+        from .monkey_emulator_manager import run_cli
+        from .fleet_command import fleet_status
+        runtime_rows = run_cli("instance-manager-status", timeout=40).get("instances") or []
+        fleet_rows = fleet_status().get("instances") or []
+        fleet_by_port = {
+            int(row["adb_port"]): row for row in fleet_rows
+            if isinstance(row, dict) and row.get("adb_port") is not None
+            and str(row.get("adb_port")).isdigit()
+        }
+        for runtime_item in runtime_rows[:24]:
+            if not isinstance(runtime_item, dict) or not runtime_item.get("running"):
+                continue
+            port = runtime_item.get("adb_port")
+            fleet_item = fleet_by_port.get(int(port)) if port is not None and str(port).isdigit() else None
+            if not fleet_item:
+                continue
+            instance_id = str(fleet_item.get("instance_id") or "")
+            managed_id = str(runtime_item.get("id") or "")
+            if not instance_id or not managed_id:
+                continue
+            capture_path = None
+            try:
+                response = run_cli(
+                    "capture-frame", managed_id, "--format", "jpeg",
+                    "--max-width", "480", timeout=18,
+                )
+                capture_path = Path(str(response.get("path") or ""))
+                if not capture_path.is_file() or capture_path.is_symlink():
+                    continue
+                frame = capture_path.read_bytes()
+                if not frame.startswith(b"\\xff\\xd8") or not frame or len(frame) > _MAX_THUMBNAIL_BYTES:
+                    continue
+                items.append({
+                    "instance_id": instance_id, "mime": "image/jpeg",
+                    "data": base64.b64encode(frame).decode("ascii"),
+                })
+                captured.add(instance_id)
+            except Exception:
+                # Older QEMU guests may not yet have a QMP port. Stored
+                # screen frames remain the fallback for those slots.
+                continue
+            finally:
+                if capture_path is not None:
+                    try:
+                        capture_path.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+    except Exception:
+        pass
+
+    try:
+        from .database import connect
+        with connect() as db:
+            rows = db.execute(
+                "SELECT instance_id,frame,mime_type,screen_state,captured_at "
+                "FROM instance_screen_frames ORDER BY captured_at DESC LIMIT 24"
+            ).fetchall()
+            for row in rows:
+                instance_id = str(row["instance_id"])
+                if instance_id in captured:
+                    continue
+                frame = bytes(row["frame"])
+                if len(frame) > _MAX_THUMBNAIL_BYTES or row["mime_type"] not in {"image/jpeg", "image/webp"}:
+                    continue
+                items.append({
+                    "instance_id": instance_id,
+                    "mime": str(row["mime_type"]),
+                    "screen_state": str(row["screen_state"] or "")[:80],
+                    "captured_at": str(row["captured_at"] or "")[:40],
+                    "data": base64.b64encode(frame).decode("ascii"),
+                })
+                if len(items) >= 24:
+                    break
+    except Exception:
+        pass
+    return items[:24]
+
+
+def execute_allowlisted_fleet_command(command: str) -> dict[str, Any]:
+    """Map remote controls to audited automation controls and managed-QEMU lifecycle."""
+    if command not in _COMMANDS:
+        raise ValueError("Remote fleet command is not allowlisted.")
+
+    managed_rows: list[dict[str, Any]] = []
+    inventory_error = None
+    try:
+        managed_rows = _managed_qemu_instances()
+    except Exception as exc:
+        inventory_error = type(exc).__name__
+
+    if command == "stop_all":
+        from .fleet_command import emergency_pause_fleet
+        paused = emergency_pause_fleet()
+        stopped = []
+        for item in managed_rows:
+            if not item.get("running"):
+                continue
+            instance_id = str(item["id"])
+            try:
+                from .monkey_emulator_manager import run_cli
+                stopped.append({"instance_id": instance_id, "result": run_cli("stop", instance_id, timeout=90)})
+            except Exception as exc:
+                stopped.append({"instance_id": instance_id, "error": type(exc).__name__})
+        return {
+            "success": True, "command": command, "automation_pause": paused,
+            "managed_qemu": stopped, "inventory_error": inventory_error,
+            "note": "Automation is paused for all registered nests. Monkey Emulator guests are stopped gracefully. LDPlayer/BlueStacks/MEmu/Nox and other external emulator processes are not terminated.",
+        }
+
+    if command == "restart_frozen_nests":
+        from .fleet_command import fleet_status, recover_slot_after_navigation_failure
+        frozen = [
+            item for item in fleet_status().get("instances", [])
+            if isinstance(item, dict) and (item.get("vision_telemetry") or {}).get("freeze_detected")
+        ]
+        managed_by_port = {
+            int(row["adb_port"]): row for row in managed_rows
+            if row.get("adb_port") is not None and str(row.get("adb_port")).isdigit()
+        }
+        results = []
+        for item in frozen:
+            instance_id = str(item.get("instance_id") or "")
+            port = item.get("adb_port")
+            managed = managed_by_port.get(int(port)) if port is not None and str(port).isdigit() else None
+            if managed:
+                try:
+                    results.append({
+                        "instance_id": instance_id,
+                        "managed_runtime_id": str(managed["id"]),
+                        "result": _restart_managed_qemu(str(managed["id"])),
+                    })
+                except Exception as exc:
+                    results.append({
+                        "instance_id": instance_id,
+                        "managed_runtime_id": str(managed["id"]),
+                        "error": type(exc).__name__,
+                    })
+            else:
+                # Third-party emulators are never killed or restarted. Use the
+                # existing single-slot, allowlisted navigation/ADB recovery only.
+                try:
+                    recovery = recover_slot_after_navigation_failure(
+                        instance_id, "Vision watchdog verified an emulator freeze."
+                    )
+                except Exception as exc:
+                    recovery = {"attempted": False, "recovered": False,
+                                "error": type(exc).__name__}
+                results.append({
+                    "instance_id": instance_id,
+                    "result": recovery,
+                    "note": "External emulator ownership is not verified; no process restart was attempted.",
+                })
+        return {"success": True, "command": command, "results": results,
+                "inventory_error": inventory_error}
+
+    results = []
+    managed_ids = {str(item["id"]) for item in managed_rows}
+    for item in managed_rows:
+        if item.get("running"):
+            continue
+        instance_id = str(item["id"])
+        try:
+            from .monkey_emulator_manager import run_cli
+            started = run_cli("start", instance_id, "--boot-timeout", "300", timeout=480)
+            results.append({"managed_runtime_id": instance_id, "result": started})
+        except Exception as exc:
+            results.append({"managed_runtime_id": instance_id, "error": type(exc).__name__})
+    from .resource_capacity import host_resources, plan_rotation_capacity
+    from .database import connect
+    from .main import start_instance_bot
+    running_count = sum(1 for item in managed_rows if item.get("running"))
+    candidates = [item for item in managed_rows if not item.get("running")]
+    results = []
+    started_ids: list[str] = []
+    deferred_ids: list[str] = []
+    host_snapshot = host_resources()
+    if candidates:
+        try:
+            plan = plan_rotation_capacity(max(1, len(candidates)), host_snapshot)
+            safe_to_start = max(0, min(
+                int(plan["memory_capacity"]),
+                int(plan["cpu_capacity"]) - running_count,
+            ))
+        except (RuntimeError, ValueError, TypeError):
+            safe_to_start = 0
+            plan = {"admitted": False, "reason": "CPU/RAM telemetry unavailable"}
+        for item in candidates:
+            instance_id = str(item["id"])
+            if len(started_ids) >= safe_to_start:
+                deferred_ids.append(instance_id)
+                continue
+            try:
+                # Re-sample before each launch so a long boot does not cause a
+                # stale one-time admission decision to start a whole fleet.
+                fresh = host_resources()
+                fresh_plan = plan_rotation_capacity(1, fresh)
+                if int(fresh_plan["effective_concurrency"]) < 1:
+                    deferred_ids.append(instance_id)
+                    continue
+                from .monkey_emulator_manager import run_cli
+                started = run_cli("start", instance_id, "--boot-timeout", "300", timeout=480)
+                results.append({"managed_runtime_id": instance_id, "result": started})
+                started_ids.append(instance_id)
+            except Exception as exc:
+                results.append({"managed_runtime_id": instance_id, "error": type(exc).__name__})
+                deferred_ids.append(instance_id)
+    with connect() as db:
+        rows = db.execute(
+            "SELECT id FROM android_instances WHERE status='online' "
+            "AND (provider IS NULL OR provider NOT LIKE '%(retired)') ORDER BY name"
+        ).fetchall()
+    # Existing worker schedulers keep their own CPU/RAM admission controls.
+    # This endpoint only starts a conservative QEMU batch and reports the rest.
+    for row in rows:
+        instance_id = str(row["id"])
+        try:
+            results.append({"instance_id": instance_id, "result": start_instance_bot(instance_id)})
+        except Exception as exc:
+            results.append({"instance_id": instance_id, "error": type(exc).__name__})
+    return {
+        "success": True, "command": command, "results": results,
+        "managed_runtime_count": len(managed_ids), "inventory_error": inventory_error,
+        "managed_qemu_started": started_ids, "managed_qemu_deferred": deferred_ids,
+        "host_capacity_snapshot": host_snapshot,
+    }
+
+
+def configured_remote_agent() -> RemoteGatewayAgent | None:
+    """Create the outbound agent only when an operator explicitly enables it."""
+    if os.getenv("MONKEY_BOT_REMOTE_AGENT_ENABLED", "").strip().lower() not in {"1", "true", "yes"}:
+        return None
+    relay_url = os.getenv("MONKEY_BOT_REMOTE_GATEWAY_URL", "").strip()
+    host_id = os.getenv("MONKEY_BOT_REMOTE_HOST_ID", "").strip()
+    host_token = os.getenv("MONKEY_BOT_REMOTE_HOST_TOKEN", "").strip()
+    if not relay_url or not host_id or not host_token:
+        raise RuntimeError(
+            "Remote agent is enabled but MONKEY_BOT_REMOTE_GATEWAY_URL, "
+            "MONKEY_BOT_REMOTE_HOST_ID or MONKEY_BOT_REMOTE_HOST_TOKEN is missing."
+        )
+    return RemoteGatewayAgent(
+        relay_url, host_id, host_token, execute_allowlisted_fleet_command,
+        default_fleet_snapshot, default_thumbnail_snapshot,
+    )

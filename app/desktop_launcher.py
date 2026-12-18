@@ -25,7 +25,7 @@ def _ensure_desktop_shortcut(root: Path) -> bool:
     """Repair the per-user Desktop shortcut so it launches pythonw directly."""
     pythonw = _preferred_pythonw(root)
     script = root / "scripts" / "create_desktop_shortcut.ps1"
-    icon = root / "assets" / "monkeybot.ico"
+    icon = root / "assets" / "icons" / "monkeybot_desktop.ico"
     if pythonw is None or not script.is_file() or not icon.is_file():
         logging.getLogger(__name__).warning(
             "Desktop shortcut repair skipped: pythonw, shortcut script, or icon is missing."
@@ -265,7 +265,7 @@ def _ensure_local_desktop_auth(root: Path) -> dict[str, str]:
         logging.getLogger(__name__).warning("Local desktop auth file could not be read; regenerating local credentials: %s", exc)
 
     credentials: dict[str, str] = {}
-    for name in ("MONKEY_BOT_SESSION_SECRET", "MONKEY_BOT_BETA_ACCESS_KEY"):
+    for name in ("MONKEY_BOT_SESSION_SECRET", "MONKEY_BOT_BETA_ACCESS_KEY", "MONKEY_BOT_API_TOKEN"):
         value = os.environ.get(name, "").strip()
         if not value:
             value = str(stored.get(name, "") or "").strip()
@@ -273,7 +273,7 @@ def _ensure_local_desktop_auth(root: Path) -> dict[str, str]:
             value = (
                 DEFAULT_BETA_ACCESS_KEY
                 if name == "MONKEY_BOT_BETA_ACCESS_KEY"
-                else secrets.token_urlsafe(48)
+                else secrets.token_urlsafe(36 if name == "MONKEY_BOT_API_TOKEN" else 48)
             )
         os.environ[name] = value
         credentials[name] = value
@@ -313,7 +313,6 @@ def _configure_environment(root: Path) -> str:
     data_dir.mkdir(parents=True, exist_ok=True)
     os.environ["MONKEY_BOT_DB"] = os.environ.get("MONKEY_BOT_DB", "").strip() or str(data_dir / "monkey-bot.sqlite3")
     _ensure_local_desktop_auth(root)
-    os.environ["MONKEY_BOT_API_TOKEN"] = secrets.token_urlsafe(36)
     os.environ["MONKEY_BOT_DESKTOP"] = "1"
     os.environ["MONKEY_BOT_DIRECT_RUNTIME"] = "1"
     os.environ.setdefault("MONKEY_BOT_AUTOMATION_SCHEDULER", "1")
@@ -597,33 +596,42 @@ def run_desktop() -> int:
         callback_port = _desktop_discord_callback_port(configured_redirect_uri)
         if callback_port not in (None, 8000):
             raise RuntimeError("Windows MonkeyBot Desktop is locked to http://localhost:8000; update DISCORD_REDIRECT_URI to use port 8000.")
-        stale_pids = _terminate_stale_monkeybot_pythonw(root, 8000)
-        if stale_pids:
-            logging.warning("Terminated stale MonkeyBot pythonw.exe listener(s) on port 8000: %s", stale_pids)
-        PORT, listener = _bind_available_local_port(8000, 8000)
         BASE_URL = "http://localhost:8000"
+        # Reuse the already-running engine (Desktop, MultiPlayer, or Universe)
+        # instead of trying to bind port 8000 a second time.
+        try:
+            _wait_for_api(timeout_seconds=0.45)
+            api_already_running = True
+        except RuntimeError:
+            api_already_running = False
+        if api_already_running:
+            PORT, listener = 8000, None
+            logging.info("Attaching to existing MonkeyBot API at %s", BASE_URL)
+        else:
+            PORT, listener = _bind_available_local_port(8000, 8000)
         os.environ["MONKEY_BOT_PORT"] = str(PORT)
         os.environ["DISCORD_REDIRECT_URI"] = configured_redirect_uri
         app_url = desktop_url(token)
         logging.info("Windows MonkeyBot API locked to %s", BASE_URL)
 
-        config = uvicorn.Config(
-            "app.main:app",
-            host=HOST,
-            port=PORT,
-            log_level="warning",
-            access_log=False,
-            reload=False,
-            log_config=None,
-        )
-        server = uvicorn.Server(config)
-        server_thread = threading.Thread(
-            target=server.run,
-            kwargs={"sockets": [listener]},
-            name="monkey-bot-api",
-            daemon=True,
-        )
-        server_thread.start()
+        if listener is not None:
+            config = uvicorn.Config(
+                "app.main:app",
+                host=HOST,
+                port=PORT,
+                log_level="warning",
+                access_log=False,
+                reload=False,
+                log_config=None,
+            )
+            server = uvicorn.Server(config)
+            server_thread = threading.Thread(
+                target=server.run,
+                kwargs={"sockets": [listener]},
+                name="monkey-bot-api",
+                daemon=True,
+            )
+            server_thread.start()
 
         try:
             import webview
@@ -634,7 +642,7 @@ def run_desktop() -> int:
         if webview is not None:
             try:
                 logging.info("Starting native pywebview desktop window.")
-                icon_path = root / "assets" / "monkeybot.ico"
+                icon_path = root / "assets" / "icons" / "monkeybot_desktop.ico"
                 window = webview.create_window(
                     "MonkeyBot Desktop",
                     html=_SPLASH_HTML,
@@ -644,7 +652,7 @@ def run_desktop() -> int:
                     maximized=False,
                     resizable=True,
                     fullscreen=False,
-                    background_color="#07090e",
+                    background_color="#090b10",
                     text_select=True,
                     frameless=False,
                 )
@@ -670,8 +678,10 @@ def run_desktop() -> int:
             logging.info("pywebview is unavailable; trying Microsoft Edge/Chrome app mode.")
             _launch_browser_fallback(app_url, root)
 
-        server.should_exit = True
-        server_thread.join(timeout=8)
+        if server is not None:
+            server.should_exit = True
+        if server_thread is not None:
+            server_thread.join(timeout=8)
         logging.info("MonkeyBot Desktop closed.")
         return 0
     except Exception as exc:

@@ -280,7 +280,7 @@ class EmulatorDiscoveryApiTests(unittest.TestCase):
         with patch("app.runtime_worker.start_direct_runtime") as runtime:
             response = self.client.post(f"/api/instances/{instance_id}/start-bot")
         self.assertEqual(response.status_code, 409)
-        self.assertIn("LDPlayer slots only", response.json()["detail"])
+        self.assertIn("verified LDPlayer and Monkey Emulator guests", response.json()["detail"])
         runtime.assert_not_called()
 
     def test_bluestacks_launch_is_blocked_with_a_read_only_adb_setup_note(self):
@@ -440,6 +440,40 @@ class EmulatorDiscoveryApiTests(unittest.TestCase):
         response = TestClient(app).post("/api/instances/discover")
         self.assertEqual(response.status_code, 401)
 
+
+    def test_monkeyemu_start_bot_endpoint_routes_to_discovered_qemu_database_row(self):
+        class FakeDatabase:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def execute(self, _query, params):
+                self.params = params
+                return self
+
+            def fetchone(self):
+                return {
+                    "id": "database-row-42",
+                    "emulator_engine": "MonkeyEmu",
+                    "status": "online",
+                    "adb_port": 5561,
+                    "endpoint": "127.0.0.1:5561",
+                }
+
+        with patch("app.main.connect", return_value=FakeDatabase()), \
+             patch("app.main.start_instance_bot", return_value={
+                 "instance_id": "database-row-42", "execution_started": True,
+                 "execution_mode": "monkeyemu_adb", "status": "running",
+             }) as start:
+            response = self.client.post(
+                "/api/monkey-emulator/instance/qemu-main/start-bot"
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()["execution_started"])
+        self.assertEqual(response.json()["execution_mode"], "monkeyemu_adb")
+        start.assert_called_once_with("database-row-42")
 
 if __name__ == "__main__":
     unittest.main()

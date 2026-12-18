@@ -1,3 +1,4 @@
+import os
 import unittest
 import tempfile
 from io import BytesIO
@@ -14,11 +15,56 @@ from app.emulator_scanner import (
     capture_ldplayer_screen,
     _config_instance_index, _config_instance_name, _ldplayer_installation_records,
     _read_bluestacks_conf, read_ldplayer_adb_status, ldplayer_expected_adb_serials,
-    resolve_ldplayer_adb_serial, resolve_tcp_adb_serial,
+    resolve_ldplayer_adb_serial, resolve_tcp_adb_serial, find_monkeybot_adb,
+    _monkey_emulator_discovery_records,
 )
 
 
 class EmulatorScannerParserTests(unittest.TestCase):
+    def test_monkeyemu_discovery_exposes_each_verified_qemu_guest_separately(self):
+        status = {
+            "installation_detected": True,
+            "instance_controls_enabled": True,
+            "cli_path": "/opt/monkey-emulator/runner.py",
+            "instances": [
+                {
+                    "id": "main-nest", "name": "Main Nest", "group": "Mains",
+                    "adb_port": 5561, "running": True, "boot_verified": True,
+                    "game_foreground_verified": True, "runtime_verified": True,
+                    "ant_legion_installed": True, "ant_legion_version_code": 1234,
+                },
+                {
+                    "id": "farm-02", "name": "Farm 02", "group": "New Farms",
+                    "adb_port": 5563, "running": True, "boot_verified": False,
+                },
+            ],
+        }
+        with patch("app.emulator_scanner.probe_monkey_emulator", return_value=status):
+            rows = _monkey_emulator_discovery_records()
+        self.assertEqual([row["discovery_key"] for row in rows], [
+            "monkeyemu:main-nest", "monkeyemu:farm-02",
+        ])
+        self.assertEqual([row["adb_port"] for row in rows], [5561, 5563])
+        self.assertEqual(rows[0]["endpoint"], "127.0.0.1:5561")
+        self.assertEqual(rows[0]["status"], "online")
+        self.assertTrue(rows[0]["runtime_verified"])
+        self.assertTrue(rows[0]["ant_legion_installed"])
+        self.assertIsNone(rows[1]["endpoint"])
+        self.assertEqual(rows[1]["status"], "offline")
+        self.assertEqual(rows[1]["group"], "New Farms")
+
+    def test_monkeyemu_without_guest_profiles_does_not_create_a_fake_fleet_instance(self):
+        with patch("app.emulator_scanner.probe_monkey_emulator", return_value={
+            "installation_detected": True,
+            "instance_controls_enabled": True,
+            "adb_readiness": "Unavailable",
+            "message": "Create a guest first.",
+            "cli_path": "/opt/monkey-emulator/runner.py",
+            "instances": [],
+        }):
+            rows = _monkey_emulator_discovery_records()
+        self.assertEqual(rows, [])
+
     def test_ldplayer_list2_captures_index_name_and_lifecycle(self):
         rows = parse_ldconsole_list2(
             "0,Main Nest,123,456,1,7000,8000,1080,1920,240\n"
@@ -637,6 +683,57 @@ class EmulatorScannerParserTests(unittest.TestCase):
             with patch("app.emulator_scanner.run_hidden", return_value=completed_capture):
                 with self.assertRaisesRegex(RuntimeError, "device offline"):
                     capture_ldplayer_screen(str(adb), "127.0.0.1:5555")
+
+
+    def test_shared_adb_discovery_finds_ldplayer_bundled_adb(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / "LDPlayer" / "LDPlayer9"
+            root.mkdir(parents=True)
+            console = root / "ldconsole.exe"
+            adb = root / "adb.exe"
+            console.write_text("console", encoding="utf-8")
+            adb.write_text("adb", encoding="utf-8")
+            original_path = os.environ.get("PATH", "")
+            with patch.dict(os.environ, {
+                "PATH": original_path, "MONKEY_EMULATOR_ADB": "",
+                "LOCALAPPDATA": str(root / "LocalAppData"),
+                "ProgramFiles": str(root / "ProgramFiles"),
+            }, clear=False), \
+                 patch("app.emulator_scanner.LINUX_HOST", False), \
+                 patch("app.emulator_scanner.WINDOWS_ONLY", True), \
+                 patch("app.emulator_scanner.shutil.which", return_value=None), \
+                 patch("app.emulator_scanner._find_executables", side_effect=lambda names: [console] if "ldconsole.exe" in names else []):
+                found = find_monkeybot_adb()
+                self.assertEqual(os.environ["MONKEY_EMULATOR_ADB"], str(adb.resolve()))
+                self.assertIn(str(root.resolve()), os.environ["PATH"].split(os.pathsep))
+        self.assertEqual(found, str(adb.resolve()))
+
+
+
+    def test_shared_adb_discovery_reuses_bluestacks_hd_adb_and_exports_exact_path(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / "BlueStacks_nxt"
+            root.mkdir(parents=True)
+            player = root / "HD-Player.exe"
+            adb = root / "HD-Adb.exe"
+            player.write_text("player", encoding="utf-8")
+            adb.write_text("hd adb", encoding="utf-8")
+            original_path = os.environ.get("PATH", "")
+            with patch.dict(os.environ, {
+                "PATH": original_path, "MONKEY_EMULATOR_ADB": "",
+                "LOCALAPPDATA": str(root / "LocalAppData"),
+                "ProgramFiles": str(root / "ProgramFiles"),
+            }, clear=False), \
+                 patch("app.emulator_scanner.LINUX_HOST", False), \
+                 patch("app.emulator_scanner.WINDOWS_ONLY", True), \
+                 patch("app.emulator_scanner.shutil.which", return_value=None), \
+                 patch("app.emulator_scanner._find_executables", side_effect=lambda names: [player] if "HD-Player.exe" in names else []), \
+                 patch("app.emulator_scanner.find_adb_for_bluestacks", return_value=str(adb)):
+                found = find_monkeybot_adb()
+                self.assertEqual(found, str(adb.resolve()))
+                self.assertEqual(os.environ["MONKEY_EMULATOR_ADB"], str(adb.resolve()))
+                self.assertIn(str(root.resolve()), os.environ["PATH"].split(os.pathsep))
+
 
 if __name__ == "__main__":
     unittest.main()

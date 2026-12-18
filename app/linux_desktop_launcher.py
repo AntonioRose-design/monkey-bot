@@ -139,6 +139,11 @@ def _launch_qt_window(url: str = BASE_URL) -> int:
     window = QMainWindow()
     window.setWindowTitle("MonkeyBot Desktop")
     window.resize(1440, 920)
+    icon_path = ROOT / "assets" / "icons" / "monkeybot_desktop.png"
+    if icon_path.is_file():
+        from PyQt6.QtGui import QIcon
+        app.setWindowIcon(QIcon(str(icon_path)))
+        window.setWindowIcon(QIcon(str(icon_path)))
     view = QWebEngineView(window)
     view.setUrl(QUrl(url))
     window.setCentralWidget(view)
@@ -148,14 +153,19 @@ def _launch_qt_window(url: str = BASE_URL) -> int:
 
 def run_desktop() -> int:
     os.chdir(ROOT)
-    from .desktop_launcher import _load_dotenv_environment
+    from .desktop_launcher import _ensure_local_desktop_auth, _load_dotenv_environment
 
     _load_dotenv_environment(ROOT)
+    try:
+        from app.desktop_icon import ensure_desktop_icons
+        ensure_desktop_icons(ROOT)
+    except Exception:
+        logging.exception("Could not generate the four-universe desktop icon set.")
     os.environ.setdefault("MONKEY_BOT_DB", str(ROOT / "data" / "monkey-bot.sqlite3"))
+    _ensure_local_desktop_auth(ROOT)
     os.environ["MONKEY_BOT_DESKTOP"] = "1"
     os.environ.setdefault("MONKEY_BOT_DIRECT_RUNTIME", "1")
     os.environ.setdefault("MONKEY_BOT_AUTOMATION_SCHEDULER", "1")
-    os.environ["MONKEY_BOT_API_TOKEN"] = secrets.token_urlsafe(36)
     os.environ["MONKEY_BOT_PORT"] = str(PORT)
 
     log_path = Path.home() / ".local" / "share" / "MonkeyBot" / "linux-launcher.log"

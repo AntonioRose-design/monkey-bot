@@ -5,14 +5,17 @@ import hashlib
 import json
 import secrets
 import shlex
+import threading
 import subprocess
+import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 import hmac
 import os
 import logging
@@ -28,16 +31,22 @@ from .emulator_scanner import (
     launch_emulator_instance, launch_ant_legion_for_emulator,
     find_adb_for_console, resolve_ldplayer_adb_serial, probe_monkey_emulator,
 )
+from . import monkey_emulator_manager
 from .process_utils import run_hidden
 from .network_guard import refresh_direct_pc_states
 from .execution_logs import record_execution_log
 from .auto_harvester import AutoHarvester
 from .rotation_scheduler import rotation_scheduler
-from .beta_auth import DEFAULT_BETA_ACCESS_KEY, router as beta_auth_router, is_authorized_bearer
+from .self_healing_repair import read_self_heal_audit, repair_adb_target
+from .beta_auth import DEFAULT_BETA_ACCESS_KEY, router as beta_auth_router, is_authorized_bearer, _is_local_guest_request
 from .character_switcher import CharacterSwitcher, character_key
 from .commander_intent import router as commander_intent_router
 from .event_intelligence import router as event_intelligence_router
 from .fleet_command import router as fleet_command_router
+from .remote_gateway import (
+    router as remote_gateway_router, configured_remote_agent,
+)
+from .universe_vpn import router as universe_vpn_router, start_vpn_reconnect_monitor, stop_vpn_reconnect_monitor
 
 # Vision and OCR are optional at API boot. A missing native/image wheel must
 # disable only the affected intelligence routes, never the local login API.
@@ -67,8 +76,16 @@ except ImportError as exc:
     logging.getLogger(__name__).warning("Vision Intelligence v5 unavailable: %s", exc)
     vision_intelligence_v5_router = None
 
+try:
+    from .vision_verifier import router as vision_verifier_router
+except ImportError as exc:
+    logging.getLogger(__name__).warning("Vision verifier unavailable: %s", exc)
+    vision_verifier_router = None
+
 
 _STARTUP_DISCOVERY_ATTEMPTED = False
+_FRAME_CAPTURE_TIMES: dict[str, float] = {}
+_FRAME_CAPTURE_LOCK = threading.Lock()
 harvester = AutoHarvester()
 _DESKTOP_AUTH_FILE = Path(__file__).resolve().parents[1] / "data" / "desktop_auth.json"
 _RUNTIME_ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
@@ -201,17 +218,108 @@ class UTF8StaticFiles(StaticFiles):
 
 
 app = FastAPI(title='Monkey Bot API', version='0.6.0')
+
+_AUTO_SETUP_JOBS: dict[str, dict[str, Any]] = {}
+_AUTO_SETUP_LOCK = threading.Lock()
+
+_REMOTE_GATEWAY_AGENT = None
+_REMOTE_GATEWAY_AGENT_TASK: asyncio.Task | None = None
+
+
+@app.on_event("startup")
+async def _start_remote_gateway_agent() -> None:
+    """Start the outbound WSS connector only when explicitly enabled."""
+    global _REMOTE_GATEWAY_AGENT, _REMOTE_GATEWAY_AGENT_TASK
+    try:
+        _REMOTE_GATEWAY_AGENT = configured_remote_agent()
+        if _REMOTE_GATEWAY_AGENT is not None:
+            _REMOTE_GATEWAY_AGENT_TASK = asyncio.create_task(
+                _REMOTE_GATEWAY_AGENT.run_forever(),
+                name="monkeybot-remote-gateway-agent",
+            )
+    except Exception:
+        logging.exception("Remote gateway agent configuration is invalid; remote relay remains disabled.")
+
+    try:
+        start_vpn_reconnect_monitor()
+    except Exception:
+        logging.exception("Per-nest VPN reconnect monitor could not start; configured kill-switches remain unchanged.")
+
+
+@app.on_event("shutdown")
+async def _stop_remote_gateway_agent() -> None:
+    global _REMOTE_GATEWAY_AGENT, _REMOTE_GATEWAY_AGENT_TASK
+    if _REMOTE_GATEWAY_AGENT is not None:
+        _REMOTE_GATEWAY_AGENT.stop()
+    if _REMOTE_GATEWAY_AGENT_TASK is not None:
+        _REMOTE_GATEWAY_AGENT_TASK.cancel()
+        try:
+            await _REMOTE_GATEWAY_AGENT_TASK
+        except asyncio.CancelledError:
+            pass
+    _REMOTE_GATEWAY_AGENT = None
+    _REMOTE_GATEWAY_AGENT_TASK = None
+    stop_vpn_reconnect_monitor()
+
+
+def _set_auto_setup_job(job_id: str, **updates: Any) -> None:
+    with _AUTO_SETUP_LOCK:
+        current = _AUTO_SETUP_JOBS.get(job_id)
+        if current is None:
+            return
+        current.update(updates)
+        current["updated_at"] = now()
+
+
+def _run_auto_setup_job(job_id: str, finalize: bool, api_token: str) -> None:
+    _set_auto_setup_job(
+        job_id, state="running", stage="starting", progress=2,
+        message="Starting the local QEMU and Android provisioning pipeline.",
+    )
+
+    def report(stage: str, progress: int, message: str) -> None:
+        _set_auto_setup_job(job_id, state="running", stage=stage,
+                            progress=max(0, min(99, int(progress))), message=str(message)[:400])
+
+    try:
+        result = monkey_emulator_manager.auto_provision_all(
+            finalize=finalize, progress_callback=report, api_token=api_token
+        )
+        completed = bool(result.get("success"))
+        _set_auto_setup_job(
+            job_id, state="completed" if completed else "needs_action",
+            stage=str(result.get("stage") or "complete"),
+            progress=100, message=str(result.get("message") or
+                ("Runtime verified. Host heartbeat enrollment result is available." if completed
+                 else "The current setup stage completed. Follow the next action shown below."))[:400],
+            result=result,
+        )
+    except (ValueError, FileNotFoundError, TimeoutError, RuntimeError) as exc:
+        _set_auto_setup_job(
+            job_id, state="failed", stage="error", progress=100,
+            message=str(exc)[:700], error_type=type(exc).__name__,
+        )
+    except Exception as exc:
+        logging.exception("Unexpected Monkey Emulator Auto-Setup failure")
+        _set_auto_setup_job(
+            job_id, state="failed", stage="error", progress=100,
+            message="Unexpected setup failure. See the local MonkeyBot logs for details.",
+            error_type=type(exc).__name__,
+        )
 app.include_router(automation_router)
 app.include_router(ui_brain_router)
 app.include_router(beta_auth_router)
 app.include_router(commander_intent_router)
 app.include_router(event_intelligence_router)
 app.include_router(fleet_command_router)
+app.include_router(remote_gateway_router)
+app.include_router(universe_vpn_router)
 for _optional_router in (
     ui_brain_router,
     vision_intelligence_v3_router,
     vision_intelligence_v4_router,
     vision_intelligence_v5_router,
+    vision_verifier_router,
 ):
     if _optional_router is not None:
         app.include_router(_optional_router)
@@ -271,7 +379,7 @@ async def require_api_token(request: Request, call_next):
     public_auth_paths = {
         '/api/auth/options', '/api/auth/beta', '/api/auth/beta-key',
         '/api/auth/guest', '/api/auth/discord/start', '/api/auth/discord/login',
-        '/api/auth/discord/callback', '/api/auth/verify', '/api/desktop/build',
+        '/api/auth/discord/callback', '/api/auth/verify', '/api/desktop/build', '/api/universe/launch-desktop', '/api/remote/session',
     }
     if request.url.path in public_auth_paths:
         protected = False
@@ -311,17 +419,32 @@ _desktop_mode = os.getenv('MONKEY_BOT_DESKTOP', '').strip() == '1'
 # Localhost and IPv4 loopback are distinct browser origins. Both are valid
 # local desktop hosts for authentication; hosted origins remain HTTPS-only.
 _local_cors_regex = r'https?://(?:localhost|127\.0\.0\.1)(?::\d+)?'
-_hosted_cors_regex = r'https://(?:[a-z0-9-]+\.)?(?:pages\.dev|trycloudflare\.com)'
+_hosted_cors_regex = r'https://(?:(?:[a-z0-9-]+\.)?pages\.dev|(?:[a-z0-9-]+\.)+accountmaster\.pages\.dev|[a-z0-9-]+\.trycloudflare\.com)'
 _allowed_cors_origin_regex = rf'^(?:{_local_cors_regex}|{_hosted_cors_regex})\Z'
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[] if _desktop_mode else configured_cors_origins(),
     allow_origin_regex=_allowed_cors_origin_regex,
     allow_credentials=False,
+    allow_private_network=True,
     allow_methods=['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
-    allow_headers=['Authorization', 'Content-Type', 'Bypass-Tunnel-Reminder'],
+    allow_headers=['Authorization', 'Content-Type', 'Bypass-Tunnel-Reminder', 'X-Content-SHA256', 'X-File-Name'],
     max_age=600,
 )
+
+@app.middleware('http')
+async def pair_private_network_permission_with_allowed_origin(request: Request, call_next):
+    """Expose PNA permission only when the CORS layer approved the exact origin."""
+    response = await call_next(request)
+    if request.method == 'OPTIONS' and request.headers.get('access-control-request-private-network', '').strip().lower() == 'true':
+        if response.headers.get('access-control-allow-origin'):
+            response.headers['Access-Control-Allow-Private-Network'] = 'true'
+        else:
+            try:
+                del response.headers['Access-Control-Allow-Private-Network']
+            except KeyError:
+                pass
+    return response
 
 @app.on_event('startup')
 def startup():
@@ -333,7 +456,7 @@ def startup():
     # Discovery is best-effort and runs once per server process. TestClient can
     # start the same app repeatedly inside one test process; rescanning Windows
     # install roots on every client startup would be wasteful.
-    if WINDOWS_ONLY and not _STARTUP_DISCOVERY_ATTEMPTED:
+    if (WINDOWS_ONLY or LINUX_HOST) and not _STARTUP_DISCOVERY_ATTEMPTED:
         _STARTUP_DISCOVERY_ATTEMPTED = True
         try:
             discover_and_register_instances()
@@ -347,6 +470,71 @@ async def start_automation_scheduler():
         return
     from .runtime_worker import scheduler_loop
     app.state.automation_scheduler_task = asyncio.create_task(scheduler_loop())
+
+
+async def _run_ant_legion_update_check_once():
+    """Run one opt-in version/OCR update check; disabled settings perform no package scan."""
+    host_status = await asyncio.to_thread(probe_monkey_emulator)
+    settings = host_status.get("ant_legion_update_settings") or {}
+    if not bool(settings.get("auto_update_enabled")):
+        return {"success": True, "skipped": True, "reason": "auto_update_disabled"}
+
+    vision_required = False
+    running = next((item for item in (host_status.get("instances") or [])
+                    if item.get("running") and item.get("id")), None)
+    if running:
+        try:
+            from .vision_intelligence_v5 import detect_ant_legion_update_required
+            detection = await asyncio.to_thread(
+                detect_ant_legion_update_required, str(running["id"])
+            )
+            vision_required = bool(detection.get("detected"))
+        except Exception as exc:
+            logging.getLogger(__name__).warning(
+                "Ant Legion Vision update check failed: %s", str(exc)[:300]
+            )
+
+    if vision_required:
+        return await asyncio.to_thread(
+            monkey_emulator_manager.run_cli,
+            "sync-game-update", "--vision-update-required", timeout=7200,
+        )
+    return await asyncio.to_thread(
+        monkey_emulator_manager.run_cli, "sync-game-update", timeout=7200
+    )
+
+
+async def _ant_legion_update_monitor_loop():
+    """Poll the opt-in version and Vision update checks on a bounded interval."""
+    try:
+        interval = int(os.getenv("ANT_LEGION_UPDATE_POLL_SECONDS", "900"))
+    except (TypeError, ValueError):
+        interval = 900
+    interval = max(60, min(interval, 86400))
+    while True:
+        await asyncio.sleep(interval)
+        try:
+            await _run_ant_legion_update_check_once()
+        except Exception as exc:
+            logging.getLogger(__name__).warning("Ant Legion background update check failed: %s", str(exc)[:400])
+
+
+@app.on_event('startup')
+async def start_ant_legion_update_monitor():
+    if os.getenv("ANT_LEGION_UPDATE_MONITOR", "1").strip().lower() in {"0", "false", "off", "no"}:
+        return
+    app.state.ant_legion_update_task = asyncio.create_task(_ant_legion_update_monitor_loop())
+
+
+@app.on_event('shutdown')
+async def stop_ant_legion_update_monitor():
+    task = getattr(app.state, "ant_legion_update_task", None)
+    if task is not None:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
 
 
 @app.on_event('shutdown')
@@ -409,12 +597,16 @@ class HarvesterStart(BaseModel):
 
 
 class RotationStart(BaseModel):
-    instance_ids: list[str] = Field(min_length=1, max_length=100)
-    max_concurrent_slots: int = Field(default=3, ge=1, le=6)
+    instance_ids: list[str] = Field(min_length=1)
+    max_concurrent_slots: int = Field(default=3, ge=1, strict=True)
 
 
 class RotationPause(BaseModel):
     paused: bool
+
+
+class AdbRepairRequest(BaseModel):
+    serial: str = Field(min_length=1, max_length=128)
 
 
 class CharacterRotationUpdate(BaseModel):
@@ -429,6 +621,34 @@ class CharacterIncludeUpdate(BaseModel):
 @app.get('/api/health')
 def health():
     return {'status': 'ok', 'service': 'monkey-bot-api', 'version': '0.6.0'}
+
+
+@app.post('/api/universe/launch-desktop')
+def launch_universe_desktop(request: Request):
+    """Launch the installed native Ant Legion Universe desktop app from the trusted web portal."""
+    origin = request.headers.get('origin', '').strip().rstrip('/')
+    if not re.fullmatch(r'https://(?:[a-z0-9-]+\.)?accountmaster\.pages\.dev', origin, flags=re.IGNORECASE):
+        raise HTTPException(403, 'The Universe desktop launcher only accepts the trusted HTTPS Pages portal.')
+    root = Path(__file__).resolve().parents[1]
+    launcher = root / 'app' / 'universe_desktop_launcher.py'
+    if not launcher.is_file():
+        raise HTTPException(503, 'Ant Legion Universe Desktop is not installed. Run the platform installer first.')
+    command = [sys.executable, '-m', 'app.universe_desktop_launcher']
+    options = {
+        'cwd': str(root),
+        'stdin': subprocess.DEVNULL,
+        'stdout': subprocess.DEVNULL,
+        'stderr': subprocess.DEVNULL,
+        'close_fds': os.name != 'nt',
+    }
+    if os.name == 'nt':
+        options['creationflags'] = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+    try:
+        process = subprocess.Popen(command, **options)
+    except OSError as exc:
+        logging.getLogger(__name__).exception('Could not start Ant Legion Universe Desktop.')
+        raise HTTPException(503, f'Could not start the native desktop application: {str(exc)[:160]}') from exc
+    return {'status': 'launched', 'application': 'Ant Legion Universe', 'pid': process.pid}
 
 
 RELEASE_NOTES_PATH = Path(__file__).resolve().parents[1] / "data" / "release_notes.json"
@@ -469,7 +689,7 @@ def _latest_git_commits() -> list[dict[str, str]]:
     try:
         result = subprocess.run(
             [
-                "git", "log", "-n", "5", "--date=short",
+                "git", "log", "-n", "10", "--date=short",
                 "--pretty=format:%h|%ad|%s",
             ],
             cwd=root,
@@ -486,7 +706,7 @@ def _latest_git_commits() -> list[dict[str, str]]:
     if result.returncode != 0:
         return []
     commits: list[dict[str, str]] = []
-    for line in result.stdout.splitlines()[:5]:
+    for line in result.stdout.splitlines()[:10]:
         commit_hash, separator, remainder = line.partition("|")
         date, date_separator, subject = remainder.partition("|")
         if not separator or not date_separator or not commit_hash.strip():
@@ -501,10 +721,11 @@ def _latest_git_commits() -> list[dict[str, str]]:
 
 @app.get('/api/release-notes')
 def release_notes():
-    """Serve curated release cards together with the five newest local Git commits."""
+    """Serve curated release cards together with the ten newest local Git commits."""
     return {
         "cards": _release_note_cards(),
         "commits": _latest_git_commits(),
+        "commit_limit": 10,
     }
 
 
@@ -843,6 +1064,619 @@ def discover_instances():
 def monkey_emulator_status():
     """Return read-only Monkey Emulator prerequisites and fail-closed runtime readiness."""
     return probe_monkey_emulator()
+
+
+def _monkey_emulator_cli(command: str, *args: str, timeout: int = 180) -> dict[str, Any]:
+    """Run a validated local Monkey Emulator CLI operation and decode its JSON result."""
+    status = probe_monkey_emulator()
+    cli = status.get("cli_path")
+    if not cli:
+        raise HTTPException(503, "Monkey Emulator CLI is not installed or discoverable on this host.")
+    try:
+        cli_command = [sys.executable, str(cli)] if Path(str(cli)).suffix.lower() == ".py" else [str(cli)]
+        completed = run_hidden(
+            [*cli_command, command, *[str(value) for value in args]],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=max(5, min(int(timeout), 7200)), check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise HTTPException(504, f"Monkey Emulator {command} timed out.") from exc
+    except OSError as exc:
+        raise HTTPException(503, f"Could not start Monkey Emulator CLI: {exc}") from exc
+    output = (completed.stdout or "").strip()
+    if completed.returncode != 0:
+        detail = (completed.stderr or output or f"CLI exited with {completed.returncode}").strip()
+        try:
+            detail = json.loads(detail).get("error", detail)
+        except (ValueError, AttributeError):
+            pass
+        raise HTTPException(502, str(detail)[:500])
+    try:
+        result = json.loads(output) if output else {}
+    except ValueError as exc:
+        raise HTTPException(502, "Monkey Emulator CLI returned invalid JSON.") from exc
+    return result if isinstance(result, dict) else {"result": result}
+
+
+def _monkey_emulator_action(command: str, *args: str, timeout: int = 180) -> dict[str, Any]:
+    result = _monkey_emulator_cli(command, *args, timeout=timeout)
+    readiness = probe_monkey_emulator()
+    return {"success": True, "operation": command, "result": result, "readiness": readiness}
+
+
+@app.get('/api/monkey-emulator/game-update')
+def monkey_emulator_game_update():
+    """Read-only version comparison across connected ADB sources and configured HTTPS manifest."""
+    return {"success": True, **_monkey_emulator_cli("check-update", timeout=120)}
+
+
+@app.post('/api/monkey-emulator/extract-local-apk')
+def monkey_emulator_extract_local_apk(payload: dict[str, Any] | None = None):
+    """Extract every installed Ant Legion split from a connected local ADB source."""
+    payload = payload or {}
+    serial = str(payload.get("serial") or "").strip()
+    if len(serial) > 160 or any(ord(char) < 32 for char in serial):
+        raise HTTPException(400, "ADB serial is invalid.")
+    install = payload.get("install", True)
+    if type(install) is not bool:
+        raise HTTPException(400, "install must be a boolean.")
+    args: list[str] = []
+    if serial:
+        args.extend(["--serial", serial])
+    if install:
+        args.append("--install")
+    return _monkey_emulator_action("extract-apk", *args, timeout=7200)
+
+
+@app.post('/api/monkey-emulator/sync-game-update')
+def monkey_emulator_sync_game_update(payload: dict[str, Any] | None = None):
+    """Persist opt-in updater settings and run one guarded Ant Legion version sync."""
+    payload = payload or {}
+    args: list[str] = []
+    auto_enabled = payload.get("auto_update_enabled")
+    if auto_enabled is not None:
+        if type(auto_enabled) is not bool:
+            raise HTTPException(400, "auto_update_enabled must be a boolean.")
+        args.extend(["--auto-update-enabled", "true" if auto_enabled else "false"])
+    serial = str(payload.get("source_serial") or "").strip()
+    if len(serial) > 160 or any(ord(char) < 32 for char in serial):
+        raise HTTPException(400, "ADB source serial is invalid.")
+    if serial:
+        args.extend(["--serial", serial])
+    for field, flag in (
+        ("update_url", "--update-url"),
+        ("update_sha256", "--update-sha256"),
+        ("update_version_name", "--update-version-name"),
+    ):
+        value = payload.get(field)
+        if value is not None:
+            text_value = str(value).strip()
+            if len(text_value) > 2048:
+                raise HTTPException(400, f"{field} is too long.")
+            args.extend([flag, text_value])
+    if payload.get("update_version_code") not in (None, ""):
+        try:
+            version_code = int(payload["update_version_code"])
+        except (TypeError, ValueError):
+            raise HTTPException(400, "update_version_code must be an integer.")
+        if version_code < 0:
+            raise HTTPException(400, "update_version_code must be non-negative.")
+        args.extend(["--update-version-code", str(version_code)])
+    apply_update = payload.get("apply", False)
+    vision_check = payload.get("vision_check", False)
+    if type(apply_update) is not bool or type(vision_check) is not bool:
+        raise HTTPException(400, "apply and vision_check must be booleans.")
+    if apply_update:
+        args.append("--apply")
+
+    vision_detection = None
+    if vision_check:
+        instance_id = str(payload.get("instance_id") or "").strip()
+        settings_enabled = auto_enabled
+        snapshot = None
+        if not instance_id or settings_enabled is None:
+            snapshot = probe_monkey_emulator()
+        if not instance_id:
+            active = next((item for item in (snapshot or {}).get("instances", [])
+                           if item.get("running") and item.get("id")), None)
+            instance_id = str(active.get("id") or "") if active else ""
+        if settings_enabled is None:
+            settings_enabled = bool(((snapshot or {}).get("ant_legion_update_settings") or {}).get("auto_update_enabled"))
+        if instance_id:
+            try:
+                from .vision_intelligence_v5 import detect_ant_legion_update_required
+                vision_detection = detect_ant_legion_update_required(instance_id)
+            except Exception as exc:
+                vision_detection = {"detected": False, "error": str(exc)[:240]}
+        else:
+            vision_detection = {"detected": False, "reason": "no_running_monkey_emulator_instance"}
+        if vision_detection and vision_detection.get("detected") and (settings_enabled or apply_update):
+            args.append("--vision-update-required")
+
+    result = _monkey_emulator_action("sync-game-update", *args, timeout=7200)
+    if vision_detection is not None:
+        result["vision_detection"] = vision_detection
+    return result
+
+
+@app.post('/api/monkey-emulator/create')
+def monkey_emulator_create(payload: dict[str, Any]):
+    name = str(payload.get("name") or "").strip()
+    if not name or len(name) > 48:
+        raise HTTPException(400, "Instance name must be 1–48 characters.")
+    try:
+        adb_port = int(payload.get("adb_port", 5555))
+        vnc_port = payload.get("vnc_port")
+        vnc_port = int(vnc_port) if vnc_port is not None else None
+    except (TypeError, ValueError):
+        raise HTTPException(400, "ADB and VNC ports must be integers.")
+    display = str(payload.get("display") or "auto")
+    if display not in {"auto", "gtk", "sdl", "vnc", "none"}:
+        raise HTTPException(400, "Unsupported display mode.")
+    if not 1024 <= adb_port <= 65535 or (vnc_port is not None and not 5900 <= vnc_port <= 65535):
+        raise HTTPException(400, "ADB ports must be 1024–65535; VNC ports must be 5900–65535.")
+    if display == "vnc" and vnc_port is None:
+        raise HTTPException(400, "VNC display requires vnc_port (5900–65535).")
+    args = [name, "--adb-port", str(adb_port), "--display", display]
+    if vnc_port is not None:
+        args.extend(["--vnc-port", str(vnc_port)])
+    return _monkey_emulator_action("create", *args, timeout=180)
+
+
+@app.post('/api/monkey-emulator/clone')
+def monkey_emulator_clone(payload: dict[str, Any]):
+    instance_id = str(payload.get("instance_id") or "").strip()
+    name = str(payload.get("name") or "").strip()
+    if not instance_id or len(instance_id) > 100 or "/" in instance_id or "\\" in instance_id:
+        raise HTTPException(400, "A valid source instance_id is required.")
+    if len(name) > 48:
+        raise HTTPException(400, "Clone name must be at most 48 characters.")
+    try:
+        adb_port = int(payload.get("adb_port", 5556))
+        vnc_port = payload.get("vnc_port")
+        vnc_port = int(vnc_port) if vnc_port is not None else None
+    except (TypeError, ValueError):
+        raise HTTPException(400, "ADB and VNC ports must be integers.")
+    args = [instance_id, name, "--adb-port", str(adb_port)]
+    if vnc_port is not None:
+        if not 5900 <= vnc_port <= 65535:
+            raise HTTPException(400, "VNC ports must be 5900–65535.")
+        args.extend(["--vnc-port", str(vnc_port)])
+    if not 1024 <= adb_port <= 65535:
+        raise HTTPException(400, "ADB ports must be 1024–65535.")
+    return _monkey_emulator_action("clone", *args, timeout=180)
+
+
+@app.post('/api/monkey-emulator/start')
+def monkey_emulator_start(payload: dict[str, Any]):
+    instance_id = str(payload.get("instance_id") or "").strip()
+    if not instance_id:
+        raise HTTPException(400, "instance_id is required.")
+    try:
+        boot_timeout = int(payload.get("boot_timeout", 240))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "boot_timeout must be an integer.")
+    if not 1 <= boot_timeout <= 900:
+        raise HTTPException(400, "boot_timeout must be between 1 and 900 seconds.")
+    args = [instance_id, "--boot-timeout", str(boot_timeout)]
+    if payload.get("launch_game") is False:
+        args.append("--no-launch")
+    launched = _monkey_emulator_action("start", *args, timeout=boot_timeout + 120)
+    result = launched.get("result") or {}
+    adb_link = None
+    discovery = None
+    if result.get("boot_verified"):
+        try:
+            snapshot = _monkey_emulator_cli("status", timeout=60)
+            item = next((entry for entry in snapshot.get("instances", [])
+                         if str(entry.get("id")) == instance_id), None)
+            if item:
+                serial = f"127.0.0.1:{int(item['adb_port'])}"
+                output = connect_adb_device(serial)
+                adb_link = {"connected": True, "serial": serial, "output": output}
+                discovery = discover_and_register_instances()
+        except Exception as exc:
+            logging.getLogger(__name__).warning("Monkey MultiPlayer guest booted but ADB fleet linking failed: %s", exc)
+            adb_link = {"connected": False, "error": str(exc)[:240]}
+    return {**launched, "adb_link": adb_link, "fleet_discovery": discovery}
+
+@app.post('/api/monkey-emulator/stop')
+def monkey_emulator_stop(payload: dict[str, Any]):
+    instance_id = str(payload.get("instance_id") or "").strip()
+    if not instance_id:
+        raise HTTPException(400, "instance_id is required.")
+    return _monkey_emulator_action("stop", instance_id, timeout=45)
+
+
+@app.get('/api/monkey-emulator/instances')
+def monkey_emulator_instances():
+    """List Monkey MultiPlayer groups and live guest/process status."""
+    result = _monkey_emulator_cli("instance-manager-status", timeout=90)
+    for item in result.get("instances", []):
+        with _FRAME_CAPTURE_LOCK:
+            last = _FRAME_CAPTURE_TIMES.get(str(item.get("id")))
+            item["fps"] = (round(min(60.0, 1.0 / max(0.01, time.monotonic() - last)), 1)
+                            if item.get("running") and last is not None
+                            and time.monotonic() - last <= 5 else None)
+        if not item.get("running"):
+            item["cpu_percent"] = item["ram_mb"] = item["fps"] = None
+        item.setdefault("thumbnail_url", f"/api/monkey-emulator/instances/{item.get('id')}/thumbnail")
+    return result
+
+
+@app.get('/api/monkey-emulator/instances/{instance_id}/thumbnail')
+def monkey_emulator_instance_thumbnail(instance_id: str):
+    """Return a real QMP framebuffer PNG, or 204 when the instance is stopped/unavailable."""
+    if not instance_id or len(instance_id) > 100 or "/" in instance_id or "\\" in instance_id:
+        raise HTTPException(400, "A valid instance_id is required.")
+    status = _monkey_emulator_cli("instance-manager-status", timeout=90)
+    item = next((entry for entry in status.get("instances", []) if str(entry.get("id")) == instance_id), None)
+    if item is None:
+        raise HTTPException(404, "Monkey Emulator instance was not found.")
+    if not item.get("running"):
+        return Response(status_code=204)
+    frame = _monkey_emulator_cli("capture-frame", instance_id, "--format", "ppm", timeout=30)
+    with _FRAME_CAPTURE_LOCK:
+        _FRAME_CAPTURE_TIMES[instance_id] = time.monotonic()
+    path = Path(str(frame.get("path") or ""))
+    try:
+        from PIL import Image
+        import io
+        with Image.open(path) as image:
+            output = io.BytesIO()
+            image.save(output, format="PNG")
+        return Response(output.getvalue(), media_type="image/png", headers={"Cache-Control": "no-store"})
+    except (OSError, ImportError, ValueError):
+        return Response(status_code=204)
+    finally:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+@app.post('/api/monkey-emulator/groups')
+def monkey_emulator_create_group(payload: dict[str, Any]):
+    name = str(payload.get("name") or "").strip()
+    if not name or len(name) > 32 or any(ord(char) < 32 for char in name):
+        raise HTTPException(400, "Group names must contain 1–32 printable characters.")
+    return _monkey_emulator_action("create-group", name, timeout=30)
+
+
+@app.post('/api/monkey-emulator/instance/{instance_id}/group')
+def monkey_emulator_set_group(instance_id: str, payload: dict[str, Any]):
+    group = str(payload.get("group") or "").strip()
+    if not instance_id or len(instance_id) > 100 or "/" in instance_id or "\\" in instance_id:
+        raise HTTPException(400, "A valid instance_id is required.")
+    if not group or len(group) > 32:
+        raise HTTPException(400, "A valid group is required.")
+    return _monkey_emulator_action("set-group", instance_id, group, timeout=30)
+
+
+@app.post('/api/monkey-emulator/instance/{instance_id}/snapshot')
+def monkey_emulator_snapshot(instance_id: str):
+    if not instance_id or len(instance_id) > 100 or "/" in instance_id or "\\" in instance_id:
+        raise HTTPException(400, "A valid instance_id is required.")
+    snapshot = _monkey_emulator_cli("status", timeout=60)
+    item = next((entry for entry in snapshot.get("instances", [])
+                 if str(entry.get("id")) == instance_id), None)
+    if not item:
+        raise HTTPException(404, "Monkey Emulator instance was not found.")
+    was_running = bool(item.get("running"))
+    was_foreground = bool(item.get("game_foreground_verified"))
+    if was_running:
+        _monkey_emulator_action("stop", instance_id, timeout=60)
+    backup = None
+    restart_error = None
+    try:
+        backup = _monkey_emulator_action("snapshot", instance_id, "--label", "manual", timeout=3600)
+    finally:
+        if was_running:
+            try:
+                _monkey_emulator_action("start", instance_id, "--boot-timeout", "300",
+                                        "--no-launch", timeout=480)
+                if was_foreground:
+                    _monkey_emulator_action("verify", instance_id, timeout=180)
+            except Exception as exc:
+                restart_error = str(exc)[:240]
+    if backup is not None:
+        backup["restored_running_state"] = was_running
+        backup["restart_error"] = restart_error
+    return backup
+
+@app.get('/api/monkey-emulator/instance/{instance_id}/snapshots')
+def monkey_emulator_snapshots(instance_id: str):
+    if not instance_id or len(instance_id) > 100 or "/" in instance_id or "\\" in instance_id:
+        raise HTTPException(400, "A valid instance_id is required.")
+    return _monkey_emulator_cli("snapshots", instance_id, timeout=45)
+
+
+@app.post('/api/monkey-emulator/instance/{instance_id}/restore')
+def monkey_emulator_restore_snapshot(instance_id: str, payload: dict[str, Any]):
+    snapshot_id = str(payload.get("snapshot_id") or "").strip()
+    if not instance_id or len(instance_id) > 100 or "/" in instance_id or "\\" in instance_id:
+        raise HTTPException(400, "A valid instance_id is required.")
+    if not snapshot_id or len(snapshot_id) > 100 or "/" in snapshot_id or "\\" in snapshot_id:
+        raise HTTPException(400, "A valid snapshot_id is required.")
+    return _monkey_emulator_action("restore-snapshot", instance_id, snapshot_id, timeout=3600)
+
+
+@app.post('/api/monkey-emulator/instance/{instance_id}/settings')
+def monkey_emulator_instance_settings(instance_id: str, payload: dict[str, Any]):
+    if not instance_id or len(instance_id) > 100 or "/" in instance_id or "\\" in instance_id:
+        raise HTTPException(400, "A valid instance_id is required.")
+    args: list[str] = [instance_id]
+    boolean_flags = {
+        "eco_mode": "--eco-mode",
+        "mute_android_system": "--mute-android-system",
+        "remember_window": "--remember-window",
+    }
+    for field, flag in boolean_flags.items():
+        value = payload.get(field)
+        if value is not None:
+            if type(value) is not bool:
+                raise HTTPException(400, field + " must be a boolean.")
+            args.extend([flag, "true" if value else "false"])
+    if payload.get("eco_fps") is not None:
+        try:
+            fps = int(payload["eco_fps"])
+        except (TypeError, ValueError):
+            raise HTTPException(400, "eco_fps must be an integer.")
+        if not 10 <= fps <= 60:
+            raise HTTPException(400, "eco_fps must be between 10 and 60.")
+        args.extend(["--eco-fps", str(fps)])
+    geometry = payload.get("window_geometry")
+    if geometry is not None:
+        value = str(geometry).strip()
+        if len(value) > 64 or not re.fullmatch(r"\d{3,4}x\d{3,4}(?:[+-]\d{1,5}){0,2}", value):
+            raise HTTPException(400, "window_geometry is invalid.")
+        args.extend(["--window-geometry", value])
+    display = payload.get("display_mode")
+    if display is not None:
+        if display not in {"auto", "gtk", "sdl", "vnc", "none"}:
+            raise HTTPException(400, "Unsupported display mode.")
+        args.extend(["--display", display])
+    return _monkey_emulator_action("configure", *args, timeout=45)
+
+
+@app.post('/api/monkey-emulator/open-player')
+def monkey_emulator_open_player(payload: dict[str, Any]):
+    """Launch the native portrait player, optionally positioned by the fleet arranger."""
+    instance_id = str(payload.get("instance_id") or "").strip()
+    if not instance_id or len(instance_id) > 100 or "/" in instance_id or "\\" in instance_id:
+        raise HTTPException(400, "A valid instance_id is required.")
+    window_geometry = payload.get("window_geometry")
+    if window_geometry is not None:
+        window_geometry = str(window_geometry).strip()
+        if len(window_geometry) > 64 or not re.fullmatch(r"\d{3,4}x\d{3,4}(?:[+-]\d{1,5}){0,2}", window_geometry):
+            raise HTTPException(400, "window_geometry is invalid.")
+    launcher = Path(__file__).resolve().parent / "multiplayer_launcher.py"
+    if not launcher.is_file():
+        raise HTTPException(503, "Monkey MultiPlayer launcher is not installed in this MonkeyBot build.")
+    command = [sys.executable, "-m", "app.multiplayer_launcher", "--instance-id", instance_id]
+    if window_geometry:
+        command.extend(["--window-geometry", window_geometry])
+    try:
+        subprocess.Popen(
+            command,
+            cwd=str(launcher.parents[1]),
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            close_fds=(os.name != "nt"),
+            **({"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)} if os.name == "nt" else {}),
+        )
+    except OSError as exc:
+        raise HTTPException(503, f"Could not open the portrait player: {str(exc)[:180]}") from exc
+    return {"success": True, "instance_id": instance_id, "message": "Portrait player launched."}
+
+
+@app.post('/api/monkey-emulator/open-multiplayer')
+def monkey_emulator_open_multiplayer():
+    """Open the standalone manager window on the local host."""
+    launcher = Path(__file__).resolve().parent / "multiplayer_launcher.py"
+    if not launcher.is_file():
+        raise HTTPException(503, "Monkey MultiPlayer launcher is not installed in this MonkeyBot build.")
+    try:
+        subprocess.Popen(
+            [sys.executable, "-m", "app.multiplayer_launcher", "--url", "http://localhost:8000/?view=multiplayer"],
+            cwd=str(launcher.parents[1]),
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            close_fds=(os.name != "nt"),
+            **({"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)} if os.name == "nt" else {}),
+        )
+    except OSError as exc:
+        raise HTTPException(503, f"Could not open Monkey MultiPlayer: {str(exc)[:180]}") from exc
+    return {"success": True, "message": "Monkey MultiPlayer window launched."}
+
+
+@app.post('/api/monkey-emulator/arrange-windows')
+def monkey_emulator_arrange_windows():
+    """Arrange only visible native windows belonging to Monkey Emulator guests."""
+    try:
+        from .window_arranger import arrange_windows
+        return arrange_windows()
+    except Exception as exc:
+        logging.getLogger(__name__).exception("Native Monkey Emulator window arrangement failed")
+        raise HTTPException(502, "Could not arrange Monkey Emulator windows on this host.") from exc
+
+
+@app.post('/api/monkey-emulator/deploy-android-agent')
+def monkey_emulator_deploy_android_agent(payload: dict[str, Any], request: Request):
+    """Deploy the supported Android runtime monitor over a verified ADB connection."""
+    authorization = request.headers.get("authorization", "")
+    desktop_token = authorization[7:].strip() if authorization.startswith("Bearer ") else ""
+    serial = str(payload.get('serial') or '').strip()
+    instance_id = str(payload.get('instance_id') or '').strip()
+    watchdog = payload.get('watchdog', True)
+    if type(watchdog) is not bool:
+        raise HTTPException(400, 'watchdog must be a boolean.')
+    try:
+        return monkey_emulator_manager.deploy_android_agent(
+            instance_id=instance_id, serial=serial or None, watchdog=watchdog,
+            api_token=desktop_token
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(502, str(exc)[:700]) from exc
+
+
+@app.post('/api/monkey-emulator/auto-provision-all', status_code=202)
+def monkey_emulator_auto_provision_all(payload: dict[str, Any], background_tasks: BackgroundTasks,
+                                      request: Request):
+    """Queue the guided local provisioning flow and return a pollable live progress ID."""
+    authorization = request.headers.get("authorization", "")
+    desktop_token = authorization[7:].strip() if authorization.startswith("Bearer ") else ""
+    if not desktop_token:
+        raise HTTPException(401, "An authenticated local desktop session is required.")
+    finalize = payload.get("finalize", False)
+    if type(finalize) is not bool:
+        raise HTTPException(400, "finalize must be a boolean.")
+    job_id = uuid4().hex
+    with _AUTO_SETUP_LOCK:
+        _AUTO_SETUP_JOBS[job_id] = {
+            "job_id": job_id, "state": "queued", "stage": "queued",
+            "progress": 0, "message": "Auto-Setup queued on the local MonkeyBot host.",
+            "created_at": now(), "updated_at": now(),
+        }
+        # Bound in-memory job history; current requests are never evicted.
+        for stale_id in list(_AUTO_SETUP_JOBS)[:-24]:
+            _AUTO_SETUP_JOBS.pop(stale_id, None)
+    background_tasks.add_task(_run_auto_setup_job, job_id, finalize, desktop_token)
+    return {"job_id": job_id, "state": "queued", "stage": "queued", "progress": 0}
+
+
+@app.get('/api/monkey-emulator/auto-provision-all/{job_id}')
+def monkey_emulator_auto_provision_progress(job_id: str):
+    """Read current setup stage/progress. The endpoint stays on the authenticated local API."""
+    with _AUTO_SETUP_LOCK:
+        result = _AUTO_SETUP_JOBS.get(job_id)
+        snapshot = dict(result) if result else None
+    if not snapshot:
+        raise HTTPException(404, "Auto-Setup job was not found or has expired.")
+    return snapshot
+
+
+@app.post('/api/monkey-emulator/install-qemu')
+def monkey_emulator_install_qemu():
+    """Install or detect QEMU/qemu-img using the supported host package manager."""
+    try:
+        return monkey_emulator_manager.install_qemu()
+    except RuntimeError as exc:
+        raise HTTPException(502, str(exc)[:600]) from exc
+    except OSError as exc:
+        raise HTTPException(503, str(exc)[:400]) from exc
+
+
+@app.post('/api/monkey-emulator/provision-base')
+async def monkey_emulator_provision_base(request: Request):
+    """Import a local disk with computed SHA-256 or fetch via a verified HTTPS manifest."""
+    staged = None
+    try:
+        content_type = request.headers.get("content-type", "").lower()
+        if "application/json" in content_type:
+            payload = await request.json()
+            result = monkey_emulator_manager.provision_base(
+                source_path=payload.get("source_path"),
+                url=payload.get("url"),
+                sha256=payload.get("sha256") or None,
+                manifest_url=payload.get("manifest_url") or None,
+            )
+            return result
+        staged, actual, filename = await monkey_emulator_manager.stage_upload(
+            request, {".qcow2", ".img", ".raw", ".vmdk", ".iso"}, monkey_emulator_manager.MAX_DISK_UPLOAD
+        )
+        # stage_upload always computes SHA-256 and verifies X-Content-SHA256
+        # automatically when the caller supplies one. The header is optional.
+        result = monkey_emulator_manager.provision_base(source_path=str(staged), sha256=actual)
+        result["filename"] = filename
+        result["uploaded_sha256"] = actual
+        return result
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except TimeoutError as exc:
+        raise HTTPException(504, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(502, str(exc)[:700]) from exc
+    finally:
+        if staged is not None:
+            staged.unlink(missing_ok=True)
+
+
+@app.post('/api/monkey-emulator/install-apk')
+async def monkey_emulator_install_apk(request: Request):
+    """Sideload a user-selected Ant Legion APK and verify com.global.antgame exists."""
+    staged = None
+    try:
+        content_type = request.headers.get("content-type", "").lower()
+        if "application/json" in content_type:
+            payload = await request.json()
+            apk = Path(str(payload.get("apk_path") or "")).expanduser().resolve(strict=True)
+            instance_id = str(payload.get("instance_id") or "").strip() or None
+            if apk.suffix.lower() not in {".apk", ".xapk"} or not apk.is_file():
+                raise HTTPException(400, "Provide an existing .apk or .xapk file on the MonkeyBot host.")
+            result = monkey_emulator_manager.install_apk(str(apk), instance_id)
+            return result
+        staged, _digest, filename = await monkey_emulator_manager.stage_upload(
+            request, {".apk", ".xapk"}, monkey_emulator_manager.MAX_APK_UPLOAD
+        )
+        instance_id = str(request.query_params.get("instance_id") or "").strip() or None
+        result = monkey_emulator_manager.install_apk(str(staged), instance_id)
+        result["filename"] = filename
+        return result
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except TimeoutError as exc:
+        raise HTTPException(504, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(502, str(exc)[:700]) from exc
+    finally:
+        if staged is not None:
+            staged.unlink(missing_ok=True)
+
+
+@app.post('/api/monkey-emulator/launch')
+def monkey_emulator_launch(payload: dict[str, Any] | None = None):
+    """Create MonkeyEmu-01 when needed, boot and verify Android, launch Ant Legion, and link ADB."""
+    payload = payload or {}
+    try:
+        launched = monkey_emulator_manager.launch(
+            name=str(payload.get("name") or "MonkeyEmu-01"),
+            adb_port=int(payload.get("adb_port", 5555)),
+            vnc_port=int(payload.get("vnc_port", 5901)),
+            display=str(payload.get("display") or "auto"),
+            boot_timeout=int(payload.get("boot_timeout", 300)),
+        )
+        result = launched.get("result") or {}
+        serial = str(result.get("serial") or f"127.0.0.1:{int(payload.get('adb_port', 5555))}")
+        adb_link = None
+        discovery = None
+        if result.get("boot_verified"):
+            try:
+                adb_output = connect_adb_device(serial)
+                adb_link = {"connected": True, "serial": serial, "output": adb_output}
+                discovery = discover_and_register_instances()
+            except Exception as exc:
+                logging.getLogger(__name__).warning("Monkey Emulator boot verified but ADB fleet linking failed: %s", exc)
+                adb_link = {"connected": False, "serial": serial, "error": str(exc)[:240]}
+        return {**launched, "adb_link": adb_link, "fleet_discovery": discovery}
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except TimeoutError as exc:
+        raise HTTPException(504, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(502, str(exc)[:700]) from exc
 
 
 @app.post('/api/adb/connect')
@@ -1218,14 +2052,25 @@ def start_instance_bot(instance_id: str):
     ts = current.isoformat()
     with connect() as db:
         instance = db.execute("""SELECT id,name,status,bot_enabled,emulator_engine,emulator_index,
-            adb_port,console_path FROM android_instances WHERE id=?""", (instance_id,)).fetchone()
+            adb_port,console_path,endpoint FROM android_instances WHERE id=?""", (instance_id,)).fetchone()
         if not instance:
             raise HTTPException(404, 'Android emulator instance not found')
-        if instance['emulator_engine'] != 'LDPlayer':
+        engine = str(instance['emulator_engine'] or '')
+        if engine not in {'LDPlayer', 'MonkeyEmu'}:
             raise HTTPException(
                 409,
-                'Direct routine automation and Auto-Capture are currently supported for LDPlayer slots only.',
+                'Direct routine automation is available only for verified LDPlayer and Monkey Emulator guests.',
             )
+        if engine == 'MonkeyEmu':
+            try:
+                qemu_adb_port = int(instance['adb_port'])
+            except (TypeError, ValueError):
+                raise HTTPException(409, 'Monkey Emulator guest has no validated local ADB port.')
+            if not 1024 <= qemu_adb_port <= 65535:
+                raise HTTPException(409, 'Monkey Emulator guest has an invalid local ADB port.')
+            expected_serial = '127.0.0.1:' + str(qemu_adb_port)
+            if str(instance['endpoint'] or '') not in {expected_serial, 'localhost:' + str(qemu_adb_port)}:
+                raise HTTPException(409, 'Monkey Emulator ADB must be connected through its verified localhost port.')
         refresh_direct_pc_states(db)
         if instance['status'] != 'online':
             raise HTTPException(409, 'Launch the emulator and Ant Legion before starting its bot queue.')
@@ -1237,8 +2082,11 @@ def start_instance_bot(instance_id: str):
             profile_nest_id = assignment['nest_id']
             nest_label = assignment['nest_label']
         else:
-            if instance['emulator_engine'] != 'LDPlayer' or instance['emulator_index'] is None:
-                raise HTTPException(409, 'Standalone Matrix profiles are available only for discovered LDPlayer slots.')
+            if (
+                (engine == 'LDPlayer' and instance['emulator_index'] is None)
+                or (engine == 'MonkeyEmu' and not instance['adb_port'])
+            ):
+                raise HTTPException(409, 'Standalone Matrix profiles require a discovered local ADB guest.')
             profile_nest_id = 'instance:' + instance_id
             nest_label = instance['name']
         guard = db.execute("SELECT connected,checked_at FROM network_guard_states WHERE instance_id=?", (instance_id,)).fetchone()
@@ -1284,7 +2132,7 @@ def start_instance_bot(instance_id: str):
     from .runtime_worker import start_direct_runtime
     runtime = start_direct_runtime(instance_id)
     execution_started = bool(runtime.get("active"))
-    if execution_started:
+    if execution_started and engine == 'LDPlayer':
         try:
             harvester.start(instance_id, instance["console_path"], int(instance["emulator_index"]),
                             instance["adb_port"], interval_seconds=2.0)
@@ -1293,7 +2141,7 @@ def start_instance_bot(instance_id: str):
                                  f"Automatic template harvesting could not start: {exc}")
     record_execution_log(instance_id, "Bot Control", "SUCCESS",
         f"Start Bot enabled this slot and queued {len(queued)} due routine(s); "
-        + ("direct Windows ADB runtime started." if execution_started else "tasks remain available for a compatible runtime agent."))
+        + ("direct local ADB runtime started." if execution_started else "tasks remain available for a compatible runtime agent."))
     return {'instance_id': instance_id, 'instance_name': instance['name'],
             'nest_id': profile_nest_id, 'nest_label': nest_label,
             'profile_scope': 'nest' if assignment else 'instance',
@@ -1301,8 +2149,29 @@ def start_instance_bot(instance_id: str):
             'status': 'running' if execution_started else ('queued' if queued else 'idle'),
             'bot_enabled': True, 'execution_started': execution_started,
             'execution_mode': runtime.get("mode"),
-            'message': ('Direct Windows ADB execution is active for this LDPlayer slot.' if execution_started else
+            'message': ('Direct local ADB execution is active for this ' + engine + ' guest.' if execution_started else
                         'Routines are queued for a compatible runtime agent.')}
+
+@app.post('/api/monkey-emulator/instance/{instance_id}/start-bot')
+def monkey_emulator_start_instance_bot(instance_id: str):
+    """Start the authenticated MonkeyBot routine worker for one QEMU nest."""
+    safe_id = str(instance_id or '').strip()
+    if not safe_id or len(safe_id) > 100 or '/' in safe_id or '\\' in safe_id:
+        raise HTTPException(400, 'A valid Monkey Emulator instance_id is required.')
+    with connect() as db:
+        row = db.execute(
+            """SELECT id,emulator_engine,status,adb_port,endpoint
+               FROM android_instances WHERE discovery_key=?""",
+            ("monkeyemu:" + safe_id,),
+        ).fetchone()
+    if not row:
+        raise HTTPException(404, 'Monkey Emulator guest has not been discovered by MonkeyBot yet.')
+    if row["emulator_engine"] != "MonkeyEmu" or not row["adb_port"]:
+        raise HTTPException(409, 'This Monkey Emulator guest has no supported local ADB route.')
+    if row["status"] != "online":
+        raise HTTPException(409, 'Android boot must be verified before MonkeyBot routines can start.')
+    return start_instance_bot(str(row["id"]))
+
 
 @app.post('/api/instances/{instance_id}/stop-bot')
 def stop_instance_bot(instance_id: str):
@@ -1415,21 +2284,34 @@ def stop_emulator(instance_id: str):
 
 @app.post('/api/rotation/start')
 def start_rotation(payload: RotationStart):
+    # De-duplicate once, then validate in bounded SQLite batches. There is no
+    # arbitrary queue-count ceiling; actual active workers remain resource-admitted.
+    instance_ids = list(dict.fromkeys(
+        str(value).strip() for value in payload.instance_ids if str(value).strip()
+    ))
+    if not instance_ids:
+        raise HTTPException(422, "Select at least one LDPlayer instance for the rotation queue.")
+
+    found = {}
     with connect() as db:
-        for instance_id in payload.instance_ids:
-            row = db.execute(
-                "SELECT id,emulator_engine FROM android_instances WHERE id=?",
-                (instance_id,),
-            ).fetchone()
-            if not row:
-                raise HTTPException(404, f"Android emulator instance {instance_id} was not found.")
-            if row['emulator_engine'] != 'LDPlayer':
-                raise HTTPException(
-                    409,
-                    "Unattended rotation currently supports LDPlayer slots only.",
-                )
+        for offset in range(0, len(instance_ids), 500):
+            chunk = instance_ids[offset:offset + 500]
+            placeholders = ",".join("?" for _ in chunk)
+            rows = db.execute(
+                f"SELECT id,emulator_engine FROM android_instances WHERE id IN ({placeholders})",
+                chunk,
+            ).fetchall()
+            found.update({row["id"]: row for row in rows})
+
+    missing = [item for item in instance_ids if item not in found]
+    if missing:
+        raise HTTPException(404, f"Android emulator instance {missing[0]} was not found.")
+    invalid = [item for item in instance_ids if found[item]["emulator_engine"] != "LDPlayer"]
+    if invalid:
+        raise HTTPException(409, "Unattended rotation currently supports LDPlayer slots only.")
+
     try:
-        return rotation_scheduler.start(payload.instance_ids, payload.max_concurrent_slots)
+        return rotation_scheduler.start(instance_ids, payload.max_concurrent_slots)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     except RuntimeError as exc:
@@ -1452,6 +2334,24 @@ def stop_rotation():
 @app.get('/api/rotation/status')
 def get_rotation_status():
     return rotation_scheduler.status()
+
+@app.post('/api/self-healing/adb')
+def self_heal_adb_target(payload: AdbRepairRequest):
+    """Run the narrowly allowlisted ADB reconnect playbook for one target."""
+    try:
+        return repair_adb_target(payload.serial)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+
+@app.get('/api/self-healing/audit')
+def get_self_healing_audit(limit: int = 50):
+    try:
+        return {"records": read_self_heal_audit(limit)}
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @app.get('/api/harvester/status')
@@ -1565,6 +2465,57 @@ def update_instance_status(instance_id: str, payload: InstanceStatusUpdate):
         updated = db.execute('SELECT * FROM android_instances WHERE id=?', (instance_id,)).fetchone()
     return dict(updated)
 
+@app.post('/api/instances/{instance_id}/heartbeat/auto-register')
+def auto_register_instance_heartbeat(instance_id: str, payload: dict[str, Any] | None = None):
+    """Issue a one-time host-agent credential; protected by the desktop API session."""
+    token = secrets.token_urlsafe(36)
+    token_hash = hashlib.sha256(token.encode('utf-8')).hexdigest()
+    with connect() as db:
+        instance = db.execute(
+            'SELECT id FROM android_instances WHERE id=? OR discovery_key=?',
+            (instance_id, f'monkeyemu:{instance_id}'),
+        ).fetchone()
+        if not instance:
+            raise HTTPException(404, 'Android instance not found; discover the verified local guest first.')
+        database_instance_id = str(instance['id'])
+        cursor = db.execute(
+            'UPDATE android_instances SET heartbeat_token_hash=?,updated_at=? WHERE id=?',
+            (token_hash, now(), database_instance_id),
+        )
+        if cursor.rowcount == 0:
+            raise HTTPException(404, 'Android instance not found')
+    return {
+        'instance_id': database_instance_id,
+        'runtime_instance_id': instance_id,
+        'heartbeat_token': token,
+        'credential_storage': 'os-vault-required',
+        'agent': str((payload or {}).get('agent') or 'host')[:24],
+        'registered_at': now(),
+    }
+
+
+@app.post('/api/instances/{instance_id}/heartbeat/install-service')
+def install_instance_heartbeat_service(instance_id: str, request: Request):
+    """Enroll the host heartbeat agent for a discovered local Monkey Emulator instance."""
+    if not _is_local_guest_request(request):
+        raise HTTPException(403, 'Host heartbeat service installation is available only from the local MonkeyBot desktop.')
+    supplied = request.headers.get('authorization', '')
+    if not supplied.startswith('Bearer '):
+        raise HTTPException(401, 'A desktop session is required to install the host heartbeat service.')
+    try:
+        result = monkey_emulator_manager.register_host_heartbeat_agent(
+            instance_id, base_url='http://127.0.0.1:8000', api_token=supplied[7:],
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except Exception as exc:
+        logging.getLogger(__name__).exception("Host heartbeat service installation failed")
+        raise HTTPException(503, 'The host heartbeat service could not be installed securely.') from exc
+    if not result.get('registered') or not result.get('service_registered'):
+        raise HTTPException(503, str(result.get('reason') or 'The host heartbeat service could not be installed securely.'))
+    return {'success': True, **result}
+
+
 @app.post('/api/instances/{instance_id}/heartbeat-token')
 def issue_instance_heartbeat_token(instance_id: str):
     """Issue or rotate a one-time per-instance heartbeat credential."""
@@ -1578,14 +2529,51 @@ def issue_instance_heartbeat_token(instance_id: str):
     return {'instance_id': instance_id, 'heartbeat_token': token}
 
 
+def _bounded_heartbeat_payload(request_payload: Any) -> dict[str, Any]:
+    """Keep agent telemetry small, typed and non-sensitive."""
+    if not isinstance(request_payload, dict):
+        return {}
+    allowed = {
+        'platform', 'architecture', 'cpu_percent', 'ram_total_mb', 'ram_used_mb',
+        'uptime_seconds', 'qemu_processes', 'ldplayer_processes',
+        'process_inventory_available', 'adb_available', 'adb_online_devices',
+        'adb_port_5555_healthy', 'agent_version', 'boot_completed',
+        'package_installed', 'package_version_name', 'package_version_code',
+        'game_foreground', 'game_process_running', 'doze_exempt',
+        'watchdog_enabled', 'watchdog_restart_count', 'recorded_at',
+    }
+    clean = {key: value for key, value in request_payload.items() if key in allowed}
+    for key in ('cpu_percent',):
+        if key in clean:
+            try: clean[key] = max(0.0, min(100.0, float(clean[key])))
+            except (TypeError, ValueError): clean.pop(key, None)
+    for key in ('ram_total_mb', 'ram_used_mb', 'uptime_seconds', 'qemu_processes',
+                'ldplayer_processes', 'adb_online_devices', 'package_version_code',
+                'watchdog_restart_count'):
+        if key in clean:
+            try: clean[key] = max(0, min(2**53 - 1, int(clean[key])))
+            except (TypeError, ValueError): clean.pop(key, None)
+    for key in ('process_inventory_available', 'adb_available', 'adb_port_5555_healthy',
+                'boot_completed', 'package_installed', 'game_foreground',
+                'game_process_running', 'doze_exempt', 'watchdog_enabled'):
+        if key in clean:
+            clean[key] = bool(clean[key])
+    return clean
+
+
 @app.post('/api/instances/{instance_id}/heartbeat')
-def instance_heartbeat(instance_id: str, request: Request):
-    """Record a check-in using this instance's dedicated credential."""
+async def instance_heartbeat(instance_id: str, request: Request):
+    """Record authenticated host telemetry using this instance's dedicated credential."""
     supplied = request.headers.get('authorization', '')
     if not supplied.startswith('Bearer '):
         raise HTTPException(401, 'Missing or invalid instance bearer token')
     token_hash = hashlib.sha256(supplied[7:].encode('utf-8')).hexdigest()
     checked_in_at = now()
+    try:
+        raw_payload = await request.json()
+    except Exception:
+        raw_payload = {}
+    telemetry = _bounded_heartbeat_payload(raw_payload)
     with connect() as db:
         instance = db.execute('SELECT * FROM android_instances WHERE id=?',
                               (instance_id,)).fetchone()
@@ -1594,22 +2582,31 @@ def instance_heartbeat(instance_id: str, request: Request):
         stored_hash = instance['heartbeat_token_hash']
         if not stored_hash or not hmac.compare_digest(token_hash, stored_hash):
             raise HTTPException(401, 'Missing or invalid instance bearer token')
-        db.execute('''UPDATE android_instances SET status='online',last_seen_at=?,updated_at=?
-            WHERE id=?''', (checked_in_at, checked_in_at, instance_id))
+        db.execute("UPDATE android_instances SET status='online',last_seen_at=?,updated_at=? WHERE id=?",
+                   (checked_in_at, checked_in_at, instance_id))
+        db.execute('''INSERT INTO instance_host_telemetry(instance_id,payload_json,recorded_at)
+            VALUES(?,?,?) ON CONFLICT(instance_id) DO UPDATE SET
+            payload_json=excluded.payload_json,recorded_at=excluded.recorded_at''',
+            (instance_id, json.dumps(telemetry, separators=(',', ':')), checked_in_at))
         updated = db.execute('''SELECT id,name,provider,region,status,endpoint,host_id,created_at,
             updated_at,last_seen_at FROM android_instances WHERE id=?''',
             (instance_id,)).fetchone()
-    return dict(updated)
+    return {**dict(updated), 'telemetry_recorded': bool(telemetry)}
 
 
 @app.post('/api/instances/{instance_id}/runtime-heartbeat')
-def instance_runtime_heartbeat(instance_id: str, request: Request):
-    """Record a distinct check-in from a component running inside Android."""
+async def instance_runtime_heartbeat(instance_id: str, request: Request):
+    """Persist the Android guest boot, package and foreground health report."""
     supplied = request.headers.get('authorization', '')
     if not supplied.startswith('Bearer '):
         raise HTTPException(401, 'Missing or invalid instance bearer token')
     token_hash = hashlib.sha256(supplied[7:].encode('utf-8')).hexdigest()
     checked_in_at = now()
+    try:
+        raw_payload = await request.json()
+    except Exception:
+        raw_payload = {}
+    telemetry = _bounded_heartbeat_payload(raw_payload)
     with connect() as db:
         instance = db.execute('SELECT heartbeat_token_hash FROM android_instances WHERE id=?',
                               (instance_id,)).fetchone()
@@ -1620,9 +2617,32 @@ def instance_runtime_heartbeat(instance_id: str, request: Request):
             raise HTTPException(401, 'Missing or invalid instance bearer token')
         db.execute('UPDATE android_instances SET runtime_seen_at=?,updated_at=? WHERE id=?',
                    (checked_in_at, checked_in_at, instance_id))
+        db.execute('''INSERT INTO android_runtime_reports(instance_id,payload_json,recorded_at)
+            VALUES(?,?,?) ON CONFLICT(instance_id) DO UPDATE SET
+            payload_json=excluded.payload_json,recorded_at=excluded.recorded_at''',
+            (instance_id, json.dumps(telemetry, separators=(',', ':')), checked_in_at))
         updated = db.execute('SELECT id,name,runtime_seen_at FROM android_instances WHERE id=?',
                              (instance_id,)).fetchone()
-    return dict(updated)
+    return {**dict(updated), 'runtime_report_recorded': bool(telemetry)}
+
+
+@app.get('/api/instances/{instance_id}/telemetry')
+def get_instance_telemetry(instance_id: str):
+    """Return the latest host/guest report after the admin API token middleware."""
+    with connect() as db:
+        host = db.execute('SELECT payload_json,recorded_at FROM instance_host_telemetry WHERE instance_id=?',
+                          (instance_id,)).fetchone()
+        guest = db.execute('SELECT payload_json,recorded_at FROM android_runtime_reports WHERE instance_id=?',
+                           (instance_id,)).fetchone()
+    if not host and not guest:
+        raise HTTPException(404, 'No agent telemetry has been recorded for this instance.')
+    return {
+        'instance_id': instance_id,
+        'host': json.loads(host['payload_json']) if host else None,
+        'host_recorded_at': host['recorded_at'] if host else None,
+        'android': json.loads(guest['payload_json']) if guest else None,
+        'android_recorded_at': guest['recorded_at'] if guest else None,
+    }
 
 
 @app.post('/api/instances/health/reconcile')
@@ -1986,6 +3006,23 @@ def activity_summary(account_id: str | None = None, activity_type: str | None = 
         'total_amount': totals['total_amount'],
         'by_account_and_type': [dict(row) for row in rows],
     }
+
+@app.get("/", include_in_schema=False)
+def dashboard_entry(request: Request):
+    """Serve the correct first-party dashboard for the local desktop entry URL."""
+    static_root = Path(__file__).parent / "static"
+    if request.query_params.get("view", "").strip().casefold() == "multiplayer":
+        return FileResponse(
+            static_root / "multiplayer.html",
+            media_type="text/html; charset=utf-8",
+            headers={"Cache-Control": "no-store"},
+        )
+    return FileResponse(
+        static_root / "index.html",
+        media_type="text/html; charset=utf-8",
+        headers={"Cache-Control": "no-store"},
+    )
+
 
 # Make packaged assets available through an explicit /static URL without removing legacy root paths.
 app.mount('/static', UTF8StaticFiles(directory=Path(__file__).parent / 'static'), name='static-assets')

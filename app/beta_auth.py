@@ -199,8 +199,15 @@ def _discord_json(url: str, data: dict | None = None, bearer: str | None = None)
     return result
 
 
+LOCAL_GUEST_ALLOWED_ORIGINS = frozenset({
+    "https://accountmaster.pages.dev",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+})
+
+
 def _is_local_guest_request(request: Request) -> bool:
-    """Accept Guest Mode only on localhost/IPv4-loopback URLs from a loopback peer."""
+    """Allow guest sessions only to loopback peers and trusted local app origins."""
     client_host = request.client.host if request.client else ""
     normalized_client = client_host.split("%", 1)[0].strip().strip("[]")
     try:
@@ -215,13 +222,27 @@ def _is_local_guest_request(request: Request) -> bool:
     is_local_host = request_host == "localhost" or _is_loopback_hostname(request_host)
     if not is_loopback or not is_local_host:
         return False
+
     origin = request.headers.get("origin", "").strip()
     if origin:
         parsed_origin = urlparse(origin)
-        if (
-            parsed_origin.scheme.casefold() != request.url.scheme.casefold()
-            or parsed_origin.netloc.casefold() != request.url.netloc.casefold()
-        ):
+        normalized_origin = f"{parsed_origin.scheme.casefold()}://{parsed_origin.netloc.casefold()}"
+        same_origin = (
+            parsed_origin.scheme.casefold() == request.url.scheme.casefold()
+            and parsed_origin.netloc.casefold() == request.url.netloc.casefold()
+            and parsed_origin.path in {"", "/"}
+            and not parsed_origin.query
+            and not parsed_origin.fragment
+            and not parsed_origin.username
+            and not parsed_origin.password
+        )
+        configured_origins = {
+            value.strip().rstrip("/").casefold()
+            for value in os.getenv("MONKEY_BOT_GUEST_ALLOWED_ORIGINS", "").split(",")
+            if value.strip()
+        }
+        trusted_origin = normalized_origin in LOCAL_GUEST_ALLOWED_ORIGINS or normalized_origin in configured_origins
+        if not same_origin and not trusted_origin:
             return False
     return True
 

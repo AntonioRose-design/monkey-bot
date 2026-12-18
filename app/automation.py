@@ -1404,6 +1404,15 @@ def apply_farm_preset(payload:PresetApplyInput):
     return saved_profile
 
 
+@router.post("/api/instances/{instance_id}/preset")
+def assign_instance_preset(instance_id: str, payload: dict[str, Any]):
+    """Apply a saved farm preset to one instance through the canonical profile path."""
+    preset_id = str(payload.get("preset_id") or "").strip()
+    if not preset_id or len(preset_id) > 80:
+        raise HTTPException(422, "preset_id is required.")
+    return apply_farm_preset(PresetApplyInput(instance_id=instance_id, preset_id=preset_id))
+
+
 @router.get("/api/farm-ledger")
 def get_farm_ledger():
     with connect() as db:

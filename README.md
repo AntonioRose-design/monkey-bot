@@ -6,6 +6,10 @@ Monkey Bot is being developed as a browser-accessible control center for managin
 
 ## Current development status
 
+- Host and Android runtime heartbeat agents are enrolled only after verified Android and Ant Legion readiness; credentials stay in the host OS credential vault. See [MultiPlayer heartbeat operations](docs/MULTIPLAYER_HEARTBEAT_OPERATIONS.md).
+
+
+
 The current core includes:
 
 - FastAPI service with a public health endpoint and authenticated data APIs.
@@ -15,7 +19,7 @@ The current core includes:
 - Account activity log for stamina, rallies, event points, upgrades, and notes, with timezone-aware ISO 8601 timestamps.
 - Activity summary endpoint with grouped counts, summed amounts, and latest activity timestamps.
 - Host heartbeat API and Linux-side heartbeat client.
-- Separate Android runtime heartbeat API and a Python client intended for Termux. The client checks for Android environment markers and refuses to start on an ordinary Linux/ChromeOS environment. This is a best-effort platform check, not proof that the game is running.
+- Separate Android runtime heartbeat API and host-side ADB monitor. It verifies boot completion, the Ant Legion package/version and foreground state without installing Python or a bearer credential inside the Android guest.
 - Guided Termux installer that can create a Termux:Boot launcher. Automatic startup requires the separate Termux:Boot app to be installed and opened once.
 
 The host heartbeat and Android runtime heartbeat are intentionally separate: a host check-in does not verify that Android itself is running. Neither heartbeat client controls the game.
@@ -62,7 +66,21 @@ The Windows fleet scanner discovers named **LDPlayer 9 / 14 / 4**, **BlueStacks 
 
 Routine automation, screen mirroring, and rotation remain LDPlayer-only in this release. Other emulator providers are supported for inventory, native emulator launch, and Ant Legion auto-start; they are not silently passed into the LDPlayer-specific direct ADB automation pipeline.
 
-### Direct Windows ADB runtime
+### Deterministic ADB self-healing
+
+The authenticated local API exposes `POST /api/self-healing/adb` for a
+single target. It checks ADB state and can reconnect an offline loopback-only
+TCP guest before verifying it returns to `device`. Unauthorized devices
+require someone to approve the Android debugging prompt. Offline USB or
+non-loopback targets receive a manual-recovery result; there is no global
+ADB server restart, automatic host-key replacement, shell execution or
+arbitrary process termination. Recent repair records are available through
+`GET /api/self-healing/audit` and stored in
+`data/self_heal_audit.json` (override with
+`MONKEY_BOT_SELF_HEAL_AUDIT`). AI-generated source changes remain
+operator-reviewed proposals, not unattended hot patches.
+
+## Direct Windows ADB runtime
 
 In MonkeyBot Desktop on Windows, **Start Bot** uses the local host runtime to capture screens, inspect OCR/template matches, and issue taps through the selected LDPlayer installation's ADB executable. Each tap and detected screen transition is recorded in the existing `GET /api/logs` stream. The runtime is local-only; it does not require a separate Android agent for supported LDPlayer workflows. API-only / non-Windows modes can continue to use the existing external-agent task queue.
 
@@ -70,7 +88,7 @@ The runtime is deliberately fail-closed. It hard-blocks diamond/gem purchase pro
 
 ### Unattended LDPlayer rotation
 
-Select the fleet slots, set **Max Concurrent Slots** from 1 to 6 (default 3), then choose **Start Rotation Queue**. The scheduler launches up to that number of selected LDPlayer instances concurrently, waits for ADB/Android readiness and the existing 5-second stabilization period, opens Ant Legion, and runs the routines that are both enabled and due. When a slot's ready work completes or it reaches cooldown, the scheduler stops its local runtime and capture worker, then closes that exact VM through its owning `ldconsole.exe quit --index X` command. The next queued slot uses the released concurrency slot. Slots with Auto-Bubble enabled and a verified shield timer nearing the configured threshold are prioritized.
+Select the fleet slots (up to 5,000 in one queue), set **Requested Concurrent Slots** from 1 to 500 (default 3), then choose **Start Rotation Queue**. The scheduler continuously admits new LDPlayer workers against current host resources: by default it reserves 2 GiB for Windows, budgets 1.5 GiB per guest, and allows one active guest per two logical CPUs. Actual admitted concurrency is shown separately from the requested value and is recalculated while the queue runs; when memory pressure rises, already-running slots finish safely while new slots remain queued. Tune the estimates with `MONKEY_BOT_ROTATION_RESERVED_MEMORY_MB`, `MONKEY_BOT_ROTATION_SLOT_MEMORY_MB`, and `MONKEY_BOT_ROTATION_CPU_DIVISOR`. These are admission estimates rather than hardware guarantees. Rotation still runs only in MonkeyBot Desktop on Windows and only for discovered LDPlayer instances. It waits for ADB/Android readiness and the existing 5-second stabilization period, opens Ant Legion, and runs routines that are both enabled and due. When a slot's ready work completes or it reaches cooldown, the scheduler stops its local runtime and capture worker, then closes that exact VM through its owning `ldconsole.exe quit --index X` command. The next queued slot uses released capacity. Slots with Auto-Bubble enabled and a verified shield timer nearing the configured threshold are prioritized.
 
 **Pause Rotation** lets the active action unwind and closes the active rotation slots; Resume continues the queue. Stop ends the queue. Live fleet badges show running slot, queue position, cooldown, or error. Rotation is an in-process desktop scheduler, not a cloud service: it runs while MonkeyBot Desktop is open. A slot that cannot safely stop its active ADB worker is not force-closed.
 
@@ -199,56 +217,48 @@ Set `MONKEY_BOT_API_TOKEN` to a long, random secret before starting the service.
 
 The registry stores account labels and optional reference text only. Do not put game passwords, email passwords, recovery codes, verification codes, VPN credentials, or access tokens in account records or notes.
 
-## Host heartbeat agent (Linux prototype)
+## Cross-platform host heartbeat & Android runtime watchdog
 
-A small Python check-in client is available at `scripts/instance_heartbeat.py`. It reports host-side instance health only; it does not automate or interact with the game. It requires Python 3.10+ and the standard library.
+MonkeyBot enrolls two independent agents only after Auto-Setup verifies Android boot, authorized local ADB, and the `com.global.antgame` package:
 
-Generate a per-instance token from that instance's dashboard control, then configure the agent using environment variables:
+- **Host Heartbeat** reports host platform, CPU/RAM when available, uptime, QEMU/LDPlayer process inventory and ADB health.
+- **Android Runtime Heartbeat** runs on the host and monitors the selected guest over its authorized ADB serial. It checks Android boot completion, Ant Legion package/version, process state and the resumed foreground activity. With watchdog mode enabled, it relaunches Ant Legion only when Android is booted, the package is installed, and Ant Legion is not the foreground activity.
 
-```bash
-export MONKEY_BOT_URL="https://your-secure-monkey-bot-host"
-export MONKEY_BOT_INSTANCE_ID="your-instance-id"
-export MONKEY_BOT_HEARTBEAT_TOKEN="the-one-time-token-from-the-dashboard"
-export MONKEY_BOT_HEARTBEAT_INTERVAL="60"
-python scripts/instance_heartbeat.py
-```
+The Android monitor does **not** install Python or a credential inside Android-x86, LDPlayer or BlueStacks. Auto-Setup registers the host heartbeat and starts the Android ADB monitor as independent services after game readiness is verified. The watchdog is a foreground-restoration check; it is not a gameplay automation routine.
 
-The agent checks in every 60 seconds by default and retries on the next interval after failures. Remote URLs must use HTTPS; plain HTTP is accepted only for localhost/loopback development. Rotating the token in the dashboard invalidates the previous token.
+### Encrypted credentials and OS service lifecycle
 
-## Android-side runtime check-in (Termux prototype)
+Both services use the same per-instance token stored and verified through Python Keyring in the operating-system credential vault:
 
-The separate `scripts/android_runtime_heartbeat.py` client can run inside an Android environment that has Python available (for example, Termux). Its entry point checks for Android environment markers before starting. It verifies only that this Python process can reach the API from an Android-marked environment; it does not prove the game app is open, automate gameplay, or provide a native Android service.
+- Windows: Credential Manager + a current-user Task Scheduler task.
+- macOS: Keychain + a current-user LaunchAgent.
+- Linux: Secret Service/libsecret + a `systemd --user` unit.
 
-For a guided Termux setup, put `install_termux_runtime.sh` and `android_runtime_heartbeat.py` in the same directory on the Android device, then run:
+No bearer token is placed in a service command line, a service environment file, a guest shell command or the Android guest filesystem. Plaintext/null keyring backends are rejected. Linux hosts need an active Secret Service vault for the logged-in service user; a headless machine without that vault will report an enrollment warning instead of falling back to plaintext. Run the Linux installer as the normal logged-in user, **not with sudo**:
 
 ```bash
-bash install_termux_runtime.sh
+bash scripts/install_heartbeat_service.sh
 ```
 
-The installer creates a launcher under `~/.termux/boot/`. Run the generated launcher once to start check-ins immediately. To start automatically after device reboot, install and open the separate Termux:Boot app once. The launcher uses `termux-wake-lock` when available and writes logs under `~/.local/share/monkey-bot/runtime.log`. Android battery management may still stop background activity; configure the device's battery settings as needed.
+The guided installer prompts for the HTTPS API URL, instance ID and one-time enrollment credential, then hands the credential to the Python process for OS-vault storage. The generated `systemd --user` unit contains only the interpreter, script path, API URL and instance ID. For long-running Linux services after logout, configure the machine's normal systemd user-linger policy as appropriate for that host.
 
-**Credential-storage limitation:** the current guided Linux and Termux installers save the per-instance heartbeat token in owner-restricted environment files (root-only on Linux; mode 0600 in Termux), but those files are not application-level encrypted. Treat these installers as development prototypes only. Do not use them for a sensitive or public deployment until OS-backed encrypted secret storage is implemented. The server stores only a SHA-256 hash of each instance token. Never commit tokens or paste them into shared logs.
+For manual service registration from Windows or macOS, install the project requirements (including `keyring`), supply the local API URL, instance ID and one-time credential to the current process environment, then run:
 
-## Run the host agent as a Linux service (systemd)
-
-For a Linux host that uses systemd, run the included guided installer from the root of a checked-out Monkey Bot repository:
+```powershell
+.\\.venv\\Scripts\\python.exe scripts\\instance_heartbeat.py --install-service
+```
 
 ```bash
-sudo bash scripts/install_heartbeat_service.sh
+python scripts/instance_heartbeat.py --install-service
 ```
 
-It checks for systemd and Python 3.10+, creates the restricted `monkeybot` system user if needed, installs the standard-library agent, and prompts for the HTTPS endpoint, instance ID, and one-time instance token (the token prompt does not echo). Check it with:
+The Android ADB service is normally enrolled automatically by verified Auto-Setup. It uses the guest's local ADB serial, for example `127.0.0.1:5555`, and stores its service credential in the same host OS vault. Do not copy the host token into Android or Termux. To inspect the guest manually, run `python scripts/android_runtime_heartbeat.py --help`; the service's `--adb-serial` and `--watchdog` arguments are generated by the supported manager flow.
 
-```bash
-sudo systemctl status monkey-bot-heartbeat
-sudo journalctl -u monkey-bot-heartbeat -f
-```
-
-The installer does not provision a VM, install Android, or deploy the Monkey Bot API. Run it only on the intended Linux host after the API endpoint is deployed behind HTTPS. Its current environment-file credential handling is a prototype and is not encrypted at application level; see the credential-storage limitation above.
+The old Termux boot installer wrote a token to an owner-only environment file, which is not an encrypted OS credential vault. That legacy installer is retired and is no longer part of the supported production setup. Remove any old `~/.config/monkey-bot/runtime.env` created by it and rotate its instance token from the MonkeyBot dashboard before using the new vault-backed host agent.
 
 ## Security status
 
-Bearer-token authentication protects API data routes and API documentation. This is a single shared admin token, not multi-user or role-based authorization. Per-instance tokens are stored as hashes on the server. Local client installers still need encrypted OS-backed secret storage before production use. Keep the service local until HTTPS, firewall restrictions, secure secret handling, and deployment hardening are configured. Never expose it directly to the public internet.
+Bearer-token authentication protects API data routes and API documentation. This is a single shared admin token, not multi-user or role-based authorization. Per-instance tokens are stored as hashes on the server; host agents store the bearer values only in OS-backed credential vaults and fail closed when an encrypted backend is unavailable. Keep the API local unless HTTPS, firewall restrictions, secure secret handling and deployment hardening are configured. Never expose it directly to the public internet.
 
 ## Planned stages
 
@@ -356,3 +366,73 @@ Set these server environment variables before using the sign-in screen:
 The browser caches a signed session locally until its 48-hour expiry. Authentication unlocks the full beta feature set; it does not apply feature tiers. The generated desktop API token stays on the local server and is no longer passed to the browser in a URL fragment.
 
 Live LDPlayer gameplay was not available to CI. Unit tests cover parser, configuration, session, and API guards; verify the new screen state machines against current emulator screenshots before enabling unattended routines on production nests.
+
+
+## Ant Legion local extraction and automatic updates
+
+The Monkey Emulator controls include **Extract From Local Emulator**, a live
+Ant Legion version/versionCode status, **Check / Update Now**, and the
+**Auto-Update Game** toggle. Local extraction reuses MonkeyBot's discovered ADB
+binary—including supported LDPlayer, BlueStacks HD-Adb, Waydroid, and other
+connected ADB transports—and pulls the installed package's base and split APKs
+into `~/.monkey-emulator/cache/antlegion/`.
+
+The authenticated localhost API exposes:
+
+- `GET /api/monkey-emulator/game-update` to compare the shared base, saved
+  guests, and connected local ADB sources.
+- `POST /api/monkey-emulator/extract-local-apk` to pull all package paths from
+  a selected or automatically selected connected source. The default is to
+  install only when the source is newer than the highest installed target.
+- `POST /api/monkey-emulator/sync-game-update` to persist update settings or
+  apply a newer verified package.
+
+The opt-in monitor polls every 15 minutes by default
+(`ANT_LEGION_UPDATE_POLL_SECONDS=900`). The UI's **Auto-Update Game** toggle
+must be enabled; a monitor process alone does not opt the user in. It checks
+connected local ADB sources and any configured trusted HTTPS feed. In-game
+Vision 5.0 detection can recognize explicit update-required prompts, but it
+does not bypass the version check or package verification.
+
+A developer patch announcement is not itself an APK download source. For
+unattended remote patches, configure `APK_UPDATE_URL` to a trusted HTTPS JSON
+manifest, for example:
+
+```json
+{
+  "package": "com.global.antgame",
+  "versionCode": 12345,
+  "versionName": "8.2.0",
+  "url": "https://updates.example.com/ant-legion-8.2.0.xapk",
+  "sha256": "published-64-character-sha256"
+}
+```
+
+A direct `.apk` or `.xapk` URL requires `APK_UPDATE_SHA256` and
+`APK_UPDATE_VERSION_CODE`. The engine verifies HTTPS, SHA-256, package ID,
+version metadata, and that the candidate is newer than the highest installed
+version. It supports split APKs and XAPK OBB payloads with archive safety
+checks.
+
+Updates are applied using a temporary isolated guest against a copied base
+image, then atomically replace the shared base only after image validation.
+The previous image is retained as a rollback backup. Running guests are
+stopped cleanly and restored; package upgrades use `adb install-multiple -r`.
+No uninstall, `pm clear`, or factory reset is issued, preserving game login
+data stored in the guest. A cross-process lock serializes shared-image updates.
+
+
+## Ant Legion Universe documentation
+
+- [MonkeyBot documentation hub](docs/index.html)
+- [Cross-repository upgrade status](docs/UNIVERSE_UPGRADE_STATUS.md)
+- [AccountMaster documentation hub](https://github.com/AntonioRose-design/AccountMaster/blob/main/docs/index.html)
+- [Monkey Emulator runtime status](https://github.com/monkey1923/monkey-emulator/blob/main/docs/UNIVERSE_UPGRADE_STATUS.md)
+
+Status labels describe code and tests that exist today. Per-nest VPN, public mobile relay and subscription entitlement services remain unconnected until their infrastructure and security gates are implemented.
+
+## Standard remote infrastructure
+
+- [VPN, Remote Fleet relay, tiered recovery and Ghost runtime deployment boundaries](docs/STANDARD_REMOTE_INFRASTRUCTURE.md)
+- [Monkey Emulator Ghost/QMP and fleet governor review](https://github.com/monkey1923/monkey-emulator/pull/25)
+- [AccountMaster Remote Fleet PWA review](https://github.com/AntonioRose-design/AccountMaster/pull/145)

@@ -72,17 +72,15 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         )
 
 
-    def test_windows_launcher_isolated_and_terminates_only_stale_monkeybot_pythonw(self):
+    def test_windows_launcher_attaches_to_existing_local_engine_without_rebinding(self):
         source = (ROOT / "app" / "desktop_launcher.py").read_text(encoding="utf-8")
-        self.assertIn("_terminate_stale_monkeybot_pythonw(root, 8000)", source)
         self.assertIn('BASE_URL = "http://localhost:8000"', source)
+        self.assertIn("_wait_for_api(timeout_seconds=0.45)", source)
+        self.assertIn("api_already_running = True", source)
+        self.assertIn("if listener is not None:", source)
+        self.assertNotIn("_terminate_stale_monkeybot_pythonw(root, 8000)", source)
         self.assertIn("use app.linux_desktop_launcher on Linux", source)
         self.assertNotIn("from .linux_desktop_launcher import run_desktop", source)
-        self.assertIn("Get-NetTCPConnection -LocalPort 8000 -State Listen", source)
-        self.assertIn("$proc.Name -ine 'pythonw.exe'", source)
-        self.assertIn("app\\.main:app", source)
-        self.assertIn("$proc.ExecutablePath -like \"$root*\"", source)
-        self.assertIn("$isMonkeyBot -and $belongsToRoot", source)
 
     def test_guest_mode_is_always_visible_and_initial_session_error_is_suppressed(self):
         html = (ROOT / "app" / "static" / "index.html").read_text(encoding="utf-8")
@@ -92,6 +90,13 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         self.assertIn("authInteractionStarted||!/(missing, invalid, or expired monkeybot session)/i.test(message)", html)
         for button in ("discordLogin", "showBetaLogin", "guestMode"):
             self.assertIn('id="' + button + '"', html)
+
+    def test_local_desktop_bootstrap_automatically_uses_guest_session_when_enabled(self):
+        html = (ROOT / "app" / "static" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("ensureLocalApiReady().then(async function(ready)", html)
+        self.assertIn("const options=await ensureAuthOptions()", html)
+        self.assertIn("if(options.guest_mode_enabled){await continueAsGuest();return}", html)
+        self.assertIn("location.replace(\"/multiplayer.html\")", html)
 
     def test_launcher_port_binder_skips_occupied_ports_without_reusing_them(self):
         import app.desktop_launcher as launcher
@@ -248,7 +253,7 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
             script = root / "scripts" / "create_desktop_shortcut.ps1"
             script.parent.mkdir(parents=True)
             script.write_text("$shortcut.TargetPath = $PythonwPath", encoding="utf-8")
-            icon = root / "assets" / "monkeybot.ico"
+            icon = root / "assets" / "icons" / "monkeybot_desktop.ico"
             icon.parent.mkdir(parents=True)
             icon.touch()
 
@@ -372,11 +377,11 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         self.assertIn("venv\\Scripts\\pythonw.exe", shortcut_script)
         self.assertIn("PYTHONW_EXE", shortcut)
         self.assertIn("_apply_windows_window_icon", launcher)
-        self.assertIn("monkeybot.ico", launcher)
+        self.assertIn("monkeybot_desktop.ico", launcher)
         self.assertIn("ensure_desktop_icons", launcher)
         icon_generator = (ROOT / "app" / "desktop_icon.py").read_text(encoding="utf-8")
         self.assertIn("PIL", icon_generator)
-        self.assertIn("monkeybot.ico", shortcut)
+        self.assertIn("monkeybot_desktop.ico", shortcut)
         self.assertIn("Up to Date", html)
 
     def test_harvest_gallery_renders_only_when_full_screen_or_template_signature_changes(self):
@@ -422,9 +427,9 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
             self.assertTrue(favicon_path.is_file())
             with Image.open(ico_path) as icon:
                 self.assertEqual(icon.format, "ICO")
-                self.assertTrue({(16, 16), (32, 32), (48, 48), (64, 64)}.issubset(icon.ico.sizes()))
+                self.assertTrue({(16, 16), (32, 32), (48, 48), (64, 64), (256, 256)}.issubset(icon.ico.sizes()))
             with Image.open(png_path) as image:
-                self.assertEqual(image.size, (256, 256))
+                self.assertEqual(image.size, (512, 512))
             with Image.open(favicon_path) as image:
                 self.assertEqual(image.size, (256, 256))
 
@@ -463,7 +468,9 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
                 stored = json.loads(auth_path.read_text(encoding="utf-8"))
                 session_secret = stored["MONKEY_BOT_SESSION_SECRET"]
                 beta_key = stored["MONKEY_BOT_BETA_ACCESS_KEY"]
+                api_token = stored["MONKEY_BOT_API_TOKEN"]
                 self.assertGreaterEqual(len(session_secret), 32)
+                self.assertGreaterEqual(len(api_token), 40)
                 self.assertEqual(beta_key, "MONKEY-BETA-2026")
                 self.assertEqual(
                     os.environ["DISCORD_REDIRECT_URI"],
@@ -471,9 +478,11 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
                 )
                 os.environ.pop("MONKEY_BOT_SESSION_SECRET")
                 os.environ.pop("MONKEY_BOT_BETA_ACCESS_KEY")
+                os.environ.pop("MONKEY_BOT_API_TOKEN")
                 launcher._configure_environment(root)
                 self.assertEqual(os.environ["MONKEY_BOT_SESSION_SECRET"], session_secret)
                 self.assertEqual(os.environ["MONKEY_BOT_BETA_ACCESS_KEY"], beta_key)
+                self.assertEqual(os.environ["MONKEY_BOT_API_TOKEN"], api_token)
 
     def test_configure_environment_loads_dotenv_and_preserves_process_environment(self):
         import app.desktop_launcher as launcher

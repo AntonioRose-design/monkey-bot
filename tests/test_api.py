@@ -9,8 +9,18 @@ from app.auto_harvester import AutoHarvester
 from app.database import connect
 from PIL import Image
 from app.main import app
+import app.main as main
 
 class RegistryTests(unittest.TestCase):
+    def test_multiplayer_view_parameter_serves_dedicated_command_page(self):
+        response = self.client.get('/?view=multiplayer')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIn('Monkey MultiPlayer', response.text)
+        self.assertIn('--violet:#8b5cf6', response.text)
+        self.assertIn('--cyan:#06b6d4', response.text)
+        self.assertEqual(response.headers.get('cache-control'), 'no-store')
+
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         os.environ['MONKEY_BOT_DB'] = str(Path(self.temp.name) / 'test.sqlite3')
@@ -98,7 +108,7 @@ class RegistryTests(unittest.TestCase):
                         self.assertIn("•", response.text)
                         self.assertNotIn("Â·", response.text)
 
-    def test_release_notes_endpoint_returns_json_cards_and_latest_five_commits(self):
+    def test_release_notes_endpoint_returns_cards_and_latest_ten_commits(self):
         from app.main import RELEASE_NOTES_PATH
         fixture = {
             "version": 1,
@@ -108,7 +118,7 @@ class RegistryTests(unittest.TestCase):
         }
         commits = [
             {"hash": f"abc{i}", "date": "2026-12-12", "subject": f"Commit {i}"}
-            for i in range(5)
+            for i in range(10)
         ]
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "release_notes.json"
@@ -120,28 +130,29 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["cards"], fixture["cards"])
         self.assertEqual(response.json()["commits"], commits)
+        self.assertEqual(response.json()["commit_limit"], 10)
         git_log.assert_called_once_with()
 
     def test_release_notes_endpoint_remains_protected_by_session_auth(self):
         response = TestClient(app).get("/api/release-notes")
         self.assertEqual(response.status_code, 401)
 
-    def test_latest_git_commits_uses_five_short_hash_date_and_subject_rows(self):
+    def test_latest_git_commits_uses_ten_short_hash_date_and_subject_rows(self):
         from subprocess import CompletedProcess
         from app.main import _latest_git_commits
         output = "\n".join(
-            f"abc{i}|2026-12-12|feature {i}" for i in range(7)
+            f"abc{i}|2026-12-12|feature {i}" for i in range(12)
         )
         with patch("app.main.subprocess.run", return_value=CompletedProcess(
             ["git"], 0, output, "",
         )) as run:
             commits = _latest_git_commits()
-        self.assertEqual(len(commits), 5)
+        self.assertEqual(len(commits), 10)
         self.assertEqual(commits[0], {
             "hash": "abc0", "date": "2026-12-12", "subject": "feature 0",
         })
         self.assertEqual(run.call_args.args[0], [
-            "git", "log", "-n", "5", "--date=short",
+            "git", "log", "-n", "10", "--date=short",
             "--pretty=format:%h|%ad|%s",
         ])
         self.assertEqual(run.call_args.kwargs["timeout"], 1.5)
@@ -445,6 +456,53 @@ class RegistryTests(unittest.TestCase):
             '/api/instances/missing/heartbeat')
         self.assertEqual(response.status_code, 404)
 
+    def test_host_heartbeat_service_installation_uses_the_authenticated_desktop_session(self):
+        instance = self.client.post('/api/instances', json={'name': 'heartbeat-service-target'}).json()
+        expected = {
+            'registered': True,
+            'service_registered': True,
+            'service': {'service': 'systemd --user'},
+            'credential_storage': 'os-vault',
+            'instance_id': instance['id'],
+            'runtime_instance_id': 'monkeyemu-01',
+        }
+        with patch('app.main._is_local_guest_request', return_value=True), \
+             patch('app.main.monkey_emulator_manager.register_host_heartbeat_agent',
+                   return_value=expected) as register:
+            response = self.client.post(
+                '/api/instances/monkeyemu-01/heartbeat/install-service'
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()['success'])
+        self.assertEqual(response.json()['service'], expected['service'])
+        register.assert_called_once_with(
+            'monkeyemu-01',
+            base_url='http://127.0.0.1:8000',
+            api_token='test-only-token',
+        )
+
+    def test_host_heartbeat_service_installation_rejects_non_local_requests(self):
+        with patch('app.main._is_local_guest_request', return_value=False):
+            response = self.client.post(
+                '/api/instances/monkeyemu-01/heartbeat/install-service'
+            )
+        self.assertEqual(response.status_code, 403)
+
+    def test_host_heartbeat_service_installation_surfaces_secure_vault_failure(self):
+        result = {
+            'registered': False,
+            'service_registered': False,
+            'reason': 'Secure credential storage is unavailable.',
+        }
+        with patch('app.main._is_local_guest_request', return_value=True), \
+             patch('app.main.monkey_emulator_manager.register_host_heartbeat_agent',
+                   return_value=result):
+            response = self.client.post(
+                '/api/instances/monkeyemu-01/heartbeat/install-service'
+            )
+        self.assertEqual(response.status_code, 503)
+        self.assertIn('Secure credential storage', response.json()['detail'])
+
     def test_heartbeat_token_issuance_remains_admin_protected(self):
         instance = self.client.post('/api/instances', json={'name':'android-admin'}).json()
         response = TestClient(app).post('/api/instances/' + instance['id'] + '/heartbeat-token')
@@ -721,5 +779,127 @@ class RegistryTests(unittest.TestCase):
         self.assertNotEqual(response.headers.get('access-control-allow-origin'),
                             'https://random-subdomain.trycloudflare.com.attacker.example')
 
+
+    def test_auto_register_heartbeat_issues_one_time_agent_credential(self):
+        instance = self.client.post('/api/instances', json={'name': 'auto-heartbeat'}).json()
+        response = self.client.post(
+            '/api/instances/' + instance['id'] + '/heartbeat/auto-register',
+            json={'agent': 'host', 'version': '2.0'},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        token = response.json()['heartbeat_token']
+        self.assertTrue(token)
+        self.assertEqual(response.json()['credential_storage'], 'os-vault-required')
+        agent = TestClient(app, headers={'Authorization': 'Bearer ' + token})
+        heartbeat = agent.post('/api/instances/' + instance['id'] + '/heartbeat', json={
+            'platform': 'Windows', 'cpu_percent': 32.5, 'ram_total_mb': 16384,
+            'ram_used_mb': 8192, 'qemu_processes': 1, 'ldplayer_processes': 0,
+            'adb_available': True, 'adb_online_devices': 1,
+            'adb_port_5555_healthy': True, 'untrusted_secret': 'must-not-persist',
+        })
+        self.assertEqual(heartbeat.status_code, 200, heartbeat.text)
+        self.assertTrue(heartbeat.json()['telemetry_recorded'])
+        telemetry = self.client.get('/api/instances/' + instance['id'] + '/telemetry')
+        self.assertEqual(telemetry.status_code, 200, telemetry.text)
+        host = telemetry.json()['host']
+        self.assertEqual(host['platform'], 'Windows')
+        self.assertEqual(host['cpu_percent'], 32.5)
+        self.assertNotIn('untrusted_secret', host)
+
+    def test_android_runtime_report_persists_game_state_separately(self):
+        instance = self.client.post('/api/instances', json={'name': 'android-runtime-report'}).json()
+        token = self.client.post(
+            '/api/instances/' + instance['id'] + '/heartbeat/auto-register',
+            json={'agent': 'host'},
+        ).json()['heartbeat_token']
+        agent = TestClient(app, headers={'Authorization': 'Bearer ' + token})
+        response = agent.post('/api/instances/' + instance['id'] + '/runtime-heartbeat', json={
+            'boot_completed': True, 'package_installed': True,
+            'package_version_name': '9.4.1', 'package_version_code': 941,
+            'game_foreground': True, 'game_process_running': True,
+            'doze_exempt': True, 'watchdog_enabled': True,
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()['runtime_report_recorded'])
+        telemetry = self.client.get('/api/instances/' + instance['id'] + '/telemetry').json()
+        self.assertTrue(telemetry['android']['boot_completed'])
+        self.assertEqual(telemetry['android']['package_version_name'], '9.4.1')
+
+    def test_auto_register_requires_desktop_admin_session(self):
+        instance = self.client.post('/api/instances', json={'name': 'protected-heartbeat'}).json()
+        response = TestClient(app).post(
+            '/api/instances/' + instance['id'] + '/heartbeat/auto-register',
+            json={'agent': 'host'},
+        )
+        self.assertEqual(response.status_code, 401)
+
+    def test_auto_register_resolves_emulator_runtime_id_to_registry_uuid(self):
+        instance = self.client.post('/api/instances', json={'name': 'MonkeyEmu-01'}).json()
+        runtime_id = 'monkeyemu-runtime-id-01'
+        with connect() as db:
+            db.execute(
+                'UPDATE android_instances SET discovery_key=? WHERE id=?',
+                ('monkeyemu:' + runtime_id, instance['id']),
+            )
+        response = self.client.post(
+            '/api/instances/' + runtime_id + '/heartbeat/auto-register',
+            json={'agent': 'host'},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['instance_id'], instance['id'])
+        self.assertEqual(response.json()['runtime_instance_id'], runtime_id)
+        agent = TestClient(app, headers={'Authorization': 'Bearer ' + response.json()['heartbeat_token']})
+        heartbeat = agent.post(
+            '/api/instances/' + instance['id'] + '/heartbeat',
+            json={'platform': 'Linux', 'uptime_seconds': 100},
+        )
+        self.assertEqual(heartbeat.status_code, 200, heartbeat.text)
+
+    def test_auto_setup_returns_job_and_persisted_progress(self):
+        def fake_setup(*, finalize=False, progress_callback=None, api_token=""):
+            if progress_callback:
+                progress_callback("qemu", 8, "QEMU is present.")
+                progress_callback("android", 24, "Android image ready.")
+                progress_callback("complete", 100, "Verification complete.")
+            return {"success": True, "stage": "ready", "runtime_verified": True, "instance_id": "none"}
+        with patch.object(main.monkey_emulator_manager, "auto_provision_all", side_effect=fake_setup):
+            response = self.client.post('/api/monkey-emulator/auto-provision-all', json={"finalize": False})
+        self.assertEqual(response.status_code, 202, response.text)
+        job_id = response.json()["job_id"]
+        progress = self.client.get('/api/monkey-emulator/auto-provision-all/' + job_id)
+        self.assertEqual(progress.status_code, 200, progress.text)
+        self.assertEqual(progress.json()["state"], "completed")
+        self.assertEqual(progress.json()["progress"], 100)
+        self.assertEqual(progress.json()["result"]["runtime_verified"], True)
+
+
 if __name__ == '__main__':
     unittest.main()
+
+
+class PrivateNetworkAccessCorsTests(unittest.TestCase):
+    def test_pages_dev_preflight_allows_private_network_access(self):
+        client = TestClient(app)
+        response = client.options(
+            "/api/health",
+            headers={
+                "Origin": "https://accountmaster.pages.dev",
+                "Access-Control-Request-Method": "GET",
+                "Access-Control-Request-Private-Network": "true",
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.headers.get("access-control-allow-origin"), "https://accountmaster.pages.dev")
+        self.assertEqual(response.headers.get("access-control-allow-private-network"), "true")
+
+    def test_unapproved_origin_does_not_receive_private_network_permission(self):
+        client = TestClient(app)
+        response = client.options(
+            "/api/health",
+            headers={
+                "Origin": "https://evil.example",
+                "Access-Control-Request-Method": "GET",
+                "Access-Control-Request-Private-Network": "true",
+            },
+        )
+        self.assertNotIn("access-control-allow-private-network", response.headers)

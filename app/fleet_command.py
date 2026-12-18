@@ -137,8 +137,8 @@ def fleet_status() -> dict[str, Any]:
         vision_v3 = None
     with connect() as db:
         rows = db.execute(
-            """SELECT id,name,status,emulator_state,bot_enabled,last_seen_at,runtime_seen_at,
-                      adb_status,adb_message
+            """SELECT id,name,provider,emulator_engine,adb_port,endpoint,status,emulator_state,bot_enabled,
+                      last_seen_at,runtime_seen_at,adb_status,adb_message
                FROM android_instances
                WHERE provider IS NULL OR provider NOT LIKE '%(retired)'
                ORDER BY name"""
@@ -212,6 +212,10 @@ def fleet_status() -> dict[str, Any]:
             fleet.append({
                 "instance_id": instance_id,
                 "name": row["name"],
+                "provider": row["provider"],
+                "emulator_engine": row["emulator_engine"],
+                "adb_port": row["adb_port"],
+                "endpoint": row["endpoint"],
                 "emulator_status": row["status"],
                 "emulator_state": row["emulator_state"],
                 "bot_enabled": bool(row["bot_enabled"]),

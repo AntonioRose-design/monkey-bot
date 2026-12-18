@@ -24,12 +24,12 @@ if errorlevel 1 (
     echo Could not generate the custom MonkeyBot Desktop icon.
     exit /b 1
 )
-if not exist "%~dp0assets\monkeybot.ico" (
-    echo Missing custom MonkeyBot icon: "%~dp0assets\monkeybot.ico"
+if not exist "%~dp0assets\icons\monkeybot_desktop.ico" (
+    echo Missing custom MonkeyBot icon: "%~dp0assets\icons\monkeybot_desktop.ico"
     exit /b 1
 )
 
-powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "%~dp0scripts\create_desktop_shortcut.ps1" -IconPath "%~dp0assets\monkeybot.ico" -PythonwPath "%PYTHONW_EXE%"
+powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "%~dp0scripts\create_desktop_shortcut.ps1" -IconPath "%~dp0assets\icons\monkeybot_desktop.ico" -PythonwPath "%PYTHONW_EXE%"
 if errorlevel 1 (
     echo.
     echo Could not create the MonkeyBot Desktop shortcut.
