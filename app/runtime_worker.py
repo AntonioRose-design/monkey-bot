@@ -654,8 +654,8 @@ def target_has_monetization_hazard(
     regions: list[dict],
     target_region: dict,
 ) -> bool:
-    """Use target-local spend checks on Nest HUD/drawer; retain full-screen blocking elsewhere."""
-    if not _is_nest_hud_scene(screen_scene):
+    """Block explicit confirmation dialogs globally; otherwise inspect only the tap neighborhood."""
+    if str(screen_scene or "").casefold() in {"modal_dialog", "monetization_overlay", "system_dialog"}:
         return has_diamond_purchase_prompt(screen_text)
     if image is None or not getattr(image, "width", 0) or not getattr(image, "height", 0):
         return True
