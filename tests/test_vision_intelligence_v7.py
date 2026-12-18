@@ -60,8 +60,8 @@ class VisionIntelligenceV7Tests(unittest.TestCase):
                 self.assertEqual(len(calls),1)
 
     def test_tactical_brain_selects_largest_upgrade_deficit(self):
-        telemetry=tactical_brain.extract_telemetry("Food: 100K Water: 2M Leaves: 500K Queen Level 31 Upgrade Requirement: Water 4M")
-        self.assertEqual(telemetry["balances"]["Water"],2_000_000)
+        telemetry=tactical_brain.extract_telemetry("Food: 100K Water: 2M Leaves: 500K Queen Level 31 Upgrade Requirement: Water 4M\nMarch Queue Slots: 2/5")
+        self.assertEqual(telemetry["balances"]["Water"],2_000_000)\n        self.assertEqual(telemetry["march_slots"],{"used":2,"total":5})
         plan=tactical_brain.build_tactical_plan(telemetry,[
             {"id":"water-7","resource":"Water","level":7},
             {"id":"food-9","resource":"Food","level":9},
@@ -82,6 +82,12 @@ class VisionIntelligenceV7Tests(unittest.TestCase):
         self.assertTrue(any("alert"==x[0] for x in calls))
         self.assertIn("march_recall_not_verified_no_tap",result["actions"])
         self.assertIn("shield_activation_blocked_inventory_only_manual_action_required",result["actions"])
+
+    def test_tactical_brain_extracts_only_unoccupied_resource_tiles(self):
+        tiles=tactical_brain.extract_gathering_tiles("Food Level 9 unoccupied\\nWater Level 12 occupied by alliance member")
+        self.assertEqual(len(tiles),1)
+        self.assertEqual(tiles[0]["resource"],"Food")
+        self.assertEqual(tiles[0]["level"],9)
 
     def test_tactical_brain_holds_consumables_for_upcoming_points_phase(self):
         event,phase=tactical_brain.parse_event_phase_context("Global Ace Ant · Next Phase: Construction")
