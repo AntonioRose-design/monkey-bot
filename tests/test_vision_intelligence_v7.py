@@ -85,7 +85,7 @@ class VisionIntelligenceV7Tests(unittest.TestCase):
         self.assertIn("shield_activation_blocked_inventory_only_manual_action_required",result["actions"])
 
     def test_tactical_brain_extracts_only_unoccupied_resource_tiles(self):
-        tiles=tactical_brain.extract_gathering_tiles("Food Level 9 unoccupied\\nWater Level 12 occupied by alliance member")
+        tiles=tactical_brain.extract_gathering_tiles("Food Level 9 unoccupied\nWater Level 12 occupied by alliance member")
         self.assertEqual(len(tiles),1)
         self.assertEqual(tiles[0]["resource"],"Food")
         self.assertEqual(tiles[0]["level"],9)
@@ -108,8 +108,8 @@ class VisionIntelligenceV7Tests(unittest.TestCase):
         self.assertEqual([x["button_label"] for x in found],["Claim","Free"])
         with tempfile.TemporaryDirectory() as folder:
             with patch.object(event_mapper,"DATA",Path(folder)/"event_maps.json"):
-                self.assertFalse(event_mapper.record_verified_event_path("Daily","Rewards","Diamond Pack",1,2,post_action_verified=True))
-                self.assertTrue(event_mapper.record_verified_event_path("Daily","Rewards","Claim",20,30,post_action_verified=True,active_instance_ids=["a","b"]))
+                self.assertFalse(event_mapper.record_verified_event_path("Daily",["Rewards"],"Diamond Pack",1,2,post_action_verified=True))
+                self.assertTrue(event_mapper.record_verified_event_path("Daily",["Rewards"],"Claim",20,30,post_action_verified=True,active_instance_ids=["a","b"]))
                 self.assertEqual(len(event_mapper.get_event_map()),1)
 
     def test_legacy_version_labels_are_absent_from_monkeybot_surfaces(self):
