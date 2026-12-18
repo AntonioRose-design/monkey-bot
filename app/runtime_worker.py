@@ -712,6 +712,8 @@ class DirectADBExecutor:
         self.resource_guardian = ResourceGuardian()
         self._resource_guardian_context = {}
         self._opportunistic_last: dict[tuple[str, str], float] = {}
+        self._active_devices: dict[str, tuple[str, str]] = {}
+        self._vision7_recall_active: set[str] = set()
         self._sleep = sleeper
         self._random = random_source or random.Random()
 
@@ -1030,6 +1032,7 @@ class DirectADBExecutor:
         png = self.harvester._capture_png(adb_path, adb_serial)
         inspection = self.harvester.inspect_live_frame(instance_id, png)
         inspection["_instance_id"] = str(instance_id)
+        self._active_devices[str(instance_id)] = (str(adb_path), str(adb_serial))
         try:
             from .ui_brain import brain
             identified = brain.classify(inspection["image"], inspection.get("regions", []))
@@ -1073,29 +1076,30 @@ class DirectADBExecutor:
         # Vision 7.0 Threat Guard evaluates every live frame before a routine can
         # continue. Peace Shields remain inventory-only and require manual use.
         try:
-            from .threat_guard import handle_threat, _load_profiles
-            from .vision_detectors import detect_incoming_attack_border
-            threat_profile = (_load_profiles().get(str(instance_id)) or {})
-            edge_alert = detect_incoming_attack_border(inspection.get("image")).get("alert") if inspection.get("image") is not None else False
-            frame_text = str(inspection.get("text") or "")
-            alert_words = ("incoming scout", "scouted", "rally incoming", "rally against you", "under attack", "incoming attack", "attack warning")
-            threat_result = handle_threat(
-                str(instance_id), frame_text, threat_profile,
-                edge_flash=bool(edge_alert),
-                alert_indicator=any(word in frame_text.casefold() for word in alert_words),
-                pause_routines=lambda target: _pause_outbound_for_emergency(
-                    target, "Vision Intelligence 7.0 Threat Guard confirmed an incoming threat."
-                ),
-                recall_marches=getattr(self, "_recall_exposed_gathering_marches", None),
-            )
-            inspection["vision7_threat"] = threat_result
-            if threat_result.get("threat_confirmed"):
-                record_execution_log(
-                    instance_id, "Vision Intelligence 7.0 Threat Guard", "CRITICAL",
-                    "Incoming threat confirmed; non-critical outbound routines paused. "
-                    "Peace Shield activation remains manual/inventory-only.",
+            if str(instance_id) not in self._vision7_recall_active:
+                from .threat_guard import handle_threat, _load_profiles
+                from .vision_detectors import detect_incoming_attack_border
+                threat_profile = (_load_profiles().get(str(instance_id)) or {})
+                edge_alert = detect_incoming_attack_border(inspection.get("image")).get("alert") if inspection.get("image") is not None else False
+                frame_text = str(inspection.get("text") or "")
+                alert_words = ("incoming scout", "scouted", "rally incoming", "rally against you", "under attack", "incoming attack", "attack warning")
+                threat_result = handle_threat(
+                    str(instance_id), frame_text, threat_profile,
+                    edge_flash=bool(edge_alert),
+                    alert_indicator=any(word in frame_text.casefold() for word in alert_words),
+                    pause_routines=lambda target: _pause_outbound_for_emergency(
+                        target, "Vision Intelligence 7.0 Threat Guard confirmed an incoming threat."
+                    ),
+                    recall_marches=self._recall_exposed_gathering_marches,
                 )
-                raise RuntimeError("Vision Intelligence 7.0 Threat Guard: incoming threat confirmed; routines paused.")
+                inspection["vision7_threat"] = threat_result
+                if threat_result.get("threat_confirmed"):
+                    record_execution_log(
+                        instance_id, "Vision Intelligence 7.0 Threat Guard", "CRITICAL",
+                        "Incoming threat confirmed; non-critical outbound routines paused. "
+                        "Peace Shield activation remains manual/inventory-only.",
+                    )
+                    raise RuntimeError("Vision Intelligence 7.0 Threat Guard: incoming threat confirmed; routines paused.")
         except RuntimeError:
             raise
         except Exception as exc:
@@ -1255,6 +1259,38 @@ class DirectADBExecutor:
             str(region.get("label") or "").casefold() in wanted
             for region in inspection.get("regions", [])
         )
+
+    def _recall_exposed_gathering_marches(self, instance_id: str) -> bool:
+        """Recall only when a live gathering screen exposes an exact verified Recall control."""
+        key = str(instance_id)
+        device = self._active_devices.get(key)
+        if not device or key in self._vision7_recall_active:
+            return False
+        adb_path, adb_serial = device
+        self._vision7_recall_active.add(key)
+        try:
+            inspection = self._capture_inspection(key, adb_path, adb_serial)
+            text = str(inspection.get("text") or "")
+            if not re.search(r"\b(gather|gathering|resource march)\b", text, re.I):
+                return False
+            region = next((
+                item for item in inspection.get("regions", [])
+                if str(item.get("label") or "").strip().casefold() in {"recall", "recall all"}
+                and float(item.get("confidence") or 0) >= LABEL_CONFIDENCE_MINIMUM
+            ), None)
+            if not region:
+                record_execution_log(key, "Vision Intelligence 7.0 Threat Guard", "WARN",
+                    "Auto-recall was enabled, but no exact high-confidence Recall control was visible; no tap was issued.")
+                return False
+            self._tap_verified_region(
+                key, "Recall Exposed Gathering Marches", adb_path, adb_serial,
+                inspection, region, [], require_transition=False, expected_scene="same_scene",
+            )
+            record_execution_log(key, "Vision Intelligence 7.0 Threat Guard", "SUCCESS",
+                "Verified Recall control used on a visible gathering screen.")
+            return True
+        finally:
+            self._vision7_recall_active.discard(key)
 
     @staticmethod
     def _guard_incoming_attack(instance_id: str, image, stop_event=None) -> None:
@@ -1742,7 +1778,7 @@ class DirectADBExecutor:
             and context.get("options", {}).get("auto_shield") is True
             and context.get("options", {}).get("inventory_shields_only") is True
         )
-        if not defensive_shield_path:
+        if not defensive_shield_path and routine_label != "Recall Exposed Gathering Marches":
             self._guard_incoming_attack(instance_id, image)
         expected_v4_scene = self.vision_intelligence_v4.expected_scene_for_action(
             region_label, source_scene, explicit=expected_scene,
