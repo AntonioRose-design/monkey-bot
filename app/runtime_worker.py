@@ -1348,6 +1348,19 @@ class DirectADBExecutor:
             record_nest_ledger(instance_id, str(inspection.get("text") or ""))
         except Exception as exc:
             log.debug("Farm ledger OCR update skipped for %s: %s", instance_id, exc)
+        try:
+            from .universal_game_signals import detect_notification_badges, detect_action_buttons, detect_corner_navigation
+            frame_image = inspection.get("image")
+            if frame_image is not None:
+                def _button_ocr(crop):
+                    from .ui_brain import _ocr_scan
+                    _regions, text, _status = _ocr_scan(crop)
+                    return text
+                inspection["universal_badges"] = detect_notification_badges(frame_image)
+                inspection["universal_action_buttons"] = detect_action_buttons(frame_image, ocr=_button_ocr)
+                inspection["universal_navigation"] = detect_corner_navigation(frame_image)
+        except Exception as exc:
+            log.debug("Universal signal scan skipped for %s: %s", instance_id, str(exc)[:160])
         return inspection
 
     @staticmethod
@@ -5500,6 +5513,69 @@ class DirectADBExecutor:
             "stamina_reserve_floor": stamina_floor,
         }
 
+    def _execute_saved_visual_recording(self, task: dict, instance: dict, adb_path: str,
+                                        adb_serial: str, stop_event=None) -> dict | None:
+        """Replay a saved visual chain before routine-specific heuristics; fail closed."""
+        from .visual_routine_recorder import get_recording, match_step
+        from .universal_game_signals import detect_action_buttons
+        routine_key = str(task.get("routine_key") or "")
+        recording = get_recording(routine_key)
+        steps = (recording or {}).get("steps") or []
+        if not steps:
+            return None
+        instance_id = str(instance["id"])
+        taps = []
+        for index, step in enumerate(steps, 1):
+            if stop_event is not None and stop_event.is_set():
+                return {"success": False, "executor": "saved_visual_recording",
+                        "reason": "Stopped by operator.", "completed_steps": len(taps), "taps": taps}
+            before = self._capture_inspection(instance_id, adb_path, adb_serial)
+            if (before.get("vision_intelligence") or {}).get("blocked"):
+                return {"success": False, "executor": "saved_visual_recording",
+                        "reason": "Vision safety blocked the current frame.", "completed_steps": len(taps), "taps": taps}
+            frame = before.get("image")
+            match = match_step(frame, step)
+            if not match:
+                return {"success": False, "executor": "saved_visual_recording",
+                        "reason": f"Step {index} template did not match near its normalized anchor.",
+                        "completed_steps": len(taps), "taps": taps}
+            def _crop_ocr(crop):
+                from .ui_brain import _ocr_scan
+                _regions, text, _status = _ocr_scan(crop)
+                return text
+            buttons = detect_action_buttons(frame, ocr=_crop_ocr)
+            x, y = int(match["x"]), int(match["y"])
+            hit_buttons = [b for b in buttons if b["left"] <= x <= b["left"] + b["width"]
+                           and b["top"] <= y <= b["top"] + b["height"]]
+            if any(not b.get("tap_approved") for b in hit_buttons):
+                return {"success": False, "executor": "saved_visual_recording",
+                        "reason": f"Step {index} rejected by button-box currency safety.",
+                        "completed_steps": len(taps), "taps": taps}
+            # OCR evidence is scoped to the actual hit box; unrelated modal headlines
+            # do not veto a free button, but purchase terms at the tap target do.
+            target_regions = [r for r in (before.get("regions") or [])
+                              if float(r.get("left", -1)) <= x <= float(r.get("left", -1)) + float(r.get("width", 0))
+                              and float(r.get("top", -1)) <= y <= float(r.get("top", -1)) + float(r.get("height", 0))]
+            forbidden = re.compile(r"\b(?:buy|purchase|top[ -]?up|recharge|diamond|gem|rally|march)\b|[$€£¥]", re.I)
+            if any(forbidden.search(str(r.get("label") or "")) for r in target_regions):
+                return {"success": False, "executor": "saved_visual_recording",
+                        "reason": f"Step {index} target OCR contains a protected action or cost token.",
+                        "completed_steps": len(taps), "taps": taps}
+            self._tap(adb_path, adb_serial, x, y)
+            self._sleep(max(.1, min(10.0, float(step.get("wait_ms", 900)) / 1000)))
+            after = self._capture_inspection(instance_id, adb_path, adb_serial)
+            changed = before.get("fingerprint") != after.get("fingerprint")
+            if not changed:
+                return {"success": False, "executor": "saved_visual_recording",
+                        "reason": f"Step {index} did not produce a verifiable screen transition.",
+                        "completed_steps": len(taps), "taps": taps}
+            taps.append({"step": index, "x": x, "y": y,
+                         "template_confidence": round(float(match["confidence"]), 3),
+                         "transition_verified": True})
+        return {"success": True, "executor": "saved_visual_recording",
+                "completed_steps": len(taps), "taps": taps,
+                "diamond_spend": 0, "verified": True}
+
     def execute(self, task: dict, instance: dict, options: dict, stop_event: threading.Event | None = None, rules: dict | None = None) -> dict:
         instance_id = str(instance["id"])
         routine_key = str(task["routine_key"])
@@ -5514,6 +5590,15 @@ class DirectADBExecutor:
         record_execution_log(instance_id, CATALOG[routine_key][0], "INFO",
             f"Direct local ADB execution started on confirmed serial {adb_serial}.")
         self._brain_preflight(instance_id, adb_path, adb_serial, routine_key)
+        recorded_result = self._execute_saved_visual_recording(
+            task, instance, adb_path, adb_serial, stop_event,
+        )
+        if recorded_result is not None:
+            record_execution_log(instance_id, CATALOG[routine_key][0],
+                "SUCCESS" if recorded_result.get("success") else "WARN",
+                "Saved visual recording: " + str(recorded_result.get("reason") or
+                f"{recorded_result.get('completed_steps', 0)} verified steps completed.")[:260])
+            return recorded_result
         talent_taps=self._prepare_task_talent_tree(
             task, instance_id, adb_path, adb_serial, routine_key, stop_event,
         )
