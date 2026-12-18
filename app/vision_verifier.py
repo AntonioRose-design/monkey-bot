@@ -141,16 +141,22 @@ def classify_screen_state(inspection: dict[str, Any]) -> str:
     v4 = inspection.get("vision_intelligence_v4") or {}
     legacy = inspection.get("vision_intelligence") or {}
     scene = str(v4.get("scene") or "").casefold()
+    scene_states = {
+        "nest_overview": "Main Nest", "nest_hud": "Main Nest",
+        "settings": "Settings", "account": "Account",
+        "character_list": "Character List", "daily_quest": "Daily Quests",
+        "daily_quests": "Daily Quests", "world_map": "World Map",
+    }
     if (
         scene in {"modal_dialog", "monetization_overlay"}
         or (legacy.get("overlay") or {}).get("unexpected_popup")
         or (legacy.get("overlay") or {}).get("blocked")
     ):
         return "Popup Overlay"
-    if "switch character" in combined or "character management" in combined or "character list" in combined:
-        return "Account"
     if re.search(r"\bs\s*\d{2,5}\b", combined) and ("queen" in combined or "alliance" in combined or "new character" in combined):
         return "Character List"
+    if "switch character" in combined or "character management" in combined or "character list" in combined:
+        return "Account"
     if "guide" in combined and "rank" in combined and "settings" in combined:
         return "More Drawer Open"
     if "daily quest" in combined or ("claim" in combined and "quest" in combined):
@@ -159,6 +165,8 @@ def classify_screen_state(inspection: dict[str, Any]) -> str:
         return "World Map"
     if "account" in combined and "settings" in combined:
         return "Settings"
+    if scene in scene_states:
+        return scene_states[scene]
     screen = str(legacy.get("screen_state") or "").casefold()
     if scene in {"nest_overview", "nest_hud"} or screen in {"nest_hud", "main_nest", "nest_overview"}:
         return "Main Nest"
