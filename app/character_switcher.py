@@ -181,8 +181,10 @@ def parse_character_cards(data: dict[str, Any], width: int, height: int, image=N
         if identity in used_names:
             continue
         used_names.add(identity)
+        server_match = re.search(r"\bS\s*(\d{1,5})\b", state, re.I)
         cards.append({
             "game_state": state,
+            "server_number": int(server_match.group(1)) if server_match else None,
             "character_name": name,
             "queen_level": _queen_level(queen_line["text"]),
             "alliance_tag": alliance_candidates[0] if len(set(alliance_candidates)) == 1 else None,
@@ -611,6 +613,32 @@ class CharacterSwitcher:
             return None
         return scored[0][1]
 
+    def _navigation_text_control(
+        self, inspection: dict, labels: tuple[str, ...], description: str,
+    ) -> dict[str, Any]:
+        """Resolve one visible navigation label without guessing coordinates."""
+        expected = {_norm(label) for label in labels}
+        matches = [
+            line for line in inspection.get("lines", [])
+            if _norm(str(line.get("text") or "")) in expected
+            and float(line.get("confidence") or 0) >= self.confidence_floor
+        ]
+        if len(matches) != 1:
+            raise RuntimeError(
+                f"Character navigation stopped: expected one verified {description} control, "
+                f"found {len(matches)}."
+            )
+        return dict(matches[0])
+
+    def _account_control(self, inspection: dict) -> dict[str, Any]:
+        return self._navigation_text_control(inspection, ("Account",), "Account")
+
+    def _switch_character_control(self, inspection: dict) -> dict[str, Any]:
+        return self._navigation_text_control(
+            inspection, ("Switch Character", "Character Management", "Character List"),
+            "Switch Character / Character Management",
+        )
+
     def _manage_char_control(self, inspection: dict) -> dict[str, Any]:
         control = self._manage_char_ocr_region(inspection)
         if control is not None:
@@ -647,19 +675,26 @@ class CharacterSwitcher:
             inspection = self._return_to_hud(adb_path, adb_serial)
         more = self._more_control(inspection)
         inspection = self._tap_line(
-            adb_path, adb_serial, inspection, more, "More", settle_seconds=1.0,
+            adb_path, adb_serial, inspection, more, "More", settle_seconds=0.8,
         )
-        # Do not assume the icon tap opened the drawer: Settings must now be
-        # visible through OCR or a sufficiently strong harvested icon match.
+        # The drawer animates after More; only tap Settings after the drawer is
+        # present and its control is verified by OCR or a harvested icon.
         settings = self._settings_control(inspection)
         inspection = self._tap_line(
             adb_path, adb_serial, inspection, settings, "Settings", settle_seconds=1.0,
         )
-        manage = self._manage_char_control(inspection)
-        inspection = self._tap_line(adb_path, adb_serial, inspection, manage, "Manage Char.")
+        account = self._account_control(inspection)
+        inspection = self._tap_line(
+            adb_path, adb_serial, inspection, account, "Account", settle_seconds=1.0,
+        )
+        switch_character = self._switch_character_control(inspection)
+        inspection = self._tap_line(
+            adb_path, adb_serial, inspection, switch_character,
+            "Switch Character / Character Management", settle_seconds=1.0,
+        )
         if not any(_norm(line["text"]) in {"newcharacter", "queenlevel"} or _state_number(line["text"])
                    for line in inspection["lines"]):
-            raise RuntimeError("Manage Char. did not open a recognizable character list.")
+            raise RuntimeError("Switch Character did not open a recognizable character roster.")
         return inspection
 
     def _scroll_down(self, adb_path: str, adb_serial: str, inspection: dict) -> dict:
