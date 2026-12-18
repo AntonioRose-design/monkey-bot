@@ -63,7 +63,7 @@ def maybe_solve(instance_id: str, png: bytes, screen: str, goal: str, nearby_lab
     digest=screen_hash(png)
     cached=lookup_cached(digest, goal)
     if cached:
-        return {"status":"cached","selector":cached}
+        return {"status":"candidate","selector":cached,"screen_hash":digest,"cached":True}
     try:
         result=(provider or _call_provider)(png,screen,goal)
     except RuntimeError as exc:
