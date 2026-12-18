@@ -1085,15 +1085,23 @@ class DirectADBExecutor:
         try:
             if vision7_enabled() and str(instance_id) not in self._vision7_recall_active:
                 from .threat_guard import handle_threat, _load_profiles
-                from .vision_detectors import detect_incoming_attack_border
+                from .vision_detectors import detect_incoming_attack_border, detect_red_dots
                 threat_profile = (_load_profiles().get(str(instance_id)) or {})
-                edge_alert = detect_incoming_attack_border(inspection.get("image")).get("alert") if inspection.get("image") is not None else False
+                frame_image = inspection.get("image")
+                edge_alert = detect_incoming_attack_border(frame_image).get("alert") if frame_image is not None else False
+                top_left_alert = False
+                if frame_image is not None:
+                    top_left_alert = any(
+                        float(dot.get("left", 0)) + float(dot.get("width", 0)) / 2 <= frame_image.width * 0.28
+                        and float(dot.get("top", 0)) + float(dot.get("height", 0)) / 2 <= frame_image.height * 0.28
+                        for dot in detect_red_dots(frame_image)
+                    )
                 frame_text = str(inspection.get("text") or "")
                 alert_words = ("incoming scout", "scouted", "rally incoming", "rally against you", "under attack", "incoming attack", "attack warning")
                 threat_result = handle_threat(
                     str(instance_id), frame_text, threat_profile,
                     edge_flash=bool(edge_alert),
-                    alert_indicator=any(word in frame_text.casefold() for word in alert_words),
+                    alert_indicator=top_left_alert or any(word in frame_text.casefold() for word in alert_words),
                     pause_routines=lambda target: _pause_outbound_for_emergency(
                         target, "Vision Intelligence 7.0 Threat Guard confirmed an incoming threat."
                     ),
