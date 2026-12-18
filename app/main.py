@@ -404,6 +404,7 @@ def record_routine_tap(routine_id: str, payload: RoutineRecordingTap):
             "action_button_present": bool(containing),
             "action_button_kind": containing[0]["kind"] if containing else None,
             "badge_present": bool(detect_notification_badges(before)),
+            "badge_kinds": sorted({b["kind"] for b in detect_notification_badges(before)}),
             "button_cost_safe": all(b.get("cost_safe") for b in containing),
         }
         step = append_step(routine_id, before, after, payload.x, payload.y,
