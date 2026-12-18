@@ -296,7 +296,7 @@ DAILY_LOGIN_ENTRY_LABELS = (
 DAILY_LOGIN_DESTINATION_LABELS = (
     "Daily Sign-In", "Sign-In", "Sign In", "Check-In", "Welfare", "Login Gift",
 )
-DAILY_LOGIN_CLAIM_LABELS = ("Free", "Claim", "Collect")
+DAILY_LOGIN_CLAIM_LABELS = ("Free", "Claim", "Collect", "OK", "Confirm")
 
 # Only routines with a deterministic visible-control path are enabled here.
 # The remaining catalog routines stay queued-but-blocked with an explicit reason
