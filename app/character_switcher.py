@@ -460,6 +460,14 @@ class CharacterSwitcher:
             )
         if matches:
             return dict(matches[0])
+        word_matches = self._ocr_phrase_controls(inspection, ("Settings",))
+        if len(word_matches) == 1:
+            return word_matches[0]
+        if len(word_matches) > 1:
+            raise RuntimeError(
+                "Character navigation stopped: expected one unambiguous Settings OCR word, "
+                f"found {len(word_matches)} matches."
+            )
 
         image = inspection.get("image")
         if image is None or image.width < 160 or image.height < 160:
@@ -480,6 +488,60 @@ class CharacterSwitcher:
             "left": x - (x > 0), "top": y - (y > 0),
             "width": 2, "height": 2, "match_method": "fixed_nest_hud_anchor",
         }
+
+    def _ocr_phrase_controls(
+        self, inspection: dict, phrases: tuple[str, ...],
+    ) -> list[dict[str, Any]]:
+        """Resolve OCR words inside grouped drawer lines to their own tap bounds."""
+        data = inspection.get("ocr_data")
+        if not isinstance(data, dict) or not isinstance(data.get("text"), (list, tuple)):
+            return []
+        count = len(data["text"])
+        grouped: dict[tuple[int, int, int], list[dict[str, Any]]] = {}
+        for index in range(count):
+            word = str(data["text"][index] or "").strip()
+            if not word:
+                continue
+            try:
+                confidence = float(data["conf"][index])
+                left, top = int(data["left"][index]), int(data["top"][index])
+                width, height = int(data["width"][index]), int(data["height"][index])
+                key = (
+                    int(data.get("block_num", [0] * count)[index]),
+                    int(data.get("par_num", [0] * count)[index]),
+                    int(data.get("line_num", list(range(count)))[index]),
+                )
+            except (KeyError, TypeError, ValueError, IndexError):
+                continue
+            if confidence < self.confidence_floor or width < 2 or height < 2:
+                continue
+            grouped.setdefault(key, []).append({
+                "word": word, "confidence": confidence, "left": left,
+                "top": top, "width": width, "height": height,
+            })
+        matches = []
+        for words in grouped.values():
+            words.sort(key=lambda item: item["left"])
+            normalized = [_norm(item["word"]) for item in words]
+            for phrase in phrases:
+                expected = [_norm(part) for part in phrase.split()]
+                if not expected:
+                    continue
+                for start in range(0, len(words) - len(expected) + 1):
+                    if normalized[start:start + len(expected)] != expected:
+                        continue
+                    selected = words[start:start + len(expected)]
+                    left = min(item["left"] for item in selected)
+                    top = min(item["top"] for item in selected)
+                    right = max(item["left"] + item["width"] for item in selected)
+                    bottom = max(item["top"] + item["height"] for item in selected)
+                    matches.append({
+                        "text": phrase, "label": phrase,
+                        "confidence": min(item["confidence"] for item in selected),
+                        "left": left, "top": top, "width": right-left,
+                        "height": bottom-top, "match_method": "ocr_word_phrase",
+                    })
+        return matches
 
     def _settings_control(self, inspection: dict) -> dict[str, Any]:
         """Verify the More drawer exposes Settings before its control can be tapped."""
@@ -623,12 +685,20 @@ class CharacterSwitcher:
             if _norm(str(line.get("text") or "")) in expected
             and float(line.get("confidence") or 0) >= self.confidence_floor
         ]
-        if len(matches) != 1:
+        if len(matches) == 1:
+            return dict(matches[0])
+        if len(matches) > 1:
             raise RuntimeError(
                 f"Character navigation stopped: expected one verified {description} control, "
                 f"found {len(matches)}."
             )
-        return dict(matches[0])
+        word_matches = self._ocr_phrase_controls(inspection, labels)
+        if len(word_matches) != 1:
+            raise RuntimeError(
+                f"Character navigation stopped: expected one verified {description} control, "
+                f"found {len(word_matches)} OCR word matches."
+            )
+        return word_matches[0]
 
     def _account_control(self, inspection: dict) -> dict[str, Any]:
         return self._navigation_text_control(inspection, ("Account",), "Account")
