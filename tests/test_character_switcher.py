@@ -263,6 +263,27 @@ class CharacterOCRTests(unittest.TestCase):
             self.assertAlmostEqual(tap_x / image.width, 0.935, delta=0.002)
             self.assertAlmostEqual(tap_y / image.height, 0.955, delta=0.002)
 
+    def test_settings_token_is_targeted_inside_grouped_more_drawer_ocr_line(self):
+        switcher = CharacterSwitcher(sleeper=lambda _seconds: None)
+        words = ["Guide", "|", "Rank", "|", "Settings"]
+        lefts = [80, 145, 165, 220, 245]
+        inspection = {
+            "image": Image.new("RGB", (480, 720), "black"),
+            "lines": [{"text": "Guide | Rank | Settings", "confidence": 98,
+                       "left": 80, "top": 620, "width": 230, "height": 24}],
+            "ocr_data": {
+                "text": words, "conf": [98] * 5,
+                "left": lefts, "top": [620] * 5,
+                "width": [50, 10, 45, 10, 65], "height": [24] * 5,
+                "block_num": [1] * 5, "par_num": [1] * 5, "line_num": [1] * 5,
+            },
+        }
+        control = switcher._settings_control(inspection)
+        self.assertEqual(control["label"], "Settings")
+        self.assertEqual(control["match_method"], "ocr_word_phrase")
+        self.assertEqual(control["left"], 245)
+        self.assertEqual(control["width"], 65)
+
     def test_settings_icon_template_can_verify_more_drawer_without_settings_ocr(self):
         with tempfile.TemporaryDirectory() as folder:
             template_dir = Path(folder)
