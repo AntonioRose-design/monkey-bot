@@ -3159,9 +3159,18 @@ class DirectADBExecutor:
                     instance_id, routine, adb_path, adb_serial,
                     inspection, help_all, taps, stop_event,
                 )
+        # Close only OCR-confirmed Back/Close controls, then require a verified nest HUD.
+        for _ in range(3):
+            if _is_nest_hud_scene(_inspection_scene(inspection)):
+                break
+            inspection = self._tap_back_once(
+                instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event,
+            ) or inspection
+        if not _is_nest_hud_scene(_inspection_scene(inspection)):
+            raise RuntimeError("Alliance Help completed, but the return to the main nest HUD was not verified.")
         record_execution_log(
             instance_id, routine, "SUCCESS",
-            f"Alliance hub pass: {gift_claims} red-dot Gift Level claim(s); help all allies {'sent' if helped else 'not available'}.",
+            f"Alliance hub pass: {gift_claims} red-dot Gift Level claim(s); help all allies {'sent' if helped else 'not available'}. Returned to the nest HUD.",
         )
         return {
             "executor": "windows_adb_alliance_hub",
@@ -5520,7 +5529,7 @@ class DirectADBExecutor:
         routed_inspection = None
         world_search_used = False
         if routine_key in {"daily_login_rewards", "base_rewards", "quest_rewards",
-                           "alliance_tasks", "rank_rewards"}:
+                           "rank_rewards"}:
             inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
             if not _is_nest_hud_scene(_inspection_scene(inspection)):
                 raise RuntimeError("Routine entry navigation requires a verified main nest HUD.")
@@ -5545,16 +5554,6 @@ class DirectADBExecutor:
                 inspection = self._navigate_sequence(
                     instance_id, CATALOG[routine_key][0], adb_path, adb_serial,
                     inspection, ("Quests",), taps, stop_event,
-                )
-            elif routine_key == "alliance_tasks":
-                inspection = self._navigate_sequence(
-                    instance_id, CATALOG[routine_key][0], adb_path, adb_serial,
-                    inspection, ("Alliance",), taps, stop_event,
-                )
-                inspection = self._navigate_first_available(
-                    instance_id, CATALOG[routine_key][0], adb_path, adb_serial,
-                    inspection, ("Alliance Help", "Help", "Alliance Tech", "Tech"),
-                    taps, stop_event,
                 )
             elif routine_key == "rank_rewards":
                 inspection = self._navigate_sequence(
@@ -5724,7 +5723,7 @@ class DirectADBExecutor:
         if not taps or (plan and len(taps) < len(plan)):
             raise RuntimeError("Routine did not complete its verified action path.")
         if routine_key in {"daily_login_rewards", "base_rewards", "quest_rewards",
-                           "alliance_tasks", "rank_rewards"} and not _is_nest_hud_scene(_inspection_scene(inspection)):
+                           "rank_rewards"} and not _is_nest_hud_scene(_inspection_scene(inspection)):
             self._brain_preflight(instance_id, adb_path, adb_serial, routine_key)
             inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
             if not _is_nest_hud_scene(_inspection_scene(inspection)):
