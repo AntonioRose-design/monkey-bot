@@ -229,7 +229,7 @@ class ResourceGuardian:
         elif not shield_use and _PURCHASE_ACTION.search(spend_context) and _DIAMOND.search(spend_context):
             category = "diamonds"
             deny("Diamond policy: purchase/spend surface involving Diamonds or Gems is blocked.")
-        elif not shield_use and re.search(r"\b(?:diamond|gem)\s+(?:speed\s*up|boost|purchase)\b", context, re.I):
+        elif not shield_use and re.search(r"\b(?:diamond|gem)\s+(?:speed\s*up|boost|purchase)\b", spend_context, re.I):
             category = "diamonds"
             deny("Diamond policy: Diamond/Gem boost or purchase surface is blocked.")
 
