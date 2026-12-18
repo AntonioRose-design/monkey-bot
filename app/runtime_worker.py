@@ -791,7 +791,7 @@ class DirectADBExecutor:
                         frame = BytesIO()
                         image.convert("RGB").resize((540, 960)).save(frame, format="PNG")
                         png = frame.getvalue()
-                        nearby = [str(item.get("label") or "") for item in inspection.get("regions", [])]
+                        nearby = [str(inspection.get("text") or "")] + [str(item.get("label") or "") for item in inspection.get("regions", [])]
                         fallback = maybe_solve(
                             str(instance_id or ""), png, classify_screen_state(inspection),
                             " / ".join(str(x) for x in labels), nearby,
