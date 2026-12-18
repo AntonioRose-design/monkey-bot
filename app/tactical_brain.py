@@ -37,7 +37,7 @@ def extract_gathering_tiles(text: str) -> list[dict[str,Any]]:
     found=[]
     for index,line in enumerate(str(text or "").splitlines()):
         resource=next((name for name in RESOURCES if re.search(rf"\b{name}\b",line,re.I)),None)
-        level=re.search(r"\b(?:Lv\\.?|Level)\s*(\d+)\b",line,re.I)
+        level=re.search(r"\b(?:Lv\.?|Level)\s*(\d+)\b",line,re.I)
         if not resource or not level: continue
         lowered=line.casefold()
         if re.search(r"(?<!un)\boccupied\b|alliance member|claimed by ally",lowered): continue
