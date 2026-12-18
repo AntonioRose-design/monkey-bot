@@ -55,6 +55,15 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(assigned.json()['preset_id'], 'safe-daily')
         self.assertTrue(assigned.json()['preset']['requires_confirmation'])
 
+    def test_multiplayer_builtin_preset_can_be_assigned_without_custom_row(self):
+        instance = self.client.post('/api/instances', json={'name': 'builtin-preset-target'}).json()
+        presets = self.client.get('/api/routines/presets').json()
+        self.assertIn('daily_login_rewards', [item['preset_id'] for item in presets['built_in']])
+        assigned = self.client.post('/api/instances/' + instance['id'] + '/preset',
+                                    json={'preset_id': 'daily_login_rewards'})
+        self.assertEqual(assigned.status_code, 200, assigned.text)
+        self.assertEqual(assigned.json()['preset_id'], 'daily_login_rewards')
+        self.assertTrue(assigned.json()['preset']['claim_available_only'])
     def test_multiplayer_preset_assignment_rejects_unknown_instance_or_preset(self):
         missing_instance = self.client.post('/api/instances/missing/preset',
                                             json={'preset_id': 'safe-daily'})
