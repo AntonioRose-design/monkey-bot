@@ -49,7 +49,10 @@ def _run_cli_streaming(command: list[str], *, timeout: int,
     if process.stdout is None or process.stderr is None:
         raise RuntimeError("Could not capture Monkey Emulator setup progress.")
 
-    messages: queue.Queue[str | None] = queue.Queue(maxsize=256)
+    # Never back-pressure the pipe reader on a bounded Python queue: if the
+    # callback is slow this can stop draining stdout, block the child on a full
+    # pipe, and prevent both process exit and EOF delivery on Windows.
+    messages: queue.Queue[str | None] = queue.Queue()
     stderr_chunks: list[str] = []
 
     def read_stdout() -> None:
@@ -70,39 +73,80 @@ def _run_cli_streaming(command: list[str], *, timeout: int,
     output: list[str] = []
     deadline = time.monotonic() + max(5, min(int(timeout), 7200))
     eof = False
-    while not eof:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            process.kill()
-            process.wait(timeout=10)
-            raise TimeoutError("Monkey Emulator setup timed out while streaming progress.")
-        try:
-            line = messages.get(timeout=min(1.0, remaining))
-        except queue.Empty:
-            continue
-        if line is None:
-            eof = True
-            continue
-        if line.startswith("@@MONKEY_PROGRESS "):
+    timed_out = False
+    try:
+        while not eof:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                timed_out = True
+                break
             try:
-                event = json.loads(line[len("@@MONKEY_PROGRESS "):])
-                if callable(progress_callback):
-                    progress_callback(
-                        str(event.get("stage") or "setup"),
-                        int(event.get("progress") or 0),
-                        str(event.get("message") or "Working…"),
-                    )
-            except (TypeError, ValueError, json.JSONDecodeError):
+                line = messages.get(timeout=min(1.0, remaining))
+            except queue.Empty:
+                continue
+            if line is None:
+                eof = True
+                continue
+            if line.startswith("@@MONKEY_PROGRESS "):
+                try:
+                    event = json.loads(line[len("@@MONKEY_PROGRESS "):])
+                    if callable(progress_callback):
+                        progress_callback(
+                            str(event.get("stage") or "setup"),
+                            int(event.get("progress") or 0),
+                            str(event.get("message") or "Working…"),
+                        )
+                except (TypeError, ValueError, json.JSONDecodeError):
+                    output.append(line)
+                except Exception:
+                    # A UI progress listener must not terminate the host operation.
+                    pass
+            else:
                 output.append(line)
-            except Exception:
-                # A UI progress listener must not terminate the host operation.
+    except BaseException:
+        if process.poll() is None:
+            try:
+                process.kill()
+            except OSError:
                 pass
-        else:
-            output.append(line)
-
-    returncode = process.wait(timeout=10)
-    stdout_thread.join(timeout=3)
-    stderr_thread.join(timeout=3)
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            pass
+        # Killing the CLI closes its inherited stdout/stderr handles. Drain and
+        # join both readers before closing streams so no test/client thread leaks.
+        stdout_thread.join(timeout=5)
+        stderr_thread.join(timeout=5)
+        for stream in (process.stdout, process.stderr):
+            try:
+                stream.close()
+            except (AttributeError, OSError):
+                pass
+        raise
+    else:
+        try:
+            returncode = process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            try:
+                process.kill()
+            except OSError:
+                pass
+            try:
+                returncode = process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                returncode = -1
+        stdout_thread.join(timeout=5)
+        stderr_thread.join(timeout=5)
+        for stream in (process.stdout, process.stderr):
+            try:
+                stream.close()
+            except (AttributeError, OSError):
+                pass
+    if timed_out:
+        raise TimeoutError("Monkey Emulator setup timed out while streaming progress.")
+    if stdout_thread.is_alive() or stderr_thread.is_alive():
+        raise RuntimeError("Monkey Emulator progress readers did not stop after the CLI exited.")
     stderr = "".join(stderr_chunks).strip()
     stdout = "".join(output).strip()
     if returncode:

@@ -1255,6 +1255,26 @@ class DirectADBExecutor:
             f"target scene={target_scene}. Only Close X / Cancel / Back can be considered.",
         )
 
+        # Vision 6 popup gate: announcement-only copy can be dismissed with
+        # an exact close/back/continue control; purchase and unknown confirm
+        # prompts remain parked for an operator.
+        popup_text = str(inspection.get("text") or "").casefold()
+        if scene == "monetization_overlay" or any(word in popup_text for word in (
+            "purchase", "buy", "diamond", "confirm", "spend", "cost:", "price:",
+        )):
+            record_execution_log(instance_id, "Vision Intelligence 6.0", "WARN",
+                                 "Popup dismissal withheld because the screen contains a spend or purchase signal.")
+            return inspection
+        safe_promo = any(marker in popup_text for marker in (
+            "announcement", "event notice", "daily reminder", "tap to continue",
+        ))
+        has_continue = any(str(region.get("label") or "").strip().casefold() == "tap to continue"
+                           for region in inspection.get("regions") or [])
+        if scene == "modal_dialog" and not (safe_promo or has_continue):
+            record_execution_log(instance_id, "Vision Intelligence 6.0", "WARN",
+                                 "Popup dismissal withheld because this confirmation dialog is unfamiliar.")
+            return inspection
+
         image = inspection.get("image")
         regions = inspection.get("regions") or []
         if image is not None:
@@ -1639,8 +1659,10 @@ class DirectADBExecutor:
         if anchor is None:
             raise RuntimeError("OCR target had no valid normalized tap anchor.")
         method_choice = self.vision_intelligence_v4.choose_match_method(region, source_scene)
+        from .vision_verifier import apply_verified_offset
+        tap_source = apply_verified_offset(SCENE_NODE.get(source_scene, "unknown"), region_label, region)
         tap_region = self.vision_intelligence_v4.target_region_for_method(
-            region, str(method_choice.get("method") or "OCR"), image.width, image.height,
+            tap_source, str(method_choice.get("method") or "OCR"), image.width, image.height,
         )
         safe_point = self.vision_intelligence_v4.safe_tap_point(
             tap_region, image.width, image.height, inspection.get("regions", []),
@@ -1652,6 +1674,17 @@ class DirectADBExecutor:
                 + str(safe_point.get("reason") or "safe interior target unavailable")
             )
         x, y = int(safe_point["x"]), int(safe_point["y"])
+        # The point is already inside Vision 4's inset, hazard-checked target.
+        # Vision 6 adds only a tiny bounded jitter that remains inside that box.
+        from .vision_verifier import disperse_verified_point
+        try:
+            left = int(float(tap_region.get("left", tap_region.get("x", 0))) + float(tap_region.get("width", 0)) * 0.20)
+            top = int(float(tap_region.get("top", tap_region.get("y", 0))) + float(tap_region.get("height", 0)) * 0.20)
+            right = int(float(tap_region.get("left", tap_region.get("x", 0))) + float(tap_region.get("width", 0)) * 0.80)
+            bottom = int(float(tap_region.get("top", tap_region.get("y", 0))) + float(tap_region.get("height", 0)) * 0.80)
+            x, y = disperse_verified_point(x, y, (left, top, right, bottom), rng=self._random)
+        except (TypeError, ValueError):
+            pass
         region["_vision_v4_match"] = method_choice
         self.vision_intelligence_v3.arm_watchdog(instance_id)
         self._tap(adb_path, adb_serial, x, y)
@@ -1731,6 +1764,9 @@ class DirectADBExecutor:
             retry_region = self._best_region(after, (region_label,)) if not (
                 (after.get("vision_intelligence") or {}).get("blocked")
             ) else None
+            if retry_region is None and not (after.get("vision_intelligence") or {}).get("blocked"):
+                from .vision_verifier import recover_selector
+                retry_region = recover_selector(after.get("image"), after.get("regions") or [], region_label)
             guardian_retry = {"allowed": False, "reason": "no_retry_candidate"}
             vision_retry = {"allowed": False, "reason": "no_retry_candidate"}
             if retry_region is not None:
@@ -1822,6 +1858,25 @@ class DirectADBExecutor:
                         raise RuntimeError(
                             f"Vision Intelligence 3.0: {region_label} remained unchanged after one guarded retry; "
                             "routine stopped without another tap."
+                        )
+                    from .vision_verifier import sync_verified_selector
+                    old_anchor = normalized_anchor(region, image.width, image.height)
+                    healed_anchor = normalized_anchor(retry_region, after["image"].width, after["image"].height)
+                    if old_anchor and healed_anchor:
+                        active_ids = []
+                        try:
+                            from .database import connect
+                            with connect() as db:
+                                active_ids = [str(row[0]) for row in db.execute(
+                                    "SELECT id FROM android_instances WHERE status='online'"
+                                ).fetchall()]
+                        except Exception:
+                            active_ids = [str(instance_id)]
+                        sync_verified_selector(
+                            SCENE_NODE.get(source_scene, "unknown"), region_label,
+                            round((healed_anchor[0] - old_anchor[0]) * image.width),
+                            round((healed_anchor[1] - old_anchor[1]) * image.height),
+                            active_ids, verified=True,
                         )
                 else:
                     self.vision_intelligence_v3.disarm_watchdog(instance_id)
