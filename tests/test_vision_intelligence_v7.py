@@ -102,6 +102,6 @@ class VisionIntelligenceV7Tests(unittest.TestCase):
                "app/vision_intelligence_v5.py","data/release_notes.json","README.md"]
         for relative in paths:
             text=(root/relative).read_text(encoding="utf-8")
-            self.assertNotRegex(text,r"(?i)vision\\s*[56]\\.0",relative)
+            self.assertNotRegex(text,r"(?i)vision\s*[56]\.0",relative)
 
 if __name__=="__main__": unittest.main()
