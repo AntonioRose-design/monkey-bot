@@ -14,6 +14,7 @@ BLOCKED = ("buy", "$", "diamond", "gem", "top-up", "top up", "recharge", "unbind
 _lock = RLock()
 _failures: dict[str, int] = {}
 _failure_goals: dict[str, str] = {}
+_attempted: set[str] = set()
 
 def screen_hash(png: bytes) -> str:
     return hashlib.sha256(png).hexdigest()
@@ -73,6 +74,9 @@ def maybe_solve(instance_id: str, png: bytes, screen: str, goal: str, nearby_lab
     _failures[instance_id]=_failures.get(instance_id,0)+1
     if _failures[instance_id] < 2:
         return {"status":"waiting","checks":_failures[instance_id]}
+    attempt_key = digest + "|" + normalized_goal
+    if attempt_key in _attempted:
+        return {"status":"attempted","reason":"provider_already_queried_for_this_screen_and_goal"}
     try:
         result=(provider or _call_provider)(png,screen,goal)
     except RuntimeError as exc:
@@ -81,6 +85,10 @@ def maybe_solve(instance_id: str, png: bytes, screen: str, goal: str, nearby_lab
     except Exception as exc:
         log.warning("Vision 7.0 VLM provider failed: %s",str(exc)[:240])
         return {"status":"error","reason":"provider_unavailable"}
+    # One provider attempt per exact frame+goal. A rejected answer must not
+    # cause repeated multimodal calls while the UI is unchanged; a new frame
+    # hash or goal can be evaluated independently.
+    _attempted.add(attempt_key)
     accepted, reason=validate_vlm_result(result, nearby_labels)
     if not accepted: return {"status":"rejected","reason":reason}
     return {"status":"candidate","selector":accepted,"screen_hash":digest}
