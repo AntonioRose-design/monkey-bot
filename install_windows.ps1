@@ -30,7 +30,7 @@ foreach ($iconName in @('ant_legion_universe', 'monkeybot_desktop', 'monkey_mult
 }
 $apps = @(
     @{ Name = 'Ant Legion Universe'; Args = '-m app.universe_desktop_launcher'; Icon = (Join-Path $iconRoot 'ant_legion_universe.ico'); Description = 'Ant Legion Universe — all four Universes, one Legion' },
-    @{ Name = 'MonkeyBot Desktop'; Args = '-m app.desktop_launcher'; Icon = (Join-Path $iconRoot 'monkeybot_desktop.ico'); Description = 'MonkeyBot Desktop — local automation and Vision Intelligence 5.0' },
+    @{ Name = 'MonkeyBot Desktop'; Args = '-m app.desktop_launcher'; Icon = (Join-Path $iconRoot 'monkeybot_desktop.ico'); Description = 'MonkeyBot Desktop — local automation and Vision Intelligence 6.0' },
     @{ Name = 'Monkey MultiPlayer'; Args = '-m app.multiplayer_launcher --icon monkey_multiplayer'; Icon = (Join-Path $iconRoot 'monkey_multiplayer.ico'); Description = 'Monkey MultiPlayer — Ant Legion Android instance manager' }
 )
 foreach ($app in $apps) {
