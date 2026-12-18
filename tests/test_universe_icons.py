@@ -33,6 +33,19 @@ class UniverseIconAssetTests(unittest.TestCase):
                     self.assertEqual(image.size, (512, 512))
                     image.verify()
 
+    def test_universe_icon_is_rasterized_from_the_approved_founders_crest(self):
+        source = ICON_ROOT / "universe-icon-512.png"
+        self.assertTrue(source.is_file(), f"Missing approved founders crest: {source}")
+        with Image.open(source) as original, Image.open(ICON_ROOT / "ant_legion_universe.png") as generated:
+            expected = original.convert("RGBA").resize((512, 512), Image.Resampling.LANCZOS)
+            self.assertEqual(generated.convert("RGBA").tobytes(), expected.tobytes())
+
+    def test_product_icons_use_their_distinct_brand_generators(self):
+        generator = (ROOT / "scripts" / "generate_universe_icons.py").read_text(encoding="utf-8")
+        self.assertIn("from app.desktop_icon import _draw_icon", generator)
+        self.assertIn("from app.multiplayer_icon import _icon", generator)
+        self.assertNotIn("emerald = (16, 185, 129, 255)", generator)
+
     def test_all_four_ico_assets_have_required_windows_sizes(self):
         required = {(16, 16), (32, 32), (48, 48), (256, 256)}
         for name in NAMES:

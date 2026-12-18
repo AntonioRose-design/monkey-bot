@@ -75,7 +75,7 @@ DESKTOP
 
 write_desktop_entry "ant-legion-universe.desktop" "Ant Legion Universe" "Four connected Ant Legion universes" \
   "app.universe_desktop_launcher" "ant_legion_universe"
-write_desktop_entry "monkeybot-desktop.desktop" "MonkeyBot Desktop" "Local Ant Legion automation and Vision Intelligence 5.0" \
+write_desktop_entry "monkeybot-desktop.desktop" "MonkeyBot Desktop" "Local Ant Legion automation and Vision Intelligence 6.0" \
   "app.linux_desktop_launcher" "monkeybot_desktop"
 write_desktop_entry "monkey-multiplayer.desktop" "Monkey MultiPlayer" "Manage Ant Legion Android instances and farm queues" \
   "app.multiplayer_launcher" "monkey_multiplayer" "--icon monkey_multiplayer"
