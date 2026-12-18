@@ -10,6 +10,41 @@ from app import vision_verifier as verifier
 
 
 class VisionVerifierTests(unittest.TestCase):
+    def test_screen_state_classifier_recognizes_navigation_screens_and_popups(self):
+        self.assertEqual(verifier.classify_screen_state({
+            "text": "Guide | Rank | Settings",
+        }), "More Drawer Open")
+        self.assertEqual(verifier.classify_screen_state({
+            "text": "Account Switch Character",
+        }), "Account")
+        self.assertEqual(verifier.classify_screen_state({
+            "text": "S374 Queen Level 15 Alliance ABC New Character",
+        }), "Character List")
+        self.assertEqual(verifier.classify_screen_state({
+            "vision_intelligence_v4": {"scene": "world_map"},
+        }), "World Map")
+        self.assertEqual(verifier.classify_screen_state({
+            "vision_intelligence_v4": {"scene": "modal_dialog"},
+        }), "Popup Overlay")
+
+    def test_ocr_target_resolution_uses_individual_word_bounds(self):
+        found = verifier.ocr_target_candidates(
+            [{"label": "Guide | Rank | Settings", "left": 10, "top": 20,
+              "width": 300, "height": 30, "confidence": 98}],
+            "Settings",
+            raw_regions=[
+                {"text": "Guide", "left": 10, "top": 20, "width": 50, "height": 30, "confidence": 98},
+                {"text": "|", "left": 65, "top": 20, "width": 8, "height": 30, "confidence": 98},
+                {"text": "Rank", "left": 80, "top": 20, "width": 45, "height": 30, "confidence": 98},
+                {"text": "|", "left": 130, "top": 20, "width": 8, "height": 30, "confidence": 98},
+                {"text": "Settings", "left": 145, "top": 20, "width": 75, "height": 30, "confidence": 98},
+            ],
+        )
+        # The individual word itself is the tap target, not the full grouped drawer line.
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0]["left"], 145)
+        self.assertEqual(found[0]["width"], 75)
+
     def test_safe_popup_dismissal_only_returns_exact_safe_controls(self):
         self.assertEqual(verifier.safe_popup_dismissal_candidate([
             {"label": "Tap to continue", "confidence": 92},
