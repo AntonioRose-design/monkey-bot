@@ -13,6 +13,7 @@ CACHE = DATA / "healed_selectors.json"
 BLOCKED = ("buy", "$", "diamond", "gem", "top-up", "top up", "recharge", "unbind", "delete", "confirm spend", "purchase")
 _lock = RLock()
 _failures: dict[str, int] = {}
+_failure_goals: dict[str, str] = {}
 
 def screen_hash(png: bytes) -> str:
     return hashlib.sha256(png).hexdigest()
@@ -56,7 +57,12 @@ def maybe_solve(instance_id: str, png: bytes, screen: str, goal: str, nearby_lab
     """Only invoke provider after two consecutive failed actionable-control checks."""
     if not goal or actionable_control_found:
         _failures[instance_id]=0
+        _failure_goals.pop(instance_id,None)
         return {"status":"not_needed","reason":"actionable_control_found_or_no_active_goal"}
+    normalized_goal=goal.casefold().strip()
+    if _failure_goals.get(instance_id) != normalized_goal:
+        _failures[instance_id]=0
+        _failure_goals[instance_id]=normalized_goal
     _failures[instance_id]=_failures.get(instance_id,0)+1
     if _failures[instance_id] < 2:
         return {"status":"waiting","checks":_failures[instance_id]}
