@@ -713,7 +713,7 @@ class DirectADBExecutor:
         self.resource_guardian = ResourceGuardian()
         self._resource_guardian_context = {}
         self._opportunistic_last: dict[tuple[str, str], float] = {}
-        self._active_devices: dict[str, tuple[str, str]] = {}
+        self._active_devices: dict[str, tuple[str, str | int]] = {}
         self._vision7_recall_active: set[str] = set()
         self._sleep = sleeper
         self._random = random_source or random.Random()
@@ -1033,7 +1033,7 @@ class DirectADBExecutor:
         png = self.harvester._capture_png(adb_path, adb_serial)
         inspection = self.harvester.inspect_live_frame(instance_id, png)
         inspection["_instance_id"] = str(instance_id)
-        self._active_devices[str(instance_id)] = (str(adb_path), str(adb_serial))
+        self._active_devices[str(instance_id)] = (str(adb_path), adb_serial)
         try:
             from .ui_brain import brain
             identified = brain.classify(inspection["image"], inspection.get("regions", []))
