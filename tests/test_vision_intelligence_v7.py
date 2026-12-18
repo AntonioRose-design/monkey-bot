@@ -23,6 +23,24 @@ class VisionIntelligenceV7Tests(unittest.TestCase):
                 self.assertEqual(cached["x"],210)
                 self.assertEqual(cached["fleet_instances"],["i-1","i-2"])
 
+    def test_vlm_runs_after_two_failed_checks_and_reuses_verified_cache(self):
+        vlm_fallback._failures.clear()
+        calls=[]
+        provider=lambda png,screen,goal:calls.append(goal) or {"target_label":"Claim","x":120,"y":240,"confidence":0.91,"is_safe":True,"reason":"Free reward"}
+        png=b"fake-540x960-png"
+        first=vlm_fallback.maybe_solve("slot-vlm",png,"Daily Quests","Claim reward",[],actionable_control_found=False,provider=provider)
+        self.assertEqual(first["status"],"waiting")
+        second=vlm_fallback.maybe_solve("slot-vlm",png,"Daily Quests","Claim reward",[],actionable_control_found=False,provider=provider)
+        self.assertEqual(second["status"],"candidate")
+        self.assertEqual(len(calls),1)
+        with tempfile.TemporaryDirectory() as folder:
+            with patch.object(vlm_fallback,"DATA",Path(folder)), patch.object(vlm_fallback,"CACHE",Path(folder)/"healed_selectors.json"):
+                self.assertTrue(vlm_fallback.cache_verified_selector(second["screen_hash"],"Claim reward",second["selector"],post_tap_verified=True))
+                reused=vlm_fallback.maybe_solve("slot-vlm",png,"Daily Quests","Claim reward",[],actionable_control_found=False,provider=provider)
+                self.assertEqual(reused["status"],"candidate")
+                self.assertTrue(reused.get("cached"))
+                self.assertEqual(len(calls),1)
+
     def test_tactical_brain_selects_largest_upgrade_deficit(self):
         telemetry=tactical_brain.extract_telemetry("Food: 100K Water: 2M Leaves: 500K Queen Level 31 Upgrade Requirement: Water 4M")
         self.assertEqual(telemetry["balances"]["Water"],2_000_000)
@@ -45,6 +63,17 @@ class VisionIntelligenceV7Tests(unittest.TestCase):
         self.assertEqual(calls[1],("recall","nest-1"))
         self.assertTrue(any("alert"==x[0] for x in calls))
         self.assertIn("shield_activation_blocked_inventory_only_manual_action_required",result["actions"])
+
+    def test_tactical_brain_holds_consumables_for_upcoming_points_phase(self):
+        event,phase=tactical_brain.parse_event_phase_context("Global Ace Ant · Next Phase: Construction")
+        decision=tactical_brain.event_phase_decision(event,phase)
+        self.assertTrue(decision["hold_items"])
+        self.assertFalse(tactical_brain.event_phase_decision(event,phase,override=True)["hold_items"])
+        active=tactical_brain.event_phase_decision("Predator","hunt")
+        self.assertFalse(active["hold_items"])
+
+    def test_edge_flash_alone_is_a_threat_signature(self):
+        self.assertTrue(threat_guard.detect_threat("",edge_flash=True)["threat_confirmed"])
 
     def test_event_mapper_ignores_paid_and_maps_only_free_claims(self):
         regions=[{"label":"Claim","x":20,"y":30},{"label":"Free","x":40,"y":50},
