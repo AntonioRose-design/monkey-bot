@@ -37,7 +37,7 @@ class UniverseIconAssetTests(unittest.TestCase):
         source = ICON_ROOT / "universe-icon-512.png"
         self.assertTrue(source.is_file(), f"Missing approved founders crest: {source}")
         with Image.open(source) as original, Image.open(ICON_ROOT / "ant_legion_universe.png") as generated:
-            expected = original.convert("RGBA").resize((512, 512), Image.Resampling.LANCZOS)
+            expected = original.convert("RGBA").resize((1024, 1024), Image.Resampling.LANCZOS).resize((512, 512), Image.Resampling.LANCZOS)
             self.assertEqual(generated.convert("RGBA").tobytes(), expected.tobytes())
 
     def test_product_icons_use_their_distinct_brand_generators(self):
