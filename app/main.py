@@ -364,15 +364,20 @@ def get_live_vision_hud(instance_id: str):
         threat_result = None
         try:
             from .threat_guard import handle_threat, _load_profiles
-            from .vision_detectors import detect_incoming_attack_border
+            from .vision_detectors import detect_incoming_attack_border, detect_red_dots
             from .runtime_worker import _pause_outbound_for_emergency
             profile = (_load_profiles().get(str(instance_id)) or {})
             edge_alert = detect_incoming_attack_border(image).get("alert")
+            top_left_alert = any(
+                float(dot.get("left", 0)) + float(dot.get("width", 0)) / 2 <= image.width * 0.28
+                and float(dot.get("top", 0)) + float(dot.get("height", 0)) / 2 <= image.height * 0.28
+                for dot in detect_red_dots(image)
+            )
             alert_words = ("incoming scout", "scouted", "rally incoming", "rally against you", "under attack", "incoming attack", "attack warning")
             threat_result = handle_threat(
                 str(instance_id), str(screen_text or ""), profile,
                 edge_flash=bool(edge_alert),
-                alert_indicator=any(word in str(screen_text or "").casefold() for word in alert_words),
+                alert_indicator=top_left_alert or any(word in str(screen_text or "").casefold() for word in alert_words),
                 pause_routines=lambda target: _pause_outbound_for_emergency(
                     target, "Vision Intelligence 7.0 Threat Guard confirmed an incoming threat."
                 ),
