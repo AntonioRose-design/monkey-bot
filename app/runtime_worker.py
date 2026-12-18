@@ -287,6 +287,17 @@ DIRECT_EXECUTOR_AGENT = "monkeybot-desktop-adb"
 LABEL_CONFIDENCE_MINIMUM = 78.0
 TEMPLATE_CONFIDENCE_MINIMUM = 0.52
 
+# Live LDPlayer nest-HUD OCR labels (including clipped top-right icon text).
+DAILY_LOGIN_ENTRY_LABELS = (
+    "Entrance", "Entra", "Anniversary", "Annivers", "Commander", "Comma",
+    "VIP", "Events", "Event Center", "Benefit", "Bonus", "Sign-In",
+    "Welfare", "Check-In", "Daily",
+)
+DAILY_LOGIN_DESTINATION_LABELS = (
+    "Daily Sign-In", "Sign-In", "Sign In", "Check-In", "Welfare", "Login Gift",
+)
+DAILY_LOGIN_CLAIM_LABELS = ("Free", "Claim", "Collect")
+
 # Only routines with a deterministic visible-control path are enabled here.
 # The remaining catalog routines stay queued-but-blocked with an explicit reason
 # rather than guessing screen coordinates or spending premium currency.
@@ -318,8 +329,9 @@ def routine_action_plan(routine_key: str, options: dict, screen_text: str = "") 
     # Stateful navigation routines use their dedicated OCR-first executors below.
     if routine_key in {"arena", "daily_quest", "beast_den"}:
         return None
-    if routine_key in {"daily_login_rewards", "base_rewards", "quest_rewards",
-                       "collect_resources", "rank_rewards"}:
+    if routine_key == "daily_login_rewards":
+        return [DAILY_LOGIN_CLAIM_LABELS]
+    if routine_key in {"base_rewards", "quest_rewards", "collect_resources", "rank_rewards"}:
         return [("Free", "Claim")]
     if routine_key == "alliance_tasks":
         # Dedicated Alliance Help executor opens the Alliance HUD entry first.
@@ -2558,9 +2570,9 @@ class DirectADBExecutor:
         routine_label = CATALOG["daily_quest"][0]
         if self._daily_quest_page_visible(inspection):
             return inspection
-        quest_region = self._best_region(inspection, ("Quest",))
+        quest_region = self._best_region(inspection, ("Quests", "Quest"))
         if quest_region is None:
-            raise RuntimeError("Quest HUD control was not OCR-confirmed.")
+            raise RuntimeError("Quests HUD control was not OCR-confirmed.")
         inspection = self._tap_verified_region(
             instance_id, routine_label, adb_path, adb_serial,
             inspection, quest_region, taps, stop_event,
@@ -5534,7 +5546,7 @@ class DirectADBExecutor:
             if not _is_nest_hud_scene(_inspection_scene(inspection)):
                 raise RuntimeError("Routine entry navigation requires a verified main nest HUD.")
             if routine_key == "daily_login_rewards":
-                events = self._best_region(inspection, ("Events", "Event Center", "Benefit", "Bonus", "Check-In", "Daily"))
+                events = self._best_region(inspection, DAILY_LOGIN_ENTRY_LABELS)
                 if events is None:
                     # Compact Events badge is frequently below OCR's readable text
                     # threshold. Use the bounded nest-HUD spatial anchor only as a
@@ -5551,8 +5563,7 @@ class DirectADBExecutor:
                     raise RuntimeError("Daily Login Rewards: Events entry was neither OCR-confirmed nor recoverable from the verified nest-HUD anchor.")
                 inspection = self._navigate_first_available(
                     instance_id, CATALOG[routine_key][0], adb_path, adb_serial,
-                    inspection, ("Sign-In", "Sign In", "Daily Sign-In", "Welfare", "Login Gift",
-                                 "Events", "Event Center", "Benefit", "Bonus", "Check-In", "Daily"),
+                    inspection, DAILY_LOGIN_DESTINATION_LABELS,
                     taps, stop_event,
                 )
             elif routine_key == "base_rewards":
