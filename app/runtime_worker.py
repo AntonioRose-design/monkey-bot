@@ -660,7 +660,7 @@ def target_has_monetization_hazard(
     if image is None or not getattr(image, "width", 0) or not getattr(image, "height", 0):
         return True
     return has_local_spend_hazard(
-        image.width, image.height, regions or [], target_region, padding=25,
+        image.width, image.height, regions or [], target_region, padding=40,
     )
 
 
@@ -877,12 +877,16 @@ class DirectADBExecutor:
     def _dismiss_safety_popup(self, adb_path: str, adb_serial: str | int, instance_id: str, inspection: dict) -> bool:
         text = str(inspection.get("text") or "")
         labels = [str(item.get("label") or "") for item in inspection.get("regions", [])]
-        if is_svip_privilege_card_visible(" ".join([text, *labels])):
+        scene = _inspection_scene(inspection)
+        nest_hud = _is_nest_hud_scene(scene)
+        overlay = (inspection.get("vision_intelligence") or {}).get("overlay") or {}
+        full_screen_dialog = scene in {"modal_dialog", "monetization_overlay", "system_dialog"}
+        if is_svip_privilege_card_visible(" ".join([text, *labels])) and not nest_hud:
             reason = "SVIP Privilege Card detected; no automatic dismissal tap was attempted."
-        elif has_diamond_purchase_prompt(text):
-            reason = "Monetization/Diamond surface detected; left it untouched."
-        elif inspection.get("vision_intelligence", {}).get("overlay", {}).get("blocked"):
-            reason = "Vision Intelligence detected an overlay; traceback recovery is required."
+        elif not nest_hud and (full_screen_dialog or has_diamond_purchase_prompt(text)):
+            reason = "Monetization/Diamond confirmation surface detected; left it untouched."
+        elif overlay.get("blocked") and not nest_hud:
+            reason = "Vision Intelligence detected a full-screen overlay; traceback recovery is required."
         else:
             return False
         record_execution_log(instance_id, "Popup Safety", "WARN", reason)
@@ -2934,6 +2938,25 @@ class DirectADBExecutor:
                 inspection, region, taps, stop_event,
             )
         return inspection
+
+    def _navigate_first_available(
+        self, instance_id: str, routine: str, adb_path: str, adb_serial: str,
+        inspection: dict, labels: tuple[str, ...], taps: list[dict], stop_event=None,
+    ) -> dict:
+        """Tap the first OCR-confirmed entry control from a documented safe alias set."""
+        for label in labels:
+            region = self._best_region(inspection, (label,))
+            if region is None:
+                continue
+            if is_monetization_blocked(str(region.get("label") or "")):
+                continue
+            return self._tap_verified_region(
+                instance_id, routine, adb_path, adb_serial,
+                inspection, region, taps, stop_event,
+            )
+        raise RuntimeError(
+            f"{routine}: none of the safe entry controls were OCR-confirmed: {', '.join(labels)}."
+        )
 
     def _claim_arena_reward_tab(
         self, instance_id: str, routine: str, adb_path: str, adb_serial: str,
@@ -5487,6 +5510,48 @@ class DirectADBExecutor:
         previous_fingerprint = None
         routed_inspection = None
         world_search_used = False
+        if routine_key in {"daily_login_rewards", "base_rewards", "quest_rewards",
+                           "alliance_tasks", "rank_rewards"}:
+            inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
+            if not _is_nest_hud_scene(_inspection_scene(inspection)):
+                raise RuntimeError("Routine entry navigation requires a verified main nest HUD.")
+            if routine_key == "daily_login_rewards":
+                events = self._best_region(inspection, ("Events",))
+                if events is not None:
+                    inspection = self._tap_verified_region(
+                        instance_id, CATALOG[routine_key][0], adb_path, adb_serial,
+                        inspection, events, taps, stop_event,
+                    )
+                inspection = self._navigate_first_available(
+                    instance_id, CATALOG[routine_key][0], adb_path, adb_serial,
+                    inspection, ("Sign-In", "Sign In", "Daily Sign-In", "Welfare", "Login Gift"),
+                    taps, stop_event,
+                )
+            elif routine_key == "base_rewards":
+                inspection = self._navigate_sequence(
+                    instance_id, CATALOG[routine_key][0], adb_path, adb_serial,
+                    inspection, ("Mail",), taps, stop_event,
+                )
+            elif routine_key == "quest_rewards":
+                inspection = self._navigate_sequence(
+                    instance_id, CATALOG[routine_key][0], adb_path, adb_serial,
+                    inspection, ("Quests",), taps, stop_event,
+                )
+            elif routine_key == "alliance_tasks":
+                inspection = self._navigate_sequence(
+                    instance_id, CATALOG[routine_key][0], adb_path, adb_serial,
+                    inspection, ("Alliance",), taps, stop_event,
+                )
+            elif routine_key == "rank_rewards":
+                inspection = self._navigate_sequence(
+                    instance_id, CATALOG[routine_key][0], adb_path, adb_serial,
+                    inspection, ("Events",), taps, stop_event,
+                )
+                inspection = self._navigate_first_available(
+                    instance_id, CATALOG[routine_key][0], adb_path, adb_serial,
+                    inspection, ("Rank", "Rank Rewards", "Ranking"), taps, stop_event,
+                )
+            routed_inspection = inspection
         if routine_key in {"gather_resources", "hunt_predator"}:
             searched = self._search_world_map_target(
                 instance_id, routine_key, options, adb_path, adb_serial, taps, stop_event,
@@ -5644,6 +5709,12 @@ class DirectADBExecutor:
 
         if not taps or (plan and len(taps) < len(plan)):
             raise RuntimeError("Routine did not complete its verified action path.")
+        if routine_key in {"daily_login_rewards", "base_rewards", "quest_rewards",
+                           "alliance_tasks", "rank_rewards"} and not _is_nest_hud_scene(_inspection_scene(inspection)):
+            self._brain_preflight(instance_id, adb_path, adb_serial, routine_key)
+            inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
+            if not _is_nest_hud_scene(_inspection_scene(inspection)):
+                raise RuntimeError("Routine action completed, but return to the main nest HUD was not verified.")
         record_execution_log(instance_id, CATALOG[routine_key][0], "SUCCESS",
             f"Direct ADB routine completed with {len(taps)} verified tap(s); final screen {previous_fingerprint or 'changed'}.")
         return {"executor": "windows_adb", "verified": True, "tap_count": len(taps),
