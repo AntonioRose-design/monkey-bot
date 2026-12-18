@@ -13,6 +13,7 @@ from .database import connect, row_to_dict, rows_to_dicts
 from .network_guard import refresh_direct_pc_states
 from .execution_logs import record_execution_log
 from .event_center_suite import event_paid_surface_reason
+from .vision_intelligence_v7 import is_enabled as vision7_enabled
 from .event_phase_sync import (
     phase_for_routine, parse_colony_action_banner, select_phase_eligible_tasks,
 )
@@ -712,6 +713,8 @@ class DirectADBExecutor:
         self.resource_guardian = ResourceGuardian()
         self._resource_guardian_context = {}
         self._opportunistic_last: dict[tuple[str, str], float] = {}
+        self._active_devices: dict[str, tuple[str, str | int]] = {}
+        self._vision7_recall_active: set[str] = set()
         self._sleep = sleeper
         self._random = random_source or random.Random()
 
@@ -775,6 +778,47 @@ class DirectADBExecutor:
                     f"Screen={analysis.get('screen_state')} ({analysis.get('screen_confidence')}); "
                     "no tap was issued.",
                 )
+            # Vision 7.0 asks the configured VLM only after two distinct live
+            # inspections for this active goal produced no actionable OCR/template target.
+            if vision7_enabled() and labels and not inspection.get("_vision7_fallback_checked"):
+                inspection["_vision7_fallback_checked"] = True
+                image = inspection.get("image")
+                if image is not None:
+                    try:
+                        from io import BytesIO
+                        from .vlm_fallback import maybe_solve
+                        from .vision_verifier import classify_screen_state
+                        frame = BytesIO()
+                        image.convert("RGB").resize((540, 960)).save(frame, format="PNG")
+                        png = frame.getvalue()
+                        nearby = [str(inspection.get("text") or "")] + [str(item.get("label") or "") for item in inspection.get("regions", [])]
+                        fallback = maybe_solve(
+                            str(instance_id or ""), png, classify_screen_state(inspection),
+                            " / ".join(str(x) for x in labels), nearby,
+                            actionable_control_found=False,
+                        )
+                        if fallback.get("status") == "candidate":
+                            selector = fallback["selector"]
+                            sx, sy = image.width / 540.0, image.height / 960.0
+                            width, height = max(12, int(40 * sx)), max(12, int(30 * sy))
+                            x, y = int(selector["x"] * sx), int(selector["y"] * sy)
+                            return {
+                                "label": selector["target_label"],
+                                "left": max(0, x - width // 2),
+                                "top": max(0, y - height // 2),
+                                "width": width, "height": height,
+                                "confidence": 100, "template_score": 0.85,
+                                "_vision7": True, "_vision7_screen_hash": fallback["screen_hash"],
+                                "_vision7_goal": " / ".join(str(x) for x in labels),
+                                "_vision7_selector": selector,
+                            }
+                        if fallback.get("status") in {"skipped", "rejected", "error"}:
+                            record_execution_log(
+                                str(instance_id or ""), "Vision Intelligence 7.0", "WARN",
+                                "VLM fallback " + str(fallback.get("status")) + ": " + str(fallback.get("reason") or "no safe candidate"),
+                            )
+                    except Exception as exc:
+                        log.warning("Vision 7.0 VLM fallback skipped: %s", str(exc)[:240])
             return None
         for item in choices:
             item["_vision_v4_match"] = self.vision_intelligence_v4.choose_match_method(
@@ -989,6 +1033,22 @@ class DirectADBExecutor:
         png = self.harvester._capture_png(adb_path, adb_serial)
         inspection = self.harvester.inspect_live_frame(instance_id, png)
         inspection["_instance_id"] = str(instance_id)
+        self._active_devices[str(instance_id)] = (str(adb_path), adb_serial)
+        try:
+            from .vision_verifier import classify_screen_state
+            with connect() as db:
+                db.execute(
+                    """INSERT INTO vision7_frame_telemetry(instance_id,captured_at,raw_ocr,screen_state)
+                       VALUES(?,?,?,?)
+                       ON CONFLICT(instance_id) DO UPDATE SET
+                         captured_at=excluded.captured_at,
+                         raw_ocr=excluded.raw_ocr,
+                         screen_state=excluded.screen_state""",
+                    (str(instance_id), datetime.now(timezone.utc).isoformat(),
+                     str(inspection.get("text") or ""), str(classify_screen_state(inspection))),
+                )
+        except Exception as exc:
+            log.debug("Vision 7 frame telemetry snapshot skipped for %s: %s", instance_id, str(exc)[:160])
         try:
             from .ui_brain import brain
             identified = brain.classify(inspection["image"], inspection.get("regions", []))
@@ -1029,6 +1089,51 @@ class DirectADBExecutor:
                 "recognition_breakdown": {"error": str(exc)[:300]},
             }
         analysis = inspection.get("vision_intelligence", {})
+        if vision7_enabled():
+            try:
+                from .event_mapper import discover_safe_actions
+                inspection["vision7_event_actions"] = discover_safe_actions(inspection.get("regions") or [])
+            except Exception as exc:
+                log.debug("Vision 7.0 event scan skipped for %s: %s", instance_id, str(exc)[:140])
+        # Vision 7.0 Threat Guard evaluates every live frame before a routine can
+        # continue. Peace Shields remain inventory-only and require manual use.
+        try:
+            if vision7_enabled() and str(instance_id) not in self._vision7_recall_active:
+                from .threat_guard import handle_threat, _load_profiles
+                from .vision_detectors import detect_incoming_attack_border, detect_red_dots
+                threat_profile = (_load_profiles().get(str(instance_id)) or {})
+                frame_image = inspection.get("image")
+                edge_alert = detect_incoming_attack_border(frame_image).get("alert") if frame_image is not None else False
+                top_left_alert = False
+                if frame_image is not None:
+                    top_left_alert = any(
+                        float(dot.get("left", 0)) + float(dot.get("width", 0)) / 2 <= frame_image.width * 0.28
+                        and float(dot.get("top", 0)) + float(dot.get("height", 0)) / 2 <= frame_image.height * 0.28
+                        for dot in detect_red_dots(frame_image)
+                    )
+                frame_text = str(inspection.get("text") or "")
+                alert_words = ("incoming scout", "scouted", "rally incoming", "rally against you", "under attack", "incoming attack", "attack warning")
+                threat_result = handle_threat(
+                    str(instance_id), frame_text, threat_profile,
+                    edge_flash=bool(edge_alert),
+                    alert_indicator=top_left_alert or any(word in frame_text.casefold() for word in alert_words),
+                    pause_routines=lambda target: _pause_outbound_for_emergency(
+                        target, "Vision Intelligence 7.0 Threat Guard confirmed an incoming threat."
+                    ),
+                    recall_marches=self._recall_exposed_gathering_marches,
+                )
+                inspection["vision7_threat"] = threat_result
+                if threat_result.get("threat_confirmed"):
+                    record_execution_log(
+                        instance_id, "Vision Intelligence 7.0 Threat Guard", "CRITICAL",
+                        "Incoming threat confirmed; non-critical outbound routines paused. "
+                        "Peace Shield activation remains manual/inventory-only.",
+                    )
+                    raise RuntimeError("Vision Intelligence 7.0 Threat Guard: incoming threat confirmed; routines paused.")
+        except RuntimeError:
+            raise
+        except Exception as exc:
+            log.warning("Vision 7.0 Threat Guard frame check skipped: %s", str(exc)[:200])
         try:
             temporal = self.vision_intelligence_v3.observe_frame(
                 instance_id, inspection.get("image"), inspection.get("regions", []),
@@ -1046,7 +1151,7 @@ class DirectADBExecutor:
                 record_execution_log(instance_id, "Vision Intelligence 3.0", "ERROR", message)
                 raise RuntimeError(message)
             tactical = temporal.get("tactical") or {}
-            if tactical.get("newly_detected"):
+            if tactical.get("newly_detected") and str(instance_id) not in self._vision7_recall_active:
                 reason = str(tactical.get("reason") or "incoming attack visual detected")
                 details = {
                     "priority": tactical.get("priority"), "border": tactical.get("border"),
@@ -1060,9 +1165,11 @@ class DirectADBExecutor:
                 self.resource_guardian.record_threat_alert(
                     instance_id, reason, details, scope_id=threat_scope_id,
                 )
-                shield_result = self._trigger_inventory_shield_on_threat(
-                    instance_id, adb_path, adb_serial,
-                )
+                # Peace Shields are inventory-only in Vision 7.0; never activate one automatically.
+                shield_result = {
+                    "attempted": False, "verified": False,
+                    "skipped": "inventory_only_manual_activation_required",
+                }
                 details["inventory_shield"] = {
                     "attempted": bool(shield_result.get("attempted")),
                     "verified": bool(shield_result.get("verified")),
@@ -1185,6 +1292,38 @@ class DirectADBExecutor:
             for region in inspection.get("regions", [])
         )
 
+    def _recall_exposed_gathering_marches(self, instance_id: str) -> bool:
+        """Recall only when a live gathering screen exposes an exact verified Recall control."""
+        key = str(instance_id)
+        device = self._active_devices.get(key)
+        if not device or key in self._vision7_recall_active:
+            return False
+        adb_path, adb_serial = device
+        self._vision7_recall_active.add(key)
+        try:
+            inspection = self._capture_inspection(key, adb_path, adb_serial)
+            text = str(inspection.get("text") or "")
+            if not re.search(r"\b(gather|gathering|resource march)\b", text, re.I):
+                return False
+            region = next((
+                item for item in inspection.get("regions", [])
+                if str(item.get("label") or "").strip().casefold() in {"recall", "recall all"}
+                and float(item.get("confidence") or 0) >= LABEL_CONFIDENCE_MINIMUM
+            ), None)
+            if not region:
+                record_execution_log(key, "Vision Intelligence 7.0 Threat Guard", "WARN",
+                    "Auto-recall was enabled, but no exact high-confidence Recall control was visible; no tap was issued.")
+                return False
+            self._tap_verified_region(
+                key, "Recall Exposed Gathering Marches", adb_path, adb_serial,
+                inspection, region, [], require_transition=True, expected_scene="same_scene",
+            )
+            record_execution_log(key, "Vision Intelligence 7.0 Threat Guard", "SUCCESS",
+                "Verified Recall control used on a visible gathering screen.")
+            return True
+        finally:
+            self._vision7_recall_active.discard(key)
+
     @staticmethod
     def _guard_incoming_attack(instance_id: str, image, stop_event=None) -> None:
         from .vision_detectors import detect_incoming_attack_border
@@ -1262,7 +1401,7 @@ class DirectADBExecutor:
         if scene == "monetization_overlay" or any(word in popup_text for word in (
             "purchase", "buy", "diamond", "confirm", "spend", "cost:", "price:",
         )):
-            record_execution_log(instance_id, "Vision Intelligence 6.0", "WARN",
+            record_execution_log(instance_id, "Vision Intelligence 7.0", "WARN",
                                  "Popup dismissal withheld because the screen contains a spend or purchase signal.")
             return inspection
         safe_promo = any(marker in popup_text for marker in (
@@ -1271,7 +1410,7 @@ class DirectADBExecutor:
         has_continue = any(str(region.get("label") or "").strip().casefold() == "tap to continue"
                            for region in inspection.get("regions") or [])
         if scene == "modal_dialog" and not (safe_promo or has_continue):
-            record_execution_log(instance_id, "Vision Intelligence 6.0", "WARN",
+            record_execution_log(instance_id, "Vision Intelligence 7.0", "WARN",
                                  "Popup dismissal withheld because this confirmation dialog is unfamiliar.")
             return inspection
 
@@ -1507,17 +1646,17 @@ class DirectADBExecutor:
                         )
                         record_execution_log(
                             instance_id, CATALOG[routine_key][0], "WARN",
-                            "Vision 5.0 paused routine after self-correction. "
+                            "Vision 7.0 paused routine after self-correction. "
                             f"Expected={target_node}; detected={report.get('detected_screen_state')}; "
                             f"incident={report.get('screenshot_filename')}.",
                         )
                         raise RuntimeError(
-                            f"Vision 5.0 could not safely reach {target_node}; routine paused. "
+                            f"Vision 7.0 could not safely reach {target_node}; routine paused. "
                             f"Incident: {report.get('screenshot_filename')}."
                         )
                     record_execution_log(
                         instance_id, CATALOG[routine_key][0], "SUCCESS",
-                        f"Vision 5.0 recovered {target_node} via tier {recovery.get('tier')} "
+                        f"Vision 7.0 recovered {target_node} via tier {recovery.get('tier')} "
                         "and saved the verified route where an anchor was available.",
                     )
                 else:
@@ -1641,13 +1780,39 @@ class DirectADBExecutor:
             raise RuntimeError(f"HARD BLOCK: monetization control '{region_label}' is never actionable.")
         if image is None:
             raise RuntimeError("Vision Intelligence has no screenshot image for tap verification.")
+        action_context = (region_label + " " + screen_context).casefold()
+        consumes_stored_item = (
+            any(token in action_context for token in ("stamina", "speedup", "speed up", "stored energy"))
+            and any(token in region_label.casefold() for token in ("use", "consume", "activate", "apply"))
+        )
+        if consumes_stored_item:
+            try:
+                from .tactical_brain import parse_event_phase_context, event_phase_decision
+                active_event, phase = parse_event_phase_context(screen_context)
+                if active_event and not phase and not (context.get("options") or {}).get("override_event_phase"):
+                    raise RuntimeError("Tactical Brain could not read the active event phase; stored-item action was withheld.")
+                phase_gate = event_phase_decision(
+                    active_event, phase,
+                    override=bool(context.get("options", {}).get("override_event_phase")),
+                )
+                if phase_gate.get("hold_items"):
+                    record_execution_log(
+                        instance_id, "Vision Intelligence 7.0 Tactical Brain", "WARN",
+                        "Held stored stamina/speedup item for upcoming " + str(phase) + " points phase.",
+                    )
+                    raise RuntimeError("Tactical Brain held the stored item for an upcoming matching event points phase.")
+            except RuntimeError:
+                raise
+            except Exception as exc:
+                log.warning("Vision 7.0 event phase gate unavailable; item action withheld: %s", str(exc)[:160])
+                raise RuntimeError("Tactical Brain could not verify the event phase; stored-item action was withheld.")
         defensive_shield_path = bool(
             routine_label.strip().casefold() == "shield"
             and context.get("routine_key") == "shield"
             and context.get("options", {}).get("auto_shield") is True
             and context.get("options", {}).get("inventory_shields_only") is True
         )
-        if not defensive_shield_path:
+        if not defensive_shield_path and routine_label != "Recall Exposed Gathering Marches":
             self._guard_incoming_attack(instance_id, image)
         expected_v4_scene = self.vision_intelligence_v4.expected_scene_for_action(
             region_label, source_scene, explicit=expected_scene,
@@ -1738,6 +1903,41 @@ class DirectADBExecutor:
                 expected_v4_scene, str(after_v4.get("scene") or "unknown"),
                 source_scene, float(after_v4.get("confidence") or 0),
             )
+        if (
+            region.get("_vision7")
+            and changed
+            and v4_transition.get("matched")
+            and not v4_transition.get("uncertain")
+        ):
+            try:
+                from .vlm_fallback import cache_verified_selector
+                with connect() as db:
+                    active_rows = db.execute(
+                        "SELECT id FROM android_instances WHERE status='online'"
+                    ).fetchall()
+                active_ids = [str(row["id"]) for row in active_rows]
+                cache_verified_selector(
+                    str(region.get("_vision7_screen_hash") or ""),
+                    str(region.get("_vision7_goal") or routine_label),
+                    dict(region.get("_vision7_selector") or {}),
+                    post_tap_verified=True,
+                    active_instance_ids=active_ids,
+                )
+            except Exception as exc:
+                log.warning("Vision 7.0 verified selector cache skipped: %s", str(exc)[:200])
+        if vision7_enabled() and changed and v4_transition.get("matched") and not v4_transition.get("uncertain"):
+            try:
+                from .event_mapper import record_verified_event_path, is_safe_event_action
+                if "event" in routine_label.casefold() or "quest" in routine_label.casefold() or is_safe_event_action(region_label):
+                    with connect() as db:
+                        active_rows = db.execute("SELECT id FROM android_instances WHERE status='online'").fetchall()
+                    record_verified_event_path(
+                        routine_label, [source_scene, str(after_v4.get("scene") or "unknown")],
+                        region_label, x, y, post_action_verified=True,
+                        active_instance_ids=[str(row["id"]) for row in active_rows],
+                    )
+            except Exception as exc:
+                log.warning("Vision 7.0 event map update skipped: %s", str(exc)[:180])
         if v4_transition.get("unexpected"):
             self.vision_intelligence_v4.record_tap_outcome(
                 SCENE_NODE.get(source_scene, "unknown"), region,

@@ -82,6 +82,17 @@ except ImportError as exc:
     logging.getLogger(__name__).warning("Vision verifier unavailable: %s", exc)
     vision_verifier_router = None
 
+try:
+    from .vision_intelligence_v7 import router as vision_intelligence_v7_router
+    from .vlm_fallback import router as vlm_fallback_router
+    from .tactical_brain import router as tactical_brain_router
+    from .threat_guard import router as threat_guard_router
+    from .event_mapper import router as event_mapper_router
+except ImportError as exc:
+    logging.getLogger(__name__).warning("Vision Intelligence 7.0 unavailable: %s", exc)
+    vision_intelligence_v7_router = vlm_fallback_router = tactical_brain_router = None
+    threat_guard_router = event_mapper_router = None
+
 
 _STARTUP_DISCOVERY_ATTEMPTED = False
 _FRAME_CAPTURE_TIMES: dict[str, float] = {}
@@ -332,6 +343,11 @@ for _optional_router in (
     vision_intelligence_v4_router,
     vision_intelligence_v5_router,
     vision_verifier_router,
+    vision_intelligence_v7_router,
+    vlm_fallback_router,
+    tactical_brain_router,
+    threat_guard_router,
+    event_mapper_router,
 ):
     if _optional_router is not None:
         app.include_router(_optional_router)
@@ -345,6 +361,29 @@ def get_live_vision_hud(instance_id: str):
         _adb_path, _serial, raw = _capture_instance(instance_id)
         image = _screen_from_bytes(raw)
         regions, screen_text, _ocr_status = _ocr_scan(image)
+        threat_result = None
+        try:
+            from .threat_guard import handle_threat, _load_profiles
+            from .vision_detectors import detect_incoming_attack_border, detect_red_dots
+            from .runtime_worker import _pause_outbound_for_emergency
+            profile = (_load_profiles().get(str(instance_id)) or {})
+            edge_alert = detect_incoming_attack_border(image).get("alert")
+            top_left_alert = any(
+                float(dot.get("left", 0)) + float(dot.get("width", 0)) / 2 <= image.width * 0.28
+                and float(dot.get("top", 0)) + float(dot.get("height", 0)) / 2 <= image.height * 0.28
+                for dot in detect_red_dots(image)
+            )
+            alert_words = ("incoming scout", "scouted", "rally incoming", "rally against you", "under attack", "incoming attack", "attack warning")
+            threat_result = handle_threat(
+                str(instance_id), str(screen_text or ""), profile,
+                edge_flash=bool(edge_alert),
+                alert_indicator=top_left_alert or any(word in str(screen_text or "").casefold() for word in alert_words),
+                pause_routines=lambda target: _pause_outbound_for_emergency(
+                    target, "Vision Intelligence 7.0 Threat Guard confirmed an incoming threat."
+                ),
+            )
+        except Exception as exc:
+            logging.getLogger(__name__).warning("Vision 7.0 live threat monitor skipped: %s", str(exc)[:180])
         classified = vision_intelligence_v4.classify(instance_id, image, regions, screen_text)
         confidence = float(classified.get('confidence') or 0.0)
         temporal = vision_v3.observe_frame(
@@ -360,6 +399,7 @@ def get_live_vision_hud(instance_id: str):
             'active_screen_state': temporal.get('active_screen_state') or classified.get('scene') or 'unknown',
             'temporal_state': temporal.get('temporal_state') or 'Stable',
             'last_verified_action': temporal.get('last_verified_action') or 'No verified action yet',
+            'vision7_threat': threat_result,
             'captured_at': datetime.now(timezone.utc).isoformat(),
         }
     except HTTPException:

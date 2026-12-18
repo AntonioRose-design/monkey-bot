@@ -545,11 +545,15 @@ class CharacterSwitcher:
 
     def _settings_control(self, inspection: dict) -> dict[str, Any]:
         """Verify the More drawer exposes Settings before its control can be tapped."""
-        matches = [
-            line for line in inspection.get("lines", [])
-            if _norm(str(line.get("text") or "")) == "settings"
-            and float(line.get("confidence") or 0) >= self.confidence_floor
-        ]
+        # Prefer the individual OCR word box when Settings shares a grouped
+        # drawer row (for example: "Guide | Rank | Settings").
+        matches = self._ocr_phrase_controls(inspection, ("Settings",))
+        if not matches:
+            matches = [
+                line for line in inspection.get("lines", [])
+                if _norm(str(line.get("text") or "")) == "settings"
+                and float(line.get("confidence") or 0) >= self.confidence_floor
+            ]
         if len(matches) > 1:
             raise RuntimeError(
                 "Character navigation stopped: expected one unambiguous Settings control, "

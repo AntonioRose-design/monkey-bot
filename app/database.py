@@ -171,6 +171,12 @@ CREATE TABLE IF NOT EXISTS nest_ledger (
  raw_ocr TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS nest_ledger_nest ON nest_ledger(nest_id,captured_at DESC);
+CREATE TABLE IF NOT EXISTS vision7_frame_telemetry (
+ instance_id TEXT PRIMARY KEY REFERENCES android_instances(id) ON DELETE CASCADE,
+ captured_at TEXT NOT NULL,
+ raw_ocr TEXT NOT NULL DEFAULT '',
+ screen_state TEXT NOT NULL DEFAULT 'Unknown'
+);
 CREATE TABLE IF NOT EXISTS farm_presets (
  preset_id TEXT PRIMARY KEY,
  label TEXT NOT NULL,

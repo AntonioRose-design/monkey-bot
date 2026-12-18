@@ -48,7 +48,7 @@ def test_tier_two_success_learns_verified_anchor(tmp_path, monkeypatch):
     )
     saved = json.loads(graph.read_text(encoding="utf-8"))
     assert result["success"] is True and result["tier"] == 2
-    assert saved["self_corrected_routes"][0]["label"] == "Vision 5.0 Self-Corrected & Learned Route"
+    assert saved["self_corrected_routes"][0]["label"] == "Vision 7.0 Self-Corrected & Learned Route"
     assert saved["self_corrected_routes"][0]["anchor"]["label"] == "Build"
 
 
