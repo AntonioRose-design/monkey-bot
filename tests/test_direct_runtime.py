@@ -515,6 +515,31 @@ class DirectRuntimeSafetyTests(unittest.TestCase):
              "shell", "input", "tap", "410", "286"],
         )
 
+    def test_named_tap_targets_individual_settings_word_bounds(self):
+        from PIL import Image
+        executor = DirectADBExecutor(harvester=object())
+        image = Image.new("RGB", (480, 720), "black")
+        inspection = {
+            "image": image,
+            "regions": [{"label": "Guide | Rank | Settings", "left": 80, "top": 620,
+                         "width": 230, "height": 24, "confidence": 98}],
+            "raw_regions": [
+                {"text": "Guide", "left": 80, "top": 620, "width": 50, "height": 24, "confidence": 98},
+                {"text": "|", "left": 135, "top": 620, "width": 8, "height": 24, "confidence": 98},
+                {"text": "Rank", "left": 150, "top": 620, "width": 45, "height": 24, "confidence": 98},
+                {"text": "|", "left": 200, "top": 620, "width": 8, "height": 24, "confidence": 98},
+                {"text": "Settings", "left": 215, "top": 620, "width": 75, "height": 24, "confidence": 98},
+            ],
+        }
+        with patch.object(executor, "_tap_verified_region", return_value={"verified": True}) as tap:
+            result = executor._tap_named(
+                "slot", "Character Scan", "adb", "127.0.0.1:5555",
+                inspection, ("Settings",), [], threading.Event(),
+            )
+        self.assertTrue(result["verified"])
+        self.assertEqual(tap.call_args.args[5]["left"], 215)
+        self.assertEqual(tap.call_args.args[5]["width"], 75)
+
     def test_best_region_requires_confident_ocr_or_a_matching_harvested_template(self):
         executor = DirectADBExecutor(harvester=object())
         regions = {"regions": [
