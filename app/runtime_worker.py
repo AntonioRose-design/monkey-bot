@@ -5507,7 +5507,41 @@ class DirectRuntimeManager:
     def __init__(self, executor: DirectADBExecutor | None = None):
         self.executor = executor or DirectADBExecutor()
         self._workers: dict[str, tuple[threading.Event, threading.Thread]] = {}
+        self._consecutive_errors: dict[str, int] = {}
         self._lock = threading.RLock()
+
+    def _record_slot_error(self, instance_id: str, error: Exception, stop_event) -> bool:
+        """Pause one slot after three consecutive worker exceptions; return True when paused."""
+        with self._lock:
+            count = self._consecutive_errors.get(instance_id, 0) + 1
+            self._consecutive_errors[instance_id] = count
+        if count < 3:
+            record_execution_log(
+                instance_id, "Direct ADB Runtime", "WARN",
+                f"Slot worker exception {count}/3: {str(error)[:500]}. "
+                "The worker will retry after its normal backoff.",
+            )
+            return False
+        if count == 3:
+            ts = datetime.now(timezone.utc).isoformat()
+            with connect() as db:
+                db.execute(
+                    "UPDATE android_instances SET bot_enabled=0,updated_at=? WHERE id=?",
+                    (ts, instance_id),
+                )
+            record_execution_log(
+                instance_id, "Direct ADB Runtime", "ERROR",
+                "SLOT PAUSED after 3 consecutive unhandled errors. "
+                f"Last error: {str(error)[:500]}. Fix the reported cause, inspect the execution log, "
+                "then explicitly re-enable Bot for this slot.",
+            )
+        if stop_event is not None:
+            stop_event.set()
+        return True
+
+    def _clear_slot_errors(self, instance_id: str) -> None:
+        with self._lock:
+            self._consecutive_errors.pop(instance_id, None)
 
     @staticmethod
     def enabled() -> bool:
@@ -5699,6 +5733,9 @@ class DirectRuntimeManager:
                         candidates = db.execute("""SELECT id,routine_key,nest_id,created_at,payload_json FROM automation_tasks
                             WHERE instance_id=? AND nest_id=? AND status='queued' AND available_at<=?""",
                             (instance_id, nest_id, datetime.now(timezone.utc).isoformat())).fetchall()
+                    # sqlite3.Row supports keyed indexing but not dict.get(); all
+                    # queue candidates become plain dictionaries before payload access.
+                    candidates = [dict(row) for row in candidates]
                     if candidates:
                         order = routine_order_for_profile(db, nest_id)
                         rank = {key: index for index, key in enumerate(order)}
@@ -5849,6 +5886,7 @@ class DirectRuntimeManager:
                                     log.debug("Optional Vision 3.0 collect pass skipped for %s: %s",
                                               instance_id, opportunistic_error)
                         _finish_direct_task(task["id"], context, result)
+                        self._clear_slot_errors(instance_id)
                         active_runtime += max(0.0, time.monotonic() - task_started)
                         fatigue = context.get("rules", {}).get("fatigue_micro_breaks", {})
                         if fatigue.get("enabled") and not stop_event.is_set():
@@ -5871,6 +5909,7 @@ class DirectRuntimeManager:
                         _block_direct_task(task["id"], str(exc), apply_cooldown=not stop_event.is_set())
                         record_execution_log(instance_id, CATALOG[context["task"]["routine_key"]][0],
                                              "WARN", f"Direct ADB routine blocked: {exc}")
+                        self._record_slot_error(instance_id, exc, stop_event)
                         if "Vision Intelligence 3.0 Tactical Radar" not in str(exc):
                             try:
                                 from .fleet_command import recover_slot_after_navigation_failure
@@ -5883,8 +5922,9 @@ class DirectRuntimeManager:
                     stop_event.wait(2.0)
             except Exception as exc:
                 log.exception("Direct ADB runtime worker failed for %s", instance_id)
-                record_execution_log(instance_id, "Direct ADB Runtime", "ERROR", str(exc)[:800])
-                stop_event.wait(3.0)
+                paused = self._record_slot_error(instance_id, exc, stop_event)
+                if not paused and not stop_event.is_set():
+                    stop_event.wait(3.0)
         record_execution_log(instance_id, "Direct ADB Runtime", "INFO", "Windows host-side runtime worker stopped.")
 
 
