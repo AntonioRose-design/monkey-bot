@@ -352,6 +352,79 @@ for _optional_router in (
     if _optional_router is not None:
         app.include_router(_optional_router)
 
+
+class RoutineRecordingTap(BaseModel):
+    instance_id: str = Field(min_length=1, max_length=120)
+    x: int = Field(ge=0, le=10000)
+    y: int = Field(ge=0, le=10000)
+    wait_ms: int = Field(default=900, ge=100, le=10000)
+
+
+@app.get("/api/routines/{routine_id}/recording")
+def get_routine_recording(routine_id: str):
+    from .visual_routine_recorder import get_recording
+    if routine_id not in CATALOG:
+        raise HTTPException(404, "Unknown routine slot.")
+    return {"routine_id": routine_id, "recording": get_recording(routine_id)}
+
+
+@app.post("/api/routines/{routine_id}/recording")
+def record_routine_tap(routine_id: str, payload: RoutineRecordingTap):
+    """Capture a user-directed preview tap as a before/after verified visual step."""
+    if routine_id not in CATALOG:
+        raise HTTPException(404, "Unknown routine slot.")
+    if any(item is None for item in (_capture_instance, _screen_from_bytes, _ocr_scan)):
+        raise HTTPException(503, "Live ADB capture/OCR is unavailable.")
+    from .universal_game_signals import detect_notification_badges, detect_action_buttons
+    from .visual_routine_recorder import append_step
+    try:
+        adb_path, serial, before_raw = _capture_instance(payload.instance_id)
+        before = _screen_from_bytes(before_raw)
+        width, height = before.size
+        if payload.x >= width or payload.y >= height:
+            raise HTTPException(422, "Tap coordinates are outside the current screen.")
+        def crop_ocr(crop):
+            _regions, text, _status = _ocr_scan(crop)
+            return text
+        buttons = detect_action_buttons(before, ocr=crop_ocr)
+        containing = [b for b in buttons if b["left"] <= payload.x <= b["left"]+b["width"]
+                      and b["top"] <= payload.y <= b["top"]+b["height"]]
+        if any(not b.get("cost_safe") for b in containing):
+            raise HTTPException(409, "Recording blocked: the tapped button contains purchase/currency cost evidence.")
+        serial_text = str(serial).strip()
+        result = run_hidden([str(adb_path), "-s", serial_text, "shell", "input", "tap",
+                             str(payload.x), str(payload.y)],
+                            capture_output=True, text=True, timeout=8, check=False)
+        if result.returncode != 0:
+            raise RuntimeError("ADB rejected the requested preview tap.")
+        time.sleep(payload.wait_ms / 1000)
+        _adb2, _serial2, after_raw = _capture_instance(payload.instance_id)
+        after = _screen_from_bytes(after_raw)
+        evidence = {
+            "action_button_present": bool(containing),
+            "action_button_kind": containing[0]["kind"] if containing else None,
+            "badge_present": bool(detect_notification_badges(before)),
+            "button_cost_safe": all(b.get("cost_safe") for b in containing),
+        }
+        step = append_step(routine_id, before, after, payload.x, payload.y,
+                           wait_ms=payload.wait_ms, signal_evidence=evidence)
+        return {"ok": True, "routine_id": routine_id, "step": step,
+                "step_count": len((get_routine_recording(routine_id).get("recording") or {}).get("steps", []))}
+    except HTTPException:
+        raise
+    except (ValueError, RuntimeError, OSError) as exc:
+        raise HTTPException(400, str(exc)[:300]) from exc
+
+
+@app.delete("/api/routines/{routine_id}/recording")
+def remove_routine_recording(routine_id: str):
+    from .visual_routine_recorder import delete_recording
+    if routine_id not in CATALOG:
+        raise HTTPException(404, "Unknown routine slot.")
+    return {"ok": delete_recording(routine_id), "routine_id": routine_id}
+
+
+
 @app.get('/api/vision-intelligence/live')
 def get_live_vision_hud(instance_id: str):
     """Classify the current mirror frame and advance temporal telemetry from that same frame."""
