@@ -645,6 +645,10 @@ def has_diamond_purchase_prompt(screen_text: str) -> bool:
     )
     if re.search(explicit_surfaces, text):
         return True
+    # A visible currency amount is explicit checkout evidence (e.g. "$4.99"),
+    # even when the surrounding offer title does not say "buy" or "purchase".
+    if re.search(r"[$€£¥₩₹₽₺₫₴₦¢]\\s*\\d", text):
+        return True
     # "Use" is deliberately excluded: it frequently appears beside the
     # permanent HUD balance and is not proof of a purchase/confirmation dialog.
     return bool(re.search(
