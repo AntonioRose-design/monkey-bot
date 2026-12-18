@@ -444,7 +444,7 @@ async def require_api_token(request: Request, call_next):
         # Browser <img> elements cannot attach Authorization headers. Permit the
         # same session token as a query parameter only for the two read-only PNG
         # delivery routes; all other API routes remain header/cookie authenticated.
-        if not bearer and request.url.path in {'/api/harvest/image', '/api/harvester/media/' + request.path_params.get('kind', '') + '/' + request.path_params.get('filename', '')}:
+        if not bearer and (request.url.path == '/api/harvest/image' or request.url.path.startswith('/api/harvester/media/')):
             bearer = request.query_params.get('token', '')
         if not is_authorized_bearer(bearer, configured_token):
             if not configured_token and not os.getenv('MONKEY_BOT_SESSION_SECRET') and not os.getenv('MONKEY_BOT_BETA_ACCESS_KEY') and not os.getenv('DISCORD_CLIENT_SECRET'):
