@@ -5569,6 +5569,29 @@ class DirectADBExecutor:
                 return {"success": False, "executor": "saved_visual_recording",
                         "reason": f"Step {index} did not produce a verifiable screen transition.",
                         "completed_steps": len(taps), "taps": taps}
+            after_scene = str((after.get("vision_intelligence_v4") or {}).get("scene") or "")
+            if after_scene == "monetization_overlay":
+                return {"success": False, "executor": "saved_visual_recording",
+                        "reason": "Unexpected monetization overlay detected; no dismissal or confirmation was attempted.",
+                        "completed_steps": len(taps), "taps": taps}
+            if after_scene == "modal_dialog":
+                # Dismiss only a visually detected top-right X; never press modal
+                # confirmation buttons or use OCR from the headline as permission.
+                nav = after.get("universal_navigation") or {}
+                close = (nav.get("close") or [])
+                if not close:
+                    return {"success": False, "executor": "saved_visual_recording",
+                            "reason": "Unexpected modal has no verified visual close control.",
+                            "completed_steps": len(taps), "taps": taps}
+                close_target = close[0]
+                self._tap(adb_path, adb_serial, int(close_target["center_x"]), int(close_target["center_y"]))
+                self._sleep(.5)
+                dismissed = self._capture_inspection(instance_id, adb_path, adb_serial)
+                if dismissed.get("fingerprint") == after.get("fingerprint"):
+                    return {"success": False, "executor": "saved_visual_recording",
+                            "reason": "Universal close detector tap did not dismiss the unexpected modal.",
+                            "completed_steps": len(taps), "taps": taps}
+                after = dismissed
             taps.append({"step": index, "x": x, "y": y,
                          "template_confidence": round(float(match["confidence"]), 3),
                          "transition_verified": True})
