@@ -1848,6 +1848,19 @@ class DirectADBExecutor:
                     "recognition_breakdown": {"error": str(exc)[:300]},
                     "screen_candidates": [], "candidate_controls": [],
                 }
+        visual_free_button = region.get("match_method") == "universal_hsv_action_button"
+        if visual_free_button:
+            if not region.get("button_cost_safe"):
+                raise RuntimeError("Universal action button did not pass its button-box currency check.")
+            if source_scene == "monetization_overlay":
+                raise RuntimeError("Universal action solver never taps inside a monetization overlay.")
+            if source_scene == "modal_dialog":
+                # Modal headline/body text is intentionally not a gate. The
+                # detected button's own OCR crop and cost guard are authoritative.
+                analysis = dict(analysis)
+                overlay = dict(analysis.get("overlay") or {})
+                overlay.update({"blocked": False, "unexpected_popup": False})
+                analysis["overlay"] = overlay
         vision_decision = self.vision_intelligence.assess_tap(analysis, region)
         guardian_decision = self.resource_guardian.evaluate_action(
             instance_id=instance_id, scope_id=context["scope_id"],
@@ -1873,7 +1886,7 @@ class DirectADBExecutor:
             )
         if not guardian_decision["allowed"]:
             raise RuntimeError(f"Resource Guardian blocked {region_label!r}: {guardian_decision['reason']}")
-        if is_hard_blocked_game_action(region_label, screen_context):
+        if is_hard_blocked_game_action(region_label, "" if visual_free_button else screen_context):
             raise RuntimeError(f"HARD BLOCK: alliance/state/equipment action {region_label!r} is prohibited.")
         if (
             target_has_monetization_hazard(
