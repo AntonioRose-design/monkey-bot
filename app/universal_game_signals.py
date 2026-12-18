@@ -162,7 +162,7 @@ def detect_corner_navigation(image: Any) -> dict:
             cx, cy = (x1+x2)//2, (y1+y2)//2
             if cx > w * .78 and cy < h * .25 and abs(dx) > 0 and .45 < abs(dy/dx) < 2.2:
                 close.append((cx, cy))
-            if cx < w * .24 and cy > h * .72 and dx < 0 and abs(dy) < abs(dx) * .9:
+            if cx < w * .24 and cy > h * .72 and abs(dx) >= abs(dy) * 1.2:
                 back.append((cx, cy))
     def cluster(points):
         result = []
