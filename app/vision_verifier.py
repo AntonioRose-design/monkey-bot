@@ -130,6 +130,91 @@ def recover_selector(image, regions: list[dict[str, Any]], requested_label: str)
     return fuzzy_ocr_selector(regions, requested_label)
 
 
+def classify_screen_state(inspection: dict[str, Any]) -> str:
+    """Classify the Ant Legion navigation surface from live OCR and Vision 4 evidence."""
+    text = re.sub(r"[^a-z0-9]+", " ", str(inspection.get("text") or "").casefold()).strip()
+    labels = " ".join(
+        re.sub(r"[^a-z0-9]+", " ", str(item.get("label") or "").casefold())
+        for item in inspection.get("regions", []) if isinstance(item, dict)
+    )
+    combined = f" {text} {labels} "
+    v4 = inspection.get("vision_intelligence_v4") or {}
+    legacy = inspection.get("vision_intelligence") or {}
+    scene = str(v4.get("scene") or "").casefold()
+    if (
+        scene in {"modal_dialog", "monetization_overlay"}
+        or (legacy.get("overlay") or {}).get("unexpected_popup")
+        or (legacy.get("overlay") or {}).get("blocked")
+    ):
+        return "Popup Overlay"
+    if "switch character" in combined or "character management" in combined or "character list" in combined:
+        return "Account"
+    if re.search(r"\bs\s*\d{2,5}\b", combined) and ("queen" in combined or "alliance" in combined or "new character" in combined):
+        return "Character List"
+    if "guide" in combined and "rank" in combined and "settings" in combined:
+        return "More Drawer Open"
+    if "daily quest" in combined or ("claim" in combined and "quest" in combined):
+        return "Daily Quests"
+    if "world map" in combined or "gather" in combined or "search coordinates" in combined:
+        return "World Map"
+    if "account" in combined and "settings" in combined:
+        return "Settings"
+    screen = str(legacy.get("screen_state") or "").casefold()
+    if scene in {"nest_overview", "nest_hud"} or screen in {"nest_hud", "main_nest", "nest_overview"}:
+        return "Main Nest"
+    if "queen" in combined and ("more" in combined or "vip" in combined):
+        return "Main Nest"
+    return "Unknown"
+
+
+def ocr_target_candidates(
+    regions: list[dict[str, Any]], requested_label: str,
+    *, raw_regions: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Find exact OCR target boxes, including multi-word controls split into raw OCR tokens."""
+    if not safe_selector(requested_label):
+        return []
+    normalize = lambda value: re.sub(r"[^a-z0-9]+", "", str(value or "").casefold())
+    target = normalize(requested_label)
+    candidates: list[dict[str, Any]] = []
+    for region in regions or []:
+        if not isinstance(region, dict):
+            continue
+        if normalize(region.get("label")) == target:
+            candidates.append(dict(region))
+    words = [item for item in (raw_regions or []) if isinstance(item, dict)]
+    if words and " " in requested_label.strip():
+        # OCR word rows are already emitted in visual reading order by AutoHarvester.
+        expected = [normalize(part) for part in requested_label.split()]
+        for start in range(0, len(words) - len(expected) + 1):
+            selected = words[start:start + len(expected)]
+            if [normalize(item.get("text") or item.get("label")) for item in selected] != expected:
+                continue
+            try:
+                left = min(int(item["left"]) for item in selected)
+                top = min(int(item["top"]) for item in selected)
+                right = max(int(item["left"]) + int(item["width"]) for item in selected)
+                bottom = max(int(item["top"]) + int(item["height"]) for item in selected)
+                confidence = min(float(item.get("confidence") or 0) for item in selected)
+            except (KeyError, TypeError, ValueError):
+                continue
+            if confidence >= 75:
+                candidates.append({
+                    "label": requested_label, "left": left, "top": top,
+                    "width": right-left, "height": bottom-top,
+                    "confidence": confidence, "match_method": "ocr_word_phrase",
+                })
+    unique = {}
+    for item in candidates:
+        key = (
+            normalize(item.get("label")), int(float(item.get("left", 0))),
+            int(float(item.get("top", 0))), int(float(item.get("width", 0))),
+            int(float(item.get("height", 0))),
+        )
+        unique[key] = item
+    return list(unique.values())
+
+
 def safe_popup_dismissal_candidate(regions: list[dict[str, Any]]) -> dict[str, Any] | None:
     """Return only exact, high-confidence harmless dismissal controls."""
     candidates = [r for r in (regions or [])
