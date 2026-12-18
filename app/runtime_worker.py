@@ -620,15 +620,21 @@ def building_upgrade_precheck(screen_text: str, image, regions: list[dict]) -> d
 
 
 def has_diamond_purchase_prompt(screen_text: str) -> bool:
-    # The Buy Box Daily Quest row is excluded as an objective, but all top-up,
-    # pass, rebate, dollar and Diamond spend surfaces stop the entire workflow.
+    """Recognize explicit spend/checkout language, never a passive HUD balance."""
     text = str(screen_text or "").casefold()
     text = re.sub(r"buy\s+box\s+x?1", "", text)
-    if is_monetization_blocked(text):
+    explicit_surfaces = (
+        r"\b(?:top[\s-]?up|recharge|buy\s+now|diamond\s+(?:pack|shop|store)|"
+        r"svip\s+privilege\s+card|vip\s+pack|monthly\s+pass|subscription|"
+        r"purchase\s+confirmation|confirm\s+(?:purchase|payment|spend))\b"
+    )
+    if re.search(explicit_surfaces, text):
         return True
+    # "Use" is deliberately excluded: it frequently appears beside the
+    # permanent HUD balance and is not proof of a purchase/confirmation dialog.
     return bool(re.search(
-        r"(?:\b(?:buy|purchase|spend|cost|pay|confirm|use)\b.{0,44}\b(?:diamonds?|gems?)\b)"
-        r"|(?:\b(?:diamonds?|gems?)\b.{0,44}\b(?:buy|purchase|spend|cost|pay|confirm|use)\b)|💎.{0,28}(?:buy|purchase|spend|confirm)|(?:buy|purchase|spend|cost|pay|confirm|use).{0,28}💎",
+        r"(?:\b(?:buy|purchase|spend|cost|pay|confirm)\b.{0,44}\b(?:diamonds?|gems?)\b)"
+        r"|(?:\b(?:diamonds?|gems?)\b.{0,44}\b(?:buy|purchase|spend|cost|pay|confirm)\b)|💎.{0,28}(?:buy|purchase|spend|confirm)|(?:buy|purchase|spend|cost|pay|confirm).{0,28}💎",
         text,
     ))
 
