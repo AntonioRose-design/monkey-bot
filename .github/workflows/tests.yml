@@ -51,11 +51,11 @@ jobs:
               html = Path(page).read_text(encoding="utf-8")
               scripts = [
                   body for attributes, body in re.findall(
-                      r"<script\\b([^>]*)>(.*?)</script>",
+                      r"<script\b([^>]*)>(.*?)</script>",
                       html,
                       flags=re.IGNORECASE | re.DOTALL,
                   )
-                  if not re.search(r"\\bsrc\\s*=", attributes, flags=re.IGNORECASE)
+                  if not re.search(r"\bsrc\s*=", attributes, flags=re.IGNORECASE)
               ]
               if len(scripts) != 1:
                   raise SystemExit(
