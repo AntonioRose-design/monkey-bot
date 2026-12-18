@@ -49,11 +49,14 @@ jobs:
               ("app/static/multiplayer.html", "/tmp/monkey-multiplayer.js"),
           ):
               html = Path(page).read_text(encoding="utf-8")
-              scripts = re.findall(
-                  r"<script[^>]*>(.*?)</script>",
-                  html,
-                  flags=re.IGNORECASE | re.DOTALL,
-              )
+              scripts = [
+                  body for attributes, body in re.findall(
+                      r"<script\\b([^>]*)>(.*?)</script>",
+                      html,
+                      flags=re.IGNORECASE | re.DOTALL,
+                  )
+                  if not re.search(r"\\bsrc\\s*=", attributes, flags=re.IGNORECASE)
+              ]
               if len(scripts) != 1:
                   raise SystemExit(
                       f"{page}: expected exactly one inline script, found {len(scripts)}"
