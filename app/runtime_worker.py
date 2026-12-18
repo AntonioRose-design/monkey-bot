@@ -2569,9 +2569,9 @@ class DirectADBExecutor:
         routine_label = CATALOG["daily_quest"][0]
         if self._daily_quest_page_visible(inspection):
             return inspection
-        quest_region = self._best_region(inspection, ("Quest",))
+        quest_region = self._best_region(inspection, ("Quests", "Quest"))
         if quest_region is None:
-            raise RuntimeError("Quest HUD control was not OCR-confirmed.")
+            raise RuntimeError("Quests HUD control was not OCR-confirmed.")
         inspection = self._tap_verified_region(
             instance_id, routine_label, adb_path, adb_serial,
             inspection, quest_region, taps, stop_event,
