@@ -76,12 +76,12 @@ class VisionIntelligenceV7Tests(unittest.TestCase):
         result=threat_guard.handle_threat("nest-1","Incoming scout detected",{
             "auto_recall_on_attack":True,"auto_shield_on_attack":True
         },alert_indicator=True,pause_routines=lambda x:calls.append(("pause",x)),
-          recall_marches=lambda x:calls.append(("recall",x)),webhook=lambda msg:calls.append(("alert",msg)) or True)
+          recall_marches=lambda x:calls.append(("recall",x)) or True,webhook=lambda msg:calls.append(("alert",msg)) or True)
         self.assertTrue(result["threat_confirmed"])
         self.assertEqual(calls[0],("pause","nest-1"))
         self.assertEqual(calls[1],("recall","nest-1"))
         self.assertTrue(any("alert"==x[0] for x in calls))
-        self.assertIn("march_recall_not_verified_no_tap",result["actions"])
+        self.assertIn("exposed_marches_recalled",result["actions"])
         self.assertIn("shield_activation_blocked_inventory_only_manual_action_required",result["actions"])
 
     def test_tactical_brain_extracts_only_unoccupied_resource_tiles(self):
