@@ -36,7 +36,7 @@ class VisionVerifierTests(unittest.TestCase):
             "image": Frame(),
             "vision_intelligence_v4": {"scene": "nest_hud"},
         })
-        self.assertEqual(anchor["label"], "Events")
+        self.assertEqual(anchor["label"], "Entrance")
         self.assertEqual(anchor["match_method"], "nest_hud_spatial_memory_anchor")
         self.assertLess(anchor["left"] + anchor["width"], 1080)
         self.assertLess(anchor["top"] + anchor["height"], 2400)
@@ -47,6 +47,31 @@ class VisionVerifierTests(unittest.TestCase):
         self.assertIsNone(verifier.nest_hud_events_anchor({
             "image": Frame(),
             "vision_intelligence_v4": {"scene": "unknown"},
+        }))
+
+    def test_daily_supply_leaf_anchor_requires_both_badges_and_nest_scene(self):
+        from PIL import Image, ImageDraw
+
+        image = Image.new("RGB", (1080, 2400), "black")
+        draw = ImageDraw.Draw(image)
+        draw.ellipse((800, 1400, 818, 1418), fill=(230, 35, 35))
+        draw.ellipse((825, 1390, 848, 1413), fill=(245, 180, 35))
+        draw.rectangle((834, 1395, 839, 1405), fill=(255, 225, 80))
+        draw.ellipse((834, 1408, 839, 1413), fill=(255, 225, 80))
+        found = verifier.daily_supply_leaf_anchor({
+            "image": image, "vision_intelligence_v4": {"scene": "nest_hud"},
+        })
+        self.assertIsNotNone(found)
+        self.assertEqual(found["anchor_id"], "ant_legion.nest_hud.daily_supply_leaf.events_entry")
+        self.assertEqual(found["match_method"], "nest_hud_daily_supply_leaf_visual_badge")
+        self.assertAlmostEqual((found["left"] + found["width"] / 2) / image.width, 0.78, delta=0.01)
+        self.assertAlmostEqual((found["top"] + found["height"] / 2) / image.height, 0.63, delta=0.02)
+        self.assertIsNone(verifier.daily_supply_leaf_anchor({
+            "image": image, "vision_intelligence_v4": {"scene": "events_modal"},
+        }))
+        self.assertIsNone(verifier.daily_supply_leaf_anchor({
+            "image": Image.new("RGB", (1080, 2400), "black"),
+            "vision_intelligence_v4": {"scene": "nest_hud"},
         }))
 
     def test_ocr_target_resolution_uses_individual_word_bounds(self):

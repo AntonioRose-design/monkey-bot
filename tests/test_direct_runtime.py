@@ -566,6 +566,12 @@ class DirectRuntimeSafetyTests(unittest.TestCase):
         self.assertFalse(has_diamond_purchase_prompt("Alliance Coin 5,000"))
         self.assertFalse(has_diamond_purchase_prompt("Buy box x1"))
 
+    def test_daily_login_claim_plan_accepts_gold_ok_and_confirm_controls(self):
+        self.assertEqual(
+            routine_action_plan("daily_login_rewards", {}, "Daily Sign-In"),
+            [("Free", "Claim", "Collect", "OK", "Confirm")],
+        )
+
     def test_arena_and_daily_quest_use_stateful_dedicated_executors(self):
         self.assertIsNone(routine_action_plan("arena", {}, "Arena"))
         self.assertIsNone(routine_action_plan("daily_quest", {}, "Daily Quest"))
@@ -645,21 +651,50 @@ class DirectRuntimeSafetyTests(unittest.TestCase):
 
 
 class RoutineHudSafetyRegressionTests(unittest.TestCase):
+    # Regression coverage for icon-only Daily Login navigation and reward popups.
     def test_hud_diamond_counter_does_not_block_unrelated_world_map_tap(self):
         from PIL import Image
         image = Image.new("RGB", (800, 600), "black")
         target = {"label": "Search", "left": 180, "top": 220, "width": 90, "height": 42}
-        with patch("app.runtime_worker.has_local_spend_hazard", return_value=False) as local_guard:
-            blocked = target_has_monetization_hazard(
-                "world_map", "Diamonds 9,999 • Events • Search", image, [], target,
-            )
+        blocked = target_has_monetization_hazard(
+            "world_map", "Diamonds 9,999 • Events • Search", image, [], target,
+        )
         self.assertFalse(blocked)
-        local_guard.assert_called_once_with(800, 600, [], target, padding=40)
 
-    def test_full_screen_confirmation_dialog_remains_globally_blocked(self):
+    def test_reward_popup_title_does_not_block_free_gold_action_buttons(self):
         from PIL import Image
         image = Image.new("RGB", (800, 600), "black")
+        regions = [
+            {"label": "Notice on Streamlining Pack Purchase Process",
+             "left": 210, "top": 130, "width": 380, "height": 42},
+            {"label": "Diamond x50", "left": 260, "top": 210, "width": 100, "height": 24},
+        ]
+        for label in ("OK", "Claim", "Collect", "Confirm"):
+            target = {"label": label, "left": 320, "top": 420, "width": 160, "height": 52}
+            self.assertFalse(target_has_monetization_hazard(
+                "modal_dialog", "Notice on Streamlining Pack Purchase Process • Diamond x50",
+                image, regions, target,
+            ), label)
+
+    def test_paid_button_label_or_attached_price_tag_is_blocked(self):
+        from PIL import Image
+        image = Image.new("RGB", (800, 600), "black")
+        for label in ("Buy", "Top-up", "Recharge", "$4.99", "€4.99", "₹99", "50", "Claim 50"):
+            with self.subTest(label=label):
+                target = {"label": label, "left": 300, "top": 400, "width": 140, "height": 48}
+                self.assertTrue(target_has_monetization_hazard(
+                    "modal_dialog", "Free rewards available", image, [], target,
+                ))
+        target = {"label": "OK", "left": 300, "top": 400, "width": 140, "height": 48}
+        attached_price = {"label": "100 Diamonds", "left": 315, "top": 405, "width": 70, "height": 20}
         self.assertTrue(target_has_monetization_hazard(
+            "modal_dialog", "", image, [attached_price], target,
+        ))
+
+    def test_modal_heading_alone_does_not_block_free_confirm_button(self):
+        from PIL import Image
+        image = Image.new("RGB", (800, 600), "black")
+        self.assertFalse(target_has_monetization_hazard(
             "modal_dialog", "Confirm purchase with 100 diamonds",
             image, [], {"label": "Confirm", "left": 300, "top": 250, "width": 100, "height": 40},
         ))

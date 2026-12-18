@@ -164,6 +164,47 @@ def nest_hud_events_anchor(inspection: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
+def daily_supply_leaf_anchor(inspection: dict[str, Any]) -> dict[str, Any] | None:
+    """Find the icon-only Daily Supply/Events leaf by its red + gold visual badge."""
+    if not isinstance(inspection, dict):
+        return None
+    if str((inspection.get("vision_intelligence_v4") or {}).get("scene") or "").casefold() != "nest_hud":
+        return None
+    image = inspection.get("image")
+    if image is None:
+        return None
+    width = int(getattr(image, "width", 0) or 0)
+    height = int(getattr(image, "height", 0) or 0)
+    if width < 320 or height < 240:
+        return None
+    # Search a small, fixed neighborhood around normalized (0.78, 0.63).
+    left, top = round(width * 0.72), round(height * 0.56)
+    right, bottom = round(width * 0.84), round(height * 0.70)
+    try:
+        crop = image.convert("RGB").crop((left, top, right, bottom))
+        red_pixels = gold_pixels = 0
+        for red, green, blue in crop.getdata():
+            if red >= 155 and green <= 105 and blue <= 115 and red >= green * 1.4:
+                red_pixels += 1
+            if red >= 165 and 95 <= green <= 205 and blue <= 105 and red >= green * 1.15:
+                gold_pixels += 1
+        if red_pixels < 8 or gold_pixels < 10:
+            return None
+    except (AttributeError, OSError, TypeError, ValueError):
+        return None
+    return {
+        "label": "Daily Supply",
+        "left": round(width * 0.745), "top": round(height * 0.585),
+        "width": round(width * 0.07), "height": round(height * 0.09),
+        "confidence": 88.0,
+        "match_method": "nest_hud_daily_supply_leaf_visual_badge",
+        "spatial_memory_fallback": True,
+        "source_scene": "nest_hud",
+        "anchor_id": "ant_legion.nest_hud.daily_supply_leaf.events_entry",
+        "visual_badges": {"red_notification": True, "gold_exclamation": True},
+    }
+
+
 def classify_screen_state(inspection: dict[str, Any]) -> str:
     """Classify the Ant Legion navigation surface from live OCR and Vision 4 evidence."""
     text = re.sub(r"[^a-z0-9]+", " ", str(inspection.get("text") or "").casefold()).strip()

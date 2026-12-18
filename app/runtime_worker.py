@@ -296,7 +296,7 @@ DAILY_LOGIN_ENTRY_LABELS = (
 DAILY_LOGIN_DESTINATION_LABELS = (
     "Daily Sign-In", "Sign-In", "Sign In", "Check-In", "Welfare", "Login Gift",
 )
-DAILY_LOGIN_CLAIM_LABELS = ("Free", "Claim", "Collect")
+DAILY_LOGIN_CLAIM_LABELS = ("Free", "Claim", "Collect", "OK", "Confirm")
 
 # Only routines with a deterministic visible-control path are enabled here.
 # The remaining catalog routines stay queued-but-blocked with an explicit reason
@@ -645,6 +645,10 @@ def has_diamond_purchase_prompt(screen_text: str) -> bool:
     )
     if re.search(explicit_surfaces, text):
         return True
+    # A visible currency amount is explicit checkout evidence (e.g. "$4.99"),
+    # even when the surrounding offer title does not say "buy" or "purchase".
+    if re.search(r"[$€£¥₩₹₽₺₫₴₦¢]\s*\d", text):
+        return True
     # "Use" is deliberately excluded: it frequently appears beside the
     # permanent HUD balance and is not proof of a purchase/confirmation dialog.
     return bool(re.search(
@@ -668,6 +672,38 @@ def _is_nest_hud_scene(screen_scene: str) -> bool:
     return str(screen_scene or "unknown") in {"nest_overview", "left_drawer_open"}
 
 
+def _explicit_paid_control_label(label: str) -> bool:
+    """Match spend evidence on the control itself, never on a modal heading."""
+    value = str(label or "").strip()
+    if not value:
+        return False
+    if re.search(r"[$€£¥₩₹₽₺₫₴₦¢]|\b(?:buy|top[\s-]?up|recharge)\b", value, re.IGNORECASE):
+        return True
+    if re.search(r"(?<!\d)(?:50|100|500)(?!\d)", value):
+        return True
+    return bool(re.search(
+        r"\b(?:50|100|500)\s*(?:💎|diamonds?|gems?)\b|"
+        r"(?:💎|diamonds?|gems?)\s*(?:50|100|500)\b",
+        value, re.IGNORECASE,
+    ))
+
+
+def _regions_touch(first: dict, second: dict, padding: int = 12) -> bool:
+    try:
+        a = (int(first["left"]), int(first["top"]),
+             int(first["left"]) + int(first["width"]),
+             int(first["top"]) + int(first["height"]))
+        b = (int(second["left"]), int(second["top"]),
+             int(second["left"]) + int(second["width"]),
+             int(second["top"]) + int(second["height"]))
+    except (KeyError, TypeError, ValueError):
+        return False
+    return not (
+        a[2] + padding < b[0] or b[2] + padding < a[0]
+        or a[3] + padding < b[1] or b[3] + padding < a[1]
+    )
+
+
 def target_has_monetization_hazard(
     screen_scene: str,
     screen_text: str,
@@ -675,14 +711,22 @@ def target_has_monetization_hazard(
     regions: list[dict],
     target_region: dict,
 ) -> bool:
-    """Block explicit confirmation dialogs globally; otherwise inspect only the tap neighborhood."""
-    if str(screen_scene or "").casefold() in {"modal_dialog", "monetization_overlay", "system_dialog"}:
-        return has_diamond_purchase_prompt(screen_text)
+    """Block only paid controls or price tags attached to the selected button.
+
+    Modal titles and unrelated body copy are deliberately excluded: a free gold
+    OK/Claim/Collect/Confirm button remains eligible even when the popup heading
+    contains words such as "Purchase".
+    """
     if image is None or not getattr(image, "width", 0) or not getattr(image, "height", 0):
         return True
-    return has_local_spend_hazard(
-        image.width, image.height, regions or [], target_region, padding=40,
-    )
+    if _explicit_paid_control_label(target_region.get("label", "")):
+        return True
+    for region in regions or []:
+        if region is target_region or not _regions_touch(target_region, region):
+            continue
+        if _explicit_paid_control_label(region.get("label", "")):
+            return True
+    return False
 
 
 def alliance_coin_spent_today(instance_id: str, now: datetime | None = None) -> int:
@@ -901,11 +945,8 @@ class DirectADBExecutor:
         scene = _inspection_scene(inspection)
         nest_hud = _is_nest_hud_scene(scene)
         overlay = (inspection.get("vision_intelligence") or {}).get("overlay") or {}
-        full_screen_dialog = scene in {"modal_dialog", "monetization_overlay", "system_dialog"}
         if is_svip_privilege_card_visible(" ".join([text, *labels])) and not nest_hud:
             reason = "SVIP Privilege Card detected; no automatic dismissal tap was attempted."
-        elif not nest_hud and (full_screen_dialog or has_diamond_purchase_prompt(text)):
-            reason = "Monetization/Diamond confirmation surface detected; left it untouched."
         elif overlay.get("blocked") and not nest_hud:
             reason = "Vision Intelligence detected a full-screen overlay; traceback recovery is required."
         else:
@@ -5548,19 +5589,23 @@ class DirectADBExecutor:
             if routine_key == "daily_login_rewards":
                 events = self._best_region(inspection, DAILY_LOGIN_ENTRY_LABELS)
                 if events is None:
-                    # Compact Events badge is frequently below OCR's readable text
-                    # threshold. Use the bounded nest-HUD spatial anchor only as a
-                    # fallback; _tap_verified_region still requires a real screen
-                    # transition before any further action is allowed.
+                    # The leaf/supply launcher is image-only on some nest HUDs:
+                    # its gold alert and red badge are the visual identity, not OCR.
+                    from .vision_verifier import daily_supply_leaf_anchor, nest_hud_events_anchor
+                    events = daily_supply_leaf_anchor(inspection)
+                if events is None:
+                    # The clipped Entrance/Entra launcher is a separate, bounded
+                    # top-right HUD landmark. Its icon itself need not contain text.
                     from .vision_verifier import nest_hud_events_anchor
                     events = nest_hud_events_anchor(inspection)
-                if events is not None:
-                    inspection = self._tap_verified_region(
-                        instance_id, CATALOG[routine_key][0], adb_path, adb_serial,
-                        inspection, events, taps, stop_event, require_transition=True,
-                    )
-                else:
-                    raise RuntimeError("Daily Login Rewards: Events entry was neither OCR-confirmed nor recoverable from the verified nest-HUD anchor.")
+                if events is None:
+                    raise RuntimeError("Daily Login Rewards: no OCR-confirmed Events entry, verified daily-supply leaf badge, or nest-HUD Entrance anchor was found.")
+                # Icon-only targets are permitted only on nest_hud and only when
+                # this tap produces a real visual/screen transition.
+                inspection = self._tap_verified_region(
+                    instance_id, CATALOG[routine_key][0], adb_path, adb_serial,
+                    inspection, events, taps, stop_event, require_transition=True,
+                )
                 inspection = self._navigate_first_available(
                     instance_id, CATALOG[routine_key][0], adb_path, adb_serial,
                     inspection, DAILY_LOGIN_DESTINATION_LABELS,

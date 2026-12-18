@@ -191,10 +191,14 @@ class ResourceGuardian:
         is_nest_overview = scene in {"nest_overview", "left_drawer_open"} or (
             scene == "unknown" and legacy_state == "nest_hud"
         )
-        # The DirectADBExecutor applies a 25px target-local hazard check and a
-        # centered purchase-modal check before issuing the tap. Remote Nest HUD
-        # balance/event copy must not be concatenated into this action context.
+        # The DirectADBExecutor checks the selected button and attached price
+        # tags before tapping. Remote Nest HUD and modal heading/body copy must
+        # not be mistaken for the selected control's own spend label.
+        is_reward_modal = scene in {"modal_dialog", "monetization_overlay", "system_dialog"}
         context = action if is_nest_overview else f"{action} {screen_text}"
+        # On a modal, purchase headers and reward descriptions are not button
+        # labels. The executor's target-local guard owns the price/button check.
+        spend_context = action if is_nest_overview or is_reward_modal else context
         context_lower = context.casefold()
         verified_shield = inspection.get("_verified_owned_shield_use")
         usage = self._usage_for(instance_id)
@@ -222,10 +226,10 @@ class ResourceGuardian:
         elif bool(_DIAMOND.search(action)):
             category = "diamonds"
             deny("Diamond policy: direct Diamond/Gem controls are unconditionally blocked.")
-        elif not shield_use and _PURCHASE_ACTION.search(context) and _DIAMOND.search(context):
+        elif not shield_use and _PURCHASE_ACTION.search(spend_context) and _DIAMOND.search(spend_context):
             category = "diamonds"
             deny("Diamond policy: purchase/spend surface involving Diamonds or Gems is blocked.")
-        elif not shield_use and re.search(r"\b(?:diamond|gem)\s+(?:speed\s*up|boost|purchase)\b", context, re.I):
+        elif not shield_use and re.search(r"\b(?:diamond|gem)\s+(?:speed\s*up|boost|purchase)\b", spend_context, re.I):
             category = "diamonds"
             deny("Diamond policy: Diamond/Gem boost or purchase surface is blocked.")
 
