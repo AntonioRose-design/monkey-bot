@@ -815,6 +815,37 @@ class DirectADBExecutor:
                 continue
             choices.append(region)
         if not choices:
+            # Language-independent fallback: OCR has identified no matching text,
+            # so prefer a visually verified gold/green action box whose own crop
+            # contains no price/purchase evidence. Popup headlines are irrelevant.
+            action_intent = any(str(label).casefold() in {
+                "claim", "free", "collect", "ok", "help", "go", "gather"
+            } for label in labels)
+            if action_intent:
+                for button in inspection.get("universal_action_buttons", []):
+                    if button.get("tap_approved") and button.get("cost_safe"):
+                        choices.append({
+                            "label": labels[0], "left": button["left"], "top": button["top"],
+                            "width": button["width"], "height": button["height"],
+                            "confidence": 95, "template_score": 1.0,
+                            "match_method": "universal_hsv_action_button",
+                            "button_ocr_text": button.get("ocr_text", ""),
+                            "button_cost_safe": True,
+                        })
+                        break
+            # If there is no action rectangle, a badge can be used only as a
+            # navigation entry for a routine already seeking a free/claim action.
+            if action_intent and not choices:
+                badges = inspection.get("universal_badges", [])
+                if badges:
+                    badge = badges[0]
+                    choices.append({
+                        "label": labels[0], "left": badge["left"], "top": badge["top"],
+                        "width": badge["width"], "height": badge["height"],
+                        "confidence": 92, "template_score": 1.0,
+                        "match_method": "universal_notification_badge",
+                    })
+        if not choices:
             # Preserve the exact weak candidate and recognition breakdown when
             # the legacy OCR/template floor prevents it from reaching the tap gate.
             instance_id = inspection.get("_instance_id")
