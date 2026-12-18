@@ -27,6 +27,28 @@ class VisionVerifierTests(unittest.TestCase):
             "vision_intelligence_v4": {"scene": "modal_dialog"},
         }), "Popup Overlay")
 
+    def test_nest_hud_events_anchor_is_bounded_and_scene_gated(self):
+        class Frame:
+            width = 1080
+            height = 2400
+
+        anchor = verifier.nest_hud_events_anchor({
+            "image": Frame(),
+            "vision_intelligence_v4": {"scene": "nest_hud"},
+        })
+        self.assertEqual(anchor["label"], "Events")
+        self.assertEqual(anchor["match_method"], "nest_hud_spatial_memory_anchor")
+        self.assertLess(anchor["left"] + anchor["width"], 1080)
+        self.assertLess(anchor["top"] + anchor["height"], 2400)
+        self.assertIsNone(verifier.nest_hud_events_anchor({
+            "image": Frame(),
+            "vision_intelligence_v4": {"scene": "events_modal"},
+        }))
+        self.assertIsNone(verifier.nest_hud_events_anchor({
+            "image": Frame(),
+            "vision_intelligence_v4": {"scene": "unknown"},
+        }))
+
     def test_ocr_target_resolution_uses_individual_word_bounds(self):
         found = verifier.ocr_target_candidates(
             [{"label": "Guide | Rank | Settings", "left": 10, "top": 20,
