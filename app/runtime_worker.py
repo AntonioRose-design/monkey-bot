@@ -5542,6 +5542,11 @@ class DirectADBExecutor:
                     instance_id, CATALOG[routine_key][0], adb_path, adb_serial,
                     inspection, ("Alliance",), taps, stop_event,
                 )
+                inspection = self._navigate_first_available(
+                    instance_id, CATALOG[routine_key][0], adb_path, adb_serial,
+                    inspection, ("Alliance Help", "Help", "Alliance Tech", "Tech"),
+                    taps, stop_event,
+                )
             elif routine_key == "rank_rewards":
                 inspection = self._navigate_sequence(
                     instance_id, CATALOG[routine_key][0], adb_path, adb_serial,
