@@ -5534,7 +5534,7 @@ class DirectADBExecutor:
             if not _is_nest_hud_scene(_inspection_scene(inspection)):
                 raise RuntimeError("Routine entry navigation requires a verified main nest HUD.")
             if routine_key == "daily_login_rewards":
-                events = self._best_region(inspection, ("Events", "Event Center"))
+                events = self._best_region(inspection, ("Events", "Event Center", "Benefit", "Bonus", "Check-In", "Daily"))
                 if events is None:
                     # Compact Events badge is frequently below OCR's readable text
                     # threshold. Use the bounded nest-HUD spatial anchor only as a
