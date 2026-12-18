@@ -1074,6 +1074,12 @@ class DirectADBExecutor:
                 "recognition_breakdown": {"error": str(exc)[:300]},
             }
         analysis = inspection.get("vision_intelligence", {})
+        if vision7_enabled():
+            try:
+                from .event_mapper import discover_safe_actions
+                inspection["vision7_event_actions"] = discover_safe_actions(inspection.get("regions") or [])
+            except Exception as exc:
+                log.debug("Vision 7.0 event scan skipped for %s: %s", instance_id, str(exc)[:140])
         # Vision 7.0 Threat Guard evaluates every live frame before a routine can
         # continue. Peace Shields remain inventory-only and require manual use.
         try:
