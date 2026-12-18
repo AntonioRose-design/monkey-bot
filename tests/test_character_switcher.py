@@ -190,19 +190,24 @@ class CharacterOCRTests(unittest.TestCase):
             {"text": "Settings", "confidence": 96, "left": 200, "top": 280, "width": 80, "height": 20},
         ]}
         settings_open = {"image": image, "lines": [
-            {"text": "Manage Char.", "confidence": 94, "left": 170, "top": 260, "width": 120, "height": 24},
+            {"text": "Account", "confidence": 94, "left": 170, "top": 260, "width": 120, "height": 24},
+        ]}
+        account_open = {"image": image, "lines": [
+            {"text": "Switch Character", "confidence": 95, "left": 160, "top": 260, "width": 160, "height": 24},
         ]}
         character_list = {"image": image, "lines": [
             {"text": "Queen Level 42", "confidence": 96, "left": 170, "top": 210, "width": 140, "height": 24},
             {"text": "New Character", "confidence": 96, "left": 160, "top": 640, "width": 150, "height": 24},
         ]}
         with patch.object(switcher, "_capture", return_value=hud), patch.object(
-            switcher, "_tap_line", side_effect=[more_open, settings_open, character_list],
+            switcher, "_tap_line", side_effect=[more_open, settings_open, account_open, character_list],
         ) as tap:
             result = switcher._open_manage_characters("adb", "emulator-5554")
         self.assertIs(result, character_list)
-        self.assertEqual(tap.call_args_list[0].kwargs["settle_seconds"], 1.0)
+        self.assertEqual(tap.call_args_list[0].kwargs["settle_seconds"], 0.8)
         self.assertEqual(tap.call_args_list[1].kwargs["settle_seconds"], 1.0)
+        self.assertEqual(tap.call_args_list[2].kwargs["settle_seconds"], 1.0)
+        self.assertEqual(tap.call_args_list[3].kwargs["settle_seconds"], 1.0)
 
     def test_ambiguous_navigation_control_is_rejected(self):
         switcher = CharacterSwitcher(sleeper=lambda _seconds: None)
@@ -257,6 +262,27 @@ class CharacterOCRTests(unittest.TestCase):
             tap_y = control["top"] + control["height"] / 2
             self.assertAlmostEqual(tap_x / image.width, 0.935, delta=0.002)
             self.assertAlmostEqual(tap_y / image.height, 0.955, delta=0.002)
+
+    def test_settings_token_is_targeted_inside_grouped_more_drawer_ocr_line(self):
+        switcher = CharacterSwitcher(sleeper=lambda _seconds: None)
+        words = ["Guide", "|", "Rank", "|", "Settings"]
+        lefts = [80, 145, 165, 220, 245]
+        inspection = {
+            "image": Image.new("RGB", (480, 720), "black"),
+            "lines": [{"text": "Guide | Rank | Settings", "confidence": 98,
+                       "left": 80, "top": 620, "width": 230, "height": 24}],
+            "ocr_data": {
+                "text": words, "conf": [98] * 5,
+                "left": lefts, "top": [620] * 5,
+                "width": [50, 10, 45, 10, 65], "height": [24] * 5,
+                "block_num": [1] * 5, "par_num": [1] * 5, "line_num": [1] * 5,
+            },
+        }
+        control = switcher._settings_control(inspection)
+        self.assertEqual(control["label"], "Settings")
+        self.assertEqual(control["match_method"], "ocr_word_phrase")
+        self.assertEqual(control["left"], 245)
+        self.assertEqual(control["width"], 65)
 
     def test_settings_icon_template_can_verify_more_drawer_without_settings_ocr(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -315,8 +341,12 @@ class CharacterOCRTests(unittest.TestCase):
                  "top": 280, "width": 80, "height": 20},
             ]}
             settings_open = {"image": image, "lines": [
-                {"text": "Manage Char.", "confidence": 94, "left": 170,
+                {"text": "Account", "confidence": 94, "left": 170,
                  "top": 260, "width": 120, "height": 24},
+            ]}
+            account_open = {"image": image, "lines": [
+                {"text": "Character Management", "confidence": 95, "left": 160,
+                 "top": 260, "width": 160, "height": 24},
             ]}
             character_list = {"image": image, "lines": [
                 {"text": "S374 State", "confidence": 96, "left": 170,
@@ -324,13 +354,15 @@ class CharacterOCRTests(unittest.TestCase):
             ]}
             with patch.object(switcher, "_capture", return_value=hud), patch.object(
                 switcher, "_tap_line",
-                side_effect=[more_open, settings_open, character_list],
+                side_effect=[more_open, settings_open, account_open, character_list],
             ) as tap:
                 result = switcher._open_manage_characters("adb", "emulator-5554")
             self.assertIs(result, character_list)
             self.assertEqual(tap.call_args_list[0].args[3]["template_score"], 0.95)
-            self.assertEqual(tap.call_args_list[0].kwargs["settle_seconds"], 1.0)
+            self.assertEqual(tap.call_args_list[0].kwargs["settle_seconds"], 0.8)
             self.assertEqual(tap.call_args_list[1].kwargs["settle_seconds"], 1.0)
+            self.assertEqual(tap.call_args_list[2].kwargs["settle_seconds"], 1.0)
+            self.assertEqual(tap.call_args_list[3].kwargs["settle_seconds"], 1.0)
 
 
 if __name__ == "__main__":

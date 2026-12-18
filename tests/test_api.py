@@ -39,6 +39,39 @@ class RegistryTests(unittest.TestCase):
                                      json={'status': 'online'})
         self.assertEqual(response.status_code, 200)
 
+    def test_multiplayer_preset_can_be_created_listed_and_assigned(self):
+        instance = self.client.post('/api/instances', json={'name': 'preset-target'}).json()
+        created = self.client.post('/api/presets', json={
+            'preset_id': 'safe-daily', 'label': 'Safe Daily',
+            'preset': {'routine': 'daily', 'requires_confirmation': True},
+        })
+        self.assertEqual(created.status_code, 201, created.text)
+        listed = self.client.get('/api/presets')
+        self.assertEqual(listed.status_code, 200, listed.text)
+        self.assertEqual(listed.json()['custom'][0]['preset_id'], 'safe-daily')
+        assigned = self.client.post('/api/instances/' + instance['id'] + '/farm-preset',
+                                    json={'preset_id': 'safe-daily'})
+        self.assertEqual(assigned.status_code, 200, assigned.text)
+        self.assertEqual(assigned.json()['preset_id'], 'safe-daily')
+        self.assertTrue(assigned.json()['preset']['requires_confirmation'])
+
+    def test_multiplayer_builtin_preset_can_be_assigned_without_custom_row(self):
+        instance = self.client.post('/api/instances', json={'name': 'builtin-preset-target'}).json()
+        presets = self.client.get('/api/presets').json()
+        self.assertIn('daily_login_rewards', [item['preset_id'] for item in presets['built_in']])
+        assigned = self.client.post('/api/instances/' + instance['id'] + '/farm-preset',
+                                    json={'preset_id': 'daily_login_rewards'})
+        self.assertEqual(assigned.status_code, 200, assigned.text)
+        self.assertEqual(assigned.json()['preset_id'], 'daily_login_rewards')
+        self.assertTrue(assigned.json()['preset']['claim_available_only'])
+    def test_multiplayer_preset_assignment_rejects_unknown_instance_or_preset(self):
+        missing_instance = self.client.post('/api/instances/missing/farm-preset',
+                                            json={'preset_id': 'safe-daily'})
+        self.assertEqual(missing_instance.status_code, 404)
+        instance = self.client.post('/api/instances', json={'name': 'preset-target'}).json()
+        missing_preset = self.client.post('/api/instances/' + instance['id'] + '/farm-preset',
+                                           json={'preset_id': 'missing'})
+        self.assertEqual(missing_preset.status_code, 404)
     def test_vision_intelligence_v3_status_endpoint_exposes_fail_safe_defaults(self):
         response = self.client.get(
             "/api/vision-intelligence-v3/status",

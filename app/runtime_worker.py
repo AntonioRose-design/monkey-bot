@@ -9,7 +9,7 @@ import sys
 from datetime import datetime,timedelta,timezone
 from uuid import uuid4
 from typing import Any
-from .database import connect
+from .database import connect, row_to_dict, rows_to_dicts
 from .network_guard import refresh_direct_pc_states
 from .execution_logs import record_execution_log
 from .event_center_suite import event_paid_surface_reason
@@ -1905,6 +1905,93 @@ class DirectADBExecutor:
         )
         return after
 
+    @staticmethod
+    def _navigation_state(inspection: dict) -> str:
+        from .vision_verifier import classify_screen_state
+        return classify_screen_state(inspection)
+
+    def navigate_to_screen(
+        self, instance_id: str, routine_label: str, adb_path: str, adb_serial: str,
+        destination: str, taps: list[dict], stop_event: threading.Event | None = None,
+        *, max_transitions: int = 8,
+    ) -> dict:
+        """Navigate by verified visual states, dismissing only safe blocking overlays."""
+        routes = {
+            ("Main Nest", "More Drawer Open"): ("More",),
+            ("More Drawer Open", "Settings"): ("Settings",),
+            ("Settings", "Account"): ("Account",),
+            ("Account", "Character List"): ("Switch Character", "Character Management", "Character List"),
+            ("Main Nest", "Daily Quests"): ("Quests", "Daily Quests"),
+            ("Main Nest", "World Map"): ("World Map", "Map", "Gather"),
+            ("World Map", "Daily Quests"): ("Quests", "Daily Quests"),
+        }
+        target = str(destination or "").strip()
+        if not target:
+            raise ValueError("A destination screen state is required.")
+        inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
+        for transition in range(max(1, min(8, int(max_transitions)))):
+            if stop_event is not None and stop_event.is_set():
+                raise RuntimeError("Screen navigation stopped by operator.")
+            state = self._navigation_state(inspection)
+            if state == target:
+                return inspection
+            if state == "Popup Overlay":
+                before = inspection.get("fingerprint")
+                inspection = self._intercept_v4_popup(
+                    instance_id, routine_label, adb_path, adb_serial, inspection, taps=taps,
+                )
+                if inspection.get("fingerprint") == before:
+                    raise RuntimeError(
+                        "Screen navigation is blocked by a popup without a verified harmless Close/Back control; "
+                        "purchase, confirmation, and unknown overlays are never auto-accepted."
+                    )
+                continue
+            labels = routes.get((state, target))
+            if not labels:
+                raise RuntimeError(
+                    f"No safe visual navigation edge from {state!r} to {target!r}; "
+                    f"transition {transition + 1}/{max_transitions}."
+                )
+            region = self._best_region(inspection, labels)
+            if region is None:
+                # AutoHarvester exposes individual OCR word boxes in regions and
+                # raw_regions. Retry exact phrase matching without guessing a point.
+                from .vision_verifier import ocr_target_candidates
+                candidates = []
+                for label in labels:
+                    candidates.extend(ocr_target_candidates(
+                        inspection.get("regions") or [], label,
+                        raw_regions=inspection.get("raw_regions") or [],
+                    ))
+                if len(candidates) == 1:
+                    region = candidates[0]
+                elif len(candidates) > 1:
+                    raise RuntimeError(
+                        f"Ambiguous OCR navigation target for {target!r}; "
+                        f"found {len(candidates)} verified candidates."
+                    )
+            if region is None:
+                raise RuntimeError(
+                    f"Could not visually locate a safe navigation control for {state} -> {target}; "
+                    "no blind coordinate tap was attempted."
+                )
+            before = inspection.get("fingerprint")
+            inspection = self._tap_verified_region(
+                instance_id, routine_label, adb_path, adb_serial,
+                inspection, region, taps, stop_event,
+            )
+            if inspection.get("fingerprint") == before:
+                raise RuntimeError(
+                    f"Navigation tap {region.get('label')!r} did not produce a verified screen transition."
+                )
+        final_state = self._navigation_state(inspection)
+        if final_state != target:
+            raise RuntimeError(
+                f"Screen navigation exhausted {max_transitions} transitions: "
+                f"wanted {target!r}, observed {final_state!r}."
+            )
+        return inspection
+
     def _tap_named(
         self,
         instance_id: str,
@@ -1916,7 +2003,23 @@ class DirectADBExecutor:
         taps: list[dict],
         stop_event: threading.Event | None = None,
     ) -> dict | None:
-        region = self._best_region(inspection, labels)
+        from .vision_verifier import ocr_target_candidates
+        word_candidates = []
+        for label in labels:
+            word_candidates.extend(ocr_target_candidates(
+                inspection.get("regions") or [], label,
+                raw_regions=inspection.get("raw_regions") or [],
+            ))
+        # Prefer the actual OCR token bounds (e.g. Settings within a grouped
+        # "Guide | Rank | Settings" row) over the larger line rectangle.
+        if len(word_candidates) == 1:
+            region = word_candidates[0]
+        elif len(word_candidates) > 1:
+            raise RuntimeError(
+                f"Ambiguous live OCR target for {labels}: {len(word_candidates)} candidate boxes."
+            )
+        else:
+            region = self._best_region(inspection, labels)
         if region is None:
             return None
         return self._tap_verified_region(
@@ -5353,7 +5456,7 @@ def _claim_direct_task(task_id: str, agent_id: str) -> dict | None:
     ts = current.isoformat()
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
-        task = db.execute("SELECT * FROM automation_tasks WHERE id=?", (task_id,)).fetchone()
+        task = row_to_dict(db.execute("SELECT * FROM automation_tasks WHERE id=?", (task_id,)).fetchone())
         if not task or task["status"] != "queued":
             return None
         try:
@@ -5362,7 +5465,7 @@ def _claim_direct_task(task_id: str, agent_id: str) -> dict | None:
             task_payload={}
         manual_test=task_payload.get("source")=="matrix_run_now"
         pre_sleep_task=task_payload.get("source")=="pre_sleep_sweep"
-        instance = db.execute("""SELECT * FROM android_instances WHERE id=?""", (task["instance_id"],)).fetchone()
+        instance = row_to_dict(db.execute("""SELECT * FROM android_instances WHERE id=?""", (task["instance_id"],)).fetchone())
         if (
             not instance or instance["status"] != "online"
             or not _supports_direct_adb_instance(instance)
@@ -5507,7 +5610,41 @@ class DirectRuntimeManager:
     def __init__(self, executor: DirectADBExecutor | None = None):
         self.executor = executor or DirectADBExecutor()
         self._workers: dict[str, tuple[threading.Event, threading.Thread]] = {}
+        self._consecutive_errors: dict[str, int] = {}
         self._lock = threading.RLock()
+
+    def _record_slot_error(self, instance_id: str, error: Exception, stop_event) -> bool:
+        """Pause one slot after three consecutive worker exceptions; return True when paused."""
+        with self._lock:
+            count = self._consecutive_errors.get(instance_id, 0) + 1
+            self._consecutive_errors[instance_id] = count
+        if count < 3:
+            record_execution_log(
+                instance_id, "Direct ADB Runtime", "WARN",
+                f"Slot worker exception {count}/3: {str(error)[:500]}. "
+                "The worker will retry after its normal backoff.",
+            )
+            return False
+        if count == 3:
+            ts = datetime.now(timezone.utc).isoformat()
+            with connect() as db:
+                db.execute(
+                    "UPDATE android_instances SET bot_enabled=0,updated_at=? WHERE id=?",
+                    (ts, instance_id),
+                )
+            record_execution_log(
+                instance_id, "Direct ADB Runtime", "ERROR",
+                "SLOT PAUSED after 3 consecutive unhandled errors. "
+                f"Last error: {str(error)[:500]}. Fix the reported cause, inspect the execution log, "
+                "then explicitly re-enable Bot for this slot.",
+            )
+        if stop_event is not None:
+            stop_event.set()
+        return True
+
+    def _clear_slot_errors(self, instance_id: str) -> None:
+        with self._lock:
+            self._consecutive_errors.pop(instance_id, None)
 
     @staticmethod
     def enabled() -> bool:
@@ -5699,6 +5836,9 @@ class DirectRuntimeManager:
                         candidates = db.execute("""SELECT id,routine_key,nest_id,created_at,payload_json FROM automation_tasks
                             WHERE instance_id=? AND nest_id=? AND status='queued' AND available_at<=?""",
                             (instance_id, nest_id, datetime.now(timezone.utc).isoformat())).fetchall()
+                    # sqlite3.Row supports keyed indexing but not dict.get(); all
+                    # queue candidates become plain dictionaries before payload access.
+                    candidates = rows_to_dicts(candidates)
                     if candidates:
                         order = routine_order_for_profile(db, nest_id)
                         rank = {key: index for index, key in enumerate(order)}
@@ -5849,6 +5989,7 @@ class DirectRuntimeManager:
                                     log.debug("Optional Vision 3.0 collect pass skipped for %s: %s",
                                               instance_id, opportunistic_error)
                         _finish_direct_task(task["id"], context, result)
+                        self._clear_slot_errors(instance_id)
                         active_runtime += max(0.0, time.monotonic() - task_started)
                         fatigue = context.get("rules", {}).get("fatigue_micro_breaks", {})
                         if fatigue.get("enabled") and not stop_event.is_set():
@@ -5871,6 +6012,7 @@ class DirectRuntimeManager:
                         _block_direct_task(task["id"], str(exc), apply_cooldown=not stop_event.is_set())
                         record_execution_log(instance_id, CATALOG[context["task"]["routine_key"]][0],
                                              "WARN", f"Direct ADB routine blocked: {exc}")
+                        self._record_slot_error(instance_id, exc, stop_event)
                         if "Vision Intelligence 3.0 Tactical Radar" not in str(exc):
                             try:
                                 from .fleet_command import recover_slot_after_navigation_failure
@@ -5883,8 +6025,9 @@ class DirectRuntimeManager:
                     stop_event.wait(2.0)
             except Exception as exc:
                 log.exception("Direct ADB runtime worker failed for %s", instance_id)
-                record_execution_log(instance_id, "Direct ADB Runtime", "ERROR", str(exc)[:800])
-                stop_event.wait(3.0)
+                paused = self._record_slot_error(instance_id, exc, stop_event)
+                if not paused and not stop_event.is_set():
+                    stop_event.wait(3.0)
         record_execution_log(instance_id, "Direct ADB Runtime", "INFO", "Windows host-side runtime worker stopped.")
 
 
