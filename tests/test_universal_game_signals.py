@@ -39,3 +39,11 @@ def test_action_detector_ocr_is_limited_to_button_crop_and_rejects_price():
     assert buttons
     assert seen
     assert all(button["tap_approved"] is False for button in buttons)
+
+
+def test_action_detector_fails_closed_when_button_ocr_is_unavailable():
+    image = np.zeros((360, 640, 3), dtype=np.uint8)
+    cv2.rectangle(image, (230, 260), (410, 310), (0, 190, 0), -1)
+    buttons = detect_action_buttons(image)
+    assert buttons
+    assert all(button["tap_approved"] is False for button in buttons)
