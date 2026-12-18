@@ -679,7 +679,7 @@ class RoutineHudSafetyRegressionTests(unittest.TestCase):
     def test_paid_button_label_or_attached_price_tag_is_blocked(self):
         from PIL import Image
         image = Image.new("RGB", (800, 600), "black")
-        for label in ("Buy", "Top-up", "Recharge", "$4.99", "€4.99", "₹99", "50"):
+        for label in ("Buy", "Top-up", "Recharge", "$4.99", "€4.99", "₹99", "50", "Claim 50"):
             with self.subTest(label=label):
                 target = {"label": label, "left": 300, "top": 400, "width": 140, "height": 48}
                 self.assertTrue(target_has_monetization_hazard(
