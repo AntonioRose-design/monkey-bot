@@ -178,6 +178,12 @@ CREATE TABLE IF NOT EXISTS farm_presets (
  created_at TEXT NOT NULL,
  updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS instance_farm_presets (
+ instance_id TEXT PRIMARY KEY REFERENCES android_instances(id) ON DELETE CASCADE,
+ preset_id TEXT NOT NULL REFERENCES farm_presets(preset_id) ON DELETE RESTRICT,
+ assigned_at TEXT NOT NULL,
+ updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS watchdog_events (
  id INTEGER PRIMARY KEY AUTOINCREMENT,
  instance_id TEXT NOT NULL REFERENCES android_instances(id) ON DELETE CASCADE,

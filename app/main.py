@@ -1731,6 +1731,72 @@ def connect_adb(payload: dict[str, Any]):
     return {'connected': True, 'endpoint': endpoint, 'output': output, 'discovery': discovery}
 
 
+class FarmPresetCreate(BaseModel):
+    preset_id: str = Field(min_length=1, max_length=80)
+    label: str = Field(min_length=1, max_length=100)
+    preset: dict[str, Any]
+
+
+@app.get('/api/routines/presets')
+def list_farm_presets():
+    """Return persisted user-created farm presets for MultiPlayer assignment."""
+    with connect() as db:
+        rows = db.execute('SELECT preset_id,label,preset_json,created_at,updated_at FROM farm_presets ORDER BY label').fetchall()
+    custom = []
+    for row in rows:
+        try:
+            config = json.loads(row['preset_json'])
+        except (TypeError, ValueError):
+            continue
+        custom.append({'preset_id': row['preset_id'], 'label': row['label'], 'preset': config,
+                       'created_at': row['created_at'], 'updated_at': row['updated_at']})
+    return {'built_in': [], 'custom': custom}
+
+
+@app.post('/api/routines/presets', status_code=status.HTTP_201_CREATED)
+def create_farm_preset(payload: FarmPresetCreate):
+    """Persist a named farm preset; assignment never starts or executes a routine."""
+    preset_id = payload.preset_id.strip()
+    label = payload.label.strip()
+    if not re.fullmatch(r'[A-Za-z0-9_.-]{1,80}', preset_id) or not label:
+        raise HTTPException(422, 'preset_id must use letters, numbers, dot, underscore or hyphen; label must not be blank')
+    serialized = json.dumps(payload.preset, separators=(',', ':'), sort_keys=True)
+    if len(serialized) > 20000:
+        raise HTTPException(413, 'Preset configuration exceeds 20 KB')
+    timestamp = now()
+    with connect() as db:
+        if db.execute('SELECT 1 FROM farm_presets WHERE preset_id=?', (preset_id,)).fetchone():
+            raise HTTPException(409, 'A preset with this ID already exists')
+        db.execute('INSERT INTO farm_presets(preset_id,label,preset_json,created_at,updated_at) VALUES(?,?,?,?,?)',
+                   (preset_id, label, serialized, timestamp, timestamp))
+    return {'preset_id': preset_id, 'label': label, 'preset': payload.preset,
+            'created_at': timestamp, 'updated_at': timestamp}
+
+
+@app.post('/api/instances/{instance_id}/preset')
+def assign_instance_farm_preset(instance_id: str, payload: dict[str, Any]):
+    """Persist a preset assignment for an existing Android/Monkey Emulator instance."""
+    preset_id = str(payload.get('preset_id') or '').strip()
+    if not re.fullmatch(r'[A-Za-z0-9_.-]{1,80}', preset_id):
+        raise HTTPException(422, 'A valid preset_id is required')
+    timestamp = now()
+    with connect() as db:
+        if not db.execute('SELECT 1 FROM android_instances WHERE id=?', (instance_id,)).fetchone():
+            raise HTTPException(404, 'Android instance not found')
+        if not db.execute('SELECT 1 FROM farm_presets WHERE preset_id=?', (preset_id,)).fetchone():
+            raise HTTPException(404, 'Farm preset not found')
+        db.execute('''INSERT INTO instance_farm_presets(instance_id,preset_id,assigned_at,updated_at)
+            VALUES(?,?,?,?) ON CONFLICT(instance_id) DO UPDATE SET
+            preset_id=excluded.preset_id,updated_at=excluded.updated_at''',
+            (instance_id, preset_id, timestamp, timestamp))
+        row = db.execute('''SELECT a.instance_id,a.preset_id,p.label,p.preset_json,
+            a.assigned_at,a.updated_at FROM instance_farm_presets a
+            JOIN farm_presets p ON p.preset_id=a.preset_id WHERE a.instance_id=?''',
+            (instance_id,)).fetchone()
+    return {'instance_id': row['instance_id'], 'preset_id': row['preset_id'],
+            'label': row['label'], 'preset': json.loads(row['preset_json']),
+            'assigned_at': row['assigned_at'], 'updated_at': row['updated_at']}
+
 @app.get('/api/instances')
 def list_instances():
     with connect() as db:

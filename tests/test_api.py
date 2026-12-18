@@ -39,6 +39,30 @@ class RegistryTests(unittest.TestCase):
                                      json={'status': 'online'})
         self.assertEqual(response.status_code, 200)
 
+    def test_multiplayer_preset_can_be_created_listed_and_assigned(self):
+        instance = self.client.post('/api/instances', json={'name': 'preset-target'}).json()
+        created = self.client.post('/api/routines/presets', json={
+            'preset_id': 'safe-daily', 'label': 'Safe Daily',
+            'preset': {'routine': 'daily', 'requires_confirmation': True},
+        })
+        self.assertEqual(created.status_code, 201, created.text)
+        listed = self.client.get('/api/routines/presets')
+        self.assertEqual(listed.status_code, 200, listed.text)
+        self.assertEqual(listed.json()['custom'][0]['preset_id'], 'safe-daily')
+        assigned = self.client.post('/api/instances/' + instance['id'] + '/preset',
+                                    json={'preset_id': 'safe-daily'})
+        self.assertEqual(assigned.status_code, 200, assigned.text)
+        self.assertEqual(assigned.json()['preset_id'], 'safe-daily')
+        self.assertTrue(assigned.json()['preset']['requires_confirmation'])
+
+    def test_multiplayer_preset_assignment_rejects_unknown_instance_or_preset(self):
+        missing_instance = self.client.post('/api/instances/missing/preset',
+                                            json={'preset_id': 'safe-daily'})
+        self.assertEqual(missing_instance.status_code, 404)
+        instance = self.client.post('/api/instances', json={'name': 'preset-target'}).json()
+        missing_preset = self.client.post('/api/instances/' + instance['id'] + '/preset',
+                                           json={'preset_id': 'missing'})
+        self.assertEqual(missing_preset.status_code, 404)
     def test_vision_intelligence_v3_status_endpoint_exposes_fail_safe_defaults(self):
         response = self.client.get(
             "/api/vision-intelligence-v3/status",
