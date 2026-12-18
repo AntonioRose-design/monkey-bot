@@ -10,7 +10,7 @@ DATA=Path(__file__).resolve().parents[1]/"data"/"vision7_threat_profiles.json"
 _SIGNATURES=("incoming scout","scouted","rally incoming","rally against you","under attack","incoming attack","attack warning","enemy march")
 def detect_threat(frame_text: str, edge_flash: bool=False, alert_indicator: bool=False) -> dict[str,Any]:
     text=str(frame_text or "").casefold()
-    signature=next((s for s in _SIGNATURES if s in text),None)
+    signature=next((s for s in _SIGNATURES if s in text),None) or ("attack_edge_flash" if edge_flash else None)
     confirmed=bool(signature and (alert_indicator or edge_flash or any(x in text for x in ("incoming","under attack","rally"))))
     return {"threat_confirmed":confirmed,"signature":signature,"edge_flash":bool(edge_flash),"alert_indicator":bool(alert_indicator)}
 def _load_profiles():
