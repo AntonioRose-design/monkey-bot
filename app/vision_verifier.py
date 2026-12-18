@@ -191,7 +191,7 @@ def ocr_target_candidates(
         if normalize(region.get("label")) == target:
             candidates.append(dict(region))
     words = [item for item in (raw_regions or []) if isinstance(item, dict)]
-    if words and " " in requested_label.strip():
+    if words:
         # OCR word rows are already emitted in visual reading order by AutoHarvester.
         expected = [normalize(part) for part in requested_label.split()]
         for start in range(0, len(words) - len(expected) + 1):
