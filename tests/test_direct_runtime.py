@@ -566,6 +566,12 @@ class DirectRuntimeSafetyTests(unittest.TestCase):
         self.assertFalse(has_diamond_purchase_prompt("Alliance Coin 5,000"))
         self.assertFalse(has_diamond_purchase_prompt("Buy box x1"))
 
+    def test_daily_login_claim_plan_accepts_gold_ok_and_confirm_controls(self):
+        self.assertEqual(
+            routine_action_plan("daily_login_rewards", {}, "Daily Sign-In"),
+            [("Free", "Claim", "Collect", "OK", "Confirm")],
+        )
+
     def test_arena_and_daily_quest_use_stateful_dedicated_executors(self):
         self.assertIsNone(routine_action_plan("arena", {}, "Arena"))
         self.assertIsNone(routine_action_plan("daily_quest", {}, "Daily Quest"))
