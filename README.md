@@ -391,7 +391,7 @@ The opt-in monitor polls every 15 minutes by default
 (`ANT_LEGION_UPDATE_POLL_SECONDS=900`). The UI's **Auto-Update Game** toggle
 must be enabled; a monitor process alone does not opt the user in. It checks
 connected local ADB sources and any configured trusted HTTPS feed. In-game
-Vision 5.0 detection can recognize explicit update-required prompts, but it
+Vision 7.0 detection can recognize explicit update-required prompts, but it
 does not bypass the version check or package verification.
 
 A developer patch announcement is not itself an APK download source. For
