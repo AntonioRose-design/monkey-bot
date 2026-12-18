@@ -1095,7 +1095,7 @@ def probe_monkey_emulator() -> dict[str, Any]:
                     "adb_serial": selected.get("adb_serial") or (f"127.0.0.1:{selected['adb_port']}" if selected.get("adb_port") else None),
                     "adb_readiness": adb_state, "android_boot_verified": boot_verified,
                     "ant_legion_foreground_verified": runtime_verified,
-                    "runtime_status": "Ant Legion Runtime Verified" if runtime_verified else ("Android Guest Boot Verified" if boot_verified else "Experimental QEMU Runtime"),
+                    "runtime_status": "Ant Legion Runtime Verified" if runtime_verified else ("Android Guest Boot Verified" if boot_verified else "Ghost Runtime (QEMU + WHPX/KVM)"),
                     "runtime_verified": runtime_verified,
                     "instance_controls_enabled": bool(engine.get("instance_controls_enabled") and available),
                     # The authenticated local-agent API serving this probe is the browser bridge.
@@ -1149,7 +1149,7 @@ def probe_monkey_emulator() -> dict[str, Any]:
         "adb_serial": serial if adb and port_configured else None, "adb_readiness": adb_state,
         "android_boot_verified": boot_verified, "ant_legion_installed": False,
         "ant_legion_foreground_verified": False,
-        "runtime_status": "Experimental QEMU Runtime" if available else "Not detected",
+        "runtime_status": "Ghost Runtime (QEMU + WHPX/KVM)" if available else "Not detected",
         "runtime_verified": False, "instance_controls_enabled": False,
         "browser_bridge_ready": False, "instances": [],
         "message": "The bundled Monkey Emulator engine is ready. Install QEMU and provide a verified Android base image to enable host controls; guest/game verification remains fail-closed."
@@ -1214,7 +1214,7 @@ def _monkey_emulator_discovery_record() -> dict[str, Any] | None:
     running = status.get("adb_readiness") in {"Running", "Android Boot Verified"}
     return {
         "discovery_key": "monkeyemu:experimental-runtime",
-        "name": "[MonkeyEmu] Experimental QEMU Runtime",
+        "name": "[MonkeyEmu] Ghost Runtime (QEMU + WHPX/KVM)",
         "provider": "MonkeyEmu", "emulator_engine": "MonkeyEmu",
         "emulator_index": None, "adb_port": status.get("adb_port"),
         "emulator_state": "running" if running else "stopped",
