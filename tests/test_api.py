@@ -871,6 +871,10 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(progress.json()["state"], "completed")
         self.assertEqual(progress.json()["progress"], 100)
         self.assertEqual(progress.json()["result"]["runtime_verified"], True)
+        self.assertEqual([entry["stage"] for entry in progress.json()["logs"]], ["starting", "qemu", "android", "complete", "ready"])
+        generic = self.client.get('/api/monkey-emulator/jobs/' + job_id)
+        self.assertEqual(generic.status_code, 200, generic.text)
+        self.assertEqual(generic.json()["job_id"], job_id)
 
 
 if __name__ == '__main__':

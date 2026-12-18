@@ -28,6 +28,13 @@ class MonkeyMultiPlayerNativeWindowTests(unittest.TestCase):
         self.assertLess(ready, launch)
         self.assertIn("Native 540 × 960 portrait player launched.", page)
 
+    def test_auto_setup_has_live_stage_log_modal_and_1500ms_job_poll(self):
+        page = (ROOT / "app" / "static" / "multiplayer.html").read_text(encoding="utf-8")
+        for value in ('id="setupLive"', 'id="setupLiveConsole"', 'api/monkey-emulator/jobs/',
+                      'setTimeout(resolve,1500)', 'snapshot.error||snapshot.message',
+                      'Step 3 / 4 · Extracting / installing com.global.antgame'):
+            self.assertIn(value, page)
+
     def test_open_desktop_manager_endpoint_targets_the_native_web_view(self):
         source = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
         self.assertIn("@app.post('/api/monkey-emulator/open-multiplayer')", source)
