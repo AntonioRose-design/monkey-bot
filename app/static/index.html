@@ -476,7 +476,7 @@ body.universe-embed{padding-top:0!important}
   <a href="http://localhost:8000/" aria-current="page"><i class="orbit-dot"></i>MonkeyBot</a>
   <a href="http://localhost:8000/?view=multiplayer"><i class="orbit-dot"></i>Monkey Emulator</a>
  </div>
- <div class="universe-status-pills"><span class="connected">Connected · localhost:8000</span><span>44+ Routines</span><span>36 Buildings</span><span>Vision 6.0</span></div>
+ <div class="universe-status-pills"><span class="connected">Connected · localhost:8000</span><span>44+ Routines</span><span>36 Buildings</span><span>Vision 7.0</span></div>
 </nav>
 <section class="runtime-control-strip" aria-label="Ghost Runtime and host recovery controls">
  <span class="runtime-kicker">Runtime command deck</span>
@@ -500,7 +500,7 @@ body.universe-embed{padding-top:0!important}
  <div class="quick-actions-grid">
   <button type="button" data-quick-action="switch-accountmaster"><b>Switch Universe · AccountMaster</b><small>Registry and intelligence workspace</small></button>
   <button type="button" data-quick-action="switch-ant-meta"><b>Switch Universe · Ant META</b><small>Learning, comics and arcade</small></button>
-  <button type="button" data-quick-action="switch-monkeybot"><b>Switch Universe · MonkeyBot</b><small>Local execution engine and Vision 5.0</small></button>
+  <button type="button" data-quick-action="switch-monkeybot"><b>Switch Universe · MonkeyBot</b><small>Local execution engine and Vision 7.0</small></button>
   <button type="button" data-quick-action="switch-monkey-emulator"><b>Switch Universe · Monkey Emulator</b><small>QEMU guests and ADB runtime</small></button>
  </div>
  <div id="quickActionsStatus" class="quick-actions-status" role="status">Ready. Quick Actions never starts or stops third-party emulator processes.</div>
@@ -646,7 +646,7 @@ body.universe-embed{padding-top:0!important}
 
   <section class="column right">
    <article class="panel">
-    <div class="panel-head"><div><span class="upper">03 • Jungle Vision Relay · Vision Intelligence 5.0</span><h2>Live Vision X-Ray · ADB Screen Mirror</h2><p>Automatic refresh from a selected running LDPlayer slot.</p></div><div class="panel-tools"><button type="button" id="teachModeToggle" class="ghost" aria-pressed="false">TEACH MODE: OFF</button><button type="button" id="visionXrayToggle" class="ghost" aria-pressed="false">VISION X-RAY: OFF</button><span class="tag goldtag">1.5 SEC</span></div></div>
+    <div class="panel-head"><div><span class="upper">03 • Jungle Vision Relay · Vision Intelligence 7.0</span><h2>Live Vision X-Ray · ADB Screen Mirror</h2><p>Automatic refresh from a selected running LDPlayer slot.</p></div><div class="panel-tools"><button type="button" id="teachModeToggle" class="ghost" aria-pressed="false">TEACH MODE: OFF</button><button type="button" id="visionXrayToggle" class="ghost" aria-pressed="false">VISION X-RAY: OFF</button><span class="tag goldtag">1.5 SEC</span></div></div>
     <div class="panel-body screen-panel">
      <select id="screenInstance" class="screen-select"><option value="">Select running instance</option></select>
      <div class="screen-frame" id="screenFrame"><div class="screen-placeholder">Launch a named emulator to stream its live ADB screen here.</div></div>
@@ -2317,7 +2317,7 @@ function renderVisionXray(data){
   svg.appendChild(text);
  });
  byId('visionV3Screen').dataset.v4Scene=String(data.scene||'unknown');
- byId('visionV3Screen').title='Vision 5.0 semantic scene: '+String(data.scene||'unknown')+' ('+Number(data.scene_confidence||0)*100+'%)';
+ byId('visionV3Screen').title='Vision 7.0 semantic scene: '+String(data.scene||'unknown')+' ('+Number(data.scene_confidence||0)*100+'%)';
  byId('screenState').dataset.visionXray=String(data.scene||'unknown');
 }
 async function refreshVisionXray(){
