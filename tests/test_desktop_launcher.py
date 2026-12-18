@@ -72,17 +72,15 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         )
 
 
-    def test_windows_launcher_isolated_and_terminates_only_stale_monkeybot_pythonw(self):
+    def test_windows_launcher_attaches_to_existing_local_engine_without_rebinding(self):
         source = (ROOT / "app" / "desktop_launcher.py").read_text(encoding="utf-8")
-        self.assertIn("_terminate_stale_monkeybot_pythonw(root, 8000)", source)
         self.assertIn('BASE_URL = "http://localhost:8000"', source)
+        self.assertIn("_wait_for_api(timeout_seconds=0.45)", source)
+        self.assertIn("api_already_running = True", source)
+        self.assertIn("if listener is not None:", source)
+        self.assertNotIn("_terminate_stale_monkeybot_pythonw(root, 8000)", source)
         self.assertIn("use app.linux_desktop_launcher on Linux", source)
         self.assertNotIn("from .linux_desktop_launcher import run_desktop", source)
-        self.assertIn("Get-NetTCPConnection -LocalPort 8000 -State Listen", source)
-        self.assertIn("$proc.Name -ine 'pythonw.exe'", source)
-        self.assertIn("app\\.main:app", source)
-        self.assertIn("$proc.ExecutablePath -like \"$root*\"", source)
-        self.assertIn("$isMonkeyBot -and $belongsToRoot", source)
 
     def test_guest_mode_is_always_visible_and_initial_session_error_is_suppressed(self):
         html = (ROOT / "app" / "static" / "index.html").read_text(encoding="utf-8")

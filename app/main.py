@@ -9,12 +9,13 @@ import threading
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 import hmac
 import os
 import logging
@@ -75,8 +76,16 @@ except ImportError as exc:
     logging.getLogger(__name__).warning("Vision Intelligence v5 unavailable: %s", exc)
     vision_intelligence_v5_router = None
 
+try:
+    from .vision_verifier import router as vision_verifier_router
+except ImportError as exc:
+    logging.getLogger(__name__).warning("Vision verifier unavailable: %s", exc)
+    vision_verifier_router = None
+
 
 _STARTUP_DISCOVERY_ATTEMPTED = False
+_FRAME_CAPTURE_TIMES: dict[str, float] = {}
+_FRAME_CAPTURE_LOCK = threading.Lock()
 harvester = AutoHarvester()
 _DESKTOP_AUTH_FILE = Path(__file__).resolve().parents[1] / "data" / "desktop_auth.json"
 _RUNTIME_ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
@@ -310,6 +319,7 @@ for _optional_router in (
     vision_intelligence_v3_router,
     vision_intelligence_v4_router,
     vision_intelligence_v5_router,
+    vision_verifier_router,
 ):
     if _optional_router is not None:
         app.include_router(_optional_router)
@@ -1281,7 +1291,48 @@ def monkey_emulator_stop(payload: dict[str, Any]):
 @app.get('/api/monkey-emulator/instances')
 def monkey_emulator_instances():
     """List Monkey MultiPlayer groups and live guest/process status."""
-    return _monkey_emulator_cli("instance-manager-status", timeout=90)
+    result = _monkey_emulator_cli("instance-manager-status", timeout=90)
+    for item in result.get("instances", []):
+        with _FRAME_CAPTURE_LOCK:
+            last = _FRAME_CAPTURE_TIMES.get(str(item.get("id")))
+            item["fps"] = (round(min(60.0, 1.0 / max(0.01, time.monotonic() - last)), 1)
+                            if item.get("running") and last is not None
+                            and time.monotonic() - last <= 5 else None)
+        if not item.get("running"):
+            item["cpu_percent"] = item["ram_mb"] = item["fps"] = None
+        item.setdefault("thumbnail_url", f"/api/monkey-emulator/instances/{item.get('id')}/thumbnail")
+    return result
+
+
+@app.get('/api/monkey-emulator/instances/{instance_id}/thumbnail')
+def monkey_emulator_instance_thumbnail(instance_id: str):
+    """Return a real QMP framebuffer PNG, or 204 when the instance is stopped/unavailable."""
+    if not instance_id or len(instance_id) > 100 or "/" in instance_id or "\\" in instance_id:
+        raise HTTPException(400, "A valid instance_id is required.")
+    status = _monkey_emulator_cli("instance-manager-status", timeout=90)
+    item = next((entry for entry in status.get("instances", []) if str(entry.get("id")) == instance_id), None)
+    if item is None:
+        raise HTTPException(404, "Monkey Emulator instance was not found.")
+    if not item.get("running"):
+        return Response(status_code=204)
+    frame = _monkey_emulator_cli("capture-frame", instance_id, "--format", "ppm", timeout=30)
+    with _FRAME_CAPTURE_LOCK:
+        _FRAME_CAPTURE_TIMES[instance_id] = time.monotonic()
+    path = Path(str(frame.get("path") or ""))
+    try:
+        from PIL import Image
+        import io
+        with Image.open(path) as image:
+            output = io.BytesIO()
+            image.save(output, format="PNG")
+        return Response(output.getvalue(), media_type="image/png", headers={"Cache-Control": "no-store"})
+    except (OSError, ImportError, ValueError):
+        return Response(status_code=204)
+    finally:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 @app.post('/api/monkey-emulator/groups')
@@ -1371,8 +1422,8 @@ def monkey_emulator_instance_settings(instance_id: str, payload: dict[str, Any])
             fps = int(payload["eco_fps"])
         except (TypeError, ValueError):
             raise HTTPException(400, "eco_fps must be an integer.")
-        if not 10 <= fps <= 50:
-            raise HTTPException(400, "eco_fps must be between 10 and 50.")
+        if not 10 <= fps <= 60:
+            raise HTTPException(400, "eco_fps must be between 10 and 60.")
         args.extend(["--eco-fps", str(fps)])
     geometry = payload.get("window_geometry")
     if geometry is not None:
@@ -1390,16 +1441,24 @@ def monkey_emulator_instance_settings(instance_id: str, payload: dict[str, Any])
 
 @app.post('/api/monkey-emulator/open-player')
 def monkey_emulator_open_player(payload: dict[str, Any]):
-    """Launch the native 540×960 portrait player for one local guest."""
+    """Launch the native portrait player, optionally positioned by the fleet arranger."""
     instance_id = str(payload.get("instance_id") or "").strip()
     if not instance_id or len(instance_id) > 100 or "/" in instance_id or "\\" in instance_id:
         raise HTTPException(400, "A valid instance_id is required.")
+    window_geometry = payload.get("window_geometry")
+    if window_geometry is not None:
+        window_geometry = str(window_geometry).strip()
+        if len(window_geometry) > 64 or not re.fullmatch(r"\d{3,4}x\d{3,4}(?:[+-]\d{1,5}){0,2}", window_geometry):
+            raise HTTPException(400, "window_geometry is invalid.")
     launcher = Path(__file__).resolve().parent / "multiplayer_launcher.py"
     if not launcher.is_file():
         raise HTTPException(503, "Monkey MultiPlayer launcher is not installed in this MonkeyBot build.")
+    command = [sys.executable, "-m", "app.multiplayer_launcher", "--instance-id", instance_id]
+    if window_geometry:
+        command.extend(["--window-geometry", window_geometry])
     try:
         subprocess.Popen(
-            [sys.executable, "-m", "app.multiplayer_launcher", "--instance-id", instance_id],
+            command,
             cwd=str(launcher.parents[1]),
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             close_fds=(os.name != "nt"),

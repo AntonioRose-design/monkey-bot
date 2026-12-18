@@ -1036,12 +1036,18 @@ def _run_native_manager_window(url: str = DEFAULT_MANAGER_URL, icon_variant: str
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="Monkey MultiPlayer")
     parser.add_argument("--instance-id", help="Open a specific Ant Legion nest in the portrait player.")
+    parser.add_argument("--window-geometry", help="Optional validated native window geometry for fleet tiling.")
     parser.add_argument("--url", default=DEFAULT_MANAGER_URL, help="Local MultiPlayer dashboard URL.")
     parser.add_argument("--icon", choices=("monkey_multiplayer", "monkey_emulator"), default="monkey_multiplayer", help="Native window identity icon.")
     args = parser.parse_args(argv)
     if args.instance_id:
         # Keep the original portrait ADB player and its own native title bar.
         root = tk.Tk()
+        if args.window_geometry:
+            import re
+            if len(args.window_geometry) > 64 or not re.fullmatch(r"\d{3,4}x\d{3,4}(?:[+-]\d{1,5}){0,2}", args.window_geometry):
+                raise ValueError("Invalid portrait window geometry.")
+            root.geometry(args.window_geometry)
         app = MonkeyMultiPlayer(root)
         root.after(350, lambda: app.start_instance(args.instance_id))
         root.mainloop()

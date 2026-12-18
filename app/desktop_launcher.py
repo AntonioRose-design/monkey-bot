@@ -596,33 +596,42 @@ def run_desktop() -> int:
         callback_port = _desktop_discord_callback_port(configured_redirect_uri)
         if callback_port not in (None, 8000):
             raise RuntimeError("Windows MonkeyBot Desktop is locked to http://localhost:8000; update DISCORD_REDIRECT_URI to use port 8000.")
-        stale_pids = _terminate_stale_monkeybot_pythonw(root, 8000)
-        if stale_pids:
-            logging.warning("Terminated stale MonkeyBot pythonw.exe listener(s) on port 8000: %s", stale_pids)
-        PORT, listener = _bind_available_local_port(8000, 8000)
         BASE_URL = "http://localhost:8000"
+        # Reuse the already-running engine (Desktop, MultiPlayer, or Universe)
+        # instead of trying to bind port 8000 a second time.
+        try:
+            _wait_for_api(timeout_seconds=0.45)
+            api_already_running = True
+        except RuntimeError:
+            api_already_running = False
+        if api_already_running:
+            PORT, listener = 8000, None
+            logging.info("Attaching to existing MonkeyBot API at %s", BASE_URL)
+        else:
+            PORT, listener = _bind_available_local_port(8000, 8000)
         os.environ["MONKEY_BOT_PORT"] = str(PORT)
         os.environ["DISCORD_REDIRECT_URI"] = configured_redirect_uri
         app_url = desktop_url(token)
         logging.info("Windows MonkeyBot API locked to %s", BASE_URL)
 
-        config = uvicorn.Config(
-            "app.main:app",
-            host=HOST,
-            port=PORT,
-            log_level="warning",
-            access_log=False,
-            reload=False,
-            log_config=None,
-        )
-        server = uvicorn.Server(config)
-        server_thread = threading.Thread(
-            target=server.run,
-            kwargs={"sockets": [listener]},
-            name="monkey-bot-api",
-            daemon=True,
-        )
-        server_thread.start()
+        if listener is not None:
+            config = uvicorn.Config(
+                "app.main:app",
+                host=HOST,
+                port=PORT,
+                log_level="warning",
+                access_log=False,
+                reload=False,
+                log_config=None,
+            )
+            server = uvicorn.Server(config)
+            server_thread = threading.Thread(
+                target=server.run,
+                kwargs={"sockets": [listener]},
+                name="monkey-bot-api",
+                daemon=True,
+            )
+            server_thread.start()
 
         try:
             import webview
@@ -669,8 +678,10 @@ def run_desktop() -> int:
             logging.info("pywebview is unavailable; trying Microsoft Edge/Chrome app mode.")
             _launch_browser_fallback(app_url, root)
 
-        server.should_exit = True
-        server_thread.join(timeout=8)
+        if server is not None:
+            server.should_exit = True
+        if server_thread is not None:
+            server_thread.join(timeout=8)
         logging.info("MonkeyBot Desktop closed.")
         return 0
     except Exception as exc:
