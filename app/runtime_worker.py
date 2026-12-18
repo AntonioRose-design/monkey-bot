@@ -329,9 +329,10 @@ def routine_action_plan(routine_key: str, options: dict, screen_text: str = "") 
     # Stateful navigation routines use their dedicated OCR-first executors below.
     if routine_key in {"arena", "daily_quest", "beast_den"}:
         return None
-    if routine_key in {"daily_login_rewards", "base_rewards", "quest_rewards",
-                       "collect_resources", "rank_rewards"}:
-        return [("Free", "Claim", "Collect")]
+    if routine_key == "daily_login_rewards":
+        return [DAILY_LOGIN_CLAIM_LABELS]
+    if routine_key in {"base_rewards", "quest_rewards", "collect_resources", "rank_rewards"}:
+        return [("Free", "Claim")]
     if routine_key == "alliance_tasks":
         # Dedicated Alliance Help executor opens the Alliance HUD entry first.
         return None
