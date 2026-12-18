@@ -13,6 +13,7 @@ from .database import connect, row_to_dict, rows_to_dicts
 from .network_guard import refresh_direct_pc_states
 from .execution_logs import record_execution_log
 from .event_center_suite import event_paid_surface_reason
+from .vision_intelligence_v7 import is_enabled as vision7_enabled
 from .event_phase_sync import (
     phase_for_routine, parse_colony_action_banner, select_phase_eligible_tasks,
 )
@@ -779,7 +780,7 @@ class DirectADBExecutor:
                 )
             # Vision 7.0 asks the configured VLM only after two distinct live
             # inspections for this active goal produced no actionable OCR/template target.
-            if labels and not inspection.get("_vision7_fallback_checked"):
+            if vision7_enabled() and labels and not inspection.get("_vision7_fallback_checked"):
                 inspection["_vision7_fallback_checked"] = True
                 image = inspection.get("image")
                 if image is not None:
@@ -1076,7 +1077,7 @@ class DirectADBExecutor:
         # Vision 7.0 Threat Guard evaluates every live frame before a routine can
         # continue. Peace Shields remain inventory-only and require manual use.
         try:
-            if str(instance_id) not in self._vision7_recall_active:
+            if vision7_enabled() and str(instance_id) not in self._vision7_recall_active:
                 from .threat_guard import handle_threat, _load_profiles
                 from .vision_detectors import detect_incoming_attack_border
                 threat_profile = (_load_profiles().get(str(instance_id)) or {})
@@ -1892,7 +1893,7 @@ class DirectADBExecutor:
                 )
             except Exception as exc:
                 log.warning("Vision 7.0 verified selector cache skipped: %s", str(exc)[:200])
-        if v4_transition.get("matched") and not v4_transition.get("uncertain"):
+        if vision7_enabled() and v4_transition.get("matched") and not v4_transition.get("uncertain"):
             try:
                 from .event_mapper import record_verified_event_path, is_safe_event_action
                 if "event" in routine_label.casefold() or "quest" in routine_label.casefold() or is_safe_event_action(region_label):
