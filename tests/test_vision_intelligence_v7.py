@@ -59,6 +59,30 @@ class VisionIntelligenceV7Tests(unittest.TestCase):
                 self.assertTrue(reused.get("cached"))
                 self.assertEqual(len(calls),1)
 
+    def test_vlm_rejects_all_paid_or_destructive_context_and_deduplicates_frame_calls(self):
+        candidate={"target_label":"Claim","x":120,"y":240,"confidence":0.91,"is_safe":True,"reason":"Free reward"}
+        for blocked in ("Buy", "$", "Diamond", "Gem", "Top-up", "Recharge", "Unbind", "Delete", "Confirm Spend"):
+            accepted,reason=vlm_fallback.validate_vlm_result(candidate,[blocked])
+            self.assertIsNone(accepted,blocked)
+            self.assertIn("blocked_context",reason)
+        for unsafe in (
+            {**candidate,"confidence":0.79},
+            {**candidate,"is_safe":False},
+        ):
+            accepted,_=vlm_fallback.validate_vlm_result(unsafe,[])
+            self.assertIsNone(accepted)
+        vlm_fallback._failures.clear()
+        vlm_fallback._failure_goals.clear()
+        vlm_fallback._attempted.clear()
+        calls=[]
+        provider=lambda png,screen,goal:calls.append(goal) or {**candidate,"target_label":"Diamond Pack"}
+        self.assertEqual(vlm_fallback.maybe_solve("dedupe-slot",b"unique-frame","Main Nest","Claim",[],actionable_control_found=False,provider=provider)["status"],"waiting")
+        rejected=vlm_fallback.maybe_solve("dedupe-slot",b"unique-frame","Main Nest","Claim",[],actionable_control_found=False,provider=provider)
+        self.assertEqual(rejected["status"],"rejected")
+        repeated=vlm_fallback.maybe_solve("dedupe-slot",b"unique-frame","Main Nest","Claim",[],actionable_control_found=False,provider=provider)
+        self.assertEqual(repeated["status"],"attempted")
+        self.assertEqual(len(calls),1)
+
     def test_tactical_brain_selects_largest_upgrade_deficit(self):
         telemetry=tactical_brain.extract_telemetry("Food: 100K Water: 2M Leaves: 500K Queen Level 31 Upgrade Requirement: Water 4M\nMarch Queue Slots: 2/5")
         self.assertEqual(telemetry["balances"]["Water"],2_000_000)
