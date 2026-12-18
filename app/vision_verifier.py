@@ -130,6 +130,39 @@ def recover_selector(image, regions: list[dict[str, Any]], requested_label: str)
     return fuzzy_ocr_selector(regions, requested_label)
 
 
+
+def nest_hud_events_anchor(inspection: dict[str, Any]) -> dict[str, Any] | None:
+    """Return a tightly bounded spatial-memory fallback for the compact Events HUD badge.
+
+    This fallback is valid only on a confidently classified nest_hud scene. The
+    caller must use a transition-verifying tap; it is never a general-purpose
+    coordinate shortcut.
+    """
+    if not isinstance(inspection, dict):
+        return None
+    v4 = inspection.get("vision_intelligence_v4") or {}
+    if str(v4.get("scene") or "").casefold() != "nest_hud":
+        return None
+    image = inspection.get("image")
+    if image is None:
+        return None
+    width, height = int(getattr(image, "width", 0) or 0), int(getattr(image, "height", 0) or 0)
+    if width < 320 or height < 240:
+        return None
+    # Ant Legion's compact Events launcher is in the top-right HUD cluster.
+    # Keep the hit box narrow to avoid neighboring currency and purchase icons.
+    return {
+        "label": "Events",
+        "left": round(width * 0.855), "top": round(height * 0.045),
+        "width": round(width * 0.105), "height": round(height * 0.115),
+        "confidence": 86.0,
+        "match_method": "nest_hud_spatial_memory_anchor",
+        "spatial_memory_fallback": True,
+        "source_scene": "nest_hud",
+        "anchor_id": "ant_legion.nest_hud.events.top_right",
+    }
+
+
 def classify_screen_state(inspection: dict[str, Any]) -> str:
     """Classify the Ant Legion navigation surface from live OCR and Vision 4 evidence."""
     text = re.sub(r"[^a-z0-9]+", " ", str(inspection.get("text") or "").casefold()).strip()
