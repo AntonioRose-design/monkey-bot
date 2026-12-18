@@ -319,8 +319,11 @@ def routine_action_plan(routine_key: str, options: dict, screen_text: str = "") 
     if routine_key in {"arena", "daily_quest", "beast_den"}:
         return None
     if routine_key in {"daily_login_rewards", "base_rewards", "quest_rewards",
-                       "alliance_tasks", "collect_resources", "rank_rewards"}:
+                       "collect_resources", "rank_rewards"}:
         return [("Free", "Claim")]
+    if routine_key == "alliance_tasks":
+        # Dedicated Alliance Help executor opens the Alliance HUD entry first.
+        return None
     if routine_key == "building_upgrading" or routine_key == "research":
         # Collection only: no upgrade/research start buttons are tapped.
         return [("Free", "Claim")]
@@ -5505,7 +5508,7 @@ class DirectADBExecutor:
             return self._execute_arena(task, instance, options, stop_event, adb_path, adb_serial)
         if routine_key == "in_game_quiz":
             return self._execute_katydid_quiz(task, instance, options, stop_event, adb_path, adb_serial)
-        if routine_key == "alliance_hub":
+        if routine_key in {"alliance_hub", "alliance_tasks"}:
             return self._execute_alliance_hub(task, instance, options, stop_event, adb_path, adb_serial)
         if routine_key == "alliance_shop":
             return self._execute_alliance_shop(task, instance, options, stop_event, adb_path, adb_serial)
