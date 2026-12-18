@@ -1,12 +1,13 @@
 """Vision Intelligence 7.0 threat reflex monitor with inventory-only shield safety."""
 from __future__ import annotations
-import json, logging, os, re, urllib.request
+import json, logging, os, re, time, urllib.request
 from pathlib import Path
 from typing import Any, Callable
 from fastapi import APIRouter
 router=APIRouter(tags=["vision-7-threat"])
 log=logging.getLogger(__name__)
 DATA=Path(__file__).resolve().parents[1]/"data"/"vision7_threat_profiles.json"
+_last_alert_at: dict[str,float] = {}
 _SIGNATURES=("incoming scout","scouted","rally incoming","rally against you","under attack","incoming attack","attack warning","enemy march")
 def detect_threat(frame_text: str, edge_flash: bool=False, alert_indicator: bool=False) -> dict[str,Any]:
     text=str(frame_text or "").casefold()
@@ -41,10 +42,16 @@ def handle_threat(instance_id: str, frame_text: str, profile: dict[str,Any], *,
     # Peace Shields remain inventory-only. Never spend/activate one autonomously.
     if profile.get("auto_shield_on_attack") and not shield_timer_active:
         actions.append("shield_activation_blocked_inventory_only_manual_action_required")
+    now=time.monotonic()
+    should_alert=now-_last_alert_at.get(str(instance_id),0.0) >= 60.0
     log.critical("Vision 7.0 CRITICAL threat detected for instance %s (%s)",instance_id,detected["signature"])
-    alert=f"🚨 CRITICAL — Ant Legion threat detected on {instance_id}: {detected['signature']}. Routines paused; inspect exposed marches and Peace Shield inventory."
-    sent=(webhook or _discord_alert)(alert)
-    actions.append("discord_alert_sent" if sent else "discord_alert_not_confirmed")
+    if should_alert:
+        alert=f"🚨 CRITICAL — Ant Legion threat detected on {instance_id}: {detected['signature']}. Routines paused; inspect exposed marches and Peace Shield inventory."
+        sent=(webhook or _discord_alert)(alert)
+        _last_alert_at[str(instance_id)]=now
+        actions.append("discord_alert_sent" if sent else "discord_alert_not_confirmed")
+    else:
+        actions.append("duplicate_alert_suppressed")
     return {**detected,"actions":actions,"severity":"CRITICAL"}
 @router.get("/api/vision7/threat/status")
 def threat_status(): return {"engine":"Vision Intelligence 7.0 Threat Guard","profiles":_load_profiles(),"shield_policy":"inventory_only_manual_activation"}
