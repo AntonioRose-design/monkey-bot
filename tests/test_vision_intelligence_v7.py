@@ -4,9 +4,18 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from app import vlm_fallback, tactical_brain, threat_guard, event_mapper
+from app import vlm_fallback, tactical_brain, threat_guard, event_mapper, vision_intelligence_v7
 
 class VisionIntelligenceV7Tests(unittest.TestCase):
+    def test_status_control_route_toggles_vision7_runtime(self):
+        self.assertTrue(vision_intelligence_v7.is_enabled())
+        disabled=vision_intelligence_v7.vision7_control({"enabled":False})
+        self.assertFalse(disabled["enabled"])
+        self.assertFalse(vision_intelligence_v7.is_enabled())
+        enabled=vision_intelligence_v7.vision7_control({"enabled":True})
+        self.assertTrue(enabled["enabled"])
+        self.assertTrue(vision_intelligence_v7.is_enabled())
+
     def test_vlm_skips_cleanly_without_configured_provider_key(self):
         vlm_fallback._failures.clear()
         with patch.dict("os.environ", {"VISION7_VLM_API_KEY": "", "OPENAI_API_KEY": ""}):
