@@ -37,7 +37,7 @@ SCENES = (
 INTERRUPTION_SCENES = frozenset({
     "modal_dialog", "reconnect_or_loading", "monetization_overlay",
 })
-SAFE_DISMISS_LABELS = frozenset({"close x", "close", "x", "cancel", "back"})
+SAFE_DISMISS_LABELS = frozenset({"close x", "close", "x", "cancel", "back", "tap to continue"})
 DANGER_LABEL_RE = re.compile(
     r"(?:\$|💎|\bdiamonds?\b|\bgems?\b|\bbuy\b|\bpurchase\b|\btop[\s-]*up\b|"
     r"\bspend\b|\bprice\b|\bcheckout\b)",

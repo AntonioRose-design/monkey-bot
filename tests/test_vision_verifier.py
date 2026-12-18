@@ -1,0 +1,56 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from app import vision_verifier as verifier
+
+
+class VisionVerifierTests(unittest.TestCase):
+    def test_safe_popup_dismissal_only_returns_exact_safe_controls(self):
+        self.assertEqual(verifier.safe_popup_dismissal_candidate([
+            {"label": "Tap to continue", "confidence": 92},
+            {"label": "Confirm", "confidence": 99},
+        ])['label'], "Tap to continue")
+        self.assertIsNone(verifier.safe_popup_dismissal_candidate([
+            {"label": "Confirm purchase", "confidence": 99},
+        ]))
+
+    def test_fuzzy_ocr_recovery_rejects_spend_labels_and_matches_safe_text(self):
+        found = verifier.fuzzy_ocr_selector([
+            {"label": "Event Cnter", "left": 10, "top": 20},
+            {"label": "Buy Diamonds"},
+        ], "Event Center")
+        self.assertEqual(found['label'], "Event Cnter")
+        self.assertIsNone(verifier.fuzzy_ocr_selector([{"label": "Diamond purchase"}], "Diamond"))
+
+    def test_verified_offsets_persist_and_unverified_offsets_do_not(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(verifier, "_DATA", Path(folder) / "selectors.json"):
+            self.assertFalse(verifier.persist_verified_offset("nest_hud", "Buy", 2, 2, verified=True))
+            self.assertFalse(verifier.persist_verified_offset("nest_hud", "Research", 2, 2, verified=False))
+            result = verifier.sync_verified_selector("nest_hud", "Research", 3, -2,
+                                                     ["one", "two"], verified=True)
+            self.assertTrue(result['synced'])
+            saved = json.loads((Path(folder) / "selectors.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved['selectors']['nest_hud|research'],
+                             {"dx": 3, "dy": -2, "verified": True})
+            self.assertEqual(result['instances'], ["one", "two"])
+
+    def test_gaussian_tap_dispersion_is_bounded_inside_target(self):
+        class FarRng:
+            @staticmethod
+            def gauss(_mean, _sigma):
+                return 99
+        self.assertEqual(verifier.bounded_gaussian_offset(1, 3, rng=FarRng), (3, 3))
+        self.assertEqual(verifier.disperse_verified_point(50, 50, (49, 49, 51, 51), rng=FarRng), (51, 51))
+
+    def test_state_assertion_requires_a_real_transition(self):
+        same = {"fingerprint": "a", "scene": "nest_hud"}
+        self.assertFalse(verifier.verify_action_transition(same, same, "world_map")['verified'])
+        after = {"fingerprint": "b", "scene": "world_map"}
+        self.assertTrue(verifier.verify_action_transition(same, after, "world_map")['verified'])
+
+
+if __name__ == "__main__":
+    unittest.main()

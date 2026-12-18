@@ -217,6 +217,10 @@ main{max-width:1700px;margin:0 auto;padding:24px}.hero{display:grid;grid-templat
   $('group').innerHTML='<option value="All Groups">All Groups</option>'+groups.map(x=>'<option value="'+escapeHtml(x)+'">'+escapeHtml(x)+'</option>').join('');
   $('group').value=groups.includes(current)?current:'All Groups';
  }
+ async function loadThumbnails(){
+  for(const item of instances){if(!item.running)continue;const checkbox=document.querySelector('[data-fleet-select="'+CSS.escape(String(item.id))+'"]');if(!checkbox)continue;const image=checkbox.closest('article').querySelector('.instance-preview img');if(!image)continue;
+   try{const path=item.thumbnail_url||('api/monkey-emulator/instances/'+encodeURIComponent(item.id)+'/thumbnail'),response=await fetch(new URL(path,base),{headers:{Authorization:'Bearer '+token},cache:'no-store'});if(!response.ok||response.status===204)continue;const blob=await response.blob();if(!blob.type.startsWith('image/'))continue;const old=image.dataset.objectUrl,next=URL.createObjectURL(blob);image.src=next;image.dataset.objectUrl=next;if(old)URL.revokeObjectURL(old)}catch(_){}}
+ }
  async function refresh(){
   try{
    const [data,status,hostRows]=await Promise.all([
@@ -230,7 +234,7 @@ main{max-width:1700px;margin:0 auto;padding:24px}.hero{display:grid;grid-templat
    const updater=status.ant_legion_update_settings||{};
    if(document.activeElement!==$('autoManage'))$('autoManage').checked=localStorage.getItem('monkey-multiplayer-auto-manage-nests')==='true'||Boolean(updater.auto_update_enabled);
    $('dot').style.background='var(--cyan)';$('connection').textContent='LOCAL ENGINE CONNECTED';
-   render();renderHostSources();updateSelectionUi();
+   render();renderHostSources();updateSelectionUi();loadThumbnails();
    const allKnown=instances.length+hostInstances.length;
    say('Connected · '+allKnown+' local nest(s) · '+instances.length+' managed MonkeyEmu guest(s) · '+hostInstances.length+' external host/ADB source(s).');
   }catch(error){$('dot').style.background='var(--bad)';$('connection').textContent='ENGINE ERROR';say(error.message,true)}

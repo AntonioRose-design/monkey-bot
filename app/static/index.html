@@ -437,6 +437,8 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
 .universe-status-pills span{display:inline-flex;align-items:center;padding:6px 9px;border:1px solid rgba(245,197,66,.18);border-radius:999px;background:rgba(245,197,66,.045);color:#f5d77e;font:800 9px Inter,sans-serif;letter-spacing:.05em}
 .universe-status-pills .connected{color:#a5f3fc;border-color:rgba(6,182,212,.35)}
 @media(max-width:760px){.universe-orbitbar{padding:8px 10px}.universe-status-pills{width:100%}.universe-orbitnav{width:100%}.universe-orbitnav a{flex:1 1 auto;justify-content:center}}
+body.universe-embed .topbar,body.universe-embed .universe-orbitbar{display:none!important}
+body.universe-embed{padding-top:0!important}
 
 .runtime-control-strip{display:flex;align-items:center;gap:7px;flex-wrap:wrap;padding:8px 18px;background:rgba(9,11,16,.94);border-bottom:1px solid rgba(6,182,212,.18)}
 .runtime-control-strip .runtime-kicker{margin-right:4px;color:#94a3b8;font:800 9px Inter,sans-serif;letter-spacing:.14em;text-transform:uppercase}
@@ -474,7 +476,7 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
   <a href="http://localhost:8000/" aria-current="page"><i class="orbit-dot"></i>MonkeyBot</a>
   <a href="http://localhost:8000/?view=multiplayer"><i class="orbit-dot"></i>Monkey Emulator</a>
  </div>
- <div class="universe-status-pills"><span class="connected">Connected · localhost:8000</span><span>44+ Routines</span><span>36 Buildings</span><span>Vision 5.0</span></div>
+ <div class="universe-status-pills"><span class="connected">Connected · localhost:8000</span><span>44+ Routines</span><span>36 Buildings</span><span>Vision 6.0</span></div>
 </nav>
 <section class="runtime-control-strip" aria-label="Ghost Runtime and host recovery controls">
  <span class="runtime-kicker">Runtime command deck</span>
@@ -735,6 +737,7 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
 </div>
 
 <script>
+if(new URLSearchParams(window.location.search).get('embed')==='universe')document.body.classList.add('universe-embed');
 const requestedView = new URLSearchParams(window.location.search).get("view");
 if (requestedView === "multiplayer") {
  window.location.replace("/multiplayer.html");

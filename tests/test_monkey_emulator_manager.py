@@ -1,6 +1,8 @@
 import os
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -9,6 +11,25 @@ from app import monkey_emulator_manager as manager
 
 
 class MonkeyEmulatorManagerTests(unittest.TestCase):
+    def test_streaming_timeout_terminates_child_and_joins_pipe_readers(self):
+        spawned = []
+        original = manager.popen_hidden
+        def spawn(*args, **kwargs):
+            process = original(*args, **kwargs)
+            spawned.append(process)
+            return process
+        script = "import time; print('@@MONKEY_PROGRESS {\\\"stage\\\":\\\"boot\\\",\\\"progress\\\":1}', flush=True); time.sleep(30)"
+        with patch.object(manager, "popen_hidden", side_effect=spawn):
+            with self.assertRaises(TimeoutError):
+                manager._run_cli_streaming([sys.executable, "-c", script], timeout=5,
+                                            progress_callback=lambda *_: None)
+        self.assertEqual(len(spawned), 1)
+        self.assertIsNotNone(spawned[0].poll())
+        time.sleep(0.05)
+        leaked = [thread.name for thread in threading.enumerate()
+                  if thread.name in {"monkey-emu-progress", "monkey-emu-stderr"}]
+        self.assertEqual(leaked, [])
+
     def test_install_engine_uses_bundled_runner_without_network(self):
         result = manager.install_engine()
         self.assertTrue(result["installed"])
