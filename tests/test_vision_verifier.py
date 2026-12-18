@@ -36,7 +36,7 @@ class VisionVerifierTests(unittest.TestCase):
             "image": Frame(),
             "vision_intelligence_v4": {"scene": "nest_hud"},
         })
-        self.assertEqual(anchor["label"], "Events")
+        self.assertEqual(anchor["label"], "Entrance")
         self.assertEqual(anchor["match_method"], "nest_hud_spatial_memory_anchor")
         self.assertLess(anchor["left"] + anchor["width"], 1080)
         self.assertLess(anchor["top"] + anchor["height"], 2400)
