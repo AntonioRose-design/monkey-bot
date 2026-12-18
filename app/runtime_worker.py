@@ -1712,6 +1712,30 @@ class DirectADBExecutor:
             raise RuntimeError(f"HARD BLOCK: monetization control '{region_label}' is never actionable.")
         if image is None:
             raise RuntimeError("Vision Intelligence has no screenshot image for tap verification.")
+        action_context = (region_label + " " + screen_context).casefold()
+        consumes_stored_item = (
+            any(token in action_context for token in ("stamina", "speedup", "speed up", "stored energy"))
+            and any(token in region_label.casefold() for token in ("use", "consume", "activate", "apply"))
+        )
+        if consumes_stored_item:
+            try:
+                from .tactical_brain import parse_event_phase_context, event_phase_decision
+                active_event, phase = parse_event_phase_context(screen_context)
+                phase_gate = event_phase_decision(
+                    active_event, phase,
+                    override=bool(context.get("options", {}).get("override_event_phase")),
+                )
+                if phase_gate.get("hold_items"):
+                    record_execution_log(
+                        instance_id, "Vision Intelligence 7.0 Tactical Brain", "WARN",
+                        "Held stored stamina/speedup item for upcoming " + str(phase) + " points phase.",
+                    )
+                    raise RuntimeError("Tactical Brain held the stored item for an upcoming matching event points phase.")
+            except RuntimeError:
+                raise
+            except Exception as exc:
+                log.warning("Vision 7.0 event phase gate unavailable; item action withheld: %s", str(exc)[:160])
+                raise RuntimeError("Tactical Brain could not verify the event phase; stored-item action was withheld.")
         defensive_shield_path = bool(
             routine_label.strip().casefold() == "shield"
             and context.get("routine_key") == "shield"
