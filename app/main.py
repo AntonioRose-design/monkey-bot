@@ -267,8 +267,19 @@ def _set_auto_setup_job(job_id: str, **updates: Any) -> None:
         current = _AUTO_SETUP_JOBS.get(job_id)
         if current is None:
             return
+        log_message = updates.get("message")
+        log_stage = updates.get("stage", current.get("stage"))
+        log_progress = updates.get("progress", current.get("progress"))
         current.update(updates)
         current["updated_at"] = now()
+        if log_message:
+            logs = current.setdefault("logs", [])
+            entry = {"at": current["updated_at"], "stage": log_stage,
+                     "progress": log_progress, "message": str(log_message)[:700]}
+            if not logs or any(logs[-1].get(key) != entry.get(key)
+                               for key in ("stage", "progress", "message")):
+                logs.append(entry)
+                del logs[:-300]
 
 
 def _run_auto_setup_job(job_id: str, finalize: bool, api_token: str) -> None:
@@ -297,13 +308,14 @@ def _run_auto_setup_job(job_id: str, finalize: bool, api_token: str) -> None:
     except (ValueError, FileNotFoundError, TimeoutError, RuntimeError) as exc:
         _set_auto_setup_job(
             job_id, state="failed", stage="error", progress=100,
-            message=str(exc)[:700], error_type=type(exc).__name__,
+            message=str(exc)[:700], error=str(exc)[:700], error_type=type(exc).__name__,
         )
     except Exception as exc:
         logging.exception("Unexpected Monkey Emulator Auto-Setup failure")
         _set_auto_setup_job(
             job_id, state="failed", stage="error", progress=100,
             message="Unexpected setup failure. See the local MonkeyBot logs for details.",
+            error=f"{type(exc).__name__}: {str(exc)[:500]}",
             error_type=type(exc).__name__,
         )
 app.include_router(automation_router)
@@ -1063,7 +1075,10 @@ def discover_instances():
 @app.get('/api/monkey-emulator/status')
 def monkey_emulator_status():
     """Return read-only Monkey Emulator prerequisites and fail-closed runtime readiness."""
-    return probe_monkey_emulator()
+    status = probe_monkey_emulator()
+    with _AUTO_SETUP_LOCK:
+        status["auto_setup_jobs"] = [dict(job) for job in list(_AUTO_SETUP_JOBS.values())[-12:]]
+    return status
 
 
 def _monkey_emulator_cli(command: str, *args: str, timeout: int = 180) -> dict[str, Any]:
@@ -1538,12 +1553,25 @@ def monkey_emulator_auto_provision_all(payload: dict[str, Any], background_tasks
         _AUTO_SETUP_JOBS[job_id] = {
             "job_id": job_id, "state": "queued", "stage": "queued",
             "progress": 0, "message": "Auto-Setup queued on the local MonkeyBot host.",
-            "created_at": now(), "updated_at": now(),
+            "logs": [], "error": None, "created_at": now(), "updated_at": now(),
         }
         # Bound in-memory job history; current requests are never evicted.
         for stale_id in list(_AUTO_SETUP_JOBS)[:-24]:
             _AUTO_SETUP_JOBS.pop(stale_id, None)
-    background_tasks.add_task(_run_auto_setup_job, job_id, finalize, desktop_token)
+    # Start a dedicated host worker now. Starlette background tasks are
+    # response-scoped and can appear stuck in queued state behind slow response
+    # work; provisioning is a long-running host job with its own status record.
+    worker = threading.Thread(
+        target=_run_auto_setup_job,
+        args=(job_id, finalize, desktop_token),
+        name=f"monkey-auto-setup-{job_id[:8]}", daemon=True,
+    )
+    try:
+        worker.start()
+    except Exception as exc:
+        _set_auto_setup_job(job_id, state="failed", stage="error", progress=100,
+                             message=f"Could not start Auto-Setup worker: {type(exc).__name__}.",
+                             error=str(exc)[:700], error_type=type(exc).__name__)
     return {"job_id": job_id, "state": "queued", "stage": "queued", "progress": 0}
 
 
@@ -1556,6 +1584,12 @@ def monkey_emulator_auto_provision_progress(job_id: str):
     if not snapshot:
         raise HTTPException(404, "Auto-Setup job was not found or has expired.")
     return snapshot
+
+
+@app.get('/api/monkey-emulator/jobs/{job_id}')
+def monkey_emulator_job_progress(job_id: str):
+    """Compatibility job resource for clients that poll the generic jobs URL."""
+    return monkey_emulator_auto_provision_progress(job_id)
 
 
 @app.post('/api/monkey-emulator/install-qemu')

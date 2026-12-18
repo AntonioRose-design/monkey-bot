@@ -50,6 +50,7 @@ main{max-width:1700px;margin:0 auto;padding:24px}.hero{display:grid;grid-templat
 .glass-dialog-input input{width:100%;min-height:42px;background:#090e19;border:1px solid #414665;border-radius:9px;padding:10px 12px;color:#f8fafc}
 .glass-dialog-actions{display:flex;justify-content:flex-end;gap:8px;padding:0 19px 17px}
 .glass-dialog-actions .glass-primary{background:linear-gradient(110deg,#7c3aed,#0e7490);border-color:#8b5cf6;color:white}
+.setup-live{position:fixed;inset:0;z-index:31000;display:none;place-items:center;padding:18px;background:rgba(2,5,10,.82);backdrop-filter:blur(16px)}.setup-live.is-open{display:grid}.setup-live-card{width:min(680px,100%);max-height:min(86vh,780px);overflow:hidden;border:1px solid rgba(139,92,246,.54);border-radius:20px;background:linear-gradient(145deg,rgba(25,25,48,.98),rgba(7,11,19,.99));box-shadow:0 32px 110px #000d,0 0 60px rgba(6,182,212,.12)}.setup-live-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:20px 22px;border-bottom:1px solid rgba(148,163,184,.16)}.setup-live-head small{color:#67e8f9;font-size:9px;font-weight:900;letter-spacing:.18em}.setup-live-head h2{margin:4px 0 0;font-size:19px}.setup-live-head button{background:transparent;font-size:20px}.setup-live-body{padding:18px 22px}.setup-live-summary{display:flex;justify-content:space-between;gap:12px;color:#cbd5e1;font-size:11px}.setup-live-summary b{color:#a5f3fc;font-variant-numeric:tabular-nums}.setup-live-track{height:9px;margin:10px 0 17px;border-radius:9px;background:#25243b;overflow:hidden}.setup-live-track i{display:block;width:0;height:100%;border-radius:9px;background:linear-gradient(90deg,#8b5cf6,#06b6d4);box-shadow:0 0 16px #06b6d499;transition:width .3s}.setup-steps{display:grid;grid-template-columns:repeat(4,1fr);gap:7px;margin-bottom:14px}.setup-step{min-height:60px;padding:9px;border:1px solid rgba(148,163,184,.15);border-radius:10px;background:#0a0d18;color:#94a3b8;font-size:9px}.setup-step b{display:block;color:#c4b5fd;font-size:9px;margin-bottom:4px}.setup-step.is-active{border-color:#06b6d4;color:#dffbff;background:rgba(6,182,212,.1)}.setup-console{height:190px;overflow:auto;padding:11px 12px;border:1px solid rgba(148,163,184,.18);border-radius:11px;background:#05070d;color:#b8c7da;font:10px/1.7 "JetBrains Mono",Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}.setup-error{display:none;margin-top:12px;padding:11px 12px;border:1px solid rgba(251,113,133,.52);border-radius:10px;background:rgba(127,29,29,.22);color:#fecdd3;font-size:11px;white-space:pre-wrap}.setup-error.is-visible{display:block}.setup-live-foot{display:flex;justify-content:flex-end;padding:0 22px 18px}.setup-live[data-state="completed"] .setup-live-track i{background:linear-gradient(90deg,#34d399,#a3e635)}.setup-live[data-state="failed"] .setup-live-track i{background:#fb7185}
 @media(max-width:700px){.top{flex-wrap:wrap}.top-actions{flex-wrap:wrap;justify-content:flex-end}.runtime-control-strip{padding:8px 13px}.runtime-control-strip .runtime-kicker{width:100%}.runtime-control-strip button{flex:1}}
 
 
@@ -85,6 +86,7 @@ main{max-width:1700px;margin:0 auto;padding:24px}.hero{display:grid;grid-templat
   <button type="button" data-quick-action="switch-monkey-emulator"><b>Switch Universe · Monkey Emulator</b><small>Open the emulator manager</small></button>
  </div><div id="quickActionsStatus" class="notice" role="status">Local commands are ready.</div>
 </section></div>
+<div id="setupLive" class="setup-live" aria-hidden="true" data-state="queued"><section class="setup-live-card" role="dialog" aria-modal="true" aria-labelledby="setupLiveTitle"><header class="setup-live-head"><div><small>LIVE HOST PROVISIONING · QEMU / ANDROID / ANT LEGION</small><h2 id="setupLiveTitle">Preparing MonkeyEmu-01</h2></div><button type="button" id="setupLiveClose" aria-label="Hide progress">×</button></header><div class="setup-live-body"><div class="setup-live-summary"><span id="setupLiveStage">Connecting to local setup worker…</span><b id="setupLivePercent">0%</b></div><div class="setup-live-track"><i id="setupLiveBar"></i></div><div class="setup-steps"><div class="setup-step" data-step="1"><b>1 / 4 · QEMU</b>Host tools and WHPX</div><div class="setup-step" data-step="2"><b>2 / 4 · Android-x86</b>Official 9.0-r2 QCOW2</div><div class="setup-step" data-step="3"><b>3 / 4 · Ant Legion</b>Extract, transfer, verify</div><div class="setup-step" data-step="4"><b>4 / 4 · Boot window</b>MonkeyEmu-01 · 540×960</div></div><div id="setupLiveConsole" class="setup-console" role="log" aria-live="polite">Waiting for provisioning logs…</div><div id="setupLiveError" class="setup-error" role="alert"></div></div><footer class="setup-live-foot"><button type="button" id="setupLiveDone" hidden>Close</button></footer></section></div>
 <div id="glassDialog" class="glass-dialog-overlay" aria-hidden="true">
  <section class="glass-dialog-panel" role="dialog" aria-modal="true" aria-labelledby="glassDialogTitle">
   <header class="glass-dialog-head"><div><small>OBSIDIAN GLASS · MONKEY MULTIPLAYER</small><h2 id="glassDialogTitle">Confirm action</h2></div><button type="button" class="glass-dialog-close" id="glassDialogClose" aria-label="Close dialog">×</button></header>
@@ -131,8 +133,29 @@ main{max-width:1700px;margin:0 auto;padding:24px}.hero{display:grid;grid-templat
  const $=id=>document.getElementById(id);
  let token='',instances=[],hostInstances=[],groups=['Mains','New Farms','Events'],busy=false;let autoManageTimer=null;const selectedFleet=new Set();
  let lastRepairBundle=null;
+ let activeSetupJob='';
  const base=window.location.origin;
  function say(message,error){$('notice').textContent=message;$('notice').classList.toggle('error',!!error)}
+ function setupStage(snapshot){
+  const stage=String(snapshot.stage||'');
+  if(stage==='qemu')return {number:1,label:'Step 1 / 4 · Checking QEMU, qemu-img, and WHPX'};
+  if(['iso_download','install_android','verify_base','resume_install','base_present','installed_marker','android'].includes(stage))return {number:2,label:'Step 2 / 4 · Resolving Android-x86 9.0-r2 and building the QCOW2'};
+  if(['install_ant_legion','extract_ant_legion','ant_legion'].includes(stage))return {number:3,label:'Step 3 / 4 · Extracting / installing com.global.antgame'};
+  if(['verify_android_boot','heartbeat','complete','ready'].includes(stage))return {number:4,label:'Step 4 / 4 · Boot verification and MonkeyEmu-01 portrait window'};
+  return {number:0,label:snapshot.message||'Waiting for setup worker…'};
+ }
+ function renderSetupSnapshot(snapshot){
+  const modal=$('setupLive'),stage=setupStage(snapshot),progress=Math.max(0,Math.min(100,Number(snapshot.progress)||0));
+  modal.dataset.state=snapshot.state||'running';$('setupLivePercent').textContent=progress+'%';$('setupLiveBar').style.width=progress+'%';$('setupLiveStage').textContent=stage.label;
+  document.querySelectorAll('.setup-step').forEach(node=>node.classList.toggle('is-active',Number(node.dataset.step)===stage.number));
+  const logs=Array.isArray(snapshot.logs)?snapshot.logs:[];$('setupLiveConsole').textContent=logs.length?logs.map(line=>'['+(line.stage||'setup')+' · '+(Number(line.progress)||0)+'%] '+line.message).join('\n'):snapshot.message||'Waiting for provisioning logs…';
+  $('setupLiveConsole').scrollTop=$('setupLiveConsole').scrollHeight;
+  const failed=snapshot.state==='failed';$('setupLiveError').classList.toggle('is-visible',failed);$('setupLiveError').textContent=failed?(snapshot.error||snapshot.message||'Auto-Setup failed.'):'';
+  $('setupLiveTitle').textContent=failed?'Auto-Setup failed':snapshot.state==='completed'?'MonkeyEmu-01 is ready':snapshot.state==='needs_action'?'Setup needs one more step':'Preparing MonkeyEmu-01';
+  $('setupLiveDone').hidden=['queued','running'].includes(snapshot.state);
+ }
+ function showSetupLive(){const modal=$('setupLive');modal.classList.add('is-open');modal.setAttribute('aria-hidden','false')}
+ function hideSetupLive(){const modal=$('setupLive');modal.classList.remove('is-open');modal.setAttribute('aria-hidden','true')}
  function showGlassDialog(options){
   const settings=Object.assign({title:'Confirm action',message:'',input:false,value:'',placeholder:'',confirmLabel:'Continue',cancelLabel:'Cancel',showCancel:true},options||{});
   const overlay=$('glassDialog'),form=$('glassDialogForm'),field=$('glassDialogInput'),inputWrap=$('glassDialogInputWrap');
@@ -265,7 +288,7 @@ main{max-width:1700px;margin:0 auto;padding:24px}.hero{display:grid;grid-templat
  async function action(label,fn){
   if(busy)return;busy=true;say(label+'…');
   try{await fn();await refresh();say(label+' completed.')}
-  catch(error){say(error.message,true)}
+  catch(error){say(error.message,true);if($('setupLive')?.classList.contains('is-open'))renderSetupSnapshot({state:'failed',stage:'error',progress:100,error:error.message,message:error.message,logs:[]})}
   finally{busy=false}
  }
  
@@ -375,10 +398,12 @@ $('refresh').addEventListener('click',()=>action('Refreshing fleet',refresh));
  $('routineAudit').addEventListener('click',async()=>{
   const target=selectedManaged()[0]||instances.find(item=>item.running);
   if(!target){say('Select or start a managed nest before running the audit.',true);return}
+  document.dispatchEvent(new CustomEvent('monkeybot:vision:start'));
   const executeLive=!!target.running;
   action(executeLive?'Running live safe-routine audit':'Running read-only routine audit',async()=>{
    const result=await request('api/routines/self-test',{instance_id:String(target.id),routine_key:'daily_login_rewards',execute_live:executeLive});
    const rows=result.scorecard||[];lastRepairBundle=rows.filter(row=>row.status==='FAILED').map(row=>row.repair_bundle).filter(Boolean);
+   document.dispatchEvent(new CustomEvent(rows.some(row=>row.status==='FAILED')?'monkeybot:routine:failed':'monkeybot:routine:pass'));
    const score=rows.map(row=>row.status+' · '+row.step+' · '+row.evidence).join('\n');
    await showGlassDialog({title:'Routine Health Scorecard',message:score||'No audit steps returned.',input:false,confirmLabel:'Close',showCancel:false});
   });
@@ -412,24 +437,23 @@ $('refresh').addEventListener('click',()=>action('Refreshing fleet',refresh));
  $('create').addEventListener('click',async()=>{const name=await showGlassDialog({title:'Create Ant Legion nest',message:'Choose a unique name for this managed Android guest.',input:true,placeholder:'Nest name',confirmLabel:'Create nest'});if(!name)return;const used=new Set(instances.map(x=>Number(x.adb_port)).filter(Number.isFinite));let port=5555;while(used.has(port)&&port<65535)port++;action('Creating '+name.trim(),()=>request('api/monkey-emulator/create',{name:name.trim(),adb_port:port,display:'auto'}))});
  $('newGroup').addEventListener('click',async()=>{const name=await showGlassDialog({title:'Create instance group',message:'Give this group a clear name for organizing your nests.',input:true,placeholder:'Group name',confirmLabel:'Create group'});if(name)action('Creating group',()=>request('api/monkey-emulator/groups',{name:name.trim()}))});
  $('extract').addEventListener('click',()=>action('Extracting Ant Legion from local ADB',()=>request('api/monkey-emulator/extract-local-apk',{install:true})));
- $('autoSetup').addEventListener('click',()=>action('Running automatic host and Android setup',async()=>{
+ $('setupLiveClose').addEventListener('click',hideSetupLive);$('setupLiveDone').addEventListener('click',hideSetupLive);
+ $('autoSetup').addEventListener('click',()=>{showSetupLive();action('Running automatic host and Android setup',async()=>{
   const finalize=$('autoSetup').dataset.finalize==='true';
+  $('setupLiveConsole').textContent='[queue · 0%] Starting the local provisioning worker…';
   const started=await request('api/monkey-emulator/auto-provision-all',{finalize});
   let result=started;
   if(started.job_id){
+   activeSetupJob=started.job_id;
    let snapshot=started,polls=0;
    while(['queued','running'].includes(snapshot.state)&&polls<7200){
-    await new Promise(resolve=>window.setTimeout(resolve,1000));
-    snapshot=await raw('api/monkey-emulator/auto-provision-all/'+encodeURIComponent(started.job_id));
-    polls++;
-    const stage=({qemu:'Step 1 / 4 · QEMU host tools',
-     android:'Step 2 / 4 · Android image, guest and Ant Legion',
-     heartbeat:'Step 4 / 4 · Host and Android heartbeat services',
-     complete:'Runtime verification complete'})[snapshot.stage]||'Auto-Setup';
-    say((Number(snapshot.progress)||0)+'% · '+stage+' — '+(snapshot.message||'Working…'));
+    renderSetupSnapshot(snapshot);
+    await new Promise(resolve=>window.setTimeout(resolve,1500));
+    snapshot=await raw('api/monkey-emulator/jobs/'+encodeURIComponent(started.job_id));polls++;
    }
-   if(['queued','running'].includes(snapshot.state))throw new Error('Setup is still running on the host; refresh the fleet before retrying.');
-   if(snapshot.state==='failed')throw new Error(snapshot.message||'Auto-Setup failed.');
+   if(['queued','running'].includes(snapshot.state))throw new Error('Setup is still running on the host; its live progress job remains available.');
+   renderSetupSnapshot(snapshot);
+   if(snapshot.state==='failed')throw new Error(snapshot.error||snapshot.message||'Auto-Setup failed.');
    result=snapshot.result||snapshot;
   }
   if(result.requires_interactive_install){
@@ -445,7 +469,10 @@ $('refresh').addEventListener('click',()=>action('Refreshing fleet',refresh));
   const heartbeatWarning=result.host_heartbeat?.reason||result.android_runtime_agent?.reason||'';
   if(result.stage==='ready'&&result.runtime_verified&&result.instance_id){
    try{
+    $('setupLiveStage').textContent='Step 4 / 4 · Opening MonkeyEmu-01 at 540×960…';
+    $('setupLiveConsole').textContent+='\n[launch · 100%] Runtime verified; opening the native portrait player.';
     await request('api/monkey-emulator/open-player',{instance_id:result.instance_id});
+    renderSetupSnapshot({state:'completed',stage:'complete',progress:100,message:'MonkeyEmu-01 verified and portrait player launched.',logs:[...(Array.isArray(result.logs)?result.logs:[]),{stage:'launch',progress:100,message:'MonkeyEmu-01 opened in its native 540 × 960 portrait window.'}]});
     if(heartbeatWarning)say('MonkeyEmu-01 verified and portrait player launched. Heartbeat setup warning: '+heartbeatWarning,true);
     else if(result.host_heartbeat?.registered&&result.host_heartbeat?.service_registered&&result.android_runtime_agent?.success)say('MonkeyEmu-01 verified. Native portrait player launched; Host Heartbeat and Android Runtime Watchdog are enrolled as OS background services.');
     else say('MonkeyEmu-01 verified. Native 540 × 960 portrait player launched.');
@@ -456,7 +483,7 @@ $('refresh').addEventListener('click',()=>action('Refreshing fleet',refresh));
    say('Emulator setup completed with a heartbeat service warning: '+heartbeatWarning,true);
   }else if(result.message)say(result.message);
   return result;
- }));
+ });});
  $('universe').addEventListener('click',()=>window.open('https://accountmaster.pages.dev','_blank','noopener,noreferrer'));
  $('search').addEventListener('input',render);$('group').addEventListener('change',render);$('sort').addEventListener('change',render);
  $('list').addEventListener('click',event=>{
@@ -516,5 +543,6 @@ $('refresh').addEventListener('click',()=>action('Refreshing fleet',refresh));
  }).catch(error=>{say(error.message,true);$('connection').textContent='NOT CONNECTED';$('dot').style.background='var(--bad)'});
 })();
 </script>
+<script src="/static/companion.js" defer></script>
 </body>
 </html>

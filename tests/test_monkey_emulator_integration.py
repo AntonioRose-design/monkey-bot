@@ -1,6 +1,7 @@
 import os
 import asyncio
 import subprocess
+import threading
 import unittest
 from unittest.mock import patch
 from types import SimpleNamespace
@@ -89,17 +90,49 @@ class MonkeyEmulatorProbeTests(unittest.TestCase):
         staged = {"stage": "android_installer_open", "requires_interactive_install": True}
         tasks = BackgroundTasks()
         request = SimpleNamespace(headers={"authorization": "Bearer desktop-session"})
-        with patch("app.main.monkey_emulator_manager.auto_provision_all", return_value=staged) as run:
+        finished = threading.Event()
+        def setup(**kwargs):
+            try:
+                kwargs["progress_callback"]("qemu", 8, "QEMU is present.")
+                return staged
+            finally:
+                finished.set()
+        with patch("app.main.monkey_emulator_manager.auto_provision_all", side_effect=setup) as run:
             response = monkey_emulator_auto_provision_all({"finalize": False}, tasks, request)
             self.assertEqual(response["state"], "queued")
-            asyncio.run(tasks())
+            self.assertTrue(finished.wait(2), "host provisioning worker did not start promptly")
         from app import main
         job = main._AUTO_SETUP_JOBS[response["job_id"]]
         self.assertEqual(job["state"], "needs_action")
+        self.assertTrue(any(entry["message"] == "QEMU is present." for entry in job["logs"]))
+        self.assertIsNone(job["error"])
         self.assertTrue(job["result"]["requires_interactive_install"])
         self.assertEqual(run.call_args.kwargs["finalize"], False)
         self.assertEqual(run.call_args.kwargs["api_token"], "desktop-session")
         self.assertTrue(callable(run.call_args.kwargs["progress_callback"]))
+
+    def test_generic_job_route_reads_live_auto_setup_snapshot(self):
+        from app import main
+        job_id = "test-auto-setup-job"
+        main._AUTO_SETUP_JOBS[job_id] = {
+            "job_id": job_id, "state": "running", "stage": "iso_download",
+            "progress": 17, "message": "Downloading ISO", "logs": [], "error": None,
+        }
+        snapshot = main.monkey_emulator_job_progress(job_id)
+        self.assertEqual(snapshot["stage"], "iso_download")
+        self.assertEqual(snapshot["progress"], 17)
+
+    def test_status_includes_recent_auto_setup_jobs(self):
+        from app import main
+        main._AUTO_SETUP_JOBS["status-job"] = {
+            "job_id": "status-job", "state": "running", "stage": "qemu",
+            "progress": 8, "logs": [{"stage": "qemu", "progress": 8, "message": "QEMU check"}],
+            "error": None,
+        }
+        with patch("app.main.probe_monkey_emulator", return_value={"qemu_available": True}):
+            response = main.monkey_emulator_status()
+        self.assertEqual(response["auto_setup_jobs"][-1]["job_id"], "status-job")
+        self.assertEqual(response["auto_setup_jobs"][-1]["logs"][0]["message"], "QEMU check")
 
     def test_auto_provision_route_rejects_non_boolean_finalize_flag(self):
         from fastapi import HTTPException
