@@ -191,9 +191,9 @@ class ResourceGuardian:
         is_nest_overview = scene in {"nest_overview", "left_drawer_open"} or (
             scene == "unknown" and legacy_state == "nest_hud"
         )
-        # The DirectADBExecutor applies a 25px target-local hazard check and a
-        # centered purchase-modal check before issuing the tap. Remote Nest HUD
-        # balance/event copy must not be concatenated into this action context.
+        # The DirectADBExecutor checks the selected button and attached price
+        # tags before tapping. Remote Nest HUD and modal heading/body copy must
+        # not be mistaken for the selected control's own spend label.
         is_reward_modal = scene in {"modal_dialog", "monetization_overlay", "system_dialog"}
         context = action if is_nest_overview else f"{action} {screen_text}"
         # On a modal, purchase headers and reward descriptions are not button
