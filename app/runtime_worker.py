@@ -775,6 +775,47 @@ class DirectADBExecutor:
                     f"Screen={analysis.get('screen_state')} ({analysis.get('screen_confidence')}); "
                     "no tap was issued.",
                 )
+            # Vision 7.0 asks the configured VLM only after two distinct live
+            # inspections for this active goal produced no actionable OCR/template target.
+            if labels and not inspection.get("_vision7_fallback_checked"):
+                inspection["_vision7_fallback_checked"] = True
+                image = inspection.get("image")
+                if image is not None:
+                    try:
+                        from io import BytesIO
+                        from .vlm_fallback import maybe_solve
+                        from .vision_verifier import classify_screen_state
+                        frame = BytesIO()
+                        image.convert("RGB").resize((540, 960)).save(frame, format="PNG")
+                        png = frame.getvalue()
+                        nearby = [str(item.get("label") or "") for item in inspection.get("regions", [])]
+                        fallback = maybe_solve(
+                            str(instance_id or ""), png, classify_screen_state(inspection),
+                            " / ".join(str(x) for x in labels), nearby,
+                            actionable_control_found=False,
+                        )
+                        if fallback.get("status") == "candidate":
+                            selector = fallback["selector"]
+                            sx, sy = image.width / 540.0, image.height / 960.0
+                            width, height = max(12, int(40 * sx)), max(12, int(30 * sy))
+                            x, y = int(selector["x"] * sx), int(selector["y"] * sy)
+                            return {
+                                "label": selector["target_label"],
+                                "left": max(0, x - width // 2),
+                                "top": max(0, y - height // 2),
+                                "width": width, "height": height,
+                                "confidence": 100, "template_score": 0.85,
+                                "_vision7": True, "_vision7_screen_hash": fallback["screen_hash"],
+                                "_vision7_goal": " / ".join(str(x) for x in labels),
+                                "_vision7_selector": selector,
+                            }
+                        if fallback.get("status") in {"skipped", "rejected", "error"}:
+                            record_execution_log(
+                                str(instance_id or ""), "Vision Intelligence 7.0", "WARN",
+                                "VLM fallback " + str(fallback.get("status")) + ": " + str(fallback.get("reason") or "no safe candidate"),
+                            )
+                    except Exception as exc:
+                        log.warning("Vision 7.0 VLM fallback skipped: %s", str(exc)[:240])
             return None
         for item in choices:
             item["_vision_v4_match"] = self.vision_intelligence_v4.choose_match_method(
@@ -1738,6 +1779,27 @@ class DirectADBExecutor:
                 expected_v4_scene, str(after_v4.get("scene") or "unknown"),
                 source_scene, float(after_v4.get("confidence") or 0),
             )
+        if (
+            region.get("_vision7")
+            and v4_transition.get("matched")
+            and not v4_transition.get("uncertain")
+        ):
+            try:
+                from .vlm_fallback import cache_verified_selector
+                with connect() as db:
+                    active_rows = db.execute(
+                        "SELECT id FROM android_instances WHERE status='online'"
+                    ).fetchall()
+                active_ids = [str(row["id"]) for row in active_rows]
+                cache_verified_selector(
+                    str(region.get("_vision7_screen_hash") or ""),
+                    str(region.get("_vision7_goal") or routine_label),
+                    dict(region.get("_vision7_selector") or {}),
+                    post_tap_verified=True,
+                    active_instance_ids=active_ids,
+                )
+            except Exception as exc:
+                log.warning("Vision 7.0 verified selector cache skipped: %s", str(exc)[:200])
         if v4_transition.get("unexpected"):
             self.vision_intelligence_v4.record_tap_outcome(
                 SCENE_NODE.get(source_scene, "unknown"), region,
