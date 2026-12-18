@@ -31,12 +31,14 @@ def validate_vlm_result(payload: Any, nearby_labels: list[str]) -> tuple[dict[st
     except (TypeError, ValueError, OverflowError):
         return None, "invalid_coordinates_or_confidence"
     label = str(payload.get("target_label") or "").strip()
+    reason = str(payload.get("reason") or "").strip()
     if confidence < 0.80: return None, "confidence_below_0.80"
     if payload.get("is_safe") is not True: return None, "provider_marked_unsafe"
     blocked = blocked_context([label, *nearby_labels])
     if blocked: return None, "blocked_context:" + blocked
-    if not label or not (0 <= x < 540 and 0 <= y < 960): return None, "target_outside_540x960_frame"
-    return {**payload, "target_label": label, "x": x, "y": y, "confidence": confidence}, "accepted"
+    if not label or not reason: return None, "missing_target_label_or_reason"
+    if not (0 <= x < 540 and 0 <= y < 960): return None, "target_outside_540x960_frame"
+    return {**payload, "target_label": label, "reason": reason, "x": x, "y": y, "confidence": confidence}, "accepted"
 
 def _call_provider(png: bytes, screen: str, goal: str) -> dict[str, Any]:
     key = os.getenv("VISION7_VLM_API_KEY") or os.getenv("OPENAI_API_KEY")
