@@ -1741,7 +1741,6 @@ class FarmPresetCreate(BaseModel):
 
 
 @app.get('/api/presets')
-@app.get('/api/routines/presets')
 def list_farm_presets():
     """Return persisted user-created farm presets for MultiPlayer assignment."""
     with connect() as db:
@@ -1771,7 +1770,6 @@ def list_farm_presets():
 
 
 @app.post('/api/presets', status_code=status.HTTP_201_CREATED)
-@app.post('/api/routines/presets', status_code=status.HTTP_201_CREATED)
 def create_farm_preset(payload: FarmPresetCreate):
     """Persist a named farm preset; assignment never starts or executes a routine."""
     preset_id = payload.preset_id.strip()
@@ -1795,7 +1793,7 @@ def create_farm_preset(payload: FarmPresetCreate):
             'created_at': timestamp, 'updated_at': timestamp}
 
 
-@app.post('/api/instances/{instance_id}/preset')
+@app.post('/api/instances/{instance_id}/farm-preset')
 def assign_instance_farm_preset(instance_id: str, payload: dict[str, Any]):
     """Persist a preset assignment for an existing Android/Monkey Emulator instance."""
     preset_id = str(payload.get('preset_id') or '').strip()
