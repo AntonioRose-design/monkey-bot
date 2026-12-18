@@ -82,6 +82,17 @@ except ImportError as exc:
     logging.getLogger(__name__).warning("Vision verifier unavailable: %s", exc)
     vision_verifier_router = None
 
+try:
+    from .vision_intelligence_v7 import router as vision_intelligence_v7_router
+    from .vlm_fallback import router as vlm_fallback_router
+    from .tactical_brain import router as tactical_brain_router
+    from .threat_guard import router as threat_guard_router
+    from .event_mapper import router as event_mapper_router
+except ImportError as exc:
+    logging.getLogger(__name__).warning("Vision Intelligence 7.0 unavailable: %s", exc)
+    vision_intelligence_v7_router = vlm_fallback_router = tactical_brain_router = None
+    threat_guard_router = event_mapper_router = None
+
 
 _STARTUP_DISCOVERY_ATTEMPTED = False
 _FRAME_CAPTURE_TIMES: dict[str, float] = {}
@@ -332,6 +343,11 @@ for _optional_router in (
     vision_intelligence_v4_router,
     vision_intelligence_v5_router,
     vision_verifier_router,
+    vision_intelligence_v7_router,
+    vlm_fallback_router,
+    tactical_brain_router,
+    threat_guard_router,
+    event_mapper_router,
 ):
     if _optional_router is not None:
         app.include_router(_optional_router)
