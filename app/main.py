@@ -441,6 +441,11 @@ async def require_api_token(request: Request, call_next):
         bearer = supplied[7:].strip() if supplied.lower().startswith('bearer ') else ''
         if not bearer:
             bearer = request.cookies.get('monkeybot_session', '')
+        # Browser <img> elements cannot attach Authorization headers. Permit the
+        # same session token as a query parameter only for the two read-only PNG
+        # delivery routes; all other API routes remain header/cookie authenticated.
+        if not bearer and request.url.path in {'/api/harvest/image', '/api/harvester/media/' + request.path_params.get('kind', '') + '/' + request.path_params.get('filename', '')}:
+            bearer = request.query_params.get('token', '')
         if not is_authorized_bearer(bearer, configured_token):
             if not configured_token and not os.getenv('MONKEY_BOT_SESSION_SECRET') and not os.getenv('MONKEY_BOT_BETA_ACCESS_KEY') and not os.getenv('DISCORD_CLIENT_SECRET'):
                 return JSONResponse(
@@ -2600,7 +2605,10 @@ def get_harvest_image(path: str):
     image_path = harvester.image_path(path)
     if image_path is None:
         raise HTTPException(404, 'Harvested image was not found.')
-    return FileResponse(image_path, media_type='image/png', filename=image_path.name)
+    return FileResponse(
+        image_path, media_type='image/png', filename=image_path.name,
+        headers={'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff'},
+    )
 
 
 @app.post('/api/harvester/cleanup')
@@ -2614,7 +2622,10 @@ def get_harvester_media(kind: str, filename: str):
     path = harvester.media_path(kind, filename)
     if path is None:
         raise HTTPException(404, 'Harvested image was not found.')
-    return FileResponse(path, media_type='image/png', filename=path.name)
+    return FileResponse(
+        path, media_type='image/png', filename=path.name,
+        headers={'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff'},
+    )
 
 
 class InstanceStatusUpdate(BaseModel):
