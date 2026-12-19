@@ -14,6 +14,7 @@ from app.routines.base import BaseRoutineStateMachine, UnsafeTapError
 from app.ldconsole_supervisor import LDConsoleSupervisor, parse_list2, parse_runninglist
 from app.discord_bridge import DiscordBridge
 from app.yolo_detector import YoloHudDetector, CLASSES
+from tools.train_hud_detector import _auto_label_sidecar, export_dataset
 
 
 class RoutineBaseTests(unittest.TestCase):
@@ -87,6 +88,33 @@ class DiscordTests(unittest.TestCase):
         bridge=DiscordBridge(webhook_url="",bot_token="")
         self.assertFalse(bridge.configured)
         self.assertEqual(asyncio.run(bridge.send_alert("x","y")),{"sent":False,"reason":"not_configured"})
+
+
+class YoloAutoCaptureExportTests(unittest.TestCase):
+    def test_auto_capture_sidecar_generates_yolo_labels_and_dataset(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "screens"
+            output = Path(temp) / "dataset"
+            root.mkdir()
+            image = root / "capture.png"
+            Image.new("RGB", (200, 400)).save(image)
+            metadata = {
+                "width": 200, "height": 400,
+                "buttons": [{
+                    "label": "Claim All", "confidence": 95,
+                    "bounds": {"left": 50, "top": 100, "width": 40, "height": 20},
+                }],
+            }
+            image.with_suffix(".json").write_text(json.dumps(metadata), encoding="utf-8")
+            label = _auto_label_sidecar(image)
+            self.assertTrue(label.startswith("2 "))
+            train_count, val_count = export_dataset(
+                root, output, auto_label_sidecars=True,
+            )
+            self.assertEqual(train_count + val_count, 1)
+            exported = list((output / "labels").rglob("*.txt"))
+            self.assertEqual(len(exported), 1)
+            self.assertTrue(exported[0].read_text().startswith("2 "))
 
 
 class YoloTests(unittest.TestCase):
