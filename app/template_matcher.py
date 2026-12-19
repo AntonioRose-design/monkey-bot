@@ -10,6 +10,39 @@ from PIL import Image
 
 TEMPLATE_DIR = Path(__file__).resolve().parent.parent / "assets" / "templates"
 
+# Process-wide cache for immutable OpenCV template pyramids. The file mtime
+# invalidates the entry when a verified crop is refreshed during a run.
+_TEMPLATE_PYRAMID_CACHE: dict[tuple[str, int, tuple[float, ...]], tuple[np.ndarray, ...]] = {}
+_TEMPLATE_CACHE_LOCK = __import__("threading").RLock()
+
+
+def _cached_template_pyramid(path: Path, scales: Sequence[float]) -> tuple[np.ndarray, ...] | None:
+    try:
+        stat = path.stat()
+        scale_key = tuple(float(scale) for scale in scales)
+        key = (str(path.resolve()), stat.st_mtime_ns, scale_key)
+        with _TEMPLATE_CACHE_LOCK:
+            cached = _TEMPLATE_PYRAMID_CACHE.get(key)
+            if cached is not None:
+                return cached
+            template = cv2.imread(str(path), cv2.IMREAD_COLOR)
+            if template is None or template.size == 0:
+                return None
+            gray = cv2.cvtColor(template, cv2.COLOR_BGR2GRAY)
+            if float(gray.std()) < 2.0:
+                return None
+            pyramid = tuple(
+                cv2.resize(gray, (round(gray.shape[1] * scale), round(gray.shape[0] * scale)),
+                           interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_CUBIC)
+                for scale in scale_key
+                if round(gray.shape[1] * scale) >= 12 and round(gray.shape[0] * scale) >= 12
+            )
+            _TEMPLATE_PYRAMID_CACHE.clear()
+            _TEMPLATE_PYRAMID_CACHE[key] = pyramid
+            return pyramid
+    except (OSError, ValueError, TypeError):
+        return None
+
 
 @dataclass(frozen=True)
 class TemplateMatch:
@@ -69,21 +102,17 @@ def match_template_multiscale(
     x1, y1 = max(0, round(width*search_region_norm[0])), max(0, round(height*search_region_norm[1]))
     x2, y2 = min(width, round(width*search_region_norm[2])), min(height, round(height*search_region_norm[3]))
     roi = full[y1:y2, x1:x2]
-    template = cv2.imread(str(path), cv2.IMREAD_COLOR)
-    if roi.size == 0 or template is None or template.size == 0:
+    if roi.size == 0:
         return None
     roi_gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
-    tpl_gray = cv2.cvtColor(template, cv2.COLOR_BGR2GRAY)
-    # Constant/near-constant crops produce meaningless 1.0 CCOEFF scores.
-    if float(tpl_gray.std()) < 2.0:
+    pyramid = _cached_template_pyramid(path, scales)
+    if not pyramid:
         return None
     best = None
-    for scale in scales:
-        tw, th = round(tpl_gray.shape[1]*scale), round(tpl_gray.shape[0]*scale)
-        if tw < 12 or th < 12 or tw >= roi_gray.shape[1] or th >= roi_gray.shape[0]:
+    for resized in pyramid:
+        th, tw = resized.shape[:2]
+        if tw >= roi_gray.shape[1] or th >= roi_gray.shape[0]:
             continue
-        resized = cv2.resize(tpl_gray, (tw, th),
-                             interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_CUBIC)
         scores = cv2.matchTemplate(roi_gray, resized, cv2.TM_CCOEFF_NORMED)
         _, score, _, loc = cv2.minMaxLoc(scores)
         if score >= threshold and (best is None or score > best.score):
