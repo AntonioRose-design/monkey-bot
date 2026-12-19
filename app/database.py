@@ -282,6 +282,9 @@ def initialize_database(db_path: str | Path | None = None) -> None:
         ledger_columns = {row['name'] for row in connection.execute('PRAGMA table_info(nest_ledger)')}
         if 'vip_level' not in ledger_columns:
             connection.execute('ALTER TABLE nest_ledger ADD COLUMN vip_level INTEGER')
+        for column in ('deep_resources_json', 'speed_seconds_json'):
+            if column not in ledger_columns:
+                connection.execute(f"ALTER TABLE nest_ledger ADD COLUMN {column} TEXT NOT NULL DEFAULT '{{}}'")
         instance_columns = {row['name'] for row in connection.execute('PRAGMA table_info(android_instances)')}
         if 'characters_scanned_at' not in instance_columns:
             connection.execute('ALTER TABLE android_instances ADD COLUMN characters_scanned_at TEXT')
