@@ -121,14 +121,24 @@ def _center(item: dict[str, Any]) -> tuple[int, int] | None:
 
 def _candidate_pool(observation: dict[str, Any]) -> list[dict[str, Any]]:
     pool: list[dict[str, Any]] = []
-    for key, source in (
+    sources = [
         ("regions", "ocr"),
+        ("raw_ocr_regions", "ocr_word"),
         ("universal_action_buttons", "action_button"),
         ("universal_badges", "notification_badge"),
         ("landmark_candidates", "spatial_landmark"),
         ("vlm_candidates", "vlm"),
-    ):
-        for raw in observation.get(key, []) or []:
+    ]
+    vision = observation.get("vision_intelligence") or {}
+    vision_v4 = observation.get("vision_intelligence_v4") or {}
+    sources.extend((
+        (None, "vlm", vision.get("candidate_controls", [])),
+        (None, "vlm", vision_v4.get("candidate_controls", [])),
+    ))
+    for entry in sources:
+        key, source = entry[0], entry[1]
+        rows = entry[2] if len(entry) > 2 else observation.get(key, []) or []
+        for raw in rows or []:
             if not isinstance(raw, dict) or _center(raw) is None:
                 continue
             item = dict(raw)
