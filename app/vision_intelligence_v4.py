@@ -302,7 +302,7 @@ def classify_semantic_scene(
         add("modal_dialog", 0.82, "centered dialog layout with modal action text")
     if drawer_labels and (list_shape or zones["left"] >= 1):
         add("left_drawer_open", 0.72 + min(0.18, len(items) * 0.012), "drawer labels and list-like screen layout")
-    if re.search(r"\\bgift\\s+center\\b", normalized):
+    if re.search(r"\bgift\s+center\b", normalized):
         add("gift_center", 0.88, "Gift Center title/anchor OCR")
     if WORLD_MAP_RE.search(combined):
         add("world_map", 0.79 + (0.08 if zones["center"] >= 2 else 0.0), "world-map/search/coordinate OCR")
