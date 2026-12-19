@@ -75,4 +75,25 @@ class RapidOCRLearningTests(unittest.TestCase):
                 if old is None: os.environ.pop("MONKEY_BOT_DB",None)
                 else: os.environ["MONKEY_BOT_DB"]=old
 
+    def test_tesseract_path_is_used_when_rapidocr_is_unavailable(self):
+        from types import SimpleNamespace
+        from app import auto_harvester, screen_inspector
+        fake_module=SimpleNamespace(
+            Output=SimpleNamespace(DICT="dict"),
+            pytesseract=SimpleNamespace(tesseract_cmd=""),
+            image_to_data=lambda *a,**k: {
+                "text":["Claim"],"conf":["91"],"left":[20],"top":[30],
+                "width":[80],"height":[24],"block_num":[1],"par_num":[1],"line_num":[1]
+            }
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            harvester=AutoHarvester(Path(tmp))
+            with mock.patch.object(screen_inspector,"rapidocr_words",return_value=None), \
+                 mock.patch.dict("sys.modules",{"pytesseract":fake_module}), \
+                 mock.patch.object(harvester,"_tesseract_command",return_value="fake-tesseract"):
+                regions,text,status,words=harvester._ocr_scan(Image.new("RGB",(100,100),"white"),include_words=True)
+        self.assertEqual(status,"available")
+        self.assertEqual(text,"Claim")
+        self.assertEqual(words[0]["text"],"Claim")
+
 if __name__=="__main__": unittest.main()
