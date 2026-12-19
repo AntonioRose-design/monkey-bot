@@ -2005,9 +2005,10 @@ class DirectADBExecutor:
         after = self._capture_inspection(instance_id, adb_path, adb_serial)
         temporal = after.get("vision_intelligence_v3") or {}
         # Poll transitions in 0.25s increments instead of imposing a fixed 0.6–1.0s delay.
-        transition_deadline = time.monotonic() + 0.45
-        while temporal.get("temporal_state") == "Transitioning" and time.monotonic() < transition_deadline:
-            self._sleep(min(0.25, max(0.0, transition_deadline - time.monotonic())))
+        for _ in range(2):
+            if temporal.get("temporal_state") != "Transitioning":
+                break
+            self._sleep(0.25)
             after = self._capture_inspection(instance_id, adb_path, adb_serial)
             temporal = after.get("vision_intelligence_v3") or {}
         verification = self.vision_intelligence_v3.verify_post_tap(
