@@ -26,6 +26,9 @@ router = APIRouter(prefix="/api/vision-intelligence-v4", tags=["vision-intellige
 SCENES = (
     "nest_overview",
     "left_drawer_open",
+    "gift_center",
+    "popup_dialog",
+    "modal_open",
     "modal_dialog",
     "world_map",
     "combat_dispatch",
@@ -610,7 +613,7 @@ def _scene_compatibility(expected: str, actual: str, source: str) -> bool:
         # Opening/closing a nest-side drawer or entering a building details page
         # may move between these two recognized nest UI layouts without leaving
         # the current navigation context.
-        if {actual, source}.issubset({"nest_overview", "left_drawer_open"}):
+        if source in {"nest_overview", "nest_hud", "left_drawer_open"} and actual in {"nest_overview", "nest_hud", "left_drawer_open"}:
             return True
         # Gift Center can classify as a drawer or transient modal during animation.
         return source in {"nest_overview", "nest_hud"} and actual in {
@@ -809,7 +812,15 @@ class VisionIntelligenceV4:
         self, expected_scene: str, actual_scene: str, source_scene: str,
         actual_confidence: float,
     ) -> dict[str, Any]:
-        interruption = actual_scene in INTERRUPTION_SCENES
+        # A modal/drawer classification immediately after opening the nest Gift Center
+        # is an expected navigation surface, not a popup interruption. Monetization
+        # and reconnect overlays remain hard interruptions.
+        gift_center_transition = (
+            expected_scene == "same_scene"
+            and source_scene in {"nest_overview", "nest_hud"}
+            and actual_scene in {"modal_dialog", "popup_dialog", "modal_open", "gift_center", "left_drawer_open"}
+        )
+        interruption = actual_scene in INTERRUPTION_SCENES and not gift_center_transition
         matched = _scene_compatibility(expected_scene, actual_scene, source_scene)
         uncertain = actual_scene == "unknown" or float(actual_confidence) < 0.62
         # For an explicitly predicted destination, an unclassified frame is not
