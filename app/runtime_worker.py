@@ -655,9 +655,20 @@ def has_diamond_purchase_prompt(screen_text: str) -> bool:
 
 
 def _inspection_scene(inspection: dict) -> str:
-    """Return the semantic scene, with the legacy Nest HUD label as a safe fallback."""
+    """Return a semantic scene, normalizing a Gift Center drawer alias."""
     scene = str((inspection.get("vision_intelligence_v4") or {}).get("scene") or "unknown")
-    legacy_state = str((inspection.get("vision_intelligence") or {}).get("screen_state") or "")
+    legacy = inspection.get("vision_intelligence") or {}
+    legacy_state = str(legacy.get("screen_state") or "")
+    selected = (legacy.get("recognition_breakdown") or {}).get("selected_candidate") or {}
+    anchors = selected.get("matched_anchors") or []
+    anchor_text = " ".join(str(value) for value in anchors)
+    region_text = " ".join(
+        str(item.get("label") or "") for item in inspection.get("regions", [])
+        if isinstance(item, dict)
+    )
+    evidence = " ".join((str(inspection.get("text") or ""), anchor_text, region_text)).casefold()
+    if scene == "left_drawer_open" and re.search(r"\\bgift\\s+center\\b", evidence):
+        return "gift_center"
     if scene == "unknown" and legacy_state == "nest_hud":
         return "nest_overview"
     return scene
@@ -1866,8 +1877,8 @@ class DirectADBExecutor:
         source_v4 = inspection.get("vision_intelligence_v4") or {}
         # Keep transition prediction bound to Vision 4.0's actual scene state.
         # The legacy Nest fallback is for spend-scope decisions only.
-        source_scene = str(source_v4.get("scene") or "unknown")
-        screen_scene = _inspection_scene(inspection)
+        source_scene = _inspection_scene(inspection)
+        screen_scene = source_scene
         analysis = inspection.get("vision_intelligence")
         if not isinstance(analysis, dict):
             try:
@@ -2073,8 +2084,9 @@ class DirectADBExecutor:
             or after.get("fingerprint") != inspection.get("fingerprint")
         )
         after_v4 = after.get("vision_intelligence_v4") or {}
+        actual_v4_scene = _inspection_scene(after)
         v4_transition = self.vision_intelligence_v4.verify_transition(
-            expected_v4_scene, str(after_v4.get("scene") or "unknown"),
+            expected_v4_scene, actual_v4_scene,
             source_scene, float(after_v4.get("confidence") or 0),
         )
         if v4_transition.get("interruption"):
@@ -2083,8 +2095,9 @@ class DirectADBExecutor:
                 expected_scene=expected_v4_scene, taps=taps,
             )
             after_v4 = after.get("vision_intelligence_v4") or {}
+            actual_v4_scene = _inspection_scene(after)
             v4_transition = self.vision_intelligence_v4.verify_transition(
-                expected_v4_scene, str(after_v4.get("scene") or "unknown"),
+                expected_v4_scene, actual_v4_scene,
                 source_scene, float(after_v4.get("confidence") or 0),
             )
         if (
