@@ -5749,7 +5749,7 @@ class DirectADBExecutor:
                 )
             db.execute("UPDATE android_instances SET characters_scanned_at=?,updated_at=? WHERE id=?",
                        (scanned_at, scanned_at, instance_id))
-            saved.append({
+                saved.append({
                     "id": character_id, "instance_id": instance_id,
                     "nest_name": character_name, "character_name": character_name,
                     "game_state": game_state, "queen_level": card.get("queen_level"),
