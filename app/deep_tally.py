@@ -21,7 +21,7 @@ def _amount(text: str) -> int | None:
 
 def parse_tally_amount_rows(text: str) -> dict[str, dict[str, int | None]]:
     """Read per-item Quantity, Total Resources and Total Resource Box columns."""
-    source = str(text or "")
+    source = str(text or "").replace("\\n", "\n")
     result: dict[str, dict[str, int | None]] = {}
     for item in RESOURCE_ITEMS:
         match = re.search(rf"(?im)^\s*{re.escape(item)}\s+([^\n]+)", source)
