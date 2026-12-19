@@ -727,3 +727,19 @@ class RoutineHudSafetyRegressionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_daily_login_state_machine_delegates_to_dedicated_executor():
+    from app.runtime_worker import DailyLoginStateMachine
+
+    class Executor:
+        def _execute_daily_login_rewards(self, *args):
+            return {"verified": True, "state_flow": DailyLoginStateMachine.STATES}
+
+    result = DailyLoginStateMachine(Executor()).run(
+        {"id": "task"}, {"id": "instance"}, {}, None, "adb", "serial",
+    )
+    assert result["verified"] is True
+    assert result["state_flow"] == (
+        "nest_hud", "login_gift", "ant_growth_supply", "login_box", "complete",
+    )
