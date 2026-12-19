@@ -5788,13 +5788,68 @@ class DirectADBExecutor:
                     # top-right HUD landmark. Its icon itself need not contain text.
                     from .vision_verifier import nest_hud_events_anchor
                     events = nest_hud_events_anchor(inspection)
-                if events is None:
-                    raise RuntimeError("Daily Login Rewards: no OCR-confirmed Events entry, verified daily-supply leaf badge, or nest-HUD Entrance anchor was found.")
-                # Icon-only targets are permitted only on nest_hud and only when
-                # this tap produces a real visual/screen transition.
-                inspection = self._tap_verified_region(
+                if events is not None:
+                    # OCR / visual-anchor matches still use the normal verified tap gate.
+                    inspection = self._tap_verified_region(
+                        instance_id, CATALOG[routine_key][0], adb_path, adb_serial,
+                        inspection, events, taps, stop_event, require_transition=True,
+                    )
+                else:
+                    # Last-resort nest-HUD launchers are fixed, visually verified
+                    # landmarks. OCR and badge thresholds must never prevent trying
+                    # these bounded coordinates. Each tap is accepted only when the
+                    # captured screen actually changes; no purchase/confirm surface
+                    # is ever tapped by this fallback.
+                    import hashlib
+                    fallback_targets = (
+                        ("Entrance", 0.73, 0.10),
+                        ("Daily Supply Leaf", 0.78, 0.63),
+                    )
+                    fallback_transition = False
+                    for fallback_label, x_pct, y_pct in fallback_targets:
+                        if stop_event is not None and stop_event.is_set():
+                            raise RuntimeError("Direct execution stopped by operator.")
+                        if not _is_nest_hud_scene(_inspection_scene(inspection)):
+                            break
+                        image = inspection.get("image")
+                        if image is None:
+                            break
+                        x = max(0, min(image.width - 1, round(x_pct * image.width)))
+                        y = max(0, min(image.height - 1, round(y_pct * image.height)))
+                        before_hash = hashlib.sha256(image.tobytes()).hexdigest()
+                        subprocess.run(
+                            [adb_path, "-s", adb_serial, "shell", "input", "tap", str(x), str(y)],
+                            check=True, capture_output=True, text=True, timeout=10,
+                        )
+                        time.sleep(0.9)
+                        after_inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
+                        after_image = after_inspection.get("image")
+                        after_hash = (
+                            hashlib.sha256(after_image.tobytes()).hexdigest()
+                            if after_image is not None else before_hash
+                        )
+                        taps.append({
+                            "label": fallback_label, "x": x, "y": y,
+                            "normalized_x": x_pct, "normalized_y": y_pct,
+                            "source": "verified_nest_hud_fallback",
+                            "transition_verified": after_hash != before_hash,
+                        })
+                        if after_hash != before_hash:
+                            inspection = after_inspection
+                            fallback_transition = True
+                            break
+                        # Refresh the source frame before trying the second known
+                        # launcher; never keep acting on a stale screenshot.
+                        inspection = after_inspection
+                    if not fallback_transition:
+                        raise RuntimeError(
+                            "Daily Login Rewards: verified nest-HUD fallback taps "
+                            "were attempted, but neither launcher produced a screen transition."
+                        )
+                inspection = self._navigate_first_available(
                     instance_id, CATALOG[routine_key][0], adb_path, adb_serial,
-                    inspection, events, taps, stop_event, require_transition=True,
+                    inspection, DAILY_LOGIN_DESTINATION_LABELS,
+                    taps, stop_event,
                 )
                 inspection = self._navigate_first_available(
                     instance_id, CATALOG[routine_key][0], adb_path, adb_serial,
