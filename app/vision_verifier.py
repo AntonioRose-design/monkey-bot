@@ -218,7 +218,7 @@ def classify_screen_state(inspection: dict[str, Any]) -> str:
     scene = str(v4.get("scene") or "").casefold()
     verified_nest_hud = (
         str(legacy.get("screen_state") or "").casefold() in {"nest_hud", "main_nest", "nest_overview"}
-        and float(legacy.get("screen_confidence") or 0) >= 55
+        and float(legacy.get("screen_confidence") or 0) >= 0.55
     )
     scene_states = {
         "nest_overview": "Main Nest", "nest_hud": "Main Nest",
