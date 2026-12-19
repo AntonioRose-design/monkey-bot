@@ -1,7 +1,14 @@
 import unittest
+import tempfile
+import os
+from pathlib import Path
+from io import BytesIO
 from unittest import mock
 from PIL import Image
 from app.screen_inspector import normalize_rapidocr_result, frame_hash64
+from app.database import initialize_database
+from app.auto_harvester import AutoHarvester
+from app import template_matcher
 
 class RapidOCRLearningTests(unittest.TestCase):
     def test_polygon_normalization_and_sort(self):
@@ -25,5 +32,47 @@ class RapidOCRLearningTests(unittest.TestCase):
             screen_inspector._engine_error=None
             self.assertIsNone(screen_inspector._get_rapid_ocr())
             screen_inspector._engine_error=None
+
+    def test_frame_cache_reuses_ocr_and_invalidates_changed_pixels(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            harvester=AutoHarvester(Path(tmp))
+            calls=[]
+            def fake_ocr(image,include_words=False):
+                calls.append(1)
+                words=[{"text":"Gift","left":2,"top":3,"width":20,"height":10,"confidence":90}]
+                return [],"Gift","fake",words
+            harvester._ocr_scan=fake_ocr
+            def png(image):
+                out=BytesIO(); image.save(out,format="PNG"); return out.getvalue()
+            first=Image.new("RGB",(80,120),"black")
+            harvester.inspect_live_frame("slot-1",png(first))
+            harvester.inspect_live_frame("slot-1",png(first.copy()))
+            changed=first.copy(); changed.paste("white",(20,20,60,80))
+            harvester.inspect_live_frame("slot-1",png(changed))
+            self.assertEqual(len(calls),2)
+
+    def test_verified_anchor_crop_and_reinforcement_persist(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path=str(Path(tmp)/"anchors.sqlite")
+            old=os.environ.get("MONKEY_BOT_DB")
+            os.environ["MONKEY_BOT_DB"]=db_path
+            original_dir=template_matcher.TEMPLATE_DIR
+            try:
+                template_matcher.TEMPLATE_DIR=Path(tmp)/"templates"
+                initialize_database(db_path)
+                image=Image.new("RGB",(100,100),"black")
+                image.paste("white",(20,20,60,60))
+                path=template_matcher.save_template_crop(image,"nest_claim",(0.2,0.2,0.6,0.6))
+                self.assertTrue(path.is_file())
+                template_matcher.reinforce_learned_anchor("nest_hud","claim",0.4,0.4,verified=True)
+                template_matcher.reinforce_learned_anchor("nest_hud","claim",0.42,0.41,verified=True)
+                anchor=template_matcher.get_learned_anchor("nest_hud","claim")
+                self.assertEqual(anchor["success_count"],2)
+                self.assertEqual(anchor["fail_count"],0)
+                self.assertAlmostEqual(anchor["x_norm"],0.41)
+            finally:
+                template_matcher.TEMPLATE_DIR=original_dir
+                if old is None: os.environ.pop("MONKEY_BOT_DB",None)
+                else: os.environ["MONKEY_BOT_DB"]=old
 
 if __name__=="__main__": unittest.main()
