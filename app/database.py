@@ -270,6 +270,15 @@ def connect(db_path: str | Path | None = None) -> Iterator[sqlite3.Connection]:
 def initialize_database(db_path: str | Path | None = None) -> None:
     with connect(db_path) as connection:
         connection.executescript(SCHEMA)
+        connection.execute("""CREATE TABLE IF NOT EXISTS learned_anchors (
+            scene_key TEXT NOT NULL, target_key TEXT NOT NULL,
+            x_norm REAL NOT NULL CHECK(x_norm BETWEEN 0 AND 1),
+            y_norm REAL NOT NULL CHECK(y_norm BETWEEN 0 AND 1),
+            success_count INTEGER NOT NULL DEFAULT 0 CHECK(success_count >= 0),
+            fail_count INTEGER NOT NULL DEFAULT 0 CHECK(fail_count >= 0),
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY(scene_key,target_key)
+        )""")
         ledger_columns = {row['name'] for row in connection.execute('PRAGMA table_info(nest_ledger)')}
         if 'vip_level' not in ledger_columns:
             connection.execute('ALTER TABLE nest_ledger ADD COLUMN vip_level INTEGER')
