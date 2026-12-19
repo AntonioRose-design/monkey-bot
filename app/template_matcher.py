@@ -99,7 +99,7 @@ def find_ladybug_hud_icon(
 ) -> TemplateMatch | None:
     hit = match_template_multiscale(
         screen, "nest_hud_ladybug",
-        search_region_norm=(0.74, 0.22, 0.98, 0.48), threshold=0.74,
+        search_region_norm=(0.80, 0.10, 0.99, 0.26), threshold=0.74,
     )
     blocked = tuple(blocked_boxes)
     if hit is not None:
@@ -170,3 +170,86 @@ def button_is_gold_active(screen: Image.Image,
     hsv = cv2.cvtColor(roi,cv2.COLOR_BGR2HSV)
     gold = cv2.inRange(hsv,np.array([14,110,140]),np.array([34,255,255]))
     return cv2.countNonZero(gold) / float(roi.shape[0]*roi.shape[1]) >= .22
+
+def reinforce_learned_anchor(scene_key: str, target_key: str, x_norm: float,
+                             y_norm: float, *, verified: bool = True) -> None:
+    """Persist verified anchor reinforcement or a failed observation."""
+    from datetime import datetime, timezone
+    from .database import connect
+    now=datetime.now(timezone.utc).isoformat()
+    with connect() as db:
+        db.execute("""INSERT INTO learned_anchors
+            (scene_key,target_key,x_norm,y_norm,success_count,fail_count,updated_at)
+            VALUES(?,?,?,?,?,?,?)
+            ON CONFLICT(scene_key,target_key) DO UPDATE SET
+              x_norm=CASE WHEN excluded.success_count>0 THEN
+                (learned_anchors.x_norm*learned_anchors.success_count+excluded.x_norm)/
+                (learned_anchors.success_count+1) ELSE learned_anchors.x_norm END,
+              y_norm=CASE WHEN excluded.success_count>0 THEN
+                (learned_anchors.y_norm*learned_anchors.success_count+excluded.y_norm)/
+                (learned_anchors.success_count+1) ELSE learned_anchors.y_norm END,
+              success_count=learned_anchors.success_count+excluded.success_count,
+              fail_count=learned_anchors.fail_count+excluded.fail_count,
+              updated_at=excluded.updated_at""",
+            (str(scene_key),str(target_key),float(x_norm),float(y_norm),
+             1 if verified else 0,0 if verified else 1,now))
+
+def get_learned_anchor(scene_key: str, target_key: str) -> dict | None:
+    from .database import connect
+    with connect() as db:
+        row=db.execute("""SELECT scene_key,target_key,x_norm,y_norm,success_count,fail_count,updated_at
+            FROM learned_anchors WHERE scene_key=? AND target_key=?""",
+            (str(scene_key),str(target_key))).fetchone()
+    return dict(row) if row else None
+
+
+def record_learned_anchor_failure(scene_key: str, target_key: str) -> None:
+    """Record a failed live verification; three failures demote Tier 2."""
+    from datetime import datetime, timezone
+    from .database import connect
+    now = datetime.now(timezone.utc).isoformat()
+    with connect() as db:
+        db.execute("""UPDATE learned_anchors SET fail_count=fail_count+1, updated_at=?
+            WHERE scene_key=? AND target_key=?""", (now, str(scene_key), str(target_key)))
+
+
+def select_anchor_tier(screen: Image.Image, scene_key: str, target_key: str,
+                       live_regions: list[dict], *, min_ocr_confidence: float = 65.0) -> dict | None:
+    """Tier 1 template, Tier 2 learned coordinate corroborated by live OCR, Tier 3 live OCR."""
+    import re
+    safe_scene = re.sub(r"[^a-z0-9_]+", "_", str(scene_key).casefold()).strip("_") or "unknown"
+    safe_target = re.sub(r"[^a-z0-9_]+", "_", str(target_key).casefold()).strip("_") or "target"
+    template_name = f"{safe_scene}_{safe_target}"
+    hit = match_template_multiscale(screen, template_name, threshold=0.78)
+    if hit is not None:
+        candidate = hit.to_target_dict(target_key)
+        candidate["anchor_tier"] = 1
+        return candidate
+    learned = get_learned_anchor(safe_scene, safe_target)
+    if learned and int(learned.get("fail_count", 0)) < 3:
+        w, h = screen.size
+        px, py = float(learned["x_norm"]) * w, float(learned["y_norm"]) * h
+        corroborating = []
+        for region in live_regions or []:
+            try:
+                confidence = float(region.get("confidence") or 0)
+                cx = float(region.get("x_norm", (float(region.get("left", 0)) + float(region.get("width", 0))/2) / w))
+                cy = float(region.get("y_norm", (float(region.get("top", 0)) + float(region.get("height", 0))/2) / h))
+            except (TypeError, ValueError):
+                continue
+            label = str(region.get("label") or region.get("text") or "").casefold()
+            if confidence >= min_ocr_confidence and (safe_target.replace("_", " ") in label or label.replace(" ", "_") == safe_target):
+                if abs(cx*w-px) <= max(90, w*.12) and abs(cy*h-py) <= max(110, h*.12):
+                    corroborating.append(region)
+        if corroborating:
+            candidate = dict(max(corroborating, key=lambda r: float(r.get("confidence") or 0)))
+            candidate["anchor_tier"] = 2
+            candidate["learned_anchor"] = True
+            return candidate
+    # Tier 3 never invents a coordinate: it returns only a current-frame OCR/HSV region.
+    candidates = [r for r in (live_regions or []) if str(r.get("label") or r.get("text") or "").casefold() == str(target_key).casefold()]
+    if candidates:
+        candidate = dict(max(candidates, key=lambda r: float(r.get("confidence") or 0)))
+        candidate["anchor_tier"] = 3
+        return candidate
+    return None
