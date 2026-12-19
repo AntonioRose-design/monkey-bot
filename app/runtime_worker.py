@@ -2066,14 +2066,17 @@ class DirectADBExecutor:
             f"({safe_point.get('x_float'):.2f}, {safe_point.get('y_float'):.2f}); "
             f"method={method_choice.get('method')}, expected scene={expected_v4_scene}.",
         )
-        self._sleep(0.35)
+        daily_login_fast_path = routine_label.strip().casefold() == "daily login rewards"
+        self._sleep(0.40 if daily_login_fast_path else 0.35)
         after = self._capture_inspection(instance_id, adb_path, adb_serial)
         temporal = after.get("vision_intelligence_v3") or {}
-        # Poll transitions in 0.25s increments instead of imposing a fixed 0.6–1.0s delay.
-        for _ in range(2):
+        # Daily Login uses one bounded follow-up only; other routines retain
+        # the existing two-poll transition verification behavior.
+        poll_count = 1 if daily_login_fast_path else 2
+        for _ in range(poll_count):
             if temporal.get("temporal_state") != "Transitioning":
                 break
-            self._sleep(0.25)
+            self._sleep(0.35 if daily_login_fast_path else 0.25)
             after = self._capture_inspection(instance_id, adb_path, adb_serial)
             temporal = after.get("vision_intelligence_v3") or {}
         verification = self.vision_intelligence_v3.verify_post_tap(
