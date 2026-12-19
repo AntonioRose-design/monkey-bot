@@ -67,6 +67,30 @@ class VisionIntelligenceReplayTests(unittest.TestCase):
             self.assertAlmostEqual(control["template_score"], 0.91)
             self.assertGreater(control["proportional_hud_score"], 0)
 
+    def test_gift_center_template_promotes_competing_low_confidence_candidate(self):
+        with tempfile.TemporaryDirectory() as temp:
+            engine = VisionIntelligence(db_path=Path(temp) / "vision.sqlite3")
+            engine._static_graph = {"nodes": {
+                "gift_center": {"anchors": ["gift center"]},
+                "daily_quest": {"anchors": ["daily quest"]},
+            }}
+            image = Image.new("RGB", (960, 540), (18, 22, 30))
+            regions = [
+                {"label": "Gift Center", "left": 30, "top": 30, "width": 150, "height": 28,
+                 "confidence": 90, "template_score": 0.791},
+                {"label": "Daily Quest", "left": 40, "top": 90, "width": 130, "height": 26,
+                 "confidence": 90, "template_score": 0.78},
+                {"label": "Claim", "left": 420, "top": 380, "width": 100, "height": 35,
+                 "confidence": 95},
+            ]
+            analysis = engine.analyze(image, regions, "Gift Center Daily Quest")
+            self.assertEqual(analysis["screen_state"], "gift_center")
+            self.assertTrue(analysis["gift_center_verified"])
+            self.assertFalse(analysis["ambiguous"])
+            self.assertFalse(analysis["blocked"])
+            decision = engine.assess_tap(analysis, regions[-1])
+            self.assertTrue(decision["allowed"], decision)
+
     def test_low_confidence_control_is_denied_even_on_recognized_screen(self):
         case = next(item for item in _fixtures() if item["id"] == "research_lab_ready")
         with tempfile.TemporaryDirectory() as temp:
