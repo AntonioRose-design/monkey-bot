@@ -278,10 +278,13 @@ CATALOG={
 }
 
 # Every catalog entry carries an explicit developer-verification flag.
-# Only Scan Characters has completed live end-to-end device verification.
+# Scan Characters and the operator-live-verified Daily Login flow are verified.
 for _routine_key, _routine_entry in tuple(CATALOG.items()):
     if len(_routine_entry) == 3:
-        CATALOG[_routine_key] = (*_routine_entry, _routine_key == "scan_characters")
+        CATALOG[_routine_key] = (
+            *_routine_entry,
+            _routine_key in {"scan_characters", "daily_login_rewards"},
+        )
 DEFAULT_EXECUTION_RULES={
     "daily_sleep_window":{"enabled":False,"start_time":"23:00","end_time":"07:00"},
     "periodic_rest_break":{"enabled":False,"rest_minutes":15,"every_hours":4},
