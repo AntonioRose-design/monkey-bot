@@ -5693,7 +5693,7 @@ class DirectADBExecutor:
         # identifies a character card but misses its Queen Level line.
         try:
             hud_text = str(self._capture_inspection(instance_id, adb_path, adb_serial).get("text") or "")
-            queen_match = re.search(r"\\bQUEEN\\s*(?:LEVEL|LV\\.?)?\\s*[:#]?\\s*(\\d{1,3})\\b", hud_text, re.I)
+            queen_match = re.search(r"\bQUEEN\s*(?:LEVEL|LV\.?)?\s*[:#]?\s*(\d{1,3})\b", hud_text, re.I)
             if queen_match:
                 fallback_level = int(queen_match.group(1))
                 candidates = [card for card in discovered if card.get("is_active")]
