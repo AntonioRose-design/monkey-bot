@@ -3385,6 +3385,7 @@ class DirectADBExecutor:
         except (ImportError, OSError, ValueError, KeyError, TypeError):
             log.debug("Ladybug template cache could not be saved; HSV fallback remains active.")
 
+        claim_all = None
         if options.get("claim_login_gift", True):
             # B. Login Gift: top banner only; Claim All must be OCR-confirmed, gold,
             # centered near the bottom, and spatially separate from paid reward buttons.
@@ -3419,8 +3420,6 @@ class DirectADBExecutor:
             inspection = back_one(inspection)
             if not has_gift_center_context(inspection) or is_topup_or_rebate(inspection):
                 raise RuntimeError("Daily Login Rewards did not return to Gift Center after Login Gift.")
-    
-            # C. Ant Growth Supply: open only when its own red notification badge is present.
         growth_claimed = False
         growth = next((
             region for region in exact_regions(inspection, "Ant Growth Supply")
