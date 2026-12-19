@@ -13,7 +13,7 @@ from app.main import app
 
 
 EXPECTED_ROUTINES = {
-    "daily_login_rewards", "base_rewards", "quest_rewards", "alliance_tasks",
+    "scan_characters", "daily_login_rewards", "base_rewards", "quest_rewards", "alliance_tasks",
     "building_upgrading", "research", "talents", "shield", "hatch_special_ants",
     "train_ants", "heal_wounded", "daisy", "snail", "peanut", "pheromone",
     "gather_resources", "collect_resources", "mantis_gathering", "hunt_predator",
@@ -81,7 +81,7 @@ class RoutineMatrixUpgradeTests(unittest.TestCase):
         response = self.client.get("/api/instances/" + instance_id + "/routines")
         self.assertEqual(response.status_code, 200, response.text)
         profile = response.json()
-        self.assertEqual(profile["routine_count"], 44)
+        self.assertEqual(profile["routine_count"], 45)
         self.assertEqual({item["routine_key"] for item in profile["routines"]}, EXPECTED_ROUTINES)
 
         bazaar = next(item for item in profile["routines"] if item["routine_key"] == "supply_caravan")
