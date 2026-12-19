@@ -762,11 +762,11 @@ def routine_order_for_profile(db,nest_id):
             try:
                 saved=json.loads(row["routine_order_json"] or "[]")
                 if isinstance(saved,list) and len(saved)==len(set(saved)) and set(saved).issubset(set(CATALOG)):
-                    merged=[key for key in saved if key in CATALOG]
-                    merged.extend(key for key in CATALOG if key not in merged)
+                    merged=[key for key in saved if key in CATALOG and key != "deep_tally_scan"]
+                    merged.extend(key for key in CATALOG if key != "deep_tally_scan" and key not in merged)
                     return merged
             except (ValueError,TypeError): pass
-    return list(CATALOG)
+    return [key for key in CATALOG if key != "deep_tally_scan"]
 
 def profile_data(db,nest_id,account):
     rows=db.execute("SELECT * FROM nest_routine_profiles WHERE nest_id=?",(nest_id,)).fetchall()
@@ -774,6 +774,8 @@ def profile_data(db,nest_id,account):
     current=now_dt()
     routines=[]
     for key,entry in CATALOG.items():
+        if key == "deep_tally_scan":
+            continue
         label,group,defaults=entry[:3]
         verified_by_dev=bool(entry[3]) if len(entry)>3 else False
         row=stored.get(key); options=dict(defaults)
