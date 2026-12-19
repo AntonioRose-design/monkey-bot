@@ -344,6 +344,12 @@ def classify_semantic_scene(
     if len(near) > 1:
         scene = max(near, key=lambda pair: (priority.get(pair[0], 0), pair[1]))[0]
         confidence = scores[scene]
+    # The explicit Gift Center title is more specific than a generic drawer
+    # layout. Preserve modal/monetization/loading classifications, but alias
+    # left_drawer_open to gift_center whenever its OCR title is present.
+    if scene == "left_drawer_open" and re.search(r"\\bgift\\s+center\\b", normalized):
+        scene = "gift_center"
+        confidence = scores.get("gift_center", confidence)
     return {
         "scene": scene,
         "confidence": round(_clamp(confidence), 4),
