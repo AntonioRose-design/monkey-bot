@@ -168,7 +168,7 @@ def rank_candidates(
         claim = bool(CLAIM_RE.search(evidence))
         badge = item.get("source") in {"notification_badge", "spatial_landmark"}
         matches = [signal for signal in targets if signal in evidence.casefold()]
-        if back and not allow_back:
+        if back:
             continue
         if not back and not (claim or badge or matches):
             continue
