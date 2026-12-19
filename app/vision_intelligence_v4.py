@@ -522,6 +522,14 @@ def safe_tap_point(
     """Choose the safest point inside the target's inset interior, not on its border."""
     if image_width < 1 or image_height < 1:
         return {"safe": False, "reason": "invalid_screen_dimensions"}
+    # Explicitly localized OpenCV Ladybug icon hitboxes are exempt from the generic
+    # currency proximity buffer; the state machine still applies OCR/payment guards.
+    if region.get("bypass_currency_buffer") is True and str(region.get("source") or "").startswith("opencv_template:nest_hud_ladybug"):
+        left, top, right, bottom = _rect(region, image_width, image_height)
+        return {"safe": True, "x": (left + right)//2, "y": (top + bottom)//2,
+                "x_float": (left + right)/2, "y_float": (top + bottom)/2,
+                "inset": 0.0, "safety_buffer": float(safety_buffer),
+                "nearest_danger_distance": None, "bypass_currency_buffer": True}
     try:
         left, top, right, bottom = _rect(region, image_width, image_height)
     except (TypeError, ValueError):
@@ -602,7 +610,13 @@ def _scene_compatibility(expected: str, actual: str, source: str) -> bool:
         # Opening/closing a nest-side drawer or entering a building details page
         # may move between these two recognized nest UI layouts without leaving
         # the current navigation context.
-        return {actual, source}.issubset({"nest_overview", "left_drawer_open"})
+        if {actual, source}.issubset({"nest_overview", "left_drawer_open"}):
+            return True
+        # Gift Center can classify as a drawer or transient modal during animation.
+        return source in {"nest_overview", "nest_hud"} and actual in {
+            "gift_center", "left_drawer_open", "popup_dialog", "modal_open",
+            "modal_dialog", "reward_popup", "popup",
+        }
     aliases = {
         "left_drawer_open": {"left_drawer_open"},
         "event_minigame": {"event_minigame"},
