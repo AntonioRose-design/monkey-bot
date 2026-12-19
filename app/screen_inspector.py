@@ -68,3 +68,22 @@ def frame_hash64(png_or_image):
     import hashlib
     value=int.from_bytes(hashlib.blake2b(data,digest_size=8).digest(),"big")
     return value
+
+
+_RESOURCE_LABELS = ("Food", "Leaf", "Water", "Fungus", "Diamonds")
+_RESOURCE_NUMBER = r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s*[KMB]?"
+
+def parse_top_nest_hud_resources(text: str) -> dict[str, int | None]:
+    """Parse comma-grouped and abbreviated resource counts from top-HUD OCR text."""
+    import re
+    source = str(text or "")
+    values: dict[str, int | None] = {name.casefold(): None for name in _RESOURCE_LABELS}
+    for label in _RESOURCE_LABELS:
+        match = re.search(rf"\\b{label}\\b\\s*[:：]?\\s*({_RESOURCE_NUMBER})", source, re.IGNORECASE)
+        if not match:
+            continue
+        raw = re.sub(r"\\s+", "", match.group(1)).replace(",", "")
+        suffix = raw[-1:].upper() if raw[-1:].isalpha() else ""
+        number = float(raw[:-1] if suffix else raw)
+        values[label.casefold()] = int(number * {"K": 1_000, "M": 1_000_000, "B": 1_000_000_000}.get(suffix, 1))
+    return values
