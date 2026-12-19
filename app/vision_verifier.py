@@ -175,7 +175,7 @@ _DAILY_LOGIN_BLOCKED_RE = re.compile(
     r"commander|entrance|growth\s+weekly\s+pass|permanent\s+worker\s+queue|"
     r"cell\s+weekly\s+pass|queen\s+fund|supply\s+monthly\s+card|"
     r"golden\s+monthly\s+pass|silver\s+weekly\s+pass|adv\.?\s*supply|"
-    r"\bgo\b|\$\s*\d",
+    r"499\s+login\s+reward|999\s+adv|\bgo\b|\$\s*\d",
     re.I,
 )
 
