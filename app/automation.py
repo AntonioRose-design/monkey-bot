@@ -750,10 +750,15 @@ def safe_options(key,supplied):
     return merged
 
 def safe_routine_order(supplied):
-    expected=list(CATALOG)
-    if not isinstance(supplied,list) or len(supplied)!=len(expected) or len(set(supplied))!=len(expected) or set(supplied)!=set(expected):
-        raise HTTPException(422,"routine_order must contain every known routine exactly once")
-    return [str(key) for key in supplied]
+    # Deep Tally Scan is an on-demand action, not a profile routine. Accept
+    # older clients that may still submit its key, but persist only visible routines.
+    expected=[key for key in CATALOG if key != "deep_tally_scan"]
+    if not isinstance(supplied,list) or len(supplied)!=len(set(supplied)) or not set(supplied).issubset(set(CATALOG)):
+        raise HTTPException(422,"routine_order must contain known routines without duplicates")
+    visible=[str(key) for key in supplied if key != "deep_tally_scan"]
+    if len(visible)!=len(expected) or set(visible)!=set(expected):
+        raise HTTPException(422,"routine_order must contain every visible routine exactly once")
+    return visible
 
 def routine_order_for_profile(db,nest_id):
     for key in (nest_id,"__global__"):
@@ -996,6 +1001,8 @@ def _persist_routine_profile(db, nest_id: str, account: dict, payload: RoutineUp
     ts=stamp()
     for rule in payload.routines:
         key=rule.routine_key
+        if key == "deep_tally_scan":
+            continue
         if key not in CATALOG: raise HTTPException(422,"Unknown routine: "+key)
         if key in seen: raise HTTPException(422,"Duplicate routine: "+key)
         seen.add(key); options=safe_options(key,rule.sub_options)
