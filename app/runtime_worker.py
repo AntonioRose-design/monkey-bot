@@ -5766,6 +5766,59 @@ class DirectADBExecutor:
             "scanned_at": scanned_at, "returned_to_nest": True, "diamond_spend": 0,
         }
 
+    def _execute_ooda_goal(self, instance_id, routine_key, adb_path, adb_serial, stop_event=None):
+        """Run a declarative reward/menu goal through bounded OODA cycles."""
+        from .agent_loop import goal_for, run_ooda
+        taps = []
+        routine_label = CATALOG[routine_key][0]
+
+        def observe():
+            return self._capture_inspection(instance_id, adb_path, adb_serial)
+
+        def act(current, candidate):
+            return self._tap_verified_region(
+                instance_id, routine_label, adb_path, adb_serial,
+                current, candidate, taps, stop_event,
+            )
+
+        def scroll(current):
+            return self._safe_swipe_page(
+                instance_id, routine_label, adb_path, adb_serial, current, stop_event,
+            )
+
+        def back(current, candidate):
+            return self._tap_verified_region(
+                instance_id, routine_label, adb_path, adb_serial,
+                current, candidate, taps, stop_event,
+            )
+
+        result = run_ooda(
+            goal_for(routine_key), observe=observe, act=act, scroll=scroll, back=back,
+            stop_requested=lambda: bool(stop_event is not None and stop_event.is_set()),
+        )
+        if result.success:
+            record_execution_log(
+                instance_id, routine_label, "SUCCESS",
+                f"OODA goal completed in {result.steps} cycle(s), {len(result.actions)} action(s); returned to nest HUD.",
+            )
+        else:
+            record_execution_log(
+                instance_id, routine_label, "WARN",
+                f"OODA goal stopped safely ({result.reason}) after {result.steps} cycle(s); "
+                f"{len(result.actions)} action(s), no paid action permitted.",
+            )
+        return {
+            "executor": "ooda_agent_loop",
+            "verified": bool(result.success),
+            "success": bool(result.success),
+            "reason": result.reason,
+            "steps": result.steps,
+            "tap_count": len(taps),
+            "taps": taps,
+            "actions": result.actions,
+            "final_fingerprint": (result.final_observation or {}).get("fingerprint"),
+        }
+
     def execute(self, task: dict, instance: dict, options: dict, stop_event: threading.Event | None = None, rules: dict | None = None) -> dict:
         instance_id = str(instance["id"])
         routine_key = str(task["routine_key"])
@@ -5795,6 +5848,8 @@ class DirectADBExecutor:
             return recorded_result
         if routine_key == "scan_characters":
             return self._execute_scan_characters(instance_id, adb_path, adb_serial, stop_event)
+        if routine_key in {"base_rewards", "quest_rewards", "rank_rewards", "alliance_tasks"}:
+            return self._execute_ooda_goal(instance_id, routine_key, adb_path, adb_serial, stop_event)
         talent_taps=self._prepare_task_talent_tree(
             task, instance_id, adb_path, adb_serial, routine_key, stop_event,
         )
