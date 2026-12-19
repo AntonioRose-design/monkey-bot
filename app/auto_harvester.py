@@ -803,14 +803,16 @@ class AutoHarvester:
                 return regions, full_text, status, list(words or [])
             return regions, full_text, status
 
-        # RapidOCR is the primary engine. Tesseract remains the compatibility
-        # fallback only when rapidocr_onnxruntime is not installed.
+        # RapidOCR is primary when it returns usable words. Tesseract remains
+        # the compatibility fallback when RapidOCR is missing, errors, or
+        # produces an empty frame (common on stylized/low-contrast game labels).
+        rapid_words = None
         try:
             from .screen_inspector import rapidocr_words
             rapid_words = rapidocr_words(image)
         except Exception as exc:
-            return result([], "", f"rapidocr_error: {str(exc)[:180]}")
-        if rapid_words is not None:
+            log.debug("RapidOCR failed; using Tesseract fallback: %s", str(exc)[:180])
+        if rapid_words:
             grouped_rapid: dict[int, list[dict[str, Any]]] = {}
             for word in rapid_words:
                 grouped_rapid.setdefault(int(word["top"]) // 14, []).append(word)
