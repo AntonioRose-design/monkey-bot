@@ -1071,16 +1071,28 @@ def get_instance_routine_status(instance_id: str):
         rows=db.execute("""SELECT routine_key,status,message,started_at,finished_at,
             cooldown_until,updated_at FROM instance_routine_status
             WHERE instance_id=? ORDER BY routine_key""",(instance_id,)).fetchall()
-    return {
-        "instance_id":instance_id,
-        "statuses":{
-            row["routine_key"]:{
-                "status":row["status"],"message":row["message"],
-                "started_at":row["started_at"],"finished_at":row["finished_at"],
-                "cooldown_until":row["cooldown_until"],"updated_at":row["updated_at"],
-            } for row in rows
-        },
-    }
+        active_rows=db.execute("""SELECT id,routine_key,status,payload_json,updated_at
+            FROM automation_tasks WHERE instance_id=? AND status IN ('queued','claimed','running')
+            ORDER BY CASE status WHEN 'running' THEN 0 WHEN 'claimed' THEN 1 ELSE 2 END,
+                     updated_at DESC""",(instance_id,)).fetchall()
+    statuses={row["routine_key"]:{
+        "status":row["status"],"message":row["message"],"started_at":row["started_at"],
+        "finished_at":row["finished_at"],"cooldown_until":row["cooldown_until"],
+        "updated_at":row["updated_at"]} for row in rows}
+    active=active_rows[0] if active_rows else None
+    active_payload={}
+    if active:
+        try: active_payload=json.loads(active["payload_json"] or "{}")
+        except (ValueError,TypeError): active_payload={}
+        statuses.setdefault(active["routine_key"],{}).update({
+            "status":"running" if active["status"] in {"claimed","running"} else "queued",
+            "message":"Live task "+str(active["status"])+" • "+
+                str(active_payload.get("step") or active_payload.get("progress") or "Execution in progress")})
+    return {"instance_id":instance_id,"statuses":statuses,
+        "active_routine_key":active["routine_key"] if active else None,
+        "active_routine_step":(active_payload.get("step") or active_payload.get("progress") or
+            ("Task "+str(active["status"]) if active else None)),
+        "active_task_id":active["id"] if active else None}
 
 
 @router.post("/api/routines/{routine_key}/run-now")
