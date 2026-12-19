@@ -1023,7 +1023,8 @@ def put_routines(nest_id:str,payload:RoutineUpdate):
 def _ensure_instance_profile(db, instance_id: str, instance_name: str) -> str:
     profile_key = "instance:" + instance_id
     ts = stamp()
-    for routine_key, (_label, _group, defaults) in CATALOG.items():
+    for routine_key, entry in CATALOG.items():
+        defaults = entry[2]
         db.execute("""INSERT OR IGNORE INTO nest_routine_profiles
             (nest_id,routine_key,enabled,sub_options_json,cooldown_hours,updated_at)
             VALUES(?,?,0,?,24,?)""",
