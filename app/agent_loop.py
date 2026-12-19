@@ -201,6 +201,19 @@ def run_ooda(
     observation = observe()
     scroll_used = False
     progress = False
+    evidence = str(observation.get("text") or "").casefold()
+
+    def goal_complete(current: dict[str, Any]) -> bool:
+        state_now = classify_screen(current)
+        combined = evidence + " " + str(current.get("text") or "").casefold()
+        for criterion in goal.success_criteria:
+            token = str(criterion).casefold()
+            if token == "nest_hud":
+                if state_now != "nest_hud":
+                    return False
+            elif token not in combined:
+                return False
+        return state_now == "nest_hud" and progress
 
     for step in range(limit):
         if stop_requested():
@@ -239,7 +252,7 @@ def run_ooda(
                     if after is not None:
                         observation = after
                         continue
-            success = state == "nest_hud" and progress
+            success = goal_complete(observation)
             return OODAResult(success, "goal_progress_verified" if success else "no_safe_untried_action", step, actions, observation)
 
         chosen = candidates[0]
@@ -260,6 +273,7 @@ def run_ooda(
             "action": "tap", "label": str(chosen.get("label") or ""),
             "point": point, "source": chosen.get("source"), "verified": bool(changed),
         })
+        evidence += " " + str(chosen.get("label") or "").casefold() + " " + str(after.get("text") or "").casefold()
         if changed:
             progress = True
             observation = after
@@ -267,5 +281,5 @@ def run_ooda(
             observation = after  # refresh even when the frame did not change
 
     final_state = classify_screen(observation)
-    success = final_state == "nest_hud" and progress
+    success = goal_complete(observation)
     return OODAResult(success, "step_limit_reached", limit, actions, observation)
