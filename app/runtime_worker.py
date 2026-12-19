@@ -6772,9 +6772,9 @@ class DirectRuntimeManager:
             from .adb_transport import run_adb_command
 
             def adb_shell(current, command):
-                adb = find_adb_for_console(current.console_path)
+                adb = find_adb_for_console(row["console_path"])
                 serial = resolve_ldplayer_adb_serial(
-                    current.console_path, current.index, adb_path=adb,
+                    row["console_path"], current.index, adb_path=adb,
                 )
                 result = run_adb_command(adb, serial, ["shell", *str(command).split()], timeout=10)
                 if result.returncode:
