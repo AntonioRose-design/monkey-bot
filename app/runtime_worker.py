@@ -324,7 +324,9 @@ def routine_action_plan(routine_key: str, options: dict, screen_text: str = "") 
     if routine_key in {"arena", "daily_quest", "beast_den"}:
         return None
     if routine_key == "daily_login_rewards":
-        return [DAILY_LOGIN_CLAIM_LABELS]
+        # Daily Login must use the dedicated Ladybug → Gift Center state machine.
+        # A generic free/claim selector is deliberately unavailable.
+        return None
     if routine_key in {"base_rewards", "quest_rewards", "collect_resources", "rank_rewards"}:
         return [("Free", "Claim")]
     if routine_key == "alliance_tasks":
