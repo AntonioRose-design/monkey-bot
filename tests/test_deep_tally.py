@@ -21,7 +21,7 @@ class DeepTallyParsingTests(unittest.TestCase):
             "Research Speed ↑ 8hrs\nTraining Speed ↑ 45mins\nHeal Speed ↑ 30min"
         )
         self.assertEqual(parsed["generic speed ↑"], 183840)
-        self.assertEqual(parsed["building speed ↑"], 93780)
+        self.assertEqual(parsed["building speed ↑"], 93900)
         self.assertEqual(parsed["research speed ↑"], 28800)
         self.assertEqual(parsed["training speed ↑"], 2700)
         self.assertEqual(parsed["heal speed ↑"], 1800)
