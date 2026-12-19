@@ -1169,7 +1169,7 @@ def discover_and_register_instances():
 
         rows = db.execute('''SELECT id,name,provider,region,status,endpoint,host_id,created_at,
             updated_at,last_seen_at,discovery_key,emulator_engine,emulator_index,adb_port,
-            emulator_state,console_path,bot_enabled,adb_status,adb_message
+            emulator_state,console_path,characters_scanned_at,bot_enabled,adb_status,adb_message
             FROM android_instances WHERE discovery_key IS NOT NULL
             ORDER BY provider,name,emulator_index''').fetchall()
 
@@ -1959,12 +1959,36 @@ def _character_response(row):
         "sort_order": int(row["sort_order"]),
         "game_state": row["game_state"],
         "character_name": row["character_name"],
+        "nest_name": row["character_name"],
         "queen_level": row["queen_level"],
         "server_number": row["server_number"],
+        "scanned_at": row["scanned_at"] or row["discovered_at"],
         "alliance_tag": row["alliance_tag"],
         "is_active": bool(row["is_active"]),
         "include_in_rotation": bool(row["include_in_rotation"]),
         "discovered_at": row["discovered_at"],
+    }
+
+
+@app.get('/api/state')
+def get_api_state():
+    """Return the live fleet snapshot with the latest persisted character scan records."""
+    with connect() as db:
+        instance_rows = db.execute("""SELECT * FROM android_instances
+            WHERE provider IS NULL OR provider NOT LIKE '%(retired)'
+            ORDER BY provider,name,created_at""").fetchall()
+        character_rows = db.execute("""SELECT * FROM instance_characters
+            ORDER BY instance_id,sort_order,id""").fetchall()
+    characters = [_character_response(row) for row in character_rows]
+    latest_by_instance = {}
+    for character in characters:
+        current = latest_by_instance.get(character["instance_id"])
+        if not current or str(character.get("scanned_at") or "") > str(current):
+            latest_by_instance[character["instance_id"]] = character.get("scanned_at")
+    return {
+        "instances": [_instance_response(row) for row in instance_rows],
+        "characters": characters,
+        "latest_character_scan_by_instance": latest_by_instance,
     }
 
 
@@ -1976,7 +2000,9 @@ def list_instance_characters(instance_id: str):
             raise HTTPException(404, "Android emulator instance not found.")
         rows = db.execute("""SELECT * FROM instance_characters
             WHERE instance_id=? ORDER BY sort_order,id""", (instance_id,)).fetchall()
-    return {"instance_id": instance_id, "characters": [_character_response(row) for row in rows]}
+    characters = [_character_response(row) for row in rows]
+    latest_scan_at = max((str(item.get("scanned_at") or "") for item in characters), default=None) or None
+    return {"instance_id": instance_id, "characters": characters, "latest_scan_at": latest_scan_at}
 
 
 @app.get('/api/characters')
@@ -2032,15 +2058,17 @@ def rescan_instance_characters(instance_id: str):
             )
             db.execute("""INSERT INTO instance_characters
                 (id,instance_id,sort_order,game_state,character_name,queen_level,server_number,alliance_tag,is_active,
-                 include_in_rotation,discovered_at,updated_at)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""", (
+                 include_in_rotation,discovered_at,scanned_at,updated_at)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""", (
                 character_id, instance_id, int(card["sort_order"]), card["game_state"],
                 card["character_name"], card.get("queen_level"),
                 int(str(card["game_state"])[1:].split(" ", 1)[0]) if str(card["game_state"]).startswith("S") and str(card["game_state"])[1:].split(" ",1)[0].isdigit() else None,
                 card.get("alliance_tag"), int(bool(card["is_active"])),
-                int(include), checked_at, checked_at,
+                int(include), checked_at, checked_at, checked_at,
             ))
             saved_ids.append(character_id)
+        db.execute("UPDATE android_instances SET characters_scanned_at=?,updated_at=? WHERE id=?",
+                   (checked_at, checked_at, instance_id))
         rows = db.execute("""SELECT * FROM instance_characters
             WHERE instance_id=? ORDER BY sort_order,id""", (instance_id,)).fetchall()
     return {

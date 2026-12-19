@@ -13,7 +13,7 @@ from app.main import app
 
 
 EXPECTED_ROUTINES = {
-    "daily_login_rewards", "base_rewards", "quest_rewards", "alliance_tasks",
+    "scan_characters", "daily_login_rewards", "base_rewards", "quest_rewards", "alliance_tasks",
     "building_upgrading", "research", "talents", "shield", "hatch_special_ants",
     "train_ants", "heal_wounded", "daisy", "snail", "peanut", "pheromone",
     "gather_resources", "collect_resources", "mantis_gathering", "hunt_predator",
@@ -81,7 +81,7 @@ class RoutineMatrixUpgradeTests(unittest.TestCase):
         response = self.client.get("/api/instances/" + instance_id + "/routines")
         self.assertEqual(response.status_code, 200, response.text)
         profile = response.json()
-        self.assertEqual(profile["routine_count"], 44)
+        self.assertEqual(profile["routine_count"], 45)
         self.assertEqual({item["routine_key"] for item in profile["routines"]}, EXPECTED_ROUTINES)
 
         bazaar = next(item for item in profile["routines"] if item["routine_key"] == "supply_caravan")
@@ -97,6 +97,17 @@ class RoutineMatrixUpgradeTests(unittest.TestCase):
         building = next(item for item in profile["routines"] if item["routine_key"] == "building_upgrading")
         self.assertEqual(len(building["sub_options"]["building_priority"]), 36)
         self.assertIn("Odyssey", building["sub_options"]["building_priority"])
+
+    def test_scan_characters_is_a_first_class_account_and_fleet_routine(self):
+        instance_id = self.create_online_ldplayer()
+        response = self.client.get("/api/instances/" + instance_id + "/routines")
+        self.assertEqual(response.status_code, 200, response.text)
+        routine = next(item for item in response.json()["routines"]
+                       if item["routine_key"] == "scan_characters")
+        self.assertEqual(routine["label"], "Scan Characters")
+        self.assertEqual(routine["group"], "Account & Fleet")
+        self.assertEqual(routine["cooldown_hours"], 24)
+        self.assertTrue(routine["sub_options"]["scan_all_characters"])
 
     def test_pheromone_exposes_only_explicit_controls_and_migrates_legacy_placeholders(self):
         from fastapi import HTTPException

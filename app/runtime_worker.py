@@ -289,12 +289,12 @@ TEMPLATE_CONFIDENCE_MINIMUM = 0.52
 
 # Live LDPlayer nest-HUD OCR labels (including clipped top-right icon text).
 DAILY_LOGIN_ENTRY_LABELS = (
-    "Entrance", "Entra", "Anniversary", "Annivers", "Commander", "Comma",
+    "Entrance", "Entra", "Gift Center", "Ladybug", "Anniversary", "Annivers", "Commander", "Comma",
     "VIP", "Events", "Event Center", "Benefit", "Bonus", "Sign-In",
     "Welfare", "Check-In", "Daily",
 )
 DAILY_LOGIN_DESTINATION_LABELS = (
-    "Daily Sign-In", "Sign-In", "Sign In", "Check-In", "Welfare", "Login Gift",
+    "Login Gift", "Daily Sign-In", "Sign-In", "Sign In", "Check-In", "Welfare",
 )
 DAILY_LOGIN_CLAIM_LABELS = ("Free", "Claim", "Collect", "OK", "Confirm")
 
@@ -1164,8 +1164,13 @@ class DirectADBExecutor:
                 brain.graph(), str(v4_scene.get("scene") or "unknown"),
             )
             inspection["vision_intelligence_v4"] = v4_scene
+            legacy_nest_verified = (
+                str(analysis.get("screen_state") or "").casefold() == "nest_hud"
+                and float(analysis.get("screen_confidence") or 0) >= 0.55
+            )
             if (
-                v4_scene.get("scene") in {"modal_dialog", "reconnect_or_loading", "monetization_overlay"}
+                not legacy_nest_verified
+                and v4_scene.get("scene") in {"modal_dialog", "reconnect_or_loading", "monetization_overlay"}
                 and float(v4_scene.get("confidence") or 0) >= 0.68
             ):
                 overlay = analysis.setdefault("overlay", {})
@@ -5681,6 +5686,86 @@ class DirectADBExecutor:
                 "completed_steps": len(taps), "taps": taps,
                 "diamond_spend": 0, "verified": True, "returned_to_nest": True}
 
+    def _execute_scan_characters(self, instance_id: str, adb_path: str, adb_serial: str,
+                                 stop_event: threading.Event | None = None) -> dict:
+        """Discover the Manage Characters roster, persist it, and return to the nest HUD."""
+        if stop_event is not None and stop_event.is_set():
+            return {"success": False, "executor": "character_switcher",
+                    "reason": "Stopped by operator.", "characters": []}
+        from .character_switcher import CharacterSwitcher, character_key
+        discovered = CharacterSwitcher().scan_all(instance_id, adb_path, str(adb_serial))
+        # The active nest HUD is a secondary Queen-level source when roster OCR
+        # identifies a character card but misses its Queen Level line.
+        try:
+            hud_text = str(self._capture_inspection(instance_id, adb_path, adb_serial).get("text") or "")
+            queen_match = re.search(r"\bQUEEN\s*(?:LEVEL|LV\.?)?\s*[:#]?\s*(\d{1,3})\b", hud_text, re.I)
+            if queen_match:
+                fallback_level = int(queen_match.group(1))
+                candidates = [card for card in discovered if card.get("is_active")]
+                if not candidates and len(discovered) == 1:
+                    candidates = discovered
+                for card in candidates:
+                    if card.get("queen_level") is None:
+                        card["queen_level"] = fallback_level
+        except Exception as exc:
+            log.debug("Scan Characters nest Queen-level fallback unavailable for %s: %s", instance_id, str(exc)[:120])
+        if stop_event is not None and stop_event.is_set():
+            return {"success": False, "executor": "character_switcher",
+                    "reason": "Stopped by operator after roster discovery; results were not persisted.",
+                    "characters": []}
+        scanned_at = datetime.now(timezone.utc).isoformat()
+        saved = []
+        with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            previous = db.execute(
+                "SELECT game_state,character_name,include_in_rotation FROM instance_characters WHERE instance_id=?",
+                (instance_id,),
+            ).fetchall()
+            include_by_identity = {
+                (str(row["game_state"]), str(row["character_name"])): bool(row["include_in_rotation"])
+                for row in previous
+            }
+            db.execute("DELETE FROM instance_characters WHERE instance_id=?", (instance_id,))
+            for card in discovered:
+                game_state = str(card.get("game_state") or "").strip()
+                character_name = str(card.get("character_name") or "").strip()
+                if not game_state or not character_name:
+                    continue
+                match = re.search(r"\bS\s*(\d{1,5})\b", game_state, re.I)
+                server_number = card.get("server_number")
+                if server_number is None and match:
+                    server_number = int(match.group(1))
+                identity = (game_state, character_name)
+                character_id = character_key(instance_id, game_state, character_name)
+                db.execute(
+                    """INSERT INTO instance_characters
+                    (id,instance_id,sort_order,game_state,character_name,queen_level,server_number,
+                     alliance_tag,is_active,include_in_rotation,discovered_at,scanned_at,updated_at)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (character_id, instance_id, int(card.get("sort_order") or 0), game_state,
+                     character_name, card.get("queen_level"), server_number,
+                     card.get("alliance_tag"), int(bool(card.get("is_active"))),
+                     int(include_by_identity.get(identity, True)), scanned_at, scanned_at, scanned_at),
+                )
+                saved.append({
+                    "id": character_id, "instance_id": instance_id,
+                    "nest_name": character_name, "character_name": character_name,
+                    "game_state": game_state, "queen_level": card.get("queen_level"),
+                    "server_number": server_number, "alliance_tag": card.get("alliance_tag"),
+                    "is_active": bool(card.get("is_active")), "scanned_at": scanned_at,
+                })
+            db.execute("UPDATE android_instances SET characters_scanned_at=?,updated_at=? WHERE id=?",
+                       (scanned_at, scanned_at, instance_id))
+        record_execution_log(
+            instance_id, "Scan Characters", "SUCCESS",
+            f"Scanned and saved {len(saved)} character(s); CharacterSwitcher returned to nest HUD.",
+        )
+        return {
+            "success": True, "executor": "character_switcher", "verified": True,
+            "characters_scanned": len(saved), "characters": saved,
+            "scanned_at": scanned_at, "returned_to_nest": True, "diamond_spend": 0,
+        }
+
     def execute(self, task: dict, instance: dict, options: dict, stop_event: threading.Event | None = None, rules: dict | None = None) -> dict:
         instance_id = str(instance["id"])
         routine_key = str(task["routine_key"])
@@ -5698,12 +5783,18 @@ class DirectADBExecutor:
         recorded_result = self._execute_saved_visual_recording(
             task, instance, adb_path, adb_serial, stop_event,
         )
-        if recorded_result is not None:
+        if recorded_result is not None and routine_key != "scan_characters":
             record_execution_log(instance_id, CATALOG[routine_key][0],
                 "SUCCESS" if recorded_result.get("success") else "WARN",
                 "Saved visual recording: " + str(recorded_result.get("reason") or
                 f"{recorded_result.get('completed_steps', 0)} verified steps completed.")[:260])
             return recorded_result
+        if recorded_result is not None and not recorded_result.get("success"):
+            record_execution_log(instance_id, CATALOG[routine_key][0], "WARN",
+                "Saved Scan Characters recording stopped safely: " + str(recorded_result.get("reason") or "recording failed")[:240])
+            return recorded_result
+        if routine_key == "scan_characters":
+            return self._execute_scan_characters(instance_id, adb_path, adb_serial, stop_event)
         talent_taps=self._prepare_task_talent_tree(
             task, instance_id, adb_path, adb_serial, routine_key, stop_event,
         )
@@ -5871,6 +5962,56 @@ class DirectADBExecutor:
                     inspection, ("Rank", "Rank Rewards", "Ranking"), taps, stop_event,
                 )
             routed_inspection = inspection
+        if routine_key == "daily_login_rewards":
+            # The Ladybug / Gift Center entry opens the Login Gift surface.
+            # Only claim the Login Box action when OCR verifies Claim on the
+            # same row; scroll the content lane rather than guessing a button.
+            inspection = routed_inspection or self._capture_inspection(instance_id, adb_path, adb_serial)
+            claim_region = self._find_same_row_action(
+                inspection, ("Login Box",), ("Claim",), row_tolerance=42,
+            )
+            seen_pages = set()
+            for _ in range(8):
+                if claim_region is not None:
+                    break
+                fingerprint = str(inspection.get("fingerprint") or "")
+                if not fingerprint or fingerprint in seen_pages:
+                    break
+                seen_pages.add(fingerprint)
+                scrolled = self._safe_swipe_page(
+                    instance_id, CATALOG[routine_key][0], adb_path, adb_serial,
+                    inspection, stop_event,
+                )
+                if scrolled is None:
+                    break
+                inspection = scrolled
+                claim_region = self._find_same_row_action(
+                    inspection, ("Login Box",), ("Claim",), row_tolerance=42,
+                )
+            if claim_region is None:
+                raise RuntimeError(
+                    "Daily Login Rewards: Login Box and its same-row Claim control were not OCR-confirmed after bounded scrolling."
+                )
+            if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+                raise RuntimeError("Daily Login Rewards stopped at a purchase surface; no paid control was tapped.")
+            inspection = self._tap_verified_region(
+                instance_id, CATALOG[routine_key][0], adb_path, adb_serial,
+                inspection, claim_region, taps, stop_event,
+            )
+            if not _is_nest_hud_scene(_inspection_scene(inspection)):
+                self._brain_preflight(instance_id, adb_path, adb_serial, routine_key)
+                inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
+            if not _is_nest_hud_scene(_inspection_scene(inspection)):
+                raise RuntimeError("Daily Login Rewards completed Login Box Claim but could not verify return to nest_hud.")
+            record_execution_log(
+                instance_id, CATALOG[routine_key][0], "SUCCESS",
+                "Ladybug / Gift Center → Login Gift → Login Box Claim completed; returned to nest_hud.",
+            )
+            return {
+                "executor": "windows_adb_daily_login_rewards",
+                "verified": True, "tap_count": len(taps), "taps": taps,
+                "returned_to_nest": True, "diamond_spend": 0,
+            }
         if routine_key in {"gather_resources", "hunt_predator"}:
             searched = self._search_world_map_target(
                 instance_id, routine_key, options, adb_path, adb_serial, taps, stop_event,

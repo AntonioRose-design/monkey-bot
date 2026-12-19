@@ -135,6 +135,42 @@ class CharacterRosterApiTests(unittest.TestCase):
         self.assertEqual(current[0]["queen_level"], 16)
         self.assertNotIn(second_id, [item["id"] for item in current])
 
+    def test_scan_characters_direct_runtime_persists_live_roster_and_state_api_exposes_it(self):
+        from app.runtime_worker import DirectADBExecutor
+        instance_id, _console = self._instance()
+        cards = [
+            {"game_state": "S374 State", "character_name": "Beard of Oz",
+             "queen_level": 48, "server_number": 374, "alliance_tag": "WAD",
+             "is_active": True, "sort_order": 0},
+            {"game_state": "S514 State", "character_name": "Monkey",
+             "queen_level": 32, "server_number": 514, "alliance_tag": "ANT",
+             "is_active": False, "sort_order": 1},
+        ]
+        executor = DirectADBExecutor(harvester=object())
+        with patch("app.character_switcher.CharacterSwitcher.scan_all", return_value=cards), \
+             patch.object(executor, "_capture_inspection", return_value={"text": "Queen Level 48"}):
+            result = executor._execute_scan_characters(instance_id, "adb.exe", "127.0.0.1:5561")
+        self.assertTrue(result["success"])
+        self.assertEqual(result["characters_scanned"], 2)
+        self.assertEqual(result["characters"][0]["nest_name"], "Beard of Oz")
+        self.assertEqual(result["characters"][0]["queen_level"], 48)
+        self.assertEqual(result["characters"][0]["server_number"], 374)
+        self.assertTrue(result["characters"][0]["scanned_at"])
+
+        listed = self.client.get("/api/instances/" + instance_id + "/characters")
+        self.assertEqual(listed.status_code, 200, listed.text)
+        self.assertEqual(listed.json()["characters"][0]["nest_name"], "Beard of Oz")
+        self.assertEqual(listed.json()["characters"][0]["scanned_at"], result["scanned_at"])
+        self.assertEqual(listed.json()["latest_scan_at"], result["scanned_at"])
+
+        state = self.client.get("/api/state")
+        self.assertEqual(state.status_code, 200, state.text)
+        self.assertEqual(len(state.json()["characters"]), 2)
+        self.assertEqual(
+            state.json()["latest_character_scan_by_instance"][instance_id],
+            result["scanned_at"],
+        )
+
     def test_fleet_cards_expose_one_click_character_scan_control(self):
         html = (Path(__file__).resolve().parents[1] / "app" / "static" / "index.html").read_text(encoding="utf-8")
         self.assertIn("data-scan-characters", html)

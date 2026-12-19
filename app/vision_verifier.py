@@ -216,13 +216,17 @@ def classify_screen_state(inspection: dict[str, Any]) -> str:
     v4 = inspection.get("vision_intelligence_v4") or {}
     legacy = inspection.get("vision_intelligence") or {}
     scene = str(v4.get("scene") or "").casefold()
+    verified_nest_hud = (
+        str(legacy.get("screen_state") or "").casefold() in {"nest_hud", "main_nest", "nest_overview"}
+        and float(legacy.get("screen_confidence") or 0) >= 0.55
+    )
     scene_states = {
         "nest_overview": "Main Nest", "nest_hud": "Main Nest",
         "settings": "Settings", "account": "Account",
         "character_list": "Character List", "daily_quest": "Daily Quests",
         "daily_quests": "Daily Quests", "world_map": "World Map",
     }
-    if (
+    if not verified_nest_hud and (
         scene in {"modal_dialog", "monetization_overlay"}
         or (legacy.get("overlay") or {}).get("unexpected_popup")
         or (legacy.get("overlay") or {}).get("blocked")
