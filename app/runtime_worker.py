@@ -3303,7 +3303,7 @@ class DirectADBExecutor:
             region for region in exact_regions(inspection, "Login Gift")
             if daily_login_region_is_safe(
                 inspection, region, expected_label="Login Gift",
-                x_bounds=(0.0, 1.0), y_bounds=(0.05, 0.25),
+                x_bounds=(0.0, 1.0), y_bounds=(0.06, 0.24),
             )
         ), None)
         if login_gift is None:
@@ -3318,7 +3318,7 @@ class DirectADBExecutor:
             region for region in exact_regions(inspection, "Claim All")
             if daily_login_region_is_safe(
                 inspection, region, expected_label="Claim All",
-                x_bounds=(0.35, 0.65), y_bounds=(0.80, 0.995),
+                x_bounds=(0.25, 0.75), y_bounds=(0.88, 0.99),
             ) and daily_login_gold_claim_button(inspection.get("image"), region)
         ), None)
         if claim_all is not None:
@@ -3361,7 +3361,7 @@ class DirectADBExecutor:
             )
             if basic_claim is None or not daily_login_region_is_safe(
                 inspection, basic_claim, expected_label="Claim",
-                x_bounds=(0.35, 0.95), y_bounds=(0.10, 0.90),
+                x_bounds=(0.15, 0.52), y_bounds=(0.10, 0.90),
             ) or not daily_login_gold_claim_button(inspection.get("image"), basic_claim):
                 raise RuntimeError("Ant Growth Supply red badge was present, but a gold Basic Supply same-row Claim was not verified.")
             inspection = self._tap_verified_region(
