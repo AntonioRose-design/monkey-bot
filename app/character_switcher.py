@@ -17,10 +17,11 @@ from .process_utils import run_hidden
 
 _STATE_RE = re.compile(r"(?:(?<![A-Za-z0-9])[\$S]\s*(\d{2,5})\s*STATE\b|\bSTATE\s*[\$S]?\s*(\d{2,5})\b)", re.I)
 _QUEEN_RE = re.compile(r"\bQUEEN(?:\s+LEVEL)?\s*[:：]?\s*(\d{1,3})\b", re.I)
+# Values are normalized with _norm() before comparison.
 _EXCLUDED_NAMES = {
-    "manage char", "manage characters", "new character", "queen level",
+    "managechar", "managecharacters", "newcharacter", "queenlevel", "eachstate",
     "settings", "more", "switch", "confirm", "cancel", "back", "close",
-    "state", "select", "current character",
+    "state", "select", "currentcharacter",
 }
 
 
