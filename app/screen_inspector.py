@@ -82,7 +82,7 @@ def parse_top_nest_hud_resources(text: str) -> dict[str, int | None]:
         match = re.search(rf"\\b{label}\\b\\s*[:：]?\\s*({_RESOURCE_NUMBER})", source, re.IGNORECASE)
         if not match:
             continue
-        raw = re.sub(r"\\s+", "", match.group(1)).replace(",", "")
+        raw = re.sub(r"\s+", "", match.group(1)).replace(",", "")
         suffix = raw[-1:].upper() if raw[-1:].isalpha() else ""
         number = float(raw[:-1] if suffix else raw)
         values[label.casefold()] = int(number * {"K": 1_000, "M": 1_000_000, "B": 1_000_000_000}.get(suffix, 1))
