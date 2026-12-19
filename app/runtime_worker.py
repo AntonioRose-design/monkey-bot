@@ -5681,6 +5681,69 @@ class DirectADBExecutor:
                 "completed_steps": len(taps), "taps": taps,
                 "diamond_spend": 0, "verified": True, "returned_to_nest": True}
 
+    def _execute_scan_characters(self, instance_id: str, adb_path: str, adb_serial: str,
+                                 stop_event: threading.Event | None = None) -> dict:
+        """Discover the Manage Characters roster, persist it, and return to the nest HUD."""
+        if stop_event is not None and stop_event.is_set():
+            return {"success": False, "executor": "character_switcher",
+                    "reason": "Stopped by operator.", "characters": []}
+        from .character_switcher import CharacterSwitcher, character_key
+        discovered = CharacterSwitcher().scan_all(instance_id, adb_path, str(adb_serial))
+        if stop_event is not None and stop_event.is_set():
+            return {"success": False, "executor": "character_switcher",
+                    "reason": "Stopped by operator after roster discovery; results were not persisted.",
+                    "characters": []}
+        scanned_at = datetime.now(timezone.utc).isoformat()
+        saved = []
+        with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            previous = db.execute(
+                "SELECT game_state,character_name,include_in_rotation FROM instance_characters WHERE instance_id=?",
+                (instance_id,),
+            ).fetchall()
+            include_by_identity = {
+                (str(row["game_state"]), str(row["character_name"])): bool(row["include_in_rotation"])
+                for row in previous
+            }
+            db.execute("DELETE FROM instance_characters WHERE instance_id=?", (instance_id,))
+            for card in discovered:
+                game_state = str(card.get("game_state") or "").strip()
+                character_name = str(card.get("character_name") or "").strip()
+                if not game_state or not character_name:
+                    continue
+                match = re.search(r"\\bS\\s*(\\d{1,5})\\b", game_state, re.I)
+                server_number = card.get("server_number")
+                if server_number is None and match:
+                    server_number = int(match.group(1))
+                identity = (game_state, character_name)
+                character_id = character_key(instance_id, game_state, character_name)
+                db.execute(
+                    """INSERT INTO instance_characters
+                    (id,instance_id,sort_order,game_state,character_name,queen_level,server_number,
+                     alliance_tag,is_active,include_in_rotation,discovered_at,updated_at)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (character_id, instance_id, int(card.get("sort_order") or 0), game_state,
+                     character_name, card.get("queen_level"), server_number,
+                     card.get("alliance_tag"), int(bool(card.get("is_active"))),
+                     int(include_by_identity.get(identity, True)), scanned_at, scanned_at),
+                )
+                saved.append({
+                    "id": character_id, "instance_id": instance_id,
+                    "nest_name": character_name, "character_name": character_name,
+                    "game_state": game_state, "queen_level": card.get("queen_level"),
+                    "server_number": server_number, "alliance_tag": card.get("alliance_tag"),
+                    "is_active": bool(card.get("is_active")), "scanned_at": scanned_at,
+                })
+        record_execution_log(
+            instance_id, "Scan Characters", "SUCCESS",
+            f"Scanned and saved {len(saved)} character(s); CharacterSwitcher returned to nest HUD.",
+        )
+        return {
+            "success": True, "executor": "character_switcher", "verified": True,
+            "characters_scanned": len(saved), "characters": saved,
+            "scanned_at": scanned_at, "returned_to_nest": True, "diamond_spend": 0,
+        }
+
     def execute(self, task: dict, instance: dict, options: dict, stop_event: threading.Event | None = None, rules: dict | None = None) -> dict:
         instance_id = str(instance["id"])
         routine_key = str(task["routine_key"])
@@ -5698,12 +5761,18 @@ class DirectADBExecutor:
         recorded_result = self._execute_saved_visual_recording(
             task, instance, adb_path, adb_serial, stop_event,
         )
-        if recorded_result is not None:
+        if recorded_result is not None and routine_key != "scan_characters":
             record_execution_log(instance_id, CATALOG[routine_key][0],
                 "SUCCESS" if recorded_result.get("success") else "WARN",
                 "Saved visual recording: " + str(recorded_result.get("reason") or
                 f"{recorded_result.get('completed_steps', 0)} verified steps completed.")[:260])
             return recorded_result
+        if recorded_result is not None and not recorded_result.get("success"):
+            record_execution_log(instance_id, CATALOG[routine_key][0], "WARN",
+                "Saved Scan Characters recording stopped safely: " + str(recorded_result.get("reason") or "recording failed")[:240])
+            return recorded_result
+        if routine_key == "scan_characters":
+            return self._execute_scan_characters(instance_id, adb_path, adb_serial, stop_event)
         talent_taps=self._prepare_task_talent_tree(
             task, instance_id, adb_path, adb_serial, routine_key, stop_event,
         )
