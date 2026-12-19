@@ -34,7 +34,7 @@ from .emulator_scanner import (
 from . import monkey_emulator_manager
 from .process_utils import run_hidden
 from .network_guard import refresh_direct_pc_states
-from .execution_logs import record_execution_log
+from .execution_logs import record_execution_log, get_execution_logs
 from .auto_harvester import AutoHarvester
 from .rotation_scheduler import rotation_scheduler
 from .self_healing_repair import read_self_heal_audit, repair_adb_target
@@ -746,6 +746,44 @@ class CharacterRotationUpdate(BaseModel):
 
 class CharacterIncludeUpdate(BaseModel):
     include_in_rotation: bool
+
+
+@app.get("/api/diagnostics/bundle")
+def ai_diagnostic_bundle(instance_id: str | None = None, limit: int = 100):
+    """Return a bounded, secret-redacted support bundle for the dashboard copy action."""
+    bounded = max(1, min(int(limit), 200))
+    events = get_execution_logs(instance_id=instance_id, limit=bounded)
+    failure_dir = Path(__file__).resolve().parents[1] / "logs" / "failures"
+    failures = []
+    if failure_dir.is_dir():
+        for sidecar in sorted(failure_dir.glob("*.json"), key=lambda item: item.stat().st_mtime, reverse=True)[:10]:
+            try:
+                payload = json.loads(sidecar.read_text(encoding="utf-8"))
+                screenshot = str(payload.get("screenshot") or "")
+                image_path = (failure_dir / screenshot).resolve() if screenshot else None
+                if image_path and failure_dir.resolve() not in image_path.parents:
+                    image_path = None
+                failures.append({
+                    "file": sidecar.name,
+                    "routine": str(payload.get("routine") or ""),
+                    "timestamp": str(payload.get("timestamp") or ""),
+                    "error": str(payload.get("error") or "")[:1200],
+                    "traceback": str(payload.get("traceback") or "")[:6000],
+                    "last_logs": [str(line)[:500] for line in payload.get("last_logs", [])][-15:],
+                    "screenshot": screenshot if image_path and image_path.is_file() else None,
+                    "screenshot_bytes": image_path.stat().st_size if image_path and image_path.is_file() else 0,
+                })
+            except (OSError, ValueError, TypeError):
+                continue
+    return {
+        "bundle": "MONKEYBOT_AI_DIAGNOSTIC",
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "instance_id": instance_id,
+        "event_count": len(events),
+        "events": events,
+        "failure_artifacts": failures,
+        "failure_directory": str(failure_dir),
+    }
 
 
 @app.get('/health')
