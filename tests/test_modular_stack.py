@@ -111,9 +111,9 @@ class YoloAutoCaptureExportTests(unittest.TestCase):
             train_count, val_count = export_dataset(
                 root, output, auto_label_sidecars=True,
             )
-            self.assertEqual(train_count + val_count, 1)
+            self.assertEqual((train_count, val_count), (1, 1))
             exported = list((output / "labels").rglob("*.txt"))
-            self.assertEqual(len(exported), 1)
+            self.assertEqual(len(exported), 2)
             self.assertTrue(exported[0].read_text().startswith("2 "))
 
 
