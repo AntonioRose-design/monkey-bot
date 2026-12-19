@@ -272,8 +272,17 @@ class CharacterSwitcher:
         x = max(0, min(image.width - 1, int(line["left"]) + int(line["width"]) // 2))
         y = max(0, min(image.height - 1, int(line["top"]) + int(line["height"]) // 2))
         self._adb(adb_path, adb_serial, "shell", "input", "tap", str(x), str(y), timeout=8)
-        self._sleep(max(0.0, float(settle_seconds)))
-        return self._capture("character-switch", adb_path, adb_serial)
+        settle = max(0.0, min(0.45, float(settle_seconds)))
+        before = inspection.get("fingerprint")
+        polls = max(1, int((settle + 0.249) / 0.25))
+        after = inspection
+        for index in range(polls):
+            remaining = max(0.0, settle - index * 0.25)
+            self._sleep(min(0.25, remaining) if remaining else 0.0)
+            after = self._capture("character-switch", adb_path, adb_serial)
+            if before is None or after.get("fingerprint") != before:
+                break
+        return after
 
     def _exact_line(self, inspection: dict, labels: tuple[str, ...]) -> dict:
         wanted = {_norm(label) for label in labels}
