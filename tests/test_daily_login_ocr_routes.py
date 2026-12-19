@@ -9,6 +9,11 @@ def test_daily_login_uses_live_entrance_ocr_aliases():
     assert {"Events", "Benefit", "Bonus", "Sign-In", "Welfare"} <= set(DAILY_LOGIN_ENTRY_LABELS)
 
 
+def test_daily_login_targets_ladybug_gift_center_before_login_gift():
+    assert {"Gift Center", "Ladybug"} <= set(DAILY_LOGIN_ENTRY_LABELS)
+    assert DAILY_LOGIN_DESTINATION_LABELS[0] == "Login Gift"
+
+
 def test_daily_login_destination_and_claim_labels_cover_live_controls():
     assert {"Daily Sign-In", "Sign-In", "Check-In"} <= set(DAILY_LOGIN_DESTINATION_LABELS)
     assert {"Free", "Claim", "Collect"} <= set(DAILY_LOGIN_CLAIM_LABELS)
