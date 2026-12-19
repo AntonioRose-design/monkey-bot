@@ -1957,6 +1957,9 @@ class DirectADBExecutor:
         tap_region = self.vision_intelligence_v4.target_region_for_method(
             tap_source, str(method_choice.get("method") or "OCR"), image.width, image.height,
         )
+        if (str(region.get("source") or "").startswith("opencv_template:nest_hud_ladybug")
+                and region.get("bypass_currency_buffer") is True):
+            tap_region = region
         safe_point = self.vision_intelligence_v4.safe_tap_point(
             tap_region, image.width, image.height, inspection.get("regions", []),
             edge_inset=0.20, safety_buffer=30.0,
@@ -3148,6 +3151,7 @@ class DirectADBExecutor:
             daily_login_gold_claim_button,
             daily_login_back_anchor,
             safe_popup_dismissal_candidate,
+            _DAILY_LOGIN_BLOCKED_RE,
         )
         instance_id = str(instance["id"])
         routine = CATALOG["daily_login_rewards"][0]
