@@ -147,7 +147,8 @@ class CharacterRosterApiTests(unittest.TestCase):
              "is_active": False, "sort_order": 1},
         ]
         executor = DirectADBExecutor(harvester=object())
-        with patch("app.character_switcher.CharacterSwitcher.scan_all", return_value=cards):
+        with patch("app.character_switcher.CharacterSwitcher.scan_all", return_value=cards), \
+             patch.object(executor, "_capture_inspection", return_value={"text": "Queen Level 48"}):
             result = executor._execute_scan_characters(instance_id, "adb.exe", "127.0.0.1:5561")
         self.assertTrue(result["success"])
         self.assertEqual(result["characters_scanned"], 2)
