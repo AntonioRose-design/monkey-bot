@@ -58,7 +58,7 @@ def save_template_crop(image: Image.Image, name: str,
 def match_template_multiscale(
     screen: Image.Image, template_name: str, *,
     search_region_norm: tuple[float, float, float, float] = (0, 0, 1, 1),
-    scales: Sequence[float] = (0.50, 0.65, 0.75, 0.85, 0.95, 1.0, 1.05, 1.15, 1.30, 1.50, 1.70, 1.85, 2.0),
+    scales: Sequence[float] = tuple(round(v, 2) for v in np.arange(0.50, 2.051, 0.05)),
     threshold: float = 0.74,
 ) -> TemplateMatch | None:
     path = TEMPLATE_DIR / f"{template_name}.png"
