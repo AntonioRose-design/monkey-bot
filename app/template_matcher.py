@@ -74,6 +74,9 @@ def match_template_multiscale(
         return None
     roi_gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
     tpl_gray = cv2.cvtColor(template, cv2.COLOR_BGR2GRAY)
+    # Constant/near-constant crops produce meaningless 1.0 CCOEFF scores.
+    if float(tpl_gray.std()) < 2.0:
+        return None
     best = None
     for scale in scales:
         tw, th = round(tpl_gray.shape[1]*scale), round(tpl_gray.shape[0]*scale)
