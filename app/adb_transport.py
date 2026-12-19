@@ -36,7 +36,7 @@ class ADBSocketClient:
             length=int(self._read_exact(sock,4),16)
             raise RuntimeError(self._read_exact(sock,length).decode("utf-8","replace"))
         if status!=b"OKAY": raise ConnectionError("Invalid ADB server response")
-        if service.startswith("host:") or service.startswith("host-serial:"):
+        if service.startswith(("host:version", "host:devices", "host:features")):
             length=int(self._read_exact(sock,4),16)
             return self._read_exact(sock,length)
         return b""
@@ -49,7 +49,8 @@ class ADBSocketClient:
             try:
                 self._transport(str(serial))
                 sock=self._connect()
-                payload=("shell:"+command).encode()
+                service = ("exec:" if command.startswith("screencap ") else "shell:") + command
+                payload=service.encode()
                 sock.sendall(f"{len(payload):04x}".encode()+payload)
                 status=self._read_exact(sock,4)
                 if status==b"FAIL":
