@@ -787,9 +787,14 @@ class CharacterSwitcher:
             adb_path, adb_serial, "shell", "input", "swipe",
             str(x), str(y1), str(x), str(y2), "520", timeout=8,
         )
-        self._sleep(0.25)
-        after = self._capture("character-switch", adb_path, adb_serial)
-        if after["fingerprint"] == inspection["fingerprint"]:
+        before = inspection["fingerprint"]
+        after = inspection
+        for wait_seconds in (0.25, 0.20):
+            self._sleep(wait_seconds)
+            after = self._capture("character-switch", adb_path, adb_serial)
+            if after["fingerprint"] != before:
+                break
+        if after["fingerprint"] == before:
             raise RuntimeError("Manage Char. list did not scroll; discovery stopped without tapping a card.")
         return after
 
