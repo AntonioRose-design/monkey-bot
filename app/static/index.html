@@ -1337,7 +1337,7 @@ async function refreshFleet(){
  byId('fleetTotal').textContent=instances.length;
  byId('fleetRunning').textContent=instances.filter(isRunning).length;
  byId('fleetBots').textContent=instances.filter(function(item){return item.bot_enabled}).length;
- byId('routineCount').textContent='44 ROUTINES';
+ byId('routineCount').textContent='45 ROUTINES';
 }
 function formatDuration(seconds){
  if(seconds===null||seconds===undefined||!Number.isFinite(Number(seconds)))return '—';
