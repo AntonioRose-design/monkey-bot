@@ -124,9 +124,21 @@ class BaseRoutineStateMachine:
         if self.freeze_reset:self.freeze_reset()
 
     def confirmed_transition(self,before,target_name,crop_norm=(0.,0.,1.,1.)):
+        """Persist a template and learned anchor only after caller confirms the new scene."""
         self._suppress_static_menu_freeze()
-        try:return save_template_crop(self._frame(),target_name,crop_norm)
-        except (OSError,ValueError): logging.getLogger(__name__).exception("Template auto-crop failed"); return None
+        try:
+            frame=self._frame()
+            path=save_template_crop(frame,target_name,crop_norm)
+            x1,y1,x2,y2=crop_norm
+            try:
+                reinforce_learned_anchor(self.scene_key,target_name,(float(x1)+float(x2))/2,
+                                         (float(y1)+float(y2))/2,verified=True)
+            except Exception:
+                logging.getLogger(__name__).exception("Learned-anchor reinforcement unavailable")
+            return path
+        except (OSError,ValueError):
+            logging.getLogger(__name__).exception("Template auto-crop failed")
+            return None
 
     def save_failure_bundle(self,exc):
         self.failure_dir.mkdir(parents=True,exist_ok=True)
