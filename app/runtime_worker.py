@@ -6757,6 +6757,53 @@ class DirectRuntimeManager:
         self._consecutive_errors: dict[str, int] = {}
         self._lock = threading.RLock()
 
+    def _attempt_ldplayer_recovery(self, instance_id: str) -> bool:
+        """Reboot one confirmed LDPlayer slot after repeated worker faults; never alter emulator config."""
+        try:
+            with connect() as db:
+                row = db.execute(
+                    "SELECT emulator_engine,emulator_index,console_path FROM android_instances WHERE id=?",
+                    (instance_id,),
+                ).fetchone()
+            if not row or str(row["emulator_engine"] or "").casefold() != "ldplayer":
+                return False
+            from .ldconsole_supervisor import LDConsoleSupervisor
+            from .emulator_scanner import find_adb_for_console, resolve_ldplayer_adb_serial
+            from .adb_transport import run_adb_command
+
+            def adb_shell(current, command):
+                adb = find_adb_for_console(current.console_path)
+                serial = resolve_ldplayer_adb_serial(
+                    current.console_path, current.index, adb_path=adb,
+                )
+                result = run_adb_command(adb, serial, ["shell", *str(command).split()], timeout=10)
+                if result.returncode:
+                    raise RuntimeError((result.stderr or result.stdout or "ADB readiness probe failed").strip())
+                return str(result.stdout or "")
+
+            def hud_ready(_current):
+                try:
+                    adb = find_adb_for_console(row["console_path"])
+                    serial = resolve_ldplayer_adb_serial(
+                        row["console_path"], int(row["emulator_index"]), adb_path=adb,
+                    )
+                    inspection = self.executor._capture_inspection(instance_id, adb, serial)
+                    return _is_nest_hud_scene(_inspection_scene(inspection))
+                except Exception:
+                    return False
+
+            supervisor = LDConsoleSupervisor(
+                row["console_path"], adb_shell=adb_shell, hud_ready=hud_ready,
+            )
+            supervisor.recover_after_failures(
+                int(row["emulator_index"]), consecutive_failures=3,
+                threshold=3, boot_timeout_s=90,
+            )
+            return True
+        except Exception as exc:
+            log.warning("LDPlayer recovery did not complete for %s: %s", instance_id, str(exc)[:240])
+            return False
+
     def _record_slot_error(self, instance_id: str, error: Exception, stop_event) -> bool:
         """Pause one slot after three consecutive worker exceptions; return True when paused."""
         with self._lock:
@@ -6767,6 +6814,14 @@ class DirectRuntimeManager:
                 instance_id, "Direct ADB Runtime", "WARN",
                 f"Slot worker exception {count}/3: {str(error)[:500]}. "
                 "The worker will retry after its normal backoff.",
+            )
+            return False
+        if count == 3 and self._attempt_ldplayer_recovery(instance_id):
+            with self._lock:
+                self._consecutive_errors.pop(instance_id, None)
+            record_execution_log(
+                instance_id, "LDPlayer Fleet Recovery", "SUCCESS",
+                "Repeated runtime faults triggered a supervised LDPlayer reboot; Android boot and nest HUD readiness were verified. The routine queue may retry safely.",
             )
             return False
         if count == 3:
