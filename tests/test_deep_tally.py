@@ -1,6 +1,6 @@
 import unittest
 
-from app.deep_tally import parse_speed_durations, parse_tally_amount_rows, parse_deep_tally
+from app.deep_tally import DeepTallyStateMachine, parse_speed_durations, parse_tally_amount_rows, parse_deep_tally
 
 
 class DeepTallyParsingTests(unittest.TestCase):
@@ -34,3 +34,33 @@ class DeepTallyParsingTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DeepTallyStateMachineTests(unittest.TestCase):
+    def test_scans_both_tabs_and_verifies_nest_return(self):
+        frames = iter([
+            {"text": "Nest HUD Food Leaf Water Fungus", "image": object(), "scene": "nest_overview"},
+            {"text": "Item Quantity Total Resources Total Resource Box\\nFood 1 2 3", "image": object()},
+            {"text": "Generic Speed ↑ 1d 2hrs 3mins", "image": object()},
+            {"text": "Nest HUD Queen Food Leaf", "screen_state": "nest_overview", "image": object()},
+        ])
+        taps = []
+        result = DeepTallyStateMachine(lambda: next(frames), lambda x, y: taps.append((x, y))).run()
+        self.assertEqual(taps, [(0.55, 0.025), (0.72, 0.15), (0.90, 0.06)])
+        self.assertTrue(result["verified"])
+        self.assertTrue(result["returned_to_nest"])
+        self.assertEqual(result["resources"]["food"]["total_resource_box"], 3)
+
+    def test_stops_when_resource_tab_transition_is_not_verified(self):
+        frames = iter([
+            {"text": "Nest HUD Food Leaf", "image": object()},
+            {"text": "Unexpected popup", "image": object()},
+        ])
+        with self.assertRaisesRegex(RuntimeError, "did not open a verified"):
+            DeepTallyStateMachine(lambda: next(frames), lambda *_: None).run()
+
+    def test_operator_stop_is_honored_before_any_tap(self):
+        taps = []
+        with self.assertRaisesRegex(RuntimeError, "stopped by operator"):
+            DeepTallyStateMachine(lambda: {}, lambda *xy: taps.append(xy), lambda: True).run()
+        self.assertEqual(taps, [])
