@@ -6755,17 +6755,14 @@ class DirectRuntimeManager:
         self.executor = executor or DirectADBExecutor()
         self._workers: dict[str, tuple[threading.Event, threading.Thread]] = {}
         self._consecutive_errors: dict[str, int] = {}
+        self._ldplayer_recovery_slots: dict[str, dict] = {}
         self._lock = threading.RLock()
 
     def _attempt_ldplayer_recovery(self, instance_id: str) -> bool:
         """Reboot one confirmed LDPlayer slot after repeated worker faults; never alter emulator config."""
         try:
-            with connect() as db:
-                row = db.execute(
-                    "SELECT emulator_engine,emulator_index,console_path FROM android_instances WHERE id=?",
-                    (instance_id,),
-                ).fetchone()
-            if not row or str(row["emulator_engine"] or "").casefold() != "ldplayer":
+            row = self._ldplayer_recovery_slots.get(str(instance_id))
+            if not row or str(row.get("emulator_engine") or "").casefold() != "ldplayer":
                 return False
             from .ldconsole_supervisor import LDConsoleSupervisor
             from .emulator_scanner import find_adb_for_console, resolve_ldplayer_adb_serial
@@ -6979,6 +6976,10 @@ class DirectRuntimeManager:
                         "SELECT bot_enabled,status,emulator_engine,emulator_index,console_path,endpoint,adb_port "
                         "FROM android_instances WHERE id=?",
                                           (instance_id,)).fetchone()
+                    if instance and str(instance["emulator_engine"] or "").casefold() == "ldplayer":
+                        self._ldplayer_recovery_slots[instance_id] = dict(instance)
+                    else:
+                        self._ldplayer_recovery_slots.pop(instance_id, None)
                     active_character = db.execute("""SELECT id FROM instance_characters
                         WHERE instance_id=? AND is_active=1 AND include_in_rotation=1
                         ORDER BY sort_order LIMIT 1""", (instance_id,)).fetchone()
