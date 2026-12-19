@@ -88,7 +88,7 @@ class DeepTallyStateMachine:
     @staticmethod
     def _is_tally(frame: dict) -> bool:
         text = DeepTallyStateMachine._text(frame).casefold()
-        return "resource" in text and ("total resources" in text or "resource box" in text or "speed" in text)
+        return ("total resources" in text or "resource box" in text or "generic speed" in text or "building speed" in text or "research speed" in text or "training speed" in text or "heal speed" in text)
 
     def _observe(self) -> dict:
         if self.stop_requested():
