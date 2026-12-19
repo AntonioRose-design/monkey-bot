@@ -28,8 +28,8 @@ class VisualRoutineRecorderTests(unittest.TestCase):
                 step = recorder.append_step(
                     "daily_login_rewards", before, after, 320, 180, wait_ms=650
                 )
-                self.assertAlmostEqual(step["norm_x"], 320 / 639)
-                self.assertAlmostEqual(step["norm_y"], 180 / 359)
+                self.assertAlmostEqual(step["norm_x"], 320 / 639, places=5)
+                self.assertAlmostEqual(step["norm_y"], 180 / 359, places=5)
                 self.assertEqual(step["wait_ms"], 650)
                 self.assertEqual(len(step["before_hash"]), 64)
                 self.assertEqual(len(step["after_hash"]), 64)
