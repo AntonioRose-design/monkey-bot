@@ -6769,12 +6769,15 @@ class DirectRuntimeManager:
                 return False
             from .ldconsole_supervisor import LDConsoleSupervisor
             from .emulator_scanner import find_adb_for_console, resolve_ldplayer_adb_serial
+            console_path = str(row["console_path"] or LDConsoleSupervisor.discover_console() or "")
+            if not console_path:
+                return False
             from .adb_transport import run_adb_command
 
             def adb_shell(current, command):
-                adb = find_adb_for_console(row["console_path"])
+                adb = find_adb_for_console(console_path)
                 serial = resolve_ldplayer_adb_serial(
-                    row["console_path"], current.index, adb_path=adb,
+                    console_path, current.index, adb_path=adb,
                 )
                 result = run_adb_command(adb, serial, ["shell", *str(command).split()], timeout=10)
                 if result.returncode:
@@ -6785,7 +6788,7 @@ class DirectRuntimeManager:
                 try:
                     adb = find_adb_for_console(row["console_path"])
                     serial = resolve_ldplayer_adb_serial(
-                        row["console_path"], int(row["emulator_index"]), adb_path=adb,
+                        console_path, int(row["emulator_index"]), adb_path=adb,
                     )
                     inspection = self.executor._capture_inspection(instance_id, adb, serial)
                     return _is_nest_hud_scene(_inspection_scene(inspection))
@@ -6793,7 +6796,7 @@ class DirectRuntimeManager:
                     return False
 
             supervisor = LDConsoleSupervisor(
-                row["console_path"], adb_shell=adb_shell, hud_ready=hud_ready,
+                console_path, adb_shell=adb_shell, hud_ready=hud_ready,
             )
             supervisor.recover_after_failures(
                 int(row["emulator_index"]), consecutive_failures=3,
