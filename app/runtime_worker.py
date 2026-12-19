@@ -805,6 +805,7 @@ class DirectADBExecutor:
         self._vision7_recall_active: set[str] = set()
         self._sleep = sleeper
         self._random = random_source or random.Random()
+        self._routine_machines: dict[str, Any] = {}
 
     @staticmethod
     def _quiet_flags() -> int:
@@ -6246,6 +6247,59 @@ class DirectADBExecutor:
         }
 
     def execute(self, task: dict, instance: dict, options: dict, stop_event: threading.Event | None = None, rules: dict | None = None) -> dict:
+        """Run every live routine through the shared guarded state-machine lifecycle."""
+        instance_id = str(instance["id"])
+        routine_key = str(task["routine_key"])
+        adb_path, adb_serial = _resolve_direct_adb_target(instance)
+        latest = {}
+
+        def capture_frame():
+            inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
+            latest["inspection"] = inspection
+            return inspection["image"]
+
+        def tap_pixels(x, y, _label):
+            return self._tap(adb_path, adb_serial, x, y)
+
+        def swipe_pixels(x1, y1, x2, y2, duration_ms=350):
+            from .adb_transport import run_adb_command
+            serial = str(adb_serial).strip() if isinstance(adb_serial, str) else f"127.0.0.1:{int(adb_serial)}"
+            result = run_adb_command(adb_path, serial, [
+                "shell", "input", "swipe", str(int(x1)), str(int(y1)),
+                str(int(x2)), str(int(y2)), str(int(duration_ms)),
+            ], timeout=10)
+            if result.returncode:
+                raise RuntimeError((result.stderr or result.stdout or "ADB swipe failed").strip()[:240])
+            return result
+
+        def inspect_regions():
+            inspection = latest.get("inspection") or {}
+            return list(inspection.get("regions") or [])
+
+        def in_game_back(x_norm, y_norm):
+            frame = (latest.get("inspection") or {}).get("image") or capture_frame()
+            return tap_pixels(round(x_norm * (frame.width - 1)), round(y_norm * (frame.height - 1)), "in-game back")
+
+        machine = None
+        try:
+            from .routines.base import BaseRoutineStateMachine
+            machine = BaseRoutineStateMachine(
+                routine_key, capture=capture_frame, tap=tap_pixels,
+                swipe=swipe_pixels, inspect=inspect_regions,
+                press_back=in_game_back, scene_key="nest_hud",
+                failure_dir=Path(__file__).resolve().parents[1] / "logs" / "failures",
+            )
+            machine.log(f"Runtime state machine attached to instance {instance_id}.")
+            self._routine_machines[instance_id] = machine
+            return machine.run_guarded(
+                lambda: self._execute_unwrapped(task, instance, options, stop_event, rules)
+            )
+        finally:
+            self._routine_machines.pop(instance_id, None)
+
+    def _execute_unwrapped(self, task: dict, instance: dict, options: dict,
+                           stop_event: threading.Event | None = None,
+                           rules: dict | None = None) -> dict:
         instance_id = str(instance["id"])
         routine_key = str(task["routine_key"])
         policy_rules = safe_execution_rules(rules or {})
