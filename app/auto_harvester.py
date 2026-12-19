@@ -1103,7 +1103,8 @@ class AutoHarvester:
                             (worker.instance_id,),
                         ).fetchone())
                 except Exception:
-                    active_task = False
+                    # Unknown routine ownership is not permission to compete for ADB.
+                    active_task = True
                 if active_task:
                     if worker.state != "paused":
                         worker.state = "paused"
