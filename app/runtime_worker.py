@@ -804,13 +804,14 @@ class DirectADBExecutor:
             str(adb_serial).strip() if isinstance(adb_serial, str)
             else f"127.0.0.1:{int(adb_serial)}"
         )
-        result = run_hidden(
-            [adb_path, "-s", serial, "shell", "input", "tap", str(int(x)), str(int(y))],
-            capture_output=True, text=True, encoding="utf-8", errors="replace",
-            timeout=8, check=False,
+        from .adb_transport import run_adb_command
+        result = run_adb_command(
+            adb_path, serial, ["shell", "input", "tap", str(int(x)), str(int(y))], timeout=8,
         )
         if result.returncode != 0:
-            raise RuntimeError((result.stderr or result.stdout or "ADB tap command failed.").strip()[:250])
+            stderr = result.stderr.decode("utf-8", "replace") if isinstance(result.stderr, bytes) else str(result.stderr or "")
+            stdout = result.stdout.decode("utf-8", "replace") if isinstance(result.stdout, bytes) else str(result.stdout or "")
+            raise RuntimeError((stderr or stdout or "ADB tap command failed.").strip()[:250])
 
     def _best_region(self, inspection: dict, labels: tuple[str, ...]) -> dict | None:
         choices = []
@@ -1967,7 +1968,21 @@ class DirectADBExecutor:
         anchor = normalized_anchor(region, image.width, image.height)
         if anchor is None:
             raise RuntimeError("OCR target had no valid normalized tap anchor.")
+        # Generic anchor routing: Tier 1 harvested template, Tier 2 learned
+        # coordinate corroborated by current-frame OCR, Tier 3 live OCR/HSV.
+        try:
+            from .template_matcher import select_anchor_tier
+            tier_candidate = select_anchor_tier(
+                image, source_scene, region_label, inspection.get("regions") or [],
+            )
+            if tier_candidate is not None and int(tier_candidate.get("anchor_tier", 3)) in (1, 2, 3):
+                region = tier_candidate
+                region_label = str(region.get("label") or region_label)
+                anchor = normalized_anchor(region, image.width, image.height)
+        except Exception as exc:
+            log.debug("Anchor tier routing fell back to live region: %s", str(exc)[:160])
         method_choice = self.vision_intelligence_v4.choose_match_method(region, source_scene)
+        method_choice["anchor_tier"] = int(region.get("anchor_tier", 3))
         from .vision_verifier import apply_verified_offset
         tap_source = apply_verified_offset(SCENE_NODE.get(source_scene, "unknown"), region_label, region)
         tap_region = self.vision_intelligence_v4.target_region_for_method(
@@ -2418,14 +2433,15 @@ class DirectADBExecutor:
             return None
         x1, y1, x2, y2 = points
         serial = str(adb_serial).strip()
-        result = run_hidden(
-            [adb_path, "-s", serial, "shell", "input", "swipe",
-             str(x1), str(y1), str(x2), str(y2), "450"],
-            capture_output=True, text=True, encoding="utf-8", errors="replace",
-            timeout=8, check=False,
+        from .adb_transport import run_adb_command
+        result = run_adb_command(
+            adb_path, serial, ["shell", "input", "swipe", str(x1), str(y1),
+                               str(x2), str(y2), "450"], timeout=8,
         )
         if result.returncode != 0:
-            raise RuntimeError((result.stderr or result.stdout or "ADB scroll gesture failed.").strip()[:250])
+            stderr = result.stderr.decode("utf-8", "replace") if isinstance(result.stderr, bytes) else str(result.stderr or "")
+            stdout = result.stdout.decode("utf-8", "replace") if isinstance(result.stdout, bytes) else str(result.stdout or "")
+            raise RuntimeError((stderr or stdout or "ADB scroll gesture failed.").strip()[:250])
         self._sleep(0.55)
         after = self._capture_inspection(instance_id, adb_path, adb_serial)
         if after["fingerprint"] == inspection["fingerprint"]:
