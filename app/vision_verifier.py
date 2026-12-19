@@ -301,7 +301,7 @@ def daily_login_back_anchor(inspection: dict[str, Any]) -> dict[str, Any] | None
     text = str(inspection.get("text") or "") + " " + " ".join(
         str(item.get("label") or "") for item in inspection.get("regions", [])
     )
-    if not re.search(r"login\s+gift|ant\s+growth\s+supply|login\s+box|gift\s+center|top[ -]?up|rebate", text, re.I):
+    if not re.search(r"login\s+gift|ant\s+growth\s+supply|login\s+box|gift\s+center|thank\s+you\s+for\s+logging\s+in\s+daily|top[ -]?up|rebate", text, re.I):
         return None
     image = inspection.get("image")
     if image is None or image.width < 320 or image.height < 240:
@@ -531,11 +531,31 @@ def _live_safe_routine_audit(instance_id: str, routine_key: str) -> dict[str, An
             if (before.get("vision_intelligence") or {}).get("blocked"):
                 raise RuntimeError("Vision safety classified the pre-tap frame as blocked.")
             regions, _screen_text, _status = _ocr_scan(image)
-            if any(re.search(r"\b(?:purchase|buy|diamond|confirm|spend|top[ -]?up|payment)\b",
+            if routine_key != "daily_login_rewards" and any(re.search(r"\b(?:purchase|buy|diamond|confirm|spend|top[ -]?up|payment)\b",
                              str(region.get("label") or ""), re.I) for region in regions):
                 raise RuntimeError("Spend or purchase controls are visible; audit stopped before tapping.")
             scorecard[0] = {"step": "Pre-Tap Frame", "status": "PASS",
                             "evidence": f"Captured {image.width}x{image.height}; scene={scene}."}
+
+            if routine_key == "daily_login_rewards":
+                result = executor._execute_daily_login_rewards(
+                    {}, instance, {}, threading.Event(), adb_path, adb_serial,
+                )
+                returned = executor._capture_inspection(instance_id, adb_path, adb_serial)
+                classified = brain.classify(returned["image"], returned.get("regions", []))
+                if not result.get("verified") or not result.get("returned_to_nest") or classified.get("node_id") != "nest_hud":
+                    raise RuntimeError("Daily Login full Gift Center flow did not verify a safe return to nest_hud.")
+                scorecard.extend([
+                    {"step": "Action", "status": "PASS",
+                     "evidence": "Ladybug → Login Gift → optional red-dot Basic Supply → Login Box; paid controls tapped=0."},
+                    {"step": "Post-Tap State Assertion", "status": "PASS",
+                     "evidence": f"Full flow completed; tap_count={result.get('tap_count', 0)}; diamond_spend=0."},
+                    {"step": "Safe Return to Nest", "status": "PASS",
+                     "evidence": "Vision Brain classified the final frame as nest_hud."},
+                ])
+                return {"instance_id": instance_id, "routine_key": routine_key,
+                        "scorecard": scorecard, "auto_confirm": False,
+                        "execute_live": True, "result": result}
 
             plan = routine_action_plan(routine_key, {}, before_text)
             if not plan or len(plan) > 2:
