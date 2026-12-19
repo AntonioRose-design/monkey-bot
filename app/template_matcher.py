@@ -170,3 +170,34 @@ def button_is_gold_active(screen: Image.Image,
     hsv = cv2.cvtColor(roi,cv2.COLOR_BGR2HSV)
     gold = cv2.inRange(hsv,np.array([14,110,140]),np.array([34,255,255]))
     return cv2.countNonZero(gold) / float(roi.shape[0]*roi.shape[1]) >= .22
+
+def reinforce_learned_anchor(scene_key: str, target_key: str, x_norm: float,
+                             y_norm: float, *, verified: bool = True) -> None:
+    """Persist verified anchor reinforcement or a failed observation."""
+    from datetime import datetime, timezone
+    from .database import connect
+    now=datetime.now(timezone.utc).isoformat()
+    with connect() as db:
+        db.execute("""INSERT INTO learned_anchors
+            (scene_key,target_key,x_norm,y_norm,success_count,fail_count,updated_at)
+            VALUES(?,?,?,?,?,?,?)
+            ON CONFLICT(scene_key,target_key) DO UPDATE SET
+              x_norm=CASE WHEN excluded.success_count>0 THEN
+                (learned_anchors.x_norm*learned_anchors.success_count+excluded.x_norm)/
+                (learned_anchors.success_count+1) ELSE learned_anchors.x_norm END,
+              y_norm=CASE WHEN excluded.success_count>0 THEN
+                (learned_anchors.y_norm*learned_anchors.success_count+excluded.y_norm)/
+                (learned_anchors.success_count+1) ELSE learned_anchors.y_norm END,
+              success_count=learned_anchors.success_count+excluded.success_count,
+              fail_count=learned_anchors.fail_count+excluded.fail_count,
+              updated_at=excluded.updated_at""",
+            (str(scene_key),str(target_key),float(x_norm),float(y_norm),
+             1 if verified else 0,0 if verified else 1,now))
+
+def get_learned_anchor(scene_key: str, target_key: str) -> dict | None:
+    from .database import connect
+    with connect() as db:
+        row=db.execute("""SELECT scene_key,target_key,x_norm,y_norm,success_count,fail_count,updated_at
+            FROM learned_anchors WHERE scene_key=? AND target_key=?""",
+            (str(scene_key),str(target_key))).fetchone()
+    return dict(row) if row else None
