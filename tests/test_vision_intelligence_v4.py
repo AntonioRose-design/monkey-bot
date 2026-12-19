@@ -155,6 +155,25 @@ class VisionIntelligenceV4Tests(unittest.TestCase):
         ]
         self.assertEqual(engine.safe_dismiss_candidates(crowded, 960, 540), [])
 
+    def test_gift_center_ocr_normalizes_drawer_and_ladybug_expects_same_scene(self):
+        image = Image.new("RGB", (960, 540), (18, 22, 30))
+        regions = [
+            box("Build", 24, 160), box("Melee Soldier Habitat", 80, 210, 190),
+            box("Go", 780, 210, 56), box("Rally Ground", 80, 270, 140),
+            box("Gift Center", 300, 35, 150, 28),
+        ]
+        result = classify_semantic_scene(image, regions)
+        self.assertEqual(result["scene"], "gift_center", result)
+        engine = VisionIntelligenceV4()
+        self.assertEqual(
+            engine.expected_scene_for_action("Gift Center Ladybug", "nest_overview"),
+            "same_scene",
+        )
+        self.assertEqual(
+            engine.expected_scene_for_action("Gift Center Ladybug", "nest_overview", explicit="nest_overview"),
+            "same_scene",
+        )
+
     def test_expected_scene_prediction_detects_interruption_and_misdirection(self):
         engine = VisionIntelligenceV4()
         self.assertEqual(engine.expected_scene_for_action("More", "nest_overview"), "left_drawer_open")
