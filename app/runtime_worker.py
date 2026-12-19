@@ -3286,7 +3286,10 @@ class DirectADBExecutor:
                 x_bounds=(0.45, 1.0), y_bounds=(0.20, 0.55),
             )
         ), None)
-        if growth is not None and has_red_notification_badge(inspection["image"], growth):
+        growth_badge_present = bool(
+            growth is not None and has_red_notification_badge(inspection["image"], growth)
+        )
+        if growth_badge_present:
             inspection = self._tap_verified_region(
                 instance_id, routine, adb_path, adb_serial,
                 inspection, growth, taps, stop_event, require_transition=True,
@@ -3294,16 +3297,17 @@ class DirectADBExecutor:
             basic_claim = self._find_same_row_action(
                 inspection, ("Basic Supply",), ("Claim",), row_tolerance=44,
             )
-            if basic_claim is not None and daily_login_region_is_safe(
+            if basic_claim is None or not daily_login_region_is_safe(
                 inspection, basic_claim, expected_label="Claim",
                 x_bounds=(0.35, 0.95), y_bounds=(0.10, 0.90),
-            ) and daily_login_gold_claim_button(inspection.get("image"), basic_claim):
-                inspection = self._tap_verified_region(
-                    instance_id, routine, adb_path, adb_serial,
-                    inspection, basic_claim, taps, stop_event, require_transition=True,
-                )
-                inspection = dismiss_reward_popup(inspection)
-                growth_claimed = True
+            ) or not daily_login_gold_claim_button(inspection.get("image"), basic_claim):
+                raise RuntimeError("Ant Growth Supply red badge was present, but a gold Basic Supply same-row Claim was not verified.")
+            inspection = self._tap_verified_region(
+                instance_id, routine, adb_path, adb_serial,
+                inspection, basic_claim, taps, stop_event, require_transition=True,
+            )
+            inspection = dismiss_reward_popup(inspection)
+            growth_claimed = True
             inspection = back_one(inspection)
             if not has_gift_center_context(inspection) or is_topup_or_rebate(inspection):
                 raise RuntimeError("Daily Login Rewards did not return to Gift Center after Ant Growth Supply.")
