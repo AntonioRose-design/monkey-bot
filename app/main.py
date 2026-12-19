@@ -1989,6 +1989,11 @@ def get_api_state():
         "instances": [_instance_response(row) for row in instance_rows],
         "characters": characters,
         "latest_character_scan_by_instance": latest_by_instance,
+        "routine_catalog": {
+            key: {"label": entry[0], "group": entry[1],
+                  "verified_by_dev": bool(entry[3]) if len(entry) > 3 else False}
+            for key, entry in CATALOG.items()
+        },
     }
 
 
