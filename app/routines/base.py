@@ -12,7 +12,7 @@ from ..template_matcher import (button_is_gold_active, match_template_multiscale
 PAID_PASS_BLOCKLIST=("growth weekly pass","golden monthly pass","silver weekly pass","cell weekly pass",
  "queen fund","supply monthly card","permanent worker queue","first top-up","1st top-up","top-up",
  "adv. supply","monthly card","weekly pass")
-_PRICE_RE=re.compile(r"(?:\\$|\\b(?:usd|eur|gbp)\\s*\\d)",re.I)
+_PRICE_RE=re.compile(r"(?:\$|\b(?:usd|eur|gbp)\s*\d)",re.I)
 
 class UnsafeTapError(RuntimeError): pass
 
