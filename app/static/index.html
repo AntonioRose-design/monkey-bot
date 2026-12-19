@@ -2090,7 +2090,7 @@ function renderFarmLedger(data){
   return '<tr><td><strong>'+esc(name)+'</strong><br><span class="small">'+esc(item.instance_name||'')+'</span></td>'+
    '<td>'+formatLedgerAmount(item.food)+'</td><td>'+formatLedgerAmount(item.leaf)+'</td><td>'+formatLedgerAmount(item.water)+'</td><td>'+formatLedgerAmount(item.fungus)+'</td><td>'+formatLedgerAmount(item.diamonds)+'</td>'+
    '<td class="'+shieldClass+'">'+esc(shield)+'</td><td class="'+(questDone?'gold':'')+'">'+esc(quest)+(questDone?' ✓':'')+'</td><td>'+esc(last?new Date(last).toLocaleString():'—')+'</td><td class="small">'+resourceSummary+'</td><td class="small">'+speedSummary+'</td><td><button class="deep-tally-scan" data-instance-id="'+esc(item.instance_id)+'">Deep Scan</button></td></tr>';
- }).join(''):'<tr><td colspan="9" style="text-align:center;color:var(--muted)">No ledger readings have been captured yet. A nest must complete an OCR screen inspection first.</td></tr>';
+ }).join(''):'<tr><td colspan="12" style="text-align:center;color:var(--muted)">No ledger readings have been captured yet. A nest must complete an OCR screen inspection first.</td></tr>';
 }
 async function runDeepTallyScan(instanceId,button){
  if(!instanceId)return;if(button)button.disabled=true;
