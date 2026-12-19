@@ -72,3 +72,17 @@ class ADBSocketClient:
                 pass
         return subprocess.run([self.adb_path, "-s", str(serial), *command],
                               capture_output=True, timeout=timeout, check=False)
+
+
+_CLIENTS = {}
+_CLIENTS_LOCK = threading.RLock()
+
+def run_adb_command(adb_path, serial, args, timeout=8):
+    """Route shell actions through a cached ADB-server client, falling back safely."""
+    key = (str(adb_path), str(serial))
+    with _CLIENTS_LOCK:
+        client = _CLIENTS.get(key)
+        if client is None:
+            client = ADBSocketClient(adb_path=str(adb_path), timeout=float(timeout))
+            _CLIENTS[key] = client
+    return client.run(str(serial), list(args), timeout=timeout)
