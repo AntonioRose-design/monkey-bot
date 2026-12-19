@@ -1461,7 +1461,8 @@ def export_farm_ledger_csv():
     data=get_farm_ledger()
     stream=io.StringIO()
     fields=("account_label","instance_name","food","leaf","water","fungus","diamonds",
-            "shield_seconds","daily_quest_points","daily_quest_total","last_run_at","captured_at")
+            "shield_seconds","daily_quest_points","daily_quest_total","deep_resources_json",
+            "speed_seconds_json","last_run_at","captured_at")
     writer=csv.DictWriter(stream,fieldnames=fields,extrasaction="ignore")
     writer.writeheader()
     writer.writerows(data["entries"])
