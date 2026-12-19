@@ -805,9 +805,16 @@ class DirectADBExecutor:
             else f"127.0.0.1:{int(adb_serial)}"
         )
         from .adb_transport import run_adb_command
-        result = run_adb_command(
-            adb_path, serial, ["shell", "input", "tap", str(int(x)), str(int(y))], timeout=8,
-        )
+        try:
+            result = run_adb_command(
+                adb_path, serial, ["shell", "input", "tap", str(int(x)), str(int(y))], timeout=8,
+            )
+        except OSError:
+            result = run_hidden(
+                [adb_path, "-s", serial, "shell", "input", "tap", str(int(x)), str(int(y))],
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                timeout=8, check=False,
+            )
         if result.returncode != 0:
             stderr = result.stderr.decode("utf-8", "replace") if isinstance(result.stderr, bytes) else str(result.stderr or "")
             stdout = result.stdout.decode("utf-8", "replace") if isinstance(result.stdout, bytes) else str(result.stdout or "")
