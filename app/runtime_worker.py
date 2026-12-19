@@ -6287,6 +6287,9 @@ class DirectADBExecutor:
         instance_id = str(instance["id"])
         routine_key = str(task["routine_key"])
         adb_path, adb_serial = _resolve_direct_adb_target(instance)
+        if routine_key == "deep_tally_scan":
+            # On-demand ledger action: bypass profile-only orchestration and generic preflight.
+            return self._execute_deep_tally_scan(instance_id, adb_path, adb_serial, stop_event)
         latest = {}
 
         def capture_frame():
