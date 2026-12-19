@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS android_instances (
  endpoint TEXT, host_id TEXT REFERENCES compute_hosts(id), created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
  last_seen_at TEXT, heartbeat_token_hash TEXT, runtime_seen_at TEXT,
  discovery_key TEXT, emulator_engine TEXT, emulator_index INTEGER,
- adb_port INTEGER, emulator_state TEXT, console_path TEXT,
+ adb_port INTEGER, emulator_state TEXT, console_path TEXT, characters_scanned_at TEXT,
  bot_enabled INTEGER NOT NULL DEFAULT 0 CHECK(bot_enabled IN (0,1))
 );
 CREATE TABLE IF NOT EXISTS instance_characters (
@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS instance_characters (
  is_active INTEGER NOT NULL DEFAULT 0 CHECK(is_active IN (0,1)),
  include_in_rotation INTEGER NOT NULL DEFAULT 1 CHECK(include_in_rotation IN (0,1)),
  discovered_at TEXT NOT NULL,
+ scanned_at TEXT,
  updated_at TEXT NOT NULL,
  UNIQUE(instance_id,game_state,character_name)
 );
@@ -272,7 +273,13 @@ def initialize_database(db_path: str | Path | None = None) -> None:
         ledger_columns = {row['name'] for row in connection.execute('PRAGMA table_info(nest_ledger)')}
         if 'vip_level' not in ledger_columns:
             connection.execute('ALTER TABLE nest_ledger ADD COLUMN vip_level INTEGER')
+        instance_columns = {row['name'] for row in connection.execute('PRAGMA table_info(android_instances)')}
+        if 'characters_scanned_at' not in instance_columns:
+            connection.execute('ALTER TABLE android_instances ADD COLUMN characters_scanned_at TEXT')
         character_columns = {row['name'] for row in connection.execute('PRAGMA table_info(instance_characters)')}
+        if 'scanned_at' not in character_columns:
+            connection.execute('ALTER TABLE instance_characters ADD COLUMN scanned_at TEXT')
+            connection.execute('UPDATE instance_characters SET scanned_at=discovered_at WHERE scanned_at IS NULL')
         if 'server_number' not in character_columns:
             connection.execute('ALTER TABLE instance_characters ADD COLUMN server_number INTEGER')
         if 'alliance_tag' not in character_columns:
