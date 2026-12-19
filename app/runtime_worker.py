@@ -1164,8 +1164,13 @@ class DirectADBExecutor:
                 brain.graph(), str(v4_scene.get("scene") or "unknown"),
             )
             inspection["vision_intelligence_v4"] = v4_scene
+            legacy_nest_verified = (
+                str(analysis.get("screen_state") or "").casefold() == "nest_hud"
+                and float(analysis.get("screen_confidence") or 0) >= 55
+            )
             if (
-                v4_scene.get("scene") in {"modal_dialog", "reconnect_or_loading", "monetization_overlay"}
+                not legacy_nest_verified
+                and v4_scene.get("scene") in {"modal_dialog", "reconnect_or_loading", "monetization_overlay"}
                 and float(v4_scene.get("confidence") or 0) >= 0.68
             ):
                 overlay = analysis.setdefault("overlay", {})
