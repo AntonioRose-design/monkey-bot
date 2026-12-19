@@ -211,7 +211,7 @@ def run_ooda(
             return OODAResult(False, "paid_or_purchase_modal_blocked", step, actions, observation)
 
         candidates = rank_candidates(
-            observation, goal, tried_coords,
+            observation, goal, tried,
             allow_back=(state == "sub_menu"),
         )
         # On the nest HUD, badge/landmark candidates can open an unlabeled menu.
