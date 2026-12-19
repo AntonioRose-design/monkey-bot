@@ -3,3 +3,5 @@ uvicorn[standard]>=0.30,<1.0
 Pillow>=10.0,<12.0
 psutil>=5.9,<8
 keyring>=25,<26
+opencv-python-headless>=4.9,<5
+numpy>=1.26,<3
