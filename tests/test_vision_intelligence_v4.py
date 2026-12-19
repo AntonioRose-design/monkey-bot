@@ -61,7 +61,7 @@ class VisionIntelligenceV4Tests(unittest.TestCase):
                 self.assertEqual(result["scene"], expected, result)
                 self.assertGreaterEqual(result["confidence"], 0.70)
                 self.assertIn("signature", result)
-        self.assertEqual(len(SCENES), 9)
+        self.assertEqual(len(SCENES), 12)
 
     def test_remote_currency_hud_labels_do_not_classify_an_unrelated_center_control_as_store(self):
         image = Image.new("RGB", (960, 540), (18, 22, 30))
