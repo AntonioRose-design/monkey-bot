@@ -276,6 +276,12 @@ CATALOG={
 }),
 
 }
+
+# Every catalog entry carries an explicit developer-verification flag.
+# Only Scan Characters has completed live end-to-end device verification.
+for _routine_key, _routine_entry in tuple(CATALOG.items()):
+    if len(_routine_entry) == 3:
+        CATALOG[_routine_key] = (*_routine_entry, _routine_key == "scan_characters")
 DEFAULT_EXECUTION_RULES={
     "daily_sleep_window":{"enabled":False,"start_time":"23:00","end_time":"07:00"},
     "periodic_rest_break":{"enabled":False,"rest_minutes":15,"every_hours":4},
@@ -763,7 +769,9 @@ def profile_data(db,nest_id,account):
     stored={r["routine_key"]:r for r in rows}
     current=now_dt()
     routines=[]
-    for key,(label,group,defaults) in CATALOG.items():
+    for key,entry in CATALOG.items():
+        label,group,defaults=entry[:3]
+        verified_by_dev=bool(entry[3]) if len(entry)>3 else False
         row=stored.get(key); options=dict(defaults)
         enabled=False; cooldown=24; last=None; last_status=None
         if row:
@@ -774,7 +782,7 @@ def profile_data(db,nest_id,account):
         remaining=max(0,int((next_dt-current).total_seconds())) if next_dt else 0
         routines.append({"routine_key":key,"label":label,"group":group,"enabled":enabled,"sub_options":options,
             "cooldown_hours":cooldown,"last_run_at":last,"next_available_at":next_dt.isoformat() if next_dt else None,
-            "remaining_seconds":remaining,"cooldown_state":"Cooldown" if remaining else "Ready","last_status":last_status})
+            "remaining_seconds":remaining,"cooldown_state":"Cooldown" if remaining else "Ready","last_status":last_status,"verified_by_dev":verified_by_dev})
     routine_order=routine_order_for_profile(db,nest_id)
     order_index={key:index for index,key in enumerate(routine_order)}
     routines.sort(key=lambda item:order_index.get(item["routine_key"],len(order_index)))
