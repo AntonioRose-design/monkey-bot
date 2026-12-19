@@ -5689,6 +5689,21 @@ class DirectADBExecutor:
                     "reason": "Stopped by operator.", "characters": []}
         from .character_switcher import CharacterSwitcher, character_key
         discovered = CharacterSwitcher().scan_all(instance_id, adb_path, str(adb_serial))
+        # The active nest HUD is a secondary Queen-level source when roster OCR
+        # identifies a character card but misses its Queen Level line.
+        try:
+            hud_text = str(self._capture_inspection(instance_id, adb_path, adb_serial).get("text") or "")
+            queen_match = re.search(r"\\bQUEEN\\s*(?:LEVEL|LV\\.?)?\\s*[:#]?\\s*(\\d{1,3})\\b", hud_text, re.I)
+            if queen_match:
+                fallback_level = int(queen_match.group(1))
+                candidates = [card for card in discovered if card.get("is_active")]
+                if not candidates and len(discovered) == 1:
+                    candidates = discovered
+                for card in candidates:
+                    if card.get("queen_level") is None:
+                        card["queen_level"] = fallback_level
+        except Exception as exc:
+            log.debug("Scan Characters nest Queen-level fallback unavailable for %s: %s", instance_id, str(exc)[:120])
         if stop_event is not None and stop_event.is_set():
             return {"success": False, "executor": "character_switcher",
                     "reason": "Stopped by operator after roster discovery; results were not persisted.",
