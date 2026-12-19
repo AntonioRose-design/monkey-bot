@@ -3193,7 +3193,7 @@ class DirectADBExecutor:
                 return frame
             candidate = safe_popup_dismissal_candidate(frame.get("regions", []))
             if candidate is None:
-                return frame
+                raise RuntimeError("Daily Login Rewards detected a reward popup but no exact safe dismissal control was OCR-confirmed.")
             return self._tap_verified_region(
                 instance_id, routine, adb_path, adb_serial,
                 frame, candidate, taps, stop_event, require_transition=True,
