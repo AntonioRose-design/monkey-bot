@@ -1962,7 +1962,7 @@ def _character_response(row):
         "nest_name": row["character_name"],
         "queen_level": row["queen_level"],
         "server_number": row["server_number"],
-        "scanned_at": row["discovered_at"],
+        "scanned_at": row["scanned_at"] or row["discovered_at"],
         "alliance_tag": row["alliance_tag"],
         "is_active": bool(row["is_active"]),
         "include_in_rotation": bool(row["include_in_rotation"]),
@@ -2058,15 +2058,17 @@ def rescan_instance_characters(instance_id: str):
             )
             db.execute("""INSERT INTO instance_characters
                 (id,instance_id,sort_order,game_state,character_name,queen_level,server_number,alliance_tag,is_active,
-                 include_in_rotation,discovered_at,updated_at)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""", (
+                 include_in_rotation,discovered_at,scanned_at,updated_at)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""", (
                 character_id, instance_id, int(card["sort_order"]), card["game_state"],
                 card["character_name"], card.get("queen_level"),
                 int(str(card["game_state"])[1:].split(" ", 1)[0]) if str(card["game_state"]).startswith("S") and str(card["game_state"])[1:].split(" ",1)[0].isdigit() else None,
                 card.get("alliance_tag"), int(bool(card["is_active"])),
-                int(include), checked_at, checked_at,
+                int(include), checked_at, checked_at, checked_at,
             ))
             saved_ids.append(character_id)
+        db.execute("UPDATE android_instances SET characters_scanned_at=?,updated_at=? WHERE id=?",
+                   (checked_at, checked_at, instance_id))
         rows = db.execute("""SELECT * FROM instance_characters
             WHERE instance_id=? ORDER BY sort_order,id""", (instance_id,)).fetchall()
     return {
