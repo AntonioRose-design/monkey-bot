@@ -27,6 +27,16 @@ class VisionVerifierTests(unittest.TestCase):
             "vision_intelligence_v4": {"scene": "modal_dialog"},
         }), "Popup Overlay")
 
+    def test_verified_nest_hud_overrides_false_v4_modal_classification(self):
+        self.assertEqual(verifier.classify_screen_state({
+            "vision_intelligence_v4": {"scene": "modal_dialog", "confidence": 0.91},
+            "vision_intelligence": {"screen_state": "nest_hud", "screen_confidence": 0.92},
+        }), "Main Nest")
+        self.assertEqual(verifier.classify_screen_state({
+            "vision_intelligence_v4": {"scene": "modal_dialog", "confidence": 0.91},
+            "vision_intelligence": {"screen_state": "world_map", "screen_confidence": 0.92},
+        }), "Popup Overlay")
+
     def test_nest_hud_events_anchor_is_bounded_and_scene_gated(self):
         class Frame:
             width = 1080
