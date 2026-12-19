@@ -1959,12 +1959,36 @@ def _character_response(row):
         "sort_order": int(row["sort_order"]),
         "game_state": row["game_state"],
         "character_name": row["character_name"],
+        "nest_name": row["character_name"],
         "queen_level": row["queen_level"],
         "server_number": row["server_number"],
+        "scanned_at": row["discovered_at"],
         "alliance_tag": row["alliance_tag"],
         "is_active": bool(row["is_active"]),
         "include_in_rotation": bool(row["include_in_rotation"]),
         "discovered_at": row["discovered_at"],
+    }
+
+
+@app.get('/api/state')
+def get_api_state():
+    """Return the live fleet snapshot with the latest persisted character scan records."""
+    with connect() as db:
+        instance_rows = db.execute("""SELECT * FROM android_instances
+            WHERE provider IS NULL OR provider NOT LIKE '%(retired)'
+            ORDER BY provider,name,created_at""").fetchall()
+        character_rows = db.execute("""SELECT * FROM instance_characters
+            ORDER BY instance_id,sort_order,id""").fetchall()
+    characters = [_character_response(row) for row in character_rows]
+    latest_by_instance = {}
+    for character in characters:
+        current = latest_by_instance.get(character["instance_id"])
+        if not current or str(character.get("scanned_at") or "") > str(current):
+            latest_by_instance[character["instance_id"]] = character.get("scanned_at")
+    return {
+        "instances": [_instance_response(row) for row in instance_rows],
+        "characters": characters,
+        "latest_character_scan_by_instance": latest_by_instance,
     }
 
 
@@ -1976,7 +2000,9 @@ def list_instance_characters(instance_id: str):
             raise HTTPException(404, "Android emulator instance not found.")
         rows = db.execute("""SELECT * FROM instance_characters
             WHERE instance_id=? ORDER BY sort_order,id""", (instance_id,)).fetchall()
-    return {"instance_id": instance_id, "characters": [_character_response(row) for row in rows]}
+    characters = [_character_response(row) for row in rows]
+    latest_scan_at = max((str(item.get("scanned_at") or "") for item in characters), default=None) or None
+    return {"instance_id": instance_id, "characters": characters, "latest_scan_at": latest_scan_at}
 
 
 @app.get('/api/characters')
