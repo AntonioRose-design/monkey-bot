@@ -5720,14 +5720,16 @@ class DirectADBExecutor:
                 db.execute(
                     """INSERT INTO instance_characters
                     (id,instance_id,sort_order,game_state,character_name,queen_level,server_number,
-                     alliance_tag,is_active,include_in_rotation,discovered_at,updated_at)
-                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                     alliance_tag,is_active,include_in_rotation,discovered_at,scanned_at,updated_at)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                     (character_id, instance_id, int(card.get("sort_order") or 0), game_state,
                      character_name, card.get("queen_level"), server_number,
                      card.get("alliance_tag"), int(bool(card.get("is_active"))),
-                     int(include_by_identity.get(identity, True)), scanned_at, scanned_at),
+                     int(include_by_identity.get(identity, True)), scanned_at, scanned_at, scanned_at),
                 )
-                saved.append({
+            db.execute("UPDATE android_instances SET characters_scanned_at=?,updated_at=? WHERE id=?",
+                       (scanned_at, scanned_at, instance_id))
+            saved.append({
                     "id": character_id, "instance_id": instance_id,
                     "nest_name": character_name, "character_name": character_name,
                     "game_state": game_state, "queen_level": card.get("queen_level"),
