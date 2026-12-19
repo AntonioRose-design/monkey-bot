@@ -1460,14 +1460,39 @@ def get_farm_ledger():
 def export_farm_ledger_csv():
     import csv
     import io
+    import json
     data=get_farm_ledger()
-    stream=io.StringIO()
+    resource_keys=("food","leaf","water","fungus","stamina","ap")
+    resource_fields=tuple(
+        f"{key}_{metric}" for key in resource_keys
+        for metric in ("item_quantity","total_resources","total_resource_box")
+    )
+    speed_keys=("generic speed ↑","building speed ↑","research speed ↑","training speed ↑","heal speed ↑")
+    speed_fields=tuple(key.replace(" ","_").replace("↑","up").strip("_")+"_seconds" for key in speed_keys)
     fields=("account_label","instance_name","food","leaf","water","fungus","diamonds",
-            "shield_seconds","daily_quest_points","daily_quest_total","deep_resources_json",
-            "speed_seconds_json","last_run_at","captured_at")
+            "shield_seconds","daily_quest_points","daily_quest_total",
+            *resource_fields,*speed_fields,"last_run_at","captured_at")
+    stream=io.StringIO()
     writer=csv.DictWriter(stream,fieldnames=fields,extrasaction="ignore")
     writer.writeheader()
-    writer.writerows(data["entries"])
+    for entry in data["entries"]:
+        row={key:entry.get(key) for key in fields}
+        try:
+            resources=json.loads(entry.get("deep_resources_json") or "{}")
+        except (ValueError,TypeError):
+            resources={}
+        try:
+            speeds=json.loads(entry.get("speed_seconds_json") or "{}")
+        except (ValueError,TypeError):
+            speeds={}
+        for key in resource_keys:
+            values=resources.get(key,{}) if isinstance(resources,dict) else {}
+            if isinstance(values,dict):
+                for metric in ("item_quantity","total_resources","total_resource_box"):
+                    row[f"{key}_{metric}"]=values.get(metric)
+        for key,field in zip(speed_keys,speed_fields):
+            row[field]=speeds.get(key) if isinstance(speeds,dict) else None
+        writer.writerow(row)
     return Response(
         content=stream.getvalue(),
         media_type="text/csv; charset=utf-8",
