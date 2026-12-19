@@ -190,7 +190,7 @@ def nest_hud_gift_center_ladybug_anchor(inspection: dict[str, Any]) -> dict[str,
     width, height = int(getattr(image, "width", 0) or 0), int(getattr(image, "height", 0) or 0)
     if width < 320 or height < 240:
         return None
-    blocked = []
+    blocked = list(inspection.get("_daily_login_blocked_boxes") or [])
     for region in inspection.get("regions", []):
         if not isinstance(region, dict) or not _DAILY_LOGIN_BLOCKED_RE.search(str(region.get("label") or "")):
             continue
