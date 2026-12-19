@@ -79,7 +79,7 @@ def parse_top_nest_hud_resources(text: str) -> dict[str, int | None]:
     source = str(text or "")
     values: dict[str, int | None] = {name.casefold(): None for name in _RESOURCE_LABELS}
     for label in _RESOURCE_LABELS:
-        match = re.search(rf"\\b{label}\\b\\s*[:：]?\\s*({_RESOURCE_NUMBER})", source, re.IGNORECASE)
+        match = re.search(rf"\b{label}\b\s*[:：]?\s*({_RESOURCE_NUMBER})", source, re.IGNORECASE)
         if not match:
             continue
         raw = re.sub(r"\s+", "", match.group(1)).replace(",", "")
