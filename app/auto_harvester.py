@@ -834,7 +834,7 @@ class AutoHarvester:
                     add_rapid(canonical_button_label(word["text"]),[word])
                 add_rapid(canonical_button_label(" ".join(x["text"] for x in group)),group)
             full_text=" ".join(x["text"] for x in rapid_words)
-            return result(detections,full_text,"rapidocr_available",rapid_words)
+            return result(detections,full_text,"available",rapid_words)
 
         try:
             import pytesseract
