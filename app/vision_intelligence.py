@@ -325,14 +325,18 @@ class VisionIntelligence:
         ]
         gift_center_verified = bool(gift_center_candidates)
         if gift_center_verified:
-            selected = max(
+            selected = dict(max(
                 gift_center_candidates,
                 key=lambda item: (
                     str(item.get("screen_state") or "").casefold() == "gift_center",
                     _confidence(item.get("template_score")),
                     _confidence(item.get("confidence")),
                 ),
-            )
+            ))
+            # An explicit Gift Center anchor wins even if another state bucket
+            # happened to collect the same strong template evidence.
+            if any("gift center" in _normal(anchor) for anchor in selected.get("matched_anchors", [])):
+                selected["screen_state"] = "gift_center"
         ambiguous = False
         # Screen labels from different UI regions can each be individually strong
         # while describing incompatible views (for example, Queen + Research Lab).
