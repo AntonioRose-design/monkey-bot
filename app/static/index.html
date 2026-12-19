@@ -604,7 +604,7 @@ body.universe-embed{padding-top:0!important}
     <div class="farm-ledger-body">
      <div class="small">Latest OCR readings per nest • refreshed automatically during active routines.</div>
      <div class="ledger-scroll" style="margin-top:8px">
-      <table class="ledger-table"><thead><tr><th>Nest / Slot</th><th>Food</th><th>Leaf</th><th>Water</th><th>Fungus</th><th>Diamonds</th><th>Peace Shield</th><th>Daily Quest</th><th>Last Run / OCR</th></tr></thead><tbody id="farmLedgerRows"><tr><td colspan="9" style="text-align:center;color:var(--muted)">No ledger readings have been captured yet.</td></tr></tbody></table>
+      <table class="ledger-table"><thead><tr><th>Nest / Slot</th><th>Food</th><th>Leaf</th><th>Water</th><th>Fungus</th><th>Diamonds</th><th>Peace Shield</th><th>Daily Quest</th><th>Last Run / OCR</th><th>Deep Resource / Box Tally</th><th>Speed ↑</th><th>Action</th></tr></thead><tbody id="farmLedgerRows"><tr><td colspan="12" style="text-align:center;color:var(--muted)">No ledger readings have been captured yet.</td></tr></tbody></table>
      </div>
      <div class="ledger-actions"><button id="exportFarmLedger">Export CSV</button><button class="primary" id="syncFarmLedger">Sync to Swarm Hub</button><span class="small" id="ledgerStatus">Live OCR readings are stored locally in SQLite.</span></div>
     </div>
@@ -2084,11 +2084,21 @@ function renderFarmLedger(data){
   const questDone=Number(item.daily_quest_points||0)>=Number(item.daily_quest_total||150);
   const name=item.account_label||item.instance_name||item.instance_id;
   const last=item.last_run_at||item.captured_at;
+  let deep={},speeds={};try{deep=JSON.parse(item.deep_resources_json||'{}')}catch(e){}try{speeds=JSON.parse(item.speed_seconds_json||'{}')}catch(e){}
+  const resourceSummary=['food','leaf','water','fungus','stamina','ap'].map(function(key){const v=deep[key]||{};return key.toUpperCase()+': '+formatLedgerAmount(v.item_quantity)+' / '+formatLedgerAmount(v.total_resources)+' / '+formatLedgerAmount(v.total_resource_box)}).join('<br>');
+  const speedSummary=Object.keys(speeds).map(function(key){return esc(key)+': '+(speeds[key]===null?'—':esc(formatDuration(speeds[key])))}).join('<br>')||'—';
   return '<tr><td><strong>'+esc(name)+'</strong><br><span class="small">'+esc(item.instance_name||'')+'</span></td>'+
    '<td>'+formatLedgerAmount(item.food)+'</td><td>'+formatLedgerAmount(item.leaf)+'</td><td>'+formatLedgerAmount(item.water)+'</td><td>'+formatLedgerAmount(item.fungus)+'</td><td>'+formatLedgerAmount(item.diamonds)+'</td>'+
-   '<td class="'+shieldClass+'">'+esc(shield)+'</td><td class="'+(questDone?'gold':'')+'">'+esc(quest)+(questDone?' ✓':'')+'</td><td>'+esc(last?new Date(last).toLocaleString():'—')+'</td></tr>';
+   '<td class="'+shieldClass+'">'+esc(shield)+'</td><td class="'+(questDone?'gold':'')+'">'+esc(quest)+(questDone?' ✓':'')+'</td><td>'+esc(last?new Date(last).toLocaleString():'—')+'</td><td class="small">'+resourceSummary+'</td><td class="small">'+speedSummary+'</td><td><button class="deep-tally-scan" data-instance-id="'+esc(item.instance_id)+'">Deep Scan</button></td></tr>';
  }).join(''):'<tr><td colspan="9" style="text-align:center;color:var(--muted)">No ledger readings have been captured yet. A nest must complete an OCR screen inspection first.</td></tr>';
 }
+async function runDeepTallyScan(instanceId,button){
+ if(!instanceId)return;if(button)button.disabled=true;
+ try{await api('/api/routines/deep_tally_scan/run-now',{method:'POST',body:JSON.stringify({instance_id:instanceId})});byId('ledgerStatus').textContent='Deep Tally Scan queued for '+instanceId+'.';toast('Deep Tally Scan started.');}
+ catch(error){toast(error.message);byId('ledgerStatus').textContent='Deep Tally Scan blocked: '+error.message;}
+ finally{if(button)button.disabled=false;}
+}
+byId('farmLedgerRows').addEventListener('click',function(event){const button=event.target.closest('.deep-tally-scan');if(button)runDeepTallyScan(button.dataset.instanceId,button);});
 async function refreshFarmLedger(){
  if(ledgerBusy||!token||document.hidden)return;
  ledgerBusy=true;
