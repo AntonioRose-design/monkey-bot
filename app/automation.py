@@ -78,6 +78,7 @@ def train_ants_barracks(options: dict) -> list[tuple[str, str, str]]:
 
 CATALOG={
 "scan_characters":("Scan Characters","Account & Fleet",{"scan_all_characters":True}),
+"deep_tally_scan":("Deep Tally Scan","Account & Fleet",{"deep_tally_scan":True}),
 "daily_login_rewards":("Daily Login Rewards","Daily & Base",{"claim_available_only":True,"claim_login_gift":True,"claim_growth_free_rewards":True,"claim_login_box":True}),
 "base_rewards":("Base Rewards","Daily & Base",{"claim_available_only":True}),
 "quest_rewards":("Quest Rewards","Daily & Base",{"claim_available_only":True}),
