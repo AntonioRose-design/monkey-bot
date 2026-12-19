@@ -5711,7 +5711,7 @@ class DirectADBExecutor:
                 character_name = str(card.get("character_name") or "").strip()
                 if not game_state or not character_name:
                     continue
-                match = re.search(r"\\bS\\s*(\\d{1,5})\\b", game_state, re.I)
+                match = re.search(r"\bS\s*(\d{1,5})\b", game_state, re.I)
                 server_number = card.get("server_number")
                 if server_number is None and match:
                     server_number = int(match.group(1))
