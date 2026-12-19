@@ -3152,6 +3152,7 @@ class DirectADBExecutor:
         instance_id = str(instance["id"])
         routine = CATALOG["daily_login_rewards"][0]
         taps: list[dict] = []
+        blocked_boxes: list[tuple[int, int, int, int]] = []
 
         def stopped():
             if stop_event is not None and stop_event.is_set():
@@ -3176,11 +3177,25 @@ class DirectADBExecutor:
             # On an unexpected monetization surface, Android Back is the safe
             # emergency exit; never interact with any visible purchase control.
             if is_topup_or_rebate(frame):
-                subprocess.run(
-                    [adb_path, "-s", adb_serial, "shell", "input", "keyevent", "4"],
-                    check=True, capture_output=True, text=True, timeout=8,
-                )
-                return self._capture_inspection(instance_id, adb_path, adb_serial)
+                # Remember OCR hitboxes from the accidental paid surface, then use
+                # only the verified top-left navigation control to leave it.
+                for item in frame.get("regions", []):
+                    if not _DAILY_LOGIN_BLOCKED_RE.search(str(item.get("label") or "")):
+                        continue
+                    try:
+                        left, top = int(float(item.get("left", 0))), int(float(item.get("top", 0)))
+                        blocked_boxes.append((left, top,
+                            left + int(float(item.get("width", 0))),
+                            top + int(float(item.get("height", 0)))))
+                    except (TypeError, ValueError):
+                        continue
+                image = frame.get("image")
+                if image is None:
+                    raise RuntimeError("Top-up safety exit requires a captured frame.")
+                self._tap(adb_path, adb_serial, round(image.width*.075), round(image.height*.042))
+                returned = self._capture_inspection(instance_id, adb_path, adb_serial)
+                returned["_daily_login_blocked_boxes"] = list(blocked_boxes)
+                return returned
             region = daily_login_back_anchor(frame)
             if region is None:
                 raise RuntimeError("Daily Login Rewards: the top-left back arrow was not verified on this Gift Center page.")
@@ -3238,6 +3253,7 @@ class DirectADBExecutor:
             inspection = back_one(inspection)
             if not _is_nest_hud_scene(_inspection_scene(inspection)):
                 raise RuntimeError("Daily Login Rewards could not return from the unexpected Top-up/Rebate surface to nest_hud.")
+            inspection["_daily_login_blocked_boxes"] = list(blocked_boxes)
             ladybug = nest_hud_gift_center_ladybug_anchor(inspection)
             if ladybug is None:
                 raise RuntimeError("Daily Login Rewards retry stopped: Gift Center Ladybug was not visually verified.")
