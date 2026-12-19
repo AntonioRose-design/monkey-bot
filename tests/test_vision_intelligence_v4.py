@@ -155,6 +155,20 @@ class VisionIntelligenceV4Tests(unittest.TestCase):
         ]
         self.assertEqual(engine.safe_dismiss_candidates(crowded, 960, 540), [])
 
+    def test_runtime_scene_alias_uses_gift_center_ocr_and_matched_anchors(self):
+        from app.runtime_worker import _inspection_scene
+        base = {"vision_intelligence_v4": {"scene": "left_drawer_open"}}
+        self.assertEqual(_inspection_scene({**base, "text": "Gift Center"}), "gift_center")
+        anchored = {
+            **base,
+            "vision_intelligence": {
+                "recognition_breakdown": {
+                    "selected_candidate": {"matched_anchors": ["gift center"]}
+                }
+            },
+        }
+        self.assertEqual(_inspection_scene(anchored), "gift_center")
+
     def test_gift_center_ocr_normalizes_drawer_and_ladybug_expects_same_scene(self):
         image = Image.new("RGB", (960, 540), (18, 22, 30))
         regions = [
