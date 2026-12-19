@@ -34,7 +34,6 @@ class TemplateMatcherTests(unittest.TestCase):
                 hit = matcher.match_template_multiscale(
                     screen, "nest_hud_ladybug",
                     search_region_norm=(.74, .22, .98, .48),
-                    scales=(.5, .65, .75, .85, .95, 1, 1.05, 1.15, 1.3, 1.5, 1.7, 1.85, 2.0),
                     threshold=.70,
                 )
                 self.assertIsNotNone(hit)
