@@ -289,7 +289,7 @@ TEMPLATE_CONFIDENCE_MINIMUM = 0.52
 
 # Live LDPlayer nest-HUD OCR labels (including clipped top-right icon text).
 DAILY_LOGIN_ENTRY_LABELS = (
-    "Entrance", "Entra", "Anniversary", "Annivers", "Commander", "Comma",
+    "Entrance", "Entra", "Gift Center", "Ladybug", "Anniversary", "Annivers", "Commander", "Comma",
     "VIP", "Events", "Event Center", "Benefit", "Bonus", "Sign-In",
     "Welfare", "Check-In", "Daily",
 )
@@ -5962,6 +5962,56 @@ class DirectADBExecutor:
                     inspection, ("Rank", "Rank Rewards", "Ranking"), taps, stop_event,
                 )
             routed_inspection = inspection
+        if routine_key == "daily_login_rewards":
+            # The Ladybug / Gift Center entry opens the Login Gift surface.
+            # Only claim the Login Box action when OCR verifies Claim on the
+            # same row; scroll the content lane rather than guessing a button.
+            inspection = routed_inspection or self._capture_inspection(instance_id, adb_path, adb_serial)
+            claim_region = self._find_same_row_action(
+                inspection, ("Login Box",), ("Claim",), row_tolerance=42,
+            )
+            seen_pages = set()
+            for _ in range(8):
+                if claim_region is not None:
+                    break
+                fingerprint = str(inspection.get("fingerprint") or "")
+                if not fingerprint or fingerprint in seen_pages:
+                    break
+                seen_pages.add(fingerprint)
+                scrolled = self._safe_swipe_page(
+                    instance_id, CATALOG[routine_key][0], adb_path, adb_serial,
+                    inspection, stop_event,
+                )
+                if scrolled is None:
+                    break
+                inspection = scrolled
+                claim_region = self._find_same_row_action(
+                    inspection, ("Login Box",), ("Claim",), row_tolerance=42,
+                )
+            if claim_region is None:
+                raise RuntimeError(
+                    "Daily Login Rewards: Login Box and its same-row Claim control were not OCR-confirmed after bounded scrolling."
+                )
+            if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+                raise RuntimeError("Daily Login Rewards stopped at a purchase surface; no paid control was tapped.")
+            inspection = self._tap_verified_region(
+                instance_id, CATALOG[routine_key][0], adb_path, adb_serial,
+                inspection, claim_region, taps, stop_event,
+            )
+            if not _is_nest_hud_scene(_inspection_scene(inspection)):
+                self._brain_preflight(instance_id, adb_path, adb_serial, routine_key)
+                inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
+            if not _is_nest_hud_scene(_inspection_scene(inspection)):
+                raise RuntimeError("Daily Login Rewards completed Login Box Claim but could not verify return to nest_hud.")
+            record_execution_log(
+                instance_id, CATALOG[routine_key][0], "SUCCESS",
+                "Ladybug / Gift Center → Login Gift → Login Box Claim completed; returned to nest_hud.",
+            )
+            return {
+                "executor": "windows_adb_daily_login_rewards",
+                "verified": True, "tap_count": len(taps), "taps": taps,
+                "returned_to_nest": True, "diamond_spend": 0,
+            }
         if routine_key in {"gather_resources", "hunt_predator"}:
             searched = self._search_world_map_target(
                 instance_id, routine_key, options, adb_path, adb_serial, taps, stop_event,
