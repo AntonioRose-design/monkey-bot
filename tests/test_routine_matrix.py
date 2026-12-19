@@ -98,6 +98,17 @@ class RoutineMatrixUpgradeTests(unittest.TestCase):
         self.assertEqual(len(building["sub_options"]["building_priority"]), 36)
         self.assertIn("Odyssey", building["sub_options"]["building_priority"])
 
+    def test_scan_characters_is_a_first_class_account_and_fleet_routine(self):
+        instance_id = self.create_online_ldplayer()
+        response = self.client.get("/api/instances/" + instance_id + "/routines")
+        self.assertEqual(response.status_code, 200, response.text)
+        routine = next(item for item in response.json()["routines"]
+                       if item["routine_key"] == "scan_characters")
+        self.assertEqual(routine["label"], "Scan Characters")
+        self.assertEqual(routine["group"], "Account & Fleet")
+        self.assertEqual(routine["cooldown_hours"], 24)
+        self.assertTrue(routine["sub_options"]["scan_all_characters"])
+
     def test_pheromone_exposes_only_explicit_controls_and_migrates_legacy_placeholders(self):
         from fastapi import HTTPException
         from app.automation import safe_options
