@@ -99,7 +99,7 @@ def find_ladybug_hud_icon(
 ) -> TemplateMatch | None:
     hit = match_template_multiscale(
         screen, "nest_hud_ladybug",
-        search_region_norm=(0.74, 0.22, 0.98, 0.48), threshold=0.74,
+        search_region_norm=(0.80, 0.10, 0.99, 0.26), threshold=0.74,
     )
     blocked = tuple(blocked_boxes)
     if hit is not None:
