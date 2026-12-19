@@ -6786,7 +6786,7 @@ class DirectRuntimeManager:
 
             def hud_ready(_current):
                 try:
-                    adb = find_adb_for_console(row["console_path"])
+                    adb = find_adb_for_console(console_path)
                     serial = resolve_ldplayer_adb_serial(
                         console_path, int(row["emulator_index"]), adb_path=adb,
                     )
