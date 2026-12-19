@@ -1935,7 +1935,7 @@ def assign_instance_farm_preset(instance_id: str, payload: dict[str, Any]):
     if custom_preset is not None:
         label, config = custom_preset['label'], json.loads(custom_preset['preset_json'])
     else:
-        label, _category, config = builtin_preset
+        label, _category, config = builtin_preset[:3]
     return {'instance_id': row['instance_id'], 'preset_id': row['preset_id'],
             'label': label, 'preset': config,
             'assigned_at': row['assigned_at'], 'updated_at': row['updated_at']}
@@ -1989,6 +1989,11 @@ def get_api_state():
         "instances": [_instance_response(row) for row in instance_rows],
         "characters": characters,
         "latest_character_scan_by_instance": latest_by_instance,
+        "routine_catalog": {
+            key: {"label": entry[0], "group": entry[1],
+                  "verified_by_dev": bool(entry[3]) if len(entry) > 3 else False}
+            for key, entry in CATALOG.items()
+        },
     }
 
 

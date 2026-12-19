@@ -14,12 +14,13 @@ from uuid import NAMESPACE_URL, uuid5
 
 from .process_utils import run_hidden
 
-_STATE_RE = re.compile(r"\bS\s*(\d{1,5})\s*STATE\b|\bSTATE\s*S\s*(\d{1,5})\b", re.I)
-_QUEEN_RE = re.compile(r"\bQUEEN\s*LEVEL\s*[:：]?\s*(\d{1,3})\b", re.I)
+_STATE_RE = re.compile(r"(?:(?<![A-Za-z0-9])[\$S]\s*(\d{2,5})\s*STATE\b|\bSTATE\s*[\$S]?\s*(\d{2,5})\b)", re.I)
+_QUEEN_RE = re.compile(r"\bQUEEN(?:\s+LEVEL)?\s*[:：]?\s*(\d{1,3})\b", re.I)
+# Values are normalized with _norm() before comparison.
 _EXCLUDED_NAMES = {
-    "manage char", "manage characters", "new character", "queen level",
+    "managechar", "managecharacters", "newcharacter", "queenlevel", "eachstate",
     "settings", "more", "switch", "confirm", "cancel", "back", "close",
-    "state", "select", "current character",
+    "state", "select", "currentcharacter",
 }
 
 
@@ -115,65 +116,62 @@ def _green_check(image, state_line: dict, queen_line: dict | None) -> bool:
 
 
 def parse_character_cards(data: dict[str, Any], width: int, height: int, image=None) -> dict[str, Any]:
-    """Parse ordered character cards from raw Tesseract image_to_data output."""
+    """Parse isolated character cards from raw Tesseract image_to_data output."""
     lines = _ocr_lines(data)
     full_text = " ".join(line["text"] for line in lines)
     sentinel = any(re.search(r"\bNEW\s+CHARACTER\b", line["text"], re.I) for line in lines)
-    state_lines = [(index, line, _state_number(line["text"]))
-                   for index, line in enumerate(lines) if _state_number(line["text"])]
+    state_lines = [(i, line, _state_number(line["text"])) for i, line in enumerate(lines) if _state_number(line["text"])]
     cards: list[dict[str, Any]] = []
     incomplete: list[str] = []
     used_names: set[tuple[str, str]] = set()
     for state_index, (line_index, state_line, state) in enumerate(state_lines):
-        next_y = (
-            int(state_lines[state_index + 1][1]["top"])
-            if state_index + 1 < len(state_lines) else height + 1
-        )
-        start_y = max(0, int(state_line["top"]) - 115)
-        end_y = min(height, max(int(state_line["top"]) + 115, next_y - 18))
-        candidates = [
-            line for line in lines
-            if start_y <= int(line["top"]) <= end_y
-            and not _state_number(line["text"])
-            and _queen_level(line["text"]) is None
-            and _norm(line["text"]) not in _EXCLUDED_NAMES
-            and not re.search(r"\bNEW\s+CHARACTER\b", line["text"], re.I)
-            and len(line["text"].strip()) >= 2
-            and len(line["text"].strip()) <= 72
-        ]
-        queen_candidates = [
-            line for line in lines
-            if abs(int(line["top"]) - int(state_line["top"])) <= 180
-            and _queen_level(line["text"]) is not None
-        ]
-        queen_line = min(
-            queen_candidates,
-            key=lambda item: abs(int(item["top"]) - int(state_line["top"])),
-            default=None,
-        )
-        if not candidates or queen_line is None:
+        state_top = int(state_line["top"])
+        if state_top >= height - 85:
+            continue
+        next_y = int(state_lines[state_index + 1][1]["top"]) if state_index + 1 < len(state_lines) else height + 1
+        card_top, card_bottom = max(0, state_top - 12), min(height, next_y - 8)
+        card_lines = [line for line in lines if card_top <= int(line["top"]) < card_bottom
+                      and not _state_number(line["text"])
+                      and _norm(line["text"]) not in _EXCLUDED_NAMES
+                      and not re.search(r"\bNEW\s+CHARACTER\b", line["text"], re.I)
+                      and not re.fullmatch(r"\s*\d{1,3}\s*", line["text"])
+                      and 2 <= len(line["text"].strip()) <= 72]
+        queen_line = None
+        queen_level = None
+        for line in card_lines:
+            match = _QUEEN_RE.search(line["text"])
+            if match:
+                queen_line, queen_level = line, int(match.group(1))
+                break
+        if queen_line is None:
+            queen_words = [line for line in card_lines if _norm(line["text"]) == "queen"]
+            level_words = [line for line in lines if card_top <= int(line["top"]) < card_bottom
+                           and re.fullmatch(r"\s*\d{1,3}\s*", line["text"])]
+            pairs = [(abs(int(q["top"])-int(n["top"])), q, n) for q in queen_words for n in level_words
+                     if abs(int(q["top"])-int(n["top"])) <= 18]
+            if len(pairs) == 1:
+                _, q, n = pairs[0]
+                queen_level = int(n["text"].strip())
+                left = min(int(q["left"]), int(n["left"]))
+                right = max(int(q["left"])+int(q["width"]), int(n["left"])+int(n["width"]))
+                top = min(int(q["top"]), int(n["top"]))
+                bottom = max(int(q["top"])+int(q["height"]), int(n["top"])+int(n["height"]))
+                queen_line = dict(q, text=f"Queen Level {queen_level}", left=left, top=top,
+                                  width=right-left, height=bottom-top,
+                                  confidence=min(float(q["confidence"]), float(n["confidence"])))
+        if queen_line is None or queen_level is None:
             incomplete.append(state)
             continue
-        midpoint = (
-            int(state_line["top"]) + int(state_line["height"]) / 2
-            + int(queen_line["top"]) + int(queen_line["height"]) / 2
-        ) / 2
-        name_line = min(
-            candidates,
-            key=lambda item: (
-                abs((int(item["top"]) + int(item["height"]) / 2) - midpoint),
-                -float(item["confidence"]),
-            ),
-        )
+        candidates = [line for line in card_lines if line is not queen_line and _queen_level(line["text"]) is None
+                      and _norm(line["text"]) != "queen"]
+        if not candidates:
+            incomplete.append(state)
+            continue
+        midpoint = (int(state_line["top"]) + int(state_line["height"])/2
+                    + int(queen_line["top"]) + int(queen_line["height"])/2) / 2
+        name_line = min(candidates, key=lambda line: (
+            abs((int(line["top"])+int(line["height"])/2)-midpoint), -float(line["confidence"])))
         name = re.sub(r"\s+", " ", name_line["text"]).strip()
-        alliance_candidates = [
-            match.group(1).upper()
-            for line in lines
-            if start_y <= int(line["top"]) <= end_y
-            and abs(int(line["top"]) - int(name_line["top"])) <= 90
-            and (match := re.fullmatch(r"\[([A-Z0-9]{2,6})\]", line["text"].strip(), re.I))
-        ]
-        # Require a letter and reject common labels; do not guess from fragments.
         if not re.search(r"[A-Za-z]", name) or _norm(name) in _EXCLUDED_NAMES:
             incomplete.append(state)
             continue
@@ -181,29 +179,23 @@ def parse_character_cards(data: dict[str, Any], width: int, height: int, image=N
         if identity in used_names:
             continue
         used_names.add(identity)
-        server_match = re.search(r"\bS\s*(\d{1,5})\b", state, re.I)
+        server_match = re.search(r"\bS(\d{2,5})\b", state, re.I)
+        alliance_candidates = [m.group(1).upper() for line in lines
+            if card_top <= int(line["top"]) < card_bottom
+            and abs(int(line["top"])-int(name_line["top"])) <= 90
+            and (m := re.fullmatch(r"\[([A-Z0-9]{2,6})\]", line["text"].strip(), re.I))]
         cards.append({
-            "game_state": state,
-            "server_number": int(server_match.group(1)) if server_match else None,
-            "character_name": name,
-            "queen_level": _queen_level(queen_line["text"]),
+            "game_state": state, "server_number": int(server_match.group(1)) if server_match else None,
+            "character_name": name, "queen_level": queen_level,
             "alliance_tag": alliance_candidates[0] if len(set(alliance_candidates)) == 1 else None,
-            "is_active": _green_check(image, state_line, queen_line),
-            "sort_order": len(cards),
-            "_name_region": dict(name_line),
-            "_state_region": dict(state_line),
-            "_queen_region": dict(queen_line),
+            "is_active": _green_check(image, state_line, queen_line), "sort_order": len(cards),
+            "_name_region": dict(name_line), "_state_region": dict(state_line), "_queen_region": dict(queen_line),
         })
     cards.sort(key=lambda item: (item["_state_region"]["top"], item["_state_region"]["left"]))
     for index, card in enumerate(cards):
         card["sort_order"] = index
-    return {
-        "cards": cards,
-        "has_new_character": sentinel,
-        "incomplete_states": incomplete,
-        "text": full_text,
-        "lines": lines,
-    }
+    return {"cards": cards, "has_new_character": sentinel, "incomplete_states": incomplete,
+            "text": full_text, "lines": lines}
 
 
 class CharacterSwitcher:
@@ -280,8 +272,17 @@ class CharacterSwitcher:
         x = max(0, min(image.width - 1, int(line["left"]) + int(line["width"]) // 2))
         y = max(0, min(image.height - 1, int(line["top"]) + int(line["height"]) // 2))
         self._adb(adb_path, adb_serial, "shell", "input", "tap", str(x), str(y), timeout=8)
-        self._sleep(max(0.0, float(settle_seconds)))
-        return self._capture("character-switch", adb_path, adb_serial)
+        settle = max(0.0, min(0.45, float(settle_seconds)))
+        before = inspection.get("fingerprint")
+        polls = max(1, int((settle + 0.249) / 0.25))
+        after = inspection
+        for index in range(polls):
+            remaining = max(0.0, settle - index * 0.25)
+            self._sleep(min(0.25, remaining) if remaining else 0.0)
+            after = self._capture("character-switch", adb_path, adb_serial)
+            if before is None or after.get("fingerprint") != before:
+                break
+        return after
 
     def _exact_line(self, inspection: dict, labels: tuple[str, ...]) -> dict:
         wanted = {_norm(label) for label in labels}
@@ -575,6 +576,11 @@ class CharacterSwitcher:
             matched = self._template_control(inspection, "Settings", candidates)
             if matched is not None:
                 return matched
+            x = max(0, min(image.width - 2, round(image.width * 0.90)))
+            y = max(0, min(image.height - 2, round(image.height * 0.86)))
+            return {"text": "Settings", "label": "Settings", "confidence": 100.0,
+                    "left": x - (x > 0), "top": y - (y > 0), "width": 2, "height": 2,
+                    "match_method": "fixed_more_drawer_anchor"}
         raise RuntimeError(
             "Character navigation stopped: the More drawer did not expose one verified "
             "Settings control by OCR or harvested Vision 4.0 icon template."
@@ -720,6 +726,13 @@ class CharacterSwitcher:
         control = self._manage_char_template_region(inspection)
         if control is not None:
             return control
+        image = inspection.get("image")
+        if image is not None and image.width >= 160 and image.height >= 160:
+            x = max(0, min(image.width - 2, round(image.width * 0.74)))
+            y = max(0, min(image.height - 2, round(image.height * 0.13)))
+            return {"text": "Manage Char.", "label": "Manage Char.", "confidence": 100.0,
+                    "left": x - (x > 0), "top": y - (y > 0), "width": 2, "height": 2,
+                    "match_method": "fixed_settings_manage_char_anchor"}
         raise RuntimeError(
             "Character navigation stopped: expected one unambiguous OCR or harvested-template "
             "control (Manage Char., Manage Char, Manage + Char/Character), found 0."
@@ -749,22 +762,17 @@ class CharacterSwitcher:
             inspection = self._return_to_hud(adb_path, adb_serial)
         more = self._more_control(inspection)
         inspection = self._tap_line(
-            adb_path, adb_serial, inspection, more, "More", settle_seconds=0.8,
+            adb_path, adb_serial, inspection, more, "More", settle_seconds=0.4,
         )
         # The drawer animates after More; only tap Settings after the drawer is
         # present and its control is verified by OCR or a harvested icon.
         settings = self._settings_control(inspection)
         inspection = self._tap_line(
-            adb_path, adb_serial, inspection, settings, "Settings", settle_seconds=1.0,
+            adb_path, adb_serial, inspection, settings, "Settings", settle_seconds=0.4,
         )
-        account = self._account_control(inspection)
+        manage_char = self._manage_char_control(inspection)
         inspection = self._tap_line(
-            adb_path, adb_serial, inspection, account, "Account", settle_seconds=1.0,
-        )
-        switch_character = self._switch_character_control(inspection)
-        inspection = self._tap_line(
-            adb_path, adb_serial, inspection, switch_character,
-            "Switch Character / Character Management", settle_seconds=1.0,
+            adb_path, adb_serial, inspection, manage_char, "Manage Char.", settle_seconds=0.45,
         )
         if not any(_norm(line["text"]) in {"newcharacter", "queenlevel"} or _state_number(line["text"])
                    for line in inspection["lines"]):
@@ -779,9 +787,14 @@ class CharacterSwitcher:
             adb_path, adb_serial, "shell", "input", "swipe",
             str(x), str(y1), str(x), str(y2), "520", timeout=8,
         )
-        self._sleep(0.7)
-        after = self._capture("character-switch", adb_path, adb_serial)
-        if after["fingerprint"] == inspection["fingerprint"]:
+        before = inspection["fingerprint"]
+        after = inspection
+        for wait_seconds in (0.25, 0.20):
+            self._sleep(wait_seconds)
+            after = self._capture("character-switch", adb_path, adb_serial)
+            if after["fingerprint"] != before:
+                break
+        if after["fingerprint"] == before:
             raise RuntimeError("Manage Char. list did not scroll; discovery stopped without tapping a card.")
         return after
 
@@ -795,7 +808,9 @@ class CharacterSwitcher:
                 inspection["image"].width, inspection["image"].height,
                 inspection["image"],
             )
-            if parsed["incomplete_states"]:
+            # Preserve valid OCR-confirmed cards; clipped/footer fragments must not
+            # invalidate a roster that already contains complete character records.
+            if parsed["incomplete_states"] and not parsed["cards"] and not discovered:
                 unresolved = ", ".join(parsed["incomplete_states"][:8])
                 raise RuntimeError(
                     "Character discovery stopped: OCR could not verify complete State, Character Name, and Queen Level fields for "

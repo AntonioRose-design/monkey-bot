@@ -1091,6 +1091,30 @@ class AutoHarvester:
         try:
             while not worker.stop_event.is_set():
                 serial = worker.adb_serial or worker.adb_port
+                # Routine execution owns this slot's ADB/screenshot/OCR lane.
+                # Pause before screencap so Auto-Capture cannot contend with Run Now / Go Dailies.
+                active_task = False
+                try:
+                    from .database import connect
+                    with connect() as db:
+                        active_task = bool(db.execute(
+                            "SELECT 1 FROM automation_tasks WHERE instance_id=? "
+                            "AND status IN ('claimed','running') LIMIT 1",
+                            (worker.instance_id,),
+                        ).fetchone())
+                except Exception:
+                    # Unknown routine ownership is not permission to compete for ADB.
+                    active_task = True
+                if active_task:
+                    if worker.state != "paused":
+                        worker.state = "paused"
+                        worker.last_error = "Paused while an active routine owns this slot."
+                        record_execution_log(
+                            worker.instance_id, "Auto-Capture & Learn", "INFO",
+                            "Background harvesting paused while the slot is executing a routine.",
+                        )
+                    worker.stop_event.wait(min(0.5, worker.interval_seconds))
+                    continue
                 if not self._device_is_running(worker.adb_path, serial):
                     if worker.state != "paused":
                         worker.state = "paused"
