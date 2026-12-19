@@ -395,6 +395,9 @@ class AutoHarvester:
         self._button_keys: set[tuple[str, str]] = set()
         self._library_bytes = 0
         self._lock = threading.RLock()
+        self._adb_clients: dict[str, Any] = {}
+        self._adb_clients_lock = threading.RLock()
+        self._ocr_cache: dict[str, tuple[float, int, list, str, list]] = {}
         self._load_existing_catalog()
 
     def _load_existing_catalog(self) -> None:
@@ -742,10 +745,13 @@ class AutoHarvester:
         """Capture a raw PNG from the selected, already-resolved ADB serial."""
         serial = self._serial(adb_serial)
         try:
-            result = run_hidden(
-                [adb_path, "-s", serial, "exec-out", "screencap", "-p"],
-                capture_output=True, timeout=15, check=False,
-            )
+            from .adb_transport import ADBSocketClient
+            with self._adb_clients_lock:
+                client = self._adb_clients.get(serial)
+                if client is None:
+                    client = ADBSocketClient(adb_path=adb_path, timeout=15.0)
+                    self._adb_clients[serial] = client
+            result = client.run(serial, ["exec-out", "screencap", "-p"], timeout=15)
         except subprocess.TimeoutExpired as exc:
             raise TimeoutError("ADB screen capture timed out.") from exc
         except OSError as exc:
@@ -783,6 +789,39 @@ class AutoHarvester:
             if include_words:
                 return regions, full_text, status, list(words or [])
             return regions, full_text, status
+
+        # RapidOCR is the primary engine. Tesseract remains the compatibility
+        # fallback only when rapidocr_onnxruntime is not installed.
+        try:
+            from .screen_inspector import rapidocr_words
+            rapid_words = rapidocr_words(image)
+        except Exception as exc:
+            return result([], "", f"rapidocr_error: {str(exc)[:180]}")
+        if rapid_words is not None:
+            grouped_rapid: dict[int, list[dict[str, Any]]] = {}
+            for word in rapid_words:
+                grouped_rapid.setdefault(int(word["top"]) // 14, []).append(word)
+            detections: list[dict[str, Any]] = []
+            seen: set[tuple[str, int, int, int, int]] = set()
+            def add_rapid(label, tokens):
+                if not label or not tokens:
+                    return
+                left=min(x["left"] for x in tokens); top=min(x["top"] for x in tokens)
+                right=max(x["left"]+x["width"] for x in tokens)
+                bottom=max(x["top"]+x["height"] for x in tokens)
+                confidence=sum(x["confidence"] for x in tokens)/len(tokens)
+                key=(label,left,top,right-left,bottom-top)
+                if key in seen or confidence < 35: return
+                seen.add(key)
+                detections.append({"label":label,"left":left,"top":top,
+                    "width":right-left,"height":bottom-top,"confidence":round(confidence,1)})
+            for group in grouped_rapid.values():
+                group.sort(key=lambda x:x["left"])
+                for word in group:
+                    add_rapid(canonical_button_label(word["text"]),[word])
+                add_rapid(canonical_button_label(" ".join(x["text"] for x in group)),group)
+            full_text=" ".join(x["text"] for x in rapid_words)
+            return result(detections,full_text,"rapidocr_available",rapid_words)
 
         try:
             import pytesseract
@@ -895,7 +934,18 @@ class AutoHarvester:
         except Exception as exc:
             raise RuntimeError("Captured screen image could not be decoded.") from exc
 
-        regions, full_text, ocr_status, raw_regions = self._ocr_scan(image, include_words=True)
+        from .screen_inspector import frame_hash64
+        frame_hash = frame_hash64(image)
+        cache_key = str(instance_id)
+        now = time.monotonic()
+        with self._lock:
+            cached = self._ocr_cache.get(cache_key)
+            if cached and now - cached[0] <= 2.5 and cached[1] == frame_hash:
+                regions, full_text, raw_regions = cached[2], cached[3], cached[4]
+                ocr_status = "frame_hash_cache"
+            else:
+                regions, full_text, ocr_status, raw_regions = self._ocr_scan(image, include_words=True)
+                self._ocr_cache[cache_key] = (now, frame_hash, regions, full_text, raw_regions)
         for region in regions:
             region["template_score"] = self._template_score(instance_id, image, region)
         return {
