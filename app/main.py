@@ -1169,7 +1169,7 @@ def discover_and_register_instances():
 
         rows = db.execute('''SELECT id,name,provider,region,status,endpoint,host_id,created_at,
             updated_at,last_seen_at,discovery_key,emulator_engine,emulator_index,adb_port,
-            emulator_state,console_path,bot_enabled,adb_status,adb_message
+            emulator_state,console_path,characters_scanned_at,bot_enabled,adb_status,adb_message
             FROM android_instances WHERE discovery_key IS NOT NULL
             ORDER BY provider,name,emulator_index''').fetchall()
 
