@@ -115,7 +115,7 @@ class DeepTallyStateMachine:
         self.tap(0.90, 0.06)
         returned = self._observe()
         scene = str(returned.get("screen_state") or returned.get("scene") or "").casefold()
-        if not (scene == "nest_hud" or re.search(r"nest\s+hud|queen|food.*leaf", self._text(returned), re.I)):
+        if not (scene in {"nest_hud", "nest_overview"} or re.search(r"nest\s+hud|queen|food.*leaf", self._text(returned), re.I)):
             raise RuntimeError("Deep Tally Scan could not verify return to nest_hud.")
         return {"verified": True, "returned_to_nest": True,
                 **parse_deep_tally(resource_text, speed_text)}
