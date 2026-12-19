@@ -3169,7 +3169,7 @@ class DirectADBExecutor:
             stopped()
             # On an unexpected monetization surface, Android Back is the safe
             # emergency exit; never interact with any visible purchase control.
-            if is_topup_or_rebate(frame) and not has_gift_center_context(frame):
+            if is_topup_or_rebate(frame):
                 subprocess.run(
                     [adb_path, "-s", adb_serial, "shell", "input", "keyevent", "4"],
                     check=True, capture_output=True, text=True, timeout=8,
@@ -3227,7 +3227,7 @@ class DirectADBExecutor:
         )
         # If a mistaken Top-up/Rebate surface appears, back out immediately and
         # retry the Ladybug once; Entrance/Commander/anniversary icons are never used.
-        if is_topup_or_rebate(inspection) and not has_gift_center_context(inspection):
+        if is_topup_or_rebate(inspection):
             inspection = back_one(inspection)
             if not _is_nest_hud_scene(_inspection_scene(inspection)):
                 raise RuntimeError("Daily Login Rewards could not return from the unexpected Top-up/Rebate surface to nest_hud.")
@@ -3256,7 +3256,7 @@ class DirectADBExecutor:
             instance_id, routine, adb_path, adb_serial,
             inspection, login_gift, taps, stop_event, require_transition=True,
         )
-        if not re.search(r"login\\s+gift", surface_text(inspection), re.I) or is_topup_or_rebate(inspection):
+        if not re.search(r"login\s+gift", surface_text(inspection), re.I) or is_topup_or_rebate(inspection):
             raise RuntimeError("Daily Login Rewards did not open the verified Login Gift screen.")
         claim_all = next((
             region for region in exact_regions(inspection, "Claim All")
