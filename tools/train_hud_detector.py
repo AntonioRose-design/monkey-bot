@@ -25,7 +25,7 @@ def export_dataset(source: Path, destination: Path, *, validation_ratio=0.2, see
     if not annotated: raise ValueError("No YOLO .txt annotations found; label captured frames before training.")
     random.Random(seed).shuffle(annotated)
     split=max(1,round(len(annotated)*float(validation_ratio))) if len(annotated)>1 else 0
-    validation=annotated[:split]; training=annotated[split:] or annotated
+    validation=annotated[:split] if split else annotated; training=annotated[split:] or annotated
     for name,rows in (("train",training),("val",validation)):
         (destination/"images"/name).mkdir(parents=True,exist_ok=True)
         (destination/"labels"/name).mkdir(parents=True,exist_ok=True)
