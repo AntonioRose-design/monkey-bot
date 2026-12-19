@@ -5747,8 +5747,6 @@ class DirectADBExecutor:
                      card.get("alliance_tag"), int(bool(card.get("is_active"))),
                      int(include_by_identity.get(identity, True)), scanned_at, scanned_at, scanned_at),
                 )
-            db.execute("UPDATE android_instances SET characters_scanned_at=?,updated_at=? WHERE id=?",
-                       (scanned_at, scanned_at, instance_id))
                 saved.append({
                     "id": character_id, "instance_id": instance_id,
                     "nest_name": character_name, "character_name": character_name,
@@ -5756,6 +5754,8 @@ class DirectADBExecutor:
                     "server_number": server_number, "alliance_tag": card.get("alliance_tag"),
                     "is_active": bool(card.get("is_active")), "scanned_at": scanned_at,
                 })
+            db.execute("UPDATE android_instances SET characters_scanned_at=?,updated_at=? WHERE id=?",
+                       (scanned_at, scanned_at, instance_id))
         record_execution_log(
             instance_id, "Scan Characters", "SUCCESS",
             f"Scanned and saved {len(saved)} character(s); CharacterSwitcher returned to nest HUD.",
