@@ -6668,28 +6668,35 @@ def _claim_direct_task(task_id: str, agent_id: str) -> dict | None:
                        ("Network Guard is not freshly verified; direct ADB input blocked.", ts, task_id))
             return None
         pre_sleep_shield_check=pre_sleep_task and task["routine_key"]=="shield"
+        on_demand = manual_test and task["routine_key"] == "deep_tally_scan"
         profile = db.execute("SELECT * FROM nest_routine_profiles WHERE nest_id=? AND routine_key=?",
                              (task["nest_id"], task["routine_key"])).fetchone()
-        if not profile or (not profile["enabled"] and not pre_sleep_shield_check and not manual_test):
+        if not profile and not on_demand:
             db.execute("UPDATE automation_tasks SET status='blocked',last_error=?,updated_at=? WHERE id=?",
                        ("Routine is disabled or its profile is missing.", ts, task_id))
             return None
-        last = parse(profile["last_run_at"])
+        if profile and not profile["enabled"] and not pre_sleep_shield_check and not manual_test:
+            db.execute("UPDATE automation_tasks SET status='blocked',last_error=?,updated_at=? WHERE id=?",
+                       ("Routine is disabled or its profile is missing.", ts, task_id))
+            return None
+        last = parse(profile["last_run_at"]) if profile else None
         if (not pre_sleep_task and not manual_test and last
                 and current < last + timedelta(hours=int(profile["cooldown_hours"]))):
             db.execute("UPDATE automation_tasks SET status='blocked',last_error=?,updated_at=? WHERE id=?",
                        ("Routine cooldown has not elapsed.", ts, task_id))
             return None
         defaults = CATALOG.get(task["routine_key"])
+        if on_demand:
+            defaults = ("Deep Tally Scan", "Account & Fleet", {"deep_tally_scan": True})
         if not defaults:
             db.execute("UPDATE automation_tasks SET status='blocked',last_error=?,updated_at=? WHERE id=?",
                        ("Unknown routine key blocked by direct executor.", ts, task_id))
             return None
         try:
-            supplied = json.loads(profile["sub_options_json"] or "{}")
+            supplied = json.loads(profile["sub_options_json"] or "{}") if profile else {}
         except (ValueError, TypeError):
             supplied = {}
-        options = safe_options(task["routine_key"], supplied)
+        options = safe_options(task["routine_key"], supplied) if task["routine_key"] in CATALOG else dict(defaults[2])
         try:
             rules = _execution_rules_for_nest(db,task["nest_id"])
         except (ValueError, TypeError):
@@ -6948,7 +6955,7 @@ class DirectRuntimeManager:
                 _block_direct_task(task_id,reason,apply_cooldown=False)
                 record_execution_log(instance_id,task_name,"WARN",reason)
                 return
-            task_name=CATALOG[context["task"]["routine_key"]][0]
+            task_name=CATALOG.get(context["task"]["routine_key"],("Deep Tally Scan",))[0]
             with connect() as db:
                 db.execute("""UPDATE automation_tasks SET status='running',updated_at=?
                     WHERE id=? AND status='claimed'""",(datetime.now(timezone.utc).isoformat(),task_id))
