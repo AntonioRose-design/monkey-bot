@@ -667,7 +667,7 @@ def _inspection_scene(inspection: dict) -> str:
         if isinstance(item, dict)
     )
     evidence = " ".join((str(inspection.get("text") or ""), anchor_text, region_text)).casefold()
-    if scene == "left_drawer_open" and re.search(r"\\bgift\\s+center\\b", evidence):
+    if scene == "left_drawer_open" and re.search(r"\bgift\s+center\b", evidence):
         return "gift_center"
     if scene == "unknown" and legacy_state == "nest_hud":
         return "nest_overview"
