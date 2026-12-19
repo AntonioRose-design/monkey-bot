@@ -78,7 +78,6 @@ def train_ants_barracks(options: dict) -> list[tuple[str, str, str]]:
 
 CATALOG={
 "scan_characters":("Scan Characters","Account & Fleet",{"scan_all_characters":True}),
-"deep_tally_scan":("Deep Tally Scan","Account & Fleet",{"deep_tally_scan":True}),
 "daily_login_rewards":("Daily Login Rewards","Daily & Base",{"claim_available_only":True,"claim_login_gift":True,"claim_growth_free_rewards":True,"claim_login_box":True}),
 "base_rewards":("Base Rewards","Daily & Base",{"claim_available_only":True}),
 "quest_rewards":("Quest Rewards","Daily & Base",{"claim_available_only":True}),
@@ -750,15 +749,10 @@ def safe_options(key,supplied):
     return merged
 
 def safe_routine_order(supplied):
-    # Deep Tally Scan is an on-demand action, not a profile routine. Accept
-    # older clients that may still submit its key, but persist only visible routines.
-    expected=[key for key in CATALOG if key != "deep_tally_scan"]
-    if not isinstance(supplied,list) or len(supplied)!=len(set(supplied)) or not set(supplied).issubset(set(CATALOG)):
-        raise HTTPException(422,"routine_order must contain known routines without duplicates")
-    visible=[str(key) for key in supplied if key != "deep_tally_scan"]
-    if len(visible)!=len(expected) or set(visible)!=set(expected):
-        raise HTTPException(422,"routine_order must contain every visible routine exactly once")
-    return visible
+    expected=list(CATALOG)
+    if not isinstance(supplied,list) or len(supplied)!=len(expected) or len(set(supplied))!=len(expected) or set(supplied)!=set(expected):
+        raise HTTPException(422,"routine_order must contain every known routine exactly once")
+    return [str(key) for key in supplied]
 
 def routine_order_for_profile(db,nest_id):
     for key in (nest_id,"__global__"):
@@ -767,11 +761,11 @@ def routine_order_for_profile(db,nest_id):
             try:
                 saved=json.loads(row["routine_order_json"] or "[]")
                 if isinstance(saved,list) and len(saved)==len(set(saved)) and set(saved).issubset(set(CATALOG)):
-                    merged=[key for key in saved if key in CATALOG and key != "deep_tally_scan"]
-                    merged.extend(key for key in CATALOG if key != "deep_tally_scan" and key not in merged)
+                    merged=[key for key in saved if key in CATALOG]
+                    merged.extend(key for key in CATALOG if key not in merged)
                     return merged
             except (ValueError,TypeError): pass
-    return [key for key in CATALOG if key != "deep_tally_scan"]
+    return list(CATALOG)
 
 def profile_data(db,nest_id,account):
     rows=db.execute("SELECT * FROM nest_routine_profiles WHERE nest_id=?",(nest_id,)).fetchall()
@@ -779,8 +773,6 @@ def profile_data(db,nest_id,account):
     current=now_dt()
     routines=[]
     for key,entry in CATALOG.items():
-        if key == "deep_tally_scan":
-            continue
         label,group,defaults=entry[:3]
         verified_by_dev=bool(entry[3]) if len(entry)>3 else False
         row=stored.get(key); options=dict(defaults)
@@ -1001,8 +993,6 @@ def _persist_routine_profile(db, nest_id: str, account: dict, payload: RoutineUp
     ts=stamp()
     for rule in payload.routines:
         key=rule.routine_key
-        if key == "deep_tally_scan":
-            continue
         if key not in CATALOG: raise HTTPException(422,"Unknown routine: "+key)
         if key in seen: raise HTTPException(422,"Duplicate routine: "+key)
         seen.add(key); options=safe_options(key,rule.sub_options)
@@ -1107,7 +1097,8 @@ def get_instance_routine_status(instance_id: str):
 
 @router.post("/api/routines/{routine_key}/run-now")
 def run_routine_now(routine_key: str, payload: RunNowInput):
-    if routine_key not in CATALOG:
+    on_demand_routines={"deep_tally_scan":("Deep Tally Scan",{"deep_tally_scan":True})}
+    if routine_key not in CATALOG and routine_key not in on_demand_routines:
         raise HTTPException(404,"Unknown routine: "+routine_key)
     current=now_dt()
     ts=current.isoformat()
@@ -1147,11 +1138,14 @@ def run_routine_now(routine_key: str, payload: RunNowInput):
         else:
             nest_id=_ensure_instance_profile(db,instance_id,instance["name"])
 
-        defaults=CATALOG[routine_key][2]
-        db.execute("""INSERT OR IGNORE INTO nest_routine_profiles
-            (nest_id,routine_key,enabled,sub_options_json,cooldown_hours,updated_at)
-            VALUES(?,?,0,?,24,?)""",
-            (nest_id,routine_key,json.dumps(defaults,separators=(",",":")),ts))
+        if routine_key in CATALOG:
+            defaults=CATALOG[routine_key][2]
+            db.execute("""INSERT OR IGNORE INTO nest_routine_profiles
+                (nest_id,routine_key,enabled,sub_options_json,cooldown_hours,updated_at)
+                VALUES(?,?,0,?,24,?)""",
+                (nest_id,routine_key,json.dumps(defaults,separators=(",",":")),ts))
+        else:
+            defaults=on_demand_routines[routine_key][1]
         active_test=db.execute("""SELECT id FROM automation_tasks
             WHERE instance_id=? AND status IN ('queued','claimed','running')
               AND payload_json LIKE '%matrix_run_now%' LIMIT 1""",(instance_id,)).fetchone()
@@ -1172,7 +1166,7 @@ def run_routine_now(routine_key: str, payload: RunNowInput):
               started_at=NULL,finished_at=NULL,cooldown_until=NULL,updated_at=excluded.updated_at""",
             (instance_id,routine_key,nest_id,ts))
 
-    display_name=CATALOG[routine_key][0]
+    display_name=CATALOG[routine_key][0] if routine_key in CATALOG else on_demand_routines[routine_key][0]
     record_execution_log(instance_id,display_name,"INFO",
         "Run Now queued a single-routine test for the selected LDPlayer slot.")
     try:
