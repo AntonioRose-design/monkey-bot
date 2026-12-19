@@ -2448,10 +2448,18 @@ class DirectADBExecutor:
         x1, y1, x2, y2 = points
         serial = str(adb_serial).strip()
         from .adb_transport import run_adb_command
-        result = run_adb_command(
-            adb_path, serial, ["shell", "input", "swipe", str(x1), str(y1),
-                               str(x2), str(y2), "450"], timeout=8,
-        )
+        try:
+            result = run_adb_command(
+                adb_path, serial, ["shell", "input", "swipe", str(x1), str(y1),
+                                   str(x2), str(y2), "450"], timeout=8,
+            )
+        except OSError:
+            result = run_hidden(
+                [adb_path, "-s", serial, "shell", "input", "swipe",
+                 str(x1), str(y1), str(x2), str(y2), "450"],
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                timeout=8, check=False,
+            )
         if result.returncode != 0:
             stderr = result.stderr.decode("utf-8", "replace") if isinstance(result.stderr, bytes) else str(result.stderr or "")
             stdout = result.stdout.decode("utf-8", "replace") if isinstance(result.stdout, bytes) else str(result.stdout or "")
