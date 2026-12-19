@@ -3167,6 +3167,14 @@ class DirectADBExecutor:
 
         def back_one(frame):
             stopped()
+            # On an unexpected monetization surface, Android Back is the safe
+            # emergency exit; never interact with any visible purchase control.
+            if is_topup_or_rebate(frame) and not has_gift_center_context(frame):
+                subprocess.run(
+                    [adb_path, "-s", adb_serial, "shell", "input", "keyevent", "4"],
+                    check=True, capture_output=True, text=True, timeout=8,
+                )
+                return self._capture_inspection(instance_id, adb_path, adb_serial)
             region = daily_login_back_anchor(frame)
             if region is None:
                 raise RuntimeError("Daily Login Rewards: the top-left back arrow was not verified on this Gift Center page.")
@@ -3180,7 +3188,7 @@ class DirectADBExecutor:
             text = surface_text(frame)
             scene = str((frame.get("vision_intelligence_v4") or {}).get("scene") or "").casefold()
             if scene not in {"modal_dialog", "reward_popup", "popup"} and not re.search(
-                r"\b(?:reward|congratulations|claimed successfully)\b", text, re.I
+                r"\b(?:congratulations|claimed successfully|tap to continue)\b", text, re.I
             ):
                 return frame
             candidate = safe_popup_dismissal_candidate(frame.get("regions", []))
@@ -3205,19 +3213,6 @@ class DirectADBExecutor:
                 if confidence >= LABEL_CONFIDENCE_MINIMUM:
                     found.append(region)
             return sorted(found, key=lambda item: float(item.get("confidence") or 0), reverse=True)
-
-        def tap_free_gold(frame, region, expected, *, x_bounds=(0.0, 1.0), y_bounds=(0.0, 1.0)):
-            if not daily_login_region_is_safe(
-                frame, region, expected_label=expected,
-                x_bounds=x_bounds, y_bounds=y_bounds,
-            ):
-                return None
-            if not daily_login_gold_claim_button(frame.get("image"), region):
-                return None
-            return self._tap_verified_region(
-                instance_id, routine, adb_path, adb_serial,
-                frame, region, taps, stop_event, require_transition=True,
-            )
 
         # A. Nest HUD: the only permitted entry is the red/gold Ladybug.
         inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
@@ -3261,6 +3256,8 @@ class DirectADBExecutor:
             instance_id, routine, adb_path, adb_serial,
             inspection, login_gift, taps, stop_event, require_transition=True,
         )
+        if not re.search(r"login\\s+gift", surface_text(inspection), re.I) or is_topup_or_rebate(inspection):
+            raise RuntimeError("Daily Login Rewards did not open the verified Login Gift screen.")
         claim_all = next((
             region for region in exact_regions(inspection, "Claim All")
             if daily_login_region_is_safe(
@@ -3275,10 +3272,11 @@ class DirectADBExecutor:
             )
             inspection = dismiss_reward_popup(inspection)
         inspection = back_one(inspection)
-        if not has_gift_center_context(inspection) or not _is_nest_hud_scene(_inspection_scene(inspection)) and is_topup_or_rebate(inspection):
+        if not has_gift_center_context(inspection) or is_topup_or_rebate(inspection):
             raise RuntimeError("Daily Login Rewards did not return to Gift Center after Login Gift.")
 
         # C. Ant Growth Supply: open only when its own red notification badge is present.
+        growth_claimed = False
         growth = next((
             region for region in exact_regions(inspection, "Ant Growth Supply")
             if daily_login_region_is_safe(
@@ -3303,6 +3301,7 @@ class DirectADBExecutor:
                     inspection, basic_claim, taps, stop_event, require_transition=True,
                 )
                 inspection = dismiss_reward_popup(inspection)
+                growth_claimed = True
             inspection = back_one(inspection)
             if not has_gift_center_context(inspection) or is_topup_or_rebate(inspection):
                 raise RuntimeError("Daily Login Rewards did not return to Gift Center after Ant Growth Supply.")
@@ -3313,14 +3312,17 @@ class DirectADBExecutor:
         image = inspection.get("image")
         if image is None:
             raise RuntimeError("Daily Login Rewards has no verified Gift Center frame for the Login Box scroll.")
+        before_scroll_fingerprint = str(inspection.get("fingerprint") or "")
         start_x, start_y = round(image.width * 0.52), round(image.height * 0.82)
         end_x, end_y = round(image.width * 0.52), round(image.height * 0.18)
-        swipe = subprocess.run(
+        subprocess.run(
             [adb_path, "-s", adb_serial, "shell", "input", "swipe",
              str(start_x), str(start_y), str(end_x), str(end_y), "450"],
             check=True, capture_output=True, text=True, timeout=10,
         )
         inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
+        if not inspection.get("fingerprint") or str(inspection.get("fingerprint")) == before_scroll_fingerprint:
+            raise RuntimeError("Daily Login Rewards: the single Gift Center scroll did not produce a verified screen change.")
         if not has_gift_center_context(inspection) or is_topup_or_rebate(inspection):
             raise RuntimeError("Daily Login Rewards left the verified Gift Center while scrolling to Login Box.")
         login_box_claim = self._find_same_row_action(
@@ -3347,7 +3349,7 @@ class DirectADBExecutor:
             "executor": "windows_adb_daily_login_rewards",
             "verified": True, "tap_count": len(taps), "taps": taps,
             "login_gift_claimed": claim_all is not None,
-            "ant_growth_supply_claimed": bool(growth is not None and has_red_notification_badge(inspection["image"], growth)) if False else None,
+            "ant_growth_supply_claimed": growth_claimed,
             "login_box_claimed": True, "returned_to_nest": True, "diamond_spend": 0,
             "paid_controls_tapped": 0,
         }
