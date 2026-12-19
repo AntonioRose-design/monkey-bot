@@ -1166,7 +1166,7 @@ class DirectADBExecutor:
             inspection["vision_intelligence_v4"] = v4_scene
             legacy_nest_verified = (
                 str(analysis.get("screen_state") or "").casefold() == "nest_hud"
-                and float(analysis.get("screen_confidence") or 0) >= 55
+                and float(analysis.get("screen_confidence") or 0) >= 0.55
             )
             if (
                 not legacy_nest_verified
