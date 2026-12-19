@@ -6254,6 +6254,34 @@ class DirectADBExecutor:
             "final_fingerprint": (result.final_observation or {}).get("fingerprint"),
         }
 
+    def _execute_deep_tally_scan(self, instance_id: str, adb_path: str, adb_serial: str, stop_event=None) -> dict:
+        from .deep_tally import DeepTallyStateMachine
+        from .farm_ledger import record_deep_tally
+
+        def capture():
+            frame = self._capture_inspection(instance_id, adb_path, adb_serial)
+            frame["scene"] = _inspection_scene(frame)
+            return frame
+
+        def tap_normalized(x_norm, y_norm):
+            frame = capture()
+            image = frame.get("image")
+            if image is None:
+                raise RuntimeError("Deep Tally Scan could not determine the live screen dimensions.")
+            self._tap(adb_path, adb_serial,
+                      round(float(x_norm) * (image.width - 1)),
+                      round(float(y_norm) * (image.height - 1)))
+
+        machine = DeepTallyStateMachine(
+            capture=capture, tap=tap_normalized,
+            stop_requested=lambda: bool(stop_event is not None and stop_event.is_set()),
+        )
+        result = machine.run()
+        record_deep_tally(instance_id, result)
+        record_execution_log(instance_id, "Deep Tally Scan", "SUCCESS",
+            "Resource and Speed ↑ Tally parsed and persisted; nest HUD return verified.")
+        return {"executor": "deep_tally_state_machine", **result}
+
     def execute(self, task: dict, instance: dict, options: dict, stop_event: threading.Event | None = None, rules: dict | None = None) -> dict:
         """Run every live routine through the shared guarded state-machine lifecycle."""
         instance_id = str(instance["id"])
@@ -6336,6 +6364,8 @@ class DirectADBExecutor:
             return recorded_result
         if routine_key == "scan_characters":
             return self._execute_scan_characters(instance_id, adb_path, adb_serial, stop_event)
+        if routine_key == "deep_tally_scan":
+            return self._execute_deep_tally_scan(instance_id, adb_path, adb_serial, stop_event)
         if routine_key in {"base_rewards", "quest_rewards", "rank_rewards", "alliance_tasks"}:
             return self._execute_ooda_goal(instance_id, routine_key, adb_path, adb_serial, stop_event)
         talent_taps=self._prepare_task_talent_tree(
