@@ -294,7 +294,7 @@ DAILY_LOGIN_ENTRY_LABELS = (
     "Welfare", "Check-In", "Daily",
 )
 DAILY_LOGIN_DESTINATION_LABELS = (
-    "Daily Sign-In", "Sign-In", "Sign In", "Check-In", "Welfare", "Login Gift",
+    "Login Gift", "Daily Sign-In", "Sign-In", "Sign In", "Check-In", "Welfare",
 )
 DAILY_LOGIN_CLAIM_LABELS = ("Free", "Claim", "Collect", "OK", "Confirm")
 
