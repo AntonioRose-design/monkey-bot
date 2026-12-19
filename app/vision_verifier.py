@@ -171,11 +171,11 @@ DAILY_LOGIN_BLOCKED_LABELS = (
     "Silver Weekly Pass", "Adv. Supply", "Go",
 )
 _DAILY_LOGIN_BLOCKED_RE = re.compile(
-    r"1st\\s*top[ -]?up|first\\s*top[ -]?up|rebate|5th\\s*annivers|"
-    r"commander|entrance|growth\\s+weekly\\s+pass|permanent\\s+worker\\s+queue|"
-    r"cell\\s+weekly\\s+pass|queen\\s+fund|supply\\s+monthly\\s+card|"
-    r"golden\\s+monthly\\s+pass|silver\\s+weekly\\s+pass|adv\\.?\\s*supply|"
-    r"\\bgo\\b|\\$\\s*\\d",
+    r"1st\s*top[ -]?up|first\s*top[ -]?up|rebate|5th\s*annivers|"
+    r"commander|entrance|growth\s+weekly\s+pass|permanent\s+worker\s+queue|"
+    r"cell\s+weekly\s+pass|queen\s+fund|supply\s+monthly\s+card|"
+    r"golden\s+monthly\s+pass|silver\s+weekly\s+pass|adv\.?\s*supply|"
+    r"\bgo\b|\$\s*\d",
     re.I,
 )
 
@@ -296,12 +296,12 @@ def daily_login_back_anchor(inspection: dict[str, Any]) -> dict[str, Any] | None
     if not isinstance(inspection, dict):
         return None
     scene = str((inspection.get("vision_intelligence_v4") or {}).get("scene") or "").casefold()
-    if scene in {"nest_hud", "nest_overview", "monetization_overlay", "unknown", "reconnect_or_loading"}:
+    if scene in {"nest_hud", "nest_overview", "reconnect_or_loading"}:
         return None
     text = str(inspection.get("text") or "") + " " + " ".join(
         str(item.get("label") or "") for item in inspection.get("regions", [])
     )
-    if not re.search(r"login\\s+gift|ant\\s+growth\\s+supply|login\\s+box|gift\\s+center|top[ -]?up|rebate", text, re.I):
+    if not re.search(r"login\s+gift|ant\s+growth\s+supply|login\s+box|gift\s+center|top[ -]?up|rebate", text, re.I):
         return None
     image = inspection.get("image")
     if image is None or image.width < 320 or image.height < 240:
