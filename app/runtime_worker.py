@@ -3548,7 +3548,7 @@ class DirectADBExecutor:
             inspection = back_one(inspection)
             if not _is_nest_hud_scene(_inspection_scene(inspection)):
                 raise RuntimeError("Daily Login Rewards claimed Login Box but could not verify return to nest_hud.")
-            else:
+        else:
             inspection = back_one(inspection)
             if not _is_nest_hud_scene(_inspection_scene(inspection)):
                 raise RuntimeError("Daily Login Rewards skipped Login Box but could not verify return to nest_hud.")
