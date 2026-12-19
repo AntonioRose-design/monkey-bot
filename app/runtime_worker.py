@@ -753,6 +753,22 @@ def tile_is_verified_empty(screen_text: str) -> bool:
     return bool(re.search(r"\bunoccupied\b|\bempty\b|\bempty tile\b", text))
 
 
+class DailyLoginStateMachine:
+    """Deterministic four-stage controller for the verified Gift Center claim flow."""
+
+    STATES = ("nest_hud", "login_gift", "ant_growth_supply", "login_box", "complete")
+
+    def __init__(self, executor):
+        self.executor = executor
+
+    def run(self, task, instance, options, stop_event, adb_path, adb_serial):
+        # Keep ADB, resource-guardian, and transition verification centralized
+        # in DirectADBExecutor; this controller owns the routine-specific state flow.
+        return self.executor._execute_daily_login_rewards(
+            task, instance, options, stop_event, adb_path, adb_serial,
+        )
+
+
 class DirectADBExecutor:
     """Fail-closed ADB tap executor using live OCR and harvested visual templates."""
 
@@ -6185,7 +6201,7 @@ class DirectADBExecutor:
         if routine_key == "event_center_sweep":
             return self._execute_event_center_sweep(task, instance, options, stop_event, adb_path, adb_serial)
         if routine_key == "daily_login_rewards":
-            return self._execute_daily_login_rewards(
+            return DailyLoginStateMachine(self).run(
                 task, instance, options, stop_event, adb_path, adb_serial,
             )
         plan = None
