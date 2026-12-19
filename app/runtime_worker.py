@@ -655,9 +655,20 @@ def has_diamond_purchase_prompt(screen_text: str) -> bool:
 
 
 def _inspection_scene(inspection: dict) -> str:
-    """Return the semantic scene, with the legacy Nest HUD label as a safe fallback."""
+    """Return a semantic scene, normalizing a Gift Center drawer alias."""
     scene = str((inspection.get("vision_intelligence_v4") or {}).get("scene") or "unknown")
-    legacy_state = str((inspection.get("vision_intelligence") or {}).get("screen_state") or "")
+    legacy = inspection.get("vision_intelligence") or {}
+    legacy_state = str(legacy.get("screen_state") or "")
+    selected = (legacy.get("recognition_breakdown") or {}).get("selected_candidate") or {}
+    anchors = selected.get("matched_anchors") or []
+    anchor_text = " ".join(str(value) for value in anchors)
+    region_text = " ".join(
+        str(item.get("label") or "") for item in inspection.get("regions", [])
+        if isinstance(item, dict)
+    )
+    evidence = " ".join((str(inspection.get("text") or ""), anchor_text, region_text)).casefold()
+    if scene == "left_drawer_open" and re.search(r"\bgift\s+center\b", evidence):
+        return "gift_center"
     if scene == "unknown" and legacy_state == "nest_hud":
         return "nest_overview"
     return scene
@@ -794,6 +805,7 @@ class DirectADBExecutor:
         self._vision7_recall_active: set[str] = set()
         self._sleep = sleeper
         self._random = random_source or random.Random()
+        self._routine_machines: dict[str, Any] = {}
 
     @staticmethod
     def _quiet_flags() -> int:
@@ -1866,8 +1878,8 @@ class DirectADBExecutor:
         source_v4 = inspection.get("vision_intelligence_v4") or {}
         # Keep transition prediction bound to Vision 4.0's actual scene state.
         # The legacy Nest fallback is for spend-scope decisions only.
-        source_scene = str(source_v4.get("scene") or "unknown")
-        screen_scene = _inspection_scene(inspection)
+        source_scene = _inspection_scene(inspection)
+        screen_scene = source_scene
         analysis = inspection.get("vision_intelligence")
         if not isinstance(analysis, dict):
             try:
@@ -2073,8 +2085,9 @@ class DirectADBExecutor:
             or after.get("fingerprint") != inspection.get("fingerprint")
         )
         after_v4 = after.get("vision_intelligence_v4") or {}
+        actual_v4_scene = _inspection_scene(after)
         v4_transition = self.vision_intelligence_v4.verify_transition(
-            expected_v4_scene, str(after_v4.get("scene") or "unknown"),
+            expected_v4_scene, actual_v4_scene,
             source_scene, float(after_v4.get("confidence") or 0),
         )
         if v4_transition.get("interruption"):
@@ -2083,8 +2096,9 @@ class DirectADBExecutor:
                 expected_scene=expected_v4_scene, taps=taps,
             )
             after_v4 = after.get("vision_intelligence_v4") or {}
+            actual_v4_scene = _inspection_scene(after)
             v4_transition = self.vision_intelligence_v4.verify_transition(
-                expected_v4_scene, str(after_v4.get("scene") or "unknown"),
+                expected_v4_scene, actual_v4_scene,
                 source_scene, float(after_v4.get("confidence") or 0),
             )
         if (
@@ -6233,6 +6247,59 @@ class DirectADBExecutor:
         }
 
     def execute(self, task: dict, instance: dict, options: dict, stop_event: threading.Event | None = None, rules: dict | None = None) -> dict:
+        """Run every live routine through the shared guarded state-machine lifecycle."""
+        instance_id = str(instance["id"])
+        routine_key = str(task["routine_key"])
+        adb_path, adb_serial = _resolve_direct_adb_target(instance)
+        latest = {}
+
+        def capture_frame():
+            inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
+            latest["inspection"] = inspection
+            return inspection["image"]
+
+        def tap_pixels(x, y, _label):
+            return self._tap(adb_path, adb_serial, x, y)
+
+        def swipe_pixels(x1, y1, x2, y2, duration_ms=350):
+            from .adb_transport import run_adb_command
+            serial = str(adb_serial).strip() if isinstance(adb_serial, str) else f"127.0.0.1:{int(adb_serial)}"
+            result = run_adb_command(adb_path, serial, [
+                "shell", "input", "swipe", str(int(x1)), str(int(y1)),
+                str(int(x2)), str(int(y2)), str(int(duration_ms)),
+            ], timeout=10)
+            if result.returncode:
+                raise RuntimeError((result.stderr or result.stdout or "ADB swipe failed").strip()[:240])
+            return result
+
+        def inspect_regions():
+            inspection = latest.get("inspection") or {}
+            return list(inspection.get("regions") or [])
+
+        def in_game_back(x_norm, y_norm):
+            frame = (latest.get("inspection") or {}).get("image") or capture_frame()
+            return tap_pixels(round(x_norm * (frame.width - 1)), round(y_norm * (frame.height - 1)), "in-game back")
+
+        machine = None
+        try:
+            from .routines.base import BaseRoutineStateMachine
+            machine = BaseRoutineStateMachine(
+                routine_key, capture=capture_frame, tap=tap_pixels,
+                swipe=swipe_pixels, inspect=inspect_regions,
+                press_back=in_game_back, scene_key="nest_hud",
+                failure_dir=Path(__file__).resolve().parents[1] / "logs" / "failures",
+            )
+            machine.log(f"Runtime state machine attached to instance {instance_id}.")
+            self._routine_machines[instance_id] = machine
+            return machine.run_guarded(
+                lambda: self._execute_unwrapped(task, instance, options, stop_event, rules)
+            )
+        finally:
+            self._routine_machines.pop(instance_id, None)
+
+    def _execute_unwrapped(self, task: dict, instance: dict, options: dict,
+                           stop_event: threading.Event | None = None,
+                           rules: dict | None = None) -> dict:
         instance_id = str(instance["id"])
         routine_key = str(task["routine_key"])
         policy_rules = safe_execution_rules(rules or {})
@@ -6688,7 +6755,54 @@ class DirectRuntimeManager:
         self.executor = executor or DirectADBExecutor()
         self._workers: dict[str, tuple[threading.Event, threading.Thread]] = {}
         self._consecutive_errors: dict[str, int] = {}
+        self._ldplayer_recovery_slots: dict[str, dict] = {}
         self._lock = threading.RLock()
+
+    def _attempt_ldplayer_recovery(self, instance_id: str) -> bool:
+        """Reboot one confirmed LDPlayer slot after repeated worker faults; never alter emulator config."""
+        try:
+            row = self._ldplayer_recovery_slots.get(str(instance_id))
+            if not row or str(row.get("emulator_engine") or "").casefold() != "ldplayer":
+                return False
+            from .ldconsole_supervisor import LDConsoleSupervisor
+            from .emulator_scanner import find_adb_for_console, resolve_ldplayer_adb_serial
+            console_path = str(row["console_path"] or LDConsoleSupervisor.discover_console() or "")
+            if not console_path:
+                return False
+            from .adb_transport import run_adb_command
+
+            def adb_shell(current, command):
+                adb = find_adb_for_console(console_path)
+                serial = resolve_ldplayer_adb_serial(
+                    console_path, current.index, adb_path=adb,
+                )
+                result = run_adb_command(adb, serial, ["shell", *str(command).split()], timeout=10)
+                if result.returncode:
+                    raise RuntimeError((result.stderr or result.stdout or "ADB readiness probe failed").strip())
+                return str(result.stdout or "")
+
+            def hud_ready(_current):
+                try:
+                    adb = find_adb_for_console(console_path)
+                    serial = resolve_ldplayer_adb_serial(
+                        console_path, int(row["emulator_index"]), adb_path=adb,
+                    )
+                    inspection = self.executor._capture_inspection(instance_id, adb, serial)
+                    return _is_nest_hud_scene(_inspection_scene(inspection))
+                except Exception:
+                    return False
+
+            supervisor = LDConsoleSupervisor(
+                console_path, adb_shell=adb_shell, hud_ready=hud_ready,
+            )
+            supervisor.recover_after_failures(
+                int(row["emulator_index"]), consecutive_failures=3,
+                threshold=3, boot_timeout_s=90,
+            )
+            return True
+        except Exception as exc:
+            log.warning("LDPlayer recovery did not complete for %s: %s", instance_id, str(exc)[:240])
+            return False
 
     def _record_slot_error(self, instance_id: str, error: Exception, stop_event) -> bool:
         """Pause one slot after three consecutive worker exceptions; return True when paused."""
@@ -6700,6 +6814,14 @@ class DirectRuntimeManager:
                 instance_id, "Direct ADB Runtime", "WARN",
                 f"Slot worker exception {count}/3: {str(error)[:500]}. "
                 "The worker will retry after its normal backoff.",
+            )
+            return False
+        if count == 3 and self._attempt_ldplayer_recovery(instance_id):
+            with self._lock:
+                self._consecutive_errors.pop(instance_id, None)
+            record_execution_log(
+                instance_id, "LDPlayer Fleet Recovery", "SUCCESS",
+                "Repeated runtime faults triggered a supervised LDPlayer reboot; Android boot and nest HUD readiness were verified. The routine queue may retry safely.",
             )
             return False
         if count == 3:
@@ -6854,6 +6976,10 @@ class DirectRuntimeManager:
                         "SELECT bot_enabled,status,emulator_engine,emulator_index,console_path,endpoint,adb_port "
                         "FROM android_instances WHERE id=?",
                                           (instance_id,)).fetchone()
+                    if instance and str(instance["emulator_engine"] or "").casefold() == "ldplayer":
+                        self._ldplayer_recovery_slots[instance_id] = dict(instance)
+                    else:
+                        self._ldplayer_recovery_slots.pop(instance_id, None)
                     active_character = db.execute("""SELECT id FROM instance_characters
                         WHERE instance_id=? AND is_active=1 AND include_in_rotation=1
                         ORDER BY sort_order LIMIT 1""", (instance_id,)).fetchone()

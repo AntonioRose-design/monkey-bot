@@ -302,6 +302,8 @@ def classify_semantic_scene(
         add("modal_dialog", 0.82, "centered dialog layout with modal action text")
     if drawer_labels and (list_shape or zones["left"] >= 1):
         add("left_drawer_open", 0.72 + min(0.18, len(items) * 0.012), "drawer labels and list-like screen layout")
+    if re.search(r"\bgift\s+center\b", normalized):
+        add("gift_center", 0.88, "Gift Center title/anchor OCR")
     if WORLD_MAP_RE.search(combined):
         add("world_map", 0.79 + (0.08 if zones["center"] >= 2 else 0.0), "world-map/search/coordinate OCR")
     if COMBAT_RE.search(combined):
@@ -342,6 +344,12 @@ def classify_semantic_scene(
     if len(near) > 1:
         scene = max(near, key=lambda pair: (priority.get(pair[0], 0), pair[1]))[0]
         confidence = scores[scene]
+    # The explicit Gift Center title is more specific than a generic drawer
+    # layout. Preserve modal/monetization/loading classifications, but alias
+    # left_drawer_open to gift_center whenever its OCR title is present.
+    if scene == "left_drawer_open" and re.search(r"\bgift\s+center\b", normalized):
+        scene = "gift_center"
+        confidence = scores.get("gift_center", confidence)
     return {
         "scene": scene,
         "confidence": round(_clamp(confidence), 4),
@@ -780,9 +788,13 @@ class VisionIntelligenceV4:
     def expected_scene_for_action(
         self, action_label: str, source_scene: str, explicit: str | None = None,
     ) -> str:
+        normalized = _normal(action_label)
+        # Opening Gift Center is a drawer/modal navigation from the Nest, not a
+        # transition to the Nest overview. Keep it generic until OCR verifies it.
+        if normalized == "gift center ladybug":
+            return "same_scene"
         if explicit in SCENES or explicit == "same_scene":
             return str(explicit)
-        normalized = _normal(action_label)
         if normalized in ACTION_DESTINATIONS:
             return ACTION_DESTINATIONS[normalized]
         if normalized in {"go", "upgrade", "enter"} and source_scene == "left_drawer_open":

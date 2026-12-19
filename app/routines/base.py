@@ -1,0 +1,161 @@
+"""Reusable, fail-closed state-machine primitives for Ant Legion routines."""
+from __future__ import annotations
+import json, logging, re, traceback
+from collections import deque
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable, Iterable
+from PIL import Image
+from ..template_matcher import (button_is_gold_active, match_template_multiscale,
+    region_has_red_badge, reinforce_learned_anchor, select_anchor_tier, save_template_crop)
+
+PAID_PASS_BLOCKLIST=("growth weekly pass","golden monthly pass","silver weekly pass","cell weekly pass",
+ "queen fund","supply monthly card","permanent worker queue","first top-up","1st top-up","top-up",
+ "adv. supply","monthly card","weekly pass")
+_PRICE_RE=re.compile(r"(?:\$|\b(?:usd|eur|gbp)\s*\d)",re.I)
+
+class UnsafeTapError(RuntimeError): pass
+
+class BaseRoutineStateMachine:
+    """Deterministic base; all emulator I/O is injected and imports are inert."""
+    def __init__(self,routine_key,*,capture:Callable[[],Image.Image],tap:Callable[[int,int,str],Any],
+      swipe:Callable[...,Any],inspect:Callable[[],list[dict]]|None=None,
+      press_back:Callable[[float,float],Any]|None=None,logs:Iterable[str]=(),
+      failure_dir="logs/failures",scene_key="unknown",freeze_reset=None,ocr=None,
+      template_names:Iterable[str]=(),yolo_detector=None,paid_tap_allowlist:Iterable[str]=()):
+        self.routine_key=re.sub(r"[^a-zA-Z0-9_-]+","_",str(routine_key)).strip("_") or "routine"
+        self.capture,self.tap_callback,self.swipe_callback=capture,tap,swipe
+        self.inspect_callback,self.press_back_callback=inspect,press_back
+        self.failure_dir=Path(failure_dir); self.scene_key=str(scene_key); self.freeze_reset=freeze_reset
+        self.ocr_callback=ocr; self.template_names=tuple(template_names); self.yolo_detector=yolo_detector
+        self.paid_tap_allowlist={str(x).casefold().strip() for x in paid_tap_allowlist}
+        self.last_frame=None; self.logs=deque((str(x) for x in logs),maxlen=15); self.state="ready"; self.step=0
+
+    def log(self,message): self.logs.append(str(message))
+    def _frame(self):
+        frame=self.capture()
+        if not isinstance(frame,Image.Image): raise TypeError("capture() must return a PIL.Image.Image")
+        self.last_frame=frame; return frame
+
+    def resolve_anchor(self,target,*,regions=None,template_names=None,search_region_norm=(0,0,1,1),threshold=.78):
+        """YOLO candidate, OpenCV multiscale, OCR+learned anchor, then HSV cues."""
+        frame=self._frame()
+        if self.yolo_detector is not None:
+            try:
+                hits=self.yolo_detector.candidates(frame)
+                matches=[r for r in hits if target.casefold().replace(" ","_") in str(r.get("label","")).casefold()]
+                if matches: return {**max(matches,key=lambda r:float(r.get("confidence",0))),"anchor_tier":0}
+            except (RuntimeError,ValueError,ImportError): logging.getLogger(__name__).exception("YOLO HUD detection unavailable")
+        for name in tuple(template_names or self.template_names):
+            hit=match_template_multiscale(frame,name,search_region_norm=search_region_norm,threshold=threshold)
+            if hit: return {**hit.to_target_dict(target),"anchor_tier":1}
+        live=regions if regions is not None else (self.inspect_callback() if self.inspect_callback else [])
+        if not live and self.ocr_callback: live=self.ocr_callback(frame) or []
+        candidate=select_anchor_tier(frame,self.scene_key,target,live or [])
+        if candidate: return candidate
+        for region in live or []:
+            try:
+                left,top=int(region.get("left",0)),int(region.get("top",0))
+                width,height=int(region.get("width",0)),int(region.get("height",0))
+                if width<=0 or height<=0: continue
+                box=(left/frame.width,top/frame.height,(left+width)/frame.width,(top+height)/frame.height)
+                if region_has_red_badge(frame,box): return {**region,"anchor_tier":3,"detector":"red_badge"}
+                if button_is_gold_active(frame,(left,top,left+width,top+height)): return {**region,"anchor_tier":3,"detector":"gold_button"}
+            except (TypeError,ValueError,ZeroDivisionError): continue
+        return None
+
+    def _guard_target(self,label,*,ocr_text="",paid_whitelisted=False):
+        normalized=str(label or "").casefold().strip(); combined=f"{normalized} {ocr_text}".casefold()
+        if paid_whitelisted or normalized in self.paid_tap_allowlist: return
+        if _PRICE_RE.search(combined): raise UnsafeTapError("Tap blocked: visible currency price detected.")
+        if any(term in combined for term in PAID_PASS_BLOCKLIST): raise UnsafeTapError("Tap blocked: paid-pass or monetization surface detected.")
+
+    def tap_normalized(self,x_norm,y_norm,label,*,ocr_text="",paid_whitelisted=False):
+        self._guard_target(label,ocr_text=ocr_text,paid_whitelisted=paid_whitelisted)
+        frame=self._frame(); x,y=float(x_norm),float(y_norm)
+        if not(0<=x<=1 and 0<=y<=1): raise ValueError("Normalized tap coordinates must be within 0..1.")
+        result=self.tap_callback(round(x*(frame.width-1)),round(y*(frame.height-1)),str(label))
+        self.log(f"tap: {label}"); return result
+
+    def tap_ocr_target(self,terms,*,blocklist=(),y_range=(0.,1.),x_range=(0.,1.),minimum_confidence=65.):
+        regions=self.inspect_callback() if self.inspect_callback else []
+        wanted=tuple(str(x).casefold() for x in terms); blocked=tuple(str(x).casefold() for x in blocklist)+PAID_PASS_BLOCKLIST
+        frame=self.last_frame or self._frame(); candidates=[]
+        for region in regions or []:
+            label=str(region.get("label") or region.get("text") or "").casefold()
+            try:
+                x=float(region.get("x_norm",(float(region.get("left",0))+float(region.get("width",0))/2)/frame.width))
+                y=float(region.get("y_norm",(float(region.get("top",0))+float(region.get("height",0))/2)/frame.height))
+                confidence=float(region.get("confidence") or 0)
+            except (TypeError,ValueError,ZeroDivisionError): continue
+            if any(term in label for term in wanted) and not any(term in label for term in blocked) and x_range[0]<=x<=x_range[1] and y_range[0]<=y<=y_range[1] and confidence>=minimum_confidence:
+                candidates.append((confidence,x,y,label))
+        if not candidates:return None
+        _,x,y,label=max(candidates); return self.tap_normalized(x,y,label,ocr_text=label)
+
+    def swipe_normalized(self,x1,y1,x2,y2,duration_ms=350,label="swipe"):
+        values=(x1,y1,x2,y2)
+        if any(not 0<=float(v)<=1 for v in values): raise ValueError("Normalized swipe coordinates must be within 0..1.")
+        frame=self._frame()
+        points=tuple(round(float(v)*((frame.width if i%2==0 else frame.height)-1)) for i,v in enumerate(values))
+        result=self.swipe_callback(*points,duration_ms=int(duration_ms)); self.log(f"swipe: {label}"); return result
+
+    def press_in_game_back_to(self,predicate,max_presses=3):
+        if not self.press_back_callback: raise RuntimeError("No in-game back-arrow callback is configured.")
+        for _ in range(max(0,min(3,int(max_presses)))):
+            if predicate(): return True
+            self.press_back_callback(.075,.042); self._suppress_static_menu_freeze(); self.log("pressed in-game back arrow")
+        return bool(predicate())
+
+    def dismiss_reward_popup(self):
+        regions=self.inspect_callback() if self.inspect_callback else []
+        for region in regions or []:
+            label=str(region.get("label") or region.get("text") or "").casefold()
+            if any(t in label for t in ("close","tap to continue","ok")) and not any(t in label for t in ("buy","purchase","confirm")):
+                try:
+                    frame=self.last_frame or self._frame()
+                    x=float(region.get("x_norm",(float(region.get("left",0))+float(region.get("width",0))/2)/frame.width))
+                    y=float(region.get("y_norm",(float(region.get("top",0))+float(region.get("height",0))/2)/frame.height))
+                    self.tap_normalized(x,y,label); return True
+                except (TypeError,ValueError,ZeroDivisionError): continue
+        return False
+
+    def _suppress_static_menu_freeze(self):
+        if self.freeze_reset:self.freeze_reset()
+
+    def confirmed_transition(self,before,target_name,crop_norm=(0.,0.,1.,1.)):
+        """Persist a template and learned anchor only after caller confirms the new scene."""
+        self._suppress_static_menu_freeze()
+        try:
+            frame=self._frame()
+            path=save_template_crop(frame,target_name,crop_norm)
+            x1,y1,x2,y2=crop_norm
+            try:
+                reinforce_learned_anchor(self.scene_key,target_name,(float(x1)+float(x2))/2,
+                                         (float(y1)+float(y2))/2,verified=True)
+            except Exception:
+                logging.getLogger(__name__).exception("Learned-anchor reinforcement unavailable")
+            return path
+        except (OSError,ValueError):
+            logging.getLogger(__name__).exception("Template auto-crop failed")
+            return None
+
+    def save_failure_bundle(self,exc):
+        self.failure_dir.mkdir(parents=True,exist_ok=True)
+        stamp=datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S_%fZ")
+        png=self.failure_dir/f"{self.routine_key}_{stamp}.png"; meta=self.failure_dir/f"{self.routine_key}_{stamp}.json"
+        frame=self.last_frame
+        if frame is None:
+            try:frame=self._frame()
+            except Exception:frame=None
+        if frame is not None:frame.save(png,format="PNG")
+        payload={"routine":self.routine_key,"timestamp":stamp,"error":repr(exc),
+          "traceback":traceback.format_exc(),"last_logs":list(self.logs)[-15:],"screenshot":png.name if png.exists() else None}
+        meta.write_text(json.dumps(payload,indent=2),encoding="utf-8")
+        return {"json":str(meta),"png":str(png) if png.exists() else ""}
+
+    def run_guarded(self,operation):
+        try:self.state="running"; return operation()
+        except Exception as exc:self.state="failed"; self.save_failure_bundle(exc); raise
+        finally:
+            if self.state=="running":self.state="completed"

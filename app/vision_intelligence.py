@@ -313,13 +313,38 @@ class VisionIntelligence:
 
         candidates.sort(key=lambda item: (item["confidence"], item["screen_state"]), reverse=True)
         selected = candidates[0] if candidates else None
+        # Gift Center's Ladybug template is a high-specificity navigation anchor.
+        # A competing generic drawer/quest label must not veto this verified entry.
+        gift_center_candidates = [
+            item for item in candidates
+            if str(item.get("screen_state") or "").casefold() == "gift_center"
+            or (
+                any("gift center" in _normal(anchor) for anchor in item.get("matched_anchors", []))
+                and _confidence(item.get("template_score")) >= 0.75
+            )
+        ]
+        gift_center_verified = bool(gift_center_candidates)
+        if gift_center_verified:
+            selected = dict(max(
+                gift_center_candidates,
+                key=lambda item: (
+                    str(item.get("screen_state") or "").casefold() == "gift_center",
+                    _confidence(item.get("template_score")),
+                    _confidence(item.get("confidence")),
+                ),
+            ))
+            # An explicit Gift Center anchor wins even if another state bucket
+            # happened to collect the same strong template evidence.
+            if any("gift center" in _normal(anchor) for anchor in selected.get("matched_anchors", [])):
+                selected["screen_state"] = "gift_center"
         ambiguous = False
         # Screen labels from different UI regions can each be individually strong
         # while describing incompatible views (for example, Queen + Research Lab).
         # Use a wider fail-closed margin unless the vision brain has a decisive,
         # high-confidence winner; a narrow 0.055 gap was too permissive.
         if (
-            len(candidates) > 1
+            not gift_center_verified
+            and len(candidates) > 1
             and candidates[0]["confidence"] >= self.SCREEN_MINIMUM
             and candidates[1]["confidence"] >= self.SCREEN_MINIMUM
             and candidates[0]["confidence"] - candidates[1]["confidence"] <= 0.12
@@ -385,8 +410,12 @@ class VisionIntelligence:
             "candidate_controls": controls[:40],
             "overlay": overlay,
             "ambiguous": ambiguous,
-            "blocked": bool(overlay["blocked"] or ambiguous or state == "unknown" or screen_confidence < self.SCREEN_MINIMUM),
-            "reason": reason,
+            "gift_center_verified": gift_center_verified,
+            "blocked": bool(
+                overlay["blocked"] or ambiguous or state == "unknown"
+                or (screen_confidence < self.SCREEN_MINIMUM and not gift_center_verified)
+            ),
+            "reason": "gift_center_template_verified" if gift_center_verified and not overlay["blocked"] else reason,
             "recognition_breakdown": {
                 "ocr_status": "available" if regions or text else ("ready_no_text" if _tesseract_command() else "unavailable_or_empty"),
                 "tesseract_executable": _tesseract_command(),
@@ -410,7 +439,9 @@ class VisionIntelligence:
             return {"allowed": False, "decision": "DENY", "reason": "overlay_blocks_tap:" + ",".join(kinds), "target_confidence": 0.0}
         state = str(analysis.get("screen_state") or "unknown")
         screen_confidence = _confidence(analysis.get("screen_confidence"))
-        if state in {"unknown", "ambiguous"} or screen_confidence < self.SCREEN_MINIMUM:
+        if state in {"unknown", "ambiguous"} or (
+            screen_confidence < self.SCREEN_MINIMUM and not analysis.get("gift_center_verified")
+        ):
             return {
                 "allowed": False, "decision": "DENY",
                 "reason": f"screen_not_confident:{state}:{screen_confidence:.3f}",

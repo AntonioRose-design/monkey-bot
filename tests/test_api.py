@@ -34,6 +34,24 @@ class RegistryTests(unittest.TestCase):
         os.environ.pop('MONKEY_BOT_API_TOKEN', None)
         self.temp.cleanup()
 
+    def test_ai_diagnostic_bundle_returns_bounded_execution_context(self):
+        event = {
+            'id': 1, 'timestamp': '2026-12-19T00:00:00+00:00',
+            'instance_id': 'instance-1', 'instance_name': 'LD9',
+            'routine': 'Daily Login Rewards', 'level': 'ERROR',
+            'message': 'Gift Center verification failed',
+        }
+        with patch.object(main, 'get_execution_logs', return_value=[event]) as read_logs:
+            response = self.client.get('/api/diagnostics/bundle?instance_id=instance-1&limit=10')
+        self.assertEqual(response.status_code, 200, response.text)
+        payload = response.json()
+        self.assertEqual(payload['bundle'], 'MONKEYBOT_AI_DIAGNOSTIC')
+        self.assertEqual(payload['events'], [event])
+        self.assertEqual(payload['event_count'], 1)
+        self.assertIsInstance(payload['failure_artifacts'], list)
+        read_logs.assert_called_once_with(instance_id='instance-1', limit=10)
+
+
     def set_instance_online(self, instance_id):
         response = self.client.patch('/api/instances/' + instance_id + '/status',
                                      json={'status': 'online'})

@@ -697,7 +697,7 @@ body.universe-embed{padding-top:0!important}
     </div>
    </article>
    <article class="panel">
-    <div class="panel-head"><div><span class="upper">Live Execution Console</span><h2>Streaming Bot Logs</h2></div><div class="panel-tools"><button type="button" class="tag goldtag log-autoscroll" id="logAutoScrollToggle" aria-pressed="true">AUTO-SCROLL ON</button><span class="tag goldtag" id="logState">POLLING</span></div></div>
+    <div class="panel-head"><div><span class="upper">Live Execution Console</span><h2>Streaming Bot Logs</h2></div><div class="panel-tools"><button type="button" class="tag goldtag" id="copyDiagnosticBundle">COPY AI DIAGNOSTIC BUNDLE</button><button type="button" class="tag goldtag log-autoscroll" id="logAutoScrollToggle" aria-pressed="true">AUTO-SCROLL ON</button><span class="tag goldtag" id="logState">POLLING</span></div></div>
     <div class="panel-body"><div id="logs" class="logs"><div class="empty">Waiting for local execution events.</div></div></div>
    </article>
   </section>
@@ -2558,6 +2558,18 @@ async function copyExecutionLogReport(item,button){
   button.textContent='Copied';setTimeout(function(){button.textContent=original;button.disabled=false},1400);
  }catch(error){button.textContent='Copy failed';button.title=error.message;setTimeout(function(){button.textContent=original;button.disabled=false},1800)}
 }
+async function copyAIDiagnosticBundle(){
+ const button=byId('copyDiagnosticBundle'),original=button.textContent;
+ button.disabled=true;button.textContent='BUILDING BUNDLE…';
+ try{
+  const suffix=selectedInstanceId?'?instance_id='+encodeURIComponent(selectedInstanceId)+'&limit=150':'?limit=150';
+  const payload=await api('/api/diagnostics/bundle'+suffix);
+  await navigator.clipboard.writeText(JSON.stringify(payload,null,2));
+  button.textContent='BUNDLE COPIED';toast('AI diagnostic bundle copied to clipboard.');
+ }catch(error){button.textContent='COPY FAILED';button.title=error.message;toast(error.message)}
+ finally{setTimeout(function(){button.textContent=original;button.disabled=false},1800)}
+}
+byId('copyDiagnosticBundle').addEventListener('click',copyAIDiagnosticBundle);
 async function refreshLogs(){
  if(logBusy||!token||document.hidden)return;logBusy=true;
  try{
