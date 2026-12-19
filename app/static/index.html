@@ -1852,6 +1852,7 @@ async function runRoutineNow(routineKey,button){
   });
   toast(result.message||'Single-routine test queued.');
   await refreshRoutineStatuses();refreshLogs();
+  if(routineKey==='scan_characters'){await refreshFleet();renderRoutines();}
  }catch(error){toast('Run Now failed: '+error.message)}
  finally{if(button){button.disabled=false;button.textContent=label}}
 }
