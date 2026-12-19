@@ -61,7 +61,7 @@ class VisionIntelligenceV4Tests(unittest.TestCase):
                 self.assertEqual(result["scene"], expected, result)
                 self.assertGreaterEqual(result["confidence"], 0.70)
                 self.assertIn("signature", result)
-        self.assertEqual(len(SCENES), 9)
+        self.assertEqual(len(SCENES), 12)
 
     def test_remote_currency_hud_labels_do_not_classify_an_unrelated_center_control_as_store(self):
         image = Image.new("RGB", (960, 540), (18, 22, 30))
@@ -237,3 +237,24 @@ class VisionIntelligenceV4Tests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GiftCenterTransitionTests(unittest.TestCase):
+    def test_ladybug_template_hitbox_bypasses_only_currency_buffer(self):
+        from app.vision_intelligence_v4 import safe_tap_point
+        target = {
+            "label": "Gift Center Ladybug", "left": 800, "top": 300,
+            "width": 64, "height": 64, "confidence": 94,
+            "source": "opencv_template:nest_hud_ladybug",
+            "bypass_currency_buffer": True,
+        }
+        danger = [box("$4.99", 850, 300, 70, 40)]
+        point = safe_tap_point(target, 1080, 1920, danger)
+        self.assertTrue(point["safe"])
+        self.assertTrue(point["bypass_currency_buffer"])
+
+    def test_same_scene_accepts_gift_center_drawer_and_modal_destinations(self):
+        from app.vision_intelligence_v4 import _scene_compatibility
+        for actual in ("left_drawer_open", "gift_center", "popup_dialog", "modal_open", "modal_dialog"):
+            self.assertTrue(_scene_compatibility("same_scene", actual, "nest_overview"))
+        self.assertFalse(_scene_compatibility("same_scene", "monetization_overlay", "nest_overview"))

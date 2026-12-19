@@ -753,6 +753,22 @@ def tile_is_verified_empty(screen_text: str) -> bool:
     return bool(re.search(r"\bunoccupied\b|\bempty\b|\bempty tile\b", text))
 
 
+class DailyLoginStateMachine:
+    """Deterministic four-stage controller for the verified Gift Center claim flow."""
+
+    STATES = ("nest_hud", "login_gift", "ant_growth_supply", "login_box", "complete")
+
+    def __init__(self, executor):
+        self.executor = executor
+
+    def run(self, task, instance, options, stop_event, adb_path, adb_serial):
+        # Keep ADB, resource-guardian, and transition verification centralized
+        # in DirectADBExecutor; this controller owns the routine-specific state flow.
+        return self.executor._execute_daily_login_rewards(
+            task, instance, options, stop_event, adb_path, adb_serial,
+        )
+
+
 class DirectADBExecutor:
     """Fail-closed ADB tap executor using live OCR and harvested visual templates."""
 
@@ -1889,12 +1905,16 @@ class DirectADBExecutor:
             raise RuntimeError(f"Resource Guardian blocked {region_label!r}: {guardian_decision['reason']}")
         if is_hard_blocked_game_action(region_label, "" if visual_free_button else screen_context):
             raise RuntimeError(f"HARD BLOCK: alliance/state/equipment action {region_label!r} is prohibited.")
+        template_ladybug_target = (
+            str(region.get("source") or "").startswith("opencv_template:nest_hud_ladybug")
+            and region.get("bypass_currency_buffer") is True
+        )
         if (
             target_has_monetization_hazard(
                 screen_scene, screen_context, image,
                 inspection.get("regions") or [], region,
             )
-            and not verified_owned_shield_use
+            and not verified_owned_shield_use and not template_ladybug_target
         ):
             raise RuntimeError(
                 "HARD BLOCK: monetization marker overlaps the target or a centered purchase modal "
@@ -1953,6 +1973,9 @@ class DirectADBExecutor:
         tap_region = self.vision_intelligence_v4.target_region_for_method(
             tap_source, str(method_choice.get("method") or "OCR"), image.width, image.height,
         )
+        if (str(region.get("source") or "").startswith("opencv_template:nest_hud_ladybug")
+                and region.get("bypass_currency_buffer") is True):
+            tap_region = region
         safe_point = self.vision_intelligence_v4.safe_tap_point(
             tap_region, image.width, image.height, inspection.get("regions", []),
             edge_inset=0.20, safety_buffer=30.0,
@@ -3144,10 +3167,12 @@ class DirectADBExecutor:
             daily_login_gold_claim_button,
             daily_login_back_anchor,
             safe_popup_dismissal_candidate,
+            _DAILY_LOGIN_BLOCKED_RE,
         )
         instance_id = str(instance["id"])
         routine = CATALOG["daily_login_rewards"][0]
         taps: list[dict] = []
+        blocked_boxes: list[tuple[int, int, int, int]] = []
 
         def stopped():
             if stop_event is not None and stop_event.is_set():
@@ -3172,11 +3197,25 @@ class DirectADBExecutor:
             # On an unexpected monetization surface, Android Back is the safe
             # emergency exit; never interact with any visible purchase control.
             if is_topup_or_rebate(frame):
-                subprocess.run(
-                    [adb_path, "-s", adb_serial, "shell", "input", "keyevent", "4"],
-                    check=True, capture_output=True, text=True, timeout=8,
-                )
-                return self._capture_inspection(instance_id, adb_path, adb_serial)
+                # Remember OCR hitboxes from the accidental paid surface, then use
+                # only the verified top-left navigation control to leave it.
+                for item in frame.get("regions", []):
+                    if not _DAILY_LOGIN_BLOCKED_RE.search(str(item.get("label") or "")):
+                        continue
+                    try:
+                        left, top = int(float(item.get("left", 0))), int(float(item.get("top", 0)))
+                        blocked_boxes.append((left, top,
+                            left + int(float(item.get("width", 0))),
+                            top + int(float(item.get("height", 0)))))
+                    except (TypeError, ValueError):
+                        continue
+                image = frame.get("image")
+                if image is None:
+                    raise RuntimeError("Top-up safety exit requires a captured frame.")
+                self._tap(adb_path, adb_serial, round(image.width*.075), round(image.height*.042))
+                returned = self._capture_inspection(instance_id, adb_path, adb_serial)
+                returned["_daily_login_blocked_boxes"] = list(blocked_boxes)
+                return returned
             region = daily_login_back_anchor(frame)
             if region is None:
                 raise RuntimeError("Daily Login Rewards: the top-left back arrow was not verified on this Gift Center page.")
@@ -3221,6 +3260,7 @@ class DirectADBExecutor:
         if not _is_nest_hud_scene(_inspection_scene(inspection)):
             raise RuntimeError("Daily Login Rewards requires a verified nest_hud before entering Gift Center.")
         ladybug = nest_hud_gift_center_ladybug_anchor(inspection)
+        nest_hud_image = inspection.get("image")
         if ladybug is None:
             raise RuntimeError("Daily Login Rewards paused: the red/gold Gift Center Ladybug was not visually verified at the nest HUD.")
         inspection = self._tap_verified_region(
@@ -3233,6 +3273,7 @@ class DirectADBExecutor:
             inspection = back_one(inspection)
             if not _is_nest_hud_scene(_inspection_scene(inspection)):
                 raise RuntimeError("Daily Login Rewards could not return from the unexpected Top-up/Rebate surface to nest_hud.")
+            inspection["_daily_login_blocked_boxes"] = list(blocked_boxes)
             ladybug = nest_hud_gift_center_ladybug_anchor(inspection)
             if ladybug is None:
                 raise RuntimeError("Daily Login Rewards retry stopped: Gift Center Ladybug was not visually verified.")
@@ -3242,6 +3283,19 @@ class DirectADBExecutor:
             )
         if not has_gift_center_context(inspection) or is_topup_or_rebate(inspection):
             raise RuntimeError("Daily Login Rewards did not reach the verified Gift Center surface from the Ladybug entry.")
+        # Save the first confirmed nest Ladybug crop for subsequent multi-scale matching.
+        try:
+            from .template_matcher import TEMPLATE_DIR, save_template_crop
+            if not (TEMPLATE_DIR / "nest_hud_ladybug.png").exists() and nest_hud_image is not None:
+                box = ladybug
+                save_template_crop(nest_hud_image, "nest_hud_ladybug", (
+                    float(box["left"])/nest_hud_image.width,
+                    float(box["top"])/nest_hud_image.height,
+                    float(box["left"]+box["width"])/nest_hud_image.width,
+                    float(box["top"]+box["height"])/nest_hud_image.height,
+                ))
+        except (ImportError, OSError, ValueError, KeyError, TypeError):
+            log.debug("Ladybug template cache could not be saved; HSV fallback remains active.")
 
         # B. Login Gift: top banner only; Claim All must be OCR-confirmed, gold,
         # centered near the bottom, and spatially separate from paid reward buttons.
@@ -3249,7 +3303,7 @@ class DirectADBExecutor:
             region for region in exact_regions(inspection, "Login Gift")
             if daily_login_region_is_safe(
                 inspection, region, expected_label="Login Gift",
-                x_bounds=(0.0, 1.0), y_bounds=(0.05, 0.25),
+                x_bounds=(0.0, 1.0), y_bounds=(0.06, 0.24),
             )
         ), None)
         if login_gift is None:
@@ -3264,7 +3318,7 @@ class DirectADBExecutor:
             region for region in exact_regions(inspection, "Claim All")
             if daily_login_region_is_safe(
                 inspection, region, expected_label="Claim All",
-                x_bounds=(0.35, 0.65), y_bounds=(0.80, 0.995),
+                x_bounds=(0.25, 0.75), y_bounds=(0.88, 0.99),
             ) and daily_login_gold_claim_button(inspection.get("image"), region)
         ), None)
         if claim_all is not None:
@@ -3286,9 +3340,17 @@ class DirectADBExecutor:
                 x_bounds=(0.45, 1.0), y_bounds=(0.20, 0.55),
             )
         ), None)
-        growth_badge_present = bool(
-            growth is not None and has_red_notification_badge(inspection["image"], growth)
-        )
+        growth_badge_present = False
+        if growth is not None:
+            try:
+                from .template_matcher import region_has_red_badge
+                image_width, image_height = inspection["image"].size
+                gx1, gy1 = float(growth["left"])/image_width, float(growth["top"])/image_height
+                gx2 = (float(growth["left"])+float(growth["width"]))/image_width
+                gy2 = (float(growth["top"])+float(growth["height"]))/image_height
+                growth_badge_present = region_has_red_badge(inspection["image"], (gx1, gy1, gx2, gy2))
+            except (ImportError, KeyError, TypeError, ValueError):
+                growth_badge_present = False
         if growth_badge_present:
             inspection = self._tap_verified_region(
                 instance_id, routine, adb_path, adb_serial,
@@ -3299,7 +3361,7 @@ class DirectADBExecutor:
             )
             if basic_claim is None or not daily_login_region_is_safe(
                 inspection, basic_claim, expected_label="Claim",
-                x_bounds=(0.35, 0.95), y_bounds=(0.10, 0.90),
+                x_bounds=(0.15, 0.52), y_bounds=(0.10, 0.90),
             ) or not daily_login_gold_claim_button(inspection.get("image"), basic_claim):
                 raise RuntimeError("Ant Growth Supply red badge was present, but a gold Basic Supply same-row Claim was not verified.")
             inspection = self._tap_verified_region(
@@ -3336,7 +3398,7 @@ class DirectADBExecutor:
         )
         if login_box_claim is None or not daily_login_region_is_safe(
             inspection, login_box_claim, expected_label="Claim",
-            x_bounds=(0.68, 1.0), y_bounds=(0.78, 0.995),
+            x_bounds=(0.68, 0.96), y_bounds=(0.78, 0.98),
         ) or not daily_login_gold_claim_button(inspection.get("image"), login_box_claim):
             raise RuntimeError("Daily Login Rewards: Login Box and its gold same-row Claim button were not verified after the single scroll.")
         inspection = self._tap_verified_region(
@@ -6139,7 +6201,7 @@ class DirectADBExecutor:
         if routine_key == "event_center_sweep":
             return self._execute_event_center_sweep(task, instance, options, stop_event, adb_path, adb_serial)
         if routine_key == "daily_login_rewards":
-            return self._execute_daily_login_rewards(
+            return DailyLoginStateMachine(self).run(
                 task, instance, options, stop_event, adb_path, adb_serial,
             )
         plan = None

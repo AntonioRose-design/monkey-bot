@@ -181,10 +181,8 @@ _DAILY_LOGIN_BLOCKED_RE = re.compile(
 
 
 def nest_hud_gift_center_ladybug_anchor(inspection: dict[str, Any]) -> dict[str, Any] | None:
-    """Detect only the red/gold Gift Center Ladybug at the verified nest-HUD location."""
+    """Find the Gift Center Ladybug with a multi-scale OpenCV template, then HSV fallback."""
     if not isinstance(inspection, dict):
-        return None
-    if str((inspection.get("vision_intelligence_v4") or {}).get("scene") or "").casefold() != "nest_hud":
         return None
     image = inspection.get("image")
     if image is None:
@@ -192,39 +190,44 @@ def nest_hud_gift_center_ladybug_anchor(inspection: dict[str, Any]) -> dict[str,
     width, height = int(getattr(image, "width", 0) or 0), int(getattr(image, "height", 0) or 0)
     if width < 320 or height < 240:
         return None
-    left, top = round(width * 0.815), round(height * 0.305)
-    right, bottom = round(width * 0.885), round(height * 0.375)
-    # Refuse an anchor that overlaps any OCR-identified forbidden HUD launcher.
+    blocked = list(inspection.get("_daily_login_blocked_boxes") or [])
     for region in inspection.get("regions", []):
-        label = str(region.get("label") or "")
-        if _DAILY_LOGIN_BLOCKED_RE.search(label):
-            try:
-                rx, ry = float(region.get("left", 0)), float(region.get("top", 0))
-                rw, rh = float(region.get("width", 0)), float(region.get("height", 0))
-            except (TypeError, ValueError):
-                return None
-            if rx < right and rx + rw > left and ry < bottom and ry + rh > top:
-                return None
+        if not isinstance(region, dict) or not _DAILY_LOGIN_BLOCKED_RE.search(str(region.get("label") or "")):
+            continue
+        try:
+            left, top = int(float(region.get("left", 0))), int(float(region.get("top", 0)))
+            blocked.append((left, top, left + int(float(region.get("width", 0))),
+                            top + int(float(region.get("height", 0)))))
+        except (TypeError, ValueError):
+            continue
+    try:
+        from .template_matcher import find_ladybug_hud_icon
+        match = find_ladybug_hud_icon(image, blocked)
+        if match is not None:
+            return match.to_target_dict("Gift Center Ladybug")
+    except (ImportError, OSError, ValueError, TypeError):
+        pass
+    # Keep the prior narrowly-scoped red/gold visual detector as a dependency-safe fallback.
+    if str((inspection.get("vision_intelligence_v4") or {}).get("scene") or "").casefold() not in {"nest_hud", "nest_overview"}:
+        return None
+    left, top, right, bottom = round(width*.815), round(height*.305), round(width*.885), round(height*.375)
+    for box in blocked:
+        if box[0] < right and box[2] > left and box[1] < bottom and box[3] > top:
+            return None
     try:
         crop = image.convert("RGB").crop((left, top, right, bottom))
-        red_pixels = gold_pixels = 0
-        for red, green, blue in crop.getdata():
-            if red >= 150 and green <= 115 and blue <= 120 and red >= green * 1.35:
-                red_pixels += 1
-            if red >= 165 and 90 <= green <= 205 and blue <= 115 and red >= green * 1.12:
-                gold_pixels += 1
-        if red_pixels < 12 or gold_pixels < 16:
+        red = gold = 0
+        for r, g, b in crop.getdata():
+            red += int(r >= 150 and g <= 115 and b <= 120 and r >= g*1.35)
+            gold += int(r >= 165 and 90 <= g <= 205 and b <= 115 and r >= g*1.12)
+        if red < 12 or gold < 16:
             return None
     except (AttributeError, OSError, TypeError, ValueError):
         return None
-    return {
-        "label": "Gift Center Ladybug",
-        "left": round(width * 0.82), "top": round(height * 0.31),
-        "width": round(width * 0.06), "height": round(height * 0.06),
-        "confidence": 94.0, "match_method": "nest_hud_red_gold_ladybug_badge",
-        "spatial_memory_fallback": True, "source_scene": "nest_hud",
-        "anchor_id": "ant_legion.nest_hud.gift_center.ladybug",
-    }
+    return {"label": "Gift Center Ladybug", "left": round(width*.82), "top": round(height*.31),
+            "width": round(width*.06), "height": round(height*.06), "confidence": 94.0,
+            "match_method": "nest_hud_red_gold_ladybug_badge", "spatial_memory_fallback": True,
+            "source_scene": "nest_hud", "anchor_id": "ant_legion.nest_hud.gift_center.ladybug"}
 
 
 def daily_login_region_is_safe(
@@ -270,24 +273,17 @@ def daily_login_region_is_safe(
 
 
 def daily_login_gold_claim_button(image, region: dict[str, Any]) -> bool:
-    """Require a gold-filled button around the OCR-confirmed free Claim label."""
+    """Require an HSV gold-active button around an OCR-confirmed free Claim label."""
     if image is None or not isinstance(region, dict):
         return False
     try:
+        from .template_matcher import button_is_gold_active
         left, top = int(float(region["left"])), int(float(region["top"]))
         width, height = int(float(region["width"])), int(float(region["height"]))
-        pad_x, pad_y = max(12, round(width * 0.35)), max(10, round(height * 0.8))
-        crop = image.convert("RGB").crop((
-            max(0, left - pad_x), max(0, top - pad_y),
-            min(image.width, left + width + pad_x),
-            min(image.height, top + height + pad_y),
-        ))
-        gold = 0
-        for red, green, blue in crop.getdata():
-            if red >= 155 and 85 <= green <= 215 and blue <= 120 and red >= green * 1.10:
-                gold += 1
-        return gold >= max(12, int(crop.width * crop.height * 0.012))
-    except (AttributeError, KeyError, OSError, TypeError, ValueError):
+        pad_x, pad_y = max(12, round(width*.35)), max(10, round(height*.8))
+        return button_is_gold_active(image, (max(0,left-pad_x), max(0,top-pad_y),
+            min(image.width,left+width+pad_x), min(image.height,top+height+pad_y)))
+    except (ImportError, AttributeError, KeyError, OSError, TypeError, ValueError):
         return False
 
 

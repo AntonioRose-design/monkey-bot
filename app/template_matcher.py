@@ -1,0 +1,172 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Iterable, Sequence
+
+import cv2
+import numpy as np
+from PIL import Image
+
+TEMPLATE_DIR = Path(__file__).resolve().parent.parent / "assets" / "templates"
+
+
+@dataclass(frozen=True)
+class TemplateMatch:
+    name: str
+    score: float
+    left: int
+    top: int
+    width: int
+    height: int
+    x_norm: float
+    y_norm: float
+
+    @property
+    def center(self) -> tuple[int, int]:
+        return self.left + self.width // 2, self.top + self.height // 2
+
+    def to_target_dict(self, label: str | None = None) -> dict[str, object]:
+        return {
+            "label": label or self.name, "text": label or self.name,
+            "x_norm": self.x_norm, "y_norm": self.y_norm,
+            "left": self.left, "top": self.top, "width": self.width,
+            "height": self.height, "confidence": round(self.score * 100.0, 2),
+            "source": f"opencv_template:{self.name}", "match_method": "opencv_template",
+            "template_score": self.score, "bypass_currency_buffer": True,
+        }
+
+
+def pil_to_bgr(image: Image.Image) -> np.ndarray:
+    return cv2.cvtColor(np.asarray(image.convert("RGB")), cv2.COLOR_RGB2BGR)
+
+
+def save_template_crop(image: Image.Image, name: str,
+                       norm_box: tuple[float, float, float, float]) -> Path:
+    TEMPLATE_DIR.mkdir(parents=True, exist_ok=True)
+    w, h = image.size
+    x1, y1, x2, y2 = norm_box
+    crop = image.crop((max(0, round(w*x1)), max(0, round(h*y1)),
+                       min(w, round(w*x2)), min(h, round(h*y2))))
+    if crop.width < 12 or crop.height < 12:
+        raise ValueError("Template crop is too small to be useful.")
+    path = TEMPLATE_DIR / f"{name}.png"
+    crop.save(path)
+    return path
+
+
+def match_template_multiscale(
+    screen: Image.Image, template_name: str, *,
+    search_region_norm: tuple[float, float, float, float] = (0, 0, 1, 1),
+    scales: Sequence[float] = tuple(round(v, 2) for v in np.arange(0.50, 2.051, 0.05)),
+    threshold: float = 0.74,
+) -> TemplateMatch | None:
+    path = TEMPLATE_DIR / f"{template_name}.png"
+    if not path.is_file():
+        return None
+    full = pil_to_bgr(screen)
+    height, width = full.shape[:2]
+    x1, y1 = max(0, round(width*search_region_norm[0])), max(0, round(height*search_region_norm[1]))
+    x2, y2 = min(width, round(width*search_region_norm[2])), min(height, round(height*search_region_norm[3]))
+    roi = full[y1:y2, x1:x2]
+    template = cv2.imread(str(path), cv2.IMREAD_COLOR)
+    if roi.size == 0 or template is None or template.size == 0:
+        return None
+    roi_gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
+    tpl_gray = cv2.cvtColor(template, cv2.COLOR_BGR2GRAY)
+    # Constant/near-constant crops produce meaningless 1.0 CCOEFF scores.
+    if float(tpl_gray.std()) < 2.0:
+        return None
+    best = None
+    for scale in scales:
+        tw, th = round(tpl_gray.shape[1]*scale), round(tpl_gray.shape[0]*scale)
+        if tw < 12 or th < 12 or tw >= roi_gray.shape[1] or th >= roi_gray.shape[0]:
+            continue
+        resized = cv2.resize(tpl_gray, (tw, th),
+                             interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_CUBIC)
+        scores = cv2.matchTemplate(roi_gray, resized, cv2.TM_CCOEFF_NORMED)
+        _, score, _, loc = cv2.minMaxLoc(scores)
+        if score >= threshold and (best is None or score > best.score):
+            left, top = x1 + loc[0], y1 + loc[1]
+            best = TemplateMatch(template_name, float(score), left, top, tw, th,
+                round((left + tw/2)/width, 4), round((top + th/2)/height, 4))
+    return best
+
+
+def find_ladybug_hud_icon(
+    screen: Image.Image,
+    blocked_boxes: Iterable[tuple[int, int, int, int]] = (),
+) -> TemplateMatch | None:
+    hit = match_template_multiscale(
+        screen, "nest_hud_ladybug",
+        search_region_norm=(0.74, 0.22, 0.98, 0.48), threshold=0.74,
+    )
+    blocked = tuple(blocked_boxes)
+    if hit is not None:
+        cx, cy = hit.center
+        if not any(b[0] <= cx <= b[2] and b[1] <= cy <= b[3] for b in blocked):
+            return hit
+    bgr = pil_to_bgr(screen)
+    h, w = bgr.shape[:2]
+    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+    x1, y1, x2, y2 = int(w*.76), int(h*.24), int(w*.96), int(h*.46)
+    roi = hsv[y1:y2, x1:x2]
+    red = cv2.bitwise_or(
+        cv2.inRange(roi, np.array([0,135,120]), np.array([10,255,255])),
+        cv2.inRange(roi, np.array([168,135,120]), np.array([180,255,255])),
+    )
+    gold = cv2.dilate(cv2.inRange(roi, np.array([15,120,140]), np.array([34,255,255])),
+                      np.ones((19,19), np.uint8))
+    paired = cv2.morphologyEx(cv2.bitwise_and(red, gold), cv2.MORPH_CLOSE,
+                              np.ones((7,7), np.uint8))
+    contours, _ = cv2.findContours(paired, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    best_box, best_area = None, 0.0
+    for contour in contours:
+        area = cv2.contourArea(contour)
+        if area < 35:
+            continue
+        bx, by, bw, bh = cv2.boundingRect(contour)
+        cx, cy = x1 + bx + bw//2, y1 + by + bh//2
+        if any(b[0] <= cx <= b[2] and b[1] <= cy <= b[3] for b in blocked):
+            continue
+        if area > best_area:
+            best_area, best_box = area, (x1+bx, y1+by, bw, bh)
+    if best_box is None:
+        return None
+    left, top, bw, bh = best_box
+    pad = max(12, round(min(w,h)*.018))
+    left, top = max(0,left-pad), max(0,top-pad)
+    bw, bh = min(w-left,bw+2*pad), min(h-top,bh+2*pad)
+    return TemplateMatch("nest_hud_ladybug_hsv", .86, left, top, bw, bh,
+                         round((left+bw/2)/w,4), round((top+bh/2)/h,4))
+
+
+def region_has_red_badge(screen: Image.Image,
+                         norm_box: tuple[float,float,float,float]) -> bool:
+    bgr = pil_to_bgr(screen)
+    h,w = bgr.shape[:2]
+    x1,y1 = max(0,round(w*norm_box[0])),max(0,round(h*norm_box[1]))
+    x2,y2 = min(w,round(w*norm_box[2])),min(h,round(h*norm_box[3]))
+    roi = bgr[y1:y2,x1:x2]
+    if roi.size == 0:
+        return False
+    hsv = cv2.cvtColor(roi,cv2.COLOR_BGR2HSV)
+    mask = cv2.bitwise_or(
+        cv2.inRange(hsv,np.array([0,150,140]),np.array([9,255,255])),
+        cv2.inRange(hsv,np.array([170,150,140]),np.array([180,255,255])),
+    )
+    return cv2.countNonZero(mask) >= 28
+
+
+def button_is_gold_active(screen: Image.Image,
+                          box_px: tuple[int,int,int,int]) -> bool:
+    bgr = pil_to_bgr(screen)
+    h,w = bgr.shape[:2]
+    x1,y1 = max(0,box_px[0]),max(0,box_px[1])
+    x2,y2 = min(w,box_px[2]),min(h,box_px[3])
+    roi = bgr[y1:y2,x1:x2]
+    if roi.size == 0:
+        return False
+    hsv = cv2.cvtColor(roi,cv2.COLOR_BGR2HSV)
+    gold = cv2.inRange(hsv,np.array([14,110,140]),np.array([34,255,255]))
+    return cv2.countNonZero(gold) / float(roi.shape[0]*roi.shape[1]) >= .22
