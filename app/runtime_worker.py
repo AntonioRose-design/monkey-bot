@@ -1257,15 +1257,27 @@ class DirectADBExecutor:
         except Exception as exc:
             log.warning("Vision 7.0 Threat Guard frame check skipped: %s", str(exc)[:200])
         try:
+            freeze_text = (str(inspection.get("text") or "") + " " +
+                " ".join(str(item.get("label") or "") for item in inspection.get("regions", []))).casefold()
+            freeze_scene = str((inspection.get("vision_intelligence_v4") or {}).get("scene") or
+                analysis.get("screen_state") or "").casefold()
+            static_menu_tokens = ("gift center", "login gift", "growth weekly pass",
+                                  "ant growth supply", "character switcher")
+            static_menu_exempt = (any(token in freeze_text for token in static_menu_tokens)
+                or freeze_scene in {"gift_center", "login_gift", "growth_weekly_pass",
+                                    "ant_growth_supply", "character_switcher"})
             temporal = self.vision_intelligence_v3.observe_frame(
                 instance_id, inspection.get("image"), inspection.get("regions", []),
                 str(inspection.get("text") or ""),
                 screen_state=str(analysis.get("screen_state") or "unknown"),
                 confidence=float(analysis.get("screen_confidence") or 0),
-                active=True,
+                active=not static_menu_exempt,
             )
+            if static_menu_exempt:
+                temporal["freeze_exempt"] = True
+                temporal["freeze_exempt_reason"] = "recognized_static_menu"
             inspection["vision_intelligence_v3"] = temporal
-            if temporal.get("freeze_detected"):
+            if temporal.get("freeze_detected") and not static_menu_exempt:
                 message = (
                     "Vision Intelligence 3.0 freeze/deadlock: three-frame pixel delta stayed "
                     f"below threshold for {self.vision_intelligence_v3.freeze_timeout_seconds:.1f}s."
@@ -3436,8 +3448,58 @@ class DirectADBExecutor:
             if not has_gift_center_context(inspection) or is_topup_or_rebate(inspection):
                 raise RuntimeError("Daily Login Rewards did not return to Gift Center after Ant Growth Supply.")
 
-        # D. Exactly one content swipe to reveal Login Box; no pass or purchase
-        # card is ever tapped while scrolling through the intervening rows.
+        # D. Growth Weekly Pass: enter only when its own banner has a red badge.
+        growth_pass = next((region for region in exact_regions(inspection, "Growth Weekly Pass")
+            if daily_login_region_is_safe(inspection, region, expected_label="Growth Weekly Pass",
+                x_bounds=(0.45, 1.0), y_bounds=(0.20, 0.36))), None)
+        growth_pass_badge = False
+        if growth_pass is not None:
+            try:
+                from .template_matcher import region_has_red_badge
+                pass_image = inspection.get("image")
+                if pass_image is not None:
+                    px1=float(growth_pass["left"])/pass_image.width
+                    py1=float(growth_pass["top"])/pass_image.height
+                    px2=(float(growth_pass["left"])+float(growth_pass["width"]))/pass_image.width
+                    py2=(float(growth_pass["top"])+float(growth_pass["height"]))/pass_image.height
+                    growth_pass_badge=region_has_red_badge(pass_image,(px1,py1,px2,py2))
+            except (ImportError,KeyError,TypeError,ValueError):
+                growth_pass_badge=False
+        growth_clam_claimed=False
+        if growth_pass_badge:
+            inspection=self._tap_verified_region(instance_id,routine,adb_path,adb_serial,
+                inspection,growth_pass,taps,stop_event,require_transition=True)
+            if "growth weekly pass" not in surface_text(inspection) or is_topup_or_rebate(inspection):
+                raise RuntimeError("Growth Weekly Pass did not open as a verified free-reward surface.")
+            pass_image=inspection.get("image")
+            if pass_image is None:
+                raise RuntimeError("Growth Weekly Pass has no captured frame for its free clam chest.")
+            chest_box=(round(pass_image.width*.84),round(pass_image.height*.39),
+                       round(pass_image.width*.90),round(pass_image.height*.45))
+            for item in inspection.get("regions",[]):
+                label=str(item.get("label") or "")
+                if not _DAILY_LOGIN_BLOCKED_RE.search(label):
+                    continue
+                try:
+                    left,top=float(item.get("left",0)),float(item.get("top",0))
+                    right=left+float(item.get("width",0));bottom=top+float(item.get("height",0))
+                except (TypeError,ValueError):
+                    continue
+                if not (right<chest_box[0] or left>chest_box[2] or bottom<chest_box[1] or top>chest_box[3]):
+                    raise RuntimeError("Growth Weekly Pass free chest overlaps a paid-price/purchase marker; claim withheld.")
+            chest_target={"label":"Free Clam Chest","left":chest_box[0],"top":chest_box[1],
+                "width":chest_box[2]-chest_box[0],"height":chest_box[3]-chest_box[1],
+                "confidence":99,"source":"verified_growth_weekly_pass_free_chest"}
+            inspection=self._tap_verified_region(instance_id,routine,adb_path,adb_serial,
+                inspection,chest_target,taps,stop_event,require_transition=True)
+            inspection=dismiss_reward_popup(inspection)
+            growth_clam_claimed=True
+            inspection=back_one(inspection)
+            if not has_gift_center_context(inspection) or is_topup_or_rebate(inspection):
+                raise RuntimeError("Daily Login Rewards did not return to Gift Center after Growth Weekly Pass.")
+
+        # E. Exactly one content swipe to reveal Login Box; never tap intervening
+        # pass or purchase cards while scrolling.
         stopped()
         image = inspection.get("image")
         if image is None:
@@ -3473,13 +3535,14 @@ class DirectADBExecutor:
             raise RuntimeError("Daily Login Rewards claimed Login Box but could not verify return to nest_hud.")
         record_execution_log(
             instance_id, routine, "SUCCESS",
-            "Gift Center Ladybug → Login Gift → optional red-dot Ant Growth Supply → Login Box; all free claims only, returned to nest_hud.",
+            "Gift Center Ladybug → Login Gift → optional red-dot Ant Growth Supply / Growth Weekly Pass clam chest → Login Box; free claims only, returned to nest_hud.",
         )
         return {
             "executor": "windows_adb_daily_login_rewards",
             "verified": True, "tap_count": len(taps), "taps": taps,
             "login_gift_claimed": claim_all is not None,
             "ant_growth_supply_claimed": growth_claimed,
+            "growth_weekly_pass_clam_claimed": growth_clam_claimed,
             "login_box_claimed": True, "returned_to_nest": True, "diamond_spend": 0,
             "paid_controls_tapped": 0,
         }
