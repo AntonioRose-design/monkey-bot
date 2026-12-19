@@ -1,38 +1,60 @@
-import pytest
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
 
-cv2 = pytest.importorskip("cv2")
-np = pytest.importorskip("numpy")
+try:
+    import cv2  # noqa: F401
+    import numpy as np
+except ImportError:
+    cv2 = None
+    np = None
 
 from app import visual_routine_recorder as recorder
 
 
-def test_recording_persists_normalized_step_and_template(tmp_path, monkeypatch):
-    monkeypatch.setattr(recorder, "ROOT", tmp_path)
-    monkeypatch.setattr(recorder, "DATA_FILE", tmp_path / "recorded_routines.json")
-    monkeypatch.setattr(recorder, "TEMPLATE_DIR", tmp_path / "routine_templates")
-    rng = np.random.default_rng(42)
-    before = rng.integers(0, 255, (360, 640, 3), dtype=np.uint8)
-    after = before.copy()
-    after[10:30, 10:30] = 0
-    step = recorder.append_step("daily_login_rewards", before, after, 320, 180, wait_ms=650)
-    assert step["norm_x"] == pytest.approx(320 / 639)
-    assert step["norm_y"] == pytest.approx(180 / 359)
-    assert step["wait_ms"] == 650
-    assert len(step["before_hash"]) == 64
-    assert len(step["after_hash"]) == 64
-    assert (tmp_path / step["template_path"].split("/", 1)[-1]).exists()
-    saved = recorder.get_recording("daily_login_rewards")
-    assert len(saved["steps"]) == 1
-    assert recorder.match_step(before, step, threshold=.8) is not None
+@unittest.skipIf(np is None, "NumPy is required")
+class VisualRoutineRecorderTests(unittest.TestCase):
+    def test_recording_persists_normalized_step_and_template(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch.object(recorder, "ROOT", root), \
+                 patch.object(recorder, "DATA_FILE", root / "recorded_routines.json"), \
+                 patch.object(recorder, "TEMPLATE_DIR", root / "routine_templates"):
+                rng = np.random.default_rng(42)
+                before = rng.integers(0, 255, (360, 640, 3), dtype=np.uint8)
+                after = before.copy()
+                after[10:30, 10:30] = 0
+                step = recorder.append_step(
+                    "daily_login_rewards", before, after, 320, 180, wait_ms=650
+                )
+                self.assertAlmostEqual(step["norm_x"], 320 / 639)
+                self.assertAlmostEqual(step["norm_y"], 180 / 359)
+                self.assertEqual(step["wait_ms"], 650)
+                self.assertEqual(len(step["before_hash"]), 64)
+                self.assertEqual(len(step["after_hash"]), 64)
+                template = root / step["template_path"]
+                self.assertTrue(template.exists())
+                saved = recorder.get_recording("daily_login_rewards")
+                self.assertEqual(len(saved["steps"]), 1)
+                self.assertIsNotNone(recorder.match_step(before, step, threshold=0.8))
+
+    def test_delete_recording_removes_templates(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch.object(recorder, "ROOT", root), \
+                 patch.object(recorder, "DATA_FILE", root / "recorded_routines.json"), \
+                 patch.object(recorder, "TEMPLATE_DIR", root / "routine_templates"):
+                frame = np.random.default_rng(7).integers(
+                    0, 255, (160, 240, 3), dtype=np.uint8
+                )
+                step = recorder.append_step("alliance_tech", frame, frame.copy(), 120, 80)
+                template = root / step["template_path"]
+                self.assertTrue(template.exists())
+                self.assertTrue(recorder.delete_recording("alliance_tech"))
+                self.assertFalse(template.exists())
+                self.assertIsNone(recorder.get_recording("alliance_tech"))
 
 
-def test_delete_recording_removes_templates(tmp_path, monkeypatch):
-    monkeypatch.setattr(recorder, "DATA_FILE", tmp_path / "recorded_routines.json")
-    monkeypatch.setattr(recorder, "TEMPLATE_DIR", tmp_path / "routine_templates")
-    frame = np.random.default_rng(7).integers(0, 255, (160, 240, 3), dtype=np.uint8)
-    step = recorder.append_step("alliance_tech", frame, frame.copy(), 120, 80)
-    template = recorder.ROOT / step["template_path"]
-    assert template.exists()
-    assert recorder.delete_recording("alliance_tech") is True
-    assert not template.exists()
-    assert recorder.get_recording("alliance_tech") is None
+if __name__ == "__main__":
+    unittest.main()
