@@ -158,3 +158,22 @@ def record_nest_ledger(instance_id: str, ocr_text: str, captured_at: str | None 
             "SELECT * FROM nest_ledger WHERE instance_id=?", (instance_id,)
         ).fetchone()
     return dict(row) if row else {"recorded": False}
+
+
+
+def record_deep_tally(instance_id: str, tally: dict, captured_at: str | None = None) -> dict:
+    """Persist the latest verified deep resource/box and speed-up scan."""
+    import json
+    captured = captured_at or datetime.now(timezone.utc).isoformat()
+    resources = tally.get("resources") if isinstance(tally.get("resources"), dict) else {}
+    speeds = tally.get("speed_seconds") if isinstance(tally.get("speed_seconds"), dict) else {}
+    with connect() as db:
+        db.execute(
+            """UPDATE nest_ledger SET deep_resources_json=?,speed_seconds_json=?,captured_at=?
+               WHERE instance_id=?""",
+            (json.dumps(resources, sort_keys=True), json.dumps(speeds, sort_keys=True), captured, instance_id),
+        )
+        row = db.execute("SELECT * FROM nest_ledger WHERE instance_id=?", (instance_id,)).fetchone()
+    if not row:
+        raise RuntimeError("Deep tally scan completed but no Farm Ledger row exists for this instance.")
+    return dict(row)
