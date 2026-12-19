@@ -820,4 +820,8 @@ class AutomationTests(unittest.TestCase):
         self.assertFalse(slot["bot_enabled"])
 
 
+    def test_daily_login_routine_is_developer_verified(self):
+        self.assertTrue(CATALOG["daily_login_rewards"][3])
+
+
 if __name__=="__main__":unittest.main()

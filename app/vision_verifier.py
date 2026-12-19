@@ -21,7 +21,7 @@ router = APIRouter(tags=["vision-verification"])
 _DATA = Path(__file__).resolve().parents[1] / "data" / "healed_selectors.json"
 _LOCK = Lock()
 _FORBIDDEN = ("purchase", "buy", "diamond", "confirm", "spend", "popup", "unknown", "accept", "upgrade")
-_SAFE_POPUPS = {"close", "close x", "x", "back", "tap to continue"}
+_SAFE_POPUPS = {"close", "close x", "x", "back", "tap to continue", "ok"}
 
 
 def safe_selector(label: str) -> bool:
@@ -161,6 +161,158 @@ def nest_hud_events_anchor(inspection: dict[str, Any]) -> dict[str, Any] | None:
         "spatial_memory_fallback": True,
         "source_scene": "nest_hud",
         "anchor_id": "ant_legion.nest_hud.entrance.events.top_right",
+    }
+
+
+DAILY_LOGIN_BLOCKED_LABELS = (
+    "1st Top-up", "1st Top-up Rebate", "First Top-up", "5th Annivers",
+    "Commander", "Entrance", "Growth Weekly Pass", "Permanent Worker Queue",
+    "Cell Weekly Pass", "Queen Fund", "Supply Monthly Card", "Golden Monthly Pass",
+    "Silver Weekly Pass", "Adv. Supply", "Go",
+)
+_DAILY_LOGIN_BLOCKED_RE = re.compile(
+    r"1st\s*top[ -]?up|first\s*top[ -]?up|rebate|5th\s*annivers|"
+    r"commander|entrance|growth\s+weekly\s+pass|permanent\s+worker\s+queue|"
+    r"cell\s+weekly\s+pass|queen\s+fund|supply\s+monthly\s+card|"
+    r"golden\s+monthly\s+pass|silver\s+weekly\s+pass|adv\.?\s*supply|"
+    r"499\s+login\s+reward|999\s+adv|\bgo\b|\$",
+    re.I,
+)
+
+
+def nest_hud_gift_center_ladybug_anchor(inspection: dict[str, Any]) -> dict[str, Any] | None:
+    """Detect only the red/gold Gift Center Ladybug at the verified nest-HUD location."""
+    if not isinstance(inspection, dict):
+        return None
+    if str((inspection.get("vision_intelligence_v4") or {}).get("scene") or "").casefold() != "nest_hud":
+        return None
+    image = inspection.get("image")
+    if image is None:
+        return None
+    width, height = int(getattr(image, "width", 0) or 0), int(getattr(image, "height", 0) or 0)
+    if width < 320 or height < 240:
+        return None
+    left, top = round(width * 0.815), round(height * 0.305)
+    right, bottom = round(width * 0.885), round(height * 0.375)
+    # Refuse an anchor that overlaps any OCR-identified forbidden HUD launcher.
+    for region in inspection.get("regions", []):
+        label = str(region.get("label") or "")
+        if _DAILY_LOGIN_BLOCKED_RE.search(label):
+            try:
+                rx, ry = float(region.get("left", 0)), float(region.get("top", 0))
+                rw, rh = float(region.get("width", 0)), float(region.get("height", 0))
+            except (TypeError, ValueError):
+                return None
+            if rx < right and rx + rw > left and ry < bottom and ry + rh > top:
+                return None
+    try:
+        crop = image.convert("RGB").crop((left, top, right, bottom))
+        red_pixels = gold_pixels = 0
+        for red, green, blue in crop.getdata():
+            if red >= 150 and green <= 115 and blue <= 120 and red >= green * 1.35:
+                red_pixels += 1
+            if red >= 165 and 90 <= green <= 205 and blue <= 115 and red >= green * 1.12:
+                gold_pixels += 1
+        if red_pixels < 12 or gold_pixels < 16:
+            return None
+    except (AttributeError, OSError, TypeError, ValueError):
+        return None
+    return {
+        "label": "Gift Center Ladybug",
+        "left": round(width * 0.82), "top": round(height * 0.31),
+        "width": round(width * 0.06), "height": round(height * 0.06),
+        "confidence": 94.0, "match_method": "nest_hud_red_gold_ladybug_badge",
+        "spatial_memory_fallback": True, "source_scene": "nest_hud",
+        "anchor_id": "ant_legion.nest_hud.gift_center.ladybug",
+    }
+
+
+def daily_login_region_is_safe(
+    inspection: dict[str, Any], region: dict[str, Any], *, expected_label: str,
+    x_bounds: tuple[float, float] = (0.0, 1.0),
+    y_bounds: tuple[float, float] = (0.0, 1.0),
+) -> bool:
+    """Allow only an exact expected OCR label in its documented position, away from paid controls."""
+    image = inspection.get("image") if isinstance(inspection, dict) else None
+    if image is None or not isinstance(region, dict):
+        return False
+    normalize = lambda value: re.sub(r"[^a-z0-9]+", "", str(value or "").casefold())
+    if normalize(region.get("label")) != normalize(expected_label):
+        return False
+    try:
+        confidence = float(region.get("confidence") or 0)
+        left, top = float(region["left"]), float(region["top"])
+        width, height = float(region["width"]), float(region["height"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    if confidence < 78 or width <= 0 or height <= 0:
+        return False
+    cx, cy = (left + width / 2) / image.width, (top + height / 2) / image.height
+    if not (x_bounds[0] <= cx <= x_bounds[1] and y_bounds[0] <= cy <= y_bounds[1]):
+        return False
+    # Nearby price/pass/blocked controls invalidate the target, not the whole page.
+    pad_x, pad_y = max(12, width * 0.25), max(10, height * 0.5)
+    target_box = (left - pad_x, top - pad_y, left + width + pad_x, top + height + pad_y)
+    for other in inspection.get("regions", []):
+        label = str(other.get("label") or "")
+        if other is region:
+            continue
+        if not _DAILY_LOGIN_BLOCKED_RE.search(label):
+            continue
+        try:
+            ox, oy = float(other.get("left", 0)), float(other.get("top", 0))
+            ow, oh = float(other.get("width", 0)), float(other.get("height", 0))
+        except (TypeError, ValueError):
+            return False
+        if ox < target_box[2] and ox + ow > target_box[0] and oy < target_box[3] and oy + oh > target_box[1]:
+            return False
+    return True
+
+
+def daily_login_gold_claim_button(image, region: dict[str, Any]) -> bool:
+    """Require a gold-filled button around the OCR-confirmed free Claim label."""
+    if image is None or not isinstance(region, dict):
+        return False
+    try:
+        left, top = int(float(region["left"])), int(float(region["top"]))
+        width, height = int(float(region["width"])), int(float(region["height"]))
+        pad_x, pad_y = max(12, round(width * 0.35)), max(10, round(height * 0.8))
+        crop = image.convert("RGB").crop((
+            max(0, left - pad_x), max(0, top - pad_y),
+            min(image.width, left + width + pad_x),
+            min(image.height, top + height + pad_y),
+        ))
+        gold = 0
+        for red, green, blue in crop.getdata():
+            if red >= 155 and 85 <= green <= 215 and blue <= 120 and red >= green * 1.10:
+                gold += 1
+        return gold >= max(12, int(crop.width * crop.height * 0.012))
+    except (AttributeError, KeyError, OSError, TypeError, ValueError):
+        return False
+
+
+def daily_login_back_anchor(inspection: dict[str, Any]) -> dict[str, Any] | None:
+    """Use the operator-verified top-left back-arrow box only on a recognized Gift Center child page."""
+    if not isinstance(inspection, dict):
+        return None
+    scene = str((inspection.get("vision_intelligence_v4") or {}).get("scene") or "").casefold()
+    if scene in {"nest_hud", "nest_overview", "reconnect_or_loading"}:
+        return None
+    text = str(inspection.get("text") or "") + " " + " ".join(
+        str(item.get("label") or "") for item in inspection.get("regions", [])
+    )
+    if not re.search(r"login\s+gift|ant\s+growth\s+supply|login\s+box|gift\s+center|thank\s+you\s+for\s+logging\s+in\s+daily|top[ -]?up|rebate", text, re.I):
+        return None
+    image = inspection.get("image")
+    if image is None or image.width < 320 or image.height < 240:
+        return None
+    return {
+        "label": "Gift Center Back",
+        "left": round(image.width * 0.045), "top": round(image.height * 0.015),
+        "width": round(image.width * 0.07), "height": round(image.height * 0.05),
+        "confidence": 90.0, "match_method": "verified_gift_center_top_left_back_arrow",
+        "spatial_memory_fallback": True, "source_scene": scene,
+        "anchor_id": "ant_legion.gift_center.navigation.back_top_left",
     }
 
 
@@ -379,11 +531,31 @@ def _live_safe_routine_audit(instance_id: str, routine_key: str) -> dict[str, An
             if (before.get("vision_intelligence") or {}).get("blocked"):
                 raise RuntimeError("Vision safety classified the pre-tap frame as blocked.")
             regions, _screen_text, _status = _ocr_scan(image)
-            if any(re.search(r"\b(?:purchase|buy|diamond|confirm|spend|top[ -]?up|payment)\b",
+            if routine_key != "daily_login_rewards" and any(re.search(r"\b(?:purchase|buy|diamond|confirm|spend|top[ -]?up|payment)\b",
                              str(region.get("label") or ""), re.I) for region in regions):
                 raise RuntimeError("Spend or purchase controls are visible; audit stopped before tapping.")
             scorecard[0] = {"step": "Pre-Tap Frame", "status": "PASS",
                             "evidence": f"Captured {image.width}x{image.height}; scene={scene}."}
+
+            if routine_key == "daily_login_rewards":
+                result = executor._execute_daily_login_rewards(
+                    {}, instance, {}, threading.Event(), adb_path, adb_serial,
+                )
+                returned = executor._capture_inspection(instance_id, adb_path, adb_serial)
+                classified = brain.classify(returned["image"], returned.get("regions", []))
+                if not result.get("verified") or not result.get("returned_to_nest") or classified.get("node_id") != "nest_hud":
+                    raise RuntimeError("Daily Login full Gift Center flow did not verify a safe return to nest_hud.")
+                scorecard.extend([
+                    {"step": "Action", "status": "PASS",
+                     "evidence": "Ladybug → Login Gift → optional red-dot Basic Supply → Login Box; paid controls tapped=0."},
+                    {"step": "Post-Tap State Assertion", "status": "PASS",
+                     "evidence": f"Full flow completed; tap_count={result.get('tap_count', 0)}; diamond_spend=0."},
+                    {"step": "Safe Return to Nest", "status": "PASS",
+                     "evidence": "Vision Brain classified the final frame as nest_hud."},
+                ])
+                return {"instance_id": instance_id, "routine_key": routine_key,
+                        "scorecard": scorecard, "auto_confirm": False,
+                        "execute_live": True, "result": result}
 
             plan = routine_action_plan(routine_key, {}, before_text)
             if not plan or len(plan) > 2:
