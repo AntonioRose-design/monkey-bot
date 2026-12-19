@@ -2109,6 +2109,13 @@ class DirectADBExecutor:
                 str(method_choice.get("method") or "OCR"), False,
             )
             try:
+                from .template_matcher import record_learned_anchor_failure
+                scene_key = re.sub(r"[^a-z0-9_]+", "_", source_scene.casefold()).strip("_") or "unknown"
+                target_key = re.sub(r"[^a-z0-9_]+", "_", region_label.casefold()).strip("_") or "target"
+                record_learned_anchor_failure(scene_key, target_key)
+            except Exception as learn_exc:
+                log.debug("Anchor failure demotion update skipped: %s", str(learn_exc)[:120])
+            try:
                 from .ui_brain import traceback_to_nest
                 recovery = traceback_to_nest(instance_id, max_hops=5)
             except Exception as exc:
