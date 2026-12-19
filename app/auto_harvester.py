@@ -751,7 +751,20 @@ class AutoHarvester:
                 if client is None:
                     client = ADBSocketClient(adb_path=adb_path, timeout=15.0)
                     self._adb_clients[serial] = client
-            result = client.run(serial, ["exec-out", "screencap", "-p"], timeout=15)
+            try:
+                # Use the ADB server socket first. Keep the established run_hidden
+                # subprocess path as the compatibility fallback (and for callers
+                # that mock or wrap the platform ADB launcher).
+                output = client.execute(serial, "screencap -p", timeout=15)
+                result = subprocess.CompletedProcess(
+                    [adb_path, "-s", serial, "exec-out", "screencap", "-p"],
+                    0, output, b"",
+                )
+            except (OSError, RuntimeError, ConnectionError, ValueError):
+                result = run_hidden(
+                    [adb_path, "-s", serial, "exec-out", "screencap", "-p"],
+                    capture_output=True, timeout=15, check=False,
+                )
         except subprocess.TimeoutExpired as exc:
             raise TimeoutError("ADB screen capture timed out.") from exc
         except OSError as exc:
