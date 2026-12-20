@@ -99,10 +99,11 @@ class DeepTallyStateMachine:
     def _nest_hud(self, frame: dict) -> bool:
         scene = self._scene(frame)
         text = self._text(frame).casefold()
-        return scene in {"nest_hud", "nest_overview"} or bool(
+        return (scene in {"nest_hud", "nest_overview"} and
+                not re.search(r"entrance|modal|popup|dialog|bag|gift center|resource and speed", text)) or bool(
             re.search(r"main nest|nest hud|queen", text) and
             re.search(r"food|leaf|water|fungus", text) and
-            not re.search(r"entrance|bag|gift center|resource and speed", text)
+            not re.search(r"entrance|modal|popup|dialog|bag|gift center|resource and speed", text)
         )
 
     def _tally(self, frame: dict) -> bool:
