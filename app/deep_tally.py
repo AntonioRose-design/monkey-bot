@@ -100,10 +100,10 @@ class DeepTallyStateMachine:
         scene = self._scene(frame)
         text = self._text(frame).casefold()
         return (scene in {"nest_hud", "nest_overview"} and
-                not re.search(r"entrance|modal|popup|dialog|bag|gift center|resource and speed", text)) or bool(
+                not re.search(r"entrance|modal|popup|dialog|commander|power|bag|gift center|resource and speed", text)) or bool(
             re.search(r"main nest|nest hud|queen", text) and
             re.search(r"food|leaf|water|fungus", text) and
-            not re.search(r"entrance|modal|popup|dialog|bag|gift center|resource and speed", text)
+            not re.search(r"entrance|modal|popup|dialog|commander|power|bag|gift center|resource and speed", text)
         )
 
     def _tally(self, frame: dict) -> bool:
@@ -120,29 +120,33 @@ class DeepTallyStateMachine:
                 break
             if frame.get("image") is None:
                 raise RuntimeError("Deep Tally Scan cannot clear the screen without a live frame.")
-            self.tap(0.075, 0.042)
-            self.sleep(0.40)
+            text = self._text(frame).casefold()
+            verified_overlay = bool(re.search(r"entrance|commander|power|profile|modal|popup|dialog|gift center|resource and speed", text))
+            if not verified_overlay:
+                raise RuntimeError("Deep Tally Scan refused a back tap because the current non-Nest screen was not verified as an overlay.")
+            self.tap(0.92, 0.045) if re.search(r"commander|power|profile", text) else self.tap(0.075, 0.042)
+            self.sleep(0.35)
             frame = self._observe()
         if not self._nest_hud(frame):
             raise RuntimeError("Deep Tally Scan could not verify nest_hud after clearing overlays.")
 
         # Bag bottom HUD control, then OCR-confirm its header before proceeding.
         self.tap(0.545, 0.945)
-        self.sleep(0.55)
+        self.sleep(0.45)
         bag = self._observe()
         if not re.search(r"\bbag\b", self._text(bag), re.I):
             raise RuntimeError("Deep Tally Scan tapped Bag but the Bag header was not OCR-verified.")
 
         # Gold circular bar-chart icon immediately left of Bag's close button.
         self.tap(0.835, 0.045)
-        self.sleep(0.55)
+        self.sleep(0.45)
         resource = self._observe()
         if not self._tally(resource):
             raise RuntimeError("Bag's gold bar-chart icon did not open a verified Resource and Speed ↑ Tally screen.")
         resource_text = self._text(resource)
 
         self.tap(0.72, 0.15)
-        self.sleep(0.40)
+        self.sleep(0.35)
         speed = self._observe()
         speed_text = self._text(speed)
         if not self._tally(speed) or not re.search(r"speed|generic|building|research|training|heal", speed_text, re.I):
@@ -150,7 +154,7 @@ class DeepTallyStateMachine:
 
         # Close tally, then Bag; keep the close targets explicit and verify nest.
         self.tap(0.92, 0.045)
-        self.sleep(0.40)
+        self.sleep(0.35)
         self.tap(0.92, 0.045)
         returned = self._observe()
         if not self._nest_hud(returned):
