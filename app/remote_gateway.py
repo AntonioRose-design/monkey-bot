@@ -477,6 +477,20 @@ def set_active_remote_agent(agent: "RemoteGatewayAgent | None") -> None:
     _CONFIG_AGENT = agent
 
 
+async def stop_configured_agent() -> None:
+    global _CONFIG_AGENT, _CONFIG_AGENT_TASK
+    if _CONFIG_AGENT is not None:
+        _CONFIG_AGENT.stop()
+    if _CONFIG_AGENT_TASK is not None:
+        _CONFIG_AGENT_TASK.cancel()
+        try:
+            await _CONFIG_AGENT_TASK
+        except asyncio.CancelledError:
+            pass
+    _CONFIG_AGENT = None
+    _CONFIG_AGENT_TASK = None
+
+
 async def restart_configured_agent() -> None:
     global _CONFIG_AGENT, _CONFIG_AGENT_TASK
     if _CONFIG_AGENT is not None:
