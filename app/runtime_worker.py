@@ -3482,7 +3482,6 @@ class DirectADBExecutor:
         nest_hud_image = inspection.get("image")
         if ladybug is None:
             raise RuntimeError("Daily Login Rewards paused: the red/gold Gift Center Ladybug was not visually verified at the nest HUD.")
-        accepted_gift_scenes = {"gift_center","login_gift","left_drawer_open","popup_dialog","modal_open","ant_growth_supply","growth_weekly_pass","login_box"}
         inspection = fast_tap(inspection, ladybug, set(), settle=0)
         # Gift Center slides in asynchronously. Give it three quick OCR checks;
         # if the first check is still the nest overview, re-tap the Ladybug once.
