@@ -442,7 +442,9 @@ class AutoHarvesterTests(unittest.TestCase):
                 }
 
             fake.image_to_data = image_to_data
-            with patch.dict(sys.modules, {"pytesseract": fake}), patch.object(
+            with patch.dict(sys.modules, {"pytesseract": fake}), patch(
+                "app.screen_inspector.rapidocr_words", return_value=None,
+            ), patch.object(
                 harvester, "_tesseract_command", return_value="tesseract",
             ):
                 regions, full_text, status = harvester._ocr_scan(image)
