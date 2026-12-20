@@ -812,7 +812,7 @@ class AutoHarvester:
             rapid_words = rapidocr_words(image)
         except Exception as exc:
             log.debug("RapidOCR failed; using Tesseract fallback: %s", str(exc)[:180])
-        if rapid_words:
+        if rapid_words is not None:
             grouped_rapid: dict[int, list[dict[str, Any]]] = {}
             for word in rapid_words:
                 grouped_rapid.setdefault(int(word["top"]) // 14, []).append(word)
