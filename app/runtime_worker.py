@@ -768,6 +768,13 @@ class DailyLoginStateMachine:
     """Deterministic five-step controller for the verified Gift Center claim flow."""
 
     STATES = ("nest_hud", "login_gift", "ant_growth_supply", "login_box", "complete")
+    STEPS = (
+        "open_gift_center",
+        "claim_login_gift",
+        "claim_growth_weekly_pass_and_ant_growth_supply",
+        "claim_login_box",
+        "return_to_nest_hud",
+    )
 
     def __init__(self, executor):
         self.executor = executor
@@ -3259,10 +3266,12 @@ class DirectADBExecutor:
             daily_login_back_anchor,
             safe_popup_dismissal_candidate,
             _DAILY_LOGIN_BLOCKED_RE,
+            PAID_PASS_BLOCKLIST,
         )
         instance_id = str(instance["id"])
         routine = CATALOG["daily_login_rewards"][0]
         taps: list[dict] = []
+        started_at = time.monotonic()
         blocked_boxes: list[tuple[int, int, int, int]] = []
 
         def stopped():
@@ -3295,18 +3304,19 @@ class DirectADBExecutor:
             elif "growth weekly pass" in text_value: scene = "growth_weekly_pass"
             elif "login box" in text_value: scene = "login_box"
             elif re.search(r"congratulations|claimed successfully|tap to continue", text_value): scene = "popup_dialog"
+            elif re.search(r"modal|dialog|popup", text_value): scene = "modal_open"
             elif "gift center" in text_value: scene = "gift_center"
             else: scene = "left_drawer_open" if re.search(r"gift|login|supply", text_value) else "unknown"
             frame["scene"] = scene
             frame["vision_intelligence_v4"] = {"scene": scene, "confidence": 0.75 if scene != "unknown" else 0.0}
             return frame
 
-        def fast_tap(frame, region, expected_scenes=None):
+        def fast_tap(frame, region, expected_scenes=None, *, settle=0.35):
             stopped()
             image = frame.get("image")
             if image is None: raise RuntimeError("Daily Login Rewards requires a live screenshot before tapping.")
             label = str(region.get("label") or "").strip()
-            paid = re.compile(r"1st\s*top[ -]?up|top[ -]?up rebate|growth weekly pass|permanent worker queue|cell weekly pass|queen fund|supply monthly card|golden monthly pass|silver weekly pass|adv\.? supply|499 login reward|999|\$|\bgo\b", re.I)
+            paid = PAID_PASS_BLOCKLIST
             navigation_banner = label.casefold() == "growth weekly pass"
             if (paid.search(label) and not navigation_banner) or "$" in surface_text(frame):
                 raise RuntimeError("Daily Login Rewards paid-control guard blocked this tap.")
@@ -3330,7 +3340,7 @@ class DirectADBExecutor:
                 raise RuntimeError(f"Resource Guardian blocked Daily Login tap {label!r}: {decision.get('reason')}")
             x, y = round(left+width/2), round(top+height/2)
             self._tap(adb_path, adb_serial, x, y)
-            self._sleep(0.35)
+            self._sleep(settle)
             after = capture_fast()
             accepted = set(expected_scenes or ())
             actual = str(after.get("scene") or "unknown")
@@ -3461,12 +3471,12 @@ class DirectADBExecutor:
         nest_hud_image = inspection.get("image")
         if ladybug is None:
             raise RuntimeError("Daily Login Rewards paused: the red/gold Gift Center Ladybug was not visually verified at the nest HUD.")
-        inspection = fast_tap(inspection, ladybug, {"gift_center","login_gift","left_drawer_open","popup_dialog","modal_open","ant_growth_supply","growth_weekly_pass","login_box"})
+        inspection = fast_tap(inspection, ladybug, {"gift_center","login_gift","left_drawer_open","popup_dialog","modal_open","ant_growth_supply","growth_weekly_pass","login_box"}, settle=0.45)
         # If a mistaken Top-up/Rebate surface appears, back out immediately and
         # retry the Ladybug once; Entrance/Commander/anniversary icons are never used.
         if is_topup_or_rebate(inspection):
             inspection = back_one(inspection)
-            if not _is_nest_hud_scene(_inspection_scene(inspection)):
+            if not is_nest_hud_confirmed(inspection):
                 raise RuntimeError("Daily Login Rewards could not return from the unexpected Top-up/Rebate surface to nest_hud.")
             inspection["_daily_login_blocked_boxes"] = list(blocked_boxes)
             ladybug = nest_hud_gift_center_ladybug_anchor(inspection)
@@ -3502,7 +3512,7 @@ class DirectADBExecutor:
             ), None)
             if login_gift is None:
                 raise RuntimeError("Daily Login Rewards: top Login Gift banner was not OCR-confirmed in its expected Gift Center position.")
-            inspection = fast_tap(inspection, login_gift, {"gift_center","login_gift","left_drawer_open","popup_dialog","modal_open","ant_growth_supply","growth_weekly_pass","login_box"})
+            inspection = fast_tap(inspection, login_gift, {"gift_center","login_gift","left_drawer_open","popup_dialog","modal_open","ant_growth_supply","growth_weekly_pass","login_box"}, settle=0.40)
             if not re.search(r"login\s+gift", surface_text(inspection), re.I) or is_topup_or_rebate(inspection):
                 raise RuntimeError("Daily Login Rewards did not open the verified Login Gift screen.")
             claim_all = next((
@@ -3632,8 +3642,8 @@ class DirectADBExecutor:
                 raise RuntimeError((swipe_result.stderr or swipe_result.stdout or "ADB swipe failed").strip()[:240])
             self._sleep(0.35)
             inspection = capture_fast()
-            if not inspection.get("fingerprint") or str(inspection.get("fingerprint")) == before_scroll_fingerprint:
-                raise RuntimeError("Daily Login Rewards: the single Gift Center scroll did not produce a verified screen change.")
+            if (not inspection.get("fingerprint") or str(inspection.get("fingerprint")) == before_scroll_fingerprint) and not re.search(r"login\s+box", surface_text(inspection), re.I):
+                raise RuntimeError("Daily Login Rewards: the single Gift Center scroll did not reveal a verified Login Box surface.")
             if not has_gift_center_context(inspection) or is_topup_or_rebate(inspection):
                 raise RuntimeError("Daily Login Rewards left the verified Gift Center while scrolling to Login Box.")
             login_box_claim = self._find_same_row_action(
@@ -3650,7 +3660,7 @@ class DirectADBExecutor:
                 record_execution_log(instance_id, routine, "INFO",
                     "Login Box was revealed, but no active gold Claim was verified; skipped without tapping.")
             for _ in range(3):
-                if _is_nest_hud_scene(_inspection_scene(inspection)):
+                if is_nest_hud_confirmed(inspection):
                     break
                 inspection = back_one(inspection)
             if not _is_nest_hud_scene(_inspection_scene(inspection)):
@@ -3665,11 +3675,12 @@ class DirectADBExecutor:
                 raise RuntimeError("Daily Login Rewards skipped Login Box but could not verify return to nest_hud after three back taps.")
         record_execution_log(
             instance_id, routine, "SUCCESS",
-            "Gift Center Ladybug → Login Gift → optional red-dot Ant Growth Supply / Growth Weekly Pass clam chest → Login Box; free claims only, returned to nest_hud.",
+            f"Gift Center Ladybug → Login Gift → Growth Weekly Pass → Ant Growth Supply → Login Box; free claims only, returned to nest_hud in {time.monotonic()-started_at:.2f}s.",
         )
         return {
             "executor": "windows_adb_daily_login_rewards",
-            "verified": True, "tap_count": len(taps), "taps": taps,
+            "verified": True, "elapsed_seconds": round(time.monotonic()-started_at, 2),
+            "tap_count": len(taps), "taps": taps,
             "login_gift_claimed": claim_all is not None,
             "ant_growth_supply_claimed": growth_claimed,
             "growth_weekly_pass_clam_claimed": growth_clam_claimed,
