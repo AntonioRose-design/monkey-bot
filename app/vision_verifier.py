@@ -297,7 +297,7 @@ def daily_login_back_anchor(inspection: dict[str, Any]) -> dict[str, Any] | None
     text = str(inspection.get("text") or "") + " " + " ".join(
         str(item.get("label") or "") for item in inspection.get("regions", [])
     )
-    if not re.search(r"login\s+gift|ant\s+growth\s+supply|login\s+box|gift\s+center|thank\s+you\s+for\s+logging\s+in\s+daily|top[ -]?up|rebate", text, re.I):
+    if not re.search(r"login\s+gift|ant\s+growth\s+supply|growth\s+weekly\s+pass|login\s+box|gift\s+center|thank\s+you\s+for\s+logging\s+in\s+daily|top[ -]?up|rebate", text, re.I):
         return None
     image = inspection.get("image")
     if image is None or image.width < 320 or image.height < 240:
