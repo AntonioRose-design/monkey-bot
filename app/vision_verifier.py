@@ -178,6 +178,8 @@ _DAILY_LOGIN_BLOCKED_RE = re.compile(
     r"499\s+login\s+reward|999\s+adv|\bgo\b|\$",
     re.I,
 )
+# Shared paid-control gate used immediately before every Daily Login ADB tap.
+PAID_PASS_BLOCKLIST = _DAILY_LOGIN_BLOCKED_RE
 
 
 def nest_hud_gift_center_ladybug_anchor(inspection: dict[str, Any]) -> dict[str, Any] | None:
