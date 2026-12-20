@@ -492,7 +492,7 @@ body.universe-embed{padding-top:0!important}
 <div class="login-hero-media" aria-hidden="true"><img src="/static/login-hero.png?v=99" alt="" style="width:100%;height:100%;object-fit:contain;background:#07090e;image-rendering:auto;filter:none;"></div>
 <header class="topbar">
  <div class="brand"><div class="brandmark">M</div><div><h1>MonkeyBot Desktop</h1><p>Local Ant Legion control deck • MONKEYBOT OPERATIONS</p></div></div>
- <div class="top-actions"><button class="quick-actions-trigger" type="button" id="quickActionsButton" data-testid="quick-actions-trigger" aria-haspopup="dialog" aria-controls="quickActionsModal">⌘ Quick actions <kbd>Ctrl K</kbd></button><span class="status-pill"><i class="status-dot"></i><span id="connectionState">LOCAL API STARTING</span></span><span class="tag goldtag" id="buildStatus">CHECKING UPDATE</span><button class="whats-new-pill" type="button" id="whatsNewButton">What’s New</button><button class="ghost" type="button" id="createLinuxShortcut">Create Linux Desktop App</button><span class="tag" id="buildHash">COMMIT —</span><button class="ghost" id="refreshAll">Refresh</button></div>
+ <div class="top-actions"><button class="quick-actions-trigger" type="button" id="quickActionsButton" data-testid="quick-actions-trigger" aria-haspopup="dialog" aria-controls="quickActionsModal">⌘ Quick actions <kbd>Ctrl K</kbd></button><span class="status-pill"><i class="status-dot"></i><span id="connectionState">LOCAL API STARTING</span></span><span class="tag goldtag" id="buildStatus">CHECKING UPDATE</span><span class="tag goldtag" id="membershipBadge" title="Membership entitlement status">MEMBERSHIP —</span><button class="whats-new-pill" type="button" id="whatsNewButton">What’s New</button><button class="ghost" type="button" id="createLinuxShortcut">Create Linux Desktop App</button><span class="tag" id="buildHash">COMMIT —</span><button class="ghost" id="refreshAll">Refresh</button></div>
 </header>
 <nav class="universe-orbitbar" aria-label="Four Universe navigation">
  <div class="universe-orbitnav">
@@ -864,6 +864,2284 @@ async function api(path,options){
  return data;
 }
 
+async function refreshMembershipBadge(){
+ const badge=byId('membershipBadge');if(!badge)return;
+ try{const membership=await api('/api/membership/status');
+  const label=membership.owner_mode?'OWNER / DEV MASTER':String(membership.tier||'STANDARD').replace('_',' ');
+  badge.textContent=label;badge.title=(membership.status||'')+' • 
+ const modal=byId('quickActionsModal');modal.classList.add('is-open');modal.setAttribute('aria-hidden','false');
+ byId('closeQuickActions').focus();
+}
+function closeQuickActions(){
+ const modal=byId('quickActionsModal');modal.classList.remove('is-open');modal.setAttribute('aria-hidden','true');
+ byId('quickActionsButton').focus();
+}
+async function runQuickBatch(action){
+ if(!token)throw new Error('Sign in to MonkeyBot Desktop before executing local farm commands.');
+ const response=await api('/api/instances');
+ const rows=Array.isArray(response)?response:(response.instances||[]);
+ const targets=rows.filter(function(item){
+  if(!item||!item.id||item.status!=='online')return false;
+  if(action==='stop-all-farms')return item.bot_enabled===true;
+  return true;
+ });
+ if(!targets.length){toast('No eligible online managed farm instances. Scan PC Emulators and start Ant Legion first.');return}
+ if(!await confirmAction((action==='start-all-farms'?'Start':'Stop')+' farm routines on '+targets.length+' eligible registered instance(s)?'))return;
+ let cursor=0,completed=0,failed=[];
+ async function worker(){
+  while(cursor<targets.length){
+   const item=targets[cursor++];
+   try{await api('/api/instances/'+encodeURIComponent(item.id)+'/'+(action==='start-all-farms'?'start-bot':'stop-bot'),{method:'POST'});completed++}
+   catch(error){failed.push((item.name||item.id)+': '+error.message)}
+  }
+ }
+ await Promise.all(Array.from({length:Math.min(2,targets.length)},worker));
+ await refreshFleet();await refreshFleetCommand();
+ toast((action==='start-all-farms'?'Start All Farms':'Stop All Farms')+': '+completed+'/'+targets.length+' succeeded.'+(failed.length?' '+failed.slice(0,2).join(' · '):''));
+ byId('quickActionsStatus').textContent=(action==='start-all-farms'?'Start All Farms':'Stop All Farms')+': '+completed+'/'+targets.length+' succeeded.'+(failed.length?' · '+failed.slice(0,2).join(' · '):'');
+ if(failed.length)throw new Error(failed.slice(0,3).join(' · '));
+}
+async function runQuickAction(action){
+ const status=byId('quickActionsStatus');
+ const label=({
+  'start-all-farms':'Starting all eligible farm queues',
+  'stop-all-farms':'Stopping all eligible farm queues',
+  'open-multiplayer':'Opening Monkey MultiPlayer',
+  'auto-setup-emulator':'Starting Monkey Emulator Auto-Setup',
+  'scan-pc-emulators':'Scanning local PC emulators',
+  'sync-ant-legion-apk':'Extracting the local Ant Legion APK'
+ })[action]||'Running Quick Action';
+ status.textContent=label+'…';
+ try{
+  if(action==='start-all-farms'||action==='stop-all-farms'){await runQuickBatch(action)}
+  else if(action==='open-multiplayer'){await api('/api/monkey-emulator/open-multiplayer',{method:'POST'});status.textContent='Monkey MultiPlayer launch requested.'}
+  else if(action==='auto-setup-emulator'){
+   const start=await api('/api/monkey-emulator/auto-provision-all',{method:'POST',body:JSON.stringify({finalize:false})});
+   let snapshot=start,polls=0;
+   while(snapshot.job_id&&['queued','running'].includes(snapshot.state)&&polls<7200){
+    await sleep(1000);try{snapshot=await api('/api/monkey-emulator/jobs/'+encodeURIComponent(start.job_id))}catch(pollError){const status=await api('/api/monkey-emulator/status');snapshot=(status.auto_setup_jobs||[]).find(job=>job.job_id===start.job_id);if(!snapshot)throw pollError}polls++;
+    status.textContent=(Number(snapshot.progress)||0)+'% · '+(snapshot.stage||'Auto-Setup')+' — '+(snapshot.message||'Working…');
+   }
+   if(snapshot.state==='failed')throw new Error(snapshot.message||'Auto-Setup failed.');
+   if(snapshot.state==='queued'||snapshot.state==='running')throw new Error('Auto-Setup is still running on the host.');
+   status.textContent=snapshot.message||'Auto-Setup stage completed. Review runtime readiness.';
+   await refreshMonkeyEmulator();
+  }else if(action==='scan-pc-emulators'){
+   const result=await api('/api/instances/discover',{method:'POST'});await refreshFleet();
+   status.textContent='Discovery complete · '+(result.discovered||0)+' hosts · '+(result.running||0)+' running.';
+  }else if(action==='sync-ant-legion-apk'){
+   const result=await api('/api/monkey-emulator/extract-local-apk',{method:'POST',body:JSON.stringify({install:true})});
+   status.textContent=result.message||'Local Ant Legion APK extraction/install requested.';
+   await refreshMonkeyEmulator();
+  }else if(action==='open-whats-new'){closeQuickActions();openWhatsNew();return}
+  else if(action==='switch-accountmaster'){window.open('https://accountmaster.pages.dev/','_blank','noopener,noreferrer')}
+  else if(action==='switch-ant-meta'){window.open('https://accountmaster.pages.dev/ant-meta/index.html','_blank','noopener,noreferrer')}
+  else if(action==='switch-monkeybot'){window.open('http://localhost:8000/','_blank','noopener,noreferrer')}
+  else if(action==='switch-monkey-emulator'){window.open('http://localhost:8000/?view=multiplayer','_blank','noopener,noreferrer')}
+  if(action.startsWith('switch-'))status.textContent='Opened the selected Universe destination.';
+  else status.textContent=status.textContent||label+' completed.';
+ }catch(error){status.textContent=error.message||label+' failed.';toast(status.textContent)}
+}
+async function protectedImage(path){
+ const endpoint=apiUrl('/api/harvest/image?path='+encodeURIComponent(path)+'&token='+encodeURIComponent(token));
+ const response=await fetch(endpoint,{headers:{'Authorization':'Bearer '+token},cache:'no-store'});
+ if(!response.ok)throw new Error('Could not load harvested image ('+response.status+').');
+ const blob=await response.blob();
+ if(!blob.type.startsWith('image/'))throw new Error('Harvest endpoint returned a non-image response.');
+ return URL.createObjectURL(blob);
+}
+
+async function inspectScreen(screenFile,updateInspector){
+ const response=await api('/api/ui-brain/classify?screen_file='+encodeURIComponent(screenFile));
+ if(updateInspector)await openBrainInspector(screenFile,response);
+ return response;
+}
+async function openBrainInspector(screenFile,knownInfo){
+ try{
+  inspectedScreenFile=screenFile;
+  const card=byId('screenGallery').querySelector('[data-screen-file="'+CSS.escape(screenFile)+'"]');
+  inspectedInstanceId=card?card.dataset.instanceId:selectedInstanceId;
+  const info=knownInfo||await inspectScreen(screenFile,false);
+  const graph=await api('/api/ui-brain/graph');
+  inspectedNode=info.node_id;
+  byId('brainNodeName').textContent=String(info.node_id||'unknown').replaceAll('_',' ').toUpperCase();
+  byId('brainConfidence').textContent='Confidence '+Number(info.confidence||0).toFixed(1)+'% • '+String(info.ocr_status||'OCR').replaceAll('_',' ');
+  byId('brainFingerprint').textContent='dHash '+String(info.fingerprint||'—')+' • Hamming '+String(info.hamming_distance===undefined?'—':info.hamming_distance);
+  const outbound=(graph.edges||[]).filter(function(edge){return edge.from_node===info.node_id});
+  byId('brainOutbound').innerHTML=outbound.length?outbound.map(function(edge){return '<span>'+esc(edge.to_node.replaceAll('_',' '))+' • '+esc(edge.tap_label)+' • '+Number(edge.confidence||0).toFixed(0)+'%</span>'}).join(''):'<span>None learned yet.</span>';
+  const labels=(info.ocr_regions||[]).slice(0,70);
+  const visuals=info.visual_cues||{};
+  const detections=[...(visuals.red_dots||[]).map(function(item){return {...item,label:'Notification dot !'}}),...(visuals.green_actions||[]),...(visuals.close_x||[]),...(visuals.occupied_tiles||[])];
+  const combined=labels.map(function(item){return {...item,kind:'ocr'}}).concat(detections);
+  byId('brainLabels').innerHTML=combined.length?combined.slice(0,80).map(function(item){const blocked=/\$|💎|diamond|gem|top.?up|purchase|buy|spend|premium|bundle/i.test(String(item.label||''));return '<p style="color:'+(blocked?'#f87171':'#f5c542')+'">'+(blocked?'BLOCKED • ':'SAFE CUE • ')+esc(item.label||item.kind)+' ('+Math.round(Number(item.confidence||0))+'%)</p>'}).join(''):'<p>No text or visual cues.</p>';
+  const imageUrl=await protectedImage('screens/'+screenFile),image=byId('brainInspectorImage');
+  if(image.dataset.objectUrl)URL.revokeObjectURL(image.dataset.objectUrl);
+  image.dataset.objectUrl=imageUrl;image.onload=function(){
+   const svg=byId('brainBoxes');svg.setAttribute('viewBox','0 0 '+image.naturalWidth+' '+image.naturalHeight);
+   const boxes=[];
+   labels.forEach(function(item){const blocked=/\$|💎|diamond|gem|top.?up|purchase|buy|spend|premium|bundle/i.test(String(item.label||''));boxes.push('<rect class="'+(blocked?'brain-box-blocked':'brain-box-safe')+'" x="'+Number(item.left||0)+'" y="'+Number(item.top||0)+'" width="'+Number(item.width||1)+'" height="'+Number(item.height||1)+'"><title>'+esc(item.label)+'</title></rect>')});
+   detections.forEach(function(item){const boxClass=item.kind==='occupied_tile_banner'?'brain-box-occupied':'brain-box-safe';boxes.push('<rect class="'+boxClass+'" x="'+Number(item.left||0)+'" y="'+Number(item.top||0)+'" width="'+Number(item.width||1)+'" height="'+Number(item.height||1)+'"><title>'+esc(item.label)+'</title></rect>')});
+   svg.innerHTML=boxes.join('');
+  };
+  image.src=imageUrl;
+  byId('brainInspectorStatus').textContent='Connected edges '+outbound.length+' • VLM advice is not action-authoritative • paid controls are blocked.';
+  byId('brainInspector').classList.add('open');
+ }catch(error){toast('Brain inspector: '+error.message)}
+}
+function closeBrainInspector(){byId('brainInspector').classList.remove('open')}
+async function runBrainAction(label,path,payload){
+ if(!payload.instance_id){toast('Select a running LDPlayer slot first.');return}
+ byId('brainStatus').textContent=label+' • running…';
+ try{
+  const result=await api(path,{method:'POST',body:JSON.stringify(payload)});
+  byId('brainStatus').textContent=label+' • '+JSON.stringify(result).slice(0,360);
+  if(result.success===false||result.recovered===false)toast(label+' did not complete: '+(result.reason||result.node_id||'see Brain status'));
+  else toast(label+' • completed');
+  if(inspectedScreenFile&&byId('brainInspector').classList.contains('open'))await openBrainInspector(inspectedScreenFile);
+  return result;
+ }catch(error){byId('brainStatus').textContent=label+' • '+error.message;toast(error.message)}
+}
+async function exportBrainPack(){
+ try{
+  const response=await fetch('/api/ui-brain/brain-pack/export',{headers:{'Authorization':'Bearer '+token},cache:'no-store'});
+  if(!response.ok)throw new Error('Brain Pack export failed ('+response.status+').');
+  const blob=await response.blob(),url=URL.createObjectURL(blob),link=document.createElement('a');
+  link.href=url;link.download='monkeybot-brain-pack.zip';document.body.appendChild(link);link.click();link.remove();
+  setTimeout(function(){URL.revokeObjectURL(url)},1000);toast('Brain Pack exported.');
+ }catch(error){toast(error.message)}
+}
+async function importBrainPack(event){
+ const file=event.target.files&&event.target.files[0];event.target.value='';
+ if(!file)return;
+ if(!file.name.toLowerCase().endsWith('.zip')){toast('Choose a .zip Brain Pack.');return}
+ if(file.size>120*1024*1024){toast('Brain Pack exceeds the 120 MiB limit.');return}
+ try{
+  const response=await fetch('/api/ui-brain/brain-pack/import',{method:'POST',headers:{'Authorization':'Bearer '+token,'Content-Type':'application/zip'},body:await file.arrayBuffer()});
+  const result=await response.json().catch(function(){return {}});
+  if(!response.ok)throw new Error(result.detail||'Brain Pack import failed.');
+  lastGalleryRenderSignature='';
+  await refreshGallery();toast('Brain Pack imported • '+result.assets_imported+' assets • '+result.nodes+' nodes • '+result.edges+' edges.');
+ }catch(error){toast(error.message)}
+}
+function isRunning(item){return String(item.emulator_state||'').toLowerCase()==='running'||String(item.status||'').toLowerCase()==='online'}
+function supportsDirectAutomation(item){return !!item&&item.emulator_engine==='LDPlayer'}
+function currentInstance(){return instances.find(function(item){return String(item.id)===String(selectedInstanceId)})||null}
+function currentAssignment(){return assignments.find(function(item){return item.instance_id===selectedInstanceId})||null}
+function assignedAccount(){const assignment=currentAssignment();return assignment?accounts.find(function(item){return item.id===assignment.account_id})||null:null}
+function selectedNestKey(){const account=assignedAccount();return account?(account.account_reference||account.id):''}
+function setConnection(value){byId('connectionState').textContent=value;byId('connectionState').previousElementSibling.style.background=value==='LOCAL API ONLINE'?'#f5c542':'#fb923c'}
+
+function showApp(){document.body.classList.remove('login-mode');byId('loginGate').classList.add('hidden');byId('appShell').classList.remove('hidden');setConnection('LOCAL API ONLINE')}
+function setAuthStatus(message,isError){byId('authStatus').textContent=message||'';byId('authStatus').classList.toggle('error',!!isError)}
+ let localApiReady=false,apiReadinessPromise=null;
+ function localApiCandidates(){
+  const candidates=[];
+  const add=function(value){if(value&&!candidates.includes(value))candidates.push(value)};
+  const isLocalHttp=window.location.protocol==='http:'&&
+   (window.location.hostname==='localhost'||window.location.hostname==='127.0.0.1');
+  // Prefer the exact origin hosting the login screen. This keeps the browser's
+  // auth navigation and session storage on the same loopback host whenever
+  // possible; the server safely canonicalizes OAuth to its registered callback.
+  if(isLocalHttp)add(window.location.origin);
+  add('http://localhost:8000');
+  add('http://127.0.0.1:8000');
+  if(!isLocalHttp&&window.location.protocol==='http:')add(window.location.origin);
+  return candidates;
+ }
+ async function ensureLocalApiReady(timeoutMs){
+  if(localApiReady)return true;
+  if(apiReadinessPromise)return apiReadinessPromise;
+  apiReadinessPromise=(async function(){
+   const deadline=Date.now()+(Number(timeoutMs)||6000),candidates=localApiCandidates();
+   setConnection('LOCAL API STARTING');
+   setAuthStatus('Finding MonkeyBot’s local API and waiting for startup…',false);
+   while(Date.now()<deadline){
+    for(const candidate of candidates){
+     try{
+      const response=await fetch(candidate+'/api/health',{cache:'no-store',signal:AbortSignal.timeout(900)});
+      if(response.status===200||response.status===401||response.status===403){
+       localApiBase=candidate;localApiReady=true;setConnection('LOCAL API ONLINE');
+       setAuthStatus('Local API is ready. Continuing sign-in…',false);return true;
+      }
+     }catch(_error){}
+    }
+    await new Promise(resolve=>setTimeout(resolve,200));
+   }
+   setConnection('LOCAL API OFFLINE');
+   setAuthStatus('MonkeyBot could not reach its local API. Start MonkeyBot Desktop or open this page from the running local service, then retry.',true);
+   return false;
+  })().finally(function(){apiReadinessPromise=null});
+  return apiReadinessPromise;
+ }
+function showLogin(message){document.body.classList.add('login-mode');byId('loginGate').classList.remove('hidden');byId('appShell').classList.add('hidden');setConnection('LOCKED');if(message&&(authInteractionStarted||!/(missing, invalid, or expired monkeybot session)/i.test(message)))setAuthStatus(message,true)}
+async function unlock(value,expiresAt){token=String(value||'');try{const verified=await api('/api/auth/verify');tokenExpiresAt=Number(expiresAt||verified.expires_at*1000);if(!Number.isFinite(tokenExpiresAt)||tokenExpiresAt<=Date.now())throw new Error('Your beta session has expired. Sign in again.');localStorage.setItem('monkeyBotSessionToken',token);localStorage.setItem('monkeyBotSessionExpiresAt',String(tokenExpiresAt));showApp();refreshWhatsNew();await refreshAll();startPolling()}catch(error){token='';tokenExpiresAt=0;localStorage.removeItem('monkeyBotSessionToken');localStorage.removeItem('monkeyBotSessionExpiresAt');showLogin(error.message)}}
+function bootstrapSession(){const params=new URLSearchParams((location.hash||'').replace(/^#/,''));
+ const fragmentToken=params.get('monkey-bot-session')||params.get('universe-session'),fragmentExpiry=Number(params.get('expires')||0)*1000;
+ if(fragmentToken){history.replaceState(null,'',location.pathname+location.search);return {token:fragmentToken,expiresAt:fragmentExpiry}}
+ if(token&&tokenExpiresAt>Date.now())return {token:token,expiresAt:tokenExpiresAt};
+ token='';tokenExpiresAt=0;localStorage.removeItem('monkeyBotSessionToken');localStorage.removeItem('monkeyBotSessionExpiresAt');return null;
+}
+async function ensureAuthOptions(){if(authOptionsLoaded)return authOptions;const response=await fetch(apiUrl('/api/auth/options'),{cache:'no-store'});if(!response.ok)throw new Error('Sign-in options returned '+response.status);authOptions=await response.json();authOptionsLoaded=true;byId('guestMode').classList.remove('hidden');return authOptions}
+async function loadAuthOptions(){try{if(!await ensureLocalApiReady())return;await ensureAuthOptions();if(authOptions.guest_mode_enabled){setAuthStatus(authOptions.discord_enabled?'Local desktop access is ready. Discord sign-in is also configured.':'Local desktop access is ready. Discord OAuth is optional and can be configured later.',false)}else if(!authOptions.discord_enabled&&!authOptions.beta_key_enabled){setAuthStatus('Sign-in is not configured. Configure Discord OAuth or a Beta Access Key on the host.',true)}else{setAuthStatus('Secure beta sign-in • Sessions expire after 48 hours.',false)}}catch(error){setAuthStatus('Could not load sign-in options. Confirm the local MonkeyBot service is running. '+error.message,true)}}
+async function continueWithBetaKey(){if(!await ensureLocalApiReady())return;try{await ensureAuthOptions()}catch(error){setAuthStatus(error.message,true);return}if(!authOptions.beta_key_enabled){setAuthStatus('Beta Access Key is not configured on this host. Configure MONKEY_BOT_BETA_ACCESS_KEY or use local Guest Mode.',true);return}const key=byId('betaAccessKey').value;if(!key){setAuthStatus('Enter your Beta Access Key to continue.',true);byId('betaAccessKey').focus();return}
+ byId('betaAccessSubmit').disabled=true;
+ try{const response=await fetch(apiUrl('/api/auth/beta-key'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({access_key:key})});const result=await response.json().catch(function(){return {}});if(!response.ok)throw new Error(result.detail||'Beta sign-in failed.');await unlock(result.session_token,Number(result.expires_at)*1000)}
+ catch(error){setAuthStatus(error.message,true)}
+ finally{byId('betaAccessSubmit').disabled=false}
+}
+async function continueAsGuest(){if(!await ensureLocalApiReady())return;try{await ensureAuthOptions()}catch(error){setAuthStatus(error.message,true);return}if(!authOptions.guest_mode_enabled){setAuthStatus('Guest Mode is available only in the local MonkeyBot Desktop app.',true);return}const button=byId('guestMode');button.disabled=true;setAuthStatus('Creating your secure 48-hour local desktop session…',false);try{const response=await fetch(apiUrl('/api/auth/guest'),{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});const result=await response.json().catch(function(){return {}});if(!response.ok)throw new Error(result.detail||'Guest sign-in failed.');await unlock(result.session_token,Number(result.expires_at)*1000)}catch(error){setAuthStatus(error.message,true)}finally{button.disabled=false}}
+async function startDiscordSignIn(){if(!await ensureLocalApiReady())return;window.location.assign(apiUrl('/api/auth/discord/login'))}
+function showDiscordAuthErrorFromUrl(){
+ const params=new URLSearchParams(location.search);
+ const message=params.get('auth_error');
+ if(!message)return;
+ params.delete('auth_error');
+ const query=params.toString();
+ history.replaceState(null,'',location.pathname+(query?'?'+query:''));
+ setAuthStatus(message,true);
+}
+let whatsNewHistoryRows=[];
+let whatsNewHistoryFilter='all';
+function formatHistoryDate(value, options){
+ const match=String(value||'').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+ if(!match)return String(value||'Undated');
+ const date=new Date(Date.UTC(Number(match[1]),Number(match[2])-1,Number(match[3])));
+ return new Intl.DateTimeFormat('en-US',Object.assign({timeZone:'UTC'},options||{})).format(date);
+}
+function historyPeriodKey(row){
+ const date=String(row.date||'');
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(date))return 'Undated';
+ if(whatsNewHistoryFilter==='month')return formatHistoryDate(date,{month:'long',year:'numeric'});
+ if(whatsNewHistoryFilter==='day')return formatHistoryDate(date,{month:'short',day:'numeric',year:'numeric'});
+ const d=new Date(date+'T00:00:00Z');
+ const monday=new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),d.getUTCDate()));
+ monday.setUTCDate(monday.getUTCDate()-((monday.getUTCDay()+6)%7));
+ return 'Week of '+formatHistoryDate(monday.toISOString().slice(0,10),{month:'short',day:'numeric',year:'numeric'});
+}
+function renderWhatsNewHistory(){
+ const root=byId('whatsNewHistory');if(!root)return;
+ const query=String(byId('whatsNewHistorySearch')&&byId('whatsNewHistorySearch').value||'').trim().toLowerCase();
+ const rows=whatsNewHistoryRows.filter(function(row){return !query||[row.date,row.subject,row.description,row.hash].join(' ').toLowerCase().includes(query)});
+ if(!rows.length){root.innerHTML='<p class="small">No history entries match this search.</p>';return}
+ const entryMarkup=function(row){
+  return '<div class="whats-new-commit"><time>'+esc(formatHistoryDate(row.date,{month:'short',day:'numeric',year:'numeric'}))+'</time><code>'+esc(row.hash||'RELEASE')+'</code><strong>'+esc(row.subject||'Project update')+'</strong></div>';
+ };
+ const cardMarkup=function(label,count,content,kind,open){
+  return '<details class="history-card '+kind+'"'+(open?' open':'')+'><summary><span class="history-card-title">'+esc(label)+'</span><span class="history-pill">'+esc(count)+'</span></summary><div class="history-card-content">'+content+'</div></details>';
+ };
+ if(whatsNewHistoryFilter==='all'){
+  const months=new Map();
+  rows.forEach(function(row){
+   const date=String(row.date||'');const month=/^\d{4}-\d{2}-\d{2}$/.test(date)?date.slice(0,7):'Undated';
+   if(!months.has(month))months.set(month,new Map());
+   const weekMap=months.get(month);let week='Undated';
+   if(/^\d{4}-\d{2}-\d{2}$/.test(date)){
+    const day=new Date(date+'T00:00:00Z');day.setUTCDate(day.getUTCDate()-((day.getUTCDay()+6)%7));
+    week='Week of '+day.toISOString().slice(0,10);
+   }
+   if(!weekMap.has(week))weekMap.set(week,new Map());
+   const dayMap=weekMap.get(week);if(!dayMap.has(date||'Undated'))dayMap.set(date||'Undated',[]);
+   dayMap.get(date||'Undated').push(row);
+  });
+  root.innerHTML=Array.from(months.entries()).map(function(monthEntry){
+   const weeks=Array.from(monthEntry[1].entries()).map(function(weekEntry){
+    const days=Array.from(weekEntry[1].entries()).map(function(dayEntry){
+     const dayLabel=dayEntry[0]==='Undated'?'Undated':formatHistoryDate(dayEntry[0],{month:'short',day:'numeric',year:'numeric'})+' · '+dayEntry[1].length+' commits';
+     return cardMarkup(dayLabel,dayEntry[1].length+' commits',dayEntry[1].map(entryMarkup).join(''),'history-day',false);
+    }).join('');
+    const weekLabel=weekEntry[0]==='Undated'?'Undated':'Week of '+formatHistoryDate(weekEntry[0].slice(8),{month:'short',day:'numeric',year:'numeric'});
+    return cardMarkup(weekLabel,weekEntry[1].size+' days',days,'history-week',false);
+   }).join('');
+   const monthLabel=monthEntry[0]==='Undated'?'Undated':formatHistoryDate(monthEntry[0]+'-01',{month:'long',year:'numeric'});
+   return cardMarkup(monthLabel,monthEntry[1].size+' weeks',weeks,'history-month',true);
+  }).join('');
+  return;
+ }
+ const groups=new Map();
+ rows.forEach(function(row){const key=historyPeriodKey(row);if(!groups.has(key))groups.set(key,[]);groups.get(key).push(row)});
+ root.innerHTML=Array.from(groups.entries()).map(function(entry){
+  return cardMarkup(entry[0],entry[1].length+' commits',entry[1].map(entryMarkup).join(''),'history-'+whatsNewHistoryFilter,true);
+ }).join('');
+}
+function renderWhatsNew(feed){
+ const cards=Array.isArray(feed&&feed.cards)?feed.cards:[];
+ const commits=Array.isArray(feed&&feed.commits)?feed.commits.slice(0,10):[];
+ whatsNewHistoryRows=Array.isArray(feed&&feed.history)?feed.history:[];
+ byId('whatsNewGrid').innerHTML=cards.length?cards.map(function(card){
+  const badge=String(card.category||'RELEASE');
+  const date=String(card.date||'');
+  const badgeText=badge+(date&&!badge.toLowerCase().includes(date.toLowerCase())?' · '+date:'');
+  return '<article class="whats-new-item"><span>'+esc(badgeText)+'</span><h3>'+esc(card.title||'Update')+'</h3><p>'+esc(card.description||'')+'</p></article>';
+ }).join(''):'<article class="whats-new-item"><p>No curated release notes are available in this checkout.</p></article>';
+ byId('whatsNewCommits').innerHTML=commits.length?commits.map(function(commit){
+  return '<div class="whats-new-commit"><code>'+esc(commit.hash||'')+'</code><strong>'+esc(commit.subject||'Commit')+'</strong><time>'+esc(commit.date||'')+'</time></div>';
+ }).join(''):'<p class="small">Git commit history is unavailable in this checkout.</p>';
+ renderWhatsNewHistory();
+}
+async function refreshWhatsNew(){
+ try{
+  const feed=await api('/api/release-notes',{cache:'no-store'});
+  renderWhatsNew(feed);
+ }catch(error){
+  byId('whatsNewGrid').innerHTML='<article class="whats-new-item"><p>'+esc(error.message||'Could not load release notes.')+'</p></article>';
+  byId('whatsNewCommits').innerHTML='<p class="small">Commit history could not be loaded.</p>';
+ }
+}
+function openWhatsNew(){
+ const modal=byId('whatsNewModal');
+ modal.classList.remove('hidden');
+ modal.setAttribute('aria-hidden','false');
+ byId('closeWhatsNew').focus();
+ refreshWhatsNew();
+}
+function closeWhatsNew(){
+ const modal=byId('whatsNewModal');
+ modal.classList.add('hidden');
+ modal.setAttribute('aria-hidden','true');
+ byId('whatsNewButton').focus();
+}
+
+function setFleetPlatformList(){
+ const platform=String((navigator.userAgentData&&navigator.userAgentData.platform)||navigator.platform||navigator.userAgent||'').toLowerCase();
+ const list=byId('fleetPlatformList');
+ if(!list)return;
+ if(platform.includes('win'))list.textContent='LDPlayer • BlueStacks • MEmu • Nox • MonkeyEmu (experimental) • ADB';
+ else if(platform.includes('linux')||platform.includes('wayland')||platform.includes('x11'))list.textContent='Waydroid • Genymotion • Android Studio AVD • USB / TCP ADB';
+}
+async function refreshDesktopBuild(){
+ setFleetPlatformList();
+ try{
+  const response=await fetch('/api/desktop/build',{cache:'no-store'});
+  const build=await response.json().catch(function(){return {}});
+  if(!response.ok)throw new Error(build.detail||'Build metadata returned '+response.status);
+  byId('buildHash').textContent='COMMIT '+(build.commit_hash||'unknown');
+  byId('buildStatus').textContent=build.update_status||'Local Checkout';
+  byId('buildStatus').classList.toggle('goldtag',['Up to Date','Local Checkout','Offline • Cached'].includes(build.update_status));
+ }catch(error){
+  byId('buildStatus').textContent='LOCAL BUILD';
+  byId('buildHash').textContent='COMMIT —';
+ }
+}
+async function refreshMonkeyEmulator(){
+ if(!token)return;
+ const runtime=byId('monkeyEmuRuntime');if(!runtime)return;
+ try{
+  const data=await api('/api/monkey-emulator/status');
+  window.monkeyEmuRuntimeCache=data;
+  byId('monkeyEmuDiscovery').textContent=data.installation_detected?'[MonkeyEmu] DETECTED':'NOT DETECTED';
+  runtime.textContent=data.runtime_status||'Not detected';
+  byId('monkeyEmuQemu').textContent=(data.qemu_available?'QEMU detected':'QEMU missing')+' / '+(data.qemu_img_available?'qemu-img detected':'qemu-img missing');
+  byId('monkeyEmuAdb').textContent=data.adb_readiness||'Unavailable';
+  byId('monkeyEmuBoot').textContent=data.android_boot_verified?'ANDROID BOOT VERIFIED':'Not verified';
+  byId('monkeyEmuMessage').textContent=data.message||'Prerequisite scan complete.';
+  byId('monkeyEmuPaths').textContent='QEMU: '+(data.qemu_path||'not found')+' • ADB: '+(data.adb_path||'not found')+' • ADB probe target: '+(data.adb_probe_target_port||'not configured')+(data.adb_port_configured?' (configured)':' (candidate only)');
+  const settings=data.ant_legion_update_settings||{};
+  const toggle=byId('monkeyEmuAutoUpdate');
+  if(toggle&&document.activeElement!==toggle)toggle.checked=Boolean(settings.auto_update_enabled);
+  [['monkeyEmuUpdateUrl','update_url'],['monkeyEmuUpdateSha','update_sha256'],['monkeyEmuUpdateVersionCode','update_version_code'],['monkeyEmuUpdateVersionName','update_version_name']].forEach(function(pair){
+   const input=byId(pair[0]);if(input&&document.activeElement!==input)input.value=settings[pair[1]]??'';
+  });
+  const report=await api('/api/monkey-emulator/game-update');
+  const current=report.current_version||null;
+  byId('monkeyEmuGameVersion').textContent=current
+   ?(current.version_name?'v'+current.version_name:'versionCode '+current.version_code)+' (code '+current.version_code+')'
+   :'Version not detected';
+  byId('monkeyEmuUpdateStatus').textContent=(report.update_status||'SOURCE NOT FOUND')+' • '+(report.message||'');
+  byId('monkeyEmuUpdateStatus').dataset.updateAvailable=report.update_available?'true':'false';
+ }catch(error){
+  byId('monkeyEmuDiscovery').textContent='STATUS UNAVAILABLE';
+  runtime.textContent='Probe unavailable';
+  byId('monkeyEmuMessage').textContent=error.message||'Could not inspect Monkey Emulator prerequisites.';
+ }
+}
+async function runMonkeyEmuAction(buttonId,label,action){
+ const button=byId(buttonId);if(!button)return;
+ const original=button.textContent;button.disabled=true;button.textContent=label+'…';
+ try{const result=await action();toast(label+' completed.');await refreshMonkeyEmulator();await refreshFleet();return result}
+ catch(error){byId('monkeyEmuMessage').textContent=error.message||String(error);toast(label+' failed: '+(error.message||error))}
+ finally{button.disabled=false;button.textContent=original}
+}
+function monkeyEmuUploadHeaders(file,sha){
+ const headers={'Authorization':'Bearer '+token,'Content-Type':'application/octet-stream','X-File-Name':file.name};
+ if(sha)headers['X-Content-SHA256']=sha;
+ return headers;
+}
+async function installMonkeyEmuQemu(){
+ return runMonkeyEmuAction('installMonkeyEmuQemu','Installing QEMU',()=>api('/api/monkey-emulator/install-qemu',{method:'POST'}));
+}
+async function provisionMonkeyEmuBase(){
+ const file=byId('monkeyEmuDiskFile').files[0],url=byId('monkeyEmuBaseUrl').value.trim(),sha=byId('monkeyEmuBaseSha').value.trim();
+ if(!sha||!/^[a-f0-9]{64}$/i.test(sha)){toast('Enter the expected 64-character SHA-256 for the Android disk.');return}
+ if(file){
+  return runMonkeyEmuAction('provisionMonkeyEmuBase','Importing Android disk',async()=>{
+   const response=await fetch(apiUrl('/api/monkey-emulator/provision-base?filename='+encodeURIComponent(file.name)),{method:'POST',headers:monkeyEmuUploadHeaders(file,sha),body:file});
+   const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.detail||'Disk import failed.');return data;
+  });
+ }
+ if(!url){toast('Choose a local disk or provide an HTTPS QCOW2 URL.');return}
+ return runMonkeyEmuAction('provisionMonkeyEmuBase','Fetching Android disk',()=>api('/api/monkey-emulator/provision-base',{method:'POST',body:JSON.stringify({url:url,sha256:sha})}));
+}
+async function installMonkeyEmuApk(){
+ const file=byId('monkeyEmuApkFile').files[0];if(!file){toast('Choose the Ant Legion APK first.');return}
+ return runMonkeyEmuAction('installMonkeyEmuApk','Loading Ant Legion APK',async()=>{
+  const response=await fetch(apiUrl('/api/monkey-emulator/install-apk?filename='+encodeURIComponent(file.name)),{method:'POST',headers:monkeyEmuUploadHeaders(file,''),body:file});
+  const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.detail||'APK sideload failed.');return data;
+ });
+}
+
+function monkeyEmuUpdatePayload(){
+ const payload={auto_update_enabled:byId('monkeyEmuAutoUpdate').checked};
+ [['monkeyEmuUpdateUrl','update_url'],['monkeyEmuUpdateSha','update_sha256'],['monkeyEmuUpdateVersionName','update_version_name']].forEach(function(pair){
+  const value=String(byId(pair[0]).value||'').trim();if(value)payload[pair[1]]=value;
+ });
+ const versionCode=String(byId('monkeyEmuUpdateVersionCode').value||'').trim();
+ if(versionCode)payload.update_version_code=Number(versionCode);
+ return payload;
+}
+async function extractLocalAntLegion(){
+ return runMonkeyEmuAction('extractLocalAntLegion','Extracting and installing Ant Legion',()=>api(
+  '/api/monkey-emulator/extract-local-apk',{method:'POST',body:JSON.stringify({install:true})}
+ ));
+}
+async function checkAntLegionUpdate(){
+ const payload=monkeyEmuUpdatePayload();payload.apply=true;payload.vision_check=true;
+ const running=(window.monkeyEmuRuntimeCache&&window.monkeyEmuRuntimeCache.instances||[]).find(function(item){return item.running&&item.id});
+ if(running)payload.instance_id=running.id;
+ return runMonkeyEmuAction('checkAntLegionUpdate','Checking and updating Ant Legion',()=>api(
+  '/api/monkey-emulator/sync-game-update',{method:'POST',body:JSON.stringify(payload)}
+ ));
+}
+async function setAntLegionAutoUpdate(){
+ const toggle=byId('monkeyEmuAutoUpdate'),prior=!toggle.checked;toggle.disabled=true;
+ try{
+  const result=await api('/api/monkey-emulator/sync-game-update',{method:'POST',body:JSON.stringify(monkeyEmuUpdatePayload())});
+  toast(toggle.checked?'Auto-Update Game enabled.':'Auto-Update Game disabled.');
+  if(result.result&&result.result.update_status)byId('monkeyEmuUpdateStatus').textContent=result.result.update_status+' • '+(result.result.message||'');
+  await refreshMonkeyEmulator();
+ }catch(error){toggle.checked=prior;toast('Could not save Ant Legion auto-update setting: '+error.message)}
+ finally{toggle.disabled=false}
+}
+
+async function launchMonkeyEmu(){
+ return runMonkeyEmuAction('launchMonkeyEmu','Launching Monkey Emulator',()=>api('/api/monkey-emulator/launch',{method:'POST',body:JSON.stringify({name:'MonkeyEmu-01',adb_port:5555,vnc_port:5901,display:'auto',boot_timeout:300})}));
+}
+async function refreshAll(){await refreshDesktopBuild();await refreshMonkeyEmulator();await refreshFleet();await refreshFleetCommand();await refreshEventIntelligence();await refreshCommanderPlan();await refreshGallery();await refreshScreen();await refreshLogs();await refreshFarmLedger();await refreshFarmPresets()}
+async function refreshFleetCommand(){
+ if(fleetCommandBusy||!token||document.hidden)return;
+ fleetCommandBusy=true;
+ try{fleetCommandData=await api('/api/fleet/status');renderFleetCommand()}
+ catch(error){byId('fleetCommandSummary').textContent='Fleet telemetry unavailable: '+error.message}
+ finally{fleetCommandBusy=false}
+}
+function renderFleetCommand(){
+ const list=Array.isArray(fleetCommandData&&fleetCommandData.instances)?fleetCommandData.instances:[];
+ const counts=fleetCommandData&&fleetCommandData.counts||{};
+ byId('fleetCommandCount').textContent=list.length+' NESTS';
+ byId('fleetCommandSummary').textContent=(counts.running||0)+' Running • '+(counts.paused||0)+' Paused • '+(counts.idle||0)+' Idle • '+(counts.cooldown||0)+' Cooldown • '+(counts.attention||0)+' Attention';
+ byId('fleetCommandRows').innerHTML=list.length?list.map(function(item){
+  const statusClass=String(item.status||'idle').toLowerCase(),healthClass=String(item.health||'normal').toLowerCase();
+  const canResume=item.emulator_status==='online',action=item.bot_enabled?'pause':'resume',actionLabel=item.bot_enabled?'Pause':'Resume';
+  const disabled=!item.bot_enabled&&!canResume;
+  return '<tr><td><span class="fleet-name">'+esc(item.name)+'</span><span class="fleet-sub">'+esc(item.instance_id)+'</span></td>'+
+   '<td><span class="fleet-command-status '+esc(statusClass)+'">'+esc(item.status)+'</span></td>'+
+   '<td>'+esc(item.current_task||'—')+'</td>'+
+   '<td><span class="fleet-health '+esc(healthClass)+'">'+esc(item.health)+'</span><span class="fleet-sub">'+esc(item.health_reason||'')+'</span></td>'+
+   '<td>'+esc(item.last_successful_action||'—')+'</td>'+
+   '<td><button type="button" class="fleet-command-action '+(action==='pause'?'stop':'')+'" data-fleet-action="'+action+'" data-fleet-instance="'+esc(item.instance_id)+'" '+(disabled?'disabled':'')+'>'+actionLabel+'</button></td></tr>';
+ }).join(''):'<tr><td colspan="6" class="small">No registered nests are available.</td></tr>';
+}
+async function refreshEventIntelligence(){
+ if(eventIntelBusy||!token||!selectedInstanceId||document.hidden)return;
+ eventIntelBusy=true;
+ try{eventIntelData=await api('/api/event-intelligence?instance_id='+encodeURIComponent(selectedInstanceId));renderEventIntelligence()}
+ catch(error){byId('eventIntelligenceSummary').innerHTML='<div class="small">Event Intelligence unavailable: '+esc(error.message)+'</div>'}
+ finally{eventIntelBusy=false}
+}
+function eventStateClass(status){
+ const value=String(status||'').toLowerCase();
+ if(value==='completed')return 'completed';
+ if(value==='in progress'||value==='available / incomplete')return 'progress';
+ if(value==='blocked by resource guardian')return 'blocked';
+ if(value==='locked')return 'locked';
+ if(value==='disabled in matrix')return 'disabled';
+ return 'awaiting';
+}
+function eventObjectiveMarkup(){
+ if(!eventIntelData)return '<div class="small">No live Event Center scan is available for this nest yet.</div>';
+ const items=Array.isArray(eventIntelData.events)?eventIntelData.events:[];
+ return items.map(function(item){
+  const status=String(item.status||'Awaiting live scan');
+  const reset=item.remaining_seconds===null||item.remaining_seconds===undefined?'Reset unknown':'Reset '+formatDuration(item.remaining_seconds);
+  return '<div class="event-intelligence-item"><strong>'+esc(item.event_name)+'</strong><span class="event-state '+eventStateClass(status)+'">'+esc(status)+'</span><small>'+esc(reset)+(item.progress?' • '+esc(item.progress):'')+'</small></div>';
+ }).join('');
+}
+function renderEventIntelligence(){
+ const summary=eventIntelData&&eventIntelData.summary||{};
+ byId('eventIntelligenceCount').textContent=eventIntelData?
+  (summary.completed||0)+' DONE • '+(summary.in_progress||0)+' ACTIVE • '+(summary.resource_blocked||0)+' BLOCKED':'AWAITING SCAN';
+ const markup=eventObjectiveMarkup();
+ byId('eventIntelligenceSummary').innerHTML=markup;
+ document.querySelectorAll('[data-event-intelligence-inline]').forEach(function(root){root.querySelector('.event-intelligence-list').innerHTML=markup});
+ renderWhatsNewEventStatus();
+}
+function renderWhatsNewEventStatus(){
+ const root=byId('whatsNewEventStatus');if(!root)return;
+ if(!eventIntelData){root.innerHTML='<h3>Live Event Objective Intelligence</h3><p>Select a nest and complete an Event Center scan to populate objective states and reset timers.</p>';return}
+ const summary=eventIntelData.summary||{},items=Array.isArray(eventIntelData.events)?eventIntelData.events:[];
+ root.innerHTML='<h3>Live Event Objective Intelligence</h3><p>'+esc(selectedInstanceId||'Selected nest')+' • '+(summary.completed||0)+' Completed • '+(summary.in_progress||0)+' In Progress • '+(summary.resource_blocked||0)+' Blocked by Resource Guardian • '+(summary.locked||0)+' Locked</p>'+
+  '<div class="whats-event-chips">'+items.map(function(item){return '<span>'+esc(item.event_name)+': '+esc(item.status||'Awaiting live scan')+'</span>'}).join('')+'</div>';
+}
+async function refreshCommanderPlan(){
+ if(commanderPlanBusy||!token||!selectedInstanceId||document.hidden)return;
+ commanderPlanBusy=true;
+ try{
+  commanderPlanData=await api('/api/commander-intent/preview?instance_id='+encodeURIComponent(selectedInstanceId));
+  const select=byId('commanderIntentSelect');if(select&&!commanderIntentDirty&&select.value!==commanderPlanData.intent_id)select.value=commanderPlanData.intent_id;
+  const runnable=Array.isArray(commanderPlanData.runnable)?commanderPlanData.runnable:[],skipped=Array.isArray(commanderPlanData.skipped)?commanderPlanData.skipped:[];
+  const steps=runnable.slice(0,8).map(function(item){return '<span class="intent-step">'+item.step+'. '+esc(item.label)+'</span>'}).join('');
+  const resources=commanderPlanData.resources||{},floors=commanderPlanData.resource_reserve_floors||{};
+  const resourceLine=commanderPlanData.resource_guardian_enabled?
+   '<div class="intent-plan-resources">Guardian balances • '+['food','leaf','water','fungus'].map(function(key){
+    const value=resources[key]===null||resources[key]===undefined?'Unverified':Number(resources[key]).toLocaleString();
+    return key[0].toUpperCase()+key.slice(1)+' '+value+' / floor '+Number(floors[key]||0).toLocaleString();
+   }).join(' • ')+'</div>':'';
+  const blockers=skipped.filter(function(item){return item.reason!=='Disabled in the Matrix.'}).slice(0,3);
+  const blockerMarkup=blockers.length?'<div class="intent-plan-blockers">'+blockers.map(function(item){
+   return '<div class="intent-plan-blocker">'+esc(item.label)+': '+esc(item.reason)+'</div>';
+  }).join('')+'</div>':'';
+  byId('executionPlanPreview').innerHTML='<strong>'+esc(commanderPlanData.intent_label)+'</strong> • '+esc(commanderPlanData.preview_text||('Running '+runnable.length+' routines • Skipping '+skipped.length))+
+   (commanderPlanData.event_reset_urgent?' • <span class="gold">EVENT RESET PRIORITY</span>':'')+
+   (steps?'<div class="intent-plan-steps">'+steps+(runnable.length>8?'<span class="intent-step">+'+(runnable.length-8)+' more</span>':'')+'</div>':'')+
+   resourceLine+blockerMarkup;
+ }catch(error){byId('executionPlanPreview').textContent='Execution plan unavailable: '+error.message}
+ finally{commanderPlanBusy=false}
+}
+async function applyCommanderIntent(){
+ if(!selectedInstanceId){toast('Select a fleet slot before applying Commander Intent.');return}
+ const button=byId('applyCommanderIntent');button.disabled=true;
+ try{
+  commanderPlanData=await api('/api/commander-intent/apply',{method:'POST',body:JSON.stringify({instance_id:selectedInstanceId,intent_id:byId('commanderIntentSelect').value})});
+  commanderIntentDirty=false;
+  toast('Commander Intent applied: '+commanderPlanData.intent_label+'.');await refreshCommanderPlan();
+ }catch(error){toast('Commander Intent could not be applied: '+error.message)}
+ finally{button.disabled=false}
+}
+async function setFleetCommandAction(instanceId,action,button){
+ button.disabled=true;
+ try{await api('/api/fleet/'+encodeURIComponent(instanceId)+'/'+action,{method:'POST'});toast(action==='pause'?'Nest paused.':'Nest resume requested.');await refreshFleet();await refreshFleetCommand();await refreshRotationStatus()}
+ catch(error){toast('Fleet control failed: '+error.message)}
+ finally{button.disabled=false}
+}
+async function emergencyPauseFleet(){
+ if(!await confirmAction('Pause automation across every registered nest? Running emulators will remain open.'))return;
+ const button=byId('fleetEmergencyPause');button.disabled=true;
+ try{const result=await api('/api/fleet/emergency-pause',{method:'POST'});toast('Global Emergency Pause • '+(result.paused_instance_ids||[]).length+' nest(s) disabled.');await refreshFleet();await refreshFleetCommand();await refreshRotationStatus()}
+ catch(error){toast('Emergency Pause failed: '+error.message)}
+ finally{button.disabled=false}
+}
+async function refreshFleet(){
+ const result=await Promise.all([api('/api/instances'),api('/api/accounts'),api('/api/assignments'),api('/api/characters')]);
+ instances=result[0].filter(function(item){return String(item.name||'').trim()&&!String(item.provider||'').toLowerCase().includes('(retired)')&&!String(item.name).toLowerCase().includes('ldplayer-')&&!!item.discovery_key});
+ accounts=result[1].filter(function(item){return item.status!=='archived'});
+ assignments=result[2];
+ characterRosterByInstance={};
+ (result[3].characters||[]).forEach(function(character){
+  if(!characterRosterByInstance[character.instance_id])characterRosterByInstance[character.instance_id]=[];
+  characterRosterByInstance[character.instance_id].push(character);
+ });
+ if(selectedCharacterId&&!((characterRosterByInstance[selectedInstanceId]||[]).some(function(character){return character.id===selectedCharacterId})))selectedCharacterId=null;
+ if(!selectedInstanceId||!instances.some(function(item){return item.id===selectedInstanceId})){
+  const preferred=instances.find(function(item){return /^\[(?:LD9|LD14)\]/i.test(String(item.name||''))});
+  selectedInstanceId=preferred?preferred.id:(instances[0]?instances[0].id:'');
+ }
+ renderFleet();renderNestControls();renderScreenSelect();
+ byId('fleetTotal').textContent=instances.length;
+ byId('fleetRunning').textContent=instances.filter(isRunning).length;
+ byId('fleetBots').textContent=instances.filter(function(item){return item.bot_enabled}).length;
+ byId('routineCount').textContent='45 ROUTINES';
+}
+function formatDuration(seconds){
+ if(seconds===null||seconds===undefined||!Number.isFinite(Number(seconds)))return '—';
+ const total=Math.max(0,Math.floor(Number(seconds))),hours=Math.floor(total/3600),minutes=Math.floor((total%3600)/60);
+ return hours?hours+'h '+String(minutes).padStart(2,'0')+'m':minutes+'m';
+}
+function rotationSlot(id){return (rotationStatus.slots||[]).find(function(slot){return slot.instance_id===id})||null}
+function renderFleet(){
+ const root=byId('fleetList');
+  const pinToggle=byId('pinActiveEmulators');
+  const pinActive=pinToggle?pinToggle.checked:(localStorage.getItem('monkeybot.pinActiveEmulators')!=='false');
+  if(pinToggle&&pinToggle.dataset.bound!=='1'){pinToggle.checked=pinActive;pinToggle.dataset.bound='1';pinToggle.addEventListener('change',function(){localStorage.setItem('monkeybot.pinActiveEmulators',pinToggle.checked?'true':'false');renderFleet()})}
+  if(pinActive){const rank=function(item){const state=String(item.emulator_state||item.status||'').toLowerCase();const adb=String(item.adb_status||'').toLowerCase();if(item.id===selectedInstanceId||item.current_task||item.active_routine||item.routine_running)return 0;if(state==='running'&&['connected','online','available'].includes(adb))return 1;if(state==='running'||state==='booting'||state==='starting'||adb==='pending'||adb==='waiting')return 2;return 3};instances=instances.map(function(item,index){return {item,index,rank:rank(item)}}).sort(function(a,b){return a.rank-b.rank||a.index-b.index}).map(function(entry){return entry.item})}
+ const suggestions=byId('adbEndpointSuggestions');if(suggestions){const endpoints=[...new Set(instances.map(item=>item.endpoint).filter(value=>typeof value==='string'&&value.trim()))];suggestions.innerHTML=['emulator-5554','127.0.0.1:5555',...endpoints].map(value=>'<option value="'+esc(value)+'">').join('')}
+ if(!instances.length){root.innerHTML='<div class="empty">No emulator instances found. Select Scan PC to discover supported emulator managers.</div>';return}
+ root.innerHTML=instances.map(function(item){
+  const engine=String(item.emulator_engine||item.provider||'ADB');
+  const ldplayer=engine==='LDPlayer';
+  const badge=item.provider_badge||(engine==='BlueStacks'?'BS5':engine==='MEmu'?'MEmu':engine==='Nox'?'Nox':engine==='LDPlayer'?'LD':'ADB');
+  const displayName=String(item.name||'').replace(/^\[[^\]]+\]\s*/,'');
+  const slot=rotationSlot(item.id);let queueBadge='';
+  if(slot){
+   const state=slot.state||'queued';
+   const label=state==='running'?'RUNNING SLOT '+(slot.running_slot||1)+'/'+rotationStatus.max_concurrent_slots:
+    state==='queued'?'QUEUED #'+(slot.queue_position||'—'):
+    state==='cooldown'?'COOLDOWN '+formatDuration(slot.cooldown_seconds):state.toUpperCase();
+   queueBadge='<span class="rotation-badge '+(state==='queued'?'queued':state==='cooldown'?'cooldown':state==='error'?'error':'')+'">'+esc(label)+'</span>';
+  }
+  const status=String(item.adb_status||'unknown');
+  const note=['disabled','not_attached','unknown','waiting'].includes(status)&&item.adb_message
+   ?'<div class="fleet-note">'+esc(item.adb_message)+'</div>':'';
+  const rotationControl=ldplayer
+   ?'<input type="checkbox" data-rotation="'+esc(item.id)+'" '+(rotationSelection.has(item.id)?'checked':'')+' title="Add this LDPlayer slot to the rotation queue">'
+   :'<span class="tag" title="Rotation currently supports LDPlayer slots only">—</span>';
+  const canLaunch=!!item.can_launch&&!(engine==='BlueStacks'&&status==='disabled');
+  const launchTitle=engine==='BlueStacks'&&status==='disabled'
+   ?'Enable ADB in BlueStacks settings before launching Ant Legion':'Launch emulator and open Ant Legion';
+  const stopControl=ldplayer
+   ?'<button class="stop" data-stop="'+esc(item.id)+'">Stop</button>'
+   :'<button class="stop" disabled title="Stop is currently supported for LDPlayer only">Stop</button>';
+  const characters=characterRosterByInstance[item.id]||[];
+  const rosterOpen=expandedCharacterRosters.has(item.id)?' open':'';
+  const characterRows=characters.map(function(character){
+   const identity='character:'+character.id;
+   return '<div class="character-row">'+
+    '<label><input type="checkbox" data-character-include="'+esc(character.id)+'" data-character-instance="'+esc(item.id)+'" '+(character.include_in_rotation?'checked':'')+' title="Include in Rotation"><span class="character-name">'+esc(character.character_name)+'<small>'+esc(character.game_state)+' • Server '+esc(character.server_number||'—')+' • Q'+esc(character.queen_level===null||character.queen_level===undefined?'—':character.queen_level)+' • Alliance '+esc(character.alliance_tag||'—')+'</small></span></label>'+
+    '<button type="button" data-character-profile="'+esc(character.id)+'" data-character-instance="'+esc(item.id)+'">Profile</button>'+
+    '<label class="clone-check"><input type="checkbox" data-character-clone="'+esc(identity)+'" '+(characterCloneSelection.has(identity)?'checked':'')+' title="Select as a Clone Settings destination">Clone</label>'+
+    (character.is_active?'<span class="active-mark">✓ ACTIVE</span>':'')+
+    '</div>';
+  }).join('');
+  const characterPanel=ldplayer
+    ?'<div class="character-roster-head"><span>CHARACTERS: '+characters.length+' DISCOVERED</span>'+
+     '<details class="character-roster" data-roster-instance="'+esc(item.id)+'"'+rosterOpen+'><summary class="character-expand">EXPAND ▾</summary>'+
+     '<div class="character-roster-content"><div class="character-tools"><button type="button" data-rescan-characters="'+esc(item.id)+'" '+(!isRunning(item)?'disabled title="Launch Ant Legion before scanning"':'')+'>Re-Scan Characters</button>'+
+     '<button type="button" data-character-select-all="'+esc(item.id)+'" '+(!characters.length?'disabled':'')+'>Select All</button>'+
+     '<button type="button" data-character-select-none="'+esc(item.id)+'" '+(!characters.length?'disabled':'')+'>None</button></div>'+
+     (characters.length?'<div class="character-list">'+characterRows+'</div>':'<div class="character-empty">No saved characters. Launch Ant Legion, then select Scan Characters.</div>')+
+     '</div></details><button type="button" data-scan-characters="'+esc(item.id)+'" '+(!isRunning(item)?'disabled title="Launch Ant Legion and open the Nest HUD before scanning"':'')+'>Scan Characters</button></div>':'';
+   return '<article class="fleet-card '+(item.id===selectedInstanceId?'selected':'')+'" data-select-instance="'+esc(item.id)+'">'+
+   '<div class="fleet-top">'+rotationControl+
+   '<div class="fleet-title">'+esc(displayName)+'</div><span class="tag '+(isRunning(item)?'running':'')+'">'+(isRunning(item)?'RUNNING':'STOPPED')+'</span></div>'+
+   '<div class="fleet-meta"><span class="tag goldtag">['+esc(badge)+']</span><span class="tag">'+(item.adb_port?'ADB '+esc(item.adb_port):status==='native'?'NATIVE':'ADB —')+'</span><span class="tag">'+(item.bot_enabled?'BOT ON':'BOT OFF')+'</span>'+queueBadge+'</div>'+
+   (item.id===selectedInstanceId?scannedCharacterStripMarkup(item.id):'')+
+   note+
+   '<div class="fleet-actions"><button class="primary" data-launch="'+esc(item.id)+'" '+(!canLaunch?'disabled':'')+' title="'+esc(launchTitle)+'">Launch & Run</button>'+stopControl+'</div>'+
+   characterPanel+'</article>';
+ }).join('');
+}
+async function refreshRotationStatus(){
+ if(rotationBusy||!token||document.hidden)return;rotationBusy=true;
+ try{
+  rotationStatus=await api('/api/rotation/status');
+  const active=!!rotationStatus.active,paused=!!rotationStatus.paused;
+  byId('pauseRotation').textContent=paused?'Resume Rotation':'Pause Rotation';
+  byId('pauseRotation').disabled=!active;byId('stopRotation').disabled=!active;
+  byId('rotationSummary').textContent=active?
+   (paused?'Rotation paused • ':'Rotation active • ')+(rotationStatus.active_count||0)+' active • current host budget '+rotationStatus.max_concurrent_slots+' • '+rotationStatus.selected_count+' queued • requested '+(rotationStatus.requested_max_concurrent_slots||rotationStatus.max_concurrent_slots)+' • cycle '+rotationStatus.cycle:
+   'Rotation queue is idle.'+(rotationStatus.last_error?' Last error: '+rotationStatus.last_error:'');
+  renderFleet();
+ }catch(error){byId('rotationSummary').textContent='Rotation status unavailable: '+error.message}
+ finally{rotationBusy=false}
+}
+function renderNestControls(){
+ const select=byId('nestSelect'),assignment=currentAssignment();
+ const linked=assignedAccount(),instance=currentInstance();
+ select.innerHTML='<option value="">'+(linked?esc(linked.label)+' • linked':'Choose a nest account to link (optional)')+'</option>'+
+ accounts.map(function(account){return '<option value="'+esc(account.id)+'">'+esc(account.label)+(account.game_server?' • '+esc(account.game_server):'')+'</option>'}).join('');
+ byId('linkNest').textContent=assignment?'Nest Linked':'Link Nest';
+ byId('linkNest').disabled=!!assignment;
+ byId('selectedSlotLabel').textContent=instance?instance.name:'No slot selected';
+ byId('selectedSlotState').textContent=instance?(isRunning(instance)?'RUNNING':'STOPPED'):'STANDBY';
+ const selectedCharacter=(characterRosterByInstance[selectedInstanceId]||[]).find(function(character){return character.id===selectedCharacterId});
+  if(selectedCharacter){
+   profileScope='nest';selectedNestId='character:'+selectedCharacter.id;
+   byId('profileSubtitle').textContent='Independent routine profile for '+selectedCharacter.character_name+' • '+selectedCharacter.game_state+'.';
+  }else if(assignment&&linked){
+  profileScope='nest';selectedNestId=linked.account_reference||linked.id;
+  byId('profileSubtitle').textContent='Shared routine configuration for linked nest '+linked.label+'.';
+ }else if(instance){
+  profileScope='instance';selectedNestId=instance.id;
+  byId('profileSubtitle').textContent='Per-slot Matrix for '+instance.name+'. Routine profiles can be edited for every discovered slot.';
+ }else{
+  selectedNestId='';profileScope='instance';
+  byId('profileSubtitle').textContent='Select a fleet slot to configure its Matrix.';
+ }
+ const key=profileScope+'|'+selectedInstanceId+'|'+selectedNestId;
+ if(selectedNestId){
+  if(key!==profileKey)loadProfile().catch(function(e){profileKey='';toast('Profile: '+e.message)});
+ }else{
+  profileKey='';profile=null;
+  byId('routineList').innerHTML='<div class="empty">Select a fleet slot to load its 43 routine profiles.</div>';
+  byId('executionRules').innerHTML='<div class="empty">Select a fleet slot to load its Script Rules & Sleep settings.</div>';
+ }
+}
+function profileEndpoint(){
+ return profileScope==='instance'
+  ? '/api/instances/'+encodeURIComponent(selectedNestId)+'/routines'
+  : '/api/nests/'+encodeURIComponent(selectedNestId)+'/routines';
+}
+
+function renderScreenSelect(){
+ const select=byId('screenInstance');const previous=select.value;
+ const running=instances.filter(function(item){return item.emulator_engine==='LDPlayer'&&isRunning(item)});
+ select.innerHTML='<option value="">'+(running.length?'Choose a running emulator':'No running emulator')+'</option>'+running.map(function(item){return '<option value="'+esc(item.id)+'">'+esc(item.name)+'</option>'}).join('');
+ select.value=running.some(function(item){return item.id===previous})?previous:(running.some(function(item){return item.id===selectedInstanceId})?selectedInstanceId:(running[0]?running[0].id:''));
+}
+async function selectInstance(id){
+ const old=selectedInstanceId;if(old!==id)selectedCharacterId=null;selectedInstanceId=id;renderFleet();renderNestControls();renderScreenSelect();
+ if(harvestActive&&old&&old!==id){try{await api('/api/harvester/'+encodeURIComponent(old)+'/stop',{method:'POST'})}catch(e){}}
+ await refreshScreen();await refreshLogs();await refreshGallery();updateHarvesterStatus();
+}
+async function selectCharacterProfile(instanceId,characterId){
+ const character=(characterRosterByInstance[instanceId]||[]).find(function(item){return item.id===characterId});
+ if(!character){toast('Character profile is no longer in the saved roster. Re-scan the slot.');return}
+ const old=selectedInstanceId;selectedInstanceId=instanceId;selectedCharacterId=characterId;
+ profileKey='nest|'+instanceId+'|character:'+characterId;
+ renderFleet();renderNestControls();renderScreenSelect();
+ profileKey='';
+ if(harvestActive&&old&&old!==instanceId){try{await api('/api/harvester/'+encodeURIComponent(old)+'/stop',{method:'POST'})}catch(e){}}
+ await loadProfile();await refreshScreen();await refreshLogs();await refreshGallery();updateHarvesterStatus();
+ toast('Editing independent profile: '+character.character_name+' • '+character.game_state+'.');
+}
+
+async function reloadCharacterRoster(instanceId){
+ const headerButton=byId('fleetList').querySelector('[data-scan-characters="'+CSS.escape(instanceId)+'"]');
+ if(headerButton){headerButton.disabled=true;headerButton.textContent='Scanning…'}
+ try{
+  const result=await api('/api/instances/'+encodeURIComponent(instanceId)+'/characters/scan',{method:'POST'});
+  await refreshFleet();
+  toast('Saved '+result.discovered+' characters in top-to-bottom order. New Character was not opened.');
+ }catch(error){toast('Character scan stopped: '+error.message)}
+ finally{
+  const current=byId('fleetList').querySelector('[data-scan-characters="'+CSS.escape(instanceId)+'"]');
+  const instance=instances.find(function(item){return item.id===instanceId});
+  if(current){current.disabled=!instance||!isRunning(instance);current.textContent='Scan Characters'}
+ }
+}
+
+async function setCharacterSelection(instanceId,selectAll){
+ const characters=characterRosterByInstance[instanceId]||[];
+ const ids=selectAll?characters.map(function(item){return item.id}):[];
+ try{
+  const result=await api('/api/instances/'+encodeURIComponent(instanceId)+'/characters/rotation',{
+   method:'PUT',body:JSON.stringify({included_character_ids:ids})
+  });
+  characterRosterByInstance[instanceId]=result.characters||[];
+  renderFleet();
+  toast(selectAll?'All '+ids.length+' characters included in rotation.':'All characters excluded from rotation.');
+ }catch(error){toast('Could not update character rotation: '+error.message)}
+}
+
+async function loadProfile(){
+ if(!selectedNestId){return}
+ const key=profileScope+'|'+selectedInstanceId+'|'+selectedNestId;
+ if(profileKey===key)return;
+ profileKey=key;
+ try{profile=await api(profileEndpoint());renderRoutines();renderExecutionRules();}
+ catch(error){profileKey='';throw error}
+}
+
+const troopTierChoices=['Highest Unlocked (Auto)'].concat(Array.from({length:14},function(_v,index){return 'T'+(index+1)}));
+const buildingUpgradeChoices=[
+ 'Queen','Research Lab','Evolution Cave','Odyssey','Fortification','Scout Post','Entrance','Vault',
+ 'Melee Soldier Habitat','Haste Soldier Habitat','Mover Habitat','Ranged Soldier Habitat',
+ 'Soldier Habitat','Healing Pool','Nursery','Rally Ground','Alliance Hall','Hatchery',
+ 'Daisy','Snail','Peanut','Katydid','Mechanical Scorpion','Beast Den','Food Depot',
+ 'Leaf Pile','Juicy Root','Fungus Farm','Honey Jar','Stash','Merchant','Bazaar','Insect Farm','Dark Cavern',
+ 'Adventure','Arena'
+];
+const buildingUpgradeCategories={
+ 'Core & Tech':['Queen','Research Lab','Evolution Cave','Odyssey','Fortification','Scout Post','Entrance','Vault','Alliance Hall'],
+ 'Troop Habitats & Healing':['Melee Soldier Habitat','Haste Soldier Habitat','Mover Habitat','Ranged Soldier Habitat','Soldier Habitat','Healing Pool','Rally Ground'],
+ 'Hatchery & Companions':['Nursery','Hatchery','Insect Farm','Daisy','Snail','Peanut','Katydid','Mechanical Scorpion'],
+ 'Resource Depots & Farms':['Food Depot','Leaf Pile','Juicy Root','Fungus Farm','Honey Jar','Stash','Merchant','Bazaar'],
+ 'Combat & Exploration':['Beast Den','Dark Cavern','Adventure','Arena']
+};
+const buildingCoreEssentials=['Queen','Research Lab','Evolution Cave','Fortification','Scout Post','Entrance','Vault','Alliance Hall'];
+function renderBuildingPrioritySelector(value){
+ const selected=(Array.isArray(value)?value:[]).filter(function(name,index,array){return buildingUpgradeChoices.includes(name)&&array.indexOf(name)===index});
+ const priority=selected.length?selected.map(function(name,index){
+  const encoded=esc(name);
+  return '<div class="building-priority-item"><b>#'+(index+1)+'</b><span>'+encoded+'</span>'+
+   '<button type="button" data-building-action="up" data-building-name="'+encoded+'" '+(index===0?'disabled':'')+' aria-label="Move '+encoded+' up">↑</button>'+
+   '<button type="button" data-building-action="down" data-building-name="'+encoded+'" '+(index===selected.length-1?'disabled':'')+' aria-label="Move '+encoded+' down">↓</button>'+
+   '<button type="button" data-building-action="remove" data-building-name="'+encoded+'" aria-label="Remove '+encoded+'">×</button></div>';
+ }).join(''):'<span class="building-priority-empty">No buildings selected • choose one or use Core Essentials.</span>';
+ const categories=Object.keys(buildingUpgradeCategories).map(function(category){
+  const pills=buildingUpgradeCategories[category].map(function(name){
+   const rank=selected.indexOf(name),active=rank>=0;
+   return '<button type="button" class="building-pill '+(active?'selected':'')+'" data-building-action="toggle" data-building-name="'+esc(name)+'"><span>'+esc(name)+'</span>'+(active?'<span class="building-rank">#'+(rank+1)+'</span>':'')+'</button>';
+  }).join('');
+  return '<section class="building-category"><h4>'+esc(category)+'</h4><div class="building-pill-list">'+pills+'</div></section>';
+ }).join('');
+ const hidden='<input type="hidden" data-option="building_priority" data-option-list="true" value="'+esc(selected.join(' > '))+'">';
+ return '<div class="building-selector" data-building-selector>'+hidden+
+  '<div class="building-selector-head"><strong>Selected Upgrade Priority • '+selected.length+'/36</strong><div class="building-quick-actions">'+
+  '<button type="button" data-building-action="all">Select All</button><button type="button" data-building-action="clear">Clear</button><button type="button" data-building-action="essentials">Core Essentials</button></div></div>'+
+  '<div class="building-priority-strip">'+priority+'</div><div class="building-category-grid">'+categories+'</div>'+
+  '<div class="building-safety-note">Auto-Follow Queen Prerequisites stays ON. Before any upgrade, OCR verifies Food, Leaf, Water, Fungus, Queen Blueprint, Battle Badge and Mutant Spore requirements that are visible on the building screen. Diamond instant-upgrades are always blocked.</div></div>';
+}
+const numericSelectOptions=new Set(['max_marches','max_research_queues']);
+const selectOptions={
+ melee_barracks_tier:troopTierChoices,
+ ranged_barracks_tier:troopTierChoices,
+ haste_barracks_tier:troopTierChoices,
+ mover_barracks_tier:troopTierChoices,
+ hatch_tier:['Basic','Regal','Superior'],
+ daisy_resource:['Food','Leaf','Water','Fungi'],
+ talent_path:['Economy','Combat','Balance'],
+ rally_timer:['5 min','15 min','30 min','1 hr'],
+ march_formation_preset:['Preset 1','Preset 2','Preset 3','Preset 4','Auto-Fill'],
+ insect_quality:['All','Common','Rare','Epic','Mythic'],
+ insect_unit:['All','Civil','Melee','Ranged','Haste'],
+ deposit_term:['1-day (7%)','7-day (7%)','14-day (20%)','30-day (50%)'],
+ preferred_egg_duration:['2h','4h','8h'],
+ max_marches:[1,2,3,4,5],
+ max_research_queues:[1,2],
+ building_priority:buildingUpgradeChoices,
+ coin_purchase_item:['T1 Gear Upgrade Material','5-min Speed ↑']
+};
+const optionLabels={
+  target_main_nest_name:'Target Main Nest Name',
+  target_main_nest_coords:'Main Nest Coordinates (X,Y) • OPTIONAL',
+  keep_food:'Keep at least X Food',
+  keep_leaf:'Keep at least X Leaf',
+  keep_water:'Keep at least X Water',
+  keep_fungus:'Keep at least X Fungus',
+  auto_read_bazaar_transport_terms:'Auto-Read Bazaar Transport Cap & Tax %',
+  strict_zero_diamond_spend:'Zero Diamond spend • LOCKED',
+  require_idle_march_queue:'Require an idle march queue • LOCKED',
+  auto_switch_commander_gear:'Auto-Switch Commander Gear Set by Task (Builder / Researcher / Trainer / Combat)',
+  safe_red_dot_upgrades_only:'Upgrade only Commander tabs with a red dot • LOCKED',
+  max_red_dot_upgrades_per_run:'Maximum Commander red-dot upgrades per run (1–5)',
+  block_paid_equipment_actions:'Never Reset / Replace / Unequip / Get Materials • LOCKED',
+  bag_red_dot_only:'Open Specialized Ant Bag only when a red dot appears • LOCKED',
+  aid_red_dot_only:'Open Specialized Ant Aid only when a red dot appears • LOCKED',
+  owned_materials_only:'Upgrade with owned spores / fruit only • LOCKED',
+  max_owned_upgrades_per_run:'Maximum Specialized Ant upgrades per run (1–3)',
+  claim_login_box:'Login Box',
+  claim_login_gift:'Login Gift',
+  claim_growth_free_rewards:'Growth Weekly Pass / Ant Growth Supply (free red-dot claims only)',
+  block_paid_passes:'Block all paid Gift Center passes • LOCKED',
+  claim_owned_vip_points:'Use owned VIP points only',
+  auto_use_bag_resource_boxes:'Auto-use Bag Resource Boxes during Heal • LOCKED',
+  queen_cavern_enabled:'Check Queen’s Cavern overflow when wounded remain',
+
+ preferred_tile_level:'Resource Tile Level (Lv. 1–7)',
+ shield_priority:'Peace Shield Priority • type exact order with > separators',
+ auto_shield_below_minutes:'Auto-Bubble when shield has less than (minutes)',
+ march_formation_preset:'March Formation Preset',
+ mantis_cave_floor:'Mantis Cave Floor (Lv. 1–10)',
+ buy_regal_egg_with_wheat:'Optional Regal Egg purchase • 1,000 Wheat only',
+ buy_superior_egg_with_wheat:'Optional Superior Egg purchase • 2,500 Wheat only',
+ claim_daily_reward_chest:'Claim Adventure Daily Reward Chest',
+ claim_exchange_free_speedup:'Claim Adventure free 10-min Speed ↑',
+ challenge_highest_unlocked_stage:'Challenge / Sweep highest unlocked green stage 1x',
+ skip_animation:'Enable Hatchery / Insect Farm Skip Animation • LOCKED',
+ basic_free_hatches:'Basic Hatch daily free attempts (maximum 5)',
+ regal_free_hatches:'Regal Hatch daily free attempts (maximum 1)',
+ superior_free_hatches:'Superior Hatch daily free attempts (maximum 1)',
+ hatch_owned_eggs:'Allow Hatch 10x using owned eggs only',
+ claim_test_facility_idle_rewards:'Claim Test Facility Idle Rewards',
+ use_free_test_facility_speedups:'Use free Test Facility 2-hour Speed ↑ (maximum 3)',
+ claim_permanent_privilege_card_reward:'Claim Privilege Card daily reward • permanent owners only',
+ execute_ready_my_quests:'Execute ready My Quests',
+ allow_super_execute:'Allow Super Execute on ready quests',
+ free_refresh_only:'Free Quest Refresh only • LOCKED',
+ assist_ally_quests:'Assist Ally Quests',
+ max_ally_assists:'Maximum Ally Assists (1–5)',
+ loot_unoccupied_nodes:'Loot only OCR-verified unoccupied dispatch nodes',
+ max_loot_level:'Maximum Loot Node Level (Lv. 1–4)',
+ treasure_excavation:'Treasure Excavation when M1–M7 are owned',
+ skip_treasure_animation:'Skip Treasure Animation • LOCKED',
+ require_loot_requirements:'Require every Loot Requirement checked • LOCKED',
+ require_all_seven_map_shards:'Require M1–M7 shards • LOCKED',
+ collect_all_finished_eggs:'Collect All finished Insect Farm eggs',
+ claim_permanent_hatch_card_reward:'Claim Hatch Card daily reward • permanent owners only',
+ hatch_eggs:'Hatch filtered owned eggs',
+ insect_quality:'Insect Egg Quality',
+ insect_unit:'Insect Unit Type',
+ preferred_egg_duration:'Preferred owned egg duration',
+ visit_helps:'Visit Alliance / Recent for daily egg help',
+ max_visit_helps:'Maximum daily Visit helps (1–50)',
+ use_foster_organ:'Use Snail Foster Organ when Free is available',
+ use_foster_fruit:'Allow owned Foster Fruit for Foster 1x',
+ claim_foster_milestones:'Claim unlocked Foster Organ milestones (50 / 100 / 200 / 300) • LOCKED',
+ help_alliance_after_heal:'Tap Alliance Help after Healing Pool starts • LOCKED',
+ skip_checkbox_required:'Require Skip checked before Dark Cavern Attack • LOCKED',
+ npc_army_only:'Dispatch NPC Army only • LOCKED',
+ clear_completed_trials:'Clear active 100/100 trials • LOCKED',
+ repeat_victory_floors:'Repeat floors on VICTORY until LOSE • LOCKED',
+ max_floors_per_trial:'Safety cap per Dark Cavern trial (1–50)',
+ deposit_enabled:'Enable automatic Honey Jar deposits (opt-in)',
+ deposit_term:'Honey Jar deposit term',
+ deposit_amount:'Honey Jar amount (1,000–1,500 Diamonds)',
+ min_diamond_safety_reserve:'Minimum Diamonds to keep in reserve',
+ claim_matured_deposit:'Claim matured Honey Jar principal + interest • LOCKED',
+ block_svip_card:'Always block / close SVIP purchase cards • LOCKED',
+ buy_all_resource_priced_speedups:'Buy resource-priced Merchant Speedups',
+ buy_resource_for_resource_trades:'Buy Merchant resource-for-resource trades',
+ min_resource_reserve_floor:'Minimum remaining reserve per resource',
+ max_exchanges_per_run:'Maximum Merchant exchanges per run (1–50)',
+ food_depot_enabled:'Boost Food Depot output',
+ leaf_pile_enabled:'Boost Leaf Pile output',
+ juicy_root_enabled:'Boost Juicy Root output',
+ fungus_farm_enabled:'Boost Fungus Farm output',
+ boost_item_only:'Use owned boost items only; no Diamonds • LOCKED',
+ min_owned_boost_items:'Minimum owned boost items required (1)',
+ block_diamond_spend:'Block all Diamond boost purchases • LOCKED',
+ inventory_shields_only:'Use only owned shield inventory items • LOCKED',
+ skip_if_outbound_combat_or_scout:'Skip while outbound combat/scout march exists • LOCKED',
+ block_occupied_limbs:'Never deploy on occupied Mantis limbs • LOCKED',
+ avoid_diamond_spend:'Never buy with Diamonds • LOCKED',
+ preferred_tile_level:'Resource Tile Level (Lv. 1–7)',
+ talent_path:'Manual Talent Preset Override',
+ melee_barracks_enabled:'Melee Barracks',
+ melee_barracks_tier:'Melee Barracks Tier',
+ ranged_barracks_enabled:'Ranged Barracks',
+ ranged_barracks_tier:'Ranged Barracks Tier',
+ haste_barracks_enabled:'Haste Barracks',
+ haste_barracks_tier:'Haste Barracks Tier',
+ mover_barracks_enabled:'Mover Barracks',
+ mover_barracks_tier:'Mover Barracks Tier',
+ max_research_queues:'Max Research Queues',
+ avoid_premium_speedups:'Avoid premium speedups • LOCKED',
+ sweep_purple_blue_event_pins:'Sweep Purple & Blue Event Pins',
+ complete_combat_tent_flag_encounters:'Complete Combat, Tent & Flag Encounters',
+ respect_stamina_reserve_floor:'Respect Stamina Reserve Floor',
+ building_priority:'Building Priority • Select from all 36 nest buildings',
+ auto_follow_queen_prerequisites:'Auto-Follow Queen Prerequisites • LOCKED',
+ require_resource_precheck:'Pre-Check RSS & Special Materials (Blueprint / Battle Badge / Mutant Spore) • LOCKED',
+ block_diamond_instant_upgrade:'Never use Diamond instant-upgrade • LOCKED',
+ upgrade_building_honor_level:'Upgrade Building Honor Level when both requirements are green',
+ auto_switch_by_task:'Auto-Switch Talent Tree by Task',
+ manual_override_enabled:'Use Manual Talent Preset Override',
+ unlocked_preset_only:'Unlocked Talent Presets / free reset items only • LOCKED',
+ water_back_visitors_daily:'Water Back Visitors Daily',
+ free_water_harvest_enabled:'Free Water / Harvest Peanut',
+ feed_food:'Feed Food',
+ give_water:'Give Water',
+ sun_bask:'Sun / Bask',
+ resource_food_enabled:'Gather Food',
+ resource_leaf_enabled:'Gather Leaf',
+ resource_water_enabled:'Gather Water',
+ resource_fungus_enabled:'Gather Fungus',
+ max_marches:'Maximum Marches (1–5) • requested cap',
+ min_mantis_level:'Minimum Mantis Level (Lv. 1–10)',
+ max_mantis_level:'Maximum Mantis Level (Lv. 1–10)',
+ predator_level:'Predator Level (Lv. 1–50)',
+ stamina_reserve_floor:'Minimum Stamina Reserve',
+ predator_nest_level:'Predator Nest Level (Lv. 1–60)',
+ rally_timer:'Rally Timer',
+ target_main_nest_name:'Main Nest Name',
+ target_main_nest_coords:'Main Nest Coordinates (X,Y)',
+ keep_food:'Keep at least Food',
+ keep_leaf:'Keep at least Leaf',
+ keep_water:'Keep at least Water',
+ keep_fungus:'Keep at least Fungus',
+ require_idle_march_queue:'Require idle march queue',
+ strict_zero_diamond_spend:'Zero Diamond spending • LOCKED',
+ pets_feed_hungry_pets:'Pets • Feed hungry owned pets',
+ beasts_execute_quest:'Beasts • Execute idle Beast quests',
+ assist_exploration_record:'Assist Exploration • Record / Claim All',
+ contain_free_daily:'Contain • red-dot Free Daily Pull only',
+ society_simulation_enabled:'Society Simulation • optional 7×9 Merge Board (OFF by default)',
+ pets_blue_badge_only:'Select only owned pets with a blue Pet Food bag badge • LOCKED',
+ pets_food_balance_required:'Feed only when available Pet Food meets or exceeds required food • LOCKED',
+ skip_locked_pet_slot:'Never select locked ? / Diamond pet slots • LOCKED',
+ contain_red_dot_only:'Open Contain only when its red dot is visible • LOCKED',
+ skip_executing_quests:'Skip Beasts already Executing Quest • LOCKED',
+ skip_insufficient_attempts:'Skip Beasts with Insufficient Attempts • LOCKED',
+ never_cancel_quest:'Never tap Cancel Quest • LOCKED',
+ never_tap_energy_plus:'Never tap the Energy + control • LOCKED',
+ max_pet_feeds_per_run:'Maximum owned pets to feed per run (1–12)',
+ max_beast_quests_per_run:'Maximum idle Beast quests to dispatch per run (1–10)',
+ max_society_generator_spawns:'Maximum Society Simulation Generator spawns per run (1–30)',
+ max_society_merges_per_run:'Maximum adjacent Society Simulation merges per run (1–50)',
+ queen_legion_war_enabled:'Queen·Legion War • 3 free daily attempts',
+ specialized_duel_enabled:'Specialized Duel • 3 free daily attempts',
+ queen_legion_combat_enabled:'Queen·Legion Combat (optional)',
+ exchange_shop_enabled:'Exchange Shop • scan free/token items',
+ exchange_shop_free_token_only:'Exchange Shop: free/token items only • LOCKED',
+ worship_personal_cp_rank:'Worship 1x in Personal CP Rank',
+ boost_resource_output:"Boost resource building output 1x",
+ get_supplies:'Get supplies 5x',
+ odyssey:'Odyssey x10',
+ challenge_dark_cavern:'Challenge Dark Cavern 1x',
+ challenge_adventure:'Challenge Adventure 1x',
+ answer_quiz:'Answer quiz correctly x1 (Go navigation only)',
+ harvest_peanut:'Harvest peanut 1x',
+ donate_alliance_tech:'Donate for alliance tech 10x',
+ help_ally:'Help Ally 10x',
+ upgrade_gear_gene_cell:'Upgrade Gear/Gene/Cell 1x',
+ mantis_shop_free_token_items:'Mantis Shop • free/token items',
+ alliance_shop_free_token_items:'Alliance Shop • free/token items',
+ dark_cavern_shop_free_token_items:'Dark Cavern Shop • free/token items',
+ claim_milestone_chests:'Claim unlocked 30/60/90/120/150 pt chests • LOCKED',
+ block_diamond_spend:'Block Diamond spend • LOCKED',
+ skip_buy_box:'Skip Buy box x1 • LOCKED',
+ help_all_allies:'Help all available alliance members',
+ claim_gift_level_red_dot_only:'Claim Gift Level only with red dot',
+ free_claims_enabled:'Claim free Alliance Shop items',
+ coin_purchase_enabled:'Allow one configured Alliance Coin purchase',
+ coin_purchase_item:'Alliance Coin item (allowlist only)',
+ max_daily_coin_spend:'Maximum daily Alliance Coin spend',
+ specialized_ant_operation_enabled:'Specialized Ant Operation (Free 5/5 Boss + Personal)',
+ bug_flipper_enabled:'Bug Flipper (Stages 1–4 Auto-Solver)',
+ food_tussle_enabled:'Food Tussle (Cookie Steal 5x — MELEE Preset)',
+ strike_first_enabled:'Strike First (Alliance Pts Reward Phases 1–10)',
+ dream_manor_enabled:'Dream Manor (Free 5/5 Triple-Match Solver)',
+ lucky_gold_egg_pass_enabled:'Lucky Gold Egg + Pass (Free Hammers & Claims)',
+ aggression_enabled:'Aggression (Quest + Reward Claim All & Free Keys)',
+ alliance_flag_capture_enabled:'Alliance Flag Capture (Sign-up + Settlement Claims)',
+ personal_activity_enabled:'Personal Activity (Phases 1–7 Claims)',
+ improve_specialized_ant_enabled:'Improve Specialized Ant (Pts Range Phases 1–7)',
+ ant_quiz_enabled:'Ant Quiz (Verified Answer Bank Only)',
+ rare_hatchery_enabled:'Rare Hatchery (Free Pulls + Milestones Only)',
+ regular_events_enabled:'Enable Regular Events tab',
+ holiday_events_enabled:'Enable Holiday Events tab',
+ upcoming_events_enabled:'Sweep Upcoming Events tab when red dot appears',
+ collect_free_checkins_only:'Collect free daily check-ins only • LOCKED'
+};
+function optionControl(routine,key,value){
+ if(routine.routine_key==='snail'&&['claim_available_only','avoid_premium_purchases'].includes(key))return '';
+ if(routine.routine_key==='pheromone'&&['claim_free_rewards_only','respect_daily_cap'].includes(key))return '';
+ if(routine.routine_key==='peanut'&&['claim_free_rewards_only','block_paid_actions'].includes(key))return '';
+ if(routine.routine_key==='talents'&&key==='auto_switch_commander_gear')return '';
+ const rawLabel=(routine.routine_key==='pheromone'&&key==='block_diamond_spend')
+  ? 'Block Diamond spend • LOCKED'
+  : (optionLabels[key]||key.replaceAll('_',' '));
+ const locked=lockedOptions.has(key)||(routine.routine_key==='research'&&key==='avoid_premium_speedups');
+ const label=locked?rawLabel.replace(/(?:\s*•\s*LOCKED)+\s*$/i,'')+' • LOCKED':rawLabel;
+ if(typeof value==='boolean')return '<label class="option"><input type="checkbox" data-option="'+esc(key)+'" '+(value?'checked':'')+(locked?' disabled':'')+'> '+esc(label)+'</label>';
+ if(routine.routine_key==='building_upgrading'&&key==='building_priority')return renderBuildingPrioritySelector(value);
+  if(key==='shield_priority'&&Array.isArray(value))return '<label class="option option-wide">'+esc(label)+' <input type="text" data-option="'+esc(key)+'" data-option-list="true" maxlength="420" value="'+esc(value.join(' > '))+'" placeholder="8-Hour Charged Peace Shield > 2-Hour Peace Shield"><small>Use the exact in-game names separated by &gt;. Remove entries you do not want; the charged 8-hour shield is first by default.</small></label>';
+ if(Array.isArray(value)&&selectOptions[key])return '<label class="option option-wide">'+esc(label)+' <select data-option="'+esc(key)+'" multiple size="8">'+selectOptions[key].map(function(choice){return '<option value="'+esc(choice)+'" '+(value.indexOf(choice)>=0?'selected':'')+'>'+esc(choice)+'</option>'}).join('')+'</select><small>Use Ctrl/Shift to include buildings. The selected set is processed in the displayed catalog order.</small></label>';
+ if(selectOptions[key])return '<label class="option">'+esc(label)+' <select data-option="'+esc(key)+'">'+selectOptions[key].map(function(choice){return '<option value="'+esc(choice)+'" '+(String(choice)===String(value)?'selected':'')+'>'+esc(choice)+'</option>'}).join('')+'</select></label>';
+ if(typeof value==='string')return '<label class="option">'+esc(label)+' <input type="text" data-option="'+esc(key)+'" maxlength="120" value="'+esc(value)+'" placeholder="'+esc(key==='target_main_nest_coords'?'X,Y':'Enter main nest name')+'" '+(locked?'disabled':'')+'></label>';
+ if(typeof value==='number'){
+  const min=key==='preferred_tile_level'||key==='min_mantis_level'||key==='max_mantis_level'||key==='predator_level'||key==='predator_nest_level'||key==='max_floors_per_trial'||key==='max_exchanges_per_run'||key==='min_owned_boost_items'?1:(key==='minimum_ocr_confidence'?(routine.routine_key==='in_game_quiz'?0.8:0.5):(key==='max_daily_coin_spend'||key==='stamina_reserve_floor'||key==='min_resource_reserve_floor'||key==='min_diamond_safety_reserve'||key==='keep_food'||key==='keep_leaf'||key==='keep_water'||key==='keep_fungus'?0:(key==='deposit_amount'?1000:1)));
+  const maxByKey={keep_food:1000000000000,keep_leaf:1000000000000,keep_water:1000000000000,keep_fungus:1000000000000,max_pet_feeds_per_run:12,max_beast_quests_per_run:10,max_society_generator_spawns:30,max_society_merges_per_run:50,max_red_dot_upgrades_per_run:5,max_owned_upgrades_per_run:3,preferred_tile_level:7,min_mantis_level:10,max_mantis_level:10,mantis_cave_floor:10,predator_level:50,predator_nest_level:60,minimum_ocr_confidence:1,auto_shield_below_minutes:1440,max_daily_coin_spend:100000,stamina_reserve_floor:200,max_ally_assists:5,max_loot_level:4,max_visit_helps:50,basic_free_hatches:5,regal_free_hatches:1,superior_free_hatches:1,max_floors_per_trial:50,max_exchanges_per_run:50,min_owned_boost_items:1,deposit_amount:1500,min_diamond_safety_reserve:1000000000,min_resource_reserve_floor:1000000000000};
+  const max=Object.prototype.hasOwnProperty.call(maxByKey,key)?maxByKey[key]:100;
+  const step=key==='minimum_ocr_confidence'?.05:1;
+  return '<label class="option">'+esc(label)+' <input type="number" data-option="'+esc(key)+'" min="'+min+'" max="'+max+'" step="'+step+'" value="'+esc(value)+'" '+(locked?'disabled':'')+'></label>';
+ }
+ return '';
+}
+
+function formatRoutineElapsed(value){
+ const date=value?new Date(value):null;if(!date||Number.isNaN(date.getTime()))return '';
+ const seconds=Math.max(0,Math.floor((Date.now()-date.getTime())/1000));
+ if(seconds<60)return 'just now';
+ if(seconds<3600)return Math.floor(seconds/60)+'m ago';
+ if(seconds<86400)return Math.floor(seconds/3600)+'h ago';
+ return Math.floor(seconds/86400)+'d ago';
+}
+function routineStatusView(item){
+ if(!item)return {label:'Not tested',state:'idle',title:'No execution result recorded for this LDPlayer slot.'};
+ const message=String(item.message||'');
+ const normalized=message.toLowerCase();
+ if(item.status==='queued')return {label:'◷ Queued',state:'running',title:message||'Routine test queued.'};
+ if(item.status==='running')return {label:'● Running',state:'running',title:message||'Routine is executing.'};
+ if(item.status==='completed'){
+  const cooldown=item.cooldown_until?new Date(item.cooldown_until).getTime():0;
+  if(cooldown>Date.now())return {label:'⏸ On Cooldown',state:'cooldown',title:message+' • cooldown until '+new Date(item.cooldown_until).toLocaleString()};
+  return {label:'✓ Completed '+formatRoutineElapsed(item.finished_at),state:'ok',title:message||'Last routine execution completed.'};
+ }
+ if(item.status==='blocked'||item.status==='failed'){
+  const needsTeach=/(button|control|template|region|label|target).{0,60}(not found|missing|not visible|not detected|unreadable|ambiguous)|(not found|missing|not visible|not detected).{0,60}(button|control|template|region|label)/.test(normalized);
+  return needsTeach
+   ? {label:'⚠ Needs Teach',state:'needs-teach',title:'Button Not Found — Use Teach Mode: '+message}
+   : {label:'⚠ Blocked',state:'blocked',title:message||'Routine test was blocked by a safety or readiness check.'};
+ }
+ return {label:'Not tested',state:'idle',title:message||'No execution result recorded for this LDPlayer slot.'};
+}
+async function refreshRoutineStatuses(){
+ if(!selectedInstanceId)return;
+ try{
+  const data=await api('/api/instances/'+encodeURIComponent(selectedInstanceId)+'/routine-status');
+  const statuses=data.statuses||{};
+  const activeKey=data.active_routine_key||null;
+  document.querySelectorAll('[data-routine-status]').forEach(function(pill){
+   const routineKey=pill.dataset.routineStatus;
+   const isLive=!!activeKey&&routineKey===activeKey;
+   const view=isLive?{label:'RUNNING',state:'live-running',
+    title:'Live execution: '+String(data.active_routine_step||'In progress')}:routineStatusView(statuses[routineKey]);
+   const card=pill.closest('.routine-card');
+   const runButton=card&&card.querySelector('[data-run-now]');
+   if(runButton&&isLive){runButton.disabled=true;runButton.textContent='Running…';runButton.title=String(data.active_routine_step||'Routine is executing');}
+   else if(runButton&&runButton.dataset.liveRunning==='true'){runButton.disabled=false;runButton.textContent='Run Now ▶';runButton.title='Run only this routine on the selected LDPlayer slot';}
+   if(runButton)runButton.dataset.liveRunning=isLive?'true':'false';
+   if(view.state==='ok'){
+    const title=pill.closest('.routine-title');
+    if(title&&!title.querySelector('.dev-verified-badge')){
+     const badge=document.createElement('span');badge.className='dev-verified-badge';badge.textContent='✓ DEV VERIFIED';
+     title.insertBefore(badge,pill);
+    }
+   }
+   pill.textContent=view.label;
+   pill.title=view.title;
+   pill.className='routine-status-pill '+view.state;
+  });
+ }catch(error){}
+}
+async function runRoutineNow(routineKey,button){
+ if(!selectedInstanceId){toast('Select an online LDPlayer slot before running a single-routine test.');return}
+ const label=button?button.textContent:'Run Now ▶';
+ if(button){button.disabled=true;button.textContent='Queueing…'}
+ try{
+  const result=await api('/api/routines/'+encodeURIComponent(routineKey)+'/run-now',{
+   method:'POST',body:JSON.stringify({instance_id:selectedInstanceId})
+  });
+  toast(result.message||'Single-routine test queued.');
+  await refreshRoutineStatuses();refreshLogs();
+  if(routineKey==='scan_characters'){await refreshFleet();renderRoutines();}
+ }catch(error){toast('Run Now failed: '+error.message)}
+ finally{if(button){button.disabled=false;button.textContent=label;button.dataset.liveRunning='false'}await refreshRoutineStatuses()}
+}
+
+function moveRoutine(key,direction){
+ if(!profile)return;
+ const order=(profile.routine_order||profile.routines.map(function(item){return item.routine_key})).slice();
+ const from=order.indexOf(key);if(from<0)return;
+ const to=direction==='top'?0:Math.max(0,Math.min(order.length-1,from+direction));
+ if(from===to)return;
+ order.splice(from,1);order.splice(to,0,key);profile.routine_order=order;renderRoutines();
+}
+function sortEnabledRoutinesToTop(){
+ if(!profile)return;
+ const enabled={};profile.routines.forEach(function(item){enabled[item.routine_key]=!!item.enabled});
+ profile.routine_order=(profile.routine_order||profile.routines.map(function(item){return item.routine_key})).slice().sort(function(a,b){return Number(enabled[b])-Number(enabled[a])});
+ renderRoutines();
+}
+function scannedCharacterStripMarkup(instanceId){
+ const characters=characterRosterByInstance[instanceId]||[];
+ if(!characters.length)return '<div class="scanned-character-strip"><span class="scanned-character-empty">No scanned characters yet — use Run Now or Record on Scan Characters.</span></div>';
+ return '<div class="scanned-character-strip" aria-label="Scanned characters">'+characters.map(function(character){
+  const name=character.nest_name||character.character_name||'Unknown Nest';
+  const queen=character.queen_level===null||character.queen_level===undefined?'—':character.queen_level;
+  const server=character.server_number===null||character.server_number===undefined?'—':character.server_number;
+  return '<div class="scanned-character-chip"><strong>'+esc(name)+'</strong><span>Queen Lv. '+esc(queen)+'</span><span>Server #'+esc(server)+'</span></div>';
+ }).join('')+'</div>';
+}
+function renderRoutines(){
+ const root=byId('routineList');if(!profile||!profile.routines){root.innerHTML='<div class="empty">Routine profile is not available.</div>';return}
+ const byKey={};profile.routines.forEach(function(item){byKey[item.routine_key]=item});
+ const current=profile.routine_order||profile.routines.map(function(item){return item.routine_key});
+ const order=current.filter(function(key){return !!byKey[key]});
+ profile.routines.forEach(function(item){if(order.indexOf(item.routine_key)<0)order.push(item.routine_key)});
+ profile.routine_order=order;
+ const query=(byId('routineSearch').value||'').trim().toLowerCase();
+ const visibleOrder=order.filter(function(key){
+  const item=byKey[key];
+  const searchable=[item.label,item.group,key,JSON.stringify(item.sub_options||{})].join(' ').replaceAll('_',' ').toLowerCase();
+  return !query||searchable.includes(query);
+ });
+ root.innerHTML=visibleOrder.length?visibleOrder.map(function(key){
+  const item=byKey[key];const options=Object.keys(item.sub_options||{}).map(function(optionKey){return optionControl(item,optionKey,item.sub_options[optionKey])}).join('');
+  return '<article class="routine-card" data-routine-card="'+esc(item.routine_key)+'"><div class="routine-head"><span class="drag-handle" draggable="true" data-drag-handle title="Drag to reorder" aria-label="Drag to reorder">⋮⋮</span><div class="routine-title"><strong>'+esc(item.label)+'</strong><small>'+esc(item.group)+' • PRIORITY '+(order.indexOf(key)+1)+'</small>'+(item.verified_by_dev?'<span class="dev-verified-badge">✓ DEV VERIFIED</span>':'')+'<span class="routine-status-pill idle" data-routine-status="'+esc(item.routine_key)+'" title="No execution result recorded for this LDPlayer slot.">Not tested</span>'+'</div><div class="routine-order-tools"><button type="button" data-order-top="'+esc(key)+'" title="Move to Top" aria-label="Move to Top">⤒</button><button type="button" data-order-up="'+esc(key)+'" title="Move Up" aria-label="Move Up">↑</button><button type="button" data-order-down="'+esc(key)+'" title="Move Down" aria-label="Move Down">↓</button><button type="button" class="routine-run-now" data-run-now="'+esc(key)+'" title="Run only this routine on the selected LDPlayer slot">Run Now ▶</button><button type="button" data-record-routine="'+esc(key)+'" title="Select this routine for visual recording">Record</button></div><label class="toggle"><input type="checkbox" data-enabled '+(item.enabled?'checked':'')+'> '+(item.enabled?'ON':'OFF')+'</label></div><div class="routine-options">'+options+'</div><div class="cooldown"><span>Cooldown</span><input data-cooldown type="number" min="0" max="720" value="'+esc(item.cooldown_hours)+'"><span>hours</span><span class="tag">'+esc(item.cooldown_state||'Ready')+'</span></div>'+(item.routine_key==='scan_characters'?scannedCharacterStripMarkup(selectedInstanceId):'')+(item.routine_key==='event_center_sweep'?'<div class="event-intelligence-inline" data-event-intelligence-inline><strong>Regular &amp; Holiday Event Objectives</strong><div class="event-intelligence-list">'+eventObjectiveMarkup()+'</div></div>':'')+'</article>';
+ }).join(''):'<div class="empty">No routines match this search. Try a building name, activity, or keyword.</div>';
+ root.onclick=function(event){
+     const recordButton=event.target.closest('[data-record-routine]');
+   if(recordButton){recordingRoutineId=recordButton.dataset.recordRoutine;byId('recordingStatus').textContent='Selected routine: '+recordingRoutineId+'. Click Record Routine to begin.';toast('Selected routine for visual recording.');return}
+     const runButton=event.target.closest('[data-run-now]');
+   if(runButton){runRoutineNow(runButton.dataset.runNow,runButton);return}
+     const buildingButton=event.target.closest('[data-building-action]');
+   if(buildingButton){
+    const card=buildingButton.closest('[data-routine-card]');
+    const item=card&&profile.routines.find(function(routine){return routine.routine_key===card.dataset.routineCard});
+    if(!item)return;
+    const action=buildingButton.dataset.buildingAction,name=buildingButton.dataset.buildingName;
+    const selected=(item.sub_options.building_priority||[]).slice();
+    if(action==='all')item.sub_options.building_priority=buildingUpgradeChoices.slice();
+    else if(action==='clear')item.sub_options.building_priority=[];
+    else if(action==='essentials')item.sub_options.building_priority=buildingCoreEssentials.slice();
+    else{
+     const index=selected.indexOf(name);
+     if(action==='toggle'){
+      if(index>=0)selected.splice(index,1);else if(buildingUpgradeChoices.includes(name))selected.push(name);
+     }else if(action==='remove'&&index>=0)selected.splice(index,1);
+     else if(action==='up'&&index>0){const prior=selected[index-1];selected[index-1]=selected[index];selected[index]=prior}
+     else if(action==='down'&&index>=0&&index<selected.length-1){const next=selected[index+1];selected[index+1]=selected[index];selected[index]=next}
+     item.sub_options.building_priority=selected;
+    }
+    renderRoutines();return;
+   }
+   const top=event.target.closest('[data-order-top]'),up=event.target.closest('[data-order-up]'),down=event.target.closest('[data-order-down]');
+  if(top){moveRoutine(top.dataset.orderTop,'top');return}
+  if(up){moveRoutine(up.dataset.orderUp,-1);return}
+  if(down){moveRoutine(down.dataset.orderDown,1);return}
+  const toggle=event.target.closest('[data-enabled]');
+  if(toggle){const card=toggle.closest('[data-routine-card]'),item=profile.routines.find(function(r){return r.routine_key===card.dataset.routineCard});if(item)item.enabled=toggle.checked;}
+ };
+ root.ondragstart=function(event){
+  const handle=event.target.closest('[data-drag-handle]');if(!handle){event.preventDefault();return}
+  const card=handle.closest('[data-routine-card]');if(!card)return;
+  root.dataset.draggingKey=card.dataset.routineCard;
+  if(event.dataTransfer){event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('text/plain',card.dataset.routineCard)}
+ };
+ root.ondragover=function(event){
+  const card=event.target.closest('[data-routine-card]');if(!card)return;
+  event.preventDefault();root.querySelectorAll('.drag-over').forEach(function(node){node.classList.remove('drag-over')});card.classList.add('drag-over');
+ };
+ root.ondrop=function(event){
+  const target=event.target.closest('[data-routine-card]');if(!target)return;
+  event.preventDefault();const fromKey=root.dataset.draggingKey||event.dataTransfer&&event.dataTransfer.getData('text/plain');const toKey=target.dataset.routineCard;
+  const next=(profile.routine_order||[]).slice(),from=next.indexOf(fromKey),to=next.indexOf(toKey);
+  if(from>=0&&to>=0&&from!==to){next.splice(from,1);next.splice(to,0,fromKey);profile.routine_order=next;renderRoutines()}
+ };
+ root.ondragend=function(){delete root.dataset.draggingKey;root.querySelectorAll('.drag-over').forEach(function(node){node.classList.remove('drag-over')})};
+}
+function renderExecutionRules(){
+ const rules=profile.execution_rules||{};
+ const sleepRules=rules.daily_sleep_window||{},rest=rules.periodic_rest_break||{},pacing=rules.action_pacing||{};
+ const attack=rules.under_attack_override||{},reserve=rules.stamina_ap_reserve||{},fatigue=rules.fatigue_micro_breaks||{},rotation=rules.rotation_limits||{},bedtime=rules.pre_sleep_sweep||{};
+ const guardian=rules.resource_guardian||{},guardianAudit=profile.resource_guardian_audit||{},dispatchAllowances=guardian.routine_allowances||{};
+ byId('executionRules').innerHTML=
+ '<section class="rule-card"><h3>Daily Sleep Window</h3><label class="rule-line"><span>Enable sleep window</span><input type="checkbox" data-rule="daily_sleep_window.enabled" '+(sleepRules.enabled?'checked':'')+'></label>'+
+ '<label class="rule-line"><span>Sleep starts</span><input type="time" data-rule="daily_sleep_window.start_time" value="'+esc(sleepRules.start_time||'23:00')+'"></label>'+
+ '<label class="rule-line"><span>Wake time</span><input type="time" data-rule="daily_sleep_window.end_time" value="'+esc(sleepRules.end_time||'07:00')+'"></label></section>'+
+ '<section class="rule-card"><h3>Periodic Rest</h3><label class="rule-line"><span>Enable breaks</span><input type="checkbox" data-rule="periodic_rest_break.enabled" '+(rest.enabled?'checked':'')+'></label>'+
+ '<label class="rule-line"><span>Rest minutes</span><input type="number" min="1" max="180" data-rule="periodic_rest_break.rest_minutes" value="'+esc(rest.rest_minutes||15)+'"></label>'+
+ '<label class="rule-line"><span>Every hours</span><input type="number" min="1" max="24" data-rule="periodic_rest_break.every_hours" value="'+esc(rest.every_hours||4)+'"></label></section>'+
+ '<section class="rule-card"><h3>Colony Action Phase Sync</h3><label class="rule-line"><span>Sync Speedups &amp; Hatching to Colony Action Phase</span><input type="checkbox" data-rule="sync_colony_action_phase" '+(rules.sync_colony_action_phase?'checked':'')+'></label><small>Phase-gated work waits for a matching OCR-confirmed top-right Colony Action banner. Unknown or off-phase events do not consume speedups or eggs; unrelated routines can continue.</small></section>'+
+ '<section class="rule-card"><h3>Safety Rules</h3>'+[
+  ['always_wake_for_shield','Always wake for Shield'],
+  ['block_all_diamond_confirmation_prompts','Block diamond spend prompts'],
+  ['strict_occupied_tile_guard','Strict occupied-tile guard'],
+  ['auto_dismiss_popups_and_reconnect','Auto dismiss / reconnect']
+ ].map(function(pair){return '<label class="rule-line"><span>'+pair[1]+'</span><input type="checkbox" data-rule="'+pair[0]+'" '+(rules[pair[0]]?'checked':'')+' '+(pair[0]==='block_all_diamond_confirmation_prompts'||pair[0]==='strict_occupied_tile_guard'?'disabled':'')+'></label>'}).join('')+
+ '</section><section class="rule-card"><h3>Under-Attack / Shield Emergency</h3><label class="rule-line"><span>Enable emergency override</span><input type="checkbox" data-rule="under_attack_override.enabled" '+(attack.enabled!==false?'checked':'')+'></label>'+
+ '<label class="rule-line"><span>Shield floor (minutes)</span><input type="number" min="1" max="60" data-rule="under_attack_override.shield_threshold_minutes" value="'+esc(attack.shield_threshold_minutes||15)+'"></label>'+
+ '<label class="rule-line"><span>Try verified free inventory shield</span><input type="checkbox" data-rule="under_attack_override.auto_bubble" '+(attack.auto_bubble?'checked':'')+'></label>'+
+ '<label class="rule-line"><span>Pause outbound marches</span><input type="checkbox" data-rule="under_attack_override.pause_outbound_marches" checked disabled></label></section>'+
+ '<section class="rule-card"><h3>Stamina / AP Reserve Floors</h3><label class="rule-line"><span>Global reserve protection • LOCKED ON</span><input type="checkbox" data-rule="stamina_ap_reserve.enabled" checked disabled></label>'+
+ '<label class="rule-line"><span>Minimum Stamina Reserve</span><input type="range" min="0" max="200" step="1" data-rule="stamina_ap_reserve.min_stamina" value="'+esc(reserve.min_stamina===undefined?30:reserve.min_stamina)+'"><output data-rule-value="stamina_ap_reserve.min_stamina">'+esc(reserve.min_stamina===undefined?30:reserve.min_stamina)+'</output></label>'+
+ '<label class="rule-line"><span>Minimum AP Reserve</span><input type="range" min="0" max="200" step="1" data-rule="stamina_ap_reserve.min_ap" value="'+esc(reserve.min_ap===undefined?20:reserve.min_ap)+'"><output data-rule-value="stamina_ap_reserve.min_ap">'+esc(reserve.min_ap===undefined?20:reserve.min_ap)+'</output></label><small>Hunt and rally claims require verified stamina/AP values in agent preflight.</small></section>'+
+ '<section class="rule-card"><h3>Resource Guardian Policy &amp; Audit Summary</h3>'+
+ '<p>One pre-action policy gate protects spending, reserves, dispatches and inventory use across every routine.</p>'+
+ '<label class="rule-line"><span>Central policy gate • LOCKED ON</span><input type="checkbox" data-rule="resource_guardian.enabled" checked disabled></label>'+
+ '<label class="rule-line"><span>Diamonds • BLOCKED unconditionally</span><input type="checkbox" data-rule="resource_guardian.block_diamonds" checked disabled></label>'+
+ '<label class="rule-line"><span>Require OCR cost estimates • LOCKED</span><input type="checkbox" data-rule="resource_guardian.require_cost_estimates" checked disabled></label>'+
+ '<label class="rule-line"><span>Allow verified free speedups</span><input type="checkbox" data-rule="resource_guardian.allow_free_speedups" '+(guardian.allow_free_speedups!==false?'checked':'')+'></label>'+
+ '<label class="rule-line"><span>Allow owned inventory speedups</span><input type="checkbox" data-rule="resource_guardian.allow_item_speedups" '+(guardian.allow_item_speedups!==false?'checked':'')+'></label>'+
+ '<label class="rule-line"><span>Allow verified owned healing items</span><input type="checkbox" data-rule="resource_guardian.allow_item_healing" '+(guardian.allow_item_healing!==false?'checked':'')+'></label>'+
+ '<label class="rule-line"><span>Allow Bag Resource Boxes</span><input type="checkbox" data-rule="resource_guardian.allow_resource_boxes" '+(guardian.allow_resource_boxes!==false?'checked':'')+'></label>'+
+ '<label class="rule-line"><span>Maximum Resource Boxes per routine run</span><input type="number" min="0" max="20" data-rule="resource_guardian.max_resource_boxes_per_run" value="'+esc(guardian.max_resource_boxes_per_run===undefined?3:guardian.max_resource_boxes_per_run)+'"></label>'+
+ '<label class="rule-line"><span>Stamina allowance per run</span><input type="number" min="0" max="500" data-rule="resource_guardian.max_stamina_per_run" value="'+esc(guardian.max_stamina_per_run===undefined?40:guardian.max_stamina_per_run)+'"></label>'+
+ '<label class="rule-line"><span>AP allowance fallback per run</span><input type="number" min="0" max="500" data-rule="resource_guardian.max_ap_per_run" value="'+esc(guardian.max_ap_per_run===undefined?20:guardian.max_ap_per_run)+'"></label>'+
+ '<h4>Per-routine dispatch allowances • Stamina / AP</h4>'+
+ [
+  ['gather_resources','Gather Resources',40,0],['hunt_predator','Hunt Predator',30,0],
+  ['host_rally','Host Rally',20,0],['join_rally','Join Rally',20,0],
+  ['dark_cavern','Dark Cavern',0,20],['pheromone','Pheromone',20,0]
+ ].map(function(pair){
+  const value=dispatchAllowances[pair[0]]||{};
+  const stamina=value.stamina===undefined?pair[2]:value.stamina,ap=value.ap===undefined?pair[3]:value.ap;
+  return '<label class="rule-line"><span>'+pair[1]+'</span><span><input aria-label="'+pair[1]+' stamina allowance" type="number" min="0" max="500" data-rule="resource_guardian.routine_allowances.'+pair[0]+'.stamina" value="'+esc(stamina)+'"> <input aria-label="'+pair[1]+' AP allowance" type="number" min="0" max="500" data-rule="resource_guardian.routine_allowances.'+pair[0]+'.ap" value="'+esc(ap)+'"></span></label>';
+ }).join('')+
+ '<label class="rule-line"><span>Minimum Food reserve</span><input type="number" min="0" max="1000000000000" data-rule="resource_guardian.min_food" value="'+esc(guardian.min_food||0)+'"></label>'+
+ '<label class="rule-line"><span>Minimum Leaf reserve</span><input type="number" min="0" max="1000000000000" data-rule="resource_guardian.min_leaf" value="'+esc(guardian.min_leaf||0)+'"></label>'+
+ '<label class="rule-line"><span>Minimum Water reserve</span><input type="number" min="0" max="1000000000000" data-rule="resource_guardian.min_water" value="'+esc(guardian.min_water||0)+'"></label>'+
+ '<label class="rule-line"><span>Minimum Fungus reserve</span><input type="number" min="0" max="1000000000000" data-rule="resource_guardian.min_fungus" value="'+esc(guardian.min_fungus||0)+'"></label>'+
+ '<p>Peace Shields: configured inventory duration priority is honored; only verified owned-item Use is allowed. Buy &amp; Use is blocked.</p>'+
+ '<div class="rule-line"><span>Last 24 hours • '+esc(guardianAudit.allowed||0)+' ALLOW / '+esc(guardianAudit.denied||0)+' DENY / '+esc(guardianAudit.total||0)+' decisions</span><strong>'+esc(guardianAudit.last_decision||'NO DECISIONS')+'</strong></div>'+
+ '<div class="small">Last action: '+esc(guardianAudit.last_action||'—')+'</div><div class="small">Reason: '+esc(guardianAudit.last_reason||'No Resource Guardian decisions recorded yet.')+'</div>'+
+ '</section><section class="rule-card"><h3>Workload Rest Breaks</h3><label class="rule-line"><span>Enable micro-breaks</span><input type="checkbox" data-rule="fatigue_micro_breaks.enabled" '+(fatigue.enabled!==false?'checked':'')+'></label>'+
+ '<label class="rule-line"><span>Active work minimum (minutes)</span><input type="number" min="45" max="75" data-rule="fatigue_micro_breaks.min_active_minutes" value="'+esc(fatigue.min_active_minutes||45)+'"></label>'+
+ '<label class="rule-line"><span>Active work maximum (minutes)</span><input type="number" min="45" max="75" data-rule="fatigue_micro_breaks.max_active_minutes" value="'+esc(fatigue.max_active_minutes||75)+'"></label>'+
+ '<label class="rule-line"><span>Break minimum (minutes)</span><input type="number" min="3" max="8" data-rule="fatigue_micro_breaks.min_rest_minutes" value="'+esc(fatigue.min_rest_minutes||3)+'"></label>'+
+ '<label class="rule-line"><span>Break maximum (minutes)</span><input type="number" min="3" max="8" data-rule="fatigue_micro_breaks.max_rest_minutes" value="'+esc(fatigue.max_rest_minutes||8)+'"></label></section>'+
+ '<section class="rule-card"><h3>Per-Nest Rotation Cap</h3><label class="rule-line"><span>Maximum account minutes</span><input type="number" min="15" max="45" data-rule="rotation_limits.max_minutes" value="'+esc(rotation.max_minutes||30)+'"></label>'+
+ '<label class="rule-line"><span>Smart Fast-Rotate</span><input type="checkbox" data-rule="rotation_limits.smart_fast_rotate" '+(rotation.smart_fast_rotate!==false?'checked':'')+'></label></section>'+
+ '<section class="rule-card"><h3>Pre-Sleep Bedtime Sweep</h3><label class="rule-line"><span>Final Gatherers + Shield Check</span><input type="checkbox" data-rule="pre_sleep_sweep.enabled" '+(bedtime.enabled!==false?'checked':'')+'></label>'+
+ '<label class="rule-line"><span>Minutes before sleep</span><input type="number" min="1" max="30" data-rule="pre_sleep_sweep.lead_minutes" value="'+esc(bedtime.lead_minutes||5)+'"></label><small>Only enabled, due routines are queued; existing occupied-tile and no-spend guards still apply.</small></section>'+
+ '<section class="rule-card"><h3>Action Pacing</h3><label class="rule-line"><span>Minimum seconds</span><input type="number" min=".1" max="10" step=".1" data-rule="action_pacing.min_seconds" value="'+esc(pacing.min_seconds||.5)+'"></label>'+
+ '<label class="rule-line"><span>Maximum seconds</span><input type="number" min=".1" max="20" step=".1" data-rule="action_pacing.max_seconds" value="'+esc(pacing.max_seconds||1.5)+'"></label></section>';
+ byId('executionRules').oninput=function(event){const control=event.target.closest('[data-rule][type="range"]');if(!control)return;const output=byId('executionRules').querySelector('[data-rule-value="'+control.dataset.rule+'"]');if(output)output.textContent=control.value;};
+}
+function collectProfile(){
+ if(!profile)return null;
+ const routines=profile.routines.map(function(item){
+  const card=byId('routineList').querySelector('[data-routine-card="'+CSS.escape(item.routine_key)+'"]');
+  const enabled=card.querySelector('[data-enabled]').checked;
+  const cooldown=Number(card.querySelector('[data-cooldown]').value);
+  const options=Object.assign({},item.sub_options||{});
+  card.querySelectorAll('[data-option]').forEach(function(control){
+   const key=control.dataset.option;let value;
+   if(control.type==='checkbox')value=control.checked;
+   else if(control.dataset.optionList==='true')value=control.value.split('>').map(function(item){return item.trim()}).filter(Boolean);
+   else if(control.multiple)value=Array.from(control.selectedOptions).map(function(option){return option.value});
+   else if(control.type==='number'||(control.tagName==='SELECT'&&numericSelectOptions.has(key)))value=Number(control.value);
+   else value=control.value;
+   options[key]=value;
+  });
+  return {routine_key:item.routine_key,enabled:enabled,cooldown_hours:cooldown,sub_options:options};
+ });
+ const rules=JSON.parse(JSON.stringify(profile.execution_rules||{}));
+ byId('executionRules').querySelectorAll('[data-rule]').forEach(function(control){
+  const path=control.dataset.rule.split('.');
+  let target=rules;
+  for(let i=0;i<path.length-1;i++){target[path[i]]=target[path[i]]||{};target=target[path[i]]}
+  target[path[path.length-1]]=control.type==='checkbox'?control.checked:((control.type==='number'||control.type==='range')?Number(control.value):control.value);
+ });
+ return {routines:routines,routine_order:(profile.routine_order||[]).slice(),execution_rules:rules};
+}
+function formatLedgerAmount(value){
+ if(value===null||value===undefined||value==='')return '—';
+ const number=Number(value);return Number.isFinite(number)?number.toLocaleString():'—';
+}
+function renderFarmLedger(data){
+ const rows=(data&&data.entries)||[];
+ byId('ledgerCount').textContent=rows.length+' NESTS';
+ byId('farmLedgerRows').innerHTML=rows.length?rows.map(function(item){
+  const capturedAt=item.captured_at?Date.parse(item.captured_at):NaN;
+  const readingAge=Number.isFinite(capturedAt)?Math.max(0,(Date.now()-capturedAt)/1000):0;
+  const shieldRemaining=item.shield_seconds===null||item.shield_seconds===undefined?null:Math.max(0,Number(item.shield_seconds)-readingAge);
+  const shield=shieldRemaining===null?'—':formatDuration(shieldRemaining);
+  const shieldClass=shieldRemaining===null?'':(shieldRemaining<900?'shield-critical':shieldRemaining<7200?'shield-warn':'');
+  const quest=item.daily_quest_points===null||item.daily_quest_points===undefined?'—':Number(item.daily_quest_points)+' / '+Number(item.daily_quest_total||150);
+  const questDone=Number(item.daily_quest_points||0)>=Number(item.daily_quest_total||150);
+  const name=item.account_label||item.instance_name||item.instance_id;
+  const last=item.last_run_at||item.captured_at;
+  let deep={},speeds={};try{deep=JSON.parse(item.deep_resources_json||'{}')}catch(e){}try{speeds=JSON.parse(item.speed_seconds_json||'{}')}catch(e){}
+  const resourceSummary=['food','leaf','water','fungus','stamina','ap'].map(function(key){const v=deep[key]||{};return key.toUpperCase()+': '+formatLedgerAmount(v.item_quantity)+' / '+formatLedgerAmount(v.total_resources)+' / '+formatLedgerAmount(v.total_resource_box)}).join('<br>');
+  const speedSummary=Object.keys(speeds).map(function(key){return esc(key)+': '+(speeds[key]===null?'—':esc(formatDuration(speeds[key])))}).join('<br>')||'—';
+  return '<tr><td><strong>'+esc(name)+'</strong><br><span class="small">'+esc(item.instance_name||'')+'</span></td>'+
+   '<td>'+formatLedgerAmount(item.food)+'</td><td>'+formatLedgerAmount(item.leaf)+'</td><td>'+formatLedgerAmount(item.water)+'</td><td>'+formatLedgerAmount(item.fungus)+'</td><td>'+formatLedgerAmount(item.diamonds)+'</td>'+
+   '<td class="'+shieldClass+'">'+esc(shield)+'</td><td class="'+(questDone?'gold':'')+'">'+esc(quest)+(questDone?' ✓':'')+'</td><td>'+esc(last?new Date(last).toLocaleString():'—')+'</td><td class="small">'+resourceSummary+'</td><td class="small">'+speedSummary+'</td><td><button class="deep-tally-scan" data-instance-id="'+esc(item.instance_id)+'">Deep Scan</button></td></tr>';
+ }).join(''):'<tr><td colspan="12" style="text-align:center;color:var(--muted)">No ledger readings have been captured yet. A nest must complete an OCR screen inspection first.</td></tr>';
+}
+async function runDeepTallyScan(instanceId,button){
+ if(!instanceId)return;if(button)button.disabled=true;
+ try{await api('/api/routines/deep_tally_scan/run-now',{method:'POST',body:JSON.stringify({instance_id:instanceId})});byId('ledgerStatus').textContent='Deep Tally Scan queued for '+instanceId+'.';toast('Deep Tally Scan started.');}
+ catch(error){toast(error.message);byId('ledgerStatus').textContent='Deep Tally Scan blocked: '+error.message;}
+ finally{if(button)button.disabled=false;}
+}
+byId('farmLedgerRows').addEventListener('click',function(event){const button=event.target.closest('.deep-tally-scan');if(button)runDeepTallyScan(button.dataset.instanceId,button);});
+async function refreshFarmLedger(){
+ if(ledgerBusy||!token||document.hidden)return;
+ ledgerBusy=true;
+ try{
+  const result=await api('/api/farm-ledger');
+  renderFarmLedger(result);
+  byId('ledgerStatus').textContent='Local SQLite • '+(result.count||0)+' nest ledger(s) • updated '+new Date().toLocaleTimeString();
+ }catch(error){byId('ledgerStatus').textContent='Ledger unavailable: '+error.message}
+ finally{ledgerBusy=false}
+}
+async function exportFarmLedgerCsv(){
+ const button=byId('exportFarmLedger');button.disabled=true;
+ try{
+  const response=await fetch('/api/farm-ledger/export',{headers:{'Authorization':'Bearer '+token}});
+  if(!response.ok){const body=await response.json().catch(function(){return {}});throw new Error(body.detail||'CSV export failed.')}
+  const blob=await response.blob(),url=URL.createObjectURL(blob),link=document.createElement('a');
+  link.href=url;link.download='monkeybot-farm-ledger.csv';document.body.appendChild(link);link.click();link.remove();URL.revokeObjectURL(url);
+  toast('Farm Ledger CSV exported.');
+ }catch(error){toast(error.message)}
+ finally{button.disabled=false}
+}
+async function syncFarmLedgerToSwarmHub(){
+ const button=byId('syncFarmLedger');button.disabled=true;
+ try{
+  const result=await api('/api/farm-ledger/sync',{method:'POST',body:JSON.stringify({})});
+  if(!result.synced){toast(result.reason||'Swarm Hub sync is not configured.');byId('ledgerStatus').textContent=result.reason||'Swarm Hub sync is not configured.';return}
+  toast('Farm Ledger synchronized to Swarm Hub • '+result.entry_count+' nest(s).');
+  byId('ledgerStatus').textContent='Swarm Hub sync complete • '+result.entry_count+' nest(s).';
+ }catch(error){toast(error.message)}
+ finally{button.disabled=false}
+}
+async function refreshFarmPresets(){
+ try{
+  const data=await api('/api/routines/presets'),select=byId('farmPresetSelect'),selected=select.value;
+  const items=(data.built_in||[]).concat(data.custom||[]);
+  select.innerHTML='<option value="">Select a Farm Command preset</option>'+items.map(function(item){
+   return '<option value="'+esc(item.preset_id)+'">'+esc(item.label)+(item.custom?' • CUSTOM':'')+'</option>';
+  }).join('');
+  if(items.some(function(item){return item.preset_id===selected}))select.value=selected;
+ }catch(error){byId('profileStatus').textContent='Preset list unavailable: '+error.message}
+}
+async function applyFarmPreset(){
+ if(!profile||!selectedInstanceId){toast('Select a slot and load its Matrix before applying a preset.');return}
+ const presetId=byId('farmPresetSelect').value;if(!presetId){toast('Choose a preset first.');return}
+ const presetLabel=byId('farmPresetSelect').selectedOptions[0].textContent;
+ if(!await confirmAction('Apply "'+presetLabel+'" to '+(profile.nest_label||'the selected nest')+'? This replaces its routine toggles, priority order, and Script Rules & Sleep settings.'))return;
+ const button=byId('applyFarmPreset');button.disabled=true;farmPresetBusy=true;
+ try{
+  profile=await api('/api/routines/presets/apply',{method:'POST',body:JSON.stringify({instance_id:selectedInstanceId,preset_id:presetId})});
+  renderRoutines();renderExecutionRules();
+  byId('profileStatus').textContent='Preset applied '+new Date().toLocaleTimeString();
+  toast(presetLabel+' applied and saved for '+profile.nest_label+'.');
+ }catch(error){toast('Preset apply failed: '+error.message)}
+ finally{button.disabled=false;farmPresetBusy=false}
+}
+async function saveCustomFarmPreset(){
+ if(!profile){toast('Load a Matrix profile before saving a custom preset.');return}
+ const label=await showGlassDialog({title:'Save Farm Command Preset',message:'Give this custom routine preset a name.',input:true,placeholder:'Preset name',confirmLabel:'Save preset'});if(!label)return;
+ const payload=collectProfile();
+ try{
+  const result=await api('/api/routines/presets',{method:'POST',body:JSON.stringify({label:label.trim(),routines:payload.routines,routine_order:payload.routine_order,execution_rules:payload.execution_rules})});
+  await refreshFarmPresets();byId('farmPresetSelect').value=result.preset_id;
+  toast('Custom preset saved: '+result.label+'.');
+ }catch(error){toast('Custom preset save failed: '+error.message)}
+}
+async function cloneSettingsToSelectedNests(){
+ if(!selectedInstanceId){toast('Select a source LDPlayer slot first.');return}
+ const button=byId('cloneSettingsSelected');button.disabled=true;
+ try{
+  if(selectedCharacterId){
+   const sourceId='character:'+selectedCharacterId;
+   const targets=Array.from(characterCloneSelection).filter(function(id){return id!==sourceId});
+   if(targets.length){
+    const character=(characterRosterByInstance[selectedInstanceId]||[]).find(function(item){return item.id===selectedCharacterId});
+    const names=targets.map(function(id){
+     const raw=id.slice('character:'.length);
+     const lists=Object.values(characterRosterByInstance);
+     for(let i=0;i<lists.length;i++){
+      const found=lists[i].find(function(item){return item.id===raw});
+      if(found)return found.character_name+' • '+found.game_state;
+     }
+     return raw;
+    });
+    const summary='Clone '+(character?character.character_name+' • '+character.game_state:'source character')+
+     ' settings to '+targets.length+' selected character profile(s)?\\n\\n'+names.join('\\n')+
+     '\\n\\nRoutine profiles, cooldowns, priority order, barracks options and Script Rules & Sleep will be copied.';
+    if(!await confirmAction(summary))return;
+    const result=await api('/api/routines/clone',{method:'POST',body:JSON.stringify({
+     source_instance_id:selectedInstanceId,source_nest_id:sourceId,target_nest_ids:targets,confirmed:true
+    })});
+    toast('Cloned '+result.routine_count+' routine profiles to '+result.target_count+' character(s).');
+    byId('profileStatus').textContent='Cloned character settings to '+result.target_count+' selected profiles.';
+    return;
+   }
+  }
+  const targets=Array.from(rotationSelection).filter(function(id){
+   const item=instances.find(function(row){return row.id===id});
+   return item&&item.emulator_engine==='LDPlayer'&&id!==selectedInstanceId;
+  });
+  if(!targets.length){toast('Select destination characters with Clone, or check destination LDPlayer slots.');return}
+  const source=instances.find(function(item){return item.id===selectedInstanceId});
+  const names=targets.map(function(id){const item=instances.find(function(row){return row.id===id});return item?item.name:id});
+  const summary='Clone '+(profile&&profile.nest_label||source&&source.name||'source slot')+' settings to '+targets.length+' selected nest(s)?\\n\\n'+names.join('\\n')+'\\n\\nAll routine profiles, cooldowns, priority order, barracks settings and effective Script Rules & Sleep will be copied.';
+  if(!await confirmAction(summary))return;
+  const result=await api('/api/routines/clone',{method:'POST',body:JSON.stringify({source_instance_id:selectedInstanceId,target_instance_ids:targets,confirmed:true})});
+  toast('Cloned '+result.routine_count+' routine profiles to '+result.target_count+' nest(s).');
+  byId('profileStatus').textContent='Cloned settings to '+result.target_count+' nests.';
+ }catch(error){toast('Clone failed: '+error.message)}
+ finally{button.disabled=false}
+}
+
+async function saveGlobalExecutionRules(){
+ if(!profile){toast('Load a routine profile before saving global rules.');return}
+ const payload=collectProfile();
+ try{const result=await api('/api/rules/execution-defaults',{method:'PUT',body:JSON.stringify({execution_rules:payload.execution_rules})});profile.execution_rules=result.execution_rules;byId('profileStatus').textContent='Global rules saved '+new Date().toLocaleTimeString();toast('Script Rules & Sleep saved as global defaults for profiles without local overrides.')}
+ catch(error){toast('Global rules save failed: '+error.message)}
+}
+async function saveGlobalRoutineOrder(){
+ if(!profile||!profile.routine_order){toast('Load a routine profile before setting global defaults.');return}
+ try{const result=await api('/api/routines/order-defaults',{method:'PUT',body:JSON.stringify({routine_order:profile.routine_order})});profile.routine_order=result.routine_order;byId('profileStatus').textContent='Global order saved '+new Date().toLocaleTimeString();toast('This priority order is now the default for profiles without a custom order.')}
+ catch(error){toast('Global default save failed: '+error.message)}
+}
+async function saveProfile(){
+ if(!selectedNestId||!profile){toast('Select a fleet slot before saving routine settings.');return}
+ const payload=collectProfile();
+ try{profile=await api(profileEndpoint(),{method:'PUT',body:JSON.stringify(payload)});renderRoutines();renderExecutionRules();byId('profileStatus').textContent='Saved '+new Date().toLocaleTimeString();toast('Routine matrix and script rules saved for '+profile.nest_label+'.')}
+ catch(error){toast('Save failed: '+error.message)}
+}
+async function linkNest(){
+ const id=byId('nestSelect').value;if(!selectedInstanceId||!id){toast('Select a fleet slot and a nest account first.');return}
+ try{await api('/api/assignments',{method:'POST',body:JSON.stringify({instance_id:selectedInstanceId,account_id:id})});await refreshFleet();toast('Nest account linked to the selected emulator.')}
+ catch(error){toast(error.message)}
+}
+async function pollForRunning(id,timeoutMs){
+ const deadline=Date.now()+timeoutMs;
+ while(Date.now()<deadline){
+  const rows=await api('/api/instances');const match=rows.find(function(item){return item.id===id});
+  if(match&&isRunning(match))return match;
+  await sleep(2500);
+ }
+ throw new Error('Emulator is still booting. Refresh the fleet and retry Queue Enabled when it reports RUNNING.');
+}
+async function launchAndRun(id){
+ selectedInstanceId=id;renderFleet();renderNestControls();renderScreenSelect();
+ const item=instances.find(function(row){return row.id===id});
+ if(!item)return;
+ toast('Launching '+item.name+' and opening Ant Legion...');
+ const result=await api('/api/instances/'+encodeURIComponent(id)+'/launch',{method:'POST'});
+ toast(result.message||'Launch requested. Waiting for emulator readiness...');
+ await pollForRunning(id,210000);
+ await refreshFleet();await refreshScreen();
+ const current=instances.find(function(row){return row.id===id})||item;
+ if(current.emulator_engine!=='LDPlayer'||['disabled','not_attached','unknown'].includes(String(current.adb_status||''))){
+  const note=current.adb_message||'Direct routine automation remains available for LDPlayer slots only.';
+  byId('queueNotice').textContent=note;
+  byId('queueSummary').textContent='Emulator launched • routine automation not started for this provider.';
+  toast('Ant Legion is open. '+note);
+  return;
+ }
+ try{
+  const queue=await api('/api/instances/'+encodeURIComponent(id)+'/start-bot',{method:'POST'});
+  byId('queueNotice').textContent=queue.message||('Queued '+queue.queued_count+' routine(s).');
+  if(queue.character_rotation){
+   byId('queueSummary').textContent='Ordered character rotation • '+queue.character_count+' selected character(s) • top-to-bottom execution.';
+   await refreshRotationStatus();
+   toast('Ant Legion is open. Ordered character rotation started for '+queue.character_count+' character(s).');
+   return;
+  }
+  byId('queueSummary').textContent=queue.queued_count+' due routine(s) queued. '+(queue.execution_started?'Direct Windows ADB runtime is active.':'External-agent queue mode is active.');
+  toast(queue.execution_started?'Ant Legion is open. Direct ADB runtime started.':'Ant Legion is open. '+queue.queued_count+' routine(s) queued.');
+ }catch(error){
+  byId('queueNotice').textContent='Emulator is running, but the routine queue was not started: '+error.message;
+  toast('Ant Legion launched. Queue remains paused: '+error.message);
+ }
+}
+async function stopInstance(id){
+ try{
+  const result=await api('/api/instances/'+encodeURIComponent(id)+'/stop',{method:'POST'});
+  toast(result.rotation_queue_stopped
+   ?'LDPlayer stopped. The shared rotation queue was also stopped, including its other selected slots.'
+   :(result.message||'Emulator stopped.'));
+  await refreshFleet();await refreshScreen();await refreshRotationStatus();
+ }catch(error){toast('Stop failed: '+error.message)}
+}
+async function queueSelected(){
+ if(!selectedInstanceId){toast('Select a fleet slot first.');return}
+ if(!supportsDirectAutomation(currentInstance())){toast('Routine automation is currently supported for LDPlayer slots only.');return}
+ try{const result=await api('/api/instances/'+encodeURIComponent(selectedInstanceId)+'/start-bot',{method:'POST'});byId('queueSummary').textContent=result.queued_count+' routine(s) queued for '+result.instance_name+'. '+(result.execution_started?'Direct Windows ADB executor active.':'External agent mode.');byId('queueNotice').textContent=result.message;toast(result.message)}
+ catch(error){byId('queueNotice').textContent='Queue blocked: '+error.message;toast(error.message)}
+}
+async function startRotation(){
+ const ids=Array.from(rotationSelection).filter(function(id){
+  const item=instances.find(function(row){return row.id===id});
+  return item&&item.emulator_engine==='LDPlayer';
+ });
+ const max=Number(byId('maxConcurrentSlots').value);
+ if(!ids.length){toast('Check one or more LDPlayer instances before starting rotation.');return}
+ if(!Number.isSafeInteger(max)||max<1){toast('Requested concurrency must be a positive whole number. The host will admit only what its current resources support.');return}
+ try{rotationStatus=await api('/api/rotation/start',{method:'POST',body:JSON.stringify({instance_ids:ids,max_concurrent_slots:max})});await refreshRotationStatus();toast('Rotation queue started for '+ids.length+' LDPlayer slot(s).')}
+ catch(error){toast('Rotation could not start: '+error.message)}
+}
+async function toggleRotationPause(){
+ if(!rotationStatus.active){toast('No rotation queue is active.');return}
+ try{rotationStatus=await api('/api/rotation/pause',{method:'POST',body:JSON.stringify({paused:!rotationStatus.paused})});await refreshRotationStatus();toast(rotationStatus.paused?'Rotation paused safely.':'Rotation resumed.')}
+ catch(error){toast(error.message)}
+}
+async function stopRotation(){
+ try{rotationStatus=await api('/api/rotation/stop',{method:'POST'});await refreshRotationStatus();toast('Rotation stop requested; active slots are closing.')}
+ catch(error){toast(error.message)}
+}
+
+let teachModeEnabled=false;
+let teachPoint=null;
+let visionXrayEnabled=false;
+let visionXrayBusy=false;
+let visionXrayTimer=null;
+let lastVisionXraySignature='';
+const VISION_XRAY_COLORS={safe:'#22c55e',landmark:'#f5c542',blocked:'#ef4444',unverified:'#94a3b8'};
+function setVisionXray(enabled){
+ visionXrayEnabled=!!enabled;
+ const button=byId('visionXrayToggle');
+ button.textContent='VISION X-RAY: '+(visionXrayEnabled?'ON':'OFF');
+ button.setAttribute('aria-pressed',String(visionXrayEnabled));
+ button.classList.toggle('goldtag',visionXrayEnabled);
+ byId('screenFrame').classList.toggle('xray-on',visionXrayEnabled);
+ if(!visionXrayEnabled){
+  const layer=byId('screenFrame').querySelector('.vision-xray-layer');
+  if(layer)layer.replaceChildren();
+  lastVisionXraySignature='';
+ }else{
+  refreshVisionXray();
+ }
+}
+function ensureScreenImageFrame(image){
+ const frame=byId('screenFrame');
+ let inner=frame.querySelector('.screen-image-frame');
+ if(!inner){inner=document.createElement('div');inner.className='screen-image-frame';frame.appendChild(inner)}
+ if(image&&image.parentElement!==inner)inner.appendChild(image);
+ return inner;
+}
+function renderVisionXray(data){
+ const frame=byId('screenFrame');
+ const image=frame.querySelector('img');
+ const inner=ensureScreenImageFrame(image);
+ let svg=inner.querySelector('.vision-xray-layer');
+ if(!svg){
+  svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  svg.setAttribute('class','vision-xray-layer');
+  svg.setAttribute('aria-hidden','true');
+  inner.appendChild(svg);
+ }
+ const width=Math.max(1,Number(data.width)||1),height=Math.max(1,Number(data.height)||1);
+ svg.setAttribute('viewBox','0 0 '+width+' '+height);
+ svg.setAttribute('preserveAspectRatio','xMidYMid meet');
+ svg.replaceChildren();
+ (Array.isArray(data.boxes)?data.boxes:[]).forEach(function(item){
+  const x=Number(item.left)||0,y=Number(item.top)||0,w=Math.max(1,Number(item.width)||1),h=Math.max(1,Number(item.height)||1);
+  const kind=VISION_XRAY_COLORS[item.kind]?item.kind:'unverified',color=VISION_XRAY_COLORS[kind];
+  const rect=document.createElementNS('http://www.w3.org/2000/svg','rect');
+  rect.setAttribute('x',String(x));rect.setAttribute('y',String(y));rect.setAttribute('width',String(w));rect.setAttribute('height',String(h));
+  rect.setAttribute('rx','3');rect.setAttribute('stroke',color);rect.setAttribute('stroke-width',kind==='blocked'?'2.5':'2');
+  rect.setAttribute('fill',color);rect.setAttribute('fill-opacity',kind==='blocked'?'0.16':'0.09');
+  const title=document.createElementNS('http://www.w3.org/2000/svg','title');
+  title.textContent=String(item.label||'')+' • '+Number(item.confidence||0).toFixed(1)+'% • '+kind;
+  rect.appendChild(title);svg.appendChild(rect);
+  const text=document.createElementNS('http://www.w3.org/2000/svg','text');
+  text.setAttribute('class','vision-xray-label');text.setAttribute('x',String(x));text.setAttribute('y',String(Math.max(12,y-4)));
+  text.textContent=String(item.label||'').slice(0,34)+' '+Number(item.confidence||0).toFixed(0)+'%';
+  svg.appendChild(text);
+ });
+ byId('visionV3Screen').dataset.v4Scene=String(data.scene||'unknown');
+ byId('visionV3Screen').title='Vision 7.0 semantic scene: '+String(data.scene||'unknown')+' ('+Number(data.scene_confidence||0)*100+'%)';
+ byId('screenState').dataset.visionXray=String(data.scene||'unknown');
+}
+async function refreshVisionXray(){
+ if(!visionXrayEnabled||!token||visionXrayBusy||document.hidden)return;
+ const instanceId=byId('screenInstance').value||selectedInstanceId;
+ if(!instanceId){const layer=byId('screenFrame').querySelector('.vision-xray-layer');if(layer)layer.replaceChildren();return}
+ visionXrayBusy=true;
+ try{
+  const response=await fetch('/api/vision-intelligence-v4/xray?instance_id='+encodeURIComponent(instanceId),{
+   headers:{'Authorization':'Bearer '+token},cache:'no-store'
+  });
+  if(!response.ok)throw new Error('Vision X-Ray returned '+response.status);
+  const data=await response.json();
+  if(visionXrayEnabled)renderVisionXray(data);
+ }catch(error){
+  byId('screenState').title='Vision X-Ray unavailable: '+error.message;
+ }finally{visionXrayBusy=false}
+}
+const TEACH_ACTION_SUGGESTIONS=["Transport","Foster 1x","Queen's Cavern","Clear Cave","Collect Larvae","Heal","Help","March","Claim"];
+function closeTeachPrompt(){
+ const prompt=byId('teachPrompt');
+ if(prompt)prompt.remove();
+ teachPoint=null;
+}
+function setTeachMode(enabled){
+ teachModeEnabled=!!enabled;
+ const button=byId('teachModeToggle');
+ button.textContent='TEACH MODE: '+(teachModeEnabled?'ON':'OFF');
+ button.setAttribute('aria-pressed',String(teachModeEnabled));
+ byId('screenFrame').classList.toggle('teach-mode',teachModeEnabled);
+ if(!teachModeEnabled)closeTeachPrompt();
+}
+function openTeachPrompt(event,image){
+ const rect=image.getBoundingClientRect();
+ if(!rect.width||!rect.height)return;
+ const xPct=Math.max(0,Math.min(1,(event.clientX-rect.left)/rect.width));
+ const yPct=Math.max(0,Math.min(1,(event.clientY-rect.top)/rect.height));
+ closeTeachPrompt();
+ teachPoint={instance_id:byId('screenInstance').value||selectedInstanceId,x_pct:xPct,y_pct:yPct};
+ if(!teachPoint.instance_id){teachPoint=null;toast('Select a running LDPlayer slot before teaching a button.');return}
+ const prompt=document.createElement('div');
+ prompt.id='teachPrompt';prompt.className='teach-prompt';prompt.setAttribute('role','dialog');
+ prompt.innerHTML='<div class="teach-prompt-head"><strong>Teach this screen point</strong><small>'+Math.round(xPct*10000)/100+'% • '+Math.round(yPct*10000)/100+'%</small></div>'+
+  '<input id="teachActionName" maxlength="60" placeholder="Action / Button Name" autocomplete="off">'+
+  '<div class="teach-suggestions">'+TEACH_ACTION_SUGGESTIONS.map(function(label){return '<button type="button" class="ghost" data-teach-pick="'+esc(label)+'">'+esc(label)+'</button>'}).join('')+'</div>'+
+  '<div class="teach-prompt-actions"><button type="button" class="ghost" data-teach-cancel>Cancel</button><button type="button" class="primary" data-teach-save>Save Template</button></div>';
+ byId('screenFrame').appendChild(prompt);
+ const input=byId('teachActionName');input.focus();
+ input.addEventListener('keydown',function(keyEvent){if(keyEvent.key==='Enter'){keyEvent.preventDefault();saveTeachAction()}});
+}
+async function saveTeachAction(){
+ const input=byId('teachActionName'),point=teachPoint;
+ const label=input?input.value.trim():'';
+ if(!point||!label){toast('Enter an Action / Button Name first.');return}
+ const save=byId('teachPrompt').querySelector('[data-teach-save]');
+ save.disabled=true;save.textContent='Saving…';
+ try{
+  const result=await api('/api/ui-brain/teach',{method:'POST',body:JSON.stringify({
+   instance_id:point.instance_id,label:label,x_pct:point.x_pct,y_pct:point.y_pct
+  })});
+  closeTeachPrompt();
+  byId('brainStatus').textContent='Taught '+label+' • '+result.template_size.join('×')+' template • screen node '+result.action.node_id;
+  toast('Saved '+label+' to UI Brain and Harvest Library.');
+  await refreshGallery();
+ }catch(error){
+  if(save){save.disabled=false;save.textContent='Save Template'}
+  toast('Teach Mode save failed: '+error.message);
+ }
+}
+
+let recordingRoutineId='';
+let recordingActive=false;
+let recordingSteps=0;
+function setRecordingActive(active){
+ recordingActive=!!active;
+ byId('recordRoutineButton').disabled=recordingActive;
+ byId('stopSaveRoutineButton').disabled=!recordingActive;
+ byId('recordRoutineButton').textContent=recordingActive?'RECORDING…':'Record Routine';
+ byId('recordingStatus').textContent=recordingActive
+  ? 'Recording '+recordingRoutineId+' • click each target on the live X-Ray preview.'
+  : (recordingRoutineId?'Ready to record '+recordingRoutineId+'.':'Choose a routine slot using its Record button.');
+}
+byId('recordRoutineButton').addEventListener('click',function(){
+ if(!recordingRoutineId){toast('Choose a routine slot first using its Record button.');return}
+ if(!byId('screenInstance').value){toast('Select a running emulator first.');return}
+ recordingSteps=0;setRecordingActive(true);
+});
+byId('stopSaveRoutineButton').addEventListener('click',function(){
+ if(!recordingActive)return;
+ setRecordingActive(false);
+ byId('recordingStatus').textContent='Saved '+recordingSteps+' visual steps for '+recordingRoutineId+'.';
+ toast('Recording saved: '+recordingSteps+' steps.');
+});
+byId('screenFrame').addEventListener('click',async function(event){
+ if(!recordingActive)return;
+ const image=event.target.closest('img');
+ if(!image||!image.naturalWidth||!image.naturalHeight)return;
+ const rect=image.getBoundingClientRect();
+ const x=Math.max(0,Math.min(image.naturalWidth-1,Math.round((event.clientX-rect.left)*image.naturalWidth/rect.width)));
+ const y=Math.max(0,Math.min(image.naturalHeight-1,Math.round((event.clientY-rect.top)*image.naturalHeight/rect.height)));
+ const instanceId=byId('screenInstance').value||selectedInstanceId;
+ try{
+  const result=await api('/api/routines/'+encodeURIComponent(recordingRoutineId)+'/recording',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({instance_id:instanceId,x:x,y:y,wait_ms:900})});
+  recordingSteps=Number(result.step_count||recordingSteps+1);
+  byId('recordingStatus').textContent='Recorded step '+recordingSteps+' • tap the next target or Stop & Save.';
+ }catch(error){
+  byId('recordingStatus').textContent='Step rejected: '+error.message;
+  toast('Recording step blocked: '+error.message);
+ }
+});
+async function refreshScreen(){
+ if(document.hidden)return;
+ const id=byId('screenInstance').value||selectedInstanceId;const item=instances.find(function(row){return row.id===id});
+ if(!id||!item||!supportsDirectAutomation(item)||!isRunning(item)||screenBusy){
+  if(!item||!supportsDirectAutomation(item)||!isRunning(item)){
+   byId('screenState').textContent='SCREEN STANDBY';
+   byId('screenFrame').innerHTML='<div class="screen-placeholder">'+(!item?'Launch a named LDPlayer instance to stream its live ADB screen.':(!supportsDirectAutomation(item)?'Live screen preview is currently supported for LDPlayer only.':'Launch a running LDPlayer instance to view its screen.'))+'</div>';
+  }
+  return;
+ }
+ screenBusy=true;
+ try{
+  const frame=await api('/api/instances/'+encodeURIComponent(id)+'/screen?mode=fast');
+  const frameSource='data:'+esc(frame.mime_type)+';base64,'+frame.frame_base64;
+  let mirror=byId('screenFrame').querySelector('img');
+  if(!mirror){mirror=document.createElement('img');mirror.alt='Live LDPlayer ADB screen'}
+  const imageFrame=ensureScreenImageFrame(mirror);
+  const placeholder=byId('screenFrame').querySelector('.screen-placeholder');if(placeholder)placeholder.remove();
+  byId('screenFrame').classList.add('has-live-frame');
+  if(mirror.src!==frameSource)mirror.src=frameSource;
+  imageFrame.style.aspectRatio=(Number(frame.width)>0&&Number(frame.height)>0)?String(frame.width)+' / '+String(frame.height):'';
+  byId('screenState').textContent='LIVE • '+esc(frame.screen_state||'running');
+  byId('screenTime').textContent=frame.captured_at?new Date(frame.captured_at).toLocaleTimeString():'—';
+  try{
+   const vision=await api('/api/vision-intelligence/live?instance_id='+encodeURIComponent(id));
+   const scene=String(vision.scene||vision.active_screen_state||'unknown').replace(/[_-]+/g,' ').trim();
+   byId('visionV3Screen').textContent=scene?scene.toUpperCase():'UNKNOWN';
+   const confidence=Number(vision.scene_confidence_pct??(Number(vision.scene_confidence||0)*100));
+   byId('visionV3Confidence').textContent=Number.isFinite(confidence)?confidence.toFixed(1)+'%':'—';
+   byId('visionV3Temporal').textContent=String(vision.temporal_state||'Stable');
+  }catch(visionError){byId('visionV3Screen').textContent='Unknown';byId('visionV3Confidence').textContent='—';byId('visionV3Temporal').textContent='Unavailable'}
+ }catch(error){byId('screenState').textContent='SCREEN ERROR';if(!byId('screenFrame').querySelector('img'))byId('screenFrame').innerHTML='<div class="screen-placeholder">'+esc(error.message)+'</div>'}
+ finally{screenBusy=false}
+}
+function updateAutoScrollButton(){
+ const button=byId('logAutoScrollToggle');
+ button.textContent=autoScrollEnabled?'AUTO-SCROLL ON':'AUTO-SCROLL OFF';
+ button.classList.toggle('goldtag',autoScrollEnabled);
+ button.setAttribute('aria-pressed',String(autoScrollEnabled));
+}
+function logEntryKey(item){
+ const id=Number(item.id);
+ return Number.isFinite(id)&&id>0?'id:'+id:'fallback:'+String(item.timestamp||'')+'|'+String(item.routine||'')+'|'+String(item.message||'');
+}
+function appendLogEntry(panel,item){
+ const row=document.createElement('div');row.className='log-line '+String(item.level||'INFO').toLowerCase();
+ const time=document.createElement('time');time.textContent=new Date(item.timestamp).toLocaleTimeString();
+ const level=document.createElement('b');level.textContent=String(item.level||'INFO');
+ const context=document.createElement('span');context.textContent=String(item.instance_name||'HOST')+' • '+String(item.routine||'');
+ const message=document.createElement('span');message.className='msg';message.textContent=String(item.message||'');
+ row.append(time,level,context,message);
+ if(['WARN','ERROR'].includes(String(item.level||'').toUpperCase())){
+  const copy=document.createElement('button');copy.type='button';copy.className='log-copy-report';copy.textContent='Copy Report';
+  copy.addEventListener('click',function(){copyExecutionLogReport(item,copy)});row.appendChild(copy);
+ }
+ panel.appendChild(row);renderedLogKeys.add(logEntryKey(item));
+ const numericId=Number(item.id);if(Number.isFinite(numericId))lastRenderedLogId=Math.max(lastRenderedLogId,numericId);
+ while(panel.children.length>100)panel.removeChild(panel.firstElementChild);
+}
+async function copyExecutionLogReport(item,button){
+ const original=button.textContent;button.disabled=true;button.textContent='Preparing…';
+ try{
+  let incident=null;
+  try{
+   const payload=await api('/api/vision-intelligence-v5/incidents?limit=50');
+   incident=(payload.incidents||[]).find(function(entry){
+    return String(entry.instance_id||'')===String(item.instance_id||'')
+     &&String(entry.routine||'')===String(item.routine||'');
+   })||null;
+  }catch(_error){}
+  const lines=[
+   'MONKEYBOT EXECUTION DIAGNOSTIC',
+   'Timestamp: '+String(item.timestamp||'Unknown'),
+   'Level: '+String(item.level||'WARN'),
+   'Routine: '+String(item.routine||'Unknown'),
+   'Instance: '+String(item.instance_name||item.instance_id||'HOST'),
+   'Message: '+String(item.message||''),
+   'Source: '+String(incident&&incident.source_file||'app/execution_logs.py')+' :: '+String(incident&&incident.source_function||'record_execution_log'),
+   'Expected Target: '+String(incident&&incident.expected_target||'Not recorded'),
+   'Detected Screen State: '+String(incident&&incident.detected_screen_state||'Not recorded'),
+   'Top OCR/Template Candidates: '+(incident&&incident.top_ocr_template_candidates||[]).map(function(x){return x.text+' ('+x.score+')'}).join('; '),
+   'Attempted Self-Corrections: '+(incident&&incident.attempted_self_corrections||[]).map(function(x){return x.method+': '+(x.success?'success':'failed')}).join('; '),
+   'Screenshot: '+String(incident&&incident.screenshot_filename||'Not available')
+  ];
+  await navigator.clipboard.writeText(lines.join('\n'));
+  button.textContent='Copied';setTimeout(function(){button.textContent=original;button.disabled=false},1400);
+ }catch(error){button.textContent='Copy failed';button.title=error.message;setTimeout(function(){button.textContent=original;button.disabled=false},1800)}
+}
+async function copyAIDiagnosticBundle(){
+ const button=byId('copyDiagnosticBundle'),original=button.textContent;
+ button.disabled=true;button.textContent='BUILDING BUNDLE…';
+ try{
+  const suffix=selectedInstanceId?'?instance_id='+encodeURIComponent(selectedInstanceId)+'&limit=150':'?limit=150';
+  const payload=await api('/api/diagnostics/bundle'+suffix);
+  await navigator.clipboard.writeText(JSON.stringify(payload,null,2));
+  button.textContent='BUNDLE COPIED';toast('AI diagnostic bundle copied to clipboard.');
+ }catch(error){button.textContent='COPY FAILED';button.title=error.message;toast(error.message)}
+ finally{setTimeout(function(){button.textContent=original;button.disabled=false},1800)}
+}
+byId('copyDiagnosticBundle').addEventListener('click',copyAIDiagnosticBundle);
+async function refreshLogs(){
+ if(logBusy||!token||document.hidden)return;logBusy=true;
+ try{
+  const filter=selectedInstanceId||'';
+  const suffix=filter?'?limit=100&instance_id='+encodeURIComponent(filter):'?limit=100';
+  const entries=await api('/api/logs'+suffix),panel=byId('logs');
+  const shouldAutoScroll=autoScrollEnabled;
+  if(logFilterInstanceId!==filter){
+   logFilterInstanceId=filter;lastRenderedLogId=0;renderedLogKeys.clear();panel.replaceChildren();
+   if(!entries.length){const empty=document.createElement('div');empty.className='empty';empty.textContent='No execution events yet.';panel.appendChild(empty)}
+   entries.slice().reverse().forEach(function(item){appendLogEntry(panel,item)});
+  }else{
+   entries.filter(function(item){const id=Number(item.id);return (Number.isFinite(id)&&id>lastRenderedLogId)||!renderedLogKeys.has(logEntryKey(item))}).slice().reverse().forEach(function(item){
+    if(renderedLogKeys.has(logEntryKey(item)))return;
+    const empty=panel.querySelector('.empty');if(empty)empty.remove();
+    appendLogEntry(panel,item);
+   });
+  }
+  byId('logState').textContent='LIVE • '+entries.length;
+  if(shouldAutoScroll&&autoScrollEnabled)panel.scrollTop=panel.scrollHeight;
+ }catch(error){byId('logState').textContent='LOG OFFLINE'}
+ finally{logBusy=false}
+}
+async function updateHarvesterStatus(){
+ const id=selectedInstanceId;if(document.hidden)return;
+ const item=currentInstance();
+ updateExploreStatus();
+ if(!id||!item||!supportsDirectAutomation(item)){
+  harvestActive=false;byId('harvestToggle').checked=false;byId('harvestToggle').disabled=true;
+  byId('harvestStatus').textContent='Auto-Capture & Learn is currently supported for LDPlayer slots only.';
+  return;
+ }
+ byId('harvestToggle').disabled=false;
+ try{
+  const status=await api('/api/harvester/status?instance_id='+encodeURIComponent(id));
+  harvestActive=!!status.active;byId('harvestToggle').checked=harvestActive;
+  byId('harvestCounts').textContent=(status.screens_harvested||0)+' screens • '+(status.buttons_harvested||0)+' button templates';
+  byId('harvestStatus').textContent=status.state==='paused'?'Paused • waiting for a RUNNING LDPlayer emulator.':(harvestActive?'Capturing changed screens every '+status.interval_seconds+' seconds.':(status.last_error||'Screens are harvested only when the image changes.'));
+  byId('ocrState').textContent=['available','ready'].includes(String(status.ocr_status||'').toLowerCase())?'TESSERACT READY':String(status.ocr_status||'OCR CHECK').replaceAll('_',' ').toUpperCase();
+ }catch(error){byId('harvestStatus').textContent=error.message}
+}
+async function toggleHarvest(enabled){
+ if(!selectedInstanceId){byId('harvestToggle').checked=false;toast('Select an instance before enabling Auto-Harvest.');return}
+ if(!supportsDirectAutomation(currentInstance())){byId('harvestToggle').checked=false;toast('Auto-Capture & Learn is currently supported for LDPlayer slots only.');return}
+ try{
+  if(enabled){
+   const status=await api('/api/harvester/start',{method:'POST',body:JSON.stringify({instance_id:selectedInstanceId,interval_seconds:2})});
+   harvestActive=true;byId('harvestStatus').textContent='Capturing changed screens every '+status.interval_seconds+' seconds.';toast('Auto-Capture & Learn started.');
+  }else{
+   await api('/api/harvester/'+encodeURIComponent(selectedInstanceId)+'/stop',{method:'POST'});harvestActive=false;toast('Auto-Capture & Learn stopped.');
+  }
+  await refreshGallery();await updateHarvesterStatus();
+ }catch(error){byId('harvestToggle').checked=false;harvestActive=false;byId('harvestStatus').textContent=error.message;toast(error.message)}
+}
+async function updateExploreStatus(){
+ const button=byId('exploreMenus');
+ const id=selectedInstanceId;
+ const item=currentInstance();
+ const supported=!!id&&supportsDirectAutomation(item)&&isRunning(item);
+ button.disabled=!supported||exploreBusy;
+ if(!supported){
+  byId('exploreStatus').textContent='Select a running LDPlayer slot. Exploration never uses guessed screen coordinates.';
+  return;
+ }
+ try{
+  const status=await api('/api/harvester/explore-status?instance_id='+encodeURIComponent(id));
+  const progress=(status.targets_visited||0)+'/'+(status.targets_total||41)+' visited • '+(status.targets_skipped||0)+' safely skipped';
+  if(status.active){
+   button.disabled=true;
+   byId('exploreStatus').textContent='Exploring '+(status.current_target||'Ant Legion')+' • '+progress;
+  }else if(status.state==='completed'){
+   button.disabled=false;
+   byId('exploreStatus').textContent='Completed • '+progress+' • '+(status.screens_saved||0)+' unique screens • '+(status.buttons_saved||0)+' unique buttons';
+  }else if(status.state==='error'){
+   button.disabled=false;
+   byId('exploreStatus').textContent='Stopped safely • '+(status.last_error||'ADB exploration failed.');
+  }else{
+   byId('exploreStatus').textContent='Ready • OCR-matched menu and building labels only; Diamond/Purchase controls are excluded.';
+  }
+ }catch(error){
+  byId('exploreStatus').textContent=error.message;
+ }
+}
+async function startAutoExplore(){
+ const item=currentInstance();
+ if(!selectedInstanceId||!supportsDirectAutomation(item)||!isRunning(item)){
+  toast('Select a running LDPlayer emulator before Auto-Explore.');return;
+ }
+ exploreBusy=true;byId('exploreMenus').disabled=true;
+ byId('exploreStatus').textContent='Starting OCR-guided menu and building exploration…';
+ try{
+  const status=await api('/api/instances/'+encodeURIComponent(selectedInstanceId)+'/explore',{method:'POST'});
+  toast(status.active?'Auto-Explore started.':'Auto-Explore request accepted.');
+  await updateExploreStatus();
+ }catch(error){
+  byId('exploreStatus').textContent=error.message;toast(error.message);
+ }finally{
+  exploreBusy=false;await updateExploreStatus();
+ }
+}
+async function cleanHarvestLibrary(){
+ const button=byId('cleanHarvestLibrary');
+ if(!await confirmAction('Clean duplicate screenshots, duplicate button crops, orphaned files, and enforce Harvest Library storage limits? Unique learned layouts are kept.'))return;
+ button.disabled=true;button.textContent='Cleaning…';
+ try{
+  const result=await api('/api/harvester/cleanup',{method:'POST'});
+  await refreshGallery();
+  toast('Harvest Library cleaned • '+result.duplicate_screens_removed+' duplicate screens • '+result.duplicate_buttons_removed+' duplicate buttons • '+result.orphan_files_removed+' orphaned files removed • '+result.screens_kept+' screens / '+result.buttons_kept+' buttons retained.');
+  byId('harvestDirectory').textContent='Local library: '+result.screens_kept+' unique screens • '+result.buttons_kept+' unique buttons • '+Math.round(result.bytes_after/1024/1024)+' MB';
+ }catch(error){toast(error.message)}
+ finally{button.disabled=false;button.textContent='Clean Duplicates / Reset Library'}
+}
+async function refreshGallery(){
+ if(galleryBusy||document.hidden)return;galleryBusy=true;
+ try{
+  const gallery=await api('/api/harvester/gallery?limit=24');
+  const screens=Array.isArray(gallery.screens)?gallery.screens:[];
+  const buttons=Array.isArray(gallery.buttons)?gallery.buttons:[];
+  byId('harvestDirectory').textContent='Local library: '+gallery.directory;
+  byId('ocrState').textContent=String(gallery.ocr_engine||'unknown').toLowerCase()==='ready'?'TESSERACT READY':String(gallery.ocr_engine||'unknown').replaceAll('_',' ').toUpperCase();
+  const screenCount=Number(gallery.screen_count===undefined||gallery.screen_count===null?screens.length:gallery.screen_count);
+  const buttonCount=Number(gallery.button_count===undefined||gallery.button_count===null?buttons.length:gallery.button_count);
+  byId('harvestCounts').textContent=screenCount+' screens • '+buttonCount+' button templates';
+  const gallerySignature=buildGallerySignature(gallery,screens,buttons);
+  if(gallerySignature!==lastGalleryRenderSignature){
+   const screenGallery=byId('screenGallery');
+   const buttonGallery=byId('buttonGallery');
+   const screenScrollTop=screenGallery.scrollTop;
+   const screenScrollLeft=screenGallery.scrollLeft;
+   const buttonScrollTop=buttonGallery.scrollTop;
+   const buttonScrollLeft=buttonGallery.scrollLeft;
+   const pageScroller=document.scrollingElement;
+   const pageScrollTop=pageScroller?pageScroller.scrollTop:window.scrollY;
+   if(!screens.length)screenGallery.innerHTML='<div class="empty">No changed screens harvested yet.</div>';
+   else screenGallery.innerHTML=screens.map(function(item){
+    const file=String(item.screen_file||'');
+    const instance=String(item.instance_id||'');
+    return '<div class="gallery-item" data-screen-file="'+esc(file)+'" data-instance-id="'+esc(instance)+'"><img alt="Harvested screen • click to inspect" data-inspect-screen="'+esc(file)+'" data-protected-image="'+esc('screens/'+file)+'"><div><strong>'+esc(instance)+'</strong><small>'+esc(new Date(item.captured_at).toLocaleTimeString())+' • '+item.button_count+' button(s)</small></div><div class="brain-card-actions"><button type="button" data-inspect-screen="'+esc(file)+'" class="ghost">Inspect Brain</button><button type="button" data-test-navigate="'+esc(file)+'" class="primary">Test Navigate Here</button></div></div>';
+   }).join('');
+   if(!buttons.length)buttonGallery.innerHTML='<span class="small">No OCR buttons saved yet. Ensure Tesseract OCR is installed.</span>';
+   else buttonGallery.innerHTML=buttons.map(function(item){return '<div class="button-template"><img alt="'+esc(item.label)+'" data-protected-image="'+esc('buttons/'+item.file)+'"><span>'+esc(item.label)+'</span></div>'}).join('');
+   screenGallery.scrollTop=screenScrollTop;screenGallery.scrollLeft=screenScrollLeft;
+   buttonGallery.scrollTop=buttonScrollTop;buttonGallery.scrollLeft=buttonScrollLeft;
+   if(pageScroller)pageScroller.scrollTop=pageScrollTop;
+   lastGalleryRenderSignature=gallerySignature;
+  }
+  const images=Array.from(document.querySelectorAll('#screenGallery [data-protected-image],#buttonGallery [data-protected-image]'));
+  for(const image of images){if(image.dataset.loaded==='1')continue;image.dataset.loaded='1';try{image.src=await protectedImage(image.dataset.protectedImage)}catch(error){image.alt='Image unavailable';delete image.dataset.loaded}}
+ }catch(error){byId('harvestDirectory').textContent='Library refresh unavailable: '+error.message}
+ finally{galleryBusy=false}
+}
+async function refreshVisionV3Hud(){
+ if(!token)return;
+ const instanceId=byId('screenInstance').value||selectedInstanceId;
+ if(!instanceId){
+  byId('visionV3Confidence').textContent='—';
+  byId('visionV3Screen').textContent='Unknown';
+  byId('visionV3Temporal').textContent='Stable';
+  byId('visionV3Action').textContent='None yet';
+  return;
+ }
+ try{
+  const response=await fetch('/api/vision-intelligence-v3/status?instance_id='+encodeURIComponent(instanceId),{
+   headers:{'Authorization':'Bearer '+token},cache:'no-store'
+  });
+  if(!response.ok)return;
+  const data=await response.json();
+  byId('visionV3Confidence').textContent=(Number(data.confidence_pct||0).toFixed(1))+'%';
+  byId('visionV3Screen').textContent=String(data.active_screen_state||'unknown').replaceAll('_',' ');
+  byId('visionV3Temporal').textContent=data.temporal_state||'Stable';
+  byId('visionV3Action').textContent=data.last_verified_action||'None yet';
+  byId('visionV3Hud').dataset.state=data.temporal_state||'Stable';
+ }catch(error){}
+}
+function startPolling(){
+ if(screenTimer)clearInterval(screenTimer);if(logTimer)clearInterval(logTimer);if(fleetTimer)clearInterval(fleetTimer);if(ledgerTimer)clearInterval(ledgerTimer);if(routineStatusTimer)clearInterval(routineStatusTimer);if(visionHudTimer)clearInterval(visionHudTimer);if(visionXrayTimer)clearInterval(visionXrayTimer);
+ screenTimer=setInterval(function(){refreshScreen()},400);
+ visionHudTimer=setInterval(refreshVisionV3Hud,1500);
+ visionXrayTimer=setInterval(refreshVisionXray,1500);
+ refreshVisionV3Hud();
+ logTimer=setInterval(function(){refreshLogs();updateHarvesterStatus()},2000);
+ routineStatusTimer=setInterval(function(){refreshRoutineStatuses()},2000);
+ fleetTimer=setInterval(function(){refreshFleet().catch(function(){});refreshFleetCommand();refreshEventIntelligence();refreshCommanderPlan();refreshRotationStatus()},6000);
+ galleryTimer=setInterval(function(){refreshGallery()},6000);
+ rotationTimer=setInterval(function(){refreshRotationStatus()},2000);
+ ledgerTimer=setInterval(function(){refreshFarmLedger()},10000);
+}
+function setCenterTab(tab){
+ centerTab=tab;document.querySelectorAll('[data-center-tab]').forEach(function(button){button.classList.toggle('active',button.dataset.centerTab===tab)});
+ byId('matrixPane').classList.toggle('hidden',tab!=='matrix');byId('rulesPane').classList.toggle('hidden',tab!=='rules');
+}
+document.querySelectorAll('[data-center-tab]').forEach(function(button){button.addEventListener('click',function(){setCenterTab(button.dataset.centerTab)})});
+byId('quickActionsButton').addEventListener('click',openQuickActions);
+byId('closeQuickActions').addEventListener('click',closeQuickActions);
+byId('quickActionsModal').addEventListener('click',function(event){if(event.target===byId('quickActionsModal'))closeQuickActions()});
+byId('quickActionsModal').addEventListener('click',function(event){const button=event.target.closest('[data-quick-action]');if(!button)return;const action=button.dataset.quickAction;if(action==='open-whats-new'){runQuickAction(action);return}if(action.startsWith('switch-')){runQuickAction(action);return}runQuickAction(action)});
+document.addEventListener('keydown',function(event){if((event.ctrlKey||event.metaKey)&&String(event.key).toLowerCase()==='k'){event.preventDefault();openQuickActions()}if(event.key==='Escape'&&byId('quickActionsModal').classList.contains('is-open'))closeQuickActions()});
+byId('ghostRuntimeButton').addEventListener('click',()=>runQuickAction('auto-setup-emulator'));
+byId('launchNestButton').addEventListener('click',()=>runQuickAction('open-multiplayer'));
+async function openRemoteRelayPanel(){
+ const modal=byId('remoteRelayModal');modal.classList.remove('hidden');modal.setAttribute('aria-hidden','false');
+ byId('remoteRelayConfigStatus').textContent='Loading local relay configuration…';
+ try{
+  const config=await api('/api/remote/config');
+  byId('remoteRelayEnabled').checked=!!config.enabled;
+  byId('remoteRelayUrl').value=config.relay_url||'';
+  byId('remoteRelayHostId').value=config.host_id||'monkeybot-desktop';
+  byId('remoteRelayHostToken').value='';byId('remoteRelayHostToken').type='password';byId('remoteRelayOperatorLogin').value='';byId('remoteRelayPasscode').value='';
+  byId('remoteRelayConfigStatus').textContent='Host token: '+(config.host_token_configured?'Configured':'Not configured')+' · Operator login: '+(config.operator_login_configured?'Configured':'Not configured')+'. Re-enter secrets to change them.';
+  const status=await api('/api/remote/status');
+  byId('remoteRelayConnectionState').textContent=status.agent_connected?'Connected · outbound WSS heartbeat active':'Not connected';
+ }catch(error){byId('remoteRelayConfigStatus').textContent=error.message||'Could not load local configuration.'}
+ byId('closeRemoteRelay').focus();
+}
+function closeRemoteRelayPanel(){byId('remoteRelayModal').classList.add('hidden');byId('remoteRelayModal').setAttribute('aria-hidden','true')}
+byId('remoteRelayButton').addEventListener('click',openRemoteRelayPanel);
+byId('closeRemoteRelay').addEventListener('click',closeRemoteRelayPanel);
+byId('closeRemoteRelayFooter').addEventListener('click',closeRemoteRelayPanel);
+byId('remoteRelayModal').addEventListener('click',function(event){if(event.target===byId('remoteRelayModal'))closeRemoteRelayPanel()});
+byId('generateRemoteHostToken').addEventListener('click',function(){
+ const bytes=new Uint8Array(32);crypto.getRandomValues(bytes);
+ byId('remoteRelayHostToken').value=Array.from(bytes).map(value=>value.toString(16).padStart(2,'0')).join('');
+ byId('remoteRelayHostToken').type='text';
+});
+byId('saveTestRemoteRelay').addEventListener('click',async function(){
+ const button=byId('saveTestRemoteRelay');button.disabled=true;button.textContent='Testing…';
+ byId('remoteRelayConfigStatus').textContent='Testing operator authentication and outbound WSS host handshake…';
+ try{
+  const result=await api('/api/remote/config',{method:'POST',body:JSON.stringify({
+   enabled:byId('remoteRelayEnabled').checked,relay_url:byId('remoteRelayUrl').value.trim(),
+   host_id:byId('remoteRelayHostId').value.trim(),host_token:byId('remoteRelayHostToken').value,
+   operator_login:byId('remoteRelayOperatorLogin').value,operator_passcode:byId('remoteRelayPasscode').value
+  })});
+  byId('remoteRelayConfigStatus').textContent='Saved. Operator authentication and host WSS handshake both passed. '+(result.secret_storage||'');
+  byId('remoteRelayConnectionState').textContent='Connection test passed · heartbeat agent reconnecting';
+  byId('remoteRelayHostToken').value='';byId('remoteRelayHostToken').type='password';byId('remoteRelayOperatorLogin').value='';byId('remoteRelayPasscode').value='';
+  toast('Remote Relay settings saved and handshake verified.');
+ }catch(error){byId('remoteRelayConfigStatus').textContent=error.message||'Remote Relay test failed.';byId('remoteRelayConnectionState').textContent='Not connected';}
+ finally{button.disabled=false;button.textContent='Save & Test Connection'}
+});
+byId('selfHealingButton').addEventListener('click',async()=>{
+ try{
+  const audit=await api('/api/self-healing/audit?limit=5');
+  const records=Array.isArray(audit.records)?audit.records.filter(item=>item&&typeof item.serial==='string'&&item.serial.trim()&&typeof item.action==='string'&&item.action.trim()&&!/^(unknown|test|synthetic)(?:[-_ ]|$)/i.test(item.serial+' '+item.action)):[];
+  const recent=records.length?records.map(item=>(item.success?'OK':'CHECK')+' · '+(item.serial||'unknown')+' · '+(item.action||'probe')+' · '+(item.timestamp||'')).join('\n'):'No ADB recovery audit records yet.';
+  const serial=await showGlassDialog({title:'Self-Healing · Targeted ADB Recovery',message:'Recent recovery history:\n'+recent+'\n\nEnter one exact ADB serial or loopback host:port. Recovery never restarts the global ADB server or changes host keys.',input:true,placeholder:'127.0.0.1:5555',confirmLabel:'Review repair'});
+  if(!serial)return;
+  if(!await confirmAction('Run the allowlisted ADB recovery probe for '+serial+'? Only this target is checked; unsafe or unauthorized cases are reported for manual action.','Approve safe recovery'))return;
+  const result=await api('/api/self-healing/adb',{method:'POST',body:JSON.stringify({serial})});
+  toast((result.success?'Self-Healing verified: ':'Self-Healing needs attention: ')+(result.message||result.action||'Audit recorded.'));
+ }catch(error){toast('Self-Healing could not run: '+error.message)}
+});
+byId('discordLogin').addEventListener('click',startDiscordSignIn);
+byId('applyCommanderIntent').addEventListener('click',applyCommanderIntent);
+byId('fleetEmergencyPause').addEventListener('click',emergencyPauseFleet);
+byId('fleetCommandRows').addEventListener('click',function(event){
+ const button=event.target.closest('[data-fleet-action]');
+ if(button){setFleetCommandAction(button.dataset.fleetInstance,button.dataset.fleetAction,button)}
+});
+byId('commanderIntentSelect').addEventListener('change',function(){
+ commanderIntentDirty=true;
+ byId('executionPlanPreview').textContent='Selected goal: '+byId('commanderIntentSelect').selectedOptions[0].text+'. Apply Goal to save and preview this plan.';
+});
+byId('whatsNewButton').addEventListener('click',openWhatsNew);
+byId('whatsNewHistorySearch').addEventListener('input',renderWhatsNewHistory);
+document.querySelectorAll('[data-history-filter]').forEach(function(button){
+ button.addEventListener('click',function(){
+  whatsNewHistoryFilter=button.dataset.historyFilter;
+  document.querySelectorAll('[data-history-filter]').forEach(function(item){item.classList.toggle('active',item===button)});
+  renderWhatsNewHistory();
+ });
+});
+byId('closeWhatsNew').addEventListener('click',closeWhatsNew);
+byId('doneWhatsNew').addEventListener('click',closeWhatsNew);
+byId('whatsNewModal').addEventListener('click',function(event){if(event.target===byId('whatsNewModal'))closeWhatsNew()});
+document.addEventListener('keydown',function(event){
+ if(event.key==='Escape'&&!byId('whatsNewModal').classList.contains('hidden'))closeWhatsNew();
+ if(event.key==='Escape'&&!byId('remoteRelayModal').classList.contains('hidden'))closeRemoteRelayPanel();
+});
+byId('showBetaLogin').addEventListener('click',async function(){authInteractionStarted=true;if(!await ensureLocalApiReady())return;try{await ensureAuthOptions()}catch(error){setAuthStatus(error.message,true);return}if(!authOptions.beta_key_enabled){setAuthStatus('Beta Access Key is not configured. Use Guest Mode on this desktop or configure MONKEY_BOT_BETA_ACCESS_KEY.',true);return}byId('betaAccessForm').classList.toggle('hidden');byId('betaAccessKey').focus()});
+byId('betaAccessSubmit').addEventListener('click',function(){authInteractionStarted=true;continueWithBetaKey()});
+byId('guestMode').addEventListener('click',function(){authInteractionStarted=true;continueAsGuest()});
+ byId('discordLogin').addEventListener('click',function(){authInteractionStarted=true;startDiscordSignIn()});
+byId('betaAccessKey').addEventListener('keydown',function(event){if(event.key==='Enter'){authInteractionStarted=true;continueWithBetaKey()}});
+refreshMembershipBadge();
+byId('refreshAll').addEventListener('click',function(){refreshAll().then(function(){toast('Desktop data refreshed.')}).catch(function(error){toast(error.message)})});
+byId('createLinuxShortcut').addEventListener('click',async function(){
+ const button=byId('createLinuxShortcut');button.disabled=true;button.textContent='Creating Linux App…';
+ try{const result=await api('/api/system/create-linux-shortcut',{method:'POST'});toast(result.message||'Linux desktop shortcut created.');}
+ catch(error){toast(error.message||'Linux shortcut creation failed.');}
+ finally{button.disabled=false;button.textContent='Create Linux Desktop App';}
+});
+byId('installMonkeyEmuQemu').addEventListener('click',installMonkeyEmuQemu);
+ byId('provisionMonkeyEmuBase').addEventListener('click',provisionMonkeyEmuBase);
+ byId('installMonkeyEmuApk').addEventListener('click',installMonkeyEmuApk);
+byId('extractLocalAntLegion').addEventListener('click',extractLocalAntLegion);
+byId('checkAntLegionUpdate').addEventListener('click',checkAntLegionUpdate);
+byId('monkeyEmuAutoUpdate').addEventListener('change',setAntLegionAutoUpdate);
+byId('launchMonkeyEmu').addEventListener('click',launchMonkeyEmu);
+ byId('connectAdbDevice').addEventListener('click',async function(){
+ const input=byId('adbConnectEndpoint'),endpoint=String(input.value||'').trim();
+ if(!endpoint){input.focus();toast('Enter the Android device IP:port first.');return}
+ const button=byId('connectAdbDevice');button.disabled=true;button.textContent='Connecting…';
+ try{const result=await api('/api/adb/connect',{method:'POST',body:JSON.stringify({endpoint:endpoint})});await refreshFleet();toast('ADB connected: '+result.endpoint);input.value=''}
+ catch(error){toast('ADB connection failed: '+error.message)}
+ finally{button.disabled=false;button.textContent='+ Connect ADB Device'}
+});
+byId('scanFleet').addEventListener('click',async function(){try{const result=await api('/api/instances/discover',{method:'POST'});await refreshFleet();toast('Found '+result.discovered+' validated named emulator(s).')}catch(error){toast(error.message)}});
+byId('scanAllCharacters').addEventListener('click',async function(event){const button=event.currentTarget;const eligible=instances.filter(function(item){return item.emulator_engine==='LDPlayer'&&isRunning(item)});if(!eligible.length){toast('No running LDPlayer nests are ready for a character scan.');return}button.disabled=true;let completed=0,failed=0;try{for(const item of eligible){try{await api('/api/instances/'+encodeURIComponent(item.id)+'/characters/scan',{method:'POST'});completed++}catch(error){failed++;console.warn('Character OCR scan failed for nest',item.id,error.message)}}await refreshFleet();toast('Character batch scan complete: '+completed+' saved, '+failed+' unavailable. Alliance remains blank unless visible to OCR.')}finally{button.disabled=false}});
+byId('fleetList').addEventListener('toggle',function(event){
+ const roster=event.target.closest('[data-roster-instance]');if(!roster)return;
+ if(roster.open)expandedCharacterRosters.add(roster.dataset.rosterInstance);
+ else expandedCharacterRosters.delete(roster.dataset.rosterInstance);
+},true);
+byId('fleetList').addEventListener('change',async function(event){
+ const include=event.target.closest('[data-character-include]');
+ if(include){
+  const oldValue=include.checked;
+  try{
+   const result=await api('/api/instances/'+encodeURIComponent(include.dataset.characterInstance)+'/characters/'+encodeURIComponent(include.dataset.characterInclude)+'/include',{
+    method:'PATCH',body:JSON.stringify({include_in_rotation:include.checked})
+   });
+   const list=characterRosterByInstance[include.dataset.characterInstance]||[];
+   const index=list.findIndex(function(item){return item.id===result.id});
+   if(index>=0)list[index]=result;
+   characterRosterByInstance[include.dataset.characterInstance]=list;
+   renderFleet();
+  }catch(error){toast('Could not save Include in Rotation: '+error.message);include.checked=!oldValue}
+  return;
+ }
+ const clone=event.target.closest('[data-character-clone]');
+ if(clone){
+  if(clone.checked)characterCloneSelection.add(clone.dataset.characterClone);else characterCloneSelection.delete(clone.dataset.characterClone);
+  return;
+ }
+ const box=event.target.closest('[data-rotation]');if(!box)return;
+ if(box.checked)rotationSelection.add(box.dataset.rotation);else rotationSelection.delete(box.dataset.rotation);
+});
+byId('fleetList').addEventListener('click',function(event){
+  const scan=event.target.closest('[data-scan-characters]');
+  if(scan){event.stopPropagation();reloadCharacterRoster(scan.dataset.scanCharacters);return}
+
+ const rescan=event.target.closest('[data-rescan-characters]');
+ if(rescan){event.stopPropagation();reloadCharacterRoster(rescan.dataset.rescanCharacters);return}
+ const selectAll=event.target.closest('[data-character-select-all]');
+ if(selectAll){event.stopPropagation();setCharacterSelection(selectAll.dataset.characterSelectAll,true);return}
+ const selectNone=event.target.closest('[data-character-select-none]');
+ if(selectNone){event.stopPropagation();setCharacterSelection(selectNone.dataset.characterSelectNone,false);return}
+ const profileButton=event.target.closest('[data-character-profile]');
+ if(profileButton){event.stopPropagation();selectCharacterProfile(profileButton.dataset.characterInstance,profileButton.dataset.characterProfile).catch(function(error){toast(error.message)});return}
+ const launch=event.target.closest('[data-launch]');if(launch){event.stopPropagation();launchAndRun(launch.dataset.launch).catch(function(error){toast(error.message)});return}
+ const stop=event.target.closest('[data-stop]');if(stop){event.stopPropagation();stopInstance(stop.dataset.stop);return}
+ const card=event.target.closest('[data-select-instance]');
+ if(card&&!event.target.closest('button,input,summary,.character-roster'))selectInstance(card.dataset.selectInstance).catch(function(error){toast(error.message)});
+});
+byId('linkNest').addEventListener('click',linkNest);
+byId('saveProfile').addEventListener('click',saveProfile);
+byId('routineSearch').addEventListener('input',renderRoutines);
+byId('sortEnabledTop').addEventListener('click',sortEnabledRoutinesToTop);
+byId('saveGlobalOrder').addEventListener('click',saveGlobalRoutineOrder);
+byId('saveGlobalRules').addEventListener('click',saveGlobalExecutionRules);
+byId('cloneSettingsSelected').addEventListener('click',cloneSettingsToSelectedNests);
+byId('applyFarmPreset').addEventListener('click',applyFarmPreset);
+byId('saveCustomFarmPreset').addEventListener('click',saveCustomFarmPreset);
+byId('exportFarmLedger').addEventListener('click',exportFarmLedgerCsv);
+byId('syncFarmLedger').addEventListener('click',syncFarmLedgerToSwarmHub);
+byId('queueSelected').addEventListener('click',queueSelected);
+byId('startRotation').addEventListener('click',startRotation);
+byId('pauseRotation').addEventListener('click',toggleRotationPause);
+byId('stopRotation').addEventListener('click',stopRotation);
+byId('screenInstance').addEventListener('change',function(event){refreshVisionV3Hud();if(event.target.value){closeTeachPrompt();selectInstance(event.target.value).catch(function(error){toast(error.message)})}});
+byId('teachModeToggle').addEventListener('click',function(){setTeachMode(!teachModeEnabled)});
+byId('visionXrayToggle').addEventListener('click',function(){setVisionXray(!visionXrayEnabled)});
+byId('screenFrame').addEventListener('click',function(event){
+ if(event.target.closest('.teach-prompt')){
+  const pick=event.target.closest('[data-teach-pick]');
+  if(pick){const input=byId('teachActionName');input.value=pick.dataset.teachPick;input.focus();return}
+  if(event.target.closest('[data-teach-cancel]')){closeTeachPrompt();return}
+  if(event.target.closest('[data-teach-save]')){saveTeachAction();return}
+  return;
+ }
+ if(!teachModeEnabled)return;
+ const image=event.target.closest('img');
+ if(!image||!image.naturalWidth){toast('Wait for a live ADB screen image before teaching.');return}
+ openTeachPrompt(event,image);
+});
+byId('harvestToggle').addEventListener('change',function(event){toggleHarvest(event.target.checked)});
+byId('exploreMenus').addEventListener('click',startAutoExplore);
+byId('refreshGallery').addEventListener('click',refreshGallery);
+byId('cleanHarvestLibrary').addEventListener('click',cleanHarvestLibrary);
+byId('tracebackNest').addEventListener('click',function(){runBrainAction('Traceback to Nest','/api/ui-brain/traceback',{instance_id:selectedInstanceId})});
+byId('tracebackFromInspector').addEventListener('click',function(){runBrainAction('Traceback to Nest','/api/ui-brain/traceback',{instance_id:inspectedInstanceId})});
+byId('identifyLiveScreen').addEventListener('click',function(){runBrainAction('Identify Screen','/api/ui-brain/identify',{instance_id:selectedInstanceId})});
+byId('spiralMapSearch').addEventListener('click',function(){runBrainAction('8-Way Spiral Search','/api/ui-brain/spiral',{instance_id:selectedInstanceId,max_rings:3})});
+byId('brainScrollButton').addEventListener('click',function(){const target=byId('brainScrollTarget').value.trim();if(!target){toast('Enter an exact visible menu label.');return}runBrainAction('Find in List','/api/ui-brain/scroll',{instance_id:selectedInstanceId,target_labels:[target],direction:'down',max_swipes:6})});
+document.querySelectorAll('[data-pan-direction]').forEach(function(button){button.addEventListener('click',function(){runBrainAction('Pan '+button.dataset.panDirection,'/api/ui-brain/pan',{instance_id:selectedInstanceId,direction:button.dataset.panDirection})})});
+byId('screenGallery').addEventListener('click',function(event){
+ const navigate=event.target.closest('[data-test-navigate]');
+ if(navigate){const card=navigate.closest('[data-instance-id]');inspectScreen(navigate.dataset.testNavigate,false).then(function(info){if(!info||!info.node_id||info.node_id==='unknown'){toast('This screen is not confidently classified.');return}runBrainAction('Test Navigate Here','/api/ui-brain/navigate',{instance_id:card?card.dataset.instanceId:selectedInstanceId,target_node:info.node_id})});return}
+ const inspect=event.target.closest('[data-inspect-screen]');
+ if(inspect)openBrainInspector(inspect.dataset.inspectScreen);
+});
+byId('closeBrainInspector').addEventListener('click',closeBrainInspector);
+byId('brainInspector').addEventListener('click',function(event){if(event.target===byId('brainInspector'))closeBrainInspector()});
+byId('testNavigateHere').addEventListener('click',function(){if(!inspectedScreenFile)return;const node=inspectedNode;if(!node||node==='unknown'){toast('This screen is not confidently classified.');return}runBrainAction('Test Navigate Here','/api/ui-brain/navigate',{instance_id:inspectedInstanceId||selectedInstanceId,target_node:node})});
+byId('exportBrainPack').addEventListener('click',exportBrainPack);
+byId('importBrainPack').addEventListener('click',function(){byId('brainPackFile').click()});
+byId('brainPackFile').addEventListener('change',importBrainPack);
+byId('logAutoScrollToggle').addEventListener('click',function(){
+ autoScrollEnabled=!autoScrollEnabled;updateAutoScrollButton();
+});
+byId('logs').addEventListener('scroll',function(){
+ const panel=byId('logs'),distance=panel.scrollHeight-panel.scrollTop-panel.clientHeight;
+ if(distance>32&&autoScrollEnabled){autoScrollEnabled=false;updateAutoScrollButton()}
+ else if(distance<=32&&!autoScrollEnabled){autoScrollEnabled=true;updateAutoScrollButton()}
+},{passive:true});
+document.addEventListener('visibilitychange',function(){if(!document.hidden){refreshScreen();refreshLogs()}});
+showDiscordAuthErrorFromUrl();
+refreshDesktopBuild();
+const initialSession=bootstrapSession();
+if(initialSession){ensureLocalApiReady().then(function(ready){if(ready)unlock(initialSession.token,initialSession.expiresAt);else showLogin()})}
+else{
+ ensureLocalApiReady().then(async function(ready){
+  if(!ready){showLogin();return}
+  try{
+   const options=await ensureAuthOptions();
+   if(options.guest_mode_enabled){await continueAsGuest();return}
+   setAuthStatus('Local engine is online. Sign in with Discord or a Beta Access Key to continue.',false);
+  }catch(error){setAuthStatus(error.message||'Local desktop authentication is unavailable.',true)}
+  showLogin();
+ });
+}
+
+}
+</script>
+<script src="/static/companion.js" defer></script>
+</body>
+</html>
++membership.monthly_usd+'/month';
+  badge.dataset.tier=membership.tier||'STANDARD';
+ }catch(error){badge.textContent='MEMBERSHIP OFFLINE';badge.title=error.message}
+}
 function openQuickActions(){
  const modal=byId('quickActionsModal');modal.classList.add('is-open');modal.setAttribute('aria-hidden','false');
  byId('closeQuickActions').focus();
