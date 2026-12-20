@@ -897,10 +897,10 @@ def _release_history() -> list[dict[str, str]]:
     root = Path(__file__).resolve().parents[1]
     try:
         result = subprocess.run(
-            ["git", "log", "--all", "--date=short",
+            ["git", "log", "--all", "--reverse", "--date=short",
              "--pretty=format:%h|%ad|%s"],
             cwd=root, capture_output=True, text=True, encoding="utf-8",
-            errors="replace", timeout=4.0, check=False,
+            errors="replace", timeout=15.0, check=False,
         )
         if result.returncode == 0 and result.stdout.strip():
             rows = []
