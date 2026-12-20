@@ -376,7 +376,8 @@ async def register_remote_host(request: Request):
 async def _remote_test_handshake(relay_url: str, host_id: str, host_token: str,
                                  operator_login: str, operator_passcode: str) -> dict[str, Any]:
     parsed = urlparse(relay_url)
-    https_url = urlunparse(("https", parsed.netloc, "/api/remote/session", "", "", ""))
+    base_path = parsed.path.rstrip("/")
+    https_url = urlunparse(("https", parsed.netloc, base_path + "/api/remote/session", "", "", ""))
     body = json.dumps({"token": operator_login, "pin": operator_passcode}).encode("utf-8")
     def operator_probe():
         req = URLRequest(https_url, data=body, headers={"Content-Type": "application/json"}, method="POST")
@@ -385,7 +386,7 @@ async def _remote_test_handshake(relay_url: str, host_id: str, host_token: str,
     operator_result = await asyncio.to_thread(operator_probe)
     if not isinstance(operator_result, dict) or not operator_result.get("access_token"):
         raise RuntimeError("Remote operator authentication did not return a session.")
-    registration_url = urlunparse(("https", parsed.netloc, "/api/remote/hosts", "", "", ""))
+    registration_url = urlunparse(("https", parsed.netloc, base_path + "/api/remote/hosts", "", "", ""))
     registration_body = json.dumps({"host_id": host_id, "host_token": host_token}).encode("utf-8")
     def register_host():
         req = URLRequest(registration_url, data=registration_body,
@@ -421,11 +422,16 @@ async def save_remote_config(request: Request):
         return JSONResponse({"error": "Expected a JSON configuration body."}, status_code=400)
     enabled = bool(payload.get("enabled", True))
     relay_url = str(payload.get("relay_url") or "").strip().rstrip("/")
+    if relay_url and "://" not in relay_url:
+        relay_url = "wss://" + relay_url
+    parsed = urlparse(relay_url)
+    if parsed.scheme == "https":
+        relay_url = urlunparse(("wss", parsed.netloc, parsed.path, "", "", ""))
+        parsed = urlparse(relay_url)
     host_id = str(payload.get("host_id") or "").strip()
     host_token = str(payload.get("host_token") or "").strip()
     operator_login = str(payload.get("operator_login") or "").strip()
     operator_passcode = str(payload.get("operator_passcode") or "").strip()
-    parsed = urlparse(relay_url)
     if parsed.scheme != "wss" or not parsed.netloc or parsed.username or parsed.password:
         return JSONResponse({"error": "Relay URL must be a credential-free wss:// endpoint."}, status_code=400)
     if not _HOST_ID.fullmatch(host_id) or len(host_token) < 32:
