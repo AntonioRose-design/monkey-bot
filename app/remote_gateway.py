@@ -431,8 +431,8 @@ async def save_remote_config(request: Request):
     host_token = str(payload.get("host_token") or "").strip()
     operator_login = str(payload.get("operator_login") or "").strip()
     operator_passcode = str(payload.get("operator_passcode") or "").strip()
-    if parsed.scheme != "wss" or not parsed.netloc or parsed.username or parsed.password:
-        return JSONResponse({"error": "Relay URL must be a credential-free wss:// endpoint."}, status_code=400)
+    if parsed.scheme != "wss" or not parsed.netloc or parsed.username or parsed.password or parsed.query or parsed.fragment:
+        return JSONResponse({"error": "Relay URL must be a credential-free HTTPS/WSS endpoint without query or fragment components."}, status_code=400)
     if not _HOST_ID.fullmatch(host_id) or len(host_token) < 32:
         return JSONResponse({"error": "Host ID and a host token of at least 32 characters are required."}, status_code=400)
     if len(operator_login) < 32 or not re.fullmatch(r"[0-9]{6,12}", operator_passcode):
