@@ -3346,6 +3346,9 @@ class DirectADBExecutor:
         def is_topup_or_rebate(frame):
             return bool(re.search(r"\b(?:1st|first)?\s*top[ -]?up\b|\brebate\b", surface_text(frame), re.I))
 
+        def is_nest_hud_confirmed(frame):
+            return _inspection_scene(frame) in {"nest_hud", "nest_overview"}
+
         def has_gift_center_context(frame):
             text = surface_text(frame)
             scene = _inspection_scene(frame)
@@ -3448,7 +3451,7 @@ class DirectADBExecutor:
 
         # A. Nest HUD: the only permitted entry is the red/gold Ladybug.
         inspection = capture_fast()
-        if not _is_nest_hud_scene(_inspection_scene(inspection)):
+        if not is_nest_hud_confirmed(inspection):
             raise RuntimeError("Daily Login Rewards requires a verified nest_hud before entering Gift Center.")
         ladybug = nest_hud_gift_center_ladybug_anchor(inspection)
         nest_hud_image = inspection.get("image")
