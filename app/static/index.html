@@ -303,6 +303,7 @@ main{padding:13px;max-width:2100px;margin:0 auto}
 #betaAccessForm{display:grid;gap:9px;margin-top:13px;padding:13px;border:1px solid #344052;border-radius:10px;background:rgba(4,8,14,.65)}#betaAccessForm input{width:100%;min-height:42px;font-size:13px}#betaAccessForm button{min-height:42px}
 #authStatus{min-height:18px;margin:14px 0 0;color:#d4a72c;font-size:10px}#authStatus.error{color:#ffe4a3;background:linear-gradient(110deg,rgba(245,158,11,.16),rgba(120,53,15,.18));border:1px solid rgba(245,158,11,.62);border-radius:8px;padding:9px 10px;box-shadow:0 0 18px rgba(245,158,11,.09)}
 .login-foot{border-top:1px solid #2a3342;margin-top:20px;padding-top:13px;font-size:9px;color:#64748b;display:flex;justify-content:space-between;gap:12px}
+.fleet-sort-toolbar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;margin:8px 0;border:1px solid rgba(245,197,66,.2);border-radius:9px;background:rgba(245,197,66,.045)}.fleet-sort-toolbar label{display:flex;align-items:center;gap:8px;color:#f5c542;font-size:10px;font-weight:800}.fleet-sort-toolbar input{accent-color:#f5c542}.fleet-sort-toolbar .small{color:#8491a4;font-size:9px}
 .whats-new-pill{padding:5px 9px;border-radius:999px;border-color:rgba(245,197,66,.5);background:linear-gradient(110deg,rgba(245,197,66,.18),rgba(234,179,8,.07));color:#fde68a;font-size:9px;font-weight:900;white-space:nowrap;letter-spacing:.02em}
 .whats-new-overlay{position:fixed;inset:0;z-index:80;display:grid;place-items:center;padding:18px;background:rgba(2,4,9,.82);backdrop-filter:blur(8px)}
 .whats-new-dialog{width:min(780px,100%);max-height:min(780px,calc(100vh - 36px));overflow:auto;border:1px solid rgba(245,197,66,.4);border-radius:16px;background:radial-gradient(ellipse at 90% 0%,rgba(245,197,66,.1),transparent 38%),linear-gradient(155deg,#161b25,#080b11 72%);box-shadow:0 28px 100px rgba(0,0,0,.72),0 0 44px rgba(245,197,66,.08)}
@@ -585,7 +586,8 @@ body.universe-embed{padding-top:0!important}
   </details>
   <div class="fleet-note" id="monkeyEmuSetupNote">APK readiness is confirmed only when com.global.antgame is present; runtime readiness requires guest boot and foreground verification. Benchmark status remains unverified until measured on this host.</div></div>
 </details>
-     <div id="fleetList" class="fleet-list"><div class="empty">Connect to the local API to scan Android emulator instances.</div></div>
+     <div class="fleet-sort-toolbar"><label><input id="pinActiveEmulators" type="checkbox" checked> Pin active / connected emulators to top</label><span class="small">Selected · RUNNING + ADB · RUNNING / pending · STOPPED</span></div>
+      <div id="fleetList" class="fleet-list"><div class="empty">Connect to the local API to scan Android emulator instances.</div></div>
       <details class="panel fleet-command-drawer" id="fleetCommandDrawer">
        <summary><span>Nest Fleet Command</span><span class="tag goldtag" id="fleetCommandCount">FLEET STATUS</span></summary>
        <div class="fleet-command-body">
@@ -1353,6 +1355,10 @@ function formatDuration(seconds){
 function rotationSlot(id){return (rotationStatus.slots||[]).find(function(slot){return slot.instance_id===id})||null}
 function renderFleet(){
  const root=byId('fleetList');
+  const pinToggle=byId('pinActiveEmulators');
+  const pinActive=pinToggle?pinToggle.checked:(localStorage.getItem('monkeybot.pinActiveEmulators')!=='false');
+  if(pinToggle&&pinToggle.dataset.bound!=='1'){pinToggle.checked=pinActive;pinToggle.dataset.bound='1';pinToggle.addEventListener('change',function(){localStorage.setItem('monkeybot.pinActiveEmulators',pinToggle.checked?'true':'false');renderFleet()})}
+  if(pinActive){const rank=function(item){const state=String(item.emulator_state||item.status||'').toLowerCase();const adb=String(item.adb_status||'').toLowerCase();if(item.id===selectedInstanceId||item.current_task||item.active_routine||item.routine_running)return 0;if(state==='running'&&['connected','online','available'].includes(adb))return 1;if(state==='running'||state==='booting'||state==='starting'||adb==='pending'||adb==='waiting')return 2;return 3};instances=instances.map(function(item,index){return {item,index,rank:rank(item)}}).sort(function(a,b){return a.rank-b.rank||a.index-b.index}).map(function(entry){return entry.item})}
  const suggestions=byId('adbEndpointSuggestions');if(suggestions){const endpoints=[...new Set(instances.map(item=>item.endpoint).filter(value=>typeof value==='string'&&value.trim()))];suggestions.innerHTML=['emulator-5554','127.0.0.1:5555',...endpoints].map(value=>'<option value="'+esc(value)+'">').join('')}
  if(!instances.length){root.innerHTML='<div class="empty">No emulator instances found. Select Scan PC to discover supported emulator managers.</div>';return}
  root.innerHTML=instances.map(function(item){
