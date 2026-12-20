@@ -193,7 +193,7 @@ def enqueue_due_tasks(current=None):
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         refresh_direct_pc_states(db)
-        expired=db.execute("SELECT id,instance_id,routine_key,attempt_count,max_attempts FROM automation_tasks WHERE status='claimed' AND lease_expires_at<=?",(ts,)).fetchall()
+        expired=db.execute("SELECT id,instance_id,routine_key,attempt_count,max_attempts FROM automation_tasks WHERE status IN ('claimed','running') AND lease_expires_at<=?",(ts,)).fetchall()
         for task in expired:
             terminal=int(task["attempt_count"])>=int(task["max_attempts"])
             db.execute("UPDATE automation_tasks SET status=?,claimed_by=NULL,claimed_at=NULL,lease_expires_at=NULL,available_at=?,last_error=?,updated_at=? WHERE id=?",
@@ -284,6 +284,90 @@ from .emulator_scanner import resolve_ldplayer_adb_serial
 from .process_utils import run_hidden
 
 DIRECT_EXECUTOR_AGENT = "monkeybot-desktop-adb"
+
+# Reliability policy (Phase 2 fixes 1+2): a transient verification/OCR miss
+# must not suppress a routine for its full cooldown, and a long routine must
+# not lose its task lease mid-execution.
+LEASE_MINUTES = 5
+LEASE_HEARTBEAT_SECONDS = 60
+TRANSIENT_RETRY_BACKOFF_MINUTES = (2, 5, 15)
+
+_SAFETY_FAILURE_PATTERNS = (
+    r"hard block", r"monetization", r"resource guardian blocked",
+    r"(diamond|gem|premium)[^.]*(spend|purchase|prompt|surface)",
+    r"(spend|purchase)[^.]*(prompt|surface|hazard|blocked|detected)",
+    r"paid[- ](control|marker|price)", r"svip privilege",
+    r"never (actionable|taps inside)", r"is prohibited",
+    r"claim withheld", r"top-up safety", r"emergency override",
+    r"hard-locked to zero diamond",
+)
+_PERMANENT_FAILURE_PATTERNS = (
+    r"unknown routine", r"profile is missing", r"routine is disabled",
+    r"not enabled for this nest", r"unsupported routine",
+)
+
+def classify_failure(error: str) -> str:
+    """Classify a routine failure as 'safety', 'permanent', or 'transient'.
+
+    Safety failures (spend/purchase surfaces and fail-closed guards) keep
+    full-cooldown suppression: retrying automatically could re-approach a
+    paid surface. Unknown errors default to transient so a slow screen or
+    OCR miss retries with backoff instead of silencing the routine for a
+    day; max_attempts still caps total retries.
+    """
+    text = str(error or "").casefold()
+    # Reassurances like "no premium spend was attempted" are not safety blocks.
+    text = re.sub(r"\bno\b[^.;]*(spend|purchase|tap)[^.;]*", "", text)
+    if any(re.search(pattern, text) for pattern in _SAFETY_FAILURE_PATTERNS):
+        return "safety"
+    if any(re.search(pattern, text) for pattern in _PERMANENT_FAILURE_PATTERNS):
+        return "permanent"
+    return "transient"
+
+def _renew_task_lease(task_id: str, owner: str) -> bool:
+    """Extend a task lease; False when this execution no longer owns it."""
+    current = datetime.now(timezone.utc)
+    with connect() as db:
+        cursor = db.execute(
+            """UPDATE automation_tasks SET lease_expires_at=?,updated_at=?
+               WHERE id=? AND claimed_by=? AND status IN ('claimed','running')""",
+            ((current + timedelta(minutes=LEASE_MINUTES)).isoformat(),
+             current.isoformat(), task_id, owner),
+        )
+        return cursor.rowcount > 0
+
+class _LeaseHeartbeat:
+    """Renew a direct-task lease while its routine executes."""
+
+    def __init__(self, task_id: str, owner: str,
+                 interval_seconds: float = LEASE_HEARTBEAT_SECONDS):
+        self.task_id = task_id
+        self.owner = owner
+        self.interval_seconds = interval_seconds
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def __enter__(self):
+        def _beat():
+            while not self._stop.wait(self.interval_seconds):
+                try:
+                    if not _renew_task_lease(self.task_id, self.owner):
+                        log.warning(
+                            "Lease heartbeat lost ownership of task %s; "
+                            "another execution owns it now.", self.task_id)
+                        return
+                except Exception:
+                    log.exception("Lease heartbeat failed for task %s", self.task_id)
+        self._thread = threading.Thread(
+            target=_beat, name=f"lease-heartbeat-{self.task_id[:8]}", daemon=True)
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=5)
+        return False
 LABEL_CONFIDENCE_MINIMUM = 78.0
 TEMPLATE_CONFIDENCE_MINIMUM = 0.52
 
@@ -6942,8 +7026,8 @@ def _claim_direct_task(task_id: str, agent_id: str) -> dict | None:
             rules = _execution_rules_for_nest(db,task["nest_id"])
         except (ValueError, TypeError):
             rules = safe_execution_rules({})
-        lease = (current + timedelta(minutes=5)).isoformat()
-        db.execute("""UPDATE automation_tasks SET status='claimed',claimed_by=?,claimed_at=?,
+        lease = (current + timedelta(minutes=LEASE_MINUTES)).isoformat()
+        db.execute("""UPDATE automation_tasks SET status='running',claimed_by=?,claimed_at=?,
             lease_expires_at=?,attempt_count=attempt_count+1,updated_at=? WHERE id=?""",
             (agent_id, ts, lease, ts, task_id))
         if manual_test:
@@ -6955,13 +7039,24 @@ def _claim_direct_task(task_id: str, agent_id: str) -> dict | None:
                   started_at=excluded.started_at,finished_at=NULL,cooldown_until=NULL,
                   updated_at=excluded.updated_at""",
                 (task["instance_id"],task["routine_key"],task["nest_id"],ts,ts))
-        return {"task": dict(task), "instance": dict(instance), "options": options, "rules": rules}
+        return {"task": dict(task), "instance": dict(instance), "options": options, "rules": rules, "agent_id": agent_id}
 
 
-def _finish_direct_task(task_id: str, context: dict, result: dict) -> None:
+def _finish_direct_task(task_id: str, context: dict, result: dict, owner: str | None = None) -> bool:
+    """Persist completion; with an owner, only if that execution still owns the lease."""
     ts = datetime.now(timezone.utc).isoformat()
     task = context["task"]
+    owner = owner or context.get("agent_id")
     with connect() as db:
+        if owner:
+            row = db.execute(
+                "SELECT claimed_by,status FROM automation_tasks WHERE id=?", (task_id,)
+            ).fetchone()
+            if not row or row["claimed_by"] != owner or row["status"] not in ("claimed", "running"):
+                log.warning(
+                    "Fencing: refusing to finish task %s; lease owner is %r, not %r.",
+                    task_id, row["claimed_by"] if row else None, owner)
+                return False
         try:
             original_payload=json.loads(task.get("payload_json") or "{}")
         except (ValueError,TypeError):
@@ -6993,37 +7088,92 @@ def _finish_direct_task(task_id: str, context: dict, result: dict) -> None:
               updated_at=excluded.updated_at""",
             (context["instance"]["id"],task["routine_key"],task["nest_id"],status_message,
              prior["started_at"] if prior and prior["started_at"] else ts,ts,cooldown_until,ts))
+    return True
 
 
-def _block_direct_task(task_id: str, error: str, apply_cooldown: bool = True) -> None:
-    ts = datetime.now(timezone.utc).isoformat()
+def _block_direct_task(task_id: str, error: str, apply_cooldown: bool = True,
+                       owner: str | None = None, failure_class: str | None = None) -> bool:
+    """Record a routine failure under the failure policy.
+
+    Transient failures with attempts remaining are requeued with backoff
+    (available_at) and do NOT touch the profile cooldown. Safety/permanent
+    failures, exhausted retries, and manual/stop blocks keep the previous
+    blocked + cooldown behavior. With an owner, fencing applies: a stale
+    execution cannot overwrite the current owner's task state.
+    """
+    now = datetime.now(timezone.utc)
+    ts = now.isoformat()
+    failure_class = failure_class or classify_failure(error)
     with connect() as db:
         task = db.execute(
-            "SELECT nest_id,routine_key,instance_id FROM automation_tasks WHERE id=?", (task_id,)
+            """SELECT nest_id,routine_key,instance_id,attempt_count,max_attempts,
+                      claimed_by,status FROM automation_tasks WHERE id=?""", (task_id,)
         ).fetchone()
-        db.execute("""UPDATE automation_tasks SET status='blocked',last_error=?,claimed_by=NULL,
-            claimed_at=NULL,lease_expires_at=NULL,updated_at=? WHERE id=?""",
-            (str(error)[:1000], ts, task_id))
-        if task and apply_cooldown:
-            db.execute("""UPDATE nest_routine_profiles SET last_run_at=?,last_status='blocked',updated_at=?
+        if owner and (not task or task["claimed_by"] != owner
+                      or task["status"] not in ("claimed", "running")):
+            log.warning(
+                "Fencing: refusing to block task %s; lease owner is %r, not %r.",
+                task_id, task["claimed_by"] if task else None, owner)
+            return False
+        attempt = int(task["attempt_count"]) if task else 0
+        max_attempts = int(task["max_attempts"]) if task else 0
+        retry = (failure_class == "transient" and apply_cooldown
+                 and task is not None and attempt < max_attempts)
+        if retry:
+            backoff = TRANSIENT_RETRY_BACKOFF_MINUTES[
+                min(max(attempt - 1, 0), len(TRANSIENT_RETRY_BACKOFF_MINUTES) - 1)]
+            available_at = (now + timedelta(minutes=backoff)).isoformat()
+            db.execute("""UPDATE automation_tasks SET status='queued',last_error=?,
+                claimed_by=NULL,claimed_at=NULL,lease_expires_at=NULL,
+                available_at=?,updated_at=? WHERE id=?""",
+                (f"[transient attempt {attempt}/{max_attempts}] {str(error)[:900]}",
+                 available_at, ts, task_id))
+            db.execute("""UPDATE nest_routine_profiles SET last_status='retry_scheduled',
+                updated_at=? WHERE nest_id=? AND routine_key=?""",
+                (ts, task["nest_id"], task["routine_key"]))
+            log.info(
+                "Transient failure task=%s routine=%s attempt=%s/%s retry_in=%sm: %s",
+                task_id, task["routine_key"], attempt, max_attempts, backoff,
+                str(error)[:300])
+            status, cooldown_until = "queued", available_at
+            message = (f"Transient failure (attempt {attempt}/{max_attempts}); "
+                       f"retry scheduled in {backoff} min: {str(error)[:700]}")
+        else:
+            exhausted = failure_class == "transient" and apply_cooldown and task is not None
+            db.execute("""UPDATE automation_tasks SET status='blocked',last_error=?,claimed_by=NULL,
+                claimed_at=NULL,lease_expires_at=NULL,updated_at=? WHERE id=?""",
+                (f"[{failure_class}] {str(error)[:900]}", ts, task_id))
+            if task and apply_cooldown:
+                db.execute("""UPDATE nest_routine_profiles SET last_run_at=?,last_status='blocked',updated_at=?
+                    WHERE nest_id=? AND routine_key=?""",
+                    (ts, ts, task["nest_id"], task["routine_key"]))
+            log.info(
+                "%s failure task=%s routine=%s attempt=%s/%s%s: %s",
+                failure_class, task_id,
+                task["routine_key"] if task else "?", attempt, max_attempts,
+                " (retries exhausted; cooldown applies)" if exhausted else "",
+                str(error)[:300])
+            status = "blocked"
+            profile = db.execute("""SELECT cooldown_hours FROM nest_routine_profiles
                 WHERE nest_id=? AND routine_key=?""",
-                (ts, ts, task["nest_id"], task["routine_key"]))
+                (task["nest_id"], task["routine_key"])).fetchone() if task else None
+            cooldown_until = (now + timedelta(hours=int(profile["cooldown_hours"]))).isoformat() \
+                if profile and apply_cooldown else None
+            message = str(error)[:900]
         if task and task["instance_id"]:
-            profile=db.execute("""SELECT cooldown_hours FROM nest_routine_profiles
-                WHERE nest_id=? AND routine_key=?""",(task["nest_id"],task["routine_key"])).fetchone()
-            cooldown_until=(datetime.now(timezone.utc)+timedelta(hours=int(profile["cooldown_hours"]))).isoformat() if profile and apply_cooldown else None
             prior=db.execute("""SELECT started_at FROM instance_routine_status
                 WHERE instance_id=? AND routine_key=?""",(task["instance_id"],task["routine_key"])).fetchone()
             db.execute("""INSERT INTO instance_routine_status
                 (instance_id,routine_key,nest_id,status,message,started_at,finished_at,cooldown_until,updated_at)
-                VALUES(?,?,?,'blocked',?,?,?,?,?)
+                VALUES(?,?,?,?,?,?,?,?,?)
                 ON CONFLICT(instance_id,routine_key) DO UPDATE SET
-                  nest_id=excluded.nest_id,status='blocked',message=excluded.message,
+                  nest_id=excluded.nest_id,status=excluded.status,message=excluded.message,
                   started_at=COALESCE(instance_routine_status.started_at,excluded.started_at),
                   finished_at=excluded.finished_at,cooldown_until=excluded.cooldown_until,
                   updated_at=excluded.updated_at""",
-                (task["instance_id"],task["routine_key"],task["nest_id"],str(error)[:900],
+                (task["instance_id"],task["routine_key"],task["nest_id"],status,message,
                  prior["started_at"] if prior and prior["started_at"] else ts,ts,cooldown_until,ts))
+    return True
 
 
 def _pause_outbound_for_emergency(instance_id: str, reason: str, stop_event=None) -> None:
@@ -7197,22 +7347,20 @@ class DirectRuntimeManager:
                 record_execution_log(instance_id,task_name,"WARN",reason)
                 return
             task_name=CATALOG.get(context["task"]["routine_key"],("Deep Tally Scan",))[0]
-            with connect() as db:
-                db.execute("""UPDATE automation_tasks SET status='running',updated_at=?
-                    WHERE id=? AND status='claimed'""",(datetime.now(timezone.utc).isoformat(),task_id))
             record_execution_log(instance_id,task_name,"INFO",
                 "Run Now executing this routine only on the selected LDPlayer slot.")
             from .fleet_command import instance_screen_lock
-            with instance_screen_lock(instance_id):
+            with instance_screen_lock(instance_id), _LeaseHeartbeat(task_id,agent_id):
                 result=self.executor.execute(
                     context["task"],context["instance"],context["options"],
                     stop_event,context.get("rules"),
                 )
-            _finish_direct_task(task_id,context,result)
+            _finish_direct_task(task_id,context,result,owner=agent_id)
             record_execution_log(instance_id,task_name,"SUCCESS",
                 "Run Now completed this single-routine test; "+str((result or {}).get("reason") or "execution result persisted.")[:500])
         except Exception as exc:
-            _block_direct_task(task_id,str(exc),apply_cooldown=False)
+            _block_direct_task(task_id,str(exc),apply_cooldown=False,
+                               owner=agent_id if context else None)
             record_execution_log(instance_id,task_name,"WARN",f"Run Now blocked: {exc}"[:900])
             try:
                 from .fleet_command import recover_slot_after_navigation_failure
@@ -7464,7 +7612,7 @@ class DirectRuntimeManager:
                     try:
                         task_started = time.monotonic()
                         from .fleet_command import instance_screen_lock
-                        with instance_screen_lock(instance_id):
+                        with instance_screen_lock(instance_id), _LeaseHeartbeat(task["id"],agent_id):
                             result = self.executor.execute(
                                 context["task"], context["instance"], context["options"],
                                 stop_event, context.get("rules"),
@@ -7480,7 +7628,7 @@ class DirectRuntimeManager:
                                 except Exception as opportunistic_error:
                                     log.debug("Optional Vision 3.0 collect pass skipped for %s: %s",
                                               instance_id, opportunistic_error)
-                        _finish_direct_task(task["id"], context, result)
+                        _finish_direct_task(task["id"], context, result, owner=agent_id)
                         self._clear_slot_errors(instance_id)
                         active_runtime += max(0.0, time.monotonic() - task_started)
                         fatigue = context.get("rules", {}).get("fatigue_micro_breaks", {})
@@ -7501,10 +7649,16 @@ class DirectRuntimeManager:
                                 active_runtime = 0.0
                                 next_break_after = None
                     except Exception as exc:
-                        _block_direct_task(task["id"], str(exc), apply_cooldown=not stop_event.is_set())
+                        failure_class = classify_failure(str(exc))
+                        _block_direct_task(task["id"], str(exc),
+                                           apply_cooldown=not stop_event.is_set(),
+                                           owner=agent_id, failure_class=failure_class)
                         record_execution_log(instance_id, CATALOG[context["task"]["routine_key"]][0],
-                                             "WARN", f"Direct ADB routine blocked: {exc}")
-                        self._record_slot_error(instance_id, exc, stop_event)
+                                             "WARN", f"Direct ADB routine blocked [{failure_class}]: {exc}")
+                        # Transient failures retry with backoff; they must not
+                        # trip the 3-strike slot pause on their own.
+                        if failure_class != "transient":
+                            self._record_slot_error(instance_id, exc, stop_event)
                         if "Vision Intelligence 3.0 Tactical Radar" not in str(exc):
                             try:
                                 from .fleet_command import recover_slot_after_navigation_failure
