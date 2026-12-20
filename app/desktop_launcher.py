@@ -120,7 +120,7 @@ import urllib.request
 from urllib.parse import quote, urlparse
 
 from .process_utils import popen_hidden, run_hidden
-from .beta_auth import DEFAULT_BETA_ACCESS_KEY
+from .beta_auth import is_compromised_beta_access_key, resolve_beta_access_key
 
 HOST = "localhost"
 PORT = 8000
@@ -266,15 +266,26 @@ def _ensure_local_desktop_auth(root: Path) -> dict[str, str]:
 
     credentials: dict[str, str] = {}
     for name in ("MONKEY_BOT_SESSION_SECRET", "MONKEY_BOT_BETA_ACCESS_KEY", "MONKEY_BOT_API_TOKEN"):
-        value = os.environ.get(name, "").strip()
-        if not value:
-            value = str(stored.get(name, "") or "").strip()
-        if not value:
-            value = (
-                DEFAULT_BETA_ACCESS_KEY
-                if name == "MONKEY_BOT_BETA_ACCESS_KEY"
-                else secrets.token_urlsafe(36 if name == "MONKEY_BOT_API_TOKEN" else 48)
-            )
+        if name == "MONKEY_BOT_BETA_ACCESS_KEY":
+            env_value = os.environ.get(name, "").strip()
+            stored_value = str(stored.get(name, "") or "").strip()
+            if is_compromised_beta_access_key(env_value) or is_compromised_beta_access_key(
+                stored_value
+            ):
+                logging.getLogger(__name__).warning(
+                    "Configured beta access key matches the compromised former "
+                    "default; rotating to a fresh per-install key. Update any "
+                    "environment or external copy of the old key."
+                )
+            # No hardcoded default: reuse a configured/stored key, otherwise
+            # generate a per-install key and persist it below.
+            value = resolve_beta_access_key(env_value, stored_value)
+        else:
+            value = os.environ.get(name, "").strip()
+            if not value:
+                value = str(stored.get(name, "") or "").strip()
+            if not value:
+                value = secrets.token_urlsafe(36 if name == "MONKEY_BOT_API_TOKEN" else 48)
         os.environ[name] = value
         credentials[name] = value
 

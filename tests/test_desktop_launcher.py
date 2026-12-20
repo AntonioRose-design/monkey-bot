@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import socket
@@ -471,7 +472,7 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
                 api_token = stored["MONKEY_BOT_API_TOKEN"]
                 self.assertGreaterEqual(len(session_secret), 32)
                 self.assertGreaterEqual(len(api_token), 40)
-                self.assertEqual(beta_key, "MONKEY-BETA-2026")
+                self.assertGreaterEqual(len(beta_key), 40)
                 self.assertEqual(
                     os.environ["DISCORD_REDIRECT_URI"],
                     "http://localhost:8000/api/auth/discord/callback",
@@ -483,6 +484,47 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
                 self.assertEqual(os.environ["MONKEY_BOT_SESSION_SECRET"], session_secret)
                 self.assertEqual(os.environ["MONKEY_BOT_BETA_ACCESS_KEY"], beta_key)
                 self.assertEqual(os.environ["MONKEY_BOT_API_TOKEN"], api_token)
+
+    def test_ensure_local_desktop_auth_rotates_compromised_stored_beta_key(self):
+        import app.beta_auth as beta_auth_module
+        import app.desktop_launcher as launcher
+
+        compromised = "compromised-test-beta-key"
+        digest = hashlib.sha256(compromised.encode("utf-8")).hexdigest()
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            auth_path = root / "data" / "desktop_auth.json"
+            auth_path.parent.mkdir(parents=True)
+            auth_path.write_text(
+                json.dumps(
+                    {
+                        "version": 1,
+                        "MONKEY_BOT_SESSION_SECRET": "stored-session-secret-at-least-32-bytes",
+                        "MONKEY_BOT_BETA_ACCESS_KEY": compromised,
+                        "MONKEY_BOT_API_TOKEN": "stored-api-token-at-least-40-characters-long",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with patch.dict(os.environ, {}, clear=True), patch.object(
+                beta_auth_module, "_COMPROMISED_BETA_ACCESS_KEY_SHA256", digest
+            ):
+                credentials = launcher._ensure_local_desktop_auth(root)
+                self.assertNotEqual(credentials["MONKEY_BOT_BETA_ACCESS_KEY"], compromised)
+                self.assertGreaterEqual(len(credentials["MONKEY_BOT_BETA_ACCESS_KEY"]), 40)
+                persisted = json.loads(auth_path.read_text(encoding="utf-8"))
+                self.assertEqual(
+                    persisted["MONKEY_BOT_BETA_ACCESS_KEY"],
+                    credentials["MONKEY_BOT_BETA_ACCESS_KEY"],
+                )
+                for name in (
+                    "MONKEY_BOT_SESSION_SECRET",
+                    "MONKEY_BOT_BETA_ACCESS_KEY",
+                    "MONKEY_BOT_API_TOKEN",
+                ):
+                    os.environ.pop(name, None)
+                second = launcher._ensure_local_desktop_auth(root)
+                self.assertEqual(second, credentials)
 
     def test_configure_environment_loads_dotenv_and_preserves_process_environment(self):
         import app.desktop_launcher as launcher
