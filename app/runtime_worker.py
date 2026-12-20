@@ -3383,9 +3383,11 @@ class DirectADBExecutor:
                 image = frame.get("image")
                 if image is None:
                     raise RuntimeError("Top-up safety exit requires a captured frame.")
-                back_target = {"label": "Gift Center Back", "left": round(image.width*.04),
-                    "top": round(image.height*.015), "width": round(image.width*.07),
-                    "height": round(image.height*.05), "confidence": 95}
+                back_left, back_top = round(image.width*.04), round(image.height*.015)
+                back_right, back_bottom = back_left + round(image.width*.07), back_top + round(image.height*.05)
+                if any(left < back_right and right > back_left and top < back_bottom and bottom > back_top
+                       for left, top, right, bottom in blocked_boxes):
+                    raise RuntimeError("Daily Login Rewards paid marker overlaps the emergency back-arrow target.")
                 context = self._resource_guardian_context.get(instance_id) or {}
                 decision = self.resource_guardian.evaluate_action(
                     instance_id=instance_id, scope_id=context.get("scope_id", f"instance:{instance_id}"),
