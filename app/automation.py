@@ -441,11 +441,11 @@ class RoutineRule(BaseModel):
 class RunNowInput(BaseModel):
     instance_id:str=Field(min_length=1,max_length=120)
 class RoutineUpdate(BaseModel):
-    routines:list[RoutineRule]=Field(default_factory=list,max_length=45)
+    routines:list[RoutineRule]=Field(default_factory=list,max_length=60)
     execution_rules:dict[str,Any]|None=None
-    routine_order:list[str]|None=Field(default=None,max_length=45)
+    routine_order:list[str]|None=Field(default=None,max_length=60)
 class RoutineOrderUpdate(BaseModel):
-    routine_order:list[str]=Field(min_length=1,max_length=45)
+    routine_order:list[str]=Field(min_length=1,max_length=60)
 class ExecutionRulesUpdate(BaseModel):
     execution_rules:dict[str,Any]
 class RoutineCloneInput(BaseModel):
@@ -459,8 +459,8 @@ class PresetApplyInput(BaseModel):
     preset_id:str=Field(min_length=1,max_length=80)
 class CustomPresetInput(BaseModel):
     label:str=Field(min_length=2,max_length=60)
-    routines:list[RoutineRule]=Field(min_length=1,max_length=45)
-    routine_order:list[str]=Field(min_length=1,max_length=45)
+    routines:list[RoutineRule]=Field(min_length=1,max_length=60)
+    routine_order:list[str]=Field(min_length=1,max_length=60)
     execution_rules:dict[str,Any]
 class ClaimInput(BaseModel):
     agent_id:str=Field(min_length=1,max_length=120)
