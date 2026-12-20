@@ -1084,15 +1084,41 @@ function renderWhatsNewHistory(){
  const query=String(byId('whatsNewHistorySearch')&&byId('whatsNewHistorySearch').value||'').trim().toLowerCase();
  const rows=whatsNewHistoryRows.filter(function(row){return !query||[row.date,row.subject,row.description,row.hash].join(' ').toLowerCase().includes(query)});
  if(!rows.length){root.innerHTML='<p class="small">No history entries match this search.</p>';return}
+ const entryMarkup=function(row){
+  return '<div class="whats-new-commit"><time>'+esc(row.date||'Undated')+'</time><code>'+esc(row.hash||'RELEASE')+'</code><strong>'+esc(row.subject||'Project update')+'</strong></div>';
+ };
  if(whatsNewHistoryFilter==='all'){
-  root.innerHTML=rows.map(function(row){return '<div class="whats-new-commit"><time>'+esc(row.date||'Undated')+'</time><code>'+esc(row.hash||'RELEASE')+'</code><strong>'+esc(row.subject||'Project update')+'</strong></div>'}).join('');
+  const months=new Map();
+  rows.forEach(function(row){
+   const month=/^\\d{4}-\\d{2}-\\d{2}$/.test(String(row.date||''))?String(row.date).slice(0,7):'Undated';
+   if(!months.has(month))months.set(month,new Map());
+   const weekMap=months.get(month);
+   const date=String(row.date||'');
+   let week='Undated';
+   if(/^\\d{4}-\\d{2}-\\d{2}$/.test(date)){
+    const day=new Date(date+'T00:00:00Z');day.setUTCDate(day.getUTCDate()-((day.getUTCDay()+6)%7));
+    week='Week of '+day.toISOString().slice(0,10);
+   }
+   if(!weekMap.has(week))weekMap.set(week,new Map());
+   const dayMap=weekMap.get(week);if(!dayMap.has(date||'Undated'))dayMap.set(date||'Undated',[]);
+   dayMap.get(date||'Undated').push(row);
+  });
+  root.innerHTML=Array.from(months.entries()).map(function(monthEntry){
+   const weeks=Array.from(monthEntry[1].entries()).map(function(weekEntry){
+    const days=Array.from(weekEntry[1].entries()).map(function(dayEntry){
+     return '<details style="margin:6px 0 6px 14px"><summary>'+esc(dayEntry[0])+' <span class="small">· '+dayEntry[1].length+'</span></summary>'+dayEntry[1].map(entryMarkup).join('')+'</details>';
+    }).join('');
+    return '<details style="margin:6px 0 6px 12px"><summary>'+esc(weekEntry[0])+'</summary>'+days+'</details>';
+   }).join('');
+   return '<details open style="margin:8px 0"><summary><strong>'+esc(monthEntry[0])+'</strong> <span class="small">· '+monthEntry[1].size+' weeks</span></summary>'+weeks+'</details>';
+  }).join('');
   return;
  }
  const groups=new Map();
  rows.forEach(function(row){const key=historyPeriodKey(row);if(!groups.has(key))groups.set(key,[]);groups.get(key).push(row)});
  root.innerHTML=Array.from(groups.entries()).map(function(entry){
   return '<details open style="margin:8px 0"><summary><strong>'+esc(entry[0])+'</strong> <span class="small">· '+entry[1].length+' entries</span></summary>'+
-   entry[1].map(function(row){return '<div class="whats-new-commit"><time>'+esc(row.date||'Undated')+'</time><code>'+esc(row.hash||'RELEASE')+'</code><strong>'+esc(row.subject||'Project update')+'</strong></div>'}).join('')+'</details>';
+   entry[1].map(entryMarkup).join('')+'</details>';
  }).join('');
 }
 function renderWhatsNew(feed){
