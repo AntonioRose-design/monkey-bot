@@ -13,8 +13,8 @@ SPEED_ITEMS = (
 
 
 def _amount(text: str) -> int | None:
-    value = re.sub(r"\\s+", "", str(text or "")).replace(",", "")
-    match = re.fullmatch(r"(\\d+(?:\\.\\d+)?)([KMB]?)", value, re.I)
+    value = re.sub(r"\s+", "", str(text or "")).replace(",", "")
+    match = re.fullmatch(r"(\d+(?:\.\d+)?)([KMB]?)", value, re.I)
     if not match:
         return None
     return int(float(match.group(1)) * {"": 1, "K": 1_000, "M": 1_000_000, "B": 1_000_000_000}[match.group(2).upper()])
@@ -22,15 +22,15 @@ def _amount(text: str) -> int | None:
 
 def parse_tally_amount_rows(text: str) -> dict[str, dict[str, int | None]]:
     """Read Item Quantity, Total Resources and Total Resource Box for each resource."""
-    source = str(text or "").replace("\\\\n", "\\n")
+    source = str(text or "").replace("\\n", "\n")
     result: dict[str, dict[str, int | None]] = {}
     for item in RESOURCE_ITEMS:
-        match = re.search(rf"(?im)^\\s*{re.escape(item)}\\s+([^\\n]+)", source)
+        match = re.search(rf"(?im)^\s*{re.escape(item)}\s+([^\n]+)", source)
         if not match:
-            match = re.search(rf"(?is)\\b{re.escape(item)}\\b\\s*[:：]?\\s*([^\\n]+)", source)
+            match = re.search(rf"(?is)\b{re.escape(item)}\b\s*[:：]?\s*([^\n]+)", source)
         if not match:
             continue
-        values = re.findall(r"(?<![A-Za-z])\\d[\\d,]*(?:\\.\\d+)?\\s*[KMB]?", match.group(1), re.I)
+        values = re.findall(r"(?<![A-Za-z])\d[\d,]*(?:\.\d+)?\s*[KMB]?", match.group(1), re.I)
         parsed = [_amount(value) for value in values[:3]]
         result[item.casefold()] = {
             "item_quantity": parsed[0] if len(parsed) > 0 else None,
@@ -45,15 +45,15 @@ def parse_speed_durations(text: str) -> dict[str, int | None]:
     source = str(text or "")
     result: dict[str, int | None] = {}
     for item in SPEED_ITEMS:
-        escaped = re.escape(item).replace(r"\\ ↑", r"\\s*↑?")
-        match = re.search(rf"(?is){escaped}[^\\n\\d]{{0,36}}((?:\\d+\\s*d(?:ays?)?\\s*)?(?:\\d+\\s*h(?:rs?|ours?)?\\s*)?(?:\\d+\\s*m(?:ins?|inutes?)?\\s*)?)", source)
-        if not match or not re.search(r"\\d", match.group(1)):
+        escaped = re.escape(item).replace(r"\ ↑", r"\s*↑?")
+        match = re.search(rf"(?is){escaped}[^\n\d]{{0,36}}((?:\d+\s*d(?:ays?)?\s*)?(?:\d+\s*h(?:rs?|ours?)?\s*)?(?:\d+\s*m(?:ins?|inutes?)?\s*)?)", source)
+        if not match or not re.search(r"\d", match.group(1)):
             result[item.casefold()] = None
             continue
         duration = match.group(1).casefold()
-        parts = {"days": re.search(r"(\\d+)\\s*d", duration),
-                 "hours": re.search(r"(\\d+)\\s*h", duration),
-                 "minutes": re.search(r"(\\d+)\\s*m", duration)}
+        parts = {"days": re.search(r"(\d+)\s*d", duration),
+                 "hours": re.search(r"(\d+)\s*h", duration),
+                 "minutes": re.search(r"(\d+)\s*m", duration)}
         result[item.casefold()] = sum(
             int(parts[key].group(1)) * multiplier
             for key, multiplier in (("days", 86400), ("hours", 3600), ("minutes", 60))
@@ -129,7 +129,7 @@ class DeepTallyStateMachine:
         self.tap(0.545, 0.945)
         self.sleep(0.55)
         bag = self._observe()
-        if not re.search(r"\\bbag\\b", self._text(bag), re.I):
+        if not re.search(r"\bbag\b", self._text(bag), re.I):
             raise RuntimeError("Deep Tally Scan tapped Bag but the Bag header was not OCR-verified.")
 
         # Gold circular bar-chart icon immediately left of Bag's close button.
