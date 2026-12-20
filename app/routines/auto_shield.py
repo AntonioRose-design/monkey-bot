@@ -9,7 +9,7 @@ def run(machine, options=None):
     remaining=int(timer.group(1)) if timer else options.get("remaining_shield_minutes")
     if remaining is not None and int(remaining)>=threshold:
         return {"success":True,"shield_applied":False,"reason":"existing shield above threshold","remaining_minutes":int(remaining)}
-    if remaining is None and re.search(r"peace\\s+shield|shield\\s+remaining",text,re.I):
+    if remaining is None and re.search(r"peace\s+shield|shield\s+remaining",text,re.I):
         return {"success":False,"shield_applied":False,"reason":"Peace Shield is visible but its remaining timer could not be read; no action taken."}
     machine.tap_normalized(.545,.945,"Bag bottom navigation"); time.sleep(.45)
     text,_=frame_text(machine)
