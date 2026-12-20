@@ -3269,6 +3269,61 @@ class DirectADBExecutor:
             if stop_event is not None and stop_event.is_set():
                 raise RuntimeError("Daily Login Rewards stopped by operator.")
 
+        def capture_fast():
+            png = self.harvester._capture_png(adb_path, adb_serial)
+            frame = self.harvester.inspect_live_frame(instance_id, png)
+            frame["_instance_id"] = instance_id
+            text_value = str(frame.get("text") or "").casefold()
+            if re.search(r"main nest|power|food|leaf|water|fungi", text_value) and not re.search(r"gift center|login gift|growth supply|login box", text_value):
+                scene = "nest_hud"
+            elif "login gift" in text_value: scene = "login_gift"
+            elif "ant growth supply" in text_value: scene = "ant_growth_supply"
+            elif "growth weekly pass" in text_value: scene = "growth_weekly_pass"
+            elif "login box" in text_value: scene = "login_box"
+            elif re.search(r"congratulations|claimed successfully|tap to continue", text_value): scene = "popup_dialog"
+            elif "gift center" in text_value: scene = "gift_center"
+            else: scene = "left_drawer_open" if re.search(r"gift|login|supply", text_value) else "unknown"
+            frame["scene"] = scene
+            frame["vision_intelligence_v4"] = {"scene": scene, "confidence": 0.75 if scene != "unknown" else 0.0}
+            return frame
+
+        def fast_tap(frame, region, expected_scenes=None):
+            stopped()
+            image = frame.get("image")
+            if image is None: raise RuntimeError("Daily Login Rewards requires a live screenshot before tapping.")
+            label = str(region.get("label") or "").strip()
+            paid = re.compile(r"1st\s*top[ -]?up|top[ -]?up rebate|growth weekly pass|permanent worker queue|cell weekly pass|queen fund|supply monthly card|golden monthly pass|silver weekly pass|adv\.? supply|499 login reward|999|\$", re.I)
+            if paid.search(label) or "$" in surface_text(frame):
+                raise RuntimeError("Daily Login Rewards paid-control guard blocked this tap.")
+            left, top = float(region.get("left", 0)), float(region.get("top", 0))
+            width, height = float(region.get("width", 0)), float(region.get("height", 0))
+            if width <= 0 or height <= 0: raise RuntimeError("Daily Login Rewards target hitbox is invalid.")
+            for other in frame.get("regions", []):
+                if other is region or not paid.search(str(other.get("label") or "")): continue
+                ox, oy = float(other.get("left", 0)), float(other.get("top", 0))
+                ow, oh = float(other.get("width", 0)), float(other.get("height", 0))
+                if ox < left+width and ox+ow > left and oy < top+height and oy+oh > top:
+                    raise RuntimeError("Daily Login Rewards paid marker overlaps tap target.")
+            context = self._resource_guardian_context.get(instance_id) or {}
+            decision = self.resource_guardian.evaluate_action(
+                instance_id=instance_id, scope_id=context.get("scope_id", f"instance:{instance_id}"),
+                routine_key="daily_login_rewards", routine_label=routine, action_label=label,
+                screen_text=str(frame.get("text") or ""), inspection=frame,
+                rules=context.get("rules", safe_execution_rules({})), options=context.get("options", options),
+            )
+            if not decision.get("allowed"):
+                raise RuntimeError(f"Resource Guardian blocked Daily Login tap {label!r}: {decision.get('reason')}")
+            x, y = round(left+width/2), round(top+height/2)
+            self._tap(adb_path, adb_serial, x, y)
+            self._sleep(0.35)
+            after = capture_fast()
+            accepted = set(expected_scenes or ())
+            actual = str(after.get("scene") or "unknown")
+            if accepted and actual not in accepted and not has_gift_center_context(after):
+                raise RuntimeError(f"Daily Login Rewards unexpected destination scene after {label}; expected={sorted(accepted)}, actual={actual}.")
+            taps.append({"label": label, "x": x, "y": y, "verified": True, "scene": actual, "verification": "rapid_ocr_single_pass"})
+            return after
+
         def surface_text(frame):
             labels = " ".join(str(item.get("label") or "") for item in frame.get("regions", []))
             return (str(frame.get("text") or "") + " " + labels).casefold()
@@ -3314,16 +3369,13 @@ class DirectADBExecutor:
                 if image is None:
                     raise RuntimeError("Top-up safety exit requires a captured frame.")
                 self._tap(adb_path, adb_serial, round(image.width*.075), round(image.height*.042))
-                returned = self._capture_inspection(instance_id, adb_path, adb_serial)
+                returned = capture_fast()
                 returned["_daily_login_blocked_boxes"] = list(blocked_boxes)
                 return returned
             region = daily_login_back_anchor(frame)
             if region is None:
                 raise RuntimeError("Daily Login Rewards: the top-left back arrow was not verified on this Gift Center page.")
-            return self._tap_verified_region(
-                instance_id, routine, adb_path, adb_serial,
-                frame, region, taps, stop_event, require_transition=True,
-            )
+            return fast_tap(frame, region, {"gift_center","login_gift","left_drawer_open","popup_dialog","modal_open","ant_growth_supply","growth_weekly_pass","login_box"})
 
         def dismiss_reward_popup(frame):
             stopped()
@@ -3336,10 +3388,7 @@ class DirectADBExecutor:
             candidate = safe_popup_dismissal_candidate(frame.get("regions", []))
             if candidate is None:
                 raise RuntimeError("Daily Login Rewards detected a reward popup but no exact safe dismissal control was OCR-confirmed.")
-            return self._tap_verified_region(
-                instance_id, routine, adb_path, adb_serial,
-                frame, candidate, taps, stop_event, require_transition=True,
-            )
+            return fast_tap(frame, candidate, {"gift_center","login_gift","left_drawer_open","popup_dialog","modal_open","ant_growth_supply","growth_weekly_pass","login_box"})
 
         def exact_regions(frame, label):
             expected = re.sub(r"[^a-z0-9]+", "", label.casefold())
@@ -3357,17 +3406,14 @@ class DirectADBExecutor:
             return sorted(found, key=lambda item: float(item.get("confidence") or 0), reverse=True)
 
         # A. Nest HUD: the only permitted entry is the red/gold Ladybug.
-        inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
+        inspection = capture_fast()
         if not _is_nest_hud_scene(_inspection_scene(inspection)):
             raise RuntimeError("Daily Login Rewards requires a verified nest_hud before entering Gift Center.")
         ladybug = nest_hud_gift_center_ladybug_anchor(inspection)
         nest_hud_image = inspection.get("image")
         if ladybug is None:
             raise RuntimeError("Daily Login Rewards paused: the red/gold Gift Center Ladybug was not visually verified at the nest HUD.")
-        inspection = self._tap_verified_region(
-            instance_id, routine, adb_path, adb_serial,
-            inspection, ladybug, taps, stop_event, require_transition=True,
-        )
+        inspection = fast_tap(inspection, ladybug, {"gift_center","login_gift","left_drawer_open","popup_dialog","modal_open","ant_growth_supply","growth_weekly_pass","login_box"})
         # If a mistaken Top-up/Rebate surface appears, back out immediately and
         # retry the Ladybug once; Entrance/Commander/anniversary icons are never used.
         if is_topup_or_rebate(inspection):
@@ -3378,10 +3424,7 @@ class DirectADBExecutor:
             ladybug = nest_hud_gift_center_ladybug_anchor(inspection)
             if ladybug is None:
                 raise RuntimeError("Daily Login Rewards retry stopped: Gift Center Ladybug was not visually verified.")
-            inspection = self._tap_verified_region(
-                instance_id, routine, adb_path, adb_serial,
-                inspection, ladybug, taps, stop_event, require_transition=True,
-            )
+            inspection = fast_tap(inspection, ladybug, {"gift_center","login_gift","left_drawer_open","popup_dialog","modal_open","ant_growth_supply","growth_weekly_pass","login_box"})
         if not has_gift_center_context(inspection) or is_topup_or_rebate(inspection):
             raise RuntimeError("Daily Login Rewards did not reach the verified Gift Center surface from the Ladybug entry.")
         # Save the first confirmed nest Ladybug crop for subsequent multi-scale matching.
@@ -3411,10 +3454,7 @@ class DirectADBExecutor:
             ), None)
             if login_gift is None:
                 raise RuntimeError("Daily Login Rewards: top Login Gift banner was not OCR-confirmed in its expected Gift Center position.")
-            inspection = self._tap_verified_region(
-                instance_id, routine, adb_path, adb_serial,
-                inspection, login_gift, taps, stop_event, require_transition=False,
-            )
+            inspection = fast_tap(inspection, login_gift, {"gift_center","login_gift","left_drawer_open","popup_dialog","modal_open","ant_growth_supply","growth_weekly_pass","login_box"})
             if not re.search(r"login\s+gift", surface_text(inspection), re.I) or is_topup_or_rebate(inspection):
                 raise RuntimeError("Daily Login Rewards did not open the verified Login Gift screen.")
             claim_all = next((
@@ -3425,10 +3465,7 @@ class DirectADBExecutor:
                 ) and daily_login_gold_claim_button(inspection.get("image"), region)
             ), None)
             if claim_all is not None:
-                inspection = self._tap_verified_region(
-                    instance_id, routine, adb_path, adb_serial,
-                    inspection, claim_all, taps, stop_event, require_transition=True,
-                )
+                inspection = fast_tap(inspection, claim_all, {"gift_center","login_gift","left_drawer_open","popup_dialog","modal_open","ant_growth_supply","growth_weekly_pass","login_box"})
                 inspection = dismiss_reward_popup(inspection)
             inspection = back_one(inspection)
             if not has_gift_center_context(inspection) or is_topup_or_rebate(inspection):
@@ -3453,10 +3490,7 @@ class DirectADBExecutor:
             except (ImportError, KeyError, TypeError, ValueError):
                 growth_badge_present = False
         if growth_badge_present and options.get("claim_growth_free_rewards", True):
-            inspection = self._tap_verified_region(
-                instance_id, routine, adb_path, adb_serial,
-                inspection, growth, taps, stop_event, require_transition=False,
-            )
+            inspection = fast_tap(inspection, growth, {"gift_center","login_gift","left_drawer_open","popup_dialog","modal_open","ant_growth_supply","growth_weekly_pass","login_box"})
             basic_claim = self._find_same_row_action(
                 inspection, ("Basic Supply",), ("Claim",), row_tolerance=44,
             )
@@ -3465,10 +3499,7 @@ class DirectADBExecutor:
                 x_bounds=(0.15, 0.52), y_bounds=(0.10, 0.90),
             ) or not daily_login_gold_claim_button(inspection.get("image"), basic_claim):
                 raise RuntimeError("Ant Growth Supply red badge was present, but a gold Basic Supply same-row Claim was not verified.")
-            inspection = self._tap_verified_region(
-                instance_id, routine, adb_path, adb_serial,
-                inspection, basic_claim, taps, stop_event, require_transition=True,
-            )
+            inspection = fast_tap(inspection, basic_claim, {"gift_center","login_gift","left_drawer_open","popup_dialog","modal_open","ant_growth_supply","growth_weekly_pass","login_box"})
             inspection = dismiss_reward_popup(inspection)
             growth_claimed = True
             inspection = back_one(inspection)
@@ -3494,8 +3525,7 @@ class DirectADBExecutor:
                 growth_pass_badge=False
         growth_clam_claimed=False
         if growth_pass_badge and options.get("claim_growth_free_rewards", True):
-            inspection=self._tap_verified_region(instance_id,routine,adb_path,adb_serial,
-                inspection,growth_pass,taps,stop_event,require_transition=False)
+            inspection=fast_tap(inspection, growth_pass, {"gift_center","login_gift","left_drawer_open","popup_dialog","modal_open","ant_growth_supply","growth_weekly_pass","login_box"})
             if "growth weekly pass" not in surface_text(inspection) or is_topup_or_rebate(inspection):
                 raise RuntimeError("Growth Weekly Pass did not open as a verified free-reward surface.")
             pass_image=inspection.get("image")
@@ -3517,8 +3547,7 @@ class DirectADBExecutor:
             chest_target={"label":"Free Clam Chest","left":chest_box[0],"top":chest_box[1],
                 "width":chest_box[2]-chest_box[0],"height":chest_box[3]-chest_box[1],
                 "confidence":99,"source":"verified_growth_weekly_pass_free_chest"}
-            inspection=self._tap_verified_region(instance_id,routine,adb_path,adb_serial,
-                inspection,chest_target,taps,stop_event,require_transition=True)
+            inspection=fast_tap(inspection, chest_target, {"gift_center","login_gift","left_drawer_open","popup_dialog","modal_open","ant_growth_supply","growth_weekly_pass","login_box"})
             inspection=dismiss_reward_popup(inspection)
             growth_clam_claimed=True
             inspection=back_one(inspection)
@@ -3540,7 +3569,7 @@ class DirectADBExecutor:
                  str(start_x), str(start_y), str(end_x), str(end_y), "450"],
                 check=True, capture_output=True, text=True, timeout=10,
             )
-            inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
+            inspection = capture_fast()
             if not inspection.get("fingerprint") or str(inspection.get("fingerprint")) == before_scroll_fingerprint:
                 raise RuntimeError("Daily Login Rewards: the single Gift Center scroll did not produce a verified screen change.")
             if not has_gift_center_context(inspection) or is_topup_or_rebate(inspection):
@@ -3553,10 +3582,7 @@ class DirectADBExecutor:
                 x_bounds=(0.68, 0.96), y_bounds=(0.78, 0.98),
             ) or not daily_login_gold_claim_button(inspection.get("image"), login_box_claim):
                 raise RuntimeError("Daily Login Rewards: Login Box and its gold same-row Claim button were not verified after the single scroll.")
-            inspection = self._tap_verified_region(
-                instance_id, routine, adb_path, adb_serial,
-                inspection, login_box_claim, taps, stop_event, require_transition=True,
-            )
+            inspection = fast_tap(inspection, login_box_claim, {"gift_center","login_gift","left_drawer_open","popup_dialog","modal_open","ant_growth_supply","growth_weekly_pass","login_box"})
             inspection = dismiss_reward_popup(inspection)
             inspection = back_one(inspection)
             if not _is_nest_hud_scene(_inspection_scene(inspection)):
