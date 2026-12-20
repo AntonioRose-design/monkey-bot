@@ -6290,6 +6290,11 @@ class DirectADBExecutor:
         if routine_key == "deep_tally_scan":
             # On-demand ledger action: bypass profile-only orchestration and generic preflight.
             return self._execute_deep_tally_scan(instance_id, adb_path, adb_serial, stop_event)
+        if routine_key == "daily_login_rewards":
+            # This routine has its own fail-closed scene and paid-control checks.
+            # Avoid the generic BaseRoutineStateMachine frame/graph loop, which
+            # otherwise repeats multi-frame verification around every sub-step.
+            return self._execute_unwrapped(task, instance, options, stop_event, rules)
         latest = {}
 
         def capture_frame():
@@ -6351,7 +6356,8 @@ class DirectADBExecutor:
         adb_path, adb_serial = _resolve_direct_adb_target(instance)
         record_execution_log(instance_id, CATALOG[routine_key][0], "INFO",
             f"Direct local ADB execution started on confirmed serial {adb_serial}.")
-        self._brain_preflight(instance_id, adb_path, adb_serial, routine_key)
+        if routine_key != "daily_login_rewards":
+            self._brain_preflight(instance_id, adb_path, adb_serial, routine_key)
         recorded_result = self._execute_saved_visual_recording(
             task, instance, adb_path, adb_serial, stop_event,
         )
@@ -6371,6 +6377,13 @@ class DirectADBExecutor:
             return self._execute_deep_tally_scan(instance_id, adb_path, adb_serial, stop_event)
         if routine_key in {"base_rewards", "quest_rewards", "rank_rewards", "alliance_tasks"}:
             return self._execute_ooda_goal(instance_id, routine_key, adb_path, adb_serial, stop_event)
+        if routine_key == "daily_login_rewards":
+            # Dispatch immediately after the direct ADB target and run context
+            # are established; this routine must not wait on generic talent/gear
+            # preparation or the full-fleet spatial-memory bootstrap.
+            return DailyLoginStateMachine(self).run(
+                task, instance, options, stop_event, adb_path, adb_serial,
+            )
         talent_taps=self._prepare_task_talent_tree(
             task, instance_id, adb_path, adb_serial, routine_key, stop_event,
         )
