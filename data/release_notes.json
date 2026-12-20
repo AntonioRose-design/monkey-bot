@@ -2,6 +2,41 @@
   "version": 2,
   "cards": [
     {
+      "category": "SHIPPED · DEC 19, 2026",
+      "title": "RapidOCR + OpenCV Multi-Scale Template Engine",
+      "description": "Single-pass RapidOCR inspection is paired with OpenCV multi-scale template matching and HSV button/badge verification. Daily Login's fast path uses bounded visual evidence instead of repeated full Vision 3/4 graph polling.",
+      "date": "Dec 19, 2026",
+      "status": "shipped"
+    },
+    {
+      "category": "SHIPPED · DEC 19, 2026",
+      "title": "Fast Daily Login Rewards & Sub-Claim Checkboxes",
+      "description": "Daily Login Rewards has a direct ADB/RapidOCR execution path, separate Login Gift, Growth Weekly Pass / Ant Growth Supply and Login Box controls, free-claim gold/red-badge checks, paid-control blocking, and verified return-to-nest recovery.",
+      "date": "Dec 19, 2026",
+      "status": "shipped"
+    },
+    {
+      "category": "SHIPPED · DEC 18, 2026",
+      "title": "Deep Resource & Speed ↑ Tally Ledger",
+      "description": "Deep Tally Scan opens Resource and Speed ↑ Tally, navigates the ledger, scans visible resource and speed totals, and persists the verified results without relying on a shallow HUD-only estimate.",
+      "date": "Dec 18, 2026",
+      "status": "shipped"
+    },
+    {
+      "category": "SHIPPED · DEC 18, 2026",
+      "title": "Active Emulator Auto-Sort",
+      "description": "The fleet sidebar can pin the selected/running/ADB-connected emulators above stopped instances, with a persistent toggle and stable original order inside each status tier.",
+      "date": "Dec 18, 2026",
+      "status": "shipped"
+    },
+    {
+      "category": "IN PROGRESS · DEC 16–17, 2026",
+      "title": "Interactive Remote Relay Control Panel",
+      "description": "The authenticated outbound WSS relay agent and operator session backend are present. The interactive local configuration, credential provisioning and Save & Test Connection panel are still being completed; no public relay endpoint or production host enrollment is implied.",
+      "date": "Dec 16–17, 2026",
+      "status": "in_progress"
+    },
+    {
       "category": "FOUR-UNIVERSE ORBITAL PORTAL",
       "title": "Four-Universe Orbital Portal — One installable home for all four worlds",
       "description": "The installable Ant Legion Universe portal brings AccountMaster, Ant META, MonkeyBot Desktop and Monkey Emulator into one connected home. Shared navigation, Commander identity, What's New history, offline app-shell support and local execution-engine health make the four universes feel like one operating picture. Ghost Runtime, bounded CoW fleet controls, per-nest VPN safeguards, outbound relay and tiered recovery code have also landed; a public relay endpoint, host enrollment and real-host acceptance remain separate operator setup steps.",
