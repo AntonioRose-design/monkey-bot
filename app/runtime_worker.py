@@ -6563,7 +6563,7 @@ class DirectADBExecutor:
             )
         # Fast path: Nest HUD starts need one ADB screenshot and RapidOCR,
         # not multi-second Brain/V3/V4 recovery loops.
-        if instance_id in self._routine_machines:
+        if instance_id in self._routine_machines and hasattr(self.harvester, "_capture_png"):
             fast_start = self._capture_fast_inspection(instance_id, adb_path, adb_serial)
             if fast_start.get("screen_state") != "nest_hud" or float(fast_start.get("screen_confidence") or 0) < 0.92:
                 self._brain_preflight(instance_id, adb_path, adb_serial, routine_key)
