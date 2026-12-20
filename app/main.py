@@ -825,12 +825,17 @@ def activate_membership(payload: dict[str, Any], request: Request):
     from datetime import datetime, timezone
     expires = (datetime.fromtimestamp(verified["expires_at"], timezone.utc).isoformat()
                if verified.get("expires_at") else None)
+    digest = key_hash(key)
     with connect() as db:
+        if promo:
+            prior = db.execute("SELECT license_key_hash FROM membership_licenses WHERE promo_code=? LIMIT 1", (promo,)).fetchone()
+            if prior and prior["license_key_hash"] != digest:
+                raise HTTPException(409, "This first-time promo code has already been redeemed.")
         db.execute("""INSERT INTO membership_licenses
             (license_id,license_key_hash,tier,status,activated_at,expires_at,promo_code,metadata_json)
             VALUES(?,?,?,'active',?,?,?, '{}')
             ON CONFLICT(license_key_hash) DO UPDATE SET status='active',expires_at=excluded.expires_at,promo_code=excluded.promo_code""",
-            (str(uuid4()), key_hash(key), verified["tier"], datetime.now(timezone.utc).isoformat(), expires, promo or None))
+            (str(uuid4()), digest, verified["tier"], datetime.now(timezone.utc).isoformat(), expires, promo or None))
         membership = effective_membership(db)
     tier = verified["tier"]
     discount = PROMO_CODES.get(promo, 0)
