@@ -3419,14 +3419,14 @@ class DirectADBExecutor:
             text = surface_text(frame)
             scene = str((frame.get("vision_intelligence_v4") or {}).get("scene") or "").casefold()
             candidate = safe_popup_dismissal_candidate(frame.get("regions", []))
+            text_popup = bool(re.search(r"\b(?:congratulations|claimed successfully|tap to continue)\b", text, re.I))
             popup_detected = (
                 scene in {"modal_dialog", "reward_popup", "popup", "popup_dialog", "modal_open"}
-                or bool(re.search(r"\b(?:congratulations|claimed successfully|tap to continue)\b", text, re.I))
-                or candidate is not None
+                or text_popup or candidate is not None
             )
             if not popup_detected:
                 return frame
-            if candidate is None and scene not in {"popup_dialog", "modal_open", "modal_dialog", "reward_popup", "popup"}:
+            if candidate is None and scene not in {"popup_dialog", "modal_open", "modal_dialog", "reward_popup", "popup"} and not text_popup:
                 raise RuntimeError("Daily Login Rewards popup has no exact safe OCR dismissal label.")
             image = frame.get("image")
             if image is None:
