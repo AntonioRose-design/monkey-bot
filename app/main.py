@@ -907,7 +907,7 @@ def _release_history() -> list[dict[str, str]]:
             for line in result.stdout.splitlines():
                 commit_hash, sep, remainder = line.partition("|")
                 date, sep2, subject = remainder.partition("|")
-                if sep and sep2 and re.fullmatch(r"\\d{4}-\\d{2}-\\d{2}", date.strip()):
+                if sep and sep2 and re.fullmatch(r"\d{4}-\d{2}-\d{2}", date.strip()):
                     rows.append({"hash": commit_hash.strip()[:16],
                                  "date": date.strip(),
                                  "subject": subject.strip()[:240],
