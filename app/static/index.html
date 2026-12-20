@@ -433,6 +433,8 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
 .quick-actions-header b{font:800 13px/1.4 'Plus Jakarta Sans',Inter,sans-serif;color:#f5c542;letter-spacing:.08em;text-transform:uppercase}
 .quick-actions-header small{display:block;color:#94a3b8;font:11px/1.4 Inter,sans-serif;text-transform:none;letter-spacing:0}
 .quick-actions-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;padding:15px}
+.remote-relay-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media(max-width:600px){.remote-relay-grid{grid-template-columns:1fr}}
 .quick-actions-grid button{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;min-height:64px;padding:11px 13px;text-align:left;border:1px solid rgba(148,163,184,.17);border-radius:11px;background:linear-gradient(135deg,#151b26,#0f131c);color:#f8fafc}
 .quick-actions-grid button:hover{border-color:rgba(245,197,66,.6);background:linear-gradient(135deg,rgba(245,197,66,.11),rgba(6,182,212,.06))}
 .quick-actions-grid button b{font:750 12px/1.4 'Plus Jakarta Sans',Inter,sans-serif}
@@ -765,7 +767,7 @@ body.universe-embed{padding-top:0!important}
 <div id="remoteRelayModal" class="whats-new-overlay hidden" aria-hidden="true">
  <section class="whats-new-dialog" role="dialog" aria-modal="true" aria-labelledby="remoteRelayTitle" style="max-width:720px">
   <header class="whats-new-head"><div><small>MONKEYBOT DESKTOP • OUTBOUND WSS</small><h2 id="remoteRelayTitle">Remote Relay Control Panel</h2><p>Configure this desktop's outbound host connection. Secrets are never returned to the browser.</p></div><button type="button" class="ghost" id="closeRemoteRelay" aria-label="Close Remote Relay">✕</button></header>
-  <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+  <div class="remote-relay-grid">
    <label class="small" style="grid-column:1/-1"><input id="remoteRelayEnabled" type="checkbox" checked> Enable outbound relay agent</label>
    <label class="small" style="grid-column:1/-1">Relay URL (HTTPS/WSS · Tailscale/LAN/tunnel)<input id="remoteRelayUrl" type="url" placeholder="https://relay.example.com or wss://relay.example.com" style="width:100%;margin-top:5px"></label>
    <label class="small">Host ID<input id="remoteRelayHostId" type="text" value="monkeybot-desktop" maxlength="64" style="width:100%;margin-top:5px"></label>
@@ -2949,7 +2951,10 @@ document.querySelectorAll('[data-history-filter]').forEach(function(button){
 byId('closeWhatsNew').addEventListener('click',closeWhatsNew);
 byId('doneWhatsNew').addEventListener('click',closeWhatsNew);
 byId('whatsNewModal').addEventListener('click',function(event){if(event.target===byId('whatsNewModal'))closeWhatsNew()});
-document.addEventListener('keydown',function(event){if(event.key==='Escape'&&!byId('whatsNewModal').classList.contains('hidden'))closeWhatsNew()});
+document.addEventListener('keydown',function(event){
+ if(event.key==='Escape'&&!byId('whatsNewModal').classList.contains('hidden'))closeWhatsNew();
+ if(event.key==='Escape'&&!byId('remoteRelayModal').classList.contains('hidden'))closeRemoteRelayPanel();
+});
 byId('showBetaLogin').addEventListener('click',async function(){authInteractionStarted=true;if(!await ensureLocalApiReady())return;try{await ensureAuthOptions()}catch(error){setAuthStatus(error.message,true);return}if(!authOptions.beta_key_enabled){setAuthStatus('Beta Access Key is not configured. Use Guest Mode on this desktop or configure MONKEY_BOT_BETA_ACCESS_KEY.',true);return}byId('betaAccessForm').classList.toggle('hidden');byId('betaAccessKey').focus()});
 byId('betaAccessSubmit').addEventListener('click',function(){authInteractionStarted=true;continueWithBetaKey()});
 byId('guestMode').addEventListener('click',function(){authInteractionStarted=true;continueAsGuest()});
