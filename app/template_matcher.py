@@ -138,7 +138,7 @@ def find_ladybug_hud_icon(
     bgr = pil_to_bgr(screen)
     h, w = bgr.shape[:2]
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
-    x1, y1, x2, y2 = int(w*.76), int(h*.24), int(w*.96), int(h*.46)
+    x1, y1, x2, y2 = int(w*.80), int(h*.10), int(w*.99), int(h*.26)
     roi = hsv[y1:y2, x1:x2]
     red = cv2.bitwise_or(
         cv2.inRange(roi, np.array([0,135,120]), np.array([10,255,255])),

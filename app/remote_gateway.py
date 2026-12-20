@@ -14,6 +14,10 @@ import hmac
 import json
 import os
 import re
+import ipaddress
+from pathlib import Path
+from urllib.parse import urlunparse
+from urllib.request import Request as URLRequest, urlopen
 import secrets
 import time
 from collections import defaultdict
@@ -36,6 +40,45 @@ _LOGIN_ATTEMPTS: dict[str, list[float]] = defaultdict(list)
 _LOGIN_RATE_LOCK = asyncio.Lock()
 _LOGIN_FAILURE_LIMIT = 5
 _LOGIN_WINDOW_SECONDS = 300
+_CONFIG_AGENT: "RemoteGatewayAgent | None" = None
+_CONFIG_AGENT_TASK: asyncio.Task | None = None
+
+
+def _saved_config() -> dict[str, Any]:
+    path = Path(os.getenv("MONKEY_BOT_REMOTE_CONFIG_PATH", str(Path.home() / ".monkeybot" / "remote_relay.json")))
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def _config_value(key: str, env_name: str, default: str = "") -> str:
+    return str(os.getenv(env_name) or _saved_config().get(key) or default).strip()
+
+
+def _is_local_request(request: Request) -> bool:
+    host = str(getattr(getattr(request, "client", None), "host", "") or "")
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return host.casefold() == "localhost"
+
+
+def _write_saved_config(config: dict[str, Any]) -> None:
+    path = Path(os.getenv("MONKEY_BOT_REMOTE_CONFIG_PATH", str(Path.home() / ".monkeybot" / "remote_relay.json")))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(config, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    try:
+        os.chmod(temporary, 0o600)
+    except OSError:
+        pass
+    temporary.replace(path)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
 
 
 def _b64url(data: bytes) -> str:
@@ -69,7 +112,7 @@ def make_pin_hash(pin: str, salt: str) -> str:
 
 
 def _session_secret() -> bytes:
-    value = os.getenv("MONKEY_BOT_REMOTE_SESSION_SECRET", "")
+    value = _config_value("session_secret", "MONKEY_BOT_REMOTE_SESSION_SECRET")
     if len(value) < 32:
         raise RuntimeError("MONKEY_BOT_REMOTE_SESSION_SECRET must be at least 32 characters.")
     return value.encode("utf-8")
@@ -100,9 +143,9 @@ def verify_session(token: str) -> dict[str, Any] | None:
 
 
 def _verify_operator_credentials(token: str, pin: str) -> bool:
-    configured_token = os.getenv("MONKEY_BOT_REMOTE_OPERATOR_TOKEN", "")
-    salt = os.getenv("MONKEY_BOT_REMOTE_PIN_SALT", "")
-    pin_hash = os.getenv("MONKEY_BOT_REMOTE_PIN_HASH", "")
+    configured_token = _config_value("operator_login", "MONKEY_BOT_REMOTE_OPERATOR_TOKEN")
+    salt = _config_value("operator_pin_salt", "MONKEY_BOT_REMOTE_PIN_SALT")
+    pin_hash = _config_value("operator_pin_hash", "MONKEY_BOT_REMOTE_PIN_HASH")
     if len(configured_token) < 32 or not _constant_equal(token, configured_token):
         return False
     try:
@@ -116,9 +159,15 @@ def _host_tokens() -> dict[str, str]:
     try:
         value = json.loads(os.getenv("MONKEY_BOT_REMOTE_HOST_TOKENS", "{}"))
     except json.JSONDecodeError:
-        return {}
+        value = {}
     if not isinstance(value, dict):
-        return {}
+        value = {}
+    saved = _saved_config()
+    registry = saved.get("host_registry") if isinstance(saved.get("host_registry"), dict) else {}
+    value.update(registry)
+    host_id, host_token = str(saved.get("host_id") or ""), str(saved.get("host_token") or "")
+    if _HOST_ID.fullmatch(host_id) and len(host_token) >= 32:
+        value[host_id] = host_token
     return {
         str(host_id): str(token)
         for host_id, token in value.items()
@@ -259,12 +308,13 @@ hub = RemoteGatewayHub()
 
 def public_relay_status() -> dict[str, Any]:
     """Expose relay readiness without returning URLs, host IDs or secret material."""
-    enabled = os.getenv("MONKEY_BOT_REMOTE_AGENT_ENABLED", "").strip().lower() in {"1", "true", "yes"}
-    relay_url = os.getenv("MONKEY_BOT_REMOTE_GATEWAY_URL", "").strip()
-    host_id = os.getenv("MONKEY_BOT_REMOTE_HOST_ID", "").strip()
-    host_token = os.getenv("MONKEY_BOT_REMOTE_HOST_TOKEN", "").strip()
-    operator_token = os.getenv("MONKEY_BOT_REMOTE_OPERATOR_TOKEN", "").strip()
-    operator_pin_hash = os.getenv("MONKEY_BOT_REMOTE_PIN_HASH", "").strip()
+    saved = _saved_config()
+    enabled = str(os.getenv("MONKEY_BOT_REMOTE_AGENT_ENABLED") or saved.get("enabled") or "").strip().lower() in {"1", "true", "yes"}
+    relay_url = _config_value("relay_url", "MONKEY_BOT_REMOTE_GATEWAY_URL")
+    host_id = _config_value("host_id", "MONKEY_BOT_REMOTE_HOST_ID")
+    host_token = _config_value("host_token", "MONKEY_BOT_REMOTE_HOST_TOKEN")
+    operator_token = _config_value("operator_login", "MONKEY_BOT_REMOTE_OPERATOR_TOKEN")
+    operator_pin_hash = _config_value("operator_pin_hash", "MONKEY_BOT_REMOTE_PIN_HASH")
     host_tokens = _host_tokens()
     return {
         "enabled": enabled,
@@ -275,12 +325,183 @@ def public_relay_status() -> dict[str, Any]:
         "operator_login_configured": len(operator_token) >= 32 and bool(operator_pin_hash),
         "configured_hosts": len(host_tokens),
         "connected_hosts": len(hub._hosts),
+        "agent_connected": bool(_CONFIG_AGENT and _CONFIG_AGENT.connected),
         "transport": "WSS outbound",
         "deployment_note": "A reachable HTTPS/WSS relay and separately provisioned host/operator credentials are required."
     }
 
 
 router.add_api_route("/api/remote/status", public_relay_status, methods=["GET"])
+
+
+@router.get("/api/remote/config")
+async def get_remote_config(request: Request):
+    if not _is_local_request(request):
+        return JSONResponse({"error": "Remote relay configuration is available only from this desktop."}, status_code=403)
+    return {
+        "enabled": _config_value("enabled", "MONKEY_BOT_REMOTE_AGENT_ENABLED").lower() in {"1", "true", "yes"},
+        "relay_url": _config_value("relay_url", "MONKEY_BOT_REMOTE_GATEWAY_URL"),
+        "host_id": _config_value("host_id", "MONKEY_BOT_REMOTE_HOST_ID"),
+        "host_token_configured": len(_config_value("host_token", "MONKEY_BOT_REMOTE_HOST_TOKEN")) >= 32,
+        "operator_login_configured": len(_config_value("operator_login", "MONKEY_BOT_REMOTE_OPERATOR_TOKEN")) >= 32,
+    }
+
+
+@router.post("/api/remote/hosts")
+async def register_remote_host(request: Request):
+    authorization = str(request.headers.get("authorization") or "")
+    session = verify_session(authorization.removeprefix("Bearer ").strip())
+    if not session or session.get("scope") != "remote:operator":
+        return JSONResponse({"error": "Operator authentication is required."}, status_code=401)
+    try:
+        payload = await request.json()
+    except Exception:
+        return JSONResponse({"error": "Expected host registration JSON."}, status_code=400)
+    host_id = str(payload.get("host_id") or "").strip() if isinstance(payload, dict) else ""
+    host_token = str(payload.get("host_token") or "").strip() if isinstance(payload, dict) else ""
+    if not _HOST_ID.fullmatch(host_id) or len(host_token) < 32:
+        return JSONResponse({"error": "Valid host ID and 32-character host token are required."}, status_code=400)
+    saved = _saved_config()
+    registry = saved.get("host_registry") if isinstance(saved.get("host_registry"), dict) else {}
+    registry[host_id] = host_token
+    saved["host_registry"] = registry
+    try:
+        _write_saved_config(saved)
+    except OSError as exc:
+        return JSONResponse({"error": "Host registration could not be persisted: " + str(exc)[:160]}, status_code=500)
+    return {"registered": True, "host_id": host_id}
+
+
+async def _remote_test_handshake(relay_url: str, host_id: str, host_token: str,
+                                 operator_login: str, operator_passcode: str) -> dict[str, Any]:
+    parsed = urlparse(relay_url)
+    base_path = parsed.path.rstrip("/")
+    https_url = urlunparse(("https", parsed.netloc, base_path + "/api/remote/session", "", "", ""))
+    body = json.dumps({"token": operator_login, "pin": operator_passcode}).encode("utf-8")
+    def operator_probe():
+        req = URLRequest(https_url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+        with urlopen(req, timeout=8) as response:
+            return json.loads(response.read(64 * 1024).decode("utf-8"))
+    operator_result = await asyncio.to_thread(operator_probe)
+    if not isinstance(operator_result, dict) or not operator_result.get("access_token"):
+        raise RuntimeError("Remote operator authentication did not return a session.")
+    registration_url = urlunparse(("https", parsed.netloc, base_path + "/api/remote/hosts", "", "", ""))
+    registration_body = json.dumps({"host_id": host_id, "host_token": host_token}).encode("utf-8")
+    def register_host():
+        req = URLRequest(registration_url, data=registration_body,
+            headers={"Content-Type": "application/json",
+                     "Authorization": "Bearer " + str(operator_result["access_token"])}, method="POST")
+        with urlopen(req, timeout=8) as response:
+            return json.loads(response.read(16 * 1024).decode("utf-8"))
+    registration = await asyncio.to_thread(register_host)
+    if not isinstance(registration, dict) or not registration.get("registered"):
+        raise RuntimeError("Remote relay did not confirm host-token enrollment.")
+    try:
+        from websockets.asyncio.client import connect
+    except ImportError:
+        from websockets import connect
+    ws_url = relay_url.rstrip("/") + "/ws/remote/host"
+    async with connect(ws_url, open_timeout=8, close_timeout=3, ping_interval=None) as websocket:
+        await websocket.send(json.dumps({"type": "authenticate", "host_id": host_id, "token": host_token}))
+        reply = json.loads(await asyncio.wait_for(websocket.recv(), timeout=8))
+        if reply.get("type") != "authenticated" or reply.get("host_id") != host_id:
+            raise RuntimeError("Remote host WSS authentication did not complete.")
+    return {"operator_authenticated": True, "host_authenticated": True}
+
+
+@router.post("/api/remote/config")
+async def save_remote_config(request: Request):
+    if not _is_local_request(request):
+        return JSONResponse({"error": "Remote relay configuration is available only from this desktop."}, status_code=403)
+    try:
+        payload = await request.json()
+    except Exception:
+        return JSONResponse({"error": "Expected a JSON configuration body."}, status_code=400)
+    if not isinstance(payload, dict):
+        return JSONResponse({"error": "Expected a JSON configuration body."}, status_code=400)
+    enabled = bool(payload.get("enabled", True))
+    relay_url = str(payload.get("relay_url") or "").strip().rstrip("/")
+    if relay_url and "://" not in relay_url:
+        relay_url = "wss://" + relay_url
+    parsed = urlparse(relay_url)
+    if parsed.scheme == "https":
+        relay_url = urlunparse(("wss", parsed.netloc, parsed.path, "", "", ""))
+        parsed = urlparse(relay_url)
+    host_id = str(payload.get("host_id") or "").strip()
+    host_token = str(payload.get("host_token") or "").strip()
+    operator_login = str(payload.get("operator_login") or "").strip()
+    operator_passcode = str(payload.get("operator_passcode") or "").strip()
+    if parsed.scheme != "wss" or not parsed.netloc or parsed.username or parsed.password or parsed.query or parsed.fragment:
+        return JSONResponse({"error": "Relay URL must be a credential-free HTTPS/WSS endpoint without query or fragment components."}, status_code=400)
+    if not _HOST_ID.fullmatch(host_id) or len(host_token) < 32:
+        return JSONResponse({"error": "Host ID and a host token of at least 32 characters are required."}, status_code=400)
+    if len(operator_login) < 32 or not re.fullmatch(r"[0-9]{6,12}", operator_passcode):
+        return JSONResponse({"error": "Operator login token must be at least 32 characters and passcode must contain 6–12 digits."}, status_code=400)
+    try:
+        handshake = await _remote_test_handshake(relay_url, host_id, host_token, operator_login, operator_passcode)
+    except Exception as exc:
+        return JSONResponse({"error": "Remote relay test failed: " + str(exc)[:240]}, status_code=502)
+    salt = _b64url(secrets.token_bytes(24))
+    salt_b64 = base64.b64encode(_unb64url(salt)).decode("ascii")
+    pin_hash = make_pin_hash(operator_passcode, salt_b64)
+    config = {
+        "enabled": enabled, "relay_url": relay_url, "host_id": host_id,
+        "host_token": host_token, "operator_login": operator_login,
+        "operator_pin_salt": salt_b64, "operator_pin_hash": pin_hash,
+        "session_secret": secrets.token_urlsafe(48),
+    }
+    try:
+        _write_saved_config(config)
+    except OSError as exc:
+        return JSONResponse({"error": "Could not save local relay settings: " + str(exc)[:160]}, status_code=500)
+    for env_name, key in (
+        ("MONKEY_BOT_REMOTE_AGENT_ENABLED", "enabled"),
+        ("MONKEY_BOT_REMOTE_GATEWAY_URL", "relay_url"),
+        ("MONKEY_BOT_REMOTE_HOST_ID", "host_id"),
+        ("MONKEY_BOT_REMOTE_HOST_TOKEN", "host_token"),
+        ("MONKEY_BOT_REMOTE_OPERATOR_TOKEN", "operator_login"),
+        ("MONKEY_BOT_REMOTE_PIN_SALT", "operator_pin_salt"),
+        ("MONKEY_BOT_REMOTE_PIN_HASH", "operator_pin_hash"),
+        ("MONKEY_BOT_REMOTE_SESSION_SECRET", "session_secret"),
+    ):
+        os.environ[env_name] = str(config[key]).lower() if key == "enabled" else str(config[key])
+    await restart_configured_agent()
+    return {"saved": True, "test": handshake, "status": public_relay_status(),
+            "secret_storage": "local user profile file with restrictive permissions where supported"}
+
+
+def set_active_remote_agent(agent: "RemoteGatewayAgent | None") -> None:
+    """Publish the process-owned outbound agent for the non-secret status endpoint."""
+    global _CONFIG_AGENT
+    _CONFIG_AGENT = agent
+
+
+async def stop_configured_agent() -> None:
+    global _CONFIG_AGENT, _CONFIG_AGENT_TASK
+    if _CONFIG_AGENT is not None:
+        _CONFIG_AGENT.stop()
+    if _CONFIG_AGENT_TASK is not None:
+        _CONFIG_AGENT_TASK.cancel()
+        try:
+            await _CONFIG_AGENT_TASK
+        except asyncio.CancelledError:
+            pass
+    _CONFIG_AGENT = None
+    _CONFIG_AGENT_TASK = None
+
+
+async def restart_configured_agent() -> None:
+    global _CONFIG_AGENT, _CONFIG_AGENT_TASK
+    if _CONFIG_AGENT is not None:
+        _CONFIG_AGENT.stop()
+    if _CONFIG_AGENT_TASK is not None:
+        _CONFIG_AGENT_TASK.cancel()
+        try:
+            await _CONFIG_AGENT_TASK
+        except asyncio.CancelledError:
+            pass
+    _CONFIG_AGENT = configured_remote_agent()
+    _CONFIG_AGENT_TASK = asyncio.create_task(_CONFIG_AGENT.run_forever(), name="monkeybot-remote-configured-agent") if _CONFIG_AGENT else None
 
 
 def _host_authenticated(host_id: str, token: str) -> bool:
@@ -423,6 +644,7 @@ class RemoteGatewayAgent:
         self.snapshot_interval = snapshot_interval
         self.thumbnail_interval = thumbnail_interval
         self._stop = asyncio.Event()
+        self.connected = False
 
     async def _send_periodic(self, websocket) -> None:
         next_snapshot = 0.0
@@ -459,6 +681,7 @@ class RemoteGatewayAgent:
             reply = json.loads(await asyncio.wait_for(websocket.recv(), timeout=8))
             if reply.get("type") != "authenticated":
                 raise RuntimeError("Remote relay did not authenticate this host.")
+            self.connected = True
             sender = asyncio.create_task(self._send_periodic(websocket))
             try:
                 while not self._stop.is_set():
@@ -492,6 +715,7 @@ class RemoteGatewayAgent:
                     await sender
                 except asyncio.CancelledError:
                     pass
+                self.connected = False
 
     async def run_forever(self, *, stop_event: asyncio.Event | None = None) -> None:
         """Reconnect with bounded exponential backoff; no inbound host port is opened."""
@@ -783,11 +1007,11 @@ def execute_allowlisted_fleet_command(command: str) -> dict[str, Any]:
 
 def configured_remote_agent() -> RemoteGatewayAgent | None:
     """Create the outbound agent only when an operator explicitly enables it."""
-    if os.getenv("MONKEY_BOT_REMOTE_AGENT_ENABLED", "").strip().lower() not in {"1", "true", "yes"}:
+    if _config_value("enabled", "MONKEY_BOT_REMOTE_AGENT_ENABLED").lower() not in {"1", "true", "yes"}:
         return None
-    relay_url = os.getenv("MONKEY_BOT_REMOTE_GATEWAY_URL", "").strip()
-    host_id = os.getenv("MONKEY_BOT_REMOTE_HOST_ID", "").strip()
-    host_token = os.getenv("MONKEY_BOT_REMOTE_HOST_TOKEN", "").strip()
+    relay_url = _config_value("relay_url", "MONKEY_BOT_REMOTE_GATEWAY_URL")
+    host_id = _config_value("host_id", "MONKEY_BOT_REMOTE_HOST_ID")
+    host_token = _config_value("host_token", "MONKEY_BOT_REMOTE_HOST_TOKEN")
     if not relay_url or not host_id or not host_token:
         raise RuntimeError(
             "Remote agent is enabled but MONKEY_BOT_REMOTE_GATEWAY_URL, "

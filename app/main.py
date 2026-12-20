@@ -44,7 +44,7 @@ from .commander_intent import router as commander_intent_router
 from .event_intelligence import router as event_intelligence_router
 from .fleet_command import router as fleet_command_router
 from .remote_gateway import (
-    router as remote_gateway_router, configured_remote_agent,
+    router as remote_gateway_router, configured_remote_agent, set_active_remote_agent, stop_configured_agent,
 )
 from .universe_vpn import router as universe_vpn_router, start_vpn_reconnect_monitor, stop_vpn_reconnect_monitor
 
@@ -243,6 +243,7 @@ async def _start_remote_gateway_agent() -> None:
     global _REMOTE_GATEWAY_AGENT, _REMOTE_GATEWAY_AGENT_TASK
     try:
         _REMOTE_GATEWAY_AGENT = configured_remote_agent()
+        set_active_remote_agent(_REMOTE_GATEWAY_AGENT)
         if _REMOTE_GATEWAY_AGENT is not None:
             _REMOTE_GATEWAY_AGENT_TASK = asyncio.create_task(
                 _REMOTE_GATEWAY_AGENT.run_forever(),
@@ -270,6 +271,8 @@ async def _stop_remote_gateway_agent() -> None:
             pass
     _REMOTE_GATEWAY_AGENT = None
     _REMOTE_GATEWAY_AGENT_TASK = None
+    await stop_configured_agent()
+    set_active_remote_agent(None)
     stop_vpn_reconnect_monitor()
 
 
@@ -844,16 +847,20 @@ def _release_note_cards() -> list[dict[str, str]]:
         title = str(item.get("title") or "").strip()[:120]
         description = str(item.get("description") or "").strip()[:1000]
         if category and title and description:
-            validated.append({
+            card = {
                 "category": category,
                 "title": title,
                 "description": description,
-            })
+            }
+            date = str(item.get("date") or "").strip()[:40]
+            if date:
+                card["date"] = date
+            validated.append(card)
     return validated
 
 
 def _latest_git_commits() -> list[dict[str, str]]:
-    """Return the five latest checkout commits without making the API depend on Git."""
+    """Return the ten latest checkout commits without making the API depend on Git."""
     root = Path(__file__).resolve().parents[1]
     try:
         result = subprocess.run(
@@ -888,12 +895,46 @@ def _latest_git_commits() -> list[dict[str, str]]:
     return commits
 
 
+def _release_history() -> list[dict[str, str]]:
+    """Return chronological project history; packaged installs fall back to release cards."""
+    root = Path(__file__).resolve().parents[1]
+    try:
+        result = subprocess.run(
+            ["git", "log", "--all", "--reverse", "--date=short",
+             "--pretty=format:%h|%ad|%s"],
+            cwd=root, capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=15.0, check=False,
+        )
+        if result.returncode == 0 and result.stdout.strip():
+            rows = []
+            for line in result.stdout.splitlines():
+                commit_hash, sep, remainder = line.partition("|")
+                date, sep2, subject = remainder.partition("|")
+                if sep and sep2 and re.fullmatch(r"\d{4}-\d{2}-\d{2}", date.strip()):
+                    rows.append({"hash": commit_hash.strip()[:16],
+                                 "date": date.strip(),
+                                 "subject": subject.strip()[:240],
+                                 "kind": "commit"})
+            if rows:
+                return rows
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        logging.getLogger(__name__).warning("Full Git history unavailable; using packaged release manifest: %s", exc)
+    return [
+        {"hash": "", "date": str(card.get("date") or "Undated"),
+         "subject": str(card.get("title") or "Release"),
+         "description": str(card.get("description") or ""),
+         "kind": "release"}
+        for card in reversed(_release_note_cards())
+    ]
+
+
 @app.get('/api/release-notes')
 def release_notes():
-    """Serve curated release cards together with the ten newest local Git commits."""
+    """Serve curated release cards, ten latest commits, and full chronological history."""
     return {
         "cards": _release_note_cards(),
         "commits": _latest_git_commits(),
+        "history": _release_history(),
         "commit_limit": 10,
     }
 

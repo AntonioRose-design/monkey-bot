@@ -178,6 +178,8 @@ _DAILY_LOGIN_BLOCKED_RE = re.compile(
     r"499\s+login\s+reward|999\s+adv|\bgo\b|\$",
     re.I,
 )
+# Shared paid-control gate used immediately before every Daily Login ADB tap.
+PAID_PASS_BLOCKLIST = _DAILY_LOGIN_BLOCKED_RE
 
 
 def nest_hud_gift_center_ladybug_anchor(inspection: dict[str, Any]) -> dict[str, Any] | None:
@@ -210,7 +212,7 @@ def nest_hud_gift_center_ladybug_anchor(inspection: dict[str, Any]) -> dict[str,
     # Keep the prior narrowly-scoped red/gold visual detector as a dependency-safe fallback.
     if str((inspection.get("vision_intelligence_v4") or {}).get("scene") or "").casefold() not in {"nest_hud", "nest_overview"}:
         return None
-    left, top, right, bottom = round(width*.815), round(height*.305), round(width*.885), round(height*.375)
+    left, top, right, bottom = round(width*.88), round(height*.14), round(width*.95), round(height*.21)
     for box in blocked:
         if box[0] < right and box[2] > left and box[1] < bottom and box[3] > top:
             return None
@@ -297,7 +299,7 @@ def daily_login_back_anchor(inspection: dict[str, Any]) -> dict[str, Any] | None
     text = str(inspection.get("text") or "") + " " + " ".join(
         str(item.get("label") or "") for item in inspection.get("regions", [])
     )
-    if not re.search(r"login\s+gift|ant\s+growth\s+supply|login\s+box|gift\s+center|thank\s+you\s+for\s+logging\s+in\s+daily|top[ -]?up|rebate", text, re.I):
+    if not re.search(r"login\s+gift|ant\s+growth\s+supply|growth\s+weekly\s+pass|login\s+box|gift\s+center|thank\s+you\s+for\s+logging\s+in\s+daily|top[ -]?up|rebate", text, re.I):
         return None
     image = inspection.get("image")
     if image is None or image.width < 320 or image.height < 240:

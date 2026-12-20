@@ -433,6 +433,8 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
 .quick-actions-header b{font:800 13px/1.4 'Plus Jakarta Sans',Inter,sans-serif;color:#f5c542;letter-spacing:.08em;text-transform:uppercase}
 .quick-actions-header small{display:block;color:#94a3b8;font:11px/1.4 Inter,sans-serif;text-transform:none;letter-spacing:0}
 .quick-actions-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;padding:15px}
+.remote-relay-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media(max-width:600px){.remote-relay-grid{grid-template-columns:1fr}}
 .quick-actions-grid button{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;min-height:64px;padding:11px 13px;text-align:left;border:1px solid rgba(148,163,184,.17);border-radius:11px;background:linear-gradient(135deg,#151b26,#0f131c);color:#f8fafc}
 .quick-actions-grid button:hover{border-color:rgba(245,197,66,.6);background:linear-gradient(135deg,rgba(245,197,66,.11),rgba(6,182,212,.06))}
 .quick-actions-grid button b{font:750 12px/1.4 'Plus Jakarta Sans',Inter,sans-serif}
@@ -744,9 +746,37 @@ body.universe-embed{padding-top:0!important}
    <div class="whats-new-grid" id="whatsNewGrid" aria-live="polite">
    <article class="whats-new-item"><p>Loading release notes…</p></article>
   </div>
+  <section class="whats-history" aria-label="Day One to today project history" style="margin:14px 0;padding:14px;border:1px solid var(--line);border-radius:12px">
+   <div class="whats-new-commit-heading">DAY ONE → TODAY · FULL PROJECT HISTORY</div>
+   <div role="group" aria-label="History period filter" style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0">
+    <button type="button" class="history-filter active" data-history-filter="all">All</button>
+    <button type="button" class="history-filter" data-history-filter="month">By Month</button>
+    <button type="button" class="history-filter" data-history-filter="week">By Week</button>
+    <button type="button" class="history-filter" data-history-filter="day">By Day</button>
+   </div>
+   <label class="small" for="whatsNewHistorySearch">Search history</label>
+   <input id="whatsNewHistorySearch" type="search" placeholder="Search commits, releases, dates…" style="width:100%;margin:6px 0 12px">
+   <div id="whatsNewHistory" aria-live="polite"><p class="small">Loading full project history…</p></div>
+  </section>
   <section class="whats-event-status" id="whatsNewEventStatus"><h3>Live Event Objective Intelligence</h3><p>Event completion and reset states load when a fleet nest is selected.</p></section>
 
   <footer class="whats-new-foot"><span>Solar Banana Gold • Deep Obsidian</span><button type="button" class="primary" id="doneWhatsNew">Done</button></footer>
+ </section>
+</div>
+
+<div id="remoteRelayModal" class="whats-new-overlay hidden" aria-hidden="true">
+ <section class="whats-new-dialog" role="dialog" aria-modal="true" aria-labelledby="remoteRelayTitle" style="max-width:720px">
+  <header class="whats-new-head"><div><small>MONKEYBOT DESKTOP • OUTBOUND WSS</small><h2 id="remoteRelayTitle">Remote Relay Control Panel</h2><p>Configure this desktop's outbound host connection. Secrets are never returned to the browser.</p></div><button type="button" class="ghost" id="closeRemoteRelay" aria-label="Close Remote Relay">✕</button></header>
+  <div class="remote-relay-grid">
+   <label class="small" style="grid-column:1/-1"><input id="remoteRelayEnabled" type="checkbox" checked> Enable outbound relay agent</label>
+   <label class="small" style="grid-column:1/-1">Relay URL (HTTPS/WSS · Tailscale/LAN/tunnel)<input id="remoteRelayUrl" type="url" placeholder="https://relay.example.com or wss://relay.example.com" style="width:100%;margin-top:5px"></label>
+   <label class="small">Host ID<input id="remoteRelayHostId" type="text" value="monkeybot-desktop" maxlength="64" style="width:100%;margin-top:5px"></label>
+   <div><label class="small" for="remoteRelayHostToken">Host token</label><div style="display:flex;gap:6px;margin-top:5px"><input id="remoteRelayHostToken" type="password" autocomplete="new-password" style="width:100%"><button id="generateRemoteHostToken" type="button" class="ghost">Generate Token</button></div></div>
+   <label class="small" style="grid-column:1/-1">Operator Login Token (issued by the relay)<input id="remoteRelayOperatorLogin" type="password" autocomplete="off" style="width:100%;margin-top:5px"></label>
+   <label class="small" style="grid-column:1/-1">Operator passcode (6–12 digits)<input id="remoteRelayPasscode" type="password" inputmode="numeric" maxlength="12" autocomplete="new-password" style="width:100%;margin-top:5px"></label>
+  </div>
+  <p class="small" id="remoteRelayConfigStatus" aria-live="polite" style="margin:14px 0">Load relay settings…</p>
+  <footer class="whats-new-foot"><span id="remoteRelayConnectionState">Not connected</span><div style="display:flex;gap:8px"><button type="button" class="ghost" id="closeRemoteRelayFooter">Cancel</button><button type="button" class="primary" id="saveTestRemoteRelay">Save &amp; Test Connection</button></div></footer>
  </section>
 </div>
 
@@ -1055,15 +1085,74 @@ function showDiscordAuthErrorFromUrl(){
  history.replaceState(null,'',location.pathname+(query?'?'+query:''));
  setAuthStatus(message,true);
 }
+let whatsNewHistoryRows=[];
+let whatsNewHistoryFilter='all';
+function historyPeriodKey(row){
+ const date=String(row.date||'');
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(date))return 'Undated';
+ if(whatsNewHistoryFilter==='month')return date.slice(0,7);
+ if(whatsNewHistoryFilter==='day')return date;
+ const d=new Date(date+'T00:00:00Z');
+ const monday=new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),d.getUTCDate()));
+ monday.setUTCDate(monday.getUTCDate()-((monday.getUTCDay()+6)%7));
+ return 'Week of '+monday.toISOString().slice(0,10);
+}
+function renderWhatsNewHistory(){
+ const root=byId('whatsNewHistory');if(!root)return;
+ const query=String(byId('whatsNewHistorySearch')&&byId('whatsNewHistorySearch').value||'').trim().toLowerCase();
+ const rows=whatsNewHistoryRows.filter(function(row){return !query||[row.date,row.subject,row.description,row.hash].join(' ').toLowerCase().includes(query)});
+ if(!rows.length){root.innerHTML='<p class="small">No history entries match this search.</p>';return}
+ const entryMarkup=function(row){
+  return '<div class="whats-new-commit"><time>'+esc(row.date||'Undated')+'</time><code>'+esc(row.hash||'RELEASE')+'</code><strong>'+esc(row.subject||'Project update')+'</strong></div>';
+ };
+ if(whatsNewHistoryFilter==='all'){
+  const months=new Map();
+  rows.forEach(function(row){
+   const month=/^\d{4}-\d{2}-\d{2}$/.test(String(row.date||''))?String(row.date).slice(0,7):'Undated';
+   if(!months.has(month))months.set(month,new Map());
+   const weekMap=months.get(month);
+   const date=String(row.date||'');
+   let week='Undated';
+   if(/^\d{4}-\d{2}-\d{2}$/.test(date)){
+    const day=new Date(date+'T00:00:00Z');day.setUTCDate(day.getUTCDate()-((day.getUTCDay()+6)%7));
+    week='Week of '+day.toISOString().slice(0,10);
+   }
+   if(!weekMap.has(week))weekMap.set(week,new Map());
+   const dayMap=weekMap.get(week);if(!dayMap.has(date||'Undated'))dayMap.set(date||'Undated',[]);
+   dayMap.get(date||'Undated').push(row);
+  });
+  root.innerHTML=Array.from(months.entries()).map(function(monthEntry){
+   const weeks=Array.from(monthEntry[1].entries()).map(function(weekEntry){
+    const days=Array.from(weekEntry[1].entries()).map(function(dayEntry){
+     return '<details style="margin:6px 0 6px 14px"><summary>'+esc(dayEntry[0])+' <span class="small">· '+dayEntry[1].length+'</span></summary>'+dayEntry[1].map(entryMarkup).join('')+'</details>';
+    }).join('');
+    return '<details style="margin:6px 0 6px 12px"><summary>'+esc(weekEntry[0])+'</summary>'+days+'</details>';
+   }).join('');
+   return '<details open style="margin:8px 0"><summary><strong>'+esc(monthEntry[0])+'</strong> <span class="small">· '+monthEntry[1].size+' weeks</span></summary>'+weeks+'</details>';
+  }).join('');
+  return;
+ }
+ const groups=new Map();
+ rows.forEach(function(row){const key=historyPeriodKey(row);if(!groups.has(key))groups.set(key,[]);groups.get(key).push(row)});
+ root.innerHTML=Array.from(groups.entries()).map(function(entry){
+  return '<details open style="margin:8px 0"><summary><strong>'+esc(entry[0])+'</strong> <span class="small">· '+entry[1].length+' entries</span></summary>'+
+   entry[1].map(entryMarkup).join('')+'</details>';
+ }).join('');
+}
 function renderWhatsNew(feed){
  const cards=Array.isArray(feed&&feed.cards)?feed.cards:[];
  const commits=Array.isArray(feed&&feed.commits)?feed.commits.slice(0,10):[];
+ whatsNewHistoryRows=Array.isArray(feed&&feed.history)?feed.history:[];
  byId('whatsNewGrid').innerHTML=cards.length?cards.map(function(card){
-  return '<article class="whats-new-item"><span>'+esc(card.category||'RELEASE')+'</span><h3>'+esc(card.title||'Update')+'</h3><p>'+esc(card.description||'')+'</p></article>';
+  const badge=String(card.category||'RELEASE');
+  const date=String(card.date||'');
+  const badgeText=badge+(date&&!badge.toLowerCase().includes(date.toLowerCase())?' · '+date:'');
+  return '<article class="whats-new-item"><span>'+esc(badgeText)+'</span><h3>'+esc(card.title||'Update')+'</h3><p>'+esc(card.description||'')+'</p></article>';
  }).join(''):'<article class="whats-new-item"><p>No curated release notes are available in this checkout.</p></article>';
  byId('whatsNewCommits').innerHTML=commits.length?commits.map(function(commit){
   return '<div class="whats-new-commit"><code>'+esc(commit.hash||'')+'</code><strong>'+esc(commit.subject||'Commit')+'</strong><time>'+esc(commit.date||'')+'</time></div>';
  }).join(''):'<p class="small">Git commit history is unavailable in this checkout.</p>';
+ renderWhatsNewHistory();
 }
 async function refreshWhatsNew(){
  try{
@@ -2786,12 +2875,46 @@ byId('quickActionsModal').addEventListener('click',function(event){const button=
 document.addEventListener('keydown',function(event){if((event.ctrlKey||event.metaKey)&&String(event.key).toLowerCase()==='k'){event.preventDefault();openQuickActions()}if(event.key==='Escape'&&byId('quickActionsModal').classList.contains('is-open'))closeQuickActions()});
 byId('ghostRuntimeButton').addEventListener('click',()=>runQuickAction('auto-setup-emulator'));
 byId('launchNestButton').addEventListener('click',()=>runQuickAction('open-multiplayer'));
-byId('remoteRelayButton').addEventListener('click',async()=>{
+async function openRemoteRelayPanel(){
+ const modal=byId('remoteRelayModal');modal.classList.remove('hidden');modal.setAttribute('aria-hidden','false');
+ byId('remoteRelayConfigStatus').textContent='Loading local relay configuration…';
  try{
+  const config=await api('/api/remote/config');
+  byId('remoteRelayEnabled').checked=!!config.enabled;
+  byId('remoteRelayUrl').value=config.relay_url||'';
+  byId('remoteRelayHostId').value=config.host_id||'monkeybot-desktop';
+  byId('remoteRelayHostToken').value='';byId('remoteRelayHostToken').type='password';byId('remoteRelayOperatorLogin').value='';byId('remoteRelayPasscode').value='';
+  byId('remoteRelayConfigStatus').textContent='Host token: '+(config.host_token_configured?'Configured':'Not configured')+' · Operator login: '+(config.operator_login_configured?'Configured':'Not configured')+'. Re-enter secrets to change them.';
   const status=await api('/api/remote/status');
-  const message=['Outbound agent: '+(status.enabled?'Enabled':'Disabled'),'Relay settings: '+(status.configured?'Complete':'Incomplete'),'Relay URL: '+(status.relay_url_configured?'Configured':'Not configured'),'Host identity/token: '+(status.host_id_configured&&status.host_token_configured?'Configured':'Incomplete'),'Operator login: '+(status.operator_login_configured?'Configured':'Not configured'),'Connected hosts: '+Number(status.connected_hosts||0)+' / '+Number(status.configured_hosts||0),'',status.deployment_note||'A reachable HTTPS/WSS relay and separately provisioned credentials are required.'].join('\n');
-  await showGlassDialog({title:'Remote Relay Status',message,input:false,confirmLabel:'Close',showCancel:false});
- }catch(error){toast('Remote Relay status unavailable: '+error.message)}
+  byId('remoteRelayConnectionState').textContent=status.agent_connected?'Connected · outbound WSS heartbeat active':'Not connected';
+ }catch(error){byId('remoteRelayConfigStatus').textContent=error.message||'Could not load local configuration.'}
+ byId('closeRemoteRelay').focus();
+}
+function closeRemoteRelayPanel(){byId('remoteRelayModal').classList.add('hidden');byId('remoteRelayModal').setAttribute('aria-hidden','true')}
+byId('remoteRelayButton').addEventListener('click',openRemoteRelayPanel);
+byId('closeRemoteRelay').addEventListener('click',closeRemoteRelayPanel);
+byId('closeRemoteRelayFooter').addEventListener('click',closeRemoteRelayPanel);
+byId('remoteRelayModal').addEventListener('click',function(event){if(event.target===byId('remoteRelayModal'))closeRemoteRelayPanel()});
+byId('generateRemoteHostToken').addEventListener('click',function(){
+ const bytes=new Uint8Array(32);crypto.getRandomValues(bytes);
+ byId('remoteRelayHostToken').value=Array.from(bytes).map(value=>value.toString(16).padStart(2,'0')).join('');
+ byId('remoteRelayHostToken').type='text';
+});
+byId('saveTestRemoteRelay').addEventListener('click',async function(){
+ const button=byId('saveTestRemoteRelay');button.disabled=true;button.textContent='Testing…';
+ byId('remoteRelayConfigStatus').textContent='Testing operator authentication and outbound WSS host handshake…';
+ try{
+  const result=await api('/api/remote/config',{method:'POST',body:JSON.stringify({
+   enabled:byId('remoteRelayEnabled').checked,relay_url:byId('remoteRelayUrl').value.trim(),
+   host_id:byId('remoteRelayHostId').value.trim(),host_token:byId('remoteRelayHostToken').value,
+   operator_login:byId('remoteRelayOperatorLogin').value,operator_passcode:byId('remoteRelayPasscode').value
+  })});
+  byId('remoteRelayConfigStatus').textContent='Saved. Operator authentication and host WSS handshake both passed. '+(result.secret_storage||'');
+  byId('remoteRelayConnectionState').textContent='Connection test passed · heartbeat agent reconnecting';
+  byId('remoteRelayHostToken').value='';byId('remoteRelayHostToken').type='password';byId('remoteRelayOperatorLogin').value='';byId('remoteRelayPasscode').value='';
+  toast('Remote Relay settings saved and handshake verified.');
+ }catch(error){byId('remoteRelayConfigStatus').textContent=error.message||'Remote Relay test failed.';byId('remoteRelayConnectionState').textContent='Not connected';}
+ finally{button.disabled=false;button.textContent='Save & Test Connection'}
 });
 byId('selfHealingButton').addEventListener('click',async()=>{
  try{
@@ -2817,10 +2940,21 @@ byId('commanderIntentSelect').addEventListener('change',function(){
  byId('executionPlanPreview').textContent='Selected goal: '+byId('commanderIntentSelect').selectedOptions[0].text+'. Apply Goal to save and preview this plan.';
 });
 byId('whatsNewButton').addEventListener('click',openWhatsNew);
+byId('whatsNewHistorySearch').addEventListener('input',renderWhatsNewHistory);
+document.querySelectorAll('[data-history-filter]').forEach(function(button){
+ button.addEventListener('click',function(){
+  whatsNewHistoryFilter=button.dataset.historyFilter;
+  document.querySelectorAll('[data-history-filter]').forEach(function(item){item.classList.toggle('active',item===button)});
+  renderWhatsNewHistory();
+ });
+});
 byId('closeWhatsNew').addEventListener('click',closeWhatsNew);
 byId('doneWhatsNew').addEventListener('click',closeWhatsNew);
 byId('whatsNewModal').addEventListener('click',function(event){if(event.target===byId('whatsNewModal'))closeWhatsNew()});
-document.addEventListener('keydown',function(event){if(event.key==='Escape'&&!byId('whatsNewModal').classList.contains('hidden'))closeWhatsNew()});
+document.addEventListener('keydown',function(event){
+ if(event.key==='Escape'&&!byId('whatsNewModal').classList.contains('hidden'))closeWhatsNew();
+ if(event.key==='Escape'&&!byId('remoteRelayModal').classList.contains('hidden'))closeRemoteRelayPanel();
+});
 byId('showBetaLogin').addEventListener('click',async function(){authInteractionStarted=true;if(!await ensureLocalApiReady())return;try{await ensureAuthOptions()}catch(error){setAuthStatus(error.message,true);return}if(!authOptions.beta_key_enabled){setAuthStatus('Beta Access Key is not configured. Use Guest Mode on this desktop or configure MONKEY_BOT_BETA_ACCESS_KEY.',true);return}byId('betaAccessForm').classList.toggle('hidden');byId('betaAccessKey').focus()});
 byId('betaAccessSubmit').addEventListener('click',function(){authInteractionStarted=true;continueWithBetaKey()});
 byId('guestMode').addEventListener('click',function(){authInteractionStarted=true;continueAsGuest()});
