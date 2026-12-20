@@ -3278,10 +3278,20 @@ class DirectADBExecutor:
 
         def has_gift_center_context(frame):
             text = surface_text(frame)
-            return any(token in text for token in (
-                "gift center", "login gift", "ant growth supply", "login box",
-                "growth weekly pass", "permanent worker queue",
-            ))
+            scene = _inspection_scene(frame)
+            accepted_scenes = {
+                "gift_center", "login_gift", "left_drawer_open",
+                "popup_dialog", "modal_open",
+            }
+            # Gift Center child transitions can be represented by a drawer or
+            # modal scene in Vision 4.0 even while the OCR header remains visible.
+            return (
+                scene in accepted_scenes
+                or any(token in text for token in (
+                    "gift center", "login gift", "ant growth supply", "login box",
+                    "growth weekly pass", "permanent worker queue",
+                ))
+            )
 
         def back_one(frame):
             stopped()
