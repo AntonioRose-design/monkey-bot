@@ -69,7 +69,7 @@ def _write_saved_config(config: dict[str, Any]) -> None:
     path = Path(os.getenv("MONKEY_BOT_REMOTE_CONFIG_PATH", str(Path.home() / ".monkeybot" / "remote_relay.json")))
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(config, indent=2, sort_keys=True) + "\\n", encoding="utf-8")
+    temporary.write_text(json.dumps(config, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     try:
         os.chmod(temporary, 0o600)
     except OSError:
@@ -143,9 +143,9 @@ def verify_session(token: str) -> dict[str, Any] | None:
 
 
 def _verify_operator_credentials(token: str, pin: str) -> bool:
-    configured_token = os.getenv("MONKEY_BOT_REMOTE_OPERATOR_TOKEN", "")
-    salt = os.getenv("MONKEY_BOT_REMOTE_PIN_SALT", "")
-    pin_hash = os.getenv("MONKEY_BOT_REMOTE_PIN_HASH", "")
+    configured_token = _config_value("operator_login", "MONKEY_BOT_REMOTE_OPERATOR_TOKEN")
+    salt = _config_value("operator_pin_salt", "MONKEY_BOT_REMOTE_PIN_SALT")
+    pin_hash = _config_value("operator_pin_hash", "MONKEY_BOT_REMOTE_PIN_HASH")
     if len(configured_token) < 32 or not _constant_equal(token, configured_token):
         return False
     try:
