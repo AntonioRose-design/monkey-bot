@@ -3482,7 +3482,7 @@ class DirectADBExecutor:
             ladybug = nest_hud_gift_center_ladybug_anchor(inspection)
             if ladybug is None:
                 raise RuntimeError("Daily Login Rewards retry stopped: Gift Center Ladybug was not visually verified.")
-            inspection = fast_tap(inspection, ladybug, {"gift_center","login_gift","left_drawer_open","popup_dialog","modal_open","ant_growth_supply","growth_weekly_pass","login_box"})
+            inspection = fast_tap(inspection, ladybug, {"gift_center","login_gift","left_drawer_open","popup_dialog","modal_open","ant_growth_supply","growth_weekly_pass","login_box"}, settle=0.45)
         if not has_gift_center_context(inspection) or is_topup_or_rebate(inspection):
             raise RuntimeError("Daily Login Rewards did not reach the verified Gift Center surface from the Ladybug entry.")
         # Save the first confirmed nest Ladybug crop for subsequent multi-scale matching.
@@ -3663,15 +3663,15 @@ class DirectADBExecutor:
                 if is_nest_hud_confirmed(inspection):
                     break
                 inspection = back_one(inspection)
-            if not _is_nest_hud_scene(_inspection_scene(inspection)):
+            if not is_nest_hud_confirmed(inspection):
                 raise RuntimeError("Daily Login Rewards claimed Login Box but could not verify return to nest_hud after three back taps.")
         else:
             login_box_claimed = False
             for _ in range(3):
-                if _is_nest_hud_scene(_inspection_scene(inspection)):
+                if is_nest_hud_confirmed(inspection):
                     break
                 inspection = back_one(inspection)
-            if not _is_nest_hud_scene(_inspection_scene(inspection)):
+            if not is_nest_hud_confirmed(inspection):
                 raise RuntimeError("Daily Login Rewards skipped Login Box but could not verify return to nest_hud after three back taps.")
         record_execution_log(
             instance_id, routine, "SUCCESS",
