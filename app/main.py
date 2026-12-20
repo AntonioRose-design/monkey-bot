@@ -2546,7 +2546,7 @@ def start_instance_bot(instance_id: str):
             task_id = str(uuid4())
             db.execute("""INSERT INTO automation_tasks
                 (id,nest_id,routine_key,instance_id,status,payload_json,attempt_count,max_attempts,created_at,updated_at,available_at)
-                VALUES(?,?,?,?,'queued',?,0,3,?,?,?)""",
+                VALUES(?,?,?,?,'queued',?,0,5,?,?,?)""",
                 (task_id, profile_nest_id, key, instance_id,
                  '{"source":"start_bot_button","dispatch":"desktop_or_agent"}', ts, ts, ts))
             queued.append(key)

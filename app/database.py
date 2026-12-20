@@ -115,7 +115,7 @@ CREATE TABLE IF NOT EXISTS automation_tasks (
  CHECK(status IN ('queued','claimed','running','completed','failed','blocked','cancelled')),
  payload_json TEXT NOT NULL DEFAULT '{}',
  attempt_count INTEGER NOT NULL DEFAULT 0 CHECK(attempt_count >= 0),
- max_attempts INTEGER NOT NULL DEFAULT 3 CHECK(max_attempts BETWEEN 1 AND 10),
+ max_attempts INTEGER NOT NULL DEFAULT 5 CHECK(max_attempts BETWEEN 1 AND 10),
  created_at TEXT NOT NULL, updated_at TEXT NOT NULL, available_at TEXT NOT NULL,
  claimed_by TEXT, claimed_at TEXT, lease_expires_at TEXT, completed_at TEXT, last_error TEXT
 );
