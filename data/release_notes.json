@@ -30,11 +30,11 @@
       "status": "shipped"
     },
     {
-      "category": "IN PROGRESS · DEC 16–17, 2026",
+      "category": "SHIPPED · DEC 16–17, 2026",
       "title": "Interactive Remote Relay Control Panel",
-      "description": "The authenticated outbound WSS relay agent and operator session backend are present. The interactive local configuration, credential provisioning and Save & Test Connection panel are still being completed; no public relay endpoint or production host enrollment is implied.",
+      "description": "The local Remote Relay panel configures the outbound WSS URL and host identity, generates a 256-bit host token, authenticates the operator, enrolls the host through the relay's authenticated registration endpoint, tests both operator and host handshakes, and starts the reconnecting heartbeat agent. A reachable relay and operator credentials remain required.",
       "date": "Dec 16–17, 2026",
-      "status": "in_progress"
+      "status": "shipped"
     },
     {
       "category": "FOUR-UNIVERSE ORBITAL PORTAL",
