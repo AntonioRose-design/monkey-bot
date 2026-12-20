@@ -765,7 +765,7 @@ def tile_is_verified_empty(screen_text: str) -> bool:
 
 
 class DailyLoginStateMachine:
-    """Deterministic four-stage controller for the verified Gift Center claim flow."""
+    """Deterministic five-step controller for the verified Gift Center claim flow."""
 
     STATES = ("nest_hud", "login_gift", "ant_growth_supply", "login_box", "complete")
 
