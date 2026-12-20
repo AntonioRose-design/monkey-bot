@@ -3275,7 +3275,7 @@ class DirectADBExecutor:
             frame["_instance_id"] = instance_id
             text_value = str(frame.get("text") or "").casefold()
             if re.search(r"main nest|power|food|leaf|water|fungi", text_value) and not re.search(r"gift center|login gift|growth supply|login box", text_value):
-                scene = "nest_hud"
+                scene = "nest_overview"
             elif "login gift" in text_value: scene = "login_gift"
             elif "ant growth supply" in text_value: scene = "ant_growth_supply"
             elif "growth weekly pass" in text_value: scene = "growth_weekly_pass"
@@ -3292,7 +3292,7 @@ class DirectADBExecutor:
             image = frame.get("image")
             if image is None: raise RuntimeError("Daily Login Rewards requires a live screenshot before tapping.")
             label = str(region.get("label") or "").strip()
-            paid = re.compile(r"1st\s*top[ -]?up|top[ -]?up rebate|growth weekly pass|permanent worker queue|cell weekly pass|queen fund|supply monthly card|golden monthly pass|silver weekly pass|adv\.? supply|499 login reward|999|\$", re.I)
+            paid = re.compile(r"1st\s*top[ -]?up|top[ -]?up rebate|permanent worker queue|cell weekly pass|queen fund|supply monthly card|golden monthly pass|silver weekly pass|adv\.? supply|499 login reward|999|\$", re.I)
             if paid.search(label) or "$" in surface_text(frame):
                 raise RuntimeError("Daily Login Rewards paid-control guard blocked this tap.")
             left, top = float(region.get("left", 0)), float(region.get("top", 0))
@@ -3471,45 +3471,10 @@ class DirectADBExecutor:
             if not has_gift_center_context(inspection) or is_topup_or_rebate(inspection):
                 raise RuntimeError("Daily Login Rewards did not return to Gift Center after Login Gift.")
         growth_claimed = False
-        growth = next((
-            region for region in exact_regions(inspection, "Ant Growth Supply")
-            if daily_login_region_is_safe(
-                inspection, region, expected_label="Ant Growth Supply",
-                x_bounds=(0.45, 1.0), y_bounds=(0.20, 0.55),
-            )
-        ), None)
-        growth_badge_present = False
-        if growth is not None:
-            try:
-                from .template_matcher import region_has_red_badge
-                image_width, image_height = inspection["image"].size
-                gx1, gy1 = float(growth["left"])/image_width, float(growth["top"])/image_height
-                gx2 = (float(growth["left"])+float(growth["width"]))/image_width
-                gy2 = (float(growth["top"])+float(growth["height"]))/image_height
-                growth_badge_present = region_has_red_badge(inspection["image"], (gx1, gy1, gx2, gy2))
-            except (ImportError, KeyError, TypeError, ValueError):
-                growth_badge_present = False
-        if growth_badge_present and options.get("claim_growth_free_rewards", True):
-            inspection = fast_tap(inspection, growth, {"gift_center","login_gift","left_drawer_open","popup_dialog","modal_open","ant_growth_supply","growth_weekly_pass","login_box"})
-            basic_claim = self._find_same_row_action(
-                inspection, ("Basic Supply",), ("Claim",), row_tolerance=44,
-            )
-            if basic_claim is None or not daily_login_region_is_safe(
-                inspection, basic_claim, expected_label="Claim",
-                x_bounds=(0.15, 0.52), y_bounds=(0.10, 0.90),
-            ) or not daily_login_gold_claim_button(inspection.get("image"), basic_claim):
-                raise RuntimeError("Ant Growth Supply red badge was present, but a gold Basic Supply same-row Claim was not verified.")
-            inspection = fast_tap(inspection, basic_claim, {"gift_center","login_gift","left_drawer_open","popup_dialog","modal_open","ant_growth_supply","growth_weekly_pass","login_box"})
-            inspection = dismiss_reward_popup(inspection)
-            growth_claimed = True
-            inspection = back_one(inspection)
-            if not has_gift_center_context(inspection) or is_topup_or_rebate(inspection):
-                raise RuntimeError("Daily Login Rewards did not return to Gift Center after Ant Growth Supply.")
-
         # D. Growth Weekly Pass: enter only when its own banner has a red badge.
         growth_pass = next((region for region in exact_regions(inspection, "Growth Weekly Pass")
             if daily_login_region_is_safe(inspection, region, expected_label="Growth Weekly Pass",
-                x_bounds=(0.45, 1.0), y_bounds=(0.20, 0.36))), None)
+                x_bounds=(0.0, 1.0), y_bounds=(0.22, 0.33))), None)
         growth_pass_badge = False
         if growth_pass is not None:
             try:
@@ -3554,6 +3519,41 @@ class DirectADBExecutor:
             if not has_gift_center_context(inspection) or is_topup_or_rebate(inspection):
                 raise RuntimeError("Daily Login Rewards did not return to Gift Center after Growth Weekly Pass.")
 
+        growth = next((
+            region for region in exact_regions(inspection, "Ant Growth Supply")
+            if daily_login_region_is_safe(
+                inspection, region, expected_label="Ant Growth Supply",
+                x_bounds=(0.0, 1.0), y_bounds=(0.32, 0.46),
+            )
+        ), None)
+        growth_badge_present = False
+        if growth is not None:
+            try:
+                from .template_matcher import region_has_red_badge
+                image_width, image_height = inspection["image"].size
+                gx1, gy1 = float(growth["left"])/image_width, float(growth["top"])/image_height
+                gx2 = (float(growth["left"])+float(growth["width"]))/image_width
+                gy2 = (float(growth["top"])+float(growth["height"]))/image_height
+                growth_badge_present = region_has_red_badge(inspection["image"], (gx1, gy1, gx2, gy2))
+            except (ImportError, KeyError, TypeError, ValueError):
+                growth_badge_present = False
+        if growth_badge_present and options.get("claim_growth_free_rewards", True):
+            inspection = fast_tap(inspection, growth, {"gift_center","login_gift","left_drawer_open","popup_dialog","modal_open","ant_growth_supply","growth_weekly_pass","login_box"})
+            basic_claim = self._find_same_row_action(
+                inspection, ("Basic Supply",), ("Claim",), row_tolerance=44,
+            )
+            if basic_claim is None or not daily_login_region_is_safe(
+                inspection, basic_claim, expected_label="Claim",
+                x_bounds=(0.15, 0.52), y_bounds=(0.10, 0.90),
+            ) or not daily_login_gold_claim_button(inspection.get("image"), basic_claim):
+                raise RuntimeError("Ant Growth Supply red badge was present, but a gold Basic Supply same-row Claim was not verified.")
+            inspection = fast_tap(inspection, basic_claim, {"gift_center","login_gift","left_drawer_open","popup_dialog","modal_open","ant_growth_supply","growth_weekly_pass","login_box"})
+            inspection = dismiss_reward_popup(inspection)
+            growth_claimed = True
+            inspection = back_one(inspection)
+            if not has_gift_center_context(inspection) or is_topup_or_rebate(inspection):
+                raise RuntimeError("Daily Login Rewards did not return to Gift Center after Ant Growth Supply.")
+
         if options.get("claim_login_box", True):
             # E. Exactly one content swipe to reveal Login Box; never tap intervening
             # pass or purchase cards while scrolling.
@@ -3564,11 +3564,15 @@ class DirectADBExecutor:
             before_scroll_fingerprint = str(inspection.get("fingerprint") or "")
             start_x, start_y = round(image.width * 0.52), round(image.height * 0.82)
             end_x, end_y = round(image.width * 0.52), round(image.height * 0.18)
-            subprocess.run(
-                [adb_path, "-s", adb_serial, "shell", "input", "swipe",
-                 str(start_x), str(start_y), str(end_x), str(end_y), "450"],
-                check=True, capture_output=True, text=True, timeout=10,
+            from .adb_transport import run_adb_command
+            serial = str(adb_serial).strip() if isinstance(adb_serial, str) else f"127.0.0.1:{int(adb_serial)}"
+            swipe_result = run_adb_command(
+                adb_path, serial, ["shell", "input", "swipe",
+                 str(start_x), str(start_y), str(end_x), str(end_y), "350"], timeout=10,
             )
+            if swipe_result.returncode:
+                raise RuntimeError((swipe_result.stderr or swipe_result.stdout or "ADB swipe failed").strip()[:240])
+            self._sleep(0.35)
             inspection = capture_fast()
             if not inspection.get("fingerprint") or str(inspection.get("fingerprint")) == before_scroll_fingerprint:
                 raise RuntimeError("Daily Login Rewards: the single Gift Center scroll did not produce a verified screen change.")
@@ -3584,13 +3588,19 @@ class DirectADBExecutor:
                 raise RuntimeError("Daily Login Rewards: Login Box and its gold same-row Claim button were not verified after the single scroll.")
             inspection = fast_tap(inspection, login_box_claim, {"gift_center","login_gift","left_drawer_open","popup_dialog","modal_open","ant_growth_supply","growth_weekly_pass","login_box"})
             inspection = dismiss_reward_popup(inspection)
-            inspection = back_one(inspection)
+            for _ in range(3):
+                if _is_nest_hud_scene(_inspection_scene(inspection)):
+                    break
+                inspection = back_one(inspection)
             if not _is_nest_hud_scene(_inspection_scene(inspection)):
-                raise RuntimeError("Daily Login Rewards claimed Login Box but could not verify return to nest_hud.")
+                raise RuntimeError("Daily Login Rewards claimed Login Box but could not verify return to nest_hud after three back taps.")
         else:
-            inspection = back_one(inspection)
+            for _ in range(3):
+                if _is_nest_hud_scene(_inspection_scene(inspection)):
+                    break
+                inspection = back_one(inspection)
             if not _is_nest_hud_scene(_inspection_scene(inspection)):
-                raise RuntimeError("Daily Login Rewards skipped Login Box but could not verify return to nest_hud.")
+                raise RuntimeError("Daily Login Rewards skipped Login Box but could not verify return to nest_hud after three back taps.")
         record_execution_log(
             instance_id, routine, "SUCCESS",
             "Gift Center Ladybug → Login Gift → optional red-dot Ant Growth Supply / Growth Weekly Pass clam chest → Login Box; free claims only, returned to nest_hud.",
