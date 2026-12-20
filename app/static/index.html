@@ -1142,7 +1142,10 @@ function renderWhatsNew(feed){
  const commits=Array.isArray(feed&&feed.commits)?feed.commits.slice(0,10):[];
  whatsNewHistoryRows=Array.isArray(feed&&feed.history)?feed.history:[];
  byId('whatsNewGrid').innerHTML=cards.length?cards.map(function(card){
-  return '<article class="whats-new-item"><span>'+esc(card.category||'RELEASE')+(card.date?' · '+esc(card.date):'')+'</span><h3>'+esc(card.title||'Update')+'</h3><p>'+esc(card.description||'')+'</p></article>';
+  const badge=String(card.category||'RELEASE');
+  const date=String(card.date||'');
+  const badgeText=badge+(date&&!badge.toLowerCase().includes(date.toLowerCase())?' · '+date:'');
+  return '<article class="whats-new-item"><span>'+esc(badgeText)+'</span><h3>'+esc(card.title||'Update')+'</h3><p>'+esc(card.description||'')+'</p></article>';
  }).join(''):'<article class="whats-new-item"><p>No curated release notes are available in this checkout.</p></article>';
  byId('whatsNewCommits').innerHTML=commits.length?commits.map(function(commit){
   return '<div class="whats-new-commit"><code>'+esc(commit.hash||'')+'</code><strong>'+esc(commit.subject||'Commit')+'</strong><time>'+esc(commit.date||'')+'</time></div>';
