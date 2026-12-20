@@ -844,11 +844,15 @@ def _release_note_cards() -> list[dict[str, str]]:
         title = str(item.get("title") or "").strip()[:120]
         description = str(item.get("description") or "").strip()[:1000]
         if category and title and description:
-            validated.append({
+            card = {
                 "category": category,
                 "title": title,
                 "description": description,
-            })
+            }
+            date = str(item.get("date") or "").strip()[:40]
+            if date:
+                card["date"] = date
+            validated.append(card)
     return validated
 
 
