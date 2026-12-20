@@ -1099,14 +1099,14 @@ function showDiscordAuthErrorFromUrl(){
 let whatsNewHistoryRows=[];
 let whatsNewHistoryFilter='all';
 function formatHistoryDate(value, options){
- const match=String(value||'').match(/^(\\d{4})-(\\d{2})-(\\d{2})$/);
+ const match=String(value||'').match(/^(\d{4})-(\d{2})-(\d{2})$/);
  if(!match)return String(value||'Undated');
  const date=new Date(Date.UTC(Number(match[1]),Number(match[2])-1,Number(match[3])));
  return new Intl.DateTimeFormat('en-US',Object.assign({timeZone:'UTC'},options||{})).format(date);
 }
 function historyPeriodKey(row){
  const date=String(row.date||'');
- if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(date))return 'Undated';
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(date))return 'Undated';
  if(whatsNewHistoryFilter==='month')return formatHistoryDate(date,{month:'long',year:'numeric'});
  if(whatsNewHistoryFilter==='day')return formatHistoryDate(date,{month:'short',day:'numeric',year:'numeric'});
  const d=new Date(date+'T00:00:00Z');
@@ -1128,10 +1128,10 @@ function renderWhatsNewHistory(){
  if(whatsNewHistoryFilter==='all'){
   const months=new Map();
   rows.forEach(function(row){
-   const date=String(row.date||'');const month=/^\\d{4}-\\d{2}-\\d{2}$/.test(date)?date.slice(0,7):'Undated';
+   const date=String(row.date||'');const month=/^\d{4}-\d{2}-\d{2}$/.test(date)?date.slice(0,7):'Undated';
    if(!months.has(month))months.set(month,new Map());
    const weekMap=months.get(month);let week='Undated';
-   if(/^\\d{4}-\\d{2}-\\d{2}$/.test(date)){
+   if(/^\d{4}-\d{2}-\d{2}$/.test(date)){
     const day=new Date(date+'T00:00:00Z');day.setUTCDate(day.getUTCDate()-((day.getUTCDay()+6)%7));
     week='Week of '+day.toISOString().slice(0,10);
    }
