@@ -789,6 +789,55 @@ def ai_diagnostic_bundle(instance_id: str | None = None, limit: int = 100):
     }
 
 
+def _membership_local_request(request: Request) -> bool:
+    import ipaddress
+    host = request.client.host if request.client else ""
+    try: return ipaddress.ip_address(host).is_loopback
+    except ValueError: return host.casefold() == "localhost"
+
+@app.get("/api/membership/status")
+def membership_status(request: Request):
+    from .licensing import TIERS, PROMO_CODES, effective_membership
+    if not _membership_local_request(request):
+        raise HTTPException(403, "Membership status is available only to the local desktop engine.")
+    with connect() as db:
+        membership = effective_membership(db)
+    tier = membership["tier"]
+    promo = {code: {"discount_usd": amount, "first_time_only": True}
+             for code, amount in PROMO_CODES.items()}
+    return {**membership, "monthly_usd": TIERS[tier]["monthly_usd"],
+            "promos": promo, "tier_profiles": {
+                name: {"monthly_usd": value["monthly_usd"], "entitlements": sorted(value["entitlements"])}
+                for name, value in TIERS.items()}}
+
+@app.post("/api/membership/activate")
+def activate_membership(payload: dict[str, Any], request: Request):
+    from .licensing import verify_license_key, key_hash, PROMO_CODES, TIERS, effective_membership
+    if not _membership_local_request(request):
+        raise HTTPException(403, "License activation is available only to the local desktop engine.")
+    key = str(payload.get("license_key") or "").strip()
+    verified = verify_license_key(key)
+    if not verified:
+        raise HTTPException(400, "License key is invalid, expired, or cannot be verified on this host.")
+    promo = str(payload.get("promo_code") or "").strip().upper()
+    if promo and promo not in PROMO_CODES:
+        raise HTTPException(400, "Promo code is not recognized.")
+    from datetime import datetime, timezone
+    expires = (datetime.fromtimestamp(verified["expires_at"], timezone.utc).isoformat()
+               if verified.get("expires_at") else None)
+    with connect() as db:
+        db.execute("""INSERT INTO membership_licenses
+            (license_id,license_key_hash,tier,status,activated_at,expires_at,promo_code,metadata_json)
+            VALUES(?,?,?,'active',?,?,?, '{}')
+            ON CONFLICT(license_key_hash) DO UPDATE SET status='active',expires_at=excluded.expires_at,promo_code=excluded.promo_code""",
+            (str(uuid4()), key_hash(key), verified["tier"], datetime.now(timezone.utc).isoformat(), expires, promo or None))
+        membership = effective_membership(db)
+    tier = verified["tier"]
+    discount = PROMO_CODES.get(promo, 0)
+    return {**membership, "monthly_usd": TIERS[tier]["monthly_usd"],
+            "promo_discount_usd": discount,
+            "first_month_display_price_usd": max(0, TIERS[tier]["monthly_usd"] - discount)}
+
 @app.get('/health')
 @app.get('/api/health')
 def health():
