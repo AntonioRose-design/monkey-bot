@@ -81,7 +81,7 @@ class RoutineMatrixUpgradeTests(unittest.TestCase):
         response = self.client.get("/api/instances/" + instance_id + "/routines")
         self.assertEqual(response.status_code, 200, response.text)
         profile = response.json()
-        self.assertEqual(profile["routine_count"], 45)
+        self.assertEqual(profile["routine_count"], 49)
         self.assertEqual({item["routine_key"] for item in profile["routines"]}, EXPECTED_ROUTINES)
 
         bazaar = next(item for item in profile["routines"] if item["routine_key"] == "supply_caravan")
