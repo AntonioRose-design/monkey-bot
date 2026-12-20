@@ -210,7 +210,7 @@ def nest_hud_gift_center_ladybug_anchor(inspection: dict[str, Any]) -> dict[str,
     # Keep the prior narrowly-scoped red/gold visual detector as a dependency-safe fallback.
     if str((inspection.get("vision_intelligence_v4") or {}).get("scene") or "").casefold() not in {"nest_hud", "nest_overview"}:
         return None
-    left, top, right, bottom = round(width*.815), round(height*.305), round(width*.885), round(height*.375)
+    left, top, right, bottom = round(width*.88), round(height*.14), round(width*.95), round(height*.21)
     for box in blocked:
         if box[0] < right and box[2] > left and box[1] < bottom and box[3] > top:
             return None
