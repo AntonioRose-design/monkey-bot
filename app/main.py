@@ -924,7 +924,7 @@ def _release_history() -> list[dict[str, str]]:
          "subject": str(card.get("title") or "Release"),
          "description": str(card.get("description") or ""),
          "kind": "release"}
-        for card in _release_note_cards()
+        for card in reversed(_release_note_cards())
     ]
 
 
