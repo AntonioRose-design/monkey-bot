@@ -1165,6 +1165,22 @@ class DirectADBExecutor:
             )
             return {"tapped": False, "reason": str(exc)[:240]}
 
+    def _capture_fast_inspection(self, instance_id: str, adb_path: str, adb_serial: str) -> dict:
+        """One ADB frame + singleton RapidOCR; avoid Brain/V3/V4 multi-pass preflight."""
+        png = self.harvester._capture_png(adb_path, adb_serial)
+        inspection = self.harvester.inspect_live_frame(instance_id, png)
+        inspection["_instance_id"] = str(instance_id)
+        self._active_devices[str(instance_id)] = (str(adb_path), adb_serial)
+        try:
+            from .screen_inspector import classify_nest_hud_fast
+            fast_nest = classify_nest_hud_fast(inspection["image"], inspection.get("regions") or [])
+            if fast_nest:
+                inspection.update({"scene": "nest_overview", "screen_state": "nest_hud",
+                                   "screen_confidence": 0.95, "fast_nest_hud": fast_nest})
+        except Exception as exc:
+            log.debug("Fast Nest HUD recognition skipped: %s", str(exc)[:120])
+        return inspection
+
     def _capture_inspection(self, instance_id: str, adb_path: str, adb_serial: str) -> dict:
         png = self.harvester._capture_png(adb_path, adb_serial)
         inspection = self.harvester.inspect_live_frame(instance_id, png)
@@ -6425,8 +6441,9 @@ class DirectADBExecutor:
         from .farm_ledger import record_deep_tally
 
         def capture():
-            frame = self._capture_inspection(instance_id, adb_path, adb_serial)
-            frame["scene"] = _inspection_scene(frame)
+            frame = self._capture_fast_inspection(instance_id, adb_path, adb_serial)
+            if frame.get("scene") != "nest_overview":
+                frame["scene"] = _inspection_scene(frame)
             return frame
 
         def tap_normalized(x_norm, y_norm):
@@ -6469,7 +6486,7 @@ class DirectADBExecutor:
         latest = {}
 
         def capture_frame():
-            inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
+            inspection = self._capture_fast_inspection(instance_id, adb_path, adb_serial)
             latest["inspection"] = inspection
             return inspection["image"]
 
@@ -6544,7 +6561,14 @@ class DirectADBExecutor:
             return DailyLoginStateMachine(self).run(
                 task, instance, options, stop_event, adb_path, adb_serial,
             )
-        self._brain_preflight(instance_id, adb_path, adb_serial, routine_key)
+        # Fast path: Nest HUD starts need one ADB screenshot and RapidOCR,
+        # not multi-second Brain/V3/V4 recovery loops.
+        if instance_id in self._routine_machines:
+            fast_start = self._capture_fast_inspection(instance_id, adb_path, adb_serial)
+            if fast_start.get("screen_state") != "nest_hud" or float(fast_start.get("screen_confidence") or 0) < 0.92:
+                self._brain_preflight(instance_id, adb_path, adb_serial, routine_key)
+        else:
+            self._brain_preflight(instance_id, adb_path, adb_serial, routine_key)
         recorded_result = self._execute_saved_visual_recording(
             task, instance, adb_path, adb_serial, stop_event,
         )
