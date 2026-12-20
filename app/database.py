@@ -12,6 +12,12 @@ DEFAULT_DB_PATH = Path('./data/monkey-bot.sqlite3')
 
 SCHEMA = """
 PRAGMA foreign_keys = ON;
+CREATE TABLE IF NOT EXISTS membership_licenses (
+ license_id TEXT PRIMARY KEY, license_key_hash TEXT NOT NULL UNIQUE,
+ tier TEXT NOT NULL CHECK(tier IN ('STANDARD','ELITE','LEGENDARY_VIP')),
+ status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','revoked','expired')),
+ activated_at TEXT NOT NULL, expires_at TEXT, promo_code TEXT, metadata_json TEXT NOT NULL DEFAULT '{}'
+);
 CREATE TABLE IF NOT EXISTS accounts (
  id TEXT PRIMARY KEY, label TEXT NOT NULL, game_server TEXT,
  account_reference TEXT, status TEXT NOT NULL DEFAULT 'active'
