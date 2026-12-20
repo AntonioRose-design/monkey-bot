@@ -44,7 +44,7 @@ from .commander_intent import router as commander_intent_router
 from .event_intelligence import router as event_intelligence_router
 from .fleet_command import router as fleet_command_router
 from .remote_gateway import (
-    router as remote_gateway_router, configured_remote_agent, set_active_remote_agent,
+    router as remote_gateway_router, configured_remote_agent, set_active_remote_agent, stop_configured_agent,
 )
 from .universe_vpn import router as universe_vpn_router, start_vpn_reconnect_monitor, stop_vpn_reconnect_monitor
 
@@ -271,6 +271,7 @@ async def _stop_remote_gateway_agent() -> None:
             pass
     _REMOTE_GATEWAY_AGENT = None
     _REMOTE_GATEWAY_AGENT_TASK = None
+    await stop_configured_agent()
     set_active_remote_agent(None)
     stop_vpn_reconnect_monitor()
 
