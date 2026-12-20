@@ -486,13 +486,21 @@ body.universe-embed{padding-top:0!important}
 .glass-dialog-actions .glass-primary{border-color:rgba(6,182,212,.55);background:linear-gradient(110deg,#0e7490,#4338ca);color:#f8fafc}
 @media(max-width:640px){.runtime-control-strip{padding:8px 11px}.runtime-control-strip .runtime-kicker{width:100%}.runtime-control-strip button{flex:1}.glass-dialog-panel{max-height:88vh;overflow:auto}}
 
+.membership-modal{display:none;position:fixed;inset:0;z-index:10050;align-items:center;justify-content:center;padding:20px;background:rgba(2,5,10,.78);backdrop-filter:blur(12px)}
+.membership-modal.is-open{display:flex}
+.membership-panel{width:min(520px,100%);border:1px solid rgba(245,197,66,.48);border-radius:16px;background:linear-gradient(145deg,#171b25,#090c13);box-shadow:0 24px 80px rgba(0,0,0,.65),inset 0 1px rgba(255,220,130,.08);overflow:hidden}
+.membership-panel .panel-head{display:flex;align-items:flex-start;justify-content:space-between;padding:18px 20px;border-bottom:1px solid rgba(245,197,66,.2)}
+.membership-panel .panel-body{padding:20px}
+.membership-field{display:grid;gap:7px;margin-bottom:15px;color:#f5c542;font-size:11px;font-weight:800;letter-spacing:.05em;text-transform:uppercase}
+.membership-field input{width:100%;padding:12px;border:1px solid rgba(245,197,66,.3);border-radius:9px;background:#080c13;color:#f8fafc;font:13px Inter,sans-serif;text-transform:none;letter-spacing:normal}
+.membership-field input:focus{outline:2px solid rgba(245,197,66,.4);border-color:#f5c542}
 </style>
 </head>
 <body>
 <div class="login-hero-media" aria-hidden="true"><img src="/static/login-hero.png?v=99" alt="" style="width:100%;height:100%;object-fit:contain;background:#07090e;image-rendering:auto;filter:none;"></div>
 <header class="topbar">
  <div class="brand"><div class="brandmark">M</div><div><h1>MonkeyBot Desktop</h1><p>Local Ant Legion control deck • MONKEYBOT OPERATIONS</p></div></div>
- <div class="top-actions"><button class="quick-actions-trigger" type="button" id="quickActionsButton" data-testid="quick-actions-trigger" aria-haspopup="dialog" aria-controls="quickActionsModal">⌘ Quick actions <kbd>Ctrl K</kbd></button><span class="status-pill"><i class="status-dot"></i><span id="connectionState">LOCAL API STARTING</span></span><span class="tag goldtag" id="buildStatus">CHECKING UPDATE</span><button class="whats-new-pill" type="button" id="whatsNewButton">What’s New</button><button class="ghost" type="button" id="createLinuxShortcut">Create Linux Desktop App</button><span class="tag" id="buildHash">COMMIT —</span><button class="ghost" id="refreshAll">Refresh</button></div>
+ <div class="top-actions"><button class="quick-actions-trigger" type="button" id="quickActionsButton" data-testid="quick-actions-trigger" aria-haspopup="dialog" aria-controls="quickActionsModal">⌘ Quick actions <kbd>Ctrl K</kbd></button><span class="status-pill"><i class="status-dot"></i><span id="connectionState">LOCAL API STARTING</span></span><span class="tag goldtag" id="buildStatus">CHECKING UPDATE</span><span class="tag goldtag" id="membershipBadge" title="Membership entitlement status">MEMBERSHIP —</span><button class="ghost" type="button" id="activateMembershipButton">Activate License</button><button class="whats-new-pill" type="button" id="whatsNewButton">What’s New</button><button class="ghost" type="button" id="createLinuxShortcut">Create Linux Desktop App</button><span class="tag" id="buildHash">COMMIT —</span><button class="ghost" id="refreshAll">Refresh</button></div>
 </header>
 <nav class="universe-orbitbar" aria-label="Four Universe navigation">
  <div class="universe-orbitnav">
@@ -549,6 +557,16 @@ body.universe-embed{padding-top:0!important}
  <p id="authStatus" role="status" aria-live="polite">Secure local sign-in • Sessions expire after 48 hours.</p>
  <div class="login-foot"><span>FULL BETA FEATURE ACCESS</span><span>48-HOUR SESSION</span></div>
 </section>
+<div class="membership-modal" id="membershipModal" aria-hidden="true">
+ <section class="membership-panel" role="dialog" aria-modal="true" aria-labelledby="membershipModalTitle">
+  <div class="panel-head"><div><span class="upper">MEMBERSHIP ACCESS</span><h2 id="membershipModalTitle">Activate MonkeyBot</h2><p>Enter your signed license key and optional first-time offer code.</p></div><button class="ghost" type="button" id="membershipModalClose" aria-label="Close">✕</button></div>
+  <div class="panel-body">
+   <label class="membership-field">License Key<input id="membershipLicenseKey" type="text" autocomplete="off" spellcheck="false" placeholder="MB1.ELITE.…"></label>
+   <label class="membership-field">First-time Promo Code <span class="small">Optional • FIRST5 / FIRST15 / FIRST25</span><input id="membershipPromoCode" type="text" autocomplete="off" placeholder="FIRST15"></label>
+   <div class="glass-dialog-actions"><button type="button" id="membershipModalCancel">Cancel</button><button type="button" class="primary" id="membershipActivateSubmit">Activate License</button></div>
+  </div>
+ </section>
+</div>
 <main id="appShell" class="hidden">
  <div class="deck">
   <section class="column left">
@@ -864,6 +882,31 @@ async function api(path,options){
  return data;
 }
 
+function openMembershipModal(){
+ const modal=byId('membershipModal');modal.classList.add('is-open');modal.setAttribute('aria-hidden','false');byId('membershipLicenseKey').focus();
+}
+function closeMembershipModal(){
+ const modal=byId('membershipModal');modal.classList.remove('is-open');modal.setAttribute('aria-hidden','true');
+}
+async function activateMembership(){
+ const key=byId('membershipLicenseKey').value.trim();
+ const promo=byId('membershipPromoCode').value.trim().toUpperCase();
+ if(!key){toast('Enter a membership license key.');byId('membershipLicenseKey').focus();return}
+ const button=byId('membershipActivateSubmit');button.disabled=true;
+ try{await api('/api/membership/activate',{method:'POST',body:JSON.stringify({license_key:key,promo_code:promo})});closeMembershipModal();byId('membershipLicenseKey').value='';byId('membershipPromoCode').value='';await refreshMembershipBadge();toast('Membership license activated.');}
+ catch(error){toast(error.message)}
+ finally{button.disabled=false}
+}
+async function refreshMembershipBadge(){
+ const badge=byId('membershipBadge');if(!badge)return;
+ try{
+  const membership=await api('/api/membership/status');
+  const label=membership.owner_mode?'OWNER / DEV MASTER':String(membership.tier||'STANDARD').replace('_',' ');
+  badge.textContent=label;
+  badge.title=String(membership.status||'')+' • $'+String(membership.monthly_usd)+'/month';
+  badge.dataset.tier=membership.tier||'STANDARD';
+ }catch(error){badge.textContent='MEMBERSHIP OFFLINE';badge.title=error.message}
+}
 function openQuickActions(){
  const modal=byId('quickActionsModal');modal.classList.add('is-open');modal.setAttribute('aria-hidden','false');
  byId('closeQuickActions').focus();
@@ -2980,6 +3023,13 @@ byId('betaAccessSubmit').addEventListener('click',function(){authInteractionStar
 byId('guestMode').addEventListener('click',function(){authInteractionStarted=true;continueAsGuest()});
  byId('discordLogin').addEventListener('click',function(){authInteractionStarted=true;startDiscordSignIn()});
 byId('betaAccessKey').addEventListener('keydown',function(event){if(event.key==='Enter'){authInteractionStarted=true;continueWithBetaKey()}});
+byId('activateMembershipButton').addEventListener('click',openMembershipModal);
+byId('membershipModalClose').addEventListener('click',closeMembershipModal);
+byId('membershipModalCancel').addEventListener('click',closeMembershipModal);
+byId('membershipActivateSubmit').addEventListener('click',activateMembership);
+byId('membershipModal').addEventListener('click',function(event){if(event.target===byId('membershipModal'))closeMembershipModal()});
+byId('membershipLicenseKey').addEventListener('keydown',function(event){if(event.key==='Enter')activateMembership()});
+refreshMembershipBadge();
 byId('refreshAll').addEventListener('click',function(){refreshAll().then(function(){toast('Desktop data refreshed.')}).catch(function(error){toast(error.message)})});
 byId('createLinuxShortcut').addEventListener('click',async function(){
  const button=byId('createLinuxShortcut');button.disabled=true;button.textContent='Creating Linux App…';

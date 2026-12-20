@@ -54,7 +54,7 @@ class DeepTallyStateMachineTests(unittest.TestCase):
             (0.545, 0.945), (0.835, 0.045), (0.72, 0.15),
             (0.92, 0.045), (0.92, 0.045),
         ])
-        self.assertEqual(sleeps, [0.55, 0.55, 0.40, 0.40])
+        self.assertEqual(sleeps, [0.45, 0.45, 0.35, 0.35])
         self.assertTrue(result["verified"])
         self.assertTrue(result["returned_to_nest"])
         self.assertEqual(result["resources"]["food"]["total_resource_box"], 3)
@@ -81,6 +81,13 @@ class DeepTallyStateMachineTests(unittest.TestCase):
         ])
         with self.assertRaisesRegex(RuntimeError, "Bag header was not OCR-verified"):
             DeepTallyStateMachine(lambda: next(frames), lambda *_: None, sleep=lambda _: None).run()
+
+    def test_unknown_non_nest_screen_never_receives_top_left_tap(self):
+        frames = iter([{"text": "Unknown", "image": object(), "scene": "unknown"}])
+        taps = []
+        with self.assertRaisesRegex(RuntimeError, "refused a back tap"):
+            DeepTallyStateMachine(lambda: next(frames), lambda x, y: taps.append((x, y)), sleep=lambda _: None).run()
+        self.assertEqual(taps, [])
 
     def test_operator_stop_is_honored_before_any_tap(self):
         taps = []

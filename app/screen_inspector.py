@@ -1,6 +1,7 @@
 """Fast OCR adapter with a process-wide, thread-safe RapidOCR singleton."""
 from __future__ import annotations
 import threading
+import re
 from typing import Any
 from PIL import Image
 import numpy as np
@@ -53,6 +54,46 @@ def rapidocr_words(image: Image.Image):
     array=np.asarray(image.convert("RGB"))
     result,_=engine(array)
     return normalize_rapidocr_result(result,image.size)
+
+_NEST_HUD_BOTTOM_LABELS = {"queen", "quests", "quest", "bag", "mail", "alliance"}
+
+def classify_nest_hud_fast(image: Image.Image, regions: list[dict] | None = None) -> dict | None:
+    """Recognize Nest HUD from bottom-bar OCR anchors or cached Ladybug template."""
+    height = max(1, image.height)
+    labels = set()
+    combined = " ".join(str(region.get("label") or region.get("text") or "") for region in regions or []).casefold()
+    if re.search(r"entrance|commander|power|profile|popup|modal|dialog|gift center|resource and speed", combined):
+        return None
+    if any(str(region.get("label") or "").strip().casefold() == "bag"
+           and float(region.get("top", 0)) / height < 0.20 for region in regions or []):
+        return None
+    for region in regions or []:
+        label = str(region.get("label") or region.get("text") or "").casefold().strip()
+        try:
+            top = float(region.get("top", 0))
+            region_height = float(region.get("height", 0))
+            center_y = (top + region_height / 2) / height
+            confidence = float(region.get("confidence") or 0)
+        except (TypeError, ValueError):
+            continue
+        if center_y >= 0.88 and confidence >= 35:
+            normalized = re.sub(r"[^a-z]", "", label)
+            for candidate in _NEST_HUD_BOTTOM_LABELS:
+                if normalized == re.sub(r"[^a-z]", "", candidate):
+                    labels.add(candidate)
+    if len(labels) >= 2:
+        return {"screen_state": "nest_hud", "screen_confidence": 0.95,
+                "reason": "fast_bottom_bar_anchors", "matched_anchors": sorted(labels)}
+    try:
+        from .template_matcher import match_template_multiscale
+        hit = match_template_multiscale(image, "nest_hud_ladybug", search_region_norm=(0.78, 0.08, 0.99, 0.27), threshold=0.72)
+        if hit and float(getattr(hit, "score", 0.0)) >= 0.72:
+            return {"screen_state": "nest_hud", "screen_confidence": 0.95,
+                    "reason": "cached_nest_hud_ladybug_template", "template_score": float(hit.score)}
+    except (ImportError, OSError, ValueError, AttributeError):
+        pass
+    return None
+
 
 def frame_hash64(png_or_image):
     """Fast deterministic 64-bit grayscale downsample hash (16x28 bytes)."""

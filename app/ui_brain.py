@@ -134,7 +134,21 @@ def hamming_distance(left: str, right: str) -> int:
 
 
 def _ocr_scan(image: Image.Image) -> tuple[list[dict[str, Any]], str, str]:
-    """Return OCR boxes in pixels and the joined text; missing Tesseract is harmless."""
+    """RapidOCR singleton first; Tesseract only if RapidOCR cannot initialize."""
+    try:
+        from .screen_inspector import rapidocr_words
+        rapid = rapidocr_words(image)
+        if rapid is not None:
+            regions = [{
+                "label": word["text"], "left": word["left"], "top": word["top"],
+                "width": word["width"], "height": word["height"],
+                "confidence": word["confidence"],
+                "normalized_x": (word["left"] + word["width"] / 2) / max(1, image.width),
+                "normalized_y": (word["top"] + word["height"] / 2) / max(1, image.height),
+            } for word in rapid]
+            return regions, " ".join(word["text"] for word in rapid), "rapidocr_ready"
+    except Exception:
+        pass
     try:
         import pytesseract
         from pytesseract import Output

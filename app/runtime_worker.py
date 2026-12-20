@@ -1165,6 +1165,22 @@ class DirectADBExecutor:
             )
             return {"tapped": False, "reason": str(exc)[:240]}
 
+    def _capture_fast_inspection(self, instance_id: str, adb_path: str, adb_serial: str) -> dict:
+        """One ADB frame + singleton RapidOCR; avoid Brain/V3/V4 multi-pass preflight."""
+        png = self.harvester._capture_png(adb_path, adb_serial)
+        inspection = self.harvester.inspect_live_frame(instance_id, png)
+        inspection["_instance_id"] = str(instance_id)
+        self._active_devices[str(instance_id)] = (str(adb_path), adb_serial)
+        try:
+            from .screen_inspector import classify_nest_hud_fast
+            fast_nest = classify_nest_hud_fast(inspection["image"], inspection.get("regions") or [])
+            if fast_nest:
+                inspection.update({"scene": "nest_overview", "screen_state": "nest_hud",
+                                   "screen_confidence": 0.95, "fast_nest_hud": fast_nest})
+        except Exception as exc:
+            log.debug("Fast Nest HUD recognition skipped: %s", str(exc)[:120])
+        return inspection
+
     def _capture_inspection(self, instance_id: str, adb_path: str, adb_serial: str) -> dict:
         png = self.harvester._capture_png(adb_path, adb_serial)
         inspection = self.harvester.inspect_live_frame(instance_id, png)
@@ -1185,6 +1201,31 @@ class DirectADBExecutor:
                 )
         except Exception as exc:
             log.debug("Vision 7 frame telemetry snapshot skipped for %s: %s", instance_id, str(exc)[:160])
+        # The Nest HUD is a stable, non-modal surface. Promote it before the
+        # expensive graph / Vision 3 / Vision 4 gate, keeping OCR at one pass.
+        try:
+            from .screen_inspector import classify_nest_hud_fast
+            fast_nest = classify_nest_hud_fast(inspection.get("image"), inspection.get("regions") or [])
+        except Exception:
+            fast_nest = None
+        if fast_nest:
+            inspection.update({"screen_state": "nest_hud", "screen_confidence": 0.95,
+                               "scene": "nest_overview", "fast_nest_hud": fast_nest})
+            inspection["vision_intelligence"] = {
+                "screen_state": "nest_hud", "screen_confidence": 0.95,
+                "blocked": False, "ambiguous": False, "reason": fast_nest["reason"],
+                "overlay": {"blocked": False},
+                "recognition_breakdown": {"fast_nest_hud": fast_nest},
+            }
+            inspection["vision_intelligence_v4"] = {"scene": "nest_overview", "confidence": 0.95,
+                                                    "reason": fast_nest["reason"]}
+            try:
+                from .farm_ledger import record_nest_ledger
+                record_nest_ledger(instance_id, str(inspection.get("text") or ""))
+            except Exception as exc:
+                log.debug("Fast Nest HUD ledger update skipped: %s", str(exc)[:120])
+            return inspection
+        analysis = inspection.get("vision_intelligence", {})
         try:
             from .ui_brain import brain
             identified = brain.classify(inspection["image"], inspection.get("regions", []))
@@ -1194,6 +1235,23 @@ class DirectADBExecutor:
             )
             inspection["screen_identification"] = identified
             inspection["vision_intelligence"] = analysis
+            # Fast high-confidence Nest HUD recognition overrides legacy Brain unknowns.
+            try:
+                from .screen_inspector import classify_nest_hud_fast
+                fast_nest = classify_nest_hud_fast(inspection["image"], inspection.get("regions") or [])
+                if fast_nest:
+                    analysis.update({
+                        "screen_state": "nest_hud", "screen_confidence": 0.95,
+                        "blocked": False, "ambiguous": False, "reason": fast_nest["reason"],
+                        "recognition_breakdown": {"fast_nest_hud": fast_nest},
+                    })
+                    overlay = analysis.setdefault("overlay", {})
+                    overlay["blocked"] = False
+                    overlay.pop("recognition_error", None)
+                    inspection["screen_state"] = "nest_hud"
+                    inspection["screen_confidence"] = 0.95
+            except Exception as fast_exc:
+                log.debug("Fast Nest HUD recognition skipped: %s", str(fast_exc)[:120])
             v4_scene = self.vision_intelligence_v4.classify(
                 instance_id, inspection.get("image"), inspection.get("regions", []),
                 str(inspection.get("text") or ""),
@@ -1229,7 +1287,6 @@ class DirectADBExecutor:
                 "reason": "vision_intelligence_unavailable",
                 "recognition_breakdown": {"error": str(exc)[:300]},
             }
-        analysis = inspection.get("vision_intelligence", {})
         if vision7_enabled():
             try:
                 from .event_mapper import discover_safe_actions
@@ -1734,6 +1791,12 @@ class DirectADBExecutor:
             expected_scene="nest_overview",
         )
         identified = brain.classify(inspection["image"], inspection["regions"])
+        fast_analysis = inspection.get("vision_intelligence") or {}
+        if (str(fast_analysis.get("screen_state") or "").casefold() == "nest_hud"
+                and float(fast_analysis.get("screen_confidence") or 0) >= 0.92
+                and not (fast_analysis.get("overlay") or {}).get("blocked")):
+            identified = {"node_id": "nest_hud", "confidence": 95.0,
+                          "reason": "fast_bottom_bar_or_ladybug_template"}
         node = identified["node_id"]
         if special_state_machine:
             vision = inspection.get("vision_intelligence", {})
@@ -3472,12 +3535,20 @@ class DirectADBExecutor:
             image = inspection.get("image")
             if image is None:
                 raise RuntimeError("Daily Login Rewards cannot clear the screen without a live frame.")
+            current_text = str(inspection.get("text") or "").casefold()
+            current_scene = str(inspection.get("scene") or inspection.get("screen_state") or "").casefold()
+            verified_overlay = current_scene in {"entrance","modal","modal_dialog","popup_dialog","gift_center","left_drawer_open","commander_profile"} or bool(re.search(r"entrance|commander|power|profile|popup|dialog", current_text))
+            if not verified_overlay:
+                raise RuntimeError("Daily Login Rewards refused a top-left tap because the current screen was not verified as an overlay.")
             stopped()
-            self._tap(adb_path, adb_serial, round(image.width*.075), round(image.height*.042))
+            if re.search(r"commander|power|profile", current_text):
+                self._tap(adb_path, adb_serial, round(image.width*.92), round(image.height*.045))
+            else:
+                self._tap(adb_path, adb_serial, round(image.width*.075), round(image.height*.042))
             self._sleep(0.35)
             inspection = capture_fast()
         if not is_nest_hud_confirmed(inspection):
-            raise RuntimeError("Daily Login Rewards could not clear Entrance/modal overlays to a verified nest_hud.")
+            raise RuntimeError("Daily Login Rewards could not clear verified overlays to a verified nest_hud.")
         ladybug = nest_hud_gift_center_ladybug_anchor(inspection)
         nest_hud_image = inspection.get("image")
         if ladybug is None:
@@ -6394,8 +6465,9 @@ class DirectADBExecutor:
         from .farm_ledger import record_deep_tally
 
         def capture():
-            frame = self._capture_inspection(instance_id, adb_path, adb_serial)
-            frame["scene"] = _inspection_scene(frame)
+            frame = self._capture_fast_inspection(instance_id, adb_path, adb_serial)
+            if frame.get("scene") != "nest_overview":
+                frame["scene"] = _inspection_scene(frame)
             return frame
 
         def tap_normalized(x_norm, y_norm):
@@ -6421,6 +6493,11 @@ class DirectADBExecutor:
         """Run every live routine through the shared guarded state-machine lifecycle."""
         instance_id = str(instance["id"])
         routine_key = str(task["routine_key"])
+        from .licensing import require_routine_entitlement
+        try:
+            require_routine_entitlement(routine_key)
+        except PermissionError as entitlement_error:
+            raise RuntimeError(str(entitlement_error)) from entitlement_error
         adb_path, adb_serial = _resolve_direct_adb_target(instance)
         if routine_key == "deep_tally_scan":
             # On-demand ledger action: bypass profile-only orchestration and generic preflight.
@@ -6433,7 +6510,7 @@ class DirectADBExecutor:
         latest = {}
 
         def capture_frame():
-            inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
+            inspection = self._capture_fast_inspection(instance_id, adb_path, adb_serial)
             latest["inspection"] = inspection
             return inspection["image"]
 
@@ -6491,13 +6568,31 @@ class DirectADBExecutor:
         adb_path, adb_serial = _resolve_direct_adb_target(instance)
         record_execution_log(instance_id, CATALOG[routine_key][0], "INFO",
             f"Direct local ADB execution started on confirmed serial {adb_serial}.")
+        if routine_key in {"mail", "alliance_support", "daily_quests", "auto_shield_defense"}:
+            machine = self._routine_machines.get(instance_id)
+            if machine is None:
+                raise RuntimeError("Flyer routine requires its deterministic BaseRoutineStateMachine.")
+            from .routines import mail, alliance, daily_quests, auto_shield
+            module = {"mail": mail, "alliance_support": alliance,
+                      "daily_quests": daily_quests, "auto_shield_defense": auto_shield}[routine_key]
+            result = module.run(machine, options)
+            record_execution_log(instance_id, CATALOG[routine_key][0], "SUCCESS",
+                f"Completed verified flyer routine; returned_to_nest={result.get('returned_to_nest', False)}.")
+            return {"executor": "base_routine_state_machine", **result}
         if routine_key == "daily_login_rewards":
             # Bypass Brain preflight, saved-recording replay and talent/gear setup.
             # The dedicated machine starts on the resolved ADB serial immediately.
             return DailyLoginStateMachine(self).run(
                 task, instance, options, stop_event, adb_path, adb_serial,
             )
-        self._brain_preflight(instance_id, adb_path, adb_serial, routine_key)
+        # Fast path: Nest HUD starts need one ADB screenshot and RapidOCR,
+        # not multi-second Brain/V3/V4 recovery loops.
+        if instance_id in self._routine_machines and hasattr(self.harvester, "_capture_png"):
+            fast_start = self._capture_fast_inspection(instance_id, adb_path, adb_serial)
+            if fast_start.get("screen_state") != "nest_hud" or float(fast_start.get("screen_confidence") or 0) < 0.92:
+                self._brain_preflight(instance_id, adb_path, adb_serial, routine_key)
+        else:
+            self._brain_preflight(instance_id, adb_path, adb_serial, routine_key)
         recorded_result = self._execute_saved_visual_recording(
             task, instance, adb_path, adb_serial, stop_event,
         )
