@@ -42,12 +42,14 @@ class DailyLoginFastPathSourceTests(unittest.TestCase):
         self.assertLess(login_gift, growth_pass)
         self.assertLess(growth_pass, growth_supply)
         self.assertLess(growth_supply, login_box)
+        self.assertIn('"return_to_nest_hud"', self.daily_login_source)
 
     def test_every_daily_login_claim_uses_paid_and_free_button_guards(self):
         self.assertIn('"$" in surface_text(frame)', self.daily_login_source)
         self.assertIn("daily_login_gold_claim_button", self.daily_login_source)
         self.assertIn("region_has_red_badge", self.daily_login_source)
         self.assertIn("self.resource_guardian.evaluate_action(", self.daily_login_source)
+        self.assertIn("PAID_PASS_BLOCKLIST", self.daily_login_source)
         self.assertIn('range(3)', self.daily_login_source)
 
 
