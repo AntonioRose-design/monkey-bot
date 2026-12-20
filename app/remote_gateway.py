@@ -163,6 +163,8 @@ def _host_tokens() -> dict[str, str]:
     if not isinstance(value, dict):
         value = {}
     saved = _saved_config()
+    registry = saved.get("host_registry") if isinstance(saved.get("host_registry"), dict) else {}
+    value.update(registry)
     host_id, host_token = str(saved.get("host_id") or ""), str(saved.get("host_token") or "")
     if _HOST_ID.fullmatch(host_id) and len(host_token) >= 32:
         value[host_id] = host_token
@@ -346,6 +348,31 @@ async def get_remote_config(request: Request):
     }
 
 
+@router.post("/api/remote/hosts")
+async def register_remote_host(request: Request):
+    authorization = str(request.headers.get("authorization") or "")
+    session = verify_session(authorization.removeprefix("Bearer ").strip())
+    if not session or session.get("scope") != "remote:operator":
+        return JSONResponse({"error": "Operator authentication is required."}, status_code=401)
+    try:
+        payload = await request.json()
+    except Exception:
+        return JSONResponse({"error": "Expected host registration JSON."}, status_code=400)
+    host_id = str(payload.get("host_id") or "").strip() if isinstance(payload, dict) else ""
+    host_token = str(payload.get("host_token") or "").strip() if isinstance(payload, dict) else ""
+    if not _HOST_ID.fullmatch(host_id) or len(host_token) < 32:
+        return JSONResponse({"error": "Valid host ID and 32-character host token are required."}, status_code=400)
+    saved = _saved_config()
+    registry = saved.get("host_registry") if isinstance(saved.get("host_registry"), dict) else {}
+    registry[host_id] = host_token
+    saved["host_registry"] = registry
+    try:
+        _write_saved_config(saved)
+    except OSError as exc:
+        return JSONResponse({"error": "Host registration could not be persisted: " + str(exc)[:160]}, status_code=500)
+    return {"registered": True, "host_id": host_id}
+
+
 async def _remote_test_handshake(relay_url: str, host_id: str, host_token: str,
                                  operator_login: str, operator_passcode: str) -> dict[str, Any]:
     parsed = urlparse(relay_url)
@@ -358,6 +385,17 @@ async def _remote_test_handshake(relay_url: str, host_id: str, host_token: str,
     operator_result = await asyncio.to_thread(operator_probe)
     if not isinstance(operator_result, dict) or not operator_result.get("access_token"):
         raise RuntimeError("Remote operator authentication did not return a session.")
+    registration_url = urlunparse(("https", parsed.netloc, "/api/remote/hosts", "", "", ""))
+    registration_body = json.dumps({"host_id": host_id, "host_token": host_token}).encode("utf-8")
+    def register_host():
+        req = URLRequest(registration_url, data=registration_body,
+            headers={"Content-Type": "application/json",
+                     "Authorization": "Bearer " + str(operator_result["access_token"])}, method="POST")
+        with urlopen(req, timeout=8) as response:
+            return json.loads(response.read(16 * 1024).decode("utf-8"))
+    registration = await asyncio.to_thread(register_host)
+    if not isinstance(registration, dict) or not registration.get("registered"):
+        raise RuntimeError("Remote relay did not confirm host-token enrollment.")
     try:
         from websockets.asyncio.client import connect
     except ImportError:
