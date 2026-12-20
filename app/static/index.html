@@ -767,7 +767,7 @@ body.universe-embed{padding-top:0!important}
   <header class="whats-new-head"><div><small>MONKEYBOT DESKTOP • OUTBOUND WSS</small><h2 id="remoteRelayTitle">Remote Relay Control Panel</h2><p>Configure this desktop's outbound host connection. Secrets are never returned to the browser.</p></div><button type="button" class="ghost" id="closeRemoteRelay" aria-label="Close Remote Relay">✕</button></header>
   <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
    <label class="small" style="grid-column:1/-1"><input id="remoteRelayEnabled" type="checkbox" checked> Enable outbound relay agent</label>
-   <label class="small" style="grid-column:1/-1">Relay URL (WSS)<input id="remoteRelayUrl" type="url" placeholder="wss://relay.example.com" style="width:100%;margin-top:5px"></label>
+   <label class="small" style="grid-column:1/-1">Relay URL (HTTPS/WSS · Tailscale/LAN/tunnel)<input id="remoteRelayUrl" type="url" placeholder="https://relay.example.com or wss://relay.example.com" style="width:100%;margin-top:5px"></label>
    <label class="small">Host ID<input id="remoteRelayHostId" type="text" value="monkeybot-desktop" maxlength="64" style="width:100%;margin-top:5px"></label>
    <div><label class="small" for="remoteRelayHostToken">Host token</label><div style="display:flex;gap:6px;margin-top:5px"><input id="remoteRelayHostToken" type="password" autocomplete="new-password" style="width:100%"><button id="generateRemoteHostToken" type="button" class="ghost">Generate Token</button></div></div>
    <label class="small" style="grid-column:1/-1">Operator Login Token (issued by the relay)<input id="remoteRelayOperatorLogin" type="password" autocomplete="off" style="width:100%;margin-top:5px"></label>
