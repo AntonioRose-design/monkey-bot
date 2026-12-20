@@ -465,6 +465,12 @@ async def save_remote_config(request: Request):
             "secret_storage": "local user profile file with restrictive permissions where supported"}
 
 
+def set_active_remote_agent(agent: "RemoteGatewayAgent | None") -> None:
+    """Publish the process-owned outbound agent for the non-secret status endpoint."""
+    global _CONFIG_AGENT
+    _CONFIG_AGENT = agent
+
+
 async def restart_configured_agent() -> None:
     global _CONFIG_AGENT, _CONFIG_AGENT_TASK
     if _CONFIG_AGENT is not None:
