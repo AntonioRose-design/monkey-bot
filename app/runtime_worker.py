@@ -1751,6 +1751,12 @@ class DirectADBExecutor:
             expected_scene="nest_overview",
         )
         identified = brain.classify(inspection["image"], inspection["regions"])
+        fast_analysis = inspection.get("vision_intelligence") or {}
+        if (str(fast_analysis.get("screen_state") or "").casefold() == "nest_hud"
+                and float(fast_analysis.get("screen_confidence") or 0) >= 0.92
+                and not (fast_analysis.get("overlay") or {}).get("blocked")):
+            identified = {"node_id": "nest_hud", "confidence": 95.0,
+                          "reason": "fast_bottom_bar_or_ladybug_template"}
         node = identified["node_id"]
         if special_state_machine:
             vision = inspection.get("vision_intelligence", {})
