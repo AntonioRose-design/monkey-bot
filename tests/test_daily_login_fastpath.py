@@ -13,9 +13,7 @@ class DailyLoginFastPathSourceTests(unittest.TestCase):
     def setUpClass(cls):
         source = (Path(__file__).resolve().parents[1] / "app" / "runtime_worker.py").read_text(encoding="utf-8")
         start = source.index("    def _execute_daily_login_rewards(")
-        # Bound the source excerpt by the next top-level runtime class. The
-        # executor class is named DirectRuntimeManager (not DirectADBRuntime).
-        end = source.index("\nclass DirectRuntimeManager", start)
+        end = source.index("\n    def _execute_katydid_quiz(", start)
         cls.daily_login_source = source[start:end]
 
     def test_daily_login_does_not_use_generic_multi_frame_or_graph_verification(self):
