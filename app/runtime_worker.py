@@ -1194,6 +1194,23 @@ class DirectADBExecutor:
             )
             inspection["screen_identification"] = identified
             inspection["vision_intelligence"] = analysis
+            # Fast high-confidence Nest HUD recognition overrides legacy Brain unknowns.
+            try:
+                from .screen_inspector import classify_nest_hud_fast
+                fast_nest = classify_nest_hud_fast(inspection["image"], inspection.get("regions") or [])
+                if fast_nest:
+                    analysis.update({
+                        "screen_state": "nest_hud", "screen_confidence": 0.95,
+                        "blocked": False, "ambiguous": False, "reason": fast_nest["reason"],
+                        "recognition_breakdown": {"fast_nest_hud": fast_nest},
+                    })
+                    overlay = analysis.setdefault("overlay", {})
+                    overlay["blocked"] = False
+                    overlay.pop("recognition_error", None)
+                    inspection["screen_state"] = "nest_hud"
+                    inspection["screen_confidence"] = 0.95
+            except Exception as fast_exc:
+                log.debug("Fast Nest HUD recognition skipped: %s", str(fast_exc)[:120])
             v4_scene = self.vision_intelligence_v4.classify(
                 instance_id, inspection.get("image"), inspection.get("regions", []),
                 str(inspection.get("text") or ""),
