@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import re
+import csv
+from pathlib import Path
 from datetime import datetime, timezone
 from typing import Any
 
@@ -161,6 +163,25 @@ def record_nest_ledger(instance_id: str, ocr_text: str, captured_at: str | None 
 
 
 
+def export_farm_ledger_csv() -> str:
+    """Write a stable CSV snapshot of Farm Ledger & Shield Watch."""
+    target = Path(__file__).resolve().parents[1] / "data" / "exports" / "farm_ledger.csv"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with connect() as db:
+        rows = db.execute("SELECT * FROM nest_ledger ORDER BY instance_id").fetchall()
+    if not rows:
+        return str(target)
+    columns = list(rows[0].keys())
+    temporary = target.with_suffix(".csv.tmp")
+    with temporary.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=columns, extrasaction="ignore")
+        writer.writeheader()
+        for row in rows:
+            writer.writerow(dict(row))
+    temporary.replace(target)
+    return str(target)
+
+
 def record_deep_tally(instance_id: str, tally: dict, captured_at: str | None = None) -> dict:
     """Persist the latest verified deep resource/box and speed-up scan."""
     import json
@@ -176,4 +197,5 @@ def record_deep_tally(instance_id: str, tally: dict, captured_at: str | None = N
         row = db.execute("SELECT * FROM nest_ledger WHERE instance_id=?", (instance_id,)).fetchone()
     if not row:
         raise RuntimeError("Deep tally scan completed but no Farm Ledger row exists for this instance.")
+    export_farm_ledger_csv()
     return dict(row)
