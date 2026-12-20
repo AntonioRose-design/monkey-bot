@@ -13,7 +13,9 @@ class DailyLoginFastPathSourceTests(unittest.TestCase):
     def setUpClass(cls):
         source = (Path(__file__).resolve().parents[1] / "app" / "runtime_worker.py").read_text(encoding="utf-8")
         start = source.index("    def _execute_daily_login_rewards(")
-        end = source.index("class DirectADBRuntime", start)
+        # Bound the source excerpt by the next top-level runtime class. The
+        # executor class is named DirectRuntimeManager (not DirectADBRuntime).
+        end = source.index("\nclass DirectRuntimeManager", start)
         cls.daily_login_source = source[start:end]
 
     def test_daily_login_does_not_use_generic_multi_frame_or_graph_verification(self):
@@ -49,7 +51,7 @@ class DailyLoginFastPathSourceTests(unittest.TestCase):
         self.assertIn("region_has_red_badge", self.daily_login_source)
         self.assertIn("self.resource_guardian.evaluate_action(", self.daily_login_source)
         self.assertIn("PAID_PASS_BLOCKLIST", self.daily_login_source)
-        self.assertIn('range(3)', self.daily_login_source)
+        self.assertIn("range(3)", self.daily_login_source)
 
 
 class RemoteRelayLocalConfigTests(unittest.TestCase):
