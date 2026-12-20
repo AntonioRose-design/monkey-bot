@@ -6438,6 +6438,11 @@ class DirectADBExecutor:
         """Run every live routine through the shared guarded state-machine lifecycle."""
         instance_id = str(instance["id"])
         routine_key = str(task["routine_key"])
+        from .licensing import require_routine_entitlement
+        try:
+            require_routine_entitlement(routine_key)
+        except PermissionError as entitlement_error:
+            raise RuntimeError(str(entitlement_error)) from entitlement_error
         adb_path, adb_serial = _resolve_direct_adb_target(instance)
         if routine_key == "deep_tally_scan":
             # On-demand ledger action: bypass profile-only orchestration and generic preflight.
@@ -6508,6 +6513,17 @@ class DirectADBExecutor:
         adb_path, adb_serial = _resolve_direct_adb_target(instance)
         record_execution_log(instance_id, CATALOG[routine_key][0], "INFO",
             f"Direct local ADB execution started on confirmed serial {adb_serial}.")
+        if routine_key in {"mail", "alliance_support", "daily_quests", "auto_shield_defense"}:
+            machine = self._routine_machines.get(instance_id)
+            if machine is None:
+                raise RuntimeError("Flyer routine requires its deterministic BaseRoutineStateMachine.")
+            from .routines import mail, alliance, daily_quests, auto_shield
+            module = {"mail": mail, "alliance_support": alliance,
+                      "daily_quests": daily_quests, "auto_shield_defense": auto_shield}[routine_key]
+            result = module.run(machine, options)
+            record_execution_log(instance_id, CATALOG[routine_key][0], "SUCCESS",
+                f"Completed verified flyer routine; returned_to_nest={result.get('returned_to_nest', False)}.")
+            return {"executor": "base_routine_state_machine", **result}
         if routine_key == "daily_login_rewards":
             # Bypass Brain preflight, saved-recording replay and talent/gear setup.
             # The dedicated machine starts on the resolved ADB serial immediately.
