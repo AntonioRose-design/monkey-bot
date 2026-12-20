@@ -77,6 +77,10 @@ def train_ants_barracks(options: dict) -> list[tuple[str, str, str]]:
 
 
 CATALOG={
+"mail":("Mail","Daily & Base",{"tabs":["System","Alliance","Reports"],"claim_gold_only":True}),
+"alliance_support":("Alliance Help & Tech","Alliance",{"help_all":True,"recommended_free_donations_only":True,"block_diamond_donations":True}),
+"daily_quests":("Daily Quests","Daily & Base",{"claim_gold_only":True,"claim_milestone_chests":True}),
+"auto_shield_defense":("Auto Shield & Defense","Daily & Base",{"auto_shield":False,"below_minutes":30,"inventory_shields_only":True,"block_diamond_purchases":True}),
 "scan_characters":("Scan Characters","Account & Fleet",{"scan_all_characters":True}),
 "daily_login_rewards":("Daily Login Rewards","Daily & Base",{"claim_available_only":True,"claim_login_gift":True,"claim_growth_free_rewards":True,"claim_login_box":True}),
 "base_rewards":("Base Rewards","Daily & Base",{"claim_available_only":True}),
