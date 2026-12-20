@@ -18,10 +18,9 @@ def run(machine, options=None):
     time.sleep(.3)
     if tap_label(machine,("Peace Shield","Shield"),min_conf=45) is None: raise RuntimeError("Peace Shield inventory category was not found.")
     time.sleep(.3); text,regions=frame_text(machine)
-    duration=("24-Hour Peace Shield" if options.get("prefer_24h") else "8-Hour Peace Shield")
-    if duration.casefold() not in text.casefold():
-        duration="8-Hour Peace Shield" if "8-hour peace shield" in text.casefold() else "24-Hour Peace Shield"
-    if duration.casefold() not in text.casefold(): raise RuntimeError("No owned 8h/24h Peace Shield was verified in inventory.")
+    candidates=("24-Hour Peace Shield","8-Hour Charged Peace Shield","8-Hour Peace Shield") if options.get("prefer_24h") else ("8-Hour Charged Peace Shield","8-Hour Peace Shield","24-Hour Peace Shield")
+    duration=next((item for item in candidates if item.casefold() in text.casefold()),None)
+    if duration is None: raise RuntimeError("No owned 8h/24h Peace Shield was verified in inventory.")
     if re.search(r"diamond|💎|\$|buy|purchase|top.?up",text,re.I): raise RuntimeError("Shield action blocked by Diamond or purchase evidence.")
     if tap_label(machine,("Use",),min_conf=50) is None: raise RuntimeError("Owned Peace Shield Use button was not verified.")
     time.sleep(.35)
