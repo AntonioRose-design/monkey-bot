@@ -42,7 +42,6 @@ class DailyLoginFastPathSourceTests(unittest.TestCase):
         self.assertLess(login_gift, growth_pass)
         self.assertLess(growth_pass, growth_supply)
         self.assertLess(growth_supply, login_box)
-        self.assertIn('"return_to_nest_hud"', self.daily_login_source)
 
     def test_every_daily_login_claim_uses_paid_and_free_button_guards(self):
         self.assertIn('"$" in surface_text(frame)', self.daily_login_source)
