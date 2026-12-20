@@ -323,6 +323,7 @@ def public_relay_status() -> dict[str, Any]:
         "operator_login_configured": len(operator_token) >= 32 and bool(operator_pin_hash),
         "configured_hosts": len(host_tokens),
         "connected_hosts": len(hub._hosts),
+        "agent_connected": bool(_CONFIG_AGENT and _CONFIG_AGENT.connected),
         "transport": "WSS outbound",
         "deployment_note": "A reachable HTTPS/WSS relay and separately provisioned host/operator credentials are required."
     }
@@ -423,7 +424,7 @@ async def save_remote_config(request: Request):
         os.environ[env_name] = str(config[key]).lower() if key == "enabled" else str(config[key])
     await restart_configured_agent()
     return {"saved": True, "test": handshake, "status": public_relay_status(),
-            "secret_storage": "local user profile file with owner-only permissions"}
+            "secret_storage": "local user profile file with restrictive permissions where supported"}
 
 
 async def restart_configured_agent() -> None:
@@ -580,6 +581,7 @@ class RemoteGatewayAgent:
         self.snapshot_interval = snapshot_interval
         self.thumbnail_interval = thumbnail_interval
         self._stop = asyncio.Event()
+        self.connected = False
 
     async def _send_periodic(self, websocket) -> None:
         next_snapshot = 0.0
@@ -616,6 +618,7 @@ class RemoteGatewayAgent:
             reply = json.loads(await asyncio.wait_for(websocket.recv(), timeout=8))
             if reply.get("type") != "authenticated":
                 raise RuntimeError("Remote relay did not authenticate this host.")
+            self.connected = True
             sender = asyncio.create_task(self._send_periodic(websocket))
             try:
                 while not self._stop.is_set():
@@ -649,6 +652,7 @@ class RemoteGatewayAgent:
                     await sender
                 except asyncio.CancelledError:
                     pass
+                self.connected = False
 
     async def run_forever(self, *, stop_event: asyncio.Event | None = None) -> None:
         """Reconnect with bounded exponential backoff; no inbound host port is opened."""
