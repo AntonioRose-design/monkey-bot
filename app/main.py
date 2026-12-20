@@ -888,12 +888,46 @@ def _latest_git_commits() -> list[dict[str, str]]:
     return commits
 
 
+def _release_history() -> list[dict[str, str]]:
+    """Return chronological project history; packaged installs fall back to release cards."""
+    root = Path(__file__).resolve().parents[1]
+    try:
+        result = subprocess.run(
+            ["git", "log", "--all", "-n", "5000", "--date=short",
+             "--pretty=format:%h|%ad|%s"],
+            cwd=root, capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=4.0, check=False,
+        )
+        if result.returncode == 0 and result.stdout.strip():
+            rows = []
+            for line in result.stdout.splitlines():
+                commit_hash, sep, remainder = line.partition("|")
+                date, sep2, subject = remainder.partition("|")
+                if sep and sep2 and re.fullmatch(r"\\d{4}-\\d{2}-\\d{2}", date.strip()):
+                    rows.append({"hash": commit_hash.strip()[:16],
+                                 "date": date.strip(),
+                                 "subject": subject.strip()[:240],
+                                 "kind": "commit"})
+            if rows:
+                return rows
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        logging.getLogger(__name__).warning("Full Git history unavailable; using packaged release manifest: %s", exc)
+    return [
+        {"hash": "", "date": str(card.get("date") or "Undated"),
+         "subject": str(card.get("title") or "Release"),
+         "description": str(card.get("description") or ""),
+         "kind": "release"}
+        for card in _release_note_cards()
+    ]
+
+
 @app.get('/api/release-notes')
 def release_notes():
-    """Serve curated release cards together with the ten newest local Git commits."""
+    """Serve curated release cards, ten latest commits, and full chronological history."""
     return {
         "cards": _release_note_cards(),
         "commits": _latest_git_commits(),
+        "history": _release_history(),
         "commit_limit": 10,
     }
 
