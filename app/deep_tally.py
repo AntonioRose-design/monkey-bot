@@ -99,6 +99,13 @@ class DeepTallyStateMachine:
     def _nest_hud(self, frame: dict) -> bool:
         scene = self._scene(frame)
         text = self._text(frame).casefold()
+        for region in frame.get("regions", []):
+            if str(region.get("label") or "").strip().casefold() == "bag":
+                try:
+                    if float(region.get("top", 0)) / max(1, int(frame.get("image").height)) < 0.20:
+                        return False
+                except (TypeError, ValueError, AttributeError):
+                    pass
         return (scene in {"nest_hud", "nest_overview"} and
                 not re.search(r"entrance|modal|popup|dialog|commander|power|gift center|resource and speed", text)) or bool(
             re.search(r"main nest|nest hud|queen", text) and
