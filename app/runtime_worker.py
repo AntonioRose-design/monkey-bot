@@ -3292,8 +3292,9 @@ class DirectADBExecutor:
             image = frame.get("image")
             if image is None: raise RuntimeError("Daily Login Rewards requires a live screenshot before tapping.")
             label = str(region.get("label") or "").strip()
-            paid = re.compile(r"1st\s*top[ -]?up|top[ -]?up rebate|permanent worker queue|cell weekly pass|queen fund|supply monthly card|golden monthly pass|silver weekly pass|adv\.? supply|499 login reward|999|\$", re.I)
-            if paid.search(label) or "$" in surface_text(frame):
+            paid = re.compile(r"1st\s*top[ -]?up|top[ -]?up rebate|growth weekly pass|permanent worker queue|cell weekly pass|queen fund|supply monthly card|golden monthly pass|silver weekly pass|adv\.? supply|499 login reward|999|\$|\bgo\b", re.I)
+            navigation_banner = label.casefold() == "growth weekly pass"
+            if (paid.search(label) and not navigation_banner) or "$" in surface_text(frame):
                 raise RuntimeError("Daily Login Rewards paid-control guard blocked this tap.")
             left, top = float(region.get("left", 0)), float(region.get("top", 0))
             width, height = float(region.get("width", 0)), float(region.get("height", 0))
@@ -3368,8 +3369,25 @@ class DirectADBExecutor:
                 image = frame.get("image")
                 if image is None:
                     raise RuntimeError("Top-up safety exit requires a captured frame.")
+                back_target = {"label": "Gift Center Back", "left": round(image.width*.04),
+                    "top": round(image.height*.015), "width": round(image.width*.07),
+                    "height": round(image.height*.05), "confidence": 95}
+                context = self._resource_guardian_context.get(instance_id) or {}
+                decision = self.resource_guardian.evaluate_action(
+                    instance_id=instance_id, scope_id=context.get("scope_id", f"instance:{instance_id}"),
+                    routine_key="daily_login_rewards", routine_label=routine,
+                    action_label="Gift Center Back", screen_text=str(frame.get("text") or ""),
+                    inspection=frame, rules=context.get("rules", safe_execution_rules({})),
+                    options=context.get("options", options),
+                )
+                if not decision.get("allowed"):
+                    raise RuntimeError("Resource Guardian blocked the emergency Gift Center back navigation.")
                 self._tap(adb_path, adb_serial, round(image.width*.075), round(image.height*.042))
+                self._sleep(0.35)
                 returned = capture_fast()
+                taps.append({"label": "Gift Center Back", "x": round(image.width*.075),
+                    "y": round(image.height*.042), "verified": True, "scene": returned.get("scene"),
+                    "verification": "paid_surface_escape"})
                 returned["_daily_login_blocked_boxes"] = list(blocked_boxes)
                 return returned
             region = daily_login_back_anchor(frame)
