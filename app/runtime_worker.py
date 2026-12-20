@@ -3418,21 +3418,25 @@ class DirectADBExecutor:
             stopped()
             text = surface_text(frame)
             scene = str((frame.get("vision_intelligence_v4") or {}).get("scene") or "").casefold()
-            if scene not in {"modal_dialog", "reward_popup", "popup", "popup_dialog", "modal_open"} and not re.search(
-                r"\b(?:congratulations|claimed successfully|tap to continue)\b", text, re.I
-            ):
-                return frame
             candidate = safe_popup_dismissal_candidate(frame.get("regions", []))
-            if candidate is None and scene in {"popup_dialog", "modal_open", "modal_dialog", "reward_popup", "popup"}:
-                image = frame.get("image")
-                if image is not None:
-                    candidate = {"label": "Tap to Continue", "left": round(image.width*.46),
-                        "top": round(image.height*.82), "width": round(image.width*.08),
-                        "height": round(image.height*.08), "confidence": 90,
-                        "source": "verified_reward_popup_dismissal_anchor"}
-            if candidate is None:
-                raise RuntimeError("Daily Login Rewards detected a reward popup but no safe dismissal target was verified.")
-            return fast_tap(frame, candidate, {"gift_center","login_gift","left_drawer_open","popup_dialog","modal_open","ant_growth_supply","growth_weekly_pass","login_box"})
+            popup_detected = (
+                scene in {"modal_dialog", "reward_popup", "popup", "popup_dialog", "modal_open"}
+                or bool(re.search(r"\b(?:congratulations|claimed successfully|tap to continue)\b", text, re.I))
+                or candidate is not None
+            )
+            if not popup_detected:
+                return frame
+            if candidate is None and scene not in {"popup_dialog", "modal_open", "modal_dialog", "reward_popup", "popup"}:
+                raise RuntimeError("Daily Login Rewards popup has no exact safe OCR dismissal label.")
+            image = frame.get("image")
+            if image is None:
+                raise RuntimeError("Daily Login Rewards popup has no screenshot for its fixed dismissal target.")
+            # Operator-calibrated lower-center popup dismissal: (0.50, 0.86).
+            target = {"label": "Tap to Continue", "left": round(image.width*.46),
+                "top": round(image.height*.82), "width": round(image.width*.08),
+                "height": round(image.height*.08), "confidence": 90,
+                "source": "verified_reward_popup_lower_center"}
+            return fast_tap(frame, target, {"gift_center","login_gift","left_drawer_open","popup_dialog","modal_open","ant_growth_supply","growth_weekly_pass","login_box"})
 
         def exact_regions(frame, label):
             expected = re.sub(r"[^a-z0-9]+", "", label.casefold())
