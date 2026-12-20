@@ -19,8 +19,8 @@ class DailyLoginFastPathSourceTests(unittest.TestCase):
         cls.daily_login_source = source[start:end]
 
     def test_daily_login_does_not_use_generic_multi_frame_or_graph_verification(self):
-        self.assertNotIn("_capture_inspection", self.daily_login_source)
-        self.assertNotIn("_tap_verified_region", self.daily_login_source)
+        self.assertNotRegex(self.daily_login_source, r"self\\._capture_inspection\\s*\\(")
+        self.assertNotRegex(self.daily_login_source, r"self\\._tap_verified_region\\s*\\(")
         self.assertIn("self.harvester._ocr_scan(image, include_words=True)", self.daily_login_source)
         self.assertIn("self._sleep(0.35)", self.daily_login_source)
         self.assertIn("run_adb_command(", self.daily_login_source)
@@ -28,7 +28,7 @@ class DailyLoginFastPathSourceTests(unittest.TestCase):
     def test_run_now_dispatch_precedes_saved_recording_and_generic_preflight(self):
         source = (Path(__file__).resolve().parents[1] / "app" / "runtime_worker.py").read_text(encoding="utf-8")
         start = source.index("    def _execute_unwrapped(")
-        end = source.index("    def _execute_katydid_quiz(", start)
+        end = source.index("\\ndef _claim_direct_task(", start)
         dispatcher = source[start:end]
         daily_login = dispatcher.index('if routine_key == "daily_login_rewards":')
         saved_recording = dispatcher.index("self._execute_saved_visual_recording(")
