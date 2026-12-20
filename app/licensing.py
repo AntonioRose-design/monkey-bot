@@ -32,7 +32,7 @@ ROUTINE_ENTITLEMENTS = {
 def _secret() -> bytes:
     return os.environ.get("MONKEYBOT_LICENSE_SECRET", "").encode()
 def owner_mode_enabled() -> bool:
-    return os.environ.get("MONKEYBOT_OWNER_MODE", "1").strip().casefold() in {"1","true","yes","on"}
+    return os.environ.get("MONKEYBOT_OWNER_MODE", "0").strip().casefold() in {"1","true","yes","on"}
 def issue_license_key(tier: str, *, expires_at: int | None = None, nonce: str | None = None) -> str:
     tier = tier.upper()
     if tier not in TIERS: raise ValueError("Unknown membership tier.")
