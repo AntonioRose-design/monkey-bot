@@ -3463,28 +3463,44 @@ class DirectADBExecutor:
                     found.append(region)
             return sorted(found, key=lambda item: float(item.get("confidence") or 0), reverse=True)
 
-        # A. Nest HUD: the only permitted entry is the red/gold Ladybug.
+        # A. Nest HUD: clear Entrance/overlays with the in-game back arrow before
+        # the Ladybug entry. Never tap the top resource strip or a building.
         inspection = capture_fast()
+        for _ in range(4):
+            if is_nest_hud_confirmed(inspection):
+                break
+            image = inspection.get("image")
+            if image is None:
+                raise RuntimeError("Daily Login Rewards cannot clear the screen without a live frame.")
+            stopped()
+            self._tap(adb_path, adb_serial, round(image.width*.075), round(image.height*.042))
+            self._sleep(0.35)
+            inspection = capture_fast()
         if not is_nest_hud_confirmed(inspection):
-            raise RuntimeError("Daily Login Rewards requires a verified nest_hud before entering Gift Center.")
+            raise RuntimeError("Daily Login Rewards could not clear Entrance/modal overlays to a verified nest_hud.")
         ladybug = nest_hud_gift_center_ladybug_anchor(inspection)
         nest_hud_image = inspection.get("image")
         if ladybug is None:
             raise RuntimeError("Daily Login Rewards paused: the red/gold Gift Center Ladybug was not visually verified at the nest HUD.")
-        inspection = fast_tap(inspection, ladybug, {"gift_center","login_gift","left_drawer_open","popup_dialog","modal_open","ant_growth_supply","growth_weekly_pass","login_box"}, settle=0.45)
-        # If a mistaken Top-up/Rebate surface appears, back out immediately and
-        # retry the Ladybug once; Entrance/Commander/anniversary icons are never used.
-        if is_topup_or_rebate(inspection):
-            inspection = back_one(inspection)
-            if not is_nest_hud_confirmed(inspection):
-                raise RuntimeError("Daily Login Rewards could not return from the unexpected Top-up/Rebate surface to nest_hud.")
-            inspection["_daily_login_blocked_boxes"] = list(blocked_boxes)
-            ladybug = nest_hud_gift_center_ladybug_anchor(inspection)
-            if ladybug is None:
-                raise RuntimeError("Daily Login Rewards retry stopped: Gift Center Ladybug was not visually verified.")
-            inspection = fast_tap(inspection, ladybug, {"gift_center","login_gift","left_drawer_open","popup_dialog","modal_open","ant_growth_supply","growth_weekly_pass","login_box"}, settle=0.45)
+        inspection = fast_tap(inspection, ladybug, set(), settle=0)
+        # Gift Center slides in asynchronously. Give it three quick OCR checks;
+        # if the first check is still the nest overview, re-tap the Ladybug once.
+        ladybug_retried = False
+        for check in range(3):
+            if has_gift_center_context(inspection):
+                break
+            if is_topup_or_rebate(inspection):
+                inspection = back_one(inspection)
+                break
+            if check == 0 and is_nest_hud_confirmed(inspection) and not ladybug_retried:
+                retry_anchor = nest_hud_gift_center_ladybug_anchor(inspection)
+                if retry_anchor is not None:
+                    inspection = fast_tap(inspection, retry_anchor, set(), settle=0)
+                    ladybug_retried = True
+            self._sleep(0.45)
+            inspection = capture_fast()
         if not has_gift_center_context(inspection) or is_topup_or_rebate(inspection):
-            raise RuntimeError("Daily Login Rewards did not reach the verified Gift Center surface from the Ladybug entry.")
+            raise RuntimeError("Daily Login Rewards did not reach the verified Gift Center surface after three animation checks.")
         # Save the first confirmed nest Ladybug crop for subsequent multi-scale matching.
         try:
             from .template_matcher import TEMPLATE_DIR, save_template_crop

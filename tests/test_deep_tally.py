@@ -37,27 +37,50 @@ if __name__ == "__main__":
 
 
 class DeepTallyStateMachineTests(unittest.TestCase):
-    def test_scans_both_tabs_and_verifies_nest_return(self):
+    def test_scans_bag_chart_resource_and_speed_tabs_then_closes_to_nest(self):
         frames = iter([
             {"text": "Nest HUD Food Leaf Water Fungus", "image": object(), "scene": "nest_overview"},
-            {"text": "Item Quantity Total Resources Total Resource Box\\nFood 1 2 3", "image": object()},
-            {"text": "Generic Speed ↑ 1d 2hrs 3mins", "image": object()},
+            {"text": "Bag", "image": object(), "scene": "bag"},
+            {"text": "Resource and Speed ↑ Tally Item Quantity Total Resources Total Resource Box\\nFood 1 2 3", "image": object(), "scene": "resource_tally"},
+            {"text": "Resource and Speed ↑ Tally Generic Speed ↑ 1d 2hrs 3mins", "image": object(), "scene": "speed_tally"},
             {"text": "Nest HUD Queen Food Leaf", "screen_state": "nest_overview", "image": object()},
         ])
         taps = []
-        result = DeepTallyStateMachine(lambda: next(frames), lambda x, y: taps.append((x, y))).run()
-        self.assertEqual(taps, [(0.55, 0.025), (0.72, 0.15), (0.90, 0.06)])
+        sleeps = []
+        result = DeepTallyStateMachine(
+            lambda: next(frames), lambda x, y: taps.append((x, y)), sleep=sleeps.append
+        ).run()
+        self.assertEqual(taps, [
+            (0.545, 0.945), (0.835, 0.045), (0.72, 0.15),
+            (0.92, 0.045), (0.92, 0.045),
+        ])
+        self.assertEqual(sleeps, [0.55, 0.55, 0.40, 0.40])
         self.assertTrue(result["verified"])
         self.assertTrue(result["returned_to_nest"])
         self.assertEqual(result["resources"]["food"]["total_resource_box"], 3)
+        self.assertEqual(result["speed_seconds"]["generic speed ↑"], 93780)
 
-    def test_stops_when_resource_tab_transition_is_not_verified(self):
+    def test_clears_entrance_before_opening_bag(self):
         frames = iter([
-            {"text": "Nest HUD Food Leaf", "image": object()},
-            {"text": "Unexpected popup", "image": object()},
+            {"text": "Entrance", "image": object(), "scene": "entrance"},
+            {"text": "Nest HUD Food Leaf Water", "image": object(), "scene": "nest_hud"},
+            {"text": "Bag", "image": object(), "scene": "bag"},
+            {"text": "Resource and Speed ↑ Tally Item Quantity Total Resources", "image": object()},
+            {"text": "Speed ↑ Generic Speed ↑ 1h", "image": object()},
+            {"text": "Nest HUD Food Leaf", "image": object(), "scene": "nest_hud"},
         ])
-        with self.assertRaisesRegex(RuntimeError, "did not open a verified"):
-            DeepTallyStateMachine(lambda: next(frames), lambda *_: None).run()
+        taps = []
+        DeepTallyStateMachine(lambda: next(frames), lambda x, y: taps.append((x, y)), sleep=lambda _: None).run()
+        self.assertEqual(taps[0], (0.075, 0.042))
+        self.assertEqual(taps[1], (0.545, 0.945))
+
+    def test_stops_when_bag_header_is_not_verified(self):
+        frames = iter([
+            {"text": "Nest HUD Food Leaf", "image": object(), "scene": "nest_hud"},
+            {"text": "Unexpected popup", "image": object(), "scene": "popup"},
+        ])
+        with self.assertRaisesRegex(RuntimeError, "Bag header was not OCR-verified"):
+            DeepTallyStateMachine(lambda: next(frames), lambda *_: None, sleep=lambda _: None).run()
 
     def test_operator_stop_is_honored_before_any_tap(self):
         taps = []

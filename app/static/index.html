@@ -325,6 +325,17 @@ main{padding:13px;max-width:2100px;margin:0 auto}
 .whats-new-commit code{color:#f5c542;font-size:10px;font-weight:800}
 .whats-new-commit strong{display:block;color:#e2e8f0;font-size:10px;min-width:0;overflow-wrap:anywhere}
 .whats-new-commit time{color:#8491a4;font-size:9px;white-space:nowrap}
+.whats-history{border:1px solid rgba(245,197,66,.2)!important;background:linear-gradient(155deg,rgba(245,197,66,.055),rgba(7,11,18,.72))}
+.history-card{margin:8px 0;border:1px solid rgba(245,197,66,.34);border-radius:10px;background:linear-gradient(125deg,rgba(64,48,18,.38),rgba(7,11,18,.94));box-shadow:inset 0 1px rgba(255,220,130,.045),0 8px 22px rgba(0,0,0,.18);overflow:hidden}
+.history-card>summary{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;cursor:pointer;list-style:none;color:#f8fafc}
+.history-card>summary::-webkit-details-marker{display:none}
+.history-card-title{font-size:11px;font-weight:850;letter-spacing:.025em}
+.history-pill{display:inline-flex;align-items:center;justify-content:center;min-width:48px;padding:3px 8px;border:1px solid rgba(245,197,66,.48);border-radius:999px;background:rgba(245,197,66,.12);color:#f5c542;font-size:8px;font-weight:900;letter-spacing:.06em;text-transform:uppercase;white-space:nowrap}
+.history-card-content{padding:0 9px 9px}
+.history-week{margin-left:10px;border-color:rgba(245,197,66,.24);background:linear-gradient(125deg,rgba(245,197,66,.055),rgba(7,11,18,.92))}
+.history-day{margin-left:10px;border-color:#30394a;background:rgba(7,11,18,.82)}
+.history-day>summary{padding:8px 10px}.history-day .history-card-title{font-size:10px;color:#e2e8f0}
+.history-card .whats-new-commit{margin-top:6px}
 
 .whats-new-foot button{padding:7px 12px}
 @media(max-width:600px){.login-gate{margin:18px 10px;padding:20px}.login-gate h2{font-size:22px}.login-foot{flex-direction:column}.whats-new-grid{grid-template-columns:1fr}.whats-new-overlay{padding:9px}.whats-new-dialog{max-height:calc(100vh - 18px)}.whats-new-foot{align-items:flex-start;flex-direction:column}}
@@ -1087,15 +1098,21 @@ function showDiscordAuthErrorFromUrl(){
 }
 let whatsNewHistoryRows=[];
 let whatsNewHistoryFilter='all';
+function formatHistoryDate(value, options){
+ const match=String(value||'').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+ if(!match)return String(value||'Undated');
+ const date=new Date(Date.UTC(Number(match[1]),Number(match[2])-1,Number(match[3])));
+ return new Intl.DateTimeFormat('en-US',Object.assign({timeZone:'UTC'},options||{})).format(date);
+}
 function historyPeriodKey(row){
  const date=String(row.date||'');
  if(!/^\d{4}-\d{2}-\d{2}$/.test(date))return 'Undated';
- if(whatsNewHistoryFilter==='month')return date.slice(0,7);
- if(whatsNewHistoryFilter==='day')return date;
+ if(whatsNewHistoryFilter==='month')return formatHistoryDate(date,{month:'long',year:'numeric'});
+ if(whatsNewHistoryFilter==='day')return formatHistoryDate(date,{month:'short',day:'numeric',year:'numeric'});
  const d=new Date(date+'T00:00:00Z');
  const monday=new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),d.getUTCDate()));
  monday.setUTCDate(monday.getUTCDate()-((monday.getUTCDay()+6)%7));
- return 'Week of '+monday.toISOString().slice(0,10);
+ return 'Week of '+formatHistoryDate(monday.toISOString().slice(0,10),{month:'short',day:'numeric',year:'numeric'});
 }
 function renderWhatsNewHistory(){
  const root=byId('whatsNewHistory');if(!root)return;
@@ -1103,16 +1120,17 @@ function renderWhatsNewHistory(){
  const rows=whatsNewHistoryRows.filter(function(row){return !query||[row.date,row.subject,row.description,row.hash].join(' ').toLowerCase().includes(query)});
  if(!rows.length){root.innerHTML='<p class="small">No history entries match this search.</p>';return}
  const entryMarkup=function(row){
-  return '<div class="whats-new-commit"><time>'+esc(row.date||'Undated')+'</time><code>'+esc(row.hash||'RELEASE')+'</code><strong>'+esc(row.subject||'Project update')+'</strong></div>';
+  return '<div class="whats-new-commit"><time>'+esc(formatHistoryDate(row.date,{month:'short',day:'numeric',year:'numeric'}))+'</time><code>'+esc(row.hash||'RELEASE')+'</code><strong>'+esc(row.subject||'Project update')+'</strong></div>';
+ };
+ const cardMarkup=function(label,count,content,kind,open){
+  return '<details class="history-card '+kind+'"'+(open?' open':'')+'><summary><span class="history-card-title">'+esc(label)+'</span><span class="history-pill">'+esc(count)+'</span></summary><div class="history-card-content">'+content+'</div></details>';
  };
  if(whatsNewHistoryFilter==='all'){
   const months=new Map();
   rows.forEach(function(row){
-   const month=/^\d{4}-\d{2}-\d{2}$/.test(String(row.date||''))?String(row.date).slice(0,7):'Undated';
+   const date=String(row.date||'');const month=/^\d{4}-\d{2}-\d{2}$/.test(date)?date.slice(0,7):'Undated';
    if(!months.has(month))months.set(month,new Map());
-   const weekMap=months.get(month);
-   const date=String(row.date||'');
-   let week='Undated';
+   const weekMap=months.get(month);let week='Undated';
    if(/^\d{4}-\d{2}-\d{2}$/.test(date)){
     const day=new Date(date+'T00:00:00Z');day.setUTCDate(day.getUTCDate()-((day.getUTCDay()+6)%7));
     week='Week of '+day.toISOString().slice(0,10);
@@ -1124,19 +1142,21 @@ function renderWhatsNewHistory(){
   root.innerHTML=Array.from(months.entries()).map(function(monthEntry){
    const weeks=Array.from(monthEntry[1].entries()).map(function(weekEntry){
     const days=Array.from(weekEntry[1].entries()).map(function(dayEntry){
-     return '<details style="margin:6px 0 6px 14px"><summary>'+esc(dayEntry[0])+' <span class="small">· '+dayEntry[1].length+'</span></summary>'+dayEntry[1].map(entryMarkup).join('')+'</details>';
+     const dayLabel=dayEntry[0]==='Undated'?'Undated':formatHistoryDate(dayEntry[0],{month:'short',day:'numeric',year:'numeric'})+' · '+dayEntry[1].length+' commits';
+     return cardMarkup(dayLabel,dayEntry[1].length+' commits',dayEntry[1].map(entryMarkup).join(''),'history-day',false);
     }).join('');
-    return '<details style="margin:6px 0 6px 12px"><summary>'+esc(weekEntry[0])+'</summary>'+days+'</details>';
+    const weekLabel=weekEntry[0]==='Undated'?'Undated':'Week of '+formatHistoryDate(weekEntry[0].slice(8),{month:'short',day:'numeric',year:'numeric'});
+    return cardMarkup(weekLabel,weekEntry[1].size+' days',days,'history-week',false);
    }).join('');
-   return '<details open style="margin:8px 0"><summary><strong>'+esc(monthEntry[0])+'</strong> <span class="small">· '+monthEntry[1].size+' weeks</span></summary>'+weeks+'</details>';
+   const monthLabel=monthEntry[0]==='Undated'?'Undated':formatHistoryDate(monthEntry[0]+'-01',{month:'long',year:'numeric'});
+   return cardMarkup(monthLabel,monthEntry[1].size+' weeks',weeks,'history-month',true);
   }).join('');
   return;
  }
  const groups=new Map();
  rows.forEach(function(row){const key=historyPeriodKey(row);if(!groups.has(key))groups.set(key,[]);groups.get(key).push(row)});
  root.innerHTML=Array.from(groups.entries()).map(function(entry){
-  return '<details open style="margin:8px 0"><summary><strong>'+esc(entry[0])+'</strong> <span class="small">· '+entry[1].length+' entries</span></summary>'+
-   entry[1].map(entryMarkup).join('')+'</details>';
+  return cardMarkup(entry[0],entry[1].length+' commits',entry[1].map(entryMarkup).join(''),'history-'+whatsNewHistoryFilter,true);
  }).join('');
 }
 function renderWhatsNew(feed){

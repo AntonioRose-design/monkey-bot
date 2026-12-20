@@ -1,7 +1,8 @@
-"""Verified Resource and Speed ↑ Tally navigation and OCR parsing."""
+"""Verified Bag → Resource and Speed ↑ Tally navigation and OCR parsing."""
 from __future__ import annotations
 
 import re
+import time
 from typing import Any, Callable
 
 RESOURCE_ITEMS = ("Food", "Leaf", "Water", "Fungus", "Stamina", "AP")
@@ -20,13 +21,12 @@ def _amount(text: str) -> int | None:
 
 
 def parse_tally_amount_rows(text: str) -> dict[str, dict[str, int | None]]:
-    """Read per-item Quantity, Total Resources and Total Resource Box columns."""
+    """Read Item Quantity, Total Resources and Total Resource Box for each resource."""
     source = str(text or "").replace("\\n", "\n")
     result: dict[str, dict[str, int | None]] = {}
     for item in RESOURCE_ITEMS:
         match = re.search(rf"(?im)^\s*{re.escape(item)}\s+([^\n]+)", source)
         if not match:
-            # OCR often emits the item label and its row on adjacent lines.
             match = re.search(rf"(?is)\b{re.escape(item)}\b\s*[:：]?\s*([^\n]+)", source)
         if not match:
             continue
@@ -51,11 +51,9 @@ def parse_speed_durations(text: str) -> dict[str, int | None]:
             result[item.casefold()] = None
             continue
         duration = match.group(1).casefold()
-        parts = {
-            "days": re.search(r"(\d+)\s*d", duration),
-            "hours": re.search(r"(\d+)\s*h", duration),
-            "minutes": re.search(r"(\d+)\s*m", duration),
-        }
+        parts = {"days": re.search(r"(\d+)\s*d", duration),
+                 "hours": re.search(r"(\d+)\s*h", duration),
+                 "minutes": re.search(r"(\d+)\s*m", duration)}
         result[item.casefold()] = sum(
             int(parts[key].group(1)) * multiplier
             for key, multiplier in (("days", 86400), ("hours", 3600), ("minutes", 60))
@@ -71,51 +69,91 @@ def parse_deep_tally(resource_text: str, speed_text: str) -> dict[str, Any]:
         resources.setdefault(item.casefold(), {
             "item_quantity": None, "total_resources": None, "total_resource_box": None,
         })
+    for item in SPEED_ITEMS:
+        speeds.setdefault(item.casefold(), None)
     return {"resources": resources, "speed_seconds": speeds}
 
 
 class DeepTallyStateMachine:
-    """OCR-gated two-tab scan. Coordinates are anchors, never proof of a transition."""
+    """OCR-gated Bag → gold chart icon → two-tab tally navigation."""
 
     def __init__(self, capture: Callable[[], dict], tap: Callable[[float, float], None],
-                 stop_requested: Callable[[], bool] = lambda: False):
-        self.capture, self.tap, self.stop_requested = capture, tap, stop_requested
+                 stop_requested: Callable[[], bool] = lambda: False,
+                 sleep: Callable[[float], None] = time.sleep):
+        self.capture, self.tap, self.stop_requested, self.sleep = capture, tap, stop_requested, sleep
 
     @staticmethod
     def _text(frame: dict) -> str:
-        return str(frame.get("text") or "")
+        regions = " ".join(str(item.get("label") or "") for item in frame.get("regions", []))
+        return str(frame.get("text") or "") + " " + regions
 
     @staticmethod
-    def _is_tally(frame: dict) -> bool:
-        text = DeepTallyStateMachine._text(frame).casefold()
-        return ("total resources" in text or "resource box" in text or "generic speed" in text or "building speed" in text or "research speed" in text or "training speed" in text or "heal speed" in text)
+    def _scene(frame: dict) -> str:
+        return str(frame.get("scene") or frame.get("screen_state") or "").casefold()
 
     def _observe(self) -> dict:
         if self.stop_requested():
             raise RuntimeError("Deep Tally Scan stopped by operator.")
         return self.capture()
 
+    def _nest_hud(self, frame: dict) -> bool:
+        scene = self._scene(frame)
+        text = self._text(frame).casefold()
+        return (scene in {"nest_hud", "nest_overview"} and
+                not re.search(r"entrance|modal|popup|dialog|bag|gift center|resource and speed", text)) or bool(
+            re.search(r"main nest|nest hud|queen", text) and
+            re.search(r"food|leaf|water|fungus", text) and
+            not re.search(r"entrance|modal|popup|dialog|bag|gift center|resource and speed", text)
+        )
+
+    def _tally(self, frame: dict) -> bool:
+        text = self._text(frame).casefold()
+        return ("resource and speed" in text or
+                ("item quantity" in text and "total resources" in text) or
+                any(label in text for label in ("generic speed", "building speed", "research speed", "training speed", "heal speed")))
+
     def run(self) -> dict:
-        initial = self._observe()
-        if not re.search(r"nest|food|leaf|water|fungus", self._text(initial), re.I):
-            raise RuntimeError("Deep Tally Scan requires a verified nest HUD before opening the resource strip.")
-        image = initial.get("image")
-        if image is None:
-            raise RuntimeError("Deep Tally Scan could not inspect the live nest frame.")
-        self.tap(0.55, 0.025)
+        frame = self._observe()
+        # Back out of Entrance or any modal until the nest HUD is confirmed.
+        for _ in range(5):
+            if self._nest_hud(frame):
+                break
+            if frame.get("image") is None:
+                raise RuntimeError("Deep Tally Scan cannot clear the screen without a live frame.")
+            self.tap(0.075, 0.042)
+            self.sleep(0.40)
+            frame = self._observe()
+        if not self._nest_hud(frame):
+            raise RuntimeError("Deep Tally Scan could not verify nest_hud after clearing overlays.")
+
+        # Bag bottom HUD control, then OCR-confirm its header before proceeding.
+        self.tap(0.545, 0.945)
+        self.sleep(0.55)
+        bag = self._observe()
+        if not re.search(r"\bbag\b", self._text(bag), re.I):
+            raise RuntimeError("Deep Tally Scan tapped Bag but the Bag header was not OCR-verified.")
+
+        # Gold circular bar-chart icon immediately left of Bag's close button.
+        self.tap(0.835, 0.045)
+        self.sleep(0.55)
         resource = self._observe()
-        if not self._is_tally(resource):
-            raise RuntimeError("Resource strip tap did not open a verified Resource and Speed ↑ Tally screen.")
+        if not self._tally(resource):
+            raise RuntimeError("Bag's gold bar-chart icon did not open a verified Resource and Speed ↑ Tally screen.")
         resource_text = self._text(resource)
+
         self.tap(0.72, 0.15)
+        self.sleep(0.40)
         speed = self._observe()
         speed_text = self._text(speed)
-        if not self._is_tally(speed) or not re.search(r"speed", speed_text, re.I):
+        if not self._tally(speed) or not re.search(r"speed|generic|building|research|training|heal", speed_text, re.I):
             raise RuntimeError("Speed ↑ tab transition was not verified; scan stopped without guessing.")
-        self.tap(0.90, 0.06)
+
+        # Close tally, then Bag; keep the close targets explicit and verify nest.
+        self.tap(0.92, 0.045)
+        self.sleep(0.40)
+        self.tap(0.92, 0.045)
         returned = self._observe()
-        scene = str(returned.get("screen_state") or returned.get("scene") or "").casefold()
-        if not (scene in {"nest_hud", "nest_overview"} or re.search(r"nest\s+hud|queen|food.*leaf", self._text(returned), re.I)):
-            raise RuntimeError("Deep Tally Scan could not verify return to nest_hud.")
+        if not self._nest_hud(returned):
+            raise RuntimeError("Deep Tally Scan could not verify return to nest_hud after closing Tally and Bag.")
         return {"verified": True, "returned_to_nest": True,
                 **parse_deep_tally(resource_text, speed_text)}
