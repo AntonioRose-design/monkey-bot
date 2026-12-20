@@ -13,6 +13,7 @@ from app.main import app
 
 
 EXPECTED_ROUTINES = {
+    "mail", "alliance_support", "daily_quests", "auto_shield_defense",
     "scan_characters", "daily_login_rewards", "base_rewards", "quest_rewards", "alliance_tasks",
     "building_upgrading", "research", "talents", "shield", "hatch_special_ants",
     "train_ants", "heal_wounded", "daisy", "snail", "peanut", "pheromone",
