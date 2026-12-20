@@ -122,7 +122,7 @@ class AutomationTests(unittest.TestCase):
         response = self.client.get("/api/nests/nest-1/routines", headers=self.headers)
         self.assertEqual(response.status_code, 200, response.text)
         profile = response.json()
-        self.assertEqual(profile["routine_count"], 45)
+        self.assertEqual(profile["routine_count"], 49)
         self.assertIn("beast_den", profile["routine_order"])
         self.assertEqual(profile["routine_order"].count("beast_den"), 1)
         beast = next(item for item in profile["routines"] if item["routine_key"] == "beast_den")
@@ -169,7 +169,7 @@ class AutomationTests(unittest.TestCase):
         self.assertIn("off by default", card["description"])
 
     def test_commander_specialized_ant_gift_center_and_vip_profiles_keep_safety_locks(self):
-        self.assertEqual(len(CATALOG), 45)
+        self.assertEqual(len(CATALOG), 49)
         talents = safe_options("talents", {})
         self.assertTrue(talents["auto_switch_commander_gear"])
         commander = safe_options("commander_info", {})
@@ -306,7 +306,7 @@ class AutomationTests(unittest.TestCase):
             safe_options("host_rally", {"rally_timer": "2 hr"})
 
     def test_alliance_hub_event_sweep_and_shop_defaults_are_safe_and_optional(self):
-        self.assertEqual(len(CATALOG), 45)
+        self.assertEqual(len(CATALOG), 49)
         self.assertEqual(list(CATALOG).index("mechanical_workshop") + 1, 30)
         self.assertEqual(list(CATALOG).index("insect_farm") + 1, 31)
         self.assertEqual(list(CATALOG).index("evolution_cave_legacy") + 1, 32)
@@ -362,7 +362,7 @@ class AutomationTests(unittest.TestCase):
         self.assertIn("Beast Den", beast["title"])
 
     def test_evolution_cave_routines_have_locked_f2p_defaults_and_verified_limits(self):
-        self.assertEqual(len(CATALOG), 45)
+        self.assertEqual(len(CATALOG), 49)
         legacy = safe_options("evolution_cave_legacy", {})
         self.assertTrue(legacy["claim_completed_legacy"])
         self.assertEqual(legacy["make_minimum_resin"], 100)
@@ -421,7 +421,7 @@ class AutomationTests(unittest.TestCase):
             safe_options("resource_output_boost", {"block_diamond_spend": False})
 
     def test_arena_and_daily_quest_defaults_and_locked_spend_guards(self):
-        self.assertEqual(len(CATALOG), 45)
+        self.assertEqual(len(CATALOG), 49)
         arena = safe_options("arena", {})
         self.assertTrue(arena["queen_legion_war_enabled"])
         self.assertTrue(arena["specialized_duel_enabled"])
@@ -439,7 +439,7 @@ class AutomationTests(unittest.TestCase):
             safe_options("daily_quest", {"skip_buy_box": False})
 
     def test_four_barracks_options_and_quiz_ocr_confidence_are_validated(self):
-        self.assertEqual(len(CATALOG), 45)
+        self.assertEqual(len(CATALOG), 49)
         train_defaults = safe_options("train_ants", {})
         self.assertEqual(
             train_ants_barracks(train_defaults),
