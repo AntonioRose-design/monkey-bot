@@ -1201,6 +1201,31 @@ class DirectADBExecutor:
                 )
         except Exception as exc:
             log.debug("Vision 7 frame telemetry snapshot skipped for %s: %s", instance_id, str(exc)[:160])
+        # The Nest HUD is a stable, non-modal surface. Promote it before the
+        # expensive graph / Vision 3 / Vision 4 gate, keeping OCR at one pass.
+        try:
+            from .screen_inspector import classify_nest_hud_fast
+            fast_nest = classify_nest_hud_fast(inspection.get("image"), inspection.get("regions") or [])
+        except Exception:
+            fast_nest = None
+        if fast_nest:
+            inspection.update({"screen_state": "nest_hud", "screen_confidence": 0.95,
+                               "scene": "nest_overview", "fast_nest_hud": fast_nest})
+            inspection["vision_intelligence"] = {
+                "screen_state": "nest_hud", "screen_confidence": 0.95,
+                "blocked": False, "ambiguous": False, "reason": fast_nest["reason"],
+                "overlay": {"blocked": False},
+                "recognition_breakdown": {"fast_nest_hud": fast_nest},
+            }
+            inspection["vision_intelligence_v4"] = {"scene": "nest_overview", "confidence": 0.95,
+                                                    "reason": fast_nest["reason"]}
+            try:
+                from .farm_ledger import record_nest_ledger
+                record_nest_ledger(instance_id, str(inspection.get("text") or ""))
+            except Exception as exc:
+                log.debug("Fast Nest HUD ledger update skipped: %s", str(exc)[:120])
+            return inspection
+        analysis = inspection.get("vision_intelligence", {})
         try:
             from .ui_brain import brain
             identified = brain.classify(inspection["image"], inspection.get("regions", []))
@@ -1262,31 +1287,6 @@ class DirectADBExecutor:
                 "reason": "vision_intelligence_unavailable",
                 "recognition_breakdown": {"error": str(exc)[:300]},
             }
-        # The Nest HUD is a stable, non-modal surface. Promote it before the
-        # expensive graph / Vision 3 / Vision 4 gate, keeping OCR at one pass.
-        try:
-            from .screen_inspector import classify_nest_hud_fast
-            fast_nest = classify_nest_hud_fast(inspection.get("image"), inspection.get("regions") or [])
-        except Exception:
-            fast_nest = None
-        if fast_nest:
-            inspection.update({"screen_state": "nest_hud", "screen_confidence": 0.95,
-                               "scene": "nest_overview", "fast_nest_hud": fast_nest})
-            inspection["vision_intelligence"] = {
-                "screen_state": "nest_hud", "screen_confidence": 0.95,
-                "blocked": False, "ambiguous": False, "reason": fast_nest["reason"],
-                "overlay": {"blocked": False},
-                "recognition_breakdown": {"fast_nest_hud": fast_nest},
-            }
-            inspection["vision_intelligence_v4"] = {"scene": "nest_overview", "confidence": 0.95,
-                                                    "reason": fast_nest["reason"]}
-            try:
-                from .farm_ledger import record_nest_ledger
-                record_nest_ledger(instance_id, str(inspection.get("text") or ""))
-            except Exception as exc:
-                log.debug("Fast Nest HUD ledger update skipped: %s", str(exc)[:120])
-            return inspection
-        analysis = inspection.get("vision_intelligence", {})
         if vision7_enabled():
             try:
                 from .event_mapper import discover_safe_actions
