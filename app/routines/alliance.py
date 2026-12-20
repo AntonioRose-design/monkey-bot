@@ -17,7 +17,7 @@ def run(machine, options=None):
         time.sleep(.35)
         tap_label(machine,("Recommended",),min_conf=45); time.sleep(.25)
         text,regions=frame_text(machine)
-        if not re.search(r"diamond|💎|\$",text,re.I):
+        if re.search(r"\bfree\b",text,re.I) and not re.search(r"diamond|💎|\$",text,re.I):
             for region in regions:
                 label=str(region.get("label") or "")
                 if not re.search(r"donat|contribute",label,re.I): continue
