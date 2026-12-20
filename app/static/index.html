@@ -870,12 +870,6 @@ async function activateMembership(){
  try{await api('/api/membership/activate',{method:'POST',body:JSON.stringify({license_key:key,promo_code:promo})});await refreshMembershipBadge();toast('Membership license activated.');}
  catch(error){toast(error.message)}
 }
-async function activateMembership(){
- const key=window.prompt('Enter your MonkeyBot membership license key:');if(!key)return;
- const promo=window.prompt('First-time promo code (optional: FIRST5, FIRST15, FIRST25):')||'';
- try{await api('/api/membership/activate',{method:'POST',body:JSON.stringify({license_key:key,promo_code:promo})});await refreshMembershipBadge();toast('Membership license activated.');}
- catch(error){toast(error.message)}
-}
 async function refreshMembershipBadge(){
  const badge=byId('membershipBadge');if(!badge)return;
  try{
@@ -3002,6 +2996,8 @@ byId('betaAccessSubmit').addEventListener('click',function(){authInteractionStar
 byId('guestMode').addEventListener('click',function(){authInteractionStarted=true;continueAsGuest()});
  byId('discordLogin').addEventListener('click',function(){authInteractionStarted=true;startDiscordSignIn()});
 byId('betaAccessKey').addEventListener('keydown',function(event){if(event.key==='Enter'){authInteractionStarted=true;continueWithBetaKey()}});
+byId('activateMembershipButton').addEventListener('click',activateMembership);
+refreshMembershipBadge();
 byId('refreshAll').addEventListener('click',function(){refreshAll().then(function(){toast('Desktop data refreshed.')}).catch(function(error){toast(error.message)})});
 byId('createLinuxShortcut').addEventListener('click',async function(){
  const button=byId('createLinuxShortcut');button.disabled=true;button.textContent='Creating Linux App…';
