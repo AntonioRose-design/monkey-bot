@@ -141,6 +141,7 @@ class DeepTallyStateMachine:
         resource_text = self._text(resource)
 
         self.tap(0.72, 0.15)
+        self.sleep(0.40)
         speed = self._observe()
         speed_text = self._text(speed)
         if not self._tally(speed) or not re.search(r"speed|generic|building|research|training|heal", speed_text, re.I):
