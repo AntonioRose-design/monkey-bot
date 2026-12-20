@@ -61,6 +61,12 @@ def classify_nest_hud_fast(image: Image.Image, regions: list[dict] | None = None
     """Recognize Nest HUD from bottom-bar OCR anchors or cached Ladybug template."""
     height = max(1, image.height)
     labels = set()
+    combined = " ".join(str(region.get("label") or region.get("text") or "") for region in regions or []).casefold()
+    if re.search(r"entrance|commander|power|profile|popup|modal|dialog|gift center|resource and speed", combined):
+        return None
+    if any(str(region.get("label") or "").strip().casefold() == "bag"
+           and float(region.get("top", 0)) / height < 0.20 for region in regions or []):
+        return None
     for region in regions or []:
         label = str(region.get("label") or region.get("text") or "").casefold().strip()
         try:
