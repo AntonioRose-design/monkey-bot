@@ -1097,7 +1097,8 @@ def get_instance_routine_status(instance_id: str):
 
 @router.post("/api/routines/{routine_key}/run-now")
 def run_routine_now(routine_key: str, payload: RunNowInput):
-    if routine_key not in CATALOG:
+    on_demand_routines={"deep_tally_scan":("Deep Tally Scan",{"deep_tally_scan":True})}
+    if routine_key not in CATALOG and routine_key not in on_demand_routines:
         raise HTTPException(404,"Unknown routine: "+routine_key)
     current=now_dt()
     ts=current.isoformat()
@@ -1137,11 +1138,14 @@ def run_routine_now(routine_key: str, payload: RunNowInput):
         else:
             nest_id=_ensure_instance_profile(db,instance_id,instance["name"])
 
-        defaults=CATALOG[routine_key][2]
-        db.execute("""INSERT OR IGNORE INTO nest_routine_profiles
-            (nest_id,routine_key,enabled,sub_options_json,cooldown_hours,updated_at)
-            VALUES(?,?,0,?,24,?)""",
-            (nest_id,routine_key,json.dumps(defaults,separators=(",",":")),ts))
+        if routine_key in CATALOG:
+            defaults=CATALOG[routine_key][2]
+            db.execute("""INSERT OR IGNORE INTO nest_routine_profiles
+                (nest_id,routine_key,enabled,sub_options_json,cooldown_hours,updated_at)
+                VALUES(?,?,0,?,24,?)""",
+                (nest_id,routine_key,json.dumps(defaults,separators=(",",":")),ts))
+        else:
+            defaults=on_demand_routines[routine_key][1]
         active_test=db.execute("""SELECT id FROM automation_tasks
             WHERE instance_id=? AND status IN ('queued','claimed','running')
               AND payload_json LIKE '%matrix_run_now%' LIMIT 1""",(instance_id,)).fetchone()
@@ -1162,7 +1166,7 @@ def run_routine_now(routine_key: str, payload: RunNowInput):
               started_at=NULL,finished_at=NULL,cooldown_until=NULL,updated_at=excluded.updated_at""",
             (instance_id,routine_key,nest_id,ts))
 
-    display_name=CATALOG[routine_key][0]
+    display_name=CATALOG[routine_key][0] if routine_key in CATALOG else on_demand_routines[routine_key][0]
     record_execution_log(instance_id,display_name,"INFO",
         "Run Now queued a single-routine test for the selected LDPlayer slot.")
     try:
@@ -1457,13 +1461,39 @@ def get_farm_ledger():
 def export_farm_ledger_csv():
     import csv
     import io
+    import json
     data=get_farm_ledger()
-    stream=io.StringIO()
+    resource_keys=("food","leaf","water","fungus","stamina","ap")
+    resource_fields=tuple(
+        f"{key}_{metric}" for key in resource_keys
+        for metric in ("item_quantity","total_resources","total_resource_box")
+    )
+    speed_keys=("generic speed ↑","building speed ↑","research speed ↑","training speed ↑","heal speed ↑")
+    speed_fields=tuple(key.replace(" ","_").replace("↑","up").strip("_")+"_seconds" for key in speed_keys)
     fields=("account_label","instance_name","food","leaf","water","fungus","diamonds",
-            "shield_seconds","daily_quest_points","daily_quest_total","last_run_at","captured_at")
+            "shield_seconds","daily_quest_points","daily_quest_total",
+            *resource_fields,*speed_fields,"last_run_at","captured_at")
+    stream=io.StringIO()
     writer=csv.DictWriter(stream,fieldnames=fields,extrasaction="ignore")
     writer.writeheader()
-    writer.writerows(data["entries"])
+    for entry in data["entries"]:
+        row={key:entry.get(key) for key in fields}
+        try:
+            resources=json.loads(entry.get("deep_resources_json") or "{}")
+        except (ValueError,TypeError):
+            resources={}
+        try:
+            speeds=json.loads(entry.get("speed_seconds_json") or "{}")
+        except (ValueError,TypeError):
+            speeds={}
+        for key in resource_keys:
+            values=resources.get(key,{}) if isinstance(resources,dict) else {}
+            if isinstance(values,dict):
+                for metric in ("item_quantity","total_resources","total_resource_box"):
+                    row[f"{key}_{metric}"]=values.get(metric)
+        for key,field in zip(speed_keys,speed_fields):
+            row[field]=speeds.get(key) if isinstance(speeds,dict) else None
+        writer.writerow(row)
     return Response(
         content=stream.getvalue(),
         media_type="text/csv; charset=utf-8",

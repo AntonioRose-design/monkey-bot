@@ -6254,11 +6254,42 @@ class DirectADBExecutor:
             "final_fingerprint": (result.final_observation or {}).get("fingerprint"),
         }
 
+    def _execute_deep_tally_scan(self, instance_id: str, adb_path: str, adb_serial: str, stop_event=None) -> dict:
+        from .deep_tally import DeepTallyStateMachine
+        from .farm_ledger import record_deep_tally
+
+        def capture():
+            frame = self._capture_inspection(instance_id, adb_path, adb_serial)
+            frame["scene"] = _inspection_scene(frame)
+            return frame
+
+        def tap_normalized(x_norm, y_norm):
+            frame = capture()
+            image = frame.get("image")
+            if image is None:
+                raise RuntimeError("Deep Tally Scan could not determine the live screen dimensions.")
+            self._tap(adb_path, adb_serial,
+                      round(float(x_norm) * (image.width - 1)),
+                      round(float(y_norm) * (image.height - 1)))
+
+        machine = DeepTallyStateMachine(
+            capture=capture, tap=tap_normalized,
+            stop_requested=lambda: bool(stop_event is not None and stop_event.is_set()),
+        )
+        result = machine.run()
+        record_deep_tally(instance_id, result)
+        record_execution_log(instance_id, "Deep Tally Scan", "SUCCESS",
+            "Resource and Speed ↑ Tally parsed and persisted; nest HUD return verified.")
+        return {"executor": "deep_tally_state_machine", **result}
+
     def execute(self, task: dict, instance: dict, options: dict, stop_event: threading.Event | None = None, rules: dict | None = None) -> dict:
         """Run every live routine through the shared guarded state-machine lifecycle."""
         instance_id = str(instance["id"])
         routine_key = str(task["routine_key"])
         adb_path, adb_serial = _resolve_direct_adb_target(instance)
+        if routine_key == "deep_tally_scan":
+            # On-demand ledger action: bypass profile-only orchestration and generic preflight.
+            return self._execute_deep_tally_scan(instance_id, adb_path, adb_serial, stop_event)
         latest = {}
 
         def capture_frame():
@@ -6336,6 +6367,8 @@ class DirectADBExecutor:
             return recorded_result
         if routine_key == "scan_characters":
             return self._execute_scan_characters(instance_id, adb_path, adb_serial, stop_event)
+        if routine_key == "deep_tally_scan":
+            return self._execute_deep_tally_scan(instance_id, adb_path, adb_serial, stop_event)
         if routine_key in {"base_rewards", "quest_rewards", "rank_rewards", "alliance_tasks"}:
             return self._execute_ooda_goal(instance_id, routine_key, adb_path, adb_serial, stop_event)
         talent_taps=self._prepare_task_talent_tree(
@@ -6635,28 +6668,35 @@ def _claim_direct_task(task_id: str, agent_id: str) -> dict | None:
                        ("Network Guard is not freshly verified; direct ADB input blocked.", ts, task_id))
             return None
         pre_sleep_shield_check=pre_sleep_task and task["routine_key"]=="shield"
+        on_demand = manual_test and task["routine_key"] == "deep_tally_scan"
         profile = db.execute("SELECT * FROM nest_routine_profiles WHERE nest_id=? AND routine_key=?",
                              (task["nest_id"], task["routine_key"])).fetchone()
-        if not profile or (not profile["enabled"] and not pre_sleep_shield_check and not manual_test):
+        if not profile and not on_demand:
             db.execute("UPDATE automation_tasks SET status='blocked',last_error=?,updated_at=? WHERE id=?",
                        ("Routine is disabled or its profile is missing.", ts, task_id))
             return None
-        last = parse(profile["last_run_at"])
+        if profile and not profile["enabled"] and not pre_sleep_shield_check and not manual_test:
+            db.execute("UPDATE automation_tasks SET status='blocked',last_error=?,updated_at=? WHERE id=?",
+                       ("Routine is disabled or its profile is missing.", ts, task_id))
+            return None
+        last = parse(profile["last_run_at"]) if profile else None
         if (not pre_sleep_task and not manual_test and last
                 and current < last + timedelta(hours=int(profile["cooldown_hours"]))):
             db.execute("UPDATE automation_tasks SET status='blocked',last_error=?,updated_at=? WHERE id=?",
                        ("Routine cooldown has not elapsed.", ts, task_id))
             return None
         defaults = CATALOG.get(task["routine_key"])
+        if on_demand:
+            defaults = ("Deep Tally Scan", "Account & Fleet", {"deep_tally_scan": True})
         if not defaults:
             db.execute("UPDATE automation_tasks SET status='blocked',last_error=?,updated_at=? WHERE id=?",
                        ("Unknown routine key blocked by direct executor.", ts, task_id))
             return None
         try:
-            supplied = json.loads(profile["sub_options_json"] or "{}")
+            supplied = json.loads(profile["sub_options_json"] or "{}") if profile else {}
         except (ValueError, TypeError):
             supplied = {}
-        options = safe_options(task["routine_key"], supplied)
+        options = safe_options(task["routine_key"], supplied) if task["routine_key"] in CATALOG else dict(defaults[2])
         try:
             rules = _execution_rules_for_nest(db,task["nest_id"])
         except (ValueError, TypeError):
@@ -6915,7 +6955,7 @@ class DirectRuntimeManager:
                 _block_direct_task(task_id,reason,apply_cooldown=False)
                 record_execution_log(instance_id,task_name,"WARN",reason)
                 return
-            task_name=CATALOG[context["task"]["routine_key"]][0]
+            task_name=CATALOG.get(context["task"]["routine_key"],("Deep Tally Scan",))[0]
             with connect() as db:
                 db.execute("""UPDATE automation_tasks SET status='running',updated_at=?
                     WHERE id=? AND status='claimed'""",(datetime.now(timezone.utc).isoformat(),task_id))
