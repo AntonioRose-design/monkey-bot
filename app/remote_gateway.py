@@ -338,13 +338,12 @@ router.add_api_route("/api/remote/status", public_relay_status, methods=["GET"])
 async def get_remote_config(request: Request):
     if not _is_local_request(request):
         return JSONResponse({"error": "Remote relay configuration is available only from this desktop."}, status_code=403)
-    saved = _saved_config()
     return {
-        "enabled": bool(saved.get("enabled")),
-        "relay_url": str(saved.get("relay_url") or ""),
-        "host_id": str(saved.get("host_id") or ""),
-        "host_token_configured": len(str(saved.get("host_token") or "")) >= 32,
-        "operator_login_configured": len(str(saved.get("operator_login") or "")) >= 32,
+        "enabled": _config_value("enabled", "MONKEY_BOT_REMOTE_AGENT_ENABLED").lower() in {"1", "true", "yes"},
+        "relay_url": _config_value("relay_url", "MONKEY_BOT_REMOTE_GATEWAY_URL"),
+        "host_id": _config_value("host_id", "MONKEY_BOT_REMOTE_HOST_ID"),
+        "host_token_configured": len(_config_value("host_token", "MONKEY_BOT_REMOTE_HOST_TOKEN")) >= 32,
+        "operator_login_configured": len(_config_value("operator_login", "MONKEY_BOT_REMOTE_OPERATOR_TOKEN")) >= 32,
     }
 
 
