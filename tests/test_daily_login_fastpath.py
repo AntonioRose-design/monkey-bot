@@ -23,6 +23,16 @@ class DailyLoginFastPathSourceTests(unittest.TestCase):
         self.assertIn("self._sleep(0.35)", self.daily_login_source)
         self.assertIn("run_adb_command(", self.daily_login_source)
 
+    def test_run_now_dispatch_precedes_saved_recording_and_generic_preflight(self):
+        source = (Path(__file__).resolve().parents[1] / "app" / "runtime_worker.py").read_text(encoding="utf-8")
+        start = source.index("    def _execute_unwrapped(")
+        end = source.index("    def _execute_katydid_quiz(", start)
+        dispatcher = source[start:end]
+        daily_login = dispatcher.index('if routine_key == "daily_login_rewards":')
+        saved_recording = dispatcher.index("self._execute_saved_visual_recording(")
+        self.assertLess(daily_login, saved_recording)
+        self.assertIn("return DailyLoginStateMachine(self).run(", dispatcher)
+
     def test_daily_login_sequence_orders_the_requested_claim_surfaces(self):
         source = self.daily_login_source
         login_gift = source.index('exact_regions(inspection, "Login Gift")')
