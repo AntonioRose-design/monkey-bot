@@ -3495,12 +3495,20 @@ class DirectADBExecutor:
             image = inspection.get("image")
             if image is None:
                 raise RuntimeError("Daily Login Rewards cannot clear the screen without a live frame.")
+            current_text = str(inspection.get("text") or "").casefold()
+            current_scene = str(inspection.get("scene") or inspection.get("screen_state") or "").casefold()
+            verified_overlay = current_scene in {"entrance","modal","modal_dialog","popup_dialog","gift_center","left_drawer_open","commander_profile"} or bool(re.search(r"entrance|commander|power|profile|popup|dialog", current_text))
+            if not verified_overlay:
+                raise RuntimeError("Daily Login Rewards refused a top-left tap because the current screen was not verified as an overlay.")
             stopped()
-            self._tap(adb_path, adb_serial, round(image.width*.075), round(image.height*.042))
+            if re.search(r"commander|power|profile", current_text):
+                self._tap(adb_path, adb_serial, round(image.width*.92), round(image.height*.045))
+            else:
+                self._tap(adb_path, adb_serial, round(image.width*.075), round(image.height*.042))
             self._sleep(0.35)
             inspection = capture_fast()
         if not is_nest_hud_confirmed(inspection):
-            raise RuntimeError("Daily Login Rewards could not clear Entrance/modal overlays to a verified nest_hud.")
+            raise RuntimeError("Daily Login Rewards could not clear verified overlays to a verified nest_hud.")
         ladybug = nest_hud_gift_center_ladybug_anchor(inspection)
         nest_hud_image = inspection.get("image")
         if ladybug is None:
