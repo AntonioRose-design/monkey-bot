@@ -242,7 +242,7 @@ def enqueue_due_tasks(current=None):
                     ORDER BY a.assigned_at DESC LIMIT 1""",(fresh_after,account["id"],)).fetchone()
             if not instance:continue
             db.execute("""INSERT INTO automation_tasks(id,nest_id,routine_key,instance_id,status,payload_json,attempt_count,max_attempts,created_at,updated_at,available_at)
-                VALUES(?,?,?,?, 'queued',?,0,3,?,?,?)""",
+                VALUES(?,?,?,?, 'queued',?,0,5,?,?,?)""",
                 (str(uuid4()),profile["nest_id"],profile["routine_key"],instance["id"],json.dumps({"source":"routine_scheduler"}),ts,ts,ts))
             queued_events.append((instance["id"],profile["routine_key"]))
             count+=1
@@ -7465,7 +7465,7 @@ class DirectRuntimeManager:
                                     ts = datetime.now(timezone.utc).isoformat()
                                     db.execute("""INSERT INTO automation_tasks
                                         (id,nest_id,routine_key,instance_id,status,payload_json,attempt_count,max_attempts,created_at,updated_at,available_at)
-                                        VALUES(?,?,?,?,'queued',?,0,3,?,?,?)""",
+                                        VALUES(?,?,?,?,'queued',?,0,5,?,?,?)""",
                                         (str(uuid4()), nest_id, sweep_key, instance_id,
                                          json.dumps({"source":"pre_sleep_sweep","pre_sleep_sweep_date":marker}),
                                          ts, ts, ts))
