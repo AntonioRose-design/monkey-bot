@@ -2883,7 +2883,7 @@ async function openRemoteRelayPanel(){
   byId('remoteRelayEnabled').checked=!!config.enabled;
   byId('remoteRelayUrl').value=config.relay_url||'';
   byId('remoteRelayHostId').value=config.host_id||'monkeybot-desktop';
-  byId('remoteRelayHostToken').value='';byId('remoteRelayOperatorLogin').value='';byId('remoteRelayPasscode').value='';
+  byId('remoteRelayHostToken').value='';byId('remoteRelayHostToken').type='password';byId('remoteRelayOperatorLogin').value='';byId('remoteRelayPasscode').value='';
   byId('remoteRelayConfigStatus').textContent='Host token: '+(config.host_token_configured?'Configured':'Not configured')+' · Operator login: '+(config.operator_login_configured?'Configured':'Not configured')+'. Re-enter secrets to change them.';
   const status=await api('/api/remote/status');
   byId('remoteRelayConnectionState').textContent=status.agent_connected?'Connected · outbound WSS heartbeat active':'Not connected';
@@ -2911,7 +2911,7 @@ byId('saveTestRemoteRelay').addEventListener('click',async function(){
   })});
   byId('remoteRelayConfigStatus').textContent='Saved. Operator authentication and host WSS handshake both passed. '+(result.secret_storage||'');
   byId('remoteRelayConnectionState').textContent='Connection test passed · heartbeat agent reconnecting';
-  byId('remoteRelayHostToken').value='';byId('remoteRelayOperatorLogin').value='';byId('remoteRelayPasscode').value='';
+  byId('remoteRelayHostToken').value='';byId('remoteRelayHostToken').type='password';byId('remoteRelayOperatorLogin').value='';byId('remoteRelayPasscode').value='';
   toast('Remote Relay settings saved and handshake verified.');
  }catch(error){byId('remoteRelayConfigStatus').textContent=error.message||'Remote Relay test failed.';byId('remoteRelayConnectionState').textContent='Not connected';}
  finally{button.disabled=false;button.textContent='Save & Test Connection'}
