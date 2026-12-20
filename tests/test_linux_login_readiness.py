@@ -130,9 +130,8 @@ class LinuxDesktopReadinessTests(unittest.TestCase):
             "http://localhost:8000/api/auth/discord/callback",
         )
 
-    def test_startup_bootstraps_persistent_default_auth_credentials(self):
+    def test_startup_bootstraps_persistent_generated_auth_credentials(self):
         from app import main
-        from app.beta_auth import DEFAULT_BETA_ACCESS_KEY
         with tempfile.TemporaryDirectory() as directory:
             auth_file = Path(directory) / "data" / "desktop_auth.json"
             with patch.object(main, "_DESKTOP_AUTH_FILE", auth_file), patch.dict(
@@ -142,9 +141,9 @@ class LinuxDesktopReadinessTests(unittest.TestCase):
                 credentials = main._bootstrap_desktop_auth()
             persisted = json.loads(auth_file.read_text(encoding="utf-8"))
         self.assertTrue(credentials["MONKEY_BOT_SESSION_SECRET"])
-        self.assertEqual(credentials["MONKEY_BOT_BETA_ACCESS_KEY"], DEFAULT_BETA_ACCESS_KEY)
+        self.assertGreaterEqual(len(credentials["MONKEY_BOT_BETA_ACCESS_KEY"]), 40)
         self.assertEqual(persisted["MONKEY_BOT_SESSION_SECRET"], credentials["MONKEY_BOT_SESSION_SECRET"])
-        self.assertEqual(persisted["MONKEY_BOT_BETA_ACCESS_KEY"], DEFAULT_BETA_ACCESS_KEY)
+        self.assertEqual(persisted["MONKEY_BOT_BETA_ACCESS_KEY"], credentials["MONKEY_BOT_BETA_ACCESS_KEY"])
 
     def test_linux_desktop_uses_native_pyqt6_chromium_after_http_readiness(self):
         launcher = (Path(__file__).resolve().parents[1] / "app" / "linux_desktop_launcher.py").read_text(encoding="utf-8")

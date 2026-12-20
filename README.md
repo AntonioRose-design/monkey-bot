@@ -357,8 +357,8 @@ March-related routines read the HUD queue as `X/Y` and reject unknown or full qu
 
 Set these server environment variables before using the sign-in screen:
 
-- `MONKEY_BOT_SESSION_SECRET`: long, private signing secret used for 48-hour signed beta sessions.
-- `MONKEY_BOT_BETA_ACCESS_KEY`: optional shared Beta Access Key. Store it as a secret; never commit it.
+- `MONKEY_BOT_SESSION_SECRET`: long, private signing secret used for 48-hour signed beta sessions. Required for session signing; local desktop/server startup generates and persists one in `data/desktop_auth.json` when unset. It is never derived from the beta key or Discord secret.
+- `MONKEY_BOT_BETA_ACCESS_KEY`: optional shared Beta Access Key. Store it as a secret; never commit it. There is no default key: when unset, local startup generates a fresh per-install key and persists it in `data/desktop_auth.json`. A previously shipped hardcoded default was compromised by being public; stored or configured copies of it are detected and automatically rotated on startup, and it no longer authenticates. If you set it in the environment, update that value to the rotated key.
 - Discord OAuth2 is optional: set `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, and `DISCORD_REDIRECT_URI`. Configure the same callback URL in the Discord Developer Portal.
 - `DISCORD_ALLOWED_USER_IDS` is an optional comma-separated allowlist. When empty, any successful Discord identity can sign in.
 - `MONKEY_BOT_AUTH_SUCCESS_REDIRECT` is an optional absolute HTTP(S) URL for handing the Discord sign-in result to a front end such as AccountMaster. Leave it blank to return to the current MonkeyBot origin.

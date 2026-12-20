@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import tempfile
@@ -487,7 +488,7 @@ class BetaAuthTests(unittest.TestCase):
         response = remote.post("/api/auth/guest", json={})
         self.assertEqual(response.status_code, 403)
 
-    def test_startup_bootstraps_persistent_secret_and_default_beta_key_without_env(self):
+    def test_startup_bootstraps_persistent_secret_and_generated_beta_key_without_env(self):
         from app import main as main_module
 
         os.environ.pop("MONKEY_BOT_SESSION_SECRET", None)
@@ -496,10 +497,10 @@ class BetaAuthTests(unittest.TestCase):
         with patch.object(main_module, "_DESKTOP_AUTH_FILE", self.auth_path):
             first = main_module._bootstrap_desktop_auth()
             self.assertGreaterEqual(len(first["MONKEY_BOT_SESSION_SECRET"]), 32)
-            self.assertEqual(first["MONKEY_BOT_BETA_ACCESS_KEY"], "MONKEY-BETA-2026")
+            self.assertGreaterEqual(len(first["MONKEY_BOT_BETA_ACCESS_KEY"]), 40)
             persisted = json.loads(self.auth_path.read_text(encoding="utf-8"))
             self.assertEqual(persisted["MONKEY_BOT_SESSION_SECRET"], first["MONKEY_BOT_SESSION_SECRET"])
-            self.assertEqual(persisted["MONKEY_BOT_BETA_ACCESS_KEY"], "MONKEY-BETA-2026")
+            self.assertEqual(persisted["MONKEY_BOT_BETA_ACCESS_KEY"], first["MONKEY_BOT_BETA_ACCESS_KEY"])
 
             os.environ.pop("MONKEY_BOT_SESSION_SECRET", None)
             os.environ.pop("MONKEY_BOT_BETA_ACCESS_KEY", None)
@@ -509,10 +510,65 @@ class BetaAuthTests(unittest.TestCase):
         response = self.client.get("/api/auth/options")
         self.assertTrue(response.json()["beta_key_enabled"])
         self.assertTrue(response.json()["guest_mode_enabled"])
-        beta = self.client.post("/api/auth/beta-key", json={"access_key": "MONKEY-BETA-2026"})
+        beta = self.client.post("/api/auth/beta-key", json={"access_key": first["MONKEY_BOT_BETA_ACCESS_KEY"]})
         self.assertEqual(beta.status_code, 200, beta.text)
         guest = self.client.post("/api/auth/guest", json={})
         self.assertEqual(guest.status_code, 200, guest.text)
+
+    def test_bootstrap_rotates_compromised_stored_beta_key(self):
+        from app import beta_auth as beta_auth_module
+        from app import main as main_module
+
+        compromised = "compromised-test-beta-key"
+        digest = hashlib.sha256(compromised.encode("utf-8")).hexdigest()
+        self.auth_path = Path(self.temp.name) / "data" / "desktop_auth.json"
+        self.auth_path.parent.mkdir(parents=True, exist_ok=True)
+        self.auth_path.write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "MONKEY_BOT_SESSION_SECRET": "stored-session-secret-at-least-32-bytes",
+                    "MONKEY_BOT_BETA_ACCESS_KEY": compromised,
+                }
+            ),
+            encoding="utf-8",
+        )
+        os.environ.pop("MONKEY_BOT_SESSION_SECRET", None)
+        os.environ.pop("MONKEY_BOT_BETA_ACCESS_KEY", None)
+        with patch.object(beta_auth_module, "_COMPROMISED_BETA_ACCESS_KEY_SHA256", digest), patch.object(
+            main_module, "_DESKTOP_AUTH_FILE", self.auth_path
+        ):
+            first = main_module._bootstrap_desktop_auth()
+            self.assertNotEqual(first["MONKEY_BOT_BETA_ACCESS_KEY"], compromised)
+            self.assertGreaterEqual(len(first["MONKEY_BOT_BETA_ACCESS_KEY"]), 40)
+            persisted = json.loads(self.auth_path.read_text(encoding="utf-8"))
+            self.assertEqual(
+                persisted["MONKEY_BOT_BETA_ACCESS_KEY"], first["MONKEY_BOT_BETA_ACCESS_KEY"]
+            )
+            os.environ.pop("MONKEY_BOT_SESSION_SECRET", None)
+            os.environ.pop("MONKEY_BOT_BETA_ACCESS_KEY", None)
+            second = main_module._bootstrap_desktop_auth()
+            self.assertEqual(second, first)
+
+    def test_compromised_beta_key_never_authenticates(self):
+        from app import beta_auth as beta_auth_module
+
+        compromised = "compromised-test-beta-key"
+        digest = hashlib.sha256(compromised.encode("utf-8")).hexdigest()
+        os.environ["MONKEY_BOT_BETA_ACCESS_KEY"] = compromised
+        with patch.object(beta_auth_module, "_COMPROMISED_BETA_ACCESS_KEY_SHA256", digest):
+            options = self.client.get("/api/auth/options")
+            self.assertFalse(options.json()["beta_key_enabled"])
+            beta = self.client.post("/api/auth/beta-key", json={"access_key": compromised})
+            self.assertEqual(beta.status_code, 503, beta.text)
+
+    def test_session_secret_does_not_fall_back_to_other_credentials(self):
+        os.environ.pop("MONKEY_BOT_SESSION_SECRET", None)
+        os.environ["MONKEY_BOT_BETA_ACCESS_KEY"] = "some-beta-key"
+        os.environ["DISCORD_CLIENT_SECRET"] = "some-discord-secret"
+        with self.assertRaises(HTTPException) as raised:
+            issue_session_token("beta-access", "beta")
+        self.assertEqual(raised.exception.status_code, 503)
 
     def test_desktop_build_metadata_is_public_for_login_screen(self):
         response = self.client.get("/api/desktop/build")

@@ -34,7 +34,45 @@ def _is_loopback_hostname(hostname: str | None) -> bool:
         return ipaddress.ip_address(normalized).is_loopback
     except ValueError:
         return False
-DEFAULT_BETA_ACCESS_KEY = "MONKEY-BETA-2026"
+# SHA-256 of a previously shipped hardcoded default beta access key. That key
+# appeared in this public repository, so it is compromised and must never
+# authenticate again. Only its hash is kept, as a denylist entry used to
+# detect and rotate stored/configured copies during bootstrap.
+_COMPROMISED_BETA_ACCESS_KEY_SHA256 = (
+    "cc22bb2d2903de1c4c4c9356c057e493b7850b034dd9122977b009824c045526"
+)
+
+
+def is_compromised_beta_access_key(value: object) -> bool:
+    """Return True if ``value`` is the compromised former default beta key."""
+    candidate = str(value or "").strip()
+    if not candidate:
+        return False
+    digest = hashlib.sha256(candidate.encode("utf-8")).hexdigest()
+    return hmac.compare_digest(digest, _COMPROMISED_BETA_ACCESS_KEY_SHA256)
+
+
+def generate_beta_access_key() -> str:
+    """Generate a fresh per-install beta access key (256 bits of entropy)."""
+    return secrets.token_urlsafe(32)
+
+
+def resolve_beta_access_key(*candidates: object) -> str:
+    """Return the first usable candidate key, otherwise generate a new one.
+
+    Empty candidates and the compromised former default are skipped, so a
+    stored or environment-provided copy of the old default is rotated to a
+    fresh per-install key instead of remaining valid. Callers persist the
+    result (desktop_auth.json) and overwrite the environment, so an operator
+    who explicitly configured the old default in the environment must update
+    that environment value to the rotated key if they rely on it elsewhere.
+    """
+    for candidate in candidates:
+        value = str(candidate or "").strip()
+        if value and not is_compromised_beta_access_key(value):
+            return value
+    return generate_beta_access_key()
+
 STATE_COOKIE = "monkeybot_oauth_state"
 SESSION_COOKIE = "monkeybot_session"
 
@@ -52,15 +90,17 @@ def _b64decode(value: str) -> bytes:
 
 
 def _session_secret() -> bytes:
-    configured = (
-        os.getenv("MONKEY_BOT_SESSION_SECRET", "").strip()
-        or os.getenv("MONKEY_BOT_BETA_ACCESS_KEY", "").strip()
-        or os.getenv("DISCORD_CLIENT_SECRET", "").strip()
-    )
+    # Fail closed: only a dedicated session secret may sign sessions. The
+    # beta access key and Discord client secret are credentials for other
+    # purposes and must not double as the signing key. Every supported
+    # launch path guarantees MONKEY_BOT_SESSION_SECRET before serving:
+    # app startup (_bootstrap_desktop_auth) and the desktop/Linux launchers
+    # (_ensure_local_desktop_auth) generate and persist one if unset.
+    configured = os.getenv("MONKEY_BOT_SESSION_SECRET", "").strip()
     if not configured:
         raise HTTPException(
             status_code=503,
-            detail="Authentication is not configured. Set MONKEY_BOT_SESSION_SECRET and a beta key or Discord OAuth credentials.",
+            detail="Authentication is not configured. Set MONKEY_BOT_SESSION_SECRET to a long, private signing secret.",
         )
     return configured.encode("utf-8")
 
@@ -253,7 +293,8 @@ def auth_options(request: Request):
     client_secret = os.getenv("DISCORD_CLIENT_SECRET", "").strip()
     redirect_uri = os.getenv("DISCORD_REDIRECT_URI", "").strip()
     return {
-        "beta_key_enabled": bool(os.getenv("MONKEY_BOT_BETA_ACCESS_KEY", "").strip()),
+        "beta_key_enabled": bool(os.getenv("MONKEY_BOT_BETA_ACCESS_KEY", "").strip())
+        and not is_compromised_beta_access_key(os.getenv("MONKEY_BOT_BETA_ACCESS_KEY", "")),
         "discord_enabled": bool(client_id and client_secret and redirect_uri),
         "guest_mode_enabled": _is_local_guest_request(request),
         "discord_redirect_uri": os.getenv("DISCORD_REDIRECT_URI", "").strip(),
@@ -265,8 +306,10 @@ def auth_options(request: Request):
 @router.post("/beta")
 def beta_access(payload: BetaAccessInput):
     expected = os.getenv("MONKEY_BOT_BETA_ACCESS_KEY", "").strip()
-    if not expected:
-        raise HTTPException(status_code=503, detail="Beta Access Key sign-in is disabled until MONKEY_BOT_BETA_ACCESS_KEY is configured.")
+    if not expected or is_compromised_beta_access_key(expected):
+        # The former hardcoded default is compromised; never accept it, even
+        # if an operator still has it configured in the environment.
+        raise HTTPException(status_code=503, detail="Beta Access Key sign-in is disabled until a private MONKEY_BOT_BETA_ACCESS_KEY is configured.")
     if not hmac.compare_digest(payload.access_key, expected):
         raise HTTPException(status_code=401, detail="That Beta Access Key is not valid.")
     token, expires_at = issue_session_token("beta-access", "beta")

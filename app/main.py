@@ -38,7 +38,7 @@ from .execution_logs import record_execution_log, get_execution_logs
 from .auto_harvester import AutoHarvester
 from .rotation_scheduler import rotation_scheduler
 from .self_healing_repair import read_self_heal_audit, repair_adb_target
-from .beta_auth import DEFAULT_BETA_ACCESS_KEY, router as beta_auth_router, is_authorized_bearer, _is_local_guest_request
+from .beta_auth import is_compromised_beta_access_key, resolve_beta_access_key, router as beta_auth_router, is_authorized_bearer, _is_local_guest_request
 from .character_switcher import CharacterSwitcher, character_key
 from .commander_intent import router as commander_intent_router
 from .event_intelligence import router as event_intelligence_router
@@ -168,11 +168,19 @@ def _bootstrap_desktop_auth() -> dict[str, str]:
         or str(stored.get("MONKEY_BOT_SESSION_SECRET", "") or "").strip()
         or secrets.token_urlsafe(48)
     )
-    beta_access_key = (
-        os.getenv("MONKEY_BOT_BETA_ACCESS_KEY", "").strip()
-        or str(stored.get("MONKEY_BOT_BETA_ACCESS_KEY", "") or "").strip()
-        or DEFAULT_BETA_ACCESS_KEY
-    )
+    env_beta_access_key = os.getenv("MONKEY_BOT_BETA_ACCESS_KEY", "").strip()
+    stored_beta_access_key = str(stored.get("MONKEY_BOT_BETA_ACCESS_KEY", "") or "").strip()
+    if is_compromised_beta_access_key(env_beta_access_key) or is_compromised_beta_access_key(
+        stored_beta_access_key
+    ):
+        logging.getLogger(__name__).warning(
+            "Configured beta access key matches the compromised former default; "
+            "rotating to a fresh per-install key. Update any environment or "
+            "external copy of the old key."
+        )
+    # No hardcoded default: reuse a configured/stored key, otherwise
+    # generate a per-install key and persist it below.
+    beta_access_key = resolve_beta_access_key(env_beta_access_key, stored_beta_access_key)
     credentials = {
         "MONKEY_BOT_SESSION_SECRET": session_secret,
         "MONKEY_BOT_BETA_ACCESS_KEY": beta_access_key,
