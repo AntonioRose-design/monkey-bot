@@ -228,34 +228,40 @@ class TelemetryPanelJsTests(unittest.TestCase):
     """Execute the panel module in Node: populated, empty, and error states."""
 
     def _run_node(self, script):
+        # Node writes UTF-8 to a pipe; text mode without an explicit
+        # encoding decodes with the Windows locale codec (cp1252),
+        # mangling the panel's × / · / emoji output into mojibake.
+        # The panel path rides in argv so backslashes in a Windows
+        # checkout path never need JS string escaping.
         result = subprocess.run(
-            ["node", "-e", script], capture_output=True, text=True,
+            ["node", "-e", script, str(PANEL_JS)],
+            capture_output=True, text=True, encoding="utf-8",
             timeout=30, cwd=str(ROOT))
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout
 
     def test_render_helpers_execute(self):
-        out = self._run_node(f"""
-const p = require({json.dumps(str(PANEL_JS))});
-const rows = p.telemetryRowsHtml([{{
+        out = self._run_node("""
+const p = require(process.argv[1]);
+const rows = p.telemetryRowsHtml([{
   routine_key: 'daily_login', runs_7d: 60, success_rate_7d: 0.983,
-  failure_code_breakdown_30d: {{ocr_miss: 2, popup_blocked: 1}},
+  failure_code_breakdown_30d: {ocr_miss: 2, popup_blocked: 1},
   popup_count_30d: 10, popup_survival_rate_30d: 0.9,
   median_duration_ms: 45000, p95_duration_ms: 130000,
   last_outcome: 'success', last_failure_code: null
-}}, {{
+}, {
   routine_key: '<script>x</script>', runs_7d: 0, success_rate_7d: null,
-  failure_code_breakdown_30d: {{}}, popup_count_30d: 0,
+  failure_code_breakdown_30d: {}, popup_count_30d: 0,
   median_duration_ms: null, p95_duration_ms: null, last_outcome: null
-}}]);
+}]);
 console.log(rows);
 console.log('EMPTY:' + p.telemetryRowsHtml([]));
 console.log('ERR:' + p.errorHtml('boom <b>'));
-console.log('HEALTH:' + p.healthRowsHtml({{checks: [
-  {{id:'ram', label:'Memory headroom', status:'warn',
-    detail:'Only 512 MB available', action:'Close heavy apps.'}},
-  {{id:'database', label:'Local database', status:'ok', detail:'reachable'}}
-]}}));
+console.log('HEALTH:' + p.healthRowsHtml({checks: [
+  {id:'ram', label:'Memory headroom', status:'warn',
+    detail:'Only 512 MB available', action:'Close heavy apps.'},
+  {id:'database', label:'Local database', status:'ok', detail:'reachable'}
+]}));
 console.log('HEALTH_EMPTY:' + p.healthRowsHtml(null));
 """)
         self.assertIn("daily_login", out)
