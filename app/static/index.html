@@ -147,6 +147,9 @@ main{padding:13px;max-width:2100px;margin:0 auto}
 .routine-order-tools .routine-run-now{min-width:auto;padding:4px 8px;font-size:8px;white-space:nowrap;border-color:#475569;color:#f8fafc}
 .routine-order-tools .routine-run-now:disabled{opacity:.55;cursor:wait}
 .dev-verified-badge{display:inline-flex;align-items:center;width:max-content;padding:3px 8px;border:1px solid rgba(16,185,129,.72);border-radius:999px;background:rgba(16,185,129,.16);color:#6ee7b7;font-size:9px;font-weight:900;letter-spacing:.06em;box-shadow:0 0 12px rgba(16,185,129,.18)}
+.dev-verified-badge.provisional{border-style:dashed;border-color:rgba(245,197,66,.72);background:rgba(245,197,66,.12);color:#fde68a;box-shadow:none}
+.dev-verified-badge.revoked{border-color:rgba(248,113,113,.6);background:rgba(248,113,113,.1);color:#fca5a5;box-shadow:none}
+.dev-verified-progress{display:inline-flex;align-items:center;width:max-content;padding:2px 6px;border:1px solid #334155;border-radius:999px;background:#131c2a;color:#94a3b8;font-size:8px;line-height:1.3;white-space:nowrap}
 .routine-status-pill{display:inline-flex;align-items:center;width:max-content;max-width:100%;padding:2px 6px;border:1px solid #334155;border-radius:999px;background:#131c2a;color:#94a3b8;font-size:8px;line-height:1.3;white-space:nowrap}
 .routine-status-pill.ok{border-color:rgba(34,197,94,.35);background:rgba(34,197,94,.08);color:#86efac}
 .routine-status-pill.cooldown{border-color:rgba(148,163,184,.35);background:rgba(148,163,184,.08);color:#cbd5e1}
@@ -2010,13 +2013,6 @@ async function refreshRoutineStatuses(){
    if(runButton&&isLive){runButton.disabled=true;runButton.textContent='Running…';runButton.title=String(data.active_routine_step||'Routine is executing');}
    else if(runButton&&runButton.dataset.liveRunning==='true'){runButton.disabled=false;runButton.textContent='Run Now ▶';runButton.title='Run only this routine on the selected LDPlayer slot';}
    if(runButton)runButton.dataset.liveRunning=isLive?'true':'false';
-   if(view.state==='ok'){
-    const title=pill.closest('.routine-title');
-    if(title&&!title.querySelector('.dev-verified-badge')){
-     const badge=document.createElement('span');badge.className='dev-verified-badge';badge.textContent='✓ DEV VERIFIED';
-     title.insertBefore(badge,pill);
-    }
-   }
    pill.textContent=view.label;
    pill.title=view.title;
    pill.className='routine-status-pill '+view.state;
@@ -2077,7 +2073,19 @@ function renderRoutines(){
  });
  root.innerHTML=visibleOrder.length?visibleOrder.map(function(key){
   const item=byKey[key];const options=Object.keys(item.sub_options||{}).map(function(optionKey){return optionControl(item,optionKey,item.sub_options[optionKey])}).join('');
-  return '<article class="routine-card" data-routine-card="'+esc(item.routine_key)+'"><div class="routine-head"><span class="drag-handle" draggable="true" data-drag-handle title="Drag to reorder" aria-label="Drag to reorder">⋮⋮</span><div class="routine-title"><strong>'+esc(item.label)+'</strong><small>'+esc(item.group)+' • PRIORITY '+(order.indexOf(key)+1)+'</small>'+(item.verified_by_dev?'<span class="dev-verified-badge">✓ DEV VERIFIED</span>':'')+'<span class="routine-status-pill idle" data-routine-status="'+esc(item.routine_key)+'" title="No execution result recorded for this LDPlayer slot.">Not tested</span>'+'</div><div class="routine-order-tools"><button type="button" data-order-top="'+esc(key)+'" title="Move to Top" aria-label="Move to Top">⤒</button><button type="button" data-order-up="'+esc(key)+'" title="Move Up" aria-label="Move Up">↑</button><button type="button" data-order-down="'+esc(key)+'" title="Move Down" aria-label="Move Down">↓</button><button type="button" class="routine-run-now" data-run-now="'+esc(key)+'" title="Run only this routine on the selected LDPlayer slot">Run Now ▶</button><button type="button" data-record-routine="'+esc(key)+'" title="Select this routine for visual recording">Record</button></div><label class="toggle"><input type="checkbox" data-enabled '+(item.enabled?'checked':'')+'> '+(item.enabled?'ON':'OFF')+'</label></div><div class="routine-options">'+options+'</div><div class="cooldown"><span>Cooldown</span><input data-cooldown type="number" min="0" max="720" value="'+esc(item.cooldown_hours)+'"><span>hours</span><span class="tag">'+esc(item.cooldown_state||'Ready')+'</span></div>'+(item.routine_key==='scan_characters'?scannedCharacterStripMarkup(selectedInstanceId):'')+(item.routine_key==='event_center_sweep'?'<div class="event-intelligence-inline" data-event-intelligence-inline><strong>Regular &amp; Holiday Event Objectives</strong><div class="event-intelligence-list">'+eventObjectiveMarkup()+'</div></div>':'')+'</article>';
+function devVerifiedBadgeMarkup(item){
+ const badge=item.dev_verified;
+ if(!badge){return item.verified_by_dev?'<span class="dev-verified-badge provisional" title="Declared by dev, awaiting measurement">◐ DEV VERIFIED · PROVISIONAL</span>':''}
+ const rate=badge.success_rate_7d===null||badge.success_rate_7d===undefined?null:(badge.success_rate_7d*100).toFixed(1)+'%';
+ const detail=esc(badge.reason||'');
+ if(badge.state==='verified')return '<span class="dev-verified-badge" title="'+detail+'">✓ DEV VERIFIED'+(rate?' · '+rate+' / '+badge.runs_7d+' runs (7d)':'')+'</span>';
+ if(badge.state==='provisional')return '<span class="dev-verified-badge provisional" title="'+detail+'">◐ DEV VERIFIED · PROVISIONAL'+(badge.runs_7d?' · '+badge.runs_7d+'/50 runs':'')+'</span>';
+ if(badge.state==='revoked')return '<span class="dev-verified-badge revoked" title="'+detail+'">✕ BADGE REVOKED'+(rate?' · '+rate+' / '+badge.runs_7d+' runs (7d)':'')+'</span>';
+ const progress=badge.progress||{};
+ if(progress.near_badge)return '<span class="dev-verified-progress" title="'+detail+'">Dev Verified progress: '+badge.runs_7d+'/50 runs'+(rate?' · '+rate:'')+' (needs 98%)</span>';
+ return '';
+}
+  return '<article class="routine-card" data-routine-card="'+esc(item.routine_key)+'"><div class="routine-head"><span class="drag-handle" draggable="true" data-drag-handle title="Drag to reorder" aria-label="Drag to reorder">⋮⋮</span><div class="routine-title"><strong>'+esc(item.label)+'</strong><small>'+esc(item.group)+' • PRIORITY '+(order.indexOf(key)+1)+'</small>'+devVerifiedBadgeMarkup(item)+'<span class="routine-status-pill idle" data-routine-status="'+esc(item.routine_key)+'" title="No execution result recorded for this LDPlayer slot.">Not tested</span>'+'</div><div class="routine-order-tools"><button type="button" data-order-top="'+esc(key)+'" title="Move to Top" aria-label="Move to Top">⤒</button><button type="button" data-order-up="'+esc(key)+'" title="Move Up" aria-label="Move Up">↑</button><button type="button" data-order-down="'+esc(key)+'" title="Move Down" aria-label="Move Down">↓</button><button type="button" class="routine-run-now" data-run-now="'+esc(key)+'" title="Run only this routine on the selected LDPlayer slot">Run Now ▶</button><button type="button" data-record-routine="'+esc(key)+'" title="Select this routine for visual recording">Record</button></div><label class="toggle"><input type="checkbox" data-enabled '+(item.enabled?'checked':'')+'> '+(item.enabled?'ON':'OFF')+'</label></div><div class="routine-options">'+options+'</div><div class="cooldown"><span>Cooldown</span><input data-cooldown type="number" min="0" max="720" value="'+esc(item.cooldown_hours)+'"><span>hours</span><span class="tag">'+esc(item.cooldown_state||'Ready')+'</span></div>'+(item.routine_key==='scan_characters'?scannedCharacterStripMarkup(selectedInstanceId):'')+(item.routine_key==='event_center_sweep'?'<div class="event-intelligence-inline" data-event-intelligence-inline><strong>Regular &amp; Holiday Event Objectives</strong><div class="event-intelligence-list">'+eventObjectiveMarkup()+'</div></div>':'')+'</article>';
  }).join(''):'<div class="empty">No routines match this search. Try a building name, activity, or keyword.</div>';
  root.onclick=function(event){
      const recordButton=event.target.closest('[data-record-routine]');
