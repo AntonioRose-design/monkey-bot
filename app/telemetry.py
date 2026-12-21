@@ -160,6 +160,18 @@ def sanitize_detail(value: Any, *, _depth: int = 0) -> Any:
 # Ordered: most specific first.  Codes are stable strings -- dashboards and
 # the badge logic key off them, so rename with care.
 _FAILURE_CODE_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    # Queue-health degradation codes (Tranche A #3).
+    ("commander_plan_unavailable", (r"commander intent (?:plan|preflight) unavailable",
+                                    r"commander_plan_unavailable")),
+    ("phase_deferral_expired", (r"phase deferral expired",
+                                r"phase_deferral_expired")),
+    ("character_switch_failed", (r"character switch (?:did not verify|failed)",
+                                 r"character_switch_failed")),
+    ("poison_task", (r"poison task", r"poison_task")),
+    ("slot_paused", (r"slot paused", r"slot_paused")),
+    ("slot_resumed", (r"slot auto-resumed", r"slot_resumed")),
+    ("scheduler_item_isolated", (r"scheduler item (?:failed and was )?isolated",
+                                 r"scheduler_item_isolated")),
     ("popup_blocked", (r"popup interrupter parked", r"popup.*parked",
                        r"no exact safe dismissal control")),
     ("routine_deadline", (r"routine deadline exceeded",)),

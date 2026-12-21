@@ -132,21 +132,29 @@ class DirectRuntimeSafetyTests(unittest.TestCase):
             self.assertTrue(result["verified"])
             self.assertEqual(result["executor"], "windows_adb_talent_preset")
 
-    def test_three_consecutive_slot_errors_pause_bot_once(self):
+    def test_three_consecutive_slot_errors_pause_bounded_with_auto_resume(self):
+        # Queue-stall policy: three non-transient errors pause the slot
+        # for a bounded period with auto-resume; the bot is never
+        # permanently disabled and the worker is not stopped.
         manager = DirectRuntimeManager(executor=DirectADBExecutor(harvester=object()))
         event = threading.Event()
-        with patch("app.runtime_worker.connect") as db_connect, patch(
-            "app.runtime_worker.record_execution_log"
-        ) as record:
-            db = db_connect.return_value.__enter__.return_value
-            self.assertFalse(manager._record_slot_error("slot-cb", RuntimeError("one"), event))
-            self.assertFalse(manager._record_slot_error("slot-cb", RuntimeError("two"), event))
-            self.assertTrue(manager._record_slot_error("slot-cb", RuntimeError("three"), event))
-            self.assertTrue(event.is_set())
-            self.assertEqual(db.execute.call_count, 1)
-            self.assertTrue(any("SLOT PAUSED" in str(call.args[3]) for call in record.call_args_list))
-            manager._record_slot_error("slot-cb", RuntimeError("four"), event)
-            self.assertEqual(db.execute.call_count, 1)
+        with patch("app.runtime_worker.record_execution_log") as record:
+            self.assertFalse(manager._record_slot_error(
+                "slot-cb", RuntimeError("hard block one"), event))
+            self.assertFalse(manager._record_slot_error(
+                "slot-cb", RuntimeError("hard block two"), event))
+            self.assertTrue(manager._record_slot_error(
+                "slot-cb", RuntimeError("hard block three"), event))
+            self.assertFalse(event.is_set())
+            self.assertGreater(manager._slot_pause_remaining("slot-cb"), 0)
+            self.assertTrue(any("SLOT PAUSED" in str(call.args[3])
+                                and "slot_paused" in str(call.args[3])
+                                for call in record.call_args_list))
+            # Auto-resume once the bounded pause elapses.
+            manager._slot_pause_until["slot-cb"] = 0.0
+            self.assertEqual(manager._slot_pause_remaining("slot-cb"), 0.0)
+            self.assertTrue(any("slot_resumed" in str(call.args[3])
+                                for call in record.call_args_list))
 
     def test_windows_subprocess_helpers_return_create_no_window_flag(self):
         import subprocess

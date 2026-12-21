@@ -25,6 +25,7 @@ from .automation import safe_execution_rules
 from .watchdog import start_watchdog, stop_watchdog
 from .character_switcher import CharacterSwitcher
 from .resource_capacity import plan_rotation_capacity
+from .queue_health import format_queue_event
 
 
 def _parse_time(value: str | None) -> datetime | None:
@@ -486,6 +487,7 @@ class RotationScheduler:
             self._character_completed[instance_id] = list(completed_order)
         completed_in_cycle: set[str] = set(completed_order)
         completed_tasks = 0
+        failed_characters: list[dict] = []
         watchdog_started = False
         console_path = str(row["console_path"])
         index = int(row["emulator_index"])
@@ -511,12 +513,34 @@ class RotationScheduler:
                 label = f'{character["character_name"]} • {character["game_state"]}'
                 record_execution_log(instance_id, "Character Rotation", "INFO",
                     f"Switching to roster item {position}/{len(characters)}: {label}.")
-                switched = switcher.switch_to(
-                    instance_id, adb_path, adb_serial,
-                    str(character["game_state"]), str(character["character_name"]),
-                )
-                if switched.get("verified") is not True:
-                    raise RuntimeError(f"Character switch did not verify for {label}; later accounts were not attempted.")
+                try:
+                    switched = switcher.switch_to(
+                        instance_id, adb_path, adb_serial,
+                        str(character["game_state"]), str(character["character_name"]),
+                    )
+                    switch_error = None
+                    if switched.get("verified") is not True:
+                        switch_error = (
+                            f"Character switch did not verify for {label}: "
+                            f"{str(switched.get('reason') or switched)[:300]}")
+                except Exception as exc:
+                    switch_error = f"Character switch failed for {label}: {exc}"
+                if switch_error:
+                    # Degrade per character: skip this roster entry,
+                    # keep the rest of the roster moving, and retry
+                    # the skipped character next cycle (it is not
+                    # marked completed).
+                    failed_characters.append(
+                        {"character_id": character_id, "label": label,
+                         "error": switch_error[:400]})
+                    record_execution_log(
+                        instance_id, "Character Rotation", "WARN",
+                        format_queue_event(
+                            "character_switch_failed",
+                            character=character_id)
+                        + f" {switch_error[:400]} Skipping to the next "
+                        "roster character; this character retries next cycle.")
+                    continue
                 with connect() as db:
                     db.execute("""UPDATE instance_characters SET is_active=CASE WHEN id=? THEN 1 ELSE 0 END,
                         updated_at=? WHERE instance_id=?""",
@@ -605,10 +629,17 @@ class RotationScheduler:
             if len(completed_in_cycle) >= len(characters):
                 with self._lock:
                     self._character_completed.pop(instance_id, None)
+            if (failed_characters and not completed_in_cycle
+                    and not stop_event.is_set() and not pause_event.is_set()
+                    and not self._slot_paused(instance_id)):
+                raise RuntimeError(
+                    "Character switch failed for every roster character; "
+                    + "; ".join(item["label"] for item in failed_characters))
             return {
                 "completed_in_cycle": completed_order,
                 "selected_count": len(characters),
                 "completed_count": len(completed_in_cycle),
+                "failed_characters": failed_characters,
                 "completed_tasks": completed_tasks,
                 "paused": pause_event.is_set() or self._slot_paused(instance_id),
                 "stopped": stop_event.is_set(),
