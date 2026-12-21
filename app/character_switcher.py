@@ -625,7 +625,7 @@ class CharacterSwitcher:
         if not templates:
             return None
 
-        from PIL import ImageChops, ImageOps, ImageStat
+        from PIL import Image, ImageChops, ImageOps, ImageStat
         from .vision_intelligence_v3 import perceptual_dhash
 
         scored: list[tuple[float, dict[str, Any]]] = []

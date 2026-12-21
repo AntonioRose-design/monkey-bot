@@ -7,6 +7,7 @@ game's verified launcher activity; it never performs game-play actions.
 from __future__ import annotations
 
 import re
+import subprocess
 import time
 
 from engine import ant_legion_runtime as runtime
