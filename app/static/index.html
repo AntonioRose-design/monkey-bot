@@ -535,14 +535,27 @@ body.simple-mode .routine-card{padding:10px 12px}
 .onboard-step h3{margin:4px 0;font-size:13px}
 .onboard-step p{color:var(--muted);font-size:11px;margin:4px 0 8px}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
-#telemetryPanel{margin:0 0 14px}
+/* Telemetry/health is a collapsed one-line chip by default (#168 shipped
+   it fully expanded above the deck, pushing Fleet/Matrix/Vision below
+   the fold). Same <details class="panel"> drawer pattern as Monkey
+   Emulator / Fleet Command. Expand for the full table + diagnostics. */
+#telemetryPanel{margin:0 0 10px}
+#telemetryPanel>summary{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:9px 12px;cursor:pointer;list-style:none;font-size:11px;font-weight:900;color:var(--text)}
+#telemetryPanel>summary::-webkit-details-marker{display:none}
+#telemetryPanel>summary:focus-visible{outline:2px solid var(--gold);outline-offset:-2px}
+.telemetry-summary-text{color:var(--muted);font-weight:600}
+.telemetry-toggle{margin-left:auto;color:var(--gold);font-size:10px;letter-spacing:.04em;text-transform:uppercase}
+#telemetryPanel[open] .telemetry-toggle{color:var(--muted)}
+#telemetryPanel .panel-body{border-top:1px solid rgba(150,163,184,.12);padding-top:9px}
+#telemetryTitle{font-size:15px;margin:2px 0 4px}
+#telemetryPanel h3{font-size:12px;margin:10px 0 2px}
 .telemetry-scroll{overflow:auto;border:1px solid var(--line);border-radius:10px}
 .telemetry-table{width:100%;border-collapse:collapse;min-width:720px;font-size:11px}
-.telemetry-table caption{text-align:left;padding:8px 10px;color:var(--muted)}
-.telemetry-table th,.telemetry-table td{padding:7px 9px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
+.telemetry-table caption{text-align:left;padding:7px 10px;color:var(--muted)}
+.telemetry-table th,.telemetry-table td{padding:5px 9px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
 .telemetry-table thead th{color:var(--muted);text-transform:uppercase;letter-spacing:.05em;font-size:9px}
-#firstRunHealthList{margin:8px 0;padding-left:18px;line-height:1.7;font-size:12px}
-.telemetry-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}
+#firstRunHealthList{margin:6px 0;padding-left:18px;line-height:1.5;font-size:12px}
+.telemetry-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:9px 0}
 </style>
 </head>
 <body>
@@ -657,7 +670,8 @@ body.simple-mode .routine-card{padding:10px 12px}
   </div>
  </div>
 </section>
-<section id="telemetryPanel" class="panel" aria-labelledby="telemetryTitle">
+<details id="telemetryPanel" class="panel">
+ <summary><span>📊 Routine results &amp; first-run health</span><span class="telemetry-summary-text" id="telemetrySummary">Checking…</span><span class="telemetry-toggle">Details ▾</span></summary>
  <div class="panel-body">
   <span class="upper">Proof, not promises</span>
   <h2 id="telemetryTitle">Routine results &amp; first-run health</h2>
@@ -666,7 +680,7 @@ body.simple-mode .routine-card{padding:10px 12px}
   <ul id="firstRunHealthList"><li class="small">Health check has not run yet.</li></ul>
   <div class="telemetry-scroll"><table class="telemetry-table">
    <caption>Per-routine telemetry (success 7 days; failure codes and popups 30 days)</caption>
-   <thead><tr><th scope="col">Routine</th><th scope="col">Success</th><th scope="col">Top failure codes</th><th scope="col">Popups</th><th scope="col">Duration</th><th scope="col">Last run</th></tr></thead>
+   <thead><tr><th scope="col">Routine</th><th scope="col">Success</th><th scope="col">What went wrong</th><th scope="col">Popups</th><th scope="col">Duration</th><th scope="col">Last run</th></tr></thead>
    <tbody id="telemetryRows"><tr><td colspan="6" class="small">Loading routine results…</td></tr></tbody>
   </table></div>
   <div class="telemetry-actions">
@@ -676,7 +690,7 @@ body.simple-mode .routine-card{padding:10px 12px}
   </div>
   <p class="small">MonkeyBot writes no log files. If something breaks, download diagnostics and share that file — tokens, keys and passwords are scrubbed before export.</p>
  </div>
-</section>
+</details>
  <div class="deck">
   <section class="column left">
    <article class="panel">

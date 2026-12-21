@@ -263,10 +263,18 @@ console.log('HEALTH:' + p.healthRowsHtml({checks: [
   {id:'database', label:'Local database', status:'ok', detail:'reachable'}
 ]}));
 console.log('HEALTH_EMPTY:' + p.healthRowsHtml(null));
+console.log('SUMMARY:' + p.summaryText([{routine_key:'base_rewards',
+  runs_7d:2, success_rate_7d:0}], {checks:[{status:'warn'}]}));
+console.log('EARLY:' + p.telemetryRowsHtml([{routine_key:'base_rewards',
+  runs_7d:2, success_rate_7d:0, failure_code_breakdown_30d:{unknown:1},
+  last_outcome:'transient_failure', last_failure_code:'unknown'}]));
 """)
-        self.assertIn("daily_login", out)
+        self.assertIn("Daily Login", out)  # human label, not snake_case
+        self.assertIn('title="daily_login"', out)  # raw key kept in tooltip
         self.assertIn("98.3%", out)
-        self.assertIn("ocr_miss ×2", out)
+        self.assertIn("Couldn&#39;t read the screen ×2", out)
+        self.assertIn('title="Code: ocr_miss"', out)  # raw code in tooltip
+        self.assertNotIn(">ocr_miss", out)
         self.assertIn("10 seen · 90% survived", out)
         self.assertIn("45s", out)
         self.assertIn("2m 10s", out)
@@ -277,9 +285,20 @@ console.log('HEALTH_EMPTY:' + p.healthRowsHtml(null));
         self.assertIn('data-health-status="warn"', out)
         self.assertIn("Close heavy apps.", out)
         self.assertIn("Health check has not run yet", out)
+        self.assertIn("1 routine tracked · 0% success (7d, 2 runs)"
+                      " · ⚠️ 1 health warning", out)
+        self.assertIn("Base Rewards", out)
+        self.assertIn("0% so far", out)
+        self.assertIn("too early to judge", out)
+        self.assertIn("No clear reason recorded ×1", out)
 
     def test_panel_wired_in_index(self):
         html = INDEX.read_text(encoding="utf-8")
+        # Collapsed one-line chip by default: #168 shipped it expanded
+        # above the deck and pushed Fleet/Matrix/Vision below the fold.
+        self.assertIn('<details id="telemetryPanel" class="panel">', html)
+        self.assertNotIn('<details id="telemetryPanel" class="panel" open', html)
+        self.assertIn('id="telemetrySummary"', html)
         for marker in ('id="telemetryPanel"', 'id="telemetryRows"',
                        'id="firstRunHealthList"', 'id="exportDiagnostics"',
                        'id="telemetryRefresh"', 'aria-live="polite"',
