@@ -125,14 +125,14 @@ main{max-width:1700px;margin:0 auto;padding:24px}.hero{display:grid;grid-templat
   <div class="panel-head"><div><h3>Discovered Host Emulators &amp; ADB Sources</h3><p>Read-only inventory · external emulators are never batch-started or stopped here</p></div><span id="sourceCount" class="connection">0 SOURCES</span></div>
   <div class="source-list" id="sourceList"><div class="empty">Run host discovery to list local ADB sources.</div></div>
  </section>
- <div class="notice" id="notice" role="status">Checking local engine and establishing a secure desktop session…</div>
+ <div class="notice" id="notice" role="status">Checking local engine and establishing a secure desktop session…</div><button class="primary" id="retryConnect" type="button" hidden style="margin-top:10px">Retry connection</button>
  <div class="footer">LOCALHOST ONLY · SESSION TOKEN STAYS IN THIS WINDOW · NO CLOUD TUNNEL REQUIRED</div>
 </main>
 <script>
 (function(){
  'use strict';
  const $=id=>document.getElementById(id);
- let token='',instances=[],hostInstances=[],groups=['Mains','New Farms','Events'],busy=false;let autoManageTimer=null;const selectedFleet=new Set();
+ let token='',instances=[],hostInstances=[],groups=['Mains','New Farms','Events'],busy=false,refreshing=false,booting=false;let autoManageTimer=null;const selectedFleet=new Set();
  let lastRepairBundle=null;
  let activeSetupJob='';
  const base=window.location.origin;
@@ -178,22 +178,39 @@ main{max-width:1700px;margin:0 auto;padding:24px}.hero{display:grid;grid-templat
  }
  function escapeHtml(value){return String(value==null?'':value).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]))}
  async function raw(path,options){
-  const headers=new Headers(options&&options.headers||{});
+  const opts=options||{};
+  const headers=new Headers(opts.headers||{});
   if(token)headers.set('Authorization','Bearer '+token);
-  if(options&&options.body&&!headers.has('Content-Type'))headers.set('Content-Type','application/json');
-  const response=await fetch(base+'/'+path.replace(/^\//,''),{...options,headers,cache:'no-store'});
+  if(opts.body&&!headers.has('Content-Type'))headers.set('Content-Type','application/json');
+  const {timeoutMs,...fetchOptions}=opts;
+  const controller=timeoutMs?new AbortController():null;
+  const timer=controller?setTimeout(()=>controller.abort(),timeoutMs):null;
+  let response;
+  try{
+   response=await fetch(base+'/'+path.replace(/^\//,''),{...fetchOptions,headers,cache:'no-store',...(controller?{signal:controller.signal}:{})});
+  }catch(error){
+   if(error&&error.name==='AbortError')throw new Error('Local engine did not answer '+path+' within '+Math.round(timeoutMs/1000)+'s. It may be busy scanning emulators — retry in a moment.');
+   throw new Error('Could not reach the local MonkeyBot engine ('+(error&&error.message||error)+'). Is MonkeyBot Desktop running?');
+  }finally{if(timer)clearTimeout(timer)}
   const result=await response.json().catch(()=>({}));
   if(!response.ok)throw new Error(result.detail||result.error||('Local API returned '+response.status));
   return result;
  }
  async function connect(){
-  const health=await fetch(base+'/api/health',{cache:'no-store'});
+  say('Checking local engine…');
+  const healthController=new AbortController();
+  const healthTimer=setTimeout(()=>healthController.abort(),6000);
+  let health;
+  try{health=await fetch(base+'/api/health',{cache:'no-store',signal:healthController.signal})}
+  catch(error){throw new Error(error&&error.name==='AbortError'?'Local engine did not answer the health check within 6s. Is MonkeyBot Desktop running and finished starting?':'Could not reach the local MonkeyBot engine. Is MonkeyBot Desktop running?')}
+  finally{clearTimeout(healthTimer)}
   if(!health.ok&&health.status!==401&&health.status!==403)throw new Error('Local engine health check failed ('+health.status+').');
+  say('Establishing a secure desktop session…');
   const stored=sessionStorage.getItem('monkeyMultiPlayerSessionToken');
-  if(stored){token=stored;try{await raw('api/auth/verify');return}catch(_){token='';sessionStorage.removeItem('monkeyMultiPlayerSessionToken')}}
-  const options=await raw('api/auth/options');
+  if(stored){token=stored;try{await raw('api/auth/verify',{timeoutMs:6000});return}catch(_){token='';sessionStorage.removeItem('monkeyMultiPlayerSessionToken')}}
+  const options=await raw('api/auth/options',{timeoutMs:6000});
   if(options.guest_mode_enabled!==true)throw new Error('Local guest access is disabled. Sign in to MonkeyBot Desktop, then reopen MultiPlayer.');
-  const session=await raw('api/auth/guest',{method:'POST',body:'{}'});
+  const session=await raw('api/auth/guest',{method:'POST',body:'{}',timeoutMs:6000});
   token=String(session.session_token||'');
   if(!token)throw new Error('The local engine did not return a desktop session token.');
   sessionStorage.setItem('monkeyMultiPlayerSessionToken',token);
@@ -251,26 +268,33 @@ main{max-width:1700px;margin:0 auto;padding:24px}.hero{display:grid;grid-templat
    try{const path=item.thumbnail_url||('api/monkey-emulator/instances/'+encodeURIComponent(item.id)+'/thumbnail'),response=await fetch(new URL(path,base),{headers:{Authorization:'Bearer '+token},cache:'no-store'});if(!response.ok||response.status===204)continue;const blob=await response.blob();if(!blob.type.startsWith('image/'))continue;const old=image.dataset.objectUrl,next=URL.createObjectURL(blob);image.src=next;image.dataset.objectUrl=next;if(old)URL.revokeObjectURL(old)}catch(_){}}
  }
  async function refresh(){
+  if(refreshing)return;refreshing=true;
   try{
+   let instancesError=null;
    const [data,status,hostRows]=await Promise.all([
-    raw('api/monkey-emulator/instances'),
-    raw('api/monkey-emulator/status').catch(()=>({})),
-    raw('api/instances').catch(()=>[])
+    raw('api/monkey-emulator/instances',{timeoutMs:15000}).catch(error=>{instancesError=error;return{instances:instances,groups:groups}}),
+    raw('api/monkey-emulator/status',{timeoutMs:10000}).catch(()=>({})),
+    raw('api/instances',{timeoutMs:10000}).catch(()=>null)
    ]);
+   if(instancesError&&hostRows===null)throw instancesError;
    instances=data.instances||[];groups=data.groups||groups;
    const qemuIds=new Set(instances.map(item=>String(item.id)));
-   hostInstances=(Array.isArray(hostRows)?hostRows:[]).filter(item=>!qemuIds.has(String(item.id))&&!String(item.provider||'').toLowerCase().includes('(retired)')&&String(item.provider||item.emulator_engine||'').toLowerCase()!=='monkeyemu');
+   hostInstances=(Array.isArray(hostRows)?hostRows:hostInstances).filter(item=>!qemuIds.has(String(item.id))&&!String(item.provider||'').toLowerCase().includes('(retired)')&&String(item.provider||item.emulator_engine||'').toLowerCase()!=='monkeyemu');
    const updater=status.ant_legion_update_settings||{};
    if(document.activeElement!==$('autoManage'))$('autoManage').checked=localStorage.getItem('monkey-multiplayer-auto-manage-nests')==='true'||Boolean(updater.auto_update_enabled);
-   $('dot').style.background='var(--cyan)';$('connection').textContent='LOCAL ENGINE CONNECTED';
+   $('dot').style.background=instancesError?'var(--gold)':'var(--cyan)';
+   $('connection').textContent=instancesError?'CONNECTED · GUEST LIST DEGRADED':'LOCAL ENGINE CONNECTED';
+   $('retryConnect').hidden=true;
    render();renderHostSources();updateSelectionUi();loadThumbnails();
    const allKnown=instances.length+hostInstances.length;
-   say('Connected · '+allKnown+' local nest(s) · '+instances.length+' managed MonkeyEmu guest(s) · '+hostInstances.length+' external host/ADB source(s).');
-  }catch(error){$('dot').style.background='var(--bad)';$('connection').textContent='ENGINE ERROR';say(error.message,true)}
+   say(instancesError?('Connected, but the MonkeyEmu guest list did not answer ('+instancesError.message+') Showing host/ADB sources; retrying automatically.')
+    :('Connected · '+allKnown+' local nest(s) · '+instances.length+' managed MonkeyEmu guest(s) · '+hostInstances.length+' external host/ADB source(s).'),!!instancesError);
+  }catch(error){$('dot').style.background='var(--bad)';$('connection').textContent='ENGINE ERROR';say(error.message,true);$('retryConnect').hidden=false}
+  finally{refreshing=false}
  }
  async function discoverHost(){
-  const result=await request('api/instances/discover',{});
-  const rows=await raw('api/instances');
+  const result=await raw('api/instances/discover',{method:'POST',body:'{}',timeoutMs:45000});
+  const rows=await raw('api/instances',{timeoutMs:10000});
   hostInstances=Array.isArray(rows)?rows:[];
   renderHostSources();
   return {discovered:Number(result.discovered)||0,running:Number(result.running)||0,stopped:Number(result.stopped)||0};
@@ -337,7 +361,8 @@ document.querySelectorAll('[data-layout]').forEach(button=>button.addEventListen
    say((result.success?'Self-Healing verified: ':'Self-Healing needs attention: ')+(result.message||result.action||'Audit recorded.'));
   }catch(error){say('Self-Healing could not run: '+error.message,true)}
  });
-$('refresh').addEventListener('click',()=>action('Refreshing fleet',refresh));
+$('refresh').addEventListener('click',()=>{if(token)action('Refreshing fleet',refresh);else boot()});
+ $('retryConnect').addEventListener('click',()=>boot());
  $('discover').addEventListener('click',()=>action('Discovering and linking host emulators',async()=>{
   const result=await discoverHost();
   say('Host discovery complete · '+result.discovered+' devices linked ('+result.running+' running, '+result.stopped+' stopped). Third-party hosts remain read-only here.');
@@ -520,35 +545,46 @@ $('refresh').addEventListener('click',()=>action('Refreshing fleet',refresh));
    say('Auto-Manage Nests · '+result.discovered+' discovered host source(s) · inventory refreshed.');
   }).catch(error=>say('Auto-discovery retry failed: '+error.message,true));
  },30000);
- window.setInterval(()=>{if(!document.hidden&&!busy)refresh()},5000);
- connect().then(async()=>{
+ window.setInterval(()=>{if(token&&!document.hidden&&!busy)refresh()},5000);
+ async function boot(){
+  if(booting)return;booting=true;
+  $('retryConnect').hidden=true;
+  $('connection').textContent='CONNECTING';$('dot').style.background='var(--gold)';
   try{
-   const result=await discoverHost();
-   say('Initial host discovery linked '+result.discovered+' device(s).');
-  }catch(error){say('Host discovery is unavailable: '+error.message,true)}
-  await refresh();
-  // With Auto-Manage opted in, immediately check the trusted local/HTTPS
-  // source after startup discovery. The server updater snapshots guest
-  // overlays and retains a shared-base rollback copy before applying.
-  if($('autoManage').checked){
-   let sourceMessage='No local Ant Legion APK source was available; checking the configured trusted update source.';
-   try{
-    const extracted=await request('api/monkey-emulator/extract-local-apk',{install:true});
-    sourceMessage=extracted.message||'Local Ant Legion split APK extracted and installed into eligible managed guests.';
-   }catch(error){
-    say('Local APK auto-sync skipped · '+error.message+' · continuing with trusted version check.',true);
-   }
-   try{
-    const sync=await request('api/monkey-emulator/sync-game-update',{
-     auto_update_enabled:true,apply:false,vision_check:false
-    });
-    say('Auto-Manage Nests · '+sourceMessage+' · '+
-     (sync.update_status||sync.message||'trusted version check complete')+
-     (sync.applied?' · update applied with rollback snapshots.':''));
+   await connect();
+   await refresh();
+   /* Host discovery scans every emulator/ADB source and can take a while;
+      never block first paint on it. */
+   discoverHost().then(async result=>{
     await refresh();
-   }catch(error){say('Trusted Ant Legion version sync needs attention: '+error.message,true)}
-  }
- }).catch(error=>{say(error.message,true);$('connection').textContent='NOT CONNECTED';$('dot').style.background='var(--bad)'});
+    say('Host discovery linked '+result.discovered+' device(s) · '+result.running+' running.');
+   }).catch(error=>say('Host discovery is unavailable: '+error.message+' · fleet list above is still live.',true));
+   if($('autoManage').checked){
+    let sourceMessage='No local Ant Legion APK source was available; checking the configured trusted update source.';
+    try{
+     const extracted=await request('api/monkey-emulator/extract-local-apk',{install:true});
+     sourceMessage=extracted.message||'Local Ant Legion split APK extracted and installed into eligible managed guests.';
+    }catch(error){
+     say('Local APK auto-sync skipped · '+error.message+' · continuing with trusted version check.',true);
+    }
+    try{
+     const sync=await request('api/monkey-emulator/sync-game-update',{
+      auto_update_enabled:true,apply:false,vision_check:false
+     });
+     say('Auto-Manage Nests · '+sourceMessage+' · '+
+      (sync.update_status||sync.message||'trusted version check complete')+
+      (sync.applied?' · update applied with rollback snapshots.':''));
+     await refresh();
+    }catch(error){say('Trusted Ant Legion version sync needs attention: '+error.message,true)}
+   }
+  }catch(error){
+   token='';
+   $('connection').textContent='NOT CONNECTED';$('dot').style.background='var(--bad)';
+   say(error.message,true);$('retryConnect').hidden=false;
+   $('list').innerHTML='<div class="empty">Not connected to the local MonkeyBot engine. '+escapeHtml(error.message)+'</div>';
+  }finally{booting=false}
+ }
+ boot();
 })();
 </script>
 <script src="/static/companion.js" defer></script>
