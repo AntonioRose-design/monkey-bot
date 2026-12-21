@@ -403,6 +403,11 @@ class AutoHarvester:
         # never serve stale regions.  Per-instance keys preserve the
         # historical isolation between emulator slots.
         self._perception_cache = PerceptionCache(ttl_seconds=2.5, max_entries=128)
+        # Template-score caches: directory listing keyed by dir mtime,
+        # scores keyed by (frame fingerprint, label, box, template set).
+        self._template_listing_cache: tuple[int, list[str]] | None = None
+        self._template_score_cache: dict[tuple, tuple[float, dict]] = {}
+        self._template_cache_lock = threading.Lock()
         self._load_existing_catalog()
 
     def _load_existing_catalog(self) -> None:
@@ -981,8 +986,25 @@ class AutoHarvester:
                             "raw_regions": [dict(item) for item in raw_regions],
                         },
                     ))
-        for region in regions:
-            region["template_score"] = self._template_score(instance_id, image, region)
+        # Template scoring is per-region independent (read-only image +
+        # template files); run it concurrently instead of serially
+        # multiplying 20-template multiscale matches by region count.
+        # Results are assigned in region order; scores are unchanged.
+        def _score(region):
+            try:
+                return self._template_score(
+                    instance_id, image, region, fingerprint=fingerprint)
+            except TypeError:
+                # Tolerate older/stubbed scorers without the cache key.
+                return self._template_score(instance_id, image, region)
+        if len(regions) > 1:
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=min(4, len(regions))) as pool:
+                scores = list(pool.map(_score, regions))
+            for region, score in zip(regions, scores):
+                region["template_score"] = score
+        elif regions:
+            regions[0]["template_score"] = _score(regions[0])
         return {
             "image": image,
             "regions": regions,
@@ -1008,25 +1030,78 @@ class AutoHarvester:
         else:
             cache.invalidate_prefix(f"{instance_id}|")
 
-    def _template_score(self, instance_id: str, image: Image.Image, region: dict[str, Any]) -> float | None:
+    def _template_paths(self, label_slug: str) -> list[Path]:
+        """Template files for a label, listing cached by directory mtime.
+
+        Previously every region of every frame globbed the buttons
+        directory from disk.  A harvested/removed template changes the
+        directory mtime and invalidates the listing.
+        """
+        try:
+            stamp = self.buttons_dir.stat().st_mtime_ns
+        except OSError:
+            stamp = -1
+        with self._template_cache_lock:
+            cached = getattr(self, "_template_listing_cache", None)
+            if cached is None or cached[0] != stamp:
+                try:
+                    names = sorted(
+                        item.name for item in self.buttons_dir.iterdir()
+                        if item.name.endswith(".png"))
+                except OSError:
+                    names = []
+                self._template_listing_cache = (stamp, names)
+            else:
+                names = cached[1]
+        suffix = f"_{label_slug}_"
+        return [self.buttons_dir / name for name in names if suffix in name]
+
+    def _template_score(self, instance_id: str, image: Image.Image, region: dict[str, Any],
+                        fingerprint: str = "") -> float | None:
         """Score harvested OCR crops with Vision 4.0 CLAHE edge pyramids."""
         label = str(region.get("label") or "")
         label_slug = re.sub(r"[^a-z0-9]+", "_", label.casefold()).strip("_")
         # Screen buckets are global, so templates must be reusable across emulator slots.
-        templates = sorted(self.buttons_dir.glob(f"*_{label_slug}_*.png"))
+        templates = self._template_paths(label_slug)
         if not templates:
             return None
+        # Same frame fingerprint + same box + same template set =>
+        # identical deterministic score; polling a static screen must
+        # not re-run up to 20 multiscale matches per region per poll.
+        cache_key = None
+        if fingerprint:
+            cache_key = (
+                fingerprint, label_slug,
+                int(region.get("left") or 0), int(region.get("top") or 0),
+                int(region.get("width") or 0), int(region.get("height") or 0),
+                tuple(path.name for path in templates[-20:]),
+            )
+            with self._template_cache_lock:
+                hit = self._template_score_cache.get(cache_key)
+            if hit is not None:
+                score, meta = hit
+                region.update(meta)
+                return score
         from .vision_intelligence_v4 import multi_scale_pyramid_match
         best = {"score": 0.0, "scale": None, "method": "Template", "path": None}
         for path in templates[-20:]:
             result = multi_scale_pyramid_match(image, region, path)
             if float(result.get("score") or 0) > float(best["score"]):
                 best = {**result, "path": path.name}
+        meta = {}
         if best.get("path"):
-            region["template_file"] = str(best["path"])
-            region["template_scale"] = best.get("scale")
-            region["template_method"] = "CLAHE edge pyramid"
-        return round(float(best["score"]), 4) if templates else None
+            meta = {"template_file": str(best["path"]),
+                    "template_scale": best.get("scale"),
+                    "template_method": "CLAHE edge pyramid"}
+            region.update(meta)
+        score = round(float(best["score"]), 4) if templates else None
+        if cache_key is not None and score is not None:
+            with self._template_cache_lock:
+                if len(self._template_score_cache) >= 1024:
+                    self._template_score_cache.pop(
+                        next(iter(self._template_score_cache)), None)
+                self._template_score_cache[cache_key] = (score, dict(meta))
+        return score
 
     def _process_frame(
         self,

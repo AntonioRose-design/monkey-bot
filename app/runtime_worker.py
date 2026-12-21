@@ -998,6 +998,9 @@ class DirectADBExecutor:
         self._deadline_contexts: dict[str, list] = {}
         self._deadline_lock = threading.Lock()
         self._last_telemetry_prune = 0.0
+        # Speed track: spatial seed/heal throttle + universal-signal cache.
+        self._spatial_maintenance_last: dict[tuple, float] = {}
+        self._universal_signal_cache: dict[str, tuple[bytes, dict]] = {}
 
     # -- Structured telemetry ------------------------------------------
     # Best-effort only: safe_* wrappers swallow write failures so a
@@ -1221,6 +1224,11 @@ class DirectADBExecutor:
             return False
         context.cancel(reason)
         return True
+
+    def _now(self) -> float:
+        # Tolerate executors constructed without __init__ (tests/fakes).
+        clock = getattr(self, "_clock", None)
+        return clock() if callable(clock) else time.monotonic()
 
     def _sleep_for(self, instance_id: str, seconds: float) -> None:
         context = self._active_deadline(instance_id)
@@ -1982,7 +1990,31 @@ class DirectADBExecutor:
             log.debug("Vision Intelligence 3.0 frame observation skipped for %s: %s", instance_id, exc)
         # Seed missing graph anchors once from high-confidence OCR on a known screen.
         # This stores descriptive geometry only; it does not authorize any tap.
-        if not analysis.get("blocked") and float(analysis.get("screen_confidence") or 0) >= 0.76:
+        # Throttled per (instance, scene, resolution): seeding/healing is
+        # descriptive maintenance, not a tap gate, so re-running it on
+        # every poll of the same scene only burned capture-path time
+        # (graph writes, Guardian evals, multiscale heal checks).
+        def _spatial_due(purpose: str) -> bool:
+            if analysis.get("blocked"):
+                return False
+            try:
+                _img = inspection.get("image")
+                _key = (purpose, str(instance_id),
+                        str(analysis.get("screen_state") or ""),
+                        int(getattr(_img, "width", 0) or 0),
+                        int(getattr(_img, "height", 0) or 0))
+                _last_map = getattr(self, "_spatial_maintenance_last", None)
+                if _last_map is None:
+                    _last_map = self._spatial_maintenance_last = {}
+                _now = self._now()
+                if _now - _last_map.get(_key, -1e9) >= 20.0:
+                    _last_map[_key] = _now
+                    return True
+                return False
+            except Exception:
+                return True
+        if (float(analysis.get("screen_confidence") or 0) >= 0.76
+                and _spatial_due("seed")):
             try:
                 from .ui_brain import brain
                 learned = self.vision_intelligence_v3.learn_known_screen_anchors(
@@ -1999,17 +2031,36 @@ class DirectADBExecutor:
                 log.debug("Vision Intelligence 3.0 anchor bootstrap skipped for %s: %s", instance_id, exc)
         # Try to heal only landmarks belonging to the currently recognized UI node.
         # Guardian evaluates the calibration action first; no coordinate is changed on DENY.
-        if not analysis.get("blocked"):
+        if _spatial_due("heal"):
             try:
                 from .ui_brain import brain
-                nodes = brain.graph().get("nodes", {})
+                _graph = brain.graph()
+                nodes = _graph.get("nodes", {})
                 active_node = nodes.get(str(analysis.get("screen_state") or ""), {})
                 landmarks = active_node.get("spatial_landmarks", []) if isinstance(active_node, dict) else []
                 context = self._resource_guardian_context.get(instance_id, {})
+                # Pre-filter: heal_landmark can only succeed when an OCR
+                # region label matches the landmark (text_score >= 0.84).
+                # Evaluating Guardian + multiscale template checks for
+                # every stored landmark (up to 500) on every capture was
+                # pure waste; Guardian still gates every actual heal.
+                _region_labels = [
+                    str(item.get("label") or "").casefold()
+                    for item in inspection.get("regions", [])
+                    if isinstance(item, dict) and str(item.get("label") or "").strip()
+                ]
+                _heal_attempts = 0
                 for landmark in landmarks:
+                    if _heal_attempts >= 3:
+                        break
                     if not isinstance(landmark, dict) or not str(landmark.get("label") or "").strip():
                         continue
                     label = str(landmark["label"])
+                    _fold = label.casefold()
+                    if not any(_fold == seen or _fold in seen or seen in _fold
+                               for seen in _region_labels):
+                        continue
+                    _heal_attempts += 1
                     guardian = self.resource_guardian.evaluate_action(
                         instance_id=instance_id,
                         scope_id=str(context.get("scope_id") or f"instance:{instance_id}"),
@@ -2023,10 +2074,17 @@ class DirectADBExecutor:
                     )
                     if not guardian.get("allowed"):
                         continue
-                    healed = self.vision_intelligence_v3.heal_landmark(
-                        str(analysis.get("screen_state")), label, inspection.get("image"),
-                        inspection.get("regions", []), guardian_approved=True, brain=brain,
-                    )
+                    try:
+                        healed = self.vision_intelligence_v3.heal_landmark(
+                            str(analysis.get("screen_state")), label, inspection.get("image"),
+                            inspection.get("regions", []), guardian_approved=True, brain=brain,
+                            graph=_graph,
+                        )
+                    except TypeError:
+                        healed = self.vision_intelligence_v3.heal_landmark(
+                            str(analysis.get("screen_state")), label, inspection.get("image"),
+                            inspection.get("regions", []), guardian_approved=True, brain=brain,
+                        )
                     if healed.get("healed"):
                         record_execution_log(
                             instance_id, "Vision Intelligence 3.0", "INFO",
@@ -2073,13 +2131,46 @@ class DirectADBExecutor:
             from .universal_game_signals import detect_notification_badges, detect_action_buttons, detect_corner_navigation
             frame_image = inspection.get("image")
             if frame_image is not None:
-                def _button_ocr(crop):
-                    from .ui_brain import _ocr_scan
-                    _regions, text, _status = _ocr_scan(crop)
-                    return text
-                inspection["universal_badges"] = detect_notification_badges(frame_image)
-                inspection["universal_action_buttons"] = detect_action_buttons(frame_image, ocr=_button_ocr)
-                inspection["universal_navigation"] = detect_corner_navigation(frame_image)
+                # Exact-pixel cache: polling a static screen re-ran two
+                # full-frame HSV scans, a Hough transform and an OCR
+                # pass per button crop on every capture.  Identical
+                # pixels => identical signals; any pixel change misses.
+                import copy as _copy
+                import hashlib as _hashlib
+                _digest = _hashlib.blake2b(
+                    f"{frame_image.width}x{frame_image.height}:{frame_image.mode}:".encode()
+                    + frame_image.tobytes(), digest_size=16).digest()
+                _cache = getattr(self, "_universal_signal_cache", None)
+                if _cache is None:
+                    _cache = self._universal_signal_cache = {}
+                _hit = _cache.get(str(instance_id))
+                if _hit is not None and _hit[0] == _digest:
+                    inspection.update(_copy.deepcopy(_hit[1]))
+                else:
+                    def _button_ocr(crop):
+                        from .ui_brain import _ocr_scan
+                        _regions, text, _status = _ocr_scan(crop)
+                        return text
+                    # Badges/navigation are independent read-only scans;
+                    # button OCR stays serial (shared OCR singleton).
+                    from concurrent.futures import ThreadPoolExecutor
+                    with ThreadPoolExecutor(max_workers=2) as _pool:
+                        _badges_f = _pool.submit(detect_notification_badges, frame_image)
+                        _nav_f = _pool.submit(detect_corner_navigation, frame_image)
+                        _buttons = detect_action_buttons(frame_image, ocr=_button_ocr)
+                        def _safe(future, fallback):
+                            try:
+                                return future.result()
+                            except Exception:
+                                return fallback
+                        _signals = {
+                            "universal_badges": _safe(_badges_f, []),
+                            "universal_action_buttons": _buttons,
+                            "universal_navigation": _safe(
+                                _nav_f, {"close": [], "back": []}),
+                        }
+                    inspection.update(_signals)
+                    _cache[str(instance_id)] = (_digest, _copy.deepcopy(_signals))
         except Exception as exc:
             log.debug("Universal signal scan skipped for %s: %s", instance_id, str(exc)[:160])
         return self._annotate_perception(instance_id, inspection)
@@ -2198,9 +2289,6 @@ class DirectADBExecutor:
         effective_timeout = timeout if destination_wait else min(timeout, 2.5)
 
         def settled(after: dict) -> bool:
-            temporal = after.get("vision_intelligence_v3") or {}
-            if temporal.get("temporal_state") == "Transitioning":
-                return False
             after_v4 = after.get("vision_intelligence_v4") or {}
             transition = self.vision_intelligence_v4.verify_transition(
                 expected_scene, _inspection_scene(after), source_scene,
@@ -2208,6 +2296,19 @@ class DirectADBExecutor:
             )
             if transition.get("interruption"):
                 return True
+            temporal = after.get("vision_intelligence_v3") or {}
+            if temporal.get("temporal_state") == "Transitioning":
+                # Animation check reduction: a high-confidence matched
+                # destination is settled evidence even if pixels are
+                # still moving (badges/particles animate forever on
+                # some screens and previously burned the full wait).
+                # Blocked/ambiguous frames never take this path.
+                analysis = after.get("vision_intelligence") or {}
+                if not (destination_wait and transition.get("matched")
+                        and float(after_v4.get("confidence") or 0) >= 0.85
+                        and not analysis.get("blocked")
+                        and not analysis.get("ambiguous")):
+                    return False
             changed = after.get("fingerprint") != before.get("fingerprint")
             if destination_wait:
                 return bool(transition.get("matched"))
@@ -2313,8 +2414,11 @@ class DirectADBExecutor:
                     waited = 0.0
                     wait_deadline = 10.0 if raise_on_park else 2.0
                     while decision.action == WAIT and waited < wait_deadline:
-                        self._sleep_for(instance_id, 2.0)
-                        waited += 2.0
+                        # Poll for the reconnect to clear instead of
+                        # sleeping a fixed 2s past its actual end.
+                        step = min(0.5, wait_deadline - waited)
+                        self._sleep_for(instance_id, step)
+                        waited += step
                         current = capture_raw(instance_id, adb_path, adb_serial)
                         if classify_popup(current) == NONE:
                             break
@@ -2464,8 +2568,17 @@ class DirectADBExecutor:
                                      "popup_interception": True,
                                      "popup_class": decision.popup_class})
                 self._invalidate_perception(instance_id)
-                self._sleep(0.45)
+                # No fixed settle sleep: capture now (capture+OCR is
+                # itself transition time) and poll briefly only while
+                # the frame shows no progress, so a mid-animation frame
+                # is not mistaken for a failed dismissal.
                 after = capture_raw(instance_id, adb_path, adb_serial)
+                _poll_deadline = self._now() + 0.9
+                while (classify_popup(after) != NONE
+                       and inspection_fingerprint(after) == fingerprint_before
+                       and self._now() < _poll_deadline):
+                    self._sleep(0.15)
+                    after = capture_raw(instance_id, adb_path, adb_serial)
                 after_class = classify_popup(after)
                 fingerprint_after = inspection_fingerprint(after)
                 progressed = fingerprint_after != fingerprint_before
@@ -3503,8 +3616,12 @@ class DirectADBExecutor:
             stderr = result.stderr.decode("utf-8", "replace") if isinstance(result.stderr, bytes) else str(result.stderr or "")
             stdout = result.stdout.decode("utf-8", "replace") if isinstance(result.stdout, bytes) else str(result.stdout or "")
             raise RuntimeError((stderr or stdout or "ADB scroll gesture failed.").strip()[:250])
-        self._sleep(0.55)
         after = self._capture_inspection(instance_id, adb_path, adb_serial)
+        _deadline = self._now() + 2.0
+        while (after["fingerprint"] == inspection["fingerprint"]
+               and self._now() < _deadline):
+            self._sleep(0.15)
+            after = self._capture_inspection(instance_id, adb_path, adb_serial)
         if after["fingerprint"] == inspection["fingerprint"]:
             return None
         record_execution_log(instance_id, routine_label, "INFO",
@@ -3569,8 +3686,12 @@ class DirectADBExecutor:
             raise RuntimeError(
                 (result.stderr or result.stdout or "ADB Society Simulation drag failed.").strip()[:250]
             )
-        self._sleep(0.75)
         after = self._capture_inspection(instance_id, adb_path, adb_serial)
+        _deadline = self._now() + 2.5
+        while (after.get("fingerprint") == inspection.get("fingerprint")
+               and self._now() < _deadline):
+            self._sleep(0.15)
+            after = self._capture_inspection(instance_id, adb_path, adb_serial)
         if after.get("fingerprint") == inspection.get("fingerprint"):
             raise RuntimeError(
                 "Society Simulation board did not change after the verified merge gesture; stopping."
@@ -7271,8 +7392,15 @@ class DirectADBExecutor:
                         "reason": f"Step {index} target OCR contains a protected action or cost token.",
                         "completed_steps": len(taps), "taps": taps}
             self._tap(adb_path, adb_serial, x, y)
-            self._sleep(max(.1, min(10.0, float(step.get("wait_ms", 900)) / 1000)))
+            # Recorded wait_ms is a ceiling, not a floor: poll for the
+            # transition and proceed as soon as it verifies.
+            _wait_ceiling = max(.1, min(10.0, float(step.get("wait_ms", 900)) / 1000))
+            _deadline = self._now() + _wait_ceiling
             after = self._capture_inspection(instance_id, adb_path, adb_serial)
+            while (before.get("fingerprint") == after.get("fingerprint")
+                   and self._now() < _deadline):
+                self._sleep(min(0.15, max(0.0, _deadline - self._now())))
+                after = self._capture_inspection(instance_id, adb_path, adb_serial)
             changed = before.get("fingerprint") != after.get("fingerprint")
             if not changed:
                 return {"success": False, "executor": "saved_visual_recording",
@@ -7294,8 +7422,12 @@ class DirectADBExecutor:
                             "completed_steps": len(taps), "taps": taps}
                 close_target = close[0]
                 self._tap(adb_path, adb_serial, int(close_target["center_x"]), int(close_target["center_y"]))
-                self._sleep(.5)
                 dismissed = self._capture_inspection(instance_id, adb_path, adb_serial)
+                _deadline = self._now() + 1.5
+                while (dismissed.get("fingerprint") == after.get("fingerprint")
+                       and self._now() < _deadline):
+                    self._sleep(0.15)
+                    dismissed = self._capture_inspection(instance_id, adb_path, adb_serial)
                 if dismissed.get("fingerprint") == after.get("fingerprint"):
                     return {"success": False, "executor": "saved_visual_recording",
                             "reason": "Universal close detector tap did not dismiss the unexpected modal.",
@@ -7323,8 +7455,12 @@ class DirectADBExecutor:
             target = targets[0]
             previous_fingerprint = after.get("fingerprint")
             self._tap(adb_path, adb_serial, int(target["center_x"]), int(target["center_y"]))
-            self._sleep(.55)
             after = self._capture_inspection(instance_id, adb_path, adb_serial)
+            _deadline = self._now() + 2.0
+            while (after.get("fingerprint") == previous_fingerprint
+                   and self._now() < _deadline):
+                self._sleep(0.15)
+                after = self._capture_inspection(instance_id, adb_path, adb_serial)
             if after.get("fingerprint") == previous_fingerprint:
                 return {"success": False, "executor": "saved_visual_recording",
                         "reason": "Universal back/close navigation did not verify a screen transition.",

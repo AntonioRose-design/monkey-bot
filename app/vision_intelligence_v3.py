@@ -697,6 +697,13 @@ class VisionIntelligenceV3:
         known = {str(item.get("label", "")).casefold() for item in existing}
         observed = merge_ocr_regions(regions)
         learned: list[str] = []
+        pending: list[dict[str, Any]] = []
+        # Exact-anchor fast path + already-known skip before any
+        # difflib work: on a static screen every region is already
+        # seeded, and this runs on the capture path.
+        anchors_by_fold = {anchor.casefold(): anchor for anchor in anchors}
+        if all(anchor.casefold() in known for anchor in anchors):
+            return {"learned": 0, "labels": [], "reason": "anchors_already_seeded"}
         threshold = _clamp(minimum_confidence)
         for region in observed:
             if len(learned) >= max(1, int(max_per_observation)):
@@ -711,12 +718,19 @@ class VisionIntelligenceV3:
             confidence = confidence / 100.0 if confidence > 1 else confidence
             if confidence < threshold:
                 continue
-            match = max(
-                ((difflib.SequenceMatcher(None, label.casefold(), anchor.casefold()).ratio(), anchor)
-                 for anchor in anchors),
-                default=(0.0, ""),
-            )
-            similarity, anchor_label = match
+            exact = anchors_by_fold.get(label.casefold())
+            if exact is not None:
+                similarity, anchor_label = 1.0, exact
+            elif label.casefold() in known:
+                continue
+            else:
+                match = max(
+                    ((difflib.SequenceMatcher(None, label.casefold(), anchor.casefold()).ratio(), anchor)
+                     for anchor in anchors
+                     if anchor.casefold() not in known),
+                    default=(0.0, ""),
+                )
+                similarity, anchor_label = match
             if similarity < 0.90:
                 continue
             canonical_label = str(anchor_label)
@@ -759,10 +773,26 @@ class VisionIntelligenceV3:
                 "confidence": round(confidence * similarity, 4),
                 "updated_at": _utc_now(),
             }
-            persistence = brain.record_spatial_landmark(str(node_id), landmark)
-            if persistence.get("saved"):
-                known.add(canonical_label.casefold())
-                learned.append(canonical_label)
+            pending.append(landmark)
+            known.add(canonical_label.casefold())
+            learned.append(canonical_label)
+        if pending:
+            # One batched graph write for the whole capture; brains
+            # without the batch API (tests/fakes) keep per-item saves.
+            batch = getattr(brain, "record_spatial_landmarks", None)
+            if callable(batch):
+                persistence = batch(str(node_id), pending)
+                if not persistence.get("saved"):
+                    return {"learned": 0, "labels": [],
+                            "reason": "spatial_batch_not_saved"}
+            else:
+                saved_labels = []
+                for landmark in pending:
+                    persistence = brain.record_spatial_landmark(
+                        str(node_id), landmark)
+                    if persistence.get("saved"):
+                        saved_labels.append(str(landmark["label"]))
+                learned = saved_labels
         return {"learned": len(learned), "labels": learned, "reason": "observed_known_anchors"}
 
     def register_taught_action(
@@ -840,13 +870,15 @@ class VisionIntelligenceV3:
         guardian_approved: bool = False,
         brain: Any | None = None,
         max_shift: float = MAX_LAYOUT_SHIFT,
+        graph: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Self-heal one known control only after two visual signals and Guardian approval."""
         if not guardian_approved:
             return {"healed": False, "reason": "resource_guardian_not_approved"}
         if not isinstance(image, Image.Image) or image.width < 64 or image.height < 64:
             return {"healed": False, "reason": "invalid_screen"}
-        graph = brain.graph() if brain is not None and callable(getattr(brain, "graph", None)) else {}
+        if graph is None:
+            graph = brain.graph() if brain is not None and callable(getattr(brain, "graph", None)) else {}
         if not graph:
             try:
                 graph = json.loads(self.graph_path.read_text(encoding="utf-8"))

@@ -133,8 +133,42 @@ def hamming_distance(left: str, right: str) -> int:
         return 65
 
 
+_OCR_CACHE: dict[bytes, tuple[list[dict[str, Any]], str, str]] = {}
+_OCR_CACHE_LOCK = RLock()
+_OCR_CACHE_MAX = 256
+
+
 def _ocr_scan(image: Image.Image) -> tuple[list[dict[str, Any]], str, str]:
-    """RapidOCR singleton first; Tesseract only if RapidOCR cannot initialize."""
+    """RapidOCR singleton first; Tesseract only if RapidOCR cannot initialize.
+
+    Exact-pixel cache: universal-button crops repeat verbatim across
+    polling frames of a static screen, and OCR of identical pixels is
+    deterministic.  Keyed on size+mode+pixel bytes, so a changed crop
+    can never reuse stale text (spend/cost gates see fresh OCR).
+    """
+    cache_key = None
+    try:
+        cache_key = hashlib.blake2b(
+            f"{image.width}x{image.height}:{image.mode}:".encode()
+            + image.tobytes(), digest_size=16,
+        ).digest()
+        with _OCR_CACHE_LOCK:
+            hit = _OCR_CACHE.get(cache_key)
+        if hit is not None:
+            regions, text, status = hit
+            return [dict(item) for item in regions], text, status
+    except Exception:
+        cache_key = None
+    regions, text, status = _ocr_scan_uncached(image)
+    if cache_key is not None and status in {"rapidocr_ready", "ready"}:
+        with _OCR_CACHE_LOCK:
+            if len(_OCR_CACHE) >= _OCR_CACHE_MAX:
+                _OCR_CACHE.pop(next(iter(_OCR_CACHE)), None)
+            _OCR_CACHE[cache_key] = ([dict(item) for item in regions], text, status)
+    return regions, text, status
+
+
+def _ocr_scan_uncached(image: Image.Image) -> tuple[list[dict[str, Any]], str, str]:
     try:
         from .screen_inspector import rapidocr_words
         rapid = rapidocr_words(image)
@@ -277,7 +311,8 @@ class UIBrain:
         if not self.graph_path.exists():
             self._persist()
 
-    def _persist(self) -> None:
+    def _persist(self, changed_nodes: set[str] | None = None,
+                 edges_changed: bool = True) -> None:
         # Vision 4.0 updates tap_reliability independently from the UI Brain's
         # node/edge writer. Preserve the latest file-backed history so a later
         # screen graph save cannot erase Template/OCR/Landmark success rates.
@@ -285,18 +320,35 @@ class UIBrain:
         disk_v4_schema = 0
         disk_landmark_schema = None
         disk_resolution_policy = None
+        # Re-reading+parsing the whole graph on every persist was the
+        # dominant seeding cost once landmarks accumulate (multi-MB
+        # file).  Cache the preserved fields keyed by (mtime,size);
+        # an external writer (Vision 4.0) changes the stamp and is
+        # re-read, so preservation semantics are unchanged.
+        stamp = None
         try:
-            if self.graph_path.exists():
-                latest = json.loads(self.graph_path.read_text(encoding="utf-8"))
-                if isinstance(latest, dict):
-                    value = latest.get("tap_reliability") or {}
-                    if isinstance(value, dict):
-                        disk_reliability = value
-                    disk_v4_schema = int(latest.get("vision_intelligence_v4_schema") or 0)
-                    disk_landmark_schema = latest.get("landmark_schema")
-                    disk_resolution_policy = latest.get("cross_fleet_resolution_policy")
-        except (OSError, ValueError, TypeError):
-            pass
+            stat = self.graph_path.stat()
+            stamp = (stat.st_mtime_ns, stat.st_size)
+        except OSError:
+            stamp = None
+        cached_meta = getattr(self, "_persist_meta_cache", None)
+        if stamp is not None and cached_meta is not None and cached_meta[0] == stamp:
+            (disk_reliability, disk_v4_schema,
+             disk_landmark_schema, disk_resolution_policy) = cached_meta[1]
+            disk_reliability = dict(disk_reliability)
+        else:
+            try:
+                if stamp is not None:
+                    latest = json.loads(self.graph_path.read_text(encoding="utf-8"))
+                    if isinstance(latest, dict):
+                        value = latest.get("tap_reliability") or {}
+                        if isinstance(value, dict):
+                            disk_reliability = value
+                        disk_v4_schema = int(latest.get("vision_intelligence_v4_schema") or 0)
+                        disk_landmark_schema = latest.get("landmark_schema")
+                        disk_resolution_policy = latest.get("cross_fleet_resolution_policy")
+            except (OSError, ValueError, TypeError):
+                pass
         self._tap_reliability = disk_reliability
         self._vision_intelligence_v4_schema = max(
             self._vision_intelligence_v4_schema, disk_v4_schema,
@@ -312,7 +364,9 @@ class UIBrain:
             payload["landmark_schema"] = disk_landmark_schema
         if disk_resolution_policy is not None:
             payload["cross_fleet_resolution_policy"] = disk_resolution_policy
-        data = json.dumps(payload, ensure_ascii=False, indent=2)
+        # Compact: landmark histograms/geometry make indent=2 multiply
+        # file size (and every parse/write) several-fold; readers use json.
+        data = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
         self.graph_path.parent.mkdir(parents=True, exist_ok=True)
         if self.graph_path.is_symlink():
             raise RuntimeError("UI graph path cannot be a symlink.")
@@ -323,6 +377,16 @@ class UIBrain:
                 stream.flush()
                 os.fsync(stream.fileno())
             os.replace(temporary, self.graph_path)
+            try:
+                stat = self.graph_path.stat()
+                self._persist_meta_cache = (
+                    (stat.st_mtime_ns, stat.st_size),
+                    (dict(self._tap_reliability),
+                     self._vision_intelligence_v4_schema,
+                     disk_landmark_schema, disk_resolution_policy),
+                )
+            except OSError:
+                self._persist_meta_cache = None
         finally:
             try:
                 if os.path.exists(temporary):
@@ -330,12 +394,27 @@ class UIBrain:
             except OSError:
                 pass
         with connect(self.db_path) as db:
-            for node_id, node in self._nodes.items():
+            # Dirty-node writes: a landmark batch touches one node; do
+            # not re-serialize every node (and rebuild every edge) for
+            # it.  Fall back to a full write if the DB is behind.
+            node_items = list(self._nodes.items())
+            if changed_nodes is not None:
+                try:
+                    row = db.execute(
+                        "SELECT COUNT(*) AS n FROM ui_brain_nodes").fetchone()
+                    if row is not None and int(row["n"]) >= len(self._nodes):
+                        node_items = [(k, v) for k, v in node_items
+                                      if k in changed_nodes]
+                except Exception:
+                    pass
+            for node_id, node in node_items:
                 db.execute(
                     "INSERT INTO ui_brain_nodes(node_id,payload_json,updated_at) VALUES(?,?,?) "
                     "ON CONFLICT(node_id) DO UPDATE SET payload_json=excluded.payload_json,updated_at=excluded.updated_at",
                     (node_id, json.dumps(node, ensure_ascii=False), node.get("updated_at", _utc_now())),
                 )
+            if not edges_changed and changed_nodes is not None and len(node_items) < len(self._nodes):
+                return
             db.execute("DELETE FROM ui_brain_edges")
             for edge in self._edges:
                 db.execute(
@@ -395,9 +474,8 @@ class UIBrain:
             self._persist()
             return dict(record)
 
-    def record_spatial_landmark(self, node_id: str, landmark: dict[str, Any]) -> dict[str, Any]:
-        """Persist resolution-aware control geometry shared by every emulator using this Brain."""
-        node_id = str(node_id or "").strip()
+    @staticmethod
+    def _validated_landmark(node_id: str, landmark: dict[str, Any]) -> dict[str, Any]:
         if not (node_id in NODE_NAMES or re.fullmatch(r"learned_screen_[0-9a-f]{16}", node_id)):
             raise ValueError("Spatial landmark node is not a known UI Brain node.")
         if not isinstance(landmark, dict):
@@ -424,22 +502,47 @@ class UIBrain:
             "screen_width": width, "screen_height": height,
             "aspect_ratio": round(width / height, 6), "updated_at": _utc_now(),
         })
+        return record
+
+    def record_spatial_landmarks(
+        self, node_id: str, landmarks: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        """Batch-persist landmarks with ONE graph write.
+
+        Seeding previously called record_spatial_landmark per anchor,
+        and each call re-read, re-serialized, fsynced and DB-rewrote
+        the entire graph -- tens of seconds per capture once the
+        graph grew.  Validation is all-or-nothing before any write.
+        """
+        node_id = str(node_id or "").strip()
+        records = [self._validated_landmark(node_id, item) for item in landmarks or []]
+        if not records:
+            return {"saved": False, "node_id": node_id, "landmarks": [], "count": 0}
         with self._lock:
             node = dict(self._nodes.get(node_id, {}))
             node.setdefault("node_id", node_id)
-            target_ratio = width / height
-            landmarks = [dict(item) for item in node.get("spatial_landmarks", [])
-                         if not (
-                             isinstance(item, dict)
-                             and str(item.get("label", "")).casefold() == label.casefold()
-                             and abs(float(item.get("aspect_ratio") or 0) - target_ratio) <= 0.02
-                         )]
-            landmarks.append(record)
-            node["spatial_landmarks"] = landmarks[-500:]
+            current = [dict(item) for item in node.get("spatial_landmarks", [])
+                       if isinstance(item, dict)]
+            for record in records:
+                target_ratio = record["screen_width"] / record["screen_height"]
+                current = [item for item in current if not (
+                    str(item.get("label", "")).casefold() == record["label"].casefold()
+                    and abs(float(item.get("aspect_ratio") or 0) - target_ratio) <= 0.02
+                )]
+                current.append(record)
+            node["spatial_landmarks"] = current[-500:]
             node["updated_at"] = _utc_now()
             self._nodes[node_id] = node
-            self._persist()
-        return {"saved": True, "node_id": node_id, "landmark": dict(record)}
+            self._persist(changed_nodes={node_id}, edges_changed=False)
+        return {"saved": True, "node_id": node_id,
+                "landmarks": [dict(item) for item in records],
+                "count": len(records)}
+
+    def record_spatial_landmark(self, node_id: str, landmark: dict[str, Any]) -> dict[str, Any]:
+        """Persist resolution-aware control geometry shared by every emulator using this Brain."""
+        result = self.record_spatial_landmarks(node_id, [landmark])
+        return {"saved": True, "node_id": result["node_id"],
+                "landmark": result["landmarks"][0]}
 
     @staticmethod
     def _valid_learned_action(action: dict[str, Any]) -> bool:
