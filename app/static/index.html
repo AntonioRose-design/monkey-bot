@@ -1932,7 +1932,7 @@ const optionLabels={
   claim_growth_free_rewards:'Growth Weekly Pass / Ant Growth Supply (free red-dot claims only)',
   block_paid_passes:'Block all paid Gift Center passes • LOCKED',
   claim_owned_vip_points:'Use owned VIP points only',
-  auto_use_bag_resource_boxes:'Auto-use Bag Resource Boxes during Heal • LOCKED',
+  auto_use_bag_resource_boxes:'Auto-use Bag Resource Boxes (Auto Use modal)',
   queen_cavern_enabled:'Check Queen’s Cavern overflow when wounded remain',
 
  preferred_tile_level:'Resource Tile Level (Lv. 1–7)',
@@ -2119,7 +2119,7 @@ function optionControl(routine,key,value){
  const rawLabel=(routine.routine_key==='pheromone'&&key==='block_diamond_spend')
   ? 'Block Diamond spend • LOCKED'
   : (optionLabels[key]||key.replaceAll('_',' '));
- const locked=lockedOptions.has(key)||(routine.routine_key==='research'&&key==='avoid_premium_speedups');
+ const locked=(lockedOptions.has(key)&&routine.routine_key!=='train_ants')||(routine.routine_key==='research'&&key==='avoid_premium_speedups');
  const label=locked?rawLabel.replace(/(?:\s*•\s*LOCKED)+\s*$/i,'')+' • LOCKED':rawLabel;
  if(typeof value==='boolean')return '<label class="option"><input type="checkbox" data-option="'+esc(key)+'" '+(value?'checked':'')+(locked?' disabled':'')+'> '+esc(label)+'</label>';
  if(routine.routine_key==='building_upgrading'&&key==='building_priority')return renderBuildingPrioritySelector(value);

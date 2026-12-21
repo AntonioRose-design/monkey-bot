@@ -1411,16 +1411,193 @@ class DirectADBExecutor:
                 return True
         return False
 
+    @staticmethod
+    def _tier_icon_greyed(inspection: dict, region: dict) -> bool:
+        """Locked carousel tiers render grey/desaturated (T5/T6 in Antonio's
+        Mover Habitat screenshots); unlocked tiers are coloured. Sample the
+        icon box above the T-label; only call it locked when clearly grey."""
+        image=inspection.get("image")
+        if image is None or not hasattr(image,"convert"):
+            return False
+        try:
+            rgb=image.convert("RGB")
+            cx=int(region.get("left",0))+int(region.get("width",0))//2
+            label_top=int(region.get("top",0))
+            half=max(12,int(image.width*0.045))
+            y_bottom=max(0,label_top-int(image.height*0.012))
+            y_top=max(0,y_bottom-int(image.height*0.055))
+            sats=[]; brights=[]
+            for y in range(y_top,y_bottom,4):
+                for x in range(max(0,cx-half),min(image.width,cx+half),4):
+                    r,g,b=rgb.getpixel((x,y))[:3]
+                    if (r+g+b)/3>=55:  # icon pixels only, not dark panel bg
+                        sats.append(max(r,g,b)-min(r,g,b)); brights.append((r+g+b)/3)
+            if len(sats)<20:
+                return False
+            return (sum(sats)/len(sats))<16 and (sum(brights)/len(brights))<165
+        except Exception:
+            return False
+
     def _training_tier_region(self, inspection: dict, requested_tier: str) -> tuple[str, dict] | None:
+        """Configured tier (Antonio: T1) from the habitat tier carousel.
+
+        Tiers run T1-T14; the carousel shows a window (e.g. T2-T6, T5/T6
+        greyed-locked) and scrolls. Prefer labels in the carousel band
+        (lower panel); fall back to any exact label for legacy layouts."""
         if requested_tier == "Highest Unlocked (Auto)":
-            tiers=(f"T{level}" for level in range(14,0,-1))
+            tiers=[f"T{level}" for level in range(14,0,-1)]
         else:
-            tiers=(requested_tier,)
+            tiers=[requested_tier]
+        image=inspection.get("image")
+        height=getattr(image,"height",0) or 0
         for tier in tiers:
-            region=self._best_region(inspection,(tier,))
-            if region is not None and not self._tier_is_locked(inspection,region):
-                return tier,region
+            candidates=[]
+            for region in inspection.get("regions",[]):
+                if str(region.get("label") or "").strip()!=tier:
+                    continue
+                confidence=float(region.get("confidence") or 0)
+                template=region.get("template_score")
+                if confidence<LABEL_CONFIDENCE_MINIMUM and (
+                    template is None or float(template)<TEMPLATE_CONFIDENCE_MINIMUM):
+                    continue
+                cy=int(region.get("top",0))+int(region.get("height",0))/2
+                in_band=bool(height) and height*0.60<=cy<=height*0.84
+                candidates.append((0 if in_band else 1,-confidence,region))
+            for _band,_conf,region in sorted(candidates,key=lambda item:(item[0],item[1])):
+                if not self._tier_is_locked(inspection,region) and not self._tier_icon_greyed(inspection,region):
+                    return tier,region
         return None
+
+    @staticmethod
+    def _visible_training_tiers(inspection: dict) -> list[int]:
+        tiers=set()
+        for region in inspection.get("regions",[]):
+            match=re.fullmatch(r"T(\d{1,2})",str(region.get("label") or "").strip())
+            if match and 1<=int(match.group(1))<=14:
+                tiers.add(int(match.group(1)))
+        return sorted(tiers)
+
+    @staticmethod
+    def _parse_amount(value: str) -> float:
+        text=str(value or "").strip().replace(",","")
+        match=re.fullmatch(r"(\d+(?:\.\d+)?)([KMB]?)",text,re.IGNORECASE)
+        if not match:
+            return 0.0
+        scale={"":1,"K":1_000,"M":1_000_000,"B":1_000_000_000}[match.group(2).upper()]
+        return float(match.group(1))*scale
+
+    @classmethod
+    def _training_quantity(cls, inspection: dict) -> tuple[int,int] | None:
+        """Slider quantity '22 /415' from the quantity row, not habitat
+        level (11/45) or resource costs (have/need) elsewhere."""
+        image=inspection.get("image"); height=getattr(image,"height",0) or 0
+        best=None
+        for region in inspection.get("regions",[]):
+            label=str(region.get("label") or "")
+            cy=int(region.get("top",0))+int(region.get("height",0))/2
+            if height and not (height*0.68<=cy<=height*0.85):
+                continue
+            for match in re.finditer(r"(\d[\d,]*)\s*/\s*(\d[\d,]*)",label):
+                qty,max_qty=int(match.group(1).replace(",","")),int(match.group(2).replace(",",""))
+                if 0<=qty<=max_qty and max_qty>=10:
+                    if best is None or max_qty>best[1]:
+                        best=(qty,max_qty)
+        if best:
+            return best
+        for match in re.finditer(r"(\d[\d,]*)\s*/\s*(\d[\d,]*)",str(inspection.get("text") or "")):
+            qty,max_qty=int(match.group(1).replace(",","")),int(match.group(2).replace(",",""))
+            if 10<=max_qty and qty<=max_qty and (best is None or max_qty>best[1]):
+                best=(qty,max_qty)
+        return best
+
+    @classmethod
+    def _training_affordable_qty(cls, inspection: dict, qty: int, max_qty: int) -> int:
+        """Affordable batch from cost row have/need pairs (red = need>have).
+        Costs scale with quantity, so affordable = qty * min(have/need)."""
+        if qty<=0:
+            return max_qty
+        image=inspection.get("image"); height=getattr(image,"height",0) or 0
+        ratio=1.0; seen=False
+        for region in inspection.get("regions",[]):
+            cy=int(region.get("top",0))+int(region.get("height",0))/2
+            if height and not (height*0.82<=cy<=height*0.93):
+                continue
+            for match in re.finditer(r"([\d,.]+[KMB]?)\s*/\s*([\d,.]+[KMB]?)",
+                                     str(region.get("label") or ""),re.IGNORECASE):
+                have,need=cls._parse_amount(match.group(1)),cls._parse_amount(match.group(2))
+                if need>0:
+                    seen=True; ratio=min(ratio,have/need)
+        if not seen or ratio>=1:
+            return max_qty
+        return max(0,min(max_qty,int(qty*ratio)))
+
+    @staticmethod
+    def _region_green_fraction(inspection: dict, region: dict) -> float:
+        image=inspection.get("image")
+        if image is None or not hasattr(image,"convert"):
+            return 0.0
+        try:
+            rgb=image.convert("RGB")
+            cx=int(region.get("left",0))+int(region.get("width",0))//2
+            cy=int(region.get("top",0))+int(region.get("height",0))//2
+            half_w=max(30,int(image.width*0.15)); half_h=max(10,int(image.height*0.022))
+            hits=total=0
+            for y in range(max(0,cy-half_h),min(image.height,cy+half_h),4):
+                for x in range(max(0,cx-half_w),min(image.width,cx+half_w),6):
+                    r,g,b=rgb.getpixel((x,y))[:3]; total+=1
+                    if g>=80 and g>r*1.18 and g>b*1.08:
+                        hits+=1
+            return hits/total if total else 0.0
+        except Exception:
+            return 0.0
+
+    @classmethod
+    def _green_train_region(cls, inspection: dict) -> dict | None:
+        """The green timer Train button (bottom-right). The gold diamond
+        'Train Now' button (bottom-left) is FORBIDDEN and never matches:
+        exact label 'Train', right half, visibly green."""
+        image=inspection.get("image")
+        if image is None:
+            return None
+        candidates=[]
+        for region in inspection.get("regions",[]):
+            if str(region.get("label") or "").strip()!="Train":
+                continue
+            cx=int(region.get("left",0))+int(region.get("width",0))/2
+            cy=int(region.get("top",0))+int(region.get("height",0))/2
+            if cx<image.width*0.52 or cy<image.height*0.84:
+                continue
+            if float(region.get("confidence") or 0)<LABEL_CONFIDENCE_MINIMUM and region.get("template_score") is None:
+                continue
+            green=cls._region_green_fraction(inspection,region)
+            if green>=0.25:
+                candidates.append((green,region))
+        if not candidates:
+            return None
+        return max(candidates,key=lambda item:item[0])[1]
+
+    @staticmethod
+    def _is_auto_use_modal(inspection: dict) -> bool:
+        text=str(inspection.get("text") or "")
+        labels=" ".join(str(r.get("label") or "") for r in inspection.get("regions",[]))
+        return bool(re.search(r"auto\s*use|resource\s+boxes\s+are\s+automatically\s+used",
+                              text+" "+labels,re.IGNORECASE))
+
+    @staticmethod
+    def _training_started(before: dict, after: dict) -> bool:
+        """Queue/timer evidence after green Train (+Auto Use OK): training
+        queue text, alliance Help/speedup surface, or panel closed to nest."""
+        text=str(after.get("text") or "")
+        labels=" ".join(str(r.get("label") or "") for r in after.get("regions",[]))
+        haystack=text+" "+labels
+        if re.search(r"\btraining\b|in\s+queue|queue\s*\d|help\s+all|alliance\s+help",
+                     haystack,re.IGNORECASE):
+            return True
+        # Habitat panel gone (no Train/Train Now pair) + timer or nest chrome.
+        panel_gone=not re.search(r"train\s+now",haystack,re.IGNORECASE)
+        timer=bool(re.search(r"\b\d{1,2}:\d{2}:\d{2}\b",haystack))
+        nest=bool(re.search(r"\b(?:quests|bag|mail|alliance|more)\b",haystack,re.IGNORECASE))
+        return panel_gone and (timer or nest) and after.get("fingerprint")!=before.get("fingerprint")
 
     def _dismiss_svip_privilege_card(
         self, instance_id: str, adb_path: str, adb_serial: str | int, inspection: dict,
@@ -3723,10 +3900,15 @@ class DirectADBExecutor:
         taps: list[dict],
         stop_event: threading.Event | None = None,
     ) -> dict:
+        if re.search(r"Commander\s+Info", str(inspection.get("text") or ""), re.IGNORECASE):
+            self._exit_commander_info(instance_id, adb_path, adb_serial, stop_event)
+            inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
         image = inspection["image"]
         if building_drawer_visible(image.width, image.height, inspection.get("regions", [])):
             return inspection
-        opener = self._best_region(inspection, ("Building", "Construction", "Queue"))
+        opener = self._best_region(inspection, ("Building", "Build", "Construction", "Queue"))
+        if opener is not None and self._in_commander_avatar_zone(inspection, opener):
+            opener = None
         if opener is None:
             opener = building_go_region(image.width, image.height, inspection.get("regions", []), "Queen")
         if opener is None:
@@ -6567,7 +6749,44 @@ class DirectADBExecutor:
         options = safe_options("commander_info", stored)
         if options.get("auto_switch_commander_gear") is not True:
             return []
-        return self._activate_commander_gear_set(instance_id, adb_path, adb_serial, target, stop_event)
+        try:
+            return self._activate_commander_gear_set(instance_id, adb_path, adb_serial, target, stop_event)
+        except Exception as exc:
+            if stop_event is not None and stop_event.is_set():
+                raise
+            record_execution_log(
+                instance_id, CATALOG.get(routine_key, CATALOG["commander_info"])[0], "WARN",
+                f"Commander gear auto-switch skipped; continuing {routine_key} without changing gear: {str(exc)[:300]}",
+            )
+            self._exit_commander_info(instance_id, adb_path, adb_serial, stop_event)
+            return []
+
+    def _exit_commander_info(self, instance_id, adb_path, adb_serial, stop_event=None) -> None:
+        """Back out of Commander Info so a failed prep never strands the routine."""
+        try:
+            inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
+            if not re.search(r"Commander\s+Info|\bGear\b.*\bGene\b", str(inspection.get("text") or ""), re.IGNORECASE):
+                return
+            back = self._best_region(inspection, ("Back", "Close X"))
+            if back is not None:
+                self._tap_verified_region(instance_id, "Commander Info", adb_path, adb_serial,
+                                          inspection, back, [], stop_event)
+            else:
+                image = inspection["image"]
+                self._tap(adb_path, adb_serial, round(image.width*0.045), round(image.height*0.03))
+        except Exception:
+            pass
+
+    @staticmethod
+    def _in_commander_avatar_zone(inspection: dict, region: dict) -> bool:
+        """Top-left portrait/VIP block opens Commander Info — forbidden for building taps."""
+        try:
+            w = inspection["image"].width; h = inspection["image"].height
+            cx = (int(region["left"]) + int(region["width"])//2) / max(w,1)
+            cy = (int(region["top"]) + int(region["height"])//2) / max(h,1)
+            return cx < 0.20 and cy < 0.20
+        except Exception:
+            return False
 
     def _open_commander_info_from_portrait(
         self, instance_id: str, adb_path: str, adb_serial: str,
@@ -6943,10 +7162,160 @@ class DirectADBExecutor:
         return {"executor":"windows_adb_peanut_care","verified":True,
                 "water_back_count":watered_back,"tap_count":len(taps),"taps":taps,"diamond_spend":0}
 
+    def _swipe_training_carousel(self, instance_id, routine, adb_path, adb_serial,
+                                 inspection, direction, taps, stop_event):
+        """Scroll tier carousel: direction +1 reveals higher tiers (swipe
+        left), -1 reveals lower tiers (swipe right). Anchored to visible
+        tier labels row; never taps Train Now / commander avatar."""
+        if stop_event is not None and stop_event.is_set():
+            raise RuntimeError("Train Ants stopped by operator.")
+        image=inspection["image"]
+        tier_rows=[r for r in inspection.get("regions",[])
+                   if re.fullmatch(r"T\d{1,2}",str(r.get("label") or "").strip())]
+        cy=int(sum(int(r.get("top",0))+int(r.get("height",0))/2 for r in tier_rows)/len(tier_rows)) if tier_rows else int(image.height*0.72)
+        cy=max(int(image.height*0.60),min(int(image.height*0.82),cy))
+        x_from=int(image.width*(0.72 if direction>0 else 0.28))
+        x_to=int(image.width*(0.28 if direction>0 else 0.72))
+        serial=str(adb_serial).strip()
+        from .adb_transport import run_adb_command
+        try:
+            result=run_adb_command(adb_path,serial,
+                ["shell","input","swipe",str(x_from),str(cy),str(x_to),str(cy),"400"],timeout=8)
+        except OSError:
+            result=run_hidden([adb_path,"-s",serial,"shell","input","swipe",
+                               str(x_from),str(cy),str(x_to),str(cy),"400"],
+                              capture_output=True,text=True,encoding="utf-8",
+                              errors="replace",timeout=8,check=False)
+        if result.returncode!=0:
+            raise RuntimeError("Tier carousel swipe failed; training stopped without guessing.")
+        taps.append({"label":"Tier carousel swipe","left":x_from,"top":cy,"width":1,"height":1})
+        self._sleep(0.55)
+        return self._capture_inspection(instance_id,adb_path,adb_serial)
+
+    def _select_training_tier(self, instance_id, routine, adb_path, adb_serial,
+                              inspection, tier_choice, taps, stop_event):
+        """Select configured tier in carousel, swiping window as needed.
+        Returns (inspection, tier_label) or (inspection, None) if locked/absent."""
+        for _attempt in range(6):
+            selected=self._training_tier_region(inspection,tier_choice)
+            if selected is not None:
+                tier_label,tier_region=selected
+                # Already selected? Title reads e.g. 'T1 Mover'.
+                title=re.search(r"\b(T\d{1,2})\s+(?:Mover|Melee|Ranged|Haste)\b",
+                                str(inspection.get("text") or ""))
+                if title and title.group(1)==tier_label:
+                    return inspection,tier_label
+                inspection=self._tap_verified_region(
+                    instance_id,routine,adb_path,adb_serial,inspection,tier_region,taps,stop_event)
+                return inspection,tier_label
+            if tier_choice=="Highest Unlocked (Auto)":
+                return inspection,None
+            visible=self._visible_training_tiers(inspection)
+            if not visible:
+                return inspection,None
+            wanted=int(tier_choice[1:])
+            if wanted<min(visible):
+                inspection=self._swipe_training_carousel(
+                    instance_id,routine,adb_path,adb_serial,inspection,-1,taps,stop_event)
+            elif wanted>max(visible):
+                inspection=self._swipe_training_carousel(
+                    instance_id,routine,adb_path,adb_serial,inspection,+1,taps,stop_event)
+            else:
+                return inspection,None  # visible window but locked/greyed
+        return inspection,None
+
+    def _set_training_quantity(self, instance_id, routine, adb_path, adb_serial,
+                               inspection, target_qty, max_qty, taps, stop_event):
+        """Tap slider track at target/max, anchored to OCR +/- row.
+        No-op when quantity unreadable or already at/above target."""
+        parsed=self._training_quantity(inspection)
+        if parsed is None or max_qty<=0:
+            return inspection
+        qty,_max=parsed
+        if qty>=target_qty:
+            return inspection
+        image=inspection["image"]
+        plus=None; minus=None
+        for region in inspection.get("regions",[]):
+            label=str(region.get("label") or "").strip()
+            cy=int(region.get("top",0))+int(region.get("height",0))/2
+            if not (image.height*0.68<=cy<=image.height*0.85):
+                continue
+            if label=="+" and plus is None:
+                plus=region
+            if label in {"-","−"} and minus is None:
+                minus=region
+        if plus is None:
+            record_execution_log(instance_id,routine,"WARN",
+                "Training slider '+' anchor not OCR-confirmed; quantity left as-is.")
+            return inspection
+        track_right=int(plus.get("left",0))-int(image.width*0.02)
+        track_left=(int(minus.get("left",0))+int(minus.get("width",0))+int(image.width*0.04)) if minus else int(image.width*0.17)
+        if track_right<=track_left:
+            return inspection
+        fraction=max(0.0,min(1.0,target_qty/max_qty))
+        tap_x=int(track_left+fraction*(track_right-track_left))
+        tap_y=int(plus.get("top",0))+int(plus.get("height",0))//2
+        slider={"label":"Training quantity slider","left":tap_x-12,"top":tap_y-12,
+                "width":24,"height":24,"confidence":95,"template_score":1.0}
+        inspection=self._tap_verified_region(
+            instance_id,routine,adb_path,adb_serial,inspection,slider,taps,stop_event,
+            require_transition=False)
+        parsed=self._training_quantity(inspection)
+        if parsed is not None:
+            record_execution_log(instance_id,routine,"INFO",
+                f"Training quantity set to {parsed[0]}/{parsed[1]} (target {target_qty}).")
+        return inspection
+
+    def _handle_training_auto_use(self, instance_id, routine, adb_path, adb_serial,
+                                  inspection, options, taps, stop_event):
+        """Auto Use modal: resource boxes cover shortfall. Per setting:
+        enabled -> verify checkbox, tap OK; disabled -> Cancel.
+        Never diamonds: modal contains no Train Now; OK/Cancel exact labels.
+        Returns (inspection, accepted_bool)."""
+        if not self._is_auto_use_modal(inspection):
+            return inspection,True
+        if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+            raise RuntimeError("HARD BLOCK: diamond prompt inside Auto Use modal; nothing tapped.")
+        if options.get("auto_use_bag_resource_boxes") is True:
+            checked=bool(re.search(r"(?:✓|✔|☑)\s*resource\s+boxes|resource\s+boxes[^\n]{0,24}(?:checked|on)",
+                                   str(inspection.get("text") or ""),re.IGNORECASE))
+            checkbox=self._best_region(inspection,
+                ("Resource Boxes are automatically used during Auto Use","Resource Boxes","Checkbox"))
+            if checkbox is not None and not checked:
+                inspection=self._tap_verified_region(
+                    instance_id,routine,adb_path,adb_serial,inspection,checkbox,taps,stop_event,
+                    require_transition=False)
+            ok=self._best_region(inspection,("OK",))
+            if ok is None:
+                raise RuntimeError("Auto Use: OK was not OCR-confirmed; modal not accepted.")
+            image=inspection["image"]
+            cx=int(ok.get("left",0))+int(ok.get("width",0))/2
+            if cx<image.width*0.5:
+                raise RuntimeError("Auto Use: OK not in expected right position; modal not accepted.")
+            inspection=self._tap_verified_region(
+                instance_id,routine,adb_path,adb_serial,inspection,ok,taps,stop_event)
+            record_execution_log(instance_id,routine,"INFO",
+                "Auto Use accepted: Bag resource boxes covered the training shortfall.")
+            return inspection,True
+        cancel=self._best_region(inspection,("Cancel",))
+        if cancel is None:
+            raise RuntimeError("Auto Use disabled but Cancel was not OCR-confirmed.")
+        inspection=self._tap_verified_region(
+            instance_id,routine,adb_path,adb_serial,inspection,cancel,taps,stop_event)
+        record_execution_log(instance_id,routine,"WARN",
+            "Auto Use cancelled: auto_use_bag_resource_boxes is off in Train Ants settings.")
+        return inspection,False
+
     def _execute_train_ants(
         self, task: dict, instance: dict, options: dict, stop_event,
         adb_path: str, adb_serial: str,
     ) -> dict:
+        """Habitat panel flow (Antonio screenshots 2026-12-21): tier
+        carousel T1-T14 (locked greyed) -> quantity slider (max/affordable)
+        -> green timer Train bottom-right. Gold diamond Train Now
+        bottom-left is FORBIDDEN, never tapped. Auto Use modal per setting.
+        Level-agnostic: every nest differs; detect by label/icon/state."""
         instance_id=str(instance["id"])
         routine=CATALOG["train_ants"][0]
         if options.get("avoid_premium_speedups") is not True:
@@ -6955,69 +7324,112 @@ class DirectADBExecutor:
         if not selected:
             raise RuntimeError("Train Ants has no enabled barracks; enable at least one barracks first.")
 
-        taps=[]
-        completed=[]
+        taps=[]; completed=[]; skipped=[]
         for barracks_label,building_name,tier_choice in selected:
             if stop_event is not None and stop_event.is_set():
                 raise RuntimeError("Train Ants stopped by operator before the next barracks.")
             inspection=self._navigate_to_building(
                 instance_id,routine,adb_path,adb_serial,building_name,taps,stop_event,
             )
-            text=str(inspection.get("text") or "")
-            if has_diamond_purchase_prompt(text):
+            # Habitat panel itself is the training screen; strip the known
+            # forbidden Train Now line from screen-wide guard text (as Heal
+            # does for Heal Now) so its diamond price cannot block green Train.
+            safe=dict(inspection)
+            safe["text"]=re.sub(r"(?im)^.*train\s+now.*$"," ",str(inspection.get("text") or ""))
+            if has_diamond_purchase_prompt(safe["text"]):
                 raise RuntimeError("HARD BLOCK: monetization prompt detected before troop training.")
+            inspection=safe
             self._guard_incoming_attack(instance_id,inspection["image"],stop_event)
 
-            train_region=self._best_region(inspection,("Train",))
-            if train_region is None:
-                raise RuntimeError(f"{barracks_label}: no OCR-confirmed Train control was visible.")
-            inspection=self._tap_verified_region(
-                instance_id,routine,adb_path,adb_serial,inspection,train_region,taps,stop_event,
-            )
+            inspection,tier_label=self._select_training_tier(
+                instance_id,routine,adb_path,adb_serial,inspection,tier_choice,taps,stop_event)
+            if tier_label is None:
+                reason=f"{barracks_label}: tier '{tier_choice}' locked or not visible in carousel; skipped without guessing"
+                skipped.append({"barracks":barracks_label,"reason":reason})
+                record_execution_log(instance_id,routine,"WARN",reason+".")
+                inspection=self._return_via_ocr(
+                    instance_id,routine,adb_path,adb_serial,inspection,taps,stop_event)
+                continue
 
-            selected_tier=self._training_tier_region(inspection,tier_choice)
-            if selected_tier is None:
+            parsed=self._training_quantity(inspection)
+            if parsed is not None:
+                qty,max_qty=parsed
+                if options.get("auto_use_bag_resource_boxes") is True:
+                    target=max_qty
+                else:
+                    target=self._training_affordable_qty(inspection,qty,max_qty)
+                if target<=0:
+                    reason=f"{barracks_label}: insufficient resources for any {tier_label} batch and Auto Use is off; skipped"
+                    skipped.append({"barracks":barracks_label,"reason":reason})
+                    record_execution_log(instance_id,routine,"WARN",reason+".")
+                    inspection=self._return_via_ocr(
+                        instance_id,routine,adb_path,adb_serial,inspection,taps,stop_event)
+                    continue
+                inspection=self._set_training_quantity(
+                    instance_id,routine,adb_path,adb_serial,inspection,target,max_qty,taps,stop_event)
+
+            train_region=self._green_train_region(inspection)
+            if train_region is None:
+                reason=(f"{barracks_label}: green timer Train button not verified "
+                        "(gold Train Now diamond button is forbidden); skipped")
+                skipped.append({"barracks":barracks_label,"reason":reason})
+                record_execution_log(instance_id,routine,"WARN",reason+".")
+                inspection=self._return_via_ocr(
+                    instance_id,routine,adb_path,adb_serial,inspection,taps,stop_event)
+                continue
+            before=inspection
+            inspection=self._tap_verified_region(
+                instance_id,routine,adb_path,adb_serial,inspection,train_region,taps,stop_event)
+
+            accepted=True
+            for _ in range(2):
+                if not self._is_auto_use_modal(inspection):
+                    break
+                inspection,accepted=self._handle_training_auto_use(
+                    instance_id,routine,adb_path,adb_serial,inspection,options,taps,stop_event)
+                if not accepted:
+                    break
+            if not accepted:
+                reason=f"{barracks_label}: insufficient resources and Auto Use disabled; training not started"
+                skipped.append({"barracks":barracks_label,"reason":reason})
+                inspection=self._return_via_ocr(
+                    instance_id,routine,adb_path,adb_serial,inspection,taps,stop_event)
+                continue
+            if not self._training_started(before,inspection):
+                # One fresh capture: queue timer may lag the tap animation.
+                inspection=self._capture_inspection(instance_id,adb_path,adb_serial)
+            if not self._training_started(before,inspection):
                 raise RuntimeError(
-                    f"{barracks_label}: requested tier '{tier_choice}' was not visibly unlocked; "
-                    "training was stopped without guessing."
-                )
-            tier_label,tier_region=selected_tier
-            inspection=self._tap_verified_region(
-                instance_id,routine,adb_path,adb_serial,inspection,tier_region,taps,stop_event,
-            )
-            if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
-                raise RuntimeError("HARD BLOCK: monetization prompt detected in the training tier selector.")
-
-            train_region=self._best_region(inspection,("Train",))
-            if train_region is None:
-                raise RuntimeError(f"{barracks_label}: final Train control was not OCR-confirmed.")
-            inspection=self._tap_verified_region(
-                instance_id,routine,adb_path,adb_serial,inspection,train_region,taps,stop_event,
-            )
-            if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
-                raise RuntimeError("HARD BLOCK: monetization prompt appeared after selecting a training queue.")
-
-            # Return to the nest HUD before navigating to the next independent habitat.
+                    f"{barracks_label}: green Train tapped but no training queue/timer "
+                    "was verified; not claiming success.")
+            parsed=self._training_quantity(before)
+            completed.append({"barracks":barracks_label,"building":building_name,
+                              "tier":tier_label,
+                              "quantity":parsed[0] if parsed else None,
+                              "max_quantity":parsed[1] if parsed else None})
+            record_execution_log(instance_id,routine,"INFO",
+                f"{barracks_label}: verified {tier_label} training queue started"
+                +(f" ({parsed[0]}/{parsed[1]})" if parsed else "")+".")
             inspection=self._return_via_ocr(
-                instance_id,routine,adb_path,adb_serial,inspection,taps,stop_event,
-            )
-            completed.append({"barracks":barracks_label,"building":building_name,"tier":tier_label})
-            record_execution_log(
-                instance_id,routine,"INFO",
-                f"{barracks_label}: verified {tier_label} troop training was queued.",
-            )
+                instance_id,routine,adb_path,adb_serial,inspection,taps,stop_event)
 
+        if not completed:
+            reasons="; ".join(item["reason"] for item in skipped) or "no barracks completed"
+            raise RuntimeError(f"Train Ants started no training queues: {reasons}.")
         record_execution_log(
             instance_id,routine,"SUCCESS",
             f"Training queues started in {len(completed)} barracks: "
-            +", ".join(f"{item['barracks']} {item['tier']}" for item in completed)+".",
+            +", ".join(f"{item['barracks']} {item['tier']}" for item in completed)
+            +(f"; skipped {len(skipped)}" if skipped else "")+".",
         )
         return {
             "executor":"windows_adb_train_ants",
             "verified":True,
             "barracks_completed":completed,
+            "barracks_skipped":skipped,
             "tap_count":len(taps),
             "taps":taps,
+            "diamond_spend":0,
         }
 
 
@@ -7849,12 +8261,18 @@ class DirectADBExecutor:
             return self._execute_deep_tally_scan(instance_id, adb_path, adb_serial, stop_event)
         if routine_key in {"base_rewards", "quest_rewards", "rank_rewards", "alliance_tasks"}:
             return self._execute_ooda_goal(instance_id, routine_key, adb_path, adb_serial, stop_event)
-        talent_taps=self._prepare_task_talent_tree(
-            task, instance_id, adb_path, adb_serial, routine_key, stop_event,
-        )
-        gear_taps=self._prepare_task_commander_gear(
-            task, instance_id, adb_path, adb_serial, routine_key, stop_event,
-        )
+        if routine_key == "train_ants":
+            # Train Ants goes straight to the Soldier Habitats. Talent/gear
+            # auto-switch prep taps the top-left commander portrait and strands
+            # the routine in Commander Info (Gear/Gene/Cell) — never do that here.
+            talent_taps=[]; gear_taps=[]
+        else:
+            talent_taps=self._prepare_task_talent_tree(
+                task, instance_id, adb_path, adb_serial, routine_key, stop_event,
+            )
+            gear_taps=self._prepare_task_commander_gear(
+                task, instance_id, adb_path, adb_serial, routine_key, stop_event,
+            )
         try:
             task_payload=json.loads(task.get("payload_json") or "{}")
         except (ValueError,TypeError):

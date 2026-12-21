@@ -100,7 +100,7 @@ CATALOG={
     "skip_animation":True,"basic_free_hatches":5,"regal_free_hatches":1,
     "superior_free_hatches":1,"hatch_owned_eggs":False,
 }),
-"train_ants":("Train Ants","Ants & Troops",{"avoid_premium_speedups":True,"melee_barracks_enabled":True,"melee_barracks_tier":"Highest Unlocked (Auto)","ranged_barracks_enabled":True,"ranged_barracks_tier":"Highest Unlocked (Auto)","haste_barracks_enabled":True,"haste_barracks_tier":"Highest Unlocked (Auto)","mover_barracks_enabled":True,"mover_barracks_tier":"Highest Unlocked (Auto)"}),
+"train_ants":("Train Ants","Ants & Troops",{"avoid_premium_speedups":True,"melee_barracks_enabled":True,"melee_barracks_tier":"Highest Unlocked (Auto)","ranged_barracks_enabled":True,"ranged_barracks_tier":"Highest Unlocked (Auto)","haste_barracks_enabled":True,"haste_barracks_tier":"Highest Unlocked (Auto)","mover_barracks_enabled":True,"mover_barracks_tier":"Highest Unlocked (Auto)","auto_use_bag_resource_boxes":True}),
 "heal_wounded":("Heal Wounded","Ants & Troops",{"healing_pool_only":True,"block_diamond_spend":True,"help_alliance_after_heal":True,"auto_use_bag_resource_boxes":True,"queen_cavern_enabled":True}),
 "daisy":("Daisy","Ants & Troops",{"claim_free_rewards_only":True,"daisy_resource":"Food"}),
 "snail":("Snail","Ants & Troops",{

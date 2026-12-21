@@ -63,7 +63,7 @@ class DesktopStreamingUiTests(unittest.TestCase):
     def test_locked_option_suffix_is_normalized_to_exactly_one_badge(self):
         source=(Path(__file__).resolve().parents[1]/"app"/"static"/"index.html").read_text(encoding="utf-8")
         self.assertIn("rawLabel.replace(/(?:\\s*•\\s*LOCKED)+\\s*$/i,'')+' • LOCKED'", source)
-        self.assertIn("const locked=lockedOptions.has(key)", source)
+        self.assertIn("const locked=(lockedOptions.has(key)&&routine.routine_key!=='train_ants')", source)
 
     def test_whats_new_lists_all_seven_rotating_event_modules_from_release_feed(self):
         root = Path(__file__).resolve().parents[1]

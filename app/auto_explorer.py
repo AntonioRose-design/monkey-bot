@@ -274,7 +274,7 @@ MILESTONE_LABELS = {
 MONETIZATION_BLOCK_TERMS = (
     "topup", "rebate", "pass", "$", "buybox", "diamondspend",
     "spenddiamonds", "usegems", "spendgems", "quickcomplete", "speedupnow",
-    "svip", "healnow", "growthweeklypass", "antgrowthsupply", "gardener",
+    "svip", "healnow", "trainnow", "growthweeklypass", "antgrowthsupply", "gardener",
     "cellweeklypass", "supplymonthlycard", "goldenmonthlypass", "silverweeklypass",
     "subscribe",
 )
