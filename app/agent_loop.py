@@ -79,6 +79,12 @@ def goal_for(routine_key: str) -> GoalSpec:
 
 def classify_screen(observation: dict[str, Any]) -> str:
     """Normalize the existing verifier's screen classification."""
+    # Honor explicit scene fields first: nest HUD bottom-nav text contains
+    # Mail/Quest/Alliance, so text fallback misclassifies HUD as sub_menu.
+    for key in ("scene", "screen_state"):
+        value = str(observation.get(key) or "").casefold()
+        if "nest" in value:
+            return "nest_hud"
     try:
         from .vision_verifier import classify_screen_state
         value = classify_screen_state(observation)
@@ -211,6 +217,7 @@ def run_ooda(
     observation = observe()
     scroll_used = False
     progress = False
+    checked_goal_surface = False
     evidence = str(observation.get("text") or "").casefold()
 
     def goal_complete(current: dict[str, Any]) -> bool:
@@ -233,10 +240,23 @@ def run_ooda(
         if state == "popup_modal" and PAID_RE.search(text):
             return OODAResult(False, "paid_or_purchase_modal_blocked", step, actions, observation)
 
+        if state == "sub_menu":
+            checked_goal_surface = True
         candidates = rank_candidates(
             observation, goal, tried,
             allow_back=(state == "sub_menu"),
         )
+        # Already-done is success, not a transient failure: dailies claimed
+        # manually leave nothing claimable. Once the goal surface has been
+        # checked and we are back on the nest HUD with no claim candidate,
+        # finish as a verified no-op instead of re-entering the menu or
+        # retrying for hours. Claim candidates still take priority above.
+        if state == "nest_hud" and checked_goal_surface:
+            claimable = [c for c in candidates
+                         if CLAIM_RE.search(str(c.get("label") or ""))]
+            if not claimable:
+                return OODAResult(True, "already_done_no_claimable",
+                                  step, actions, observation)
         # On the nest HUD, badge/landmark candidates can open an unlabeled menu.
         if not candidates and state == "sub_menu" and not scroll_used:
             moved = scroll(observation)
