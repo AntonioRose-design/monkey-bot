@@ -145,27 +145,24 @@ def _git_command(root: Path, *args: str, timeout: float) -> subprocess.Completed
 
 
 def _auto_update_repository(root: Path, timeout_seconds: float = 5.0) -> tuple[str, str]:
-    """Fast-forward from origin/main, falling back to the installed checkout offline."""
-    commit_hash = "unknown"
-    try:
-        current = _git_command(root, "rev-parse", "--short", "HEAD", timeout=0.75)
-        if current.returncode == 0 and current.stdout.strip():
-            commit_hash = current.stdout.strip()[:12]
-    except (OSError, subprocess.TimeoutExpired):
-        return commit_hash, "Offline • Cached"
-    try:
-        pull = _git_command(root, "pull", "--ff-only", "origin", "main", timeout=timeout_seconds)
-    except (OSError, subprocess.TimeoutExpired):
-        return commit_hash, "Offline • Cached"
-    if pull.returncode != 0:
-        return commit_hash, "Update Skipped • Cached"
-    try:
-        updated = _git_command(root, "rev-parse", "--short", "HEAD", timeout=0.75)
-        if updated.returncode == 0 and updated.stdout.strip():
-            commit_hash = updated.stdout.strip()[:12]
-    except (OSError, subprocess.TimeoutExpired):
-        pass
-    return commit_hash, "Up to Date"
+    """Check for an update without changing the checkout.
+
+    Startup never pulls silently anymore: applying an update needs the
+    user's explicit confirmation (see _start_background_auto_update and
+    app/update_check.py). Offline keeps the installed checkout.
+    """
+    from .update_check import check_for_update
+
+    status = check_for_update(root, timeout=timeout_seconds)
+    labels = {
+        "up_to_date": "Up to Date",
+        "update_available": "Update Available",
+        "blocked_dirty": "Update Blocked • Local Changes",
+        "blocked_diverged": "Update Blocked • Diverged",
+        "offline": "Offline • Cached",
+        "not_a_checkout": "Installed • Cached",
+    }
+    return status.current_commit, labels.get(status.state, "Update Skipped • Cached")
 
 
 def _apply_windows_window_icon(icon_path: Path) -> None:
@@ -521,28 +518,48 @@ def _show_update_toast(window) -> None:
     except Exception:
         logging.getLogger(__name__).info("Update installed; reload the desktop UI to use the new version.")
 
+def _prompt_for_update(window, message: str) -> bool:
+    """Ask before applying an update; no dialog available means no update."""
+    dialog = getattr(window, "create_confirmation_dialog", None)
+    if dialog is None:
+        logging.info("Update available but no confirmation dialog; not applying: %s", message)
+        return False
+    try:
+        return bool(dialog("MonkeyBot update available", f"{message}\n\nUpdate now? MonkeyBot will need a restart afterwards."))
+    except Exception:
+        logging.getLogger(__name__).exception("Update confirmation dialog failed; not applying.")
+        return False
+
+
 def _start_background_auto_update(root: Path, window, platform: str = "desktop") -> None:
-    """Fetch/pull after the window is visible; never hold up the launch path."""
+    """Check after the window is visible; prompt before any pull.
+
+    MONKEYBOT_UPDATE_MODE: "prompt" (default), "check" (log/toast only),
+    or "off". The pull itself is fast-forward only and refuses a dirty
+    or diverged tree (app/update_check.py).
+    """
+    mode = os.environ.get("MONKEYBOT_UPDATE_MODE", "prompt").strip().lower()
+    if mode == "off":
+        return
     def update() -> None:
-        before = "unknown"
         try:
-            current = _git_command(root, "rev-parse", "--short", "HEAD", timeout=1.0)
-            if current.returncode == 0:
-                before = current.stdout.strip()[:12]
-            fetch = _git_command(root, "fetch", "origin", "main", timeout=12.0)
-            if fetch.returncode != 0:
-                logging.info("%s background update fetch skipped: %s", platform, (fetch.stderr or fetch.stdout).strip()[:400])
+            from .update_check import apply_update, check_for_update
+
+            status = check_for_update(root)
+            logging.info("%s update check: %s", platform, status.message)
+            if status.state != "update_available":
+                if status.update_available:
+                    os.environ["MONKEY_BOT_DESKTOP_UPDATE_STATUS"] = "Update Blocked"
                 return
-            pull = _git_command(root, "pull", "--ff-only", "origin", "main", timeout=12.0)
-            if pull.returncode != 0:
-                logging.info("%s background update pull skipped: %s", platform, (pull.stderr or pull.stdout).strip()[:400])
+            os.environ["MONKEY_BOT_DESKTOP_UPDATE_STATUS"] = "Update Available"
+            if mode == "check" or not _prompt_for_update(window, status.message):
+                logging.info("%s update available; waiting for user confirmation.", platform)
                 return
-            after = _git_command(root, "rev-parse", "--short", "HEAD", timeout=1.0)
-            commit = after.stdout.strip()[:12] if after.returncode == 0 else before
-            if commit and before != "unknown" and commit != before:
-                os.environ["MONKEY_BOT_DESKTOP_COMMIT"] = commit
+            result = apply_update(root, confirmed=True)
+            logging.info("%s update apply: %s", platform, result.message)
+            if result.state == "applied":
+                os.environ["MONKEY_BOT_DESKTOP_COMMIT"] = result.current_commit
                 os.environ["MONKEY_BOT_DESKTOP_UPDATE_STATUS"] = "Update Installed"
-                logging.info("%s background update installed %s", platform, commit)
                 _show_update_toast(window)
         except Exception:
             logging.getLogger(__name__).exception("%s background auto-update failed.", platform)

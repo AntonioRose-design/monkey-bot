@@ -213,35 +213,27 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
             self.assertTrue(card["title"])
             self.assertTrue(card["description"])
 
-    def test_startup_auto_update_reports_new_short_commit_and_runs_ff_only_pull(self):
+    def test_startup_update_check_never_pulls_silently(self):
         import app.desktop_launcher as launcher
+        from app.update_check import UpdateStatus
 
-        completed = [
-            CompletedProcess(["git", "rev-parse", "--short", "HEAD"], 0, "abc1234", ""),
-            CompletedProcess(["git", "pull", "--ff-only", "origin", "main"], 0, "Already up to date.", ""),
-            CompletedProcess(["git", "rev-parse", "--short", "HEAD"], 0, "def5678", ""),
-        ]
-        with patch("app.desktop_launcher.run_hidden", side_effect=completed) as run:
+        available = UpdateStatus(
+            state="update_available", current_commit="abc1234", behind=2, source="main")
+        with patch("app.update_check.check_for_update", return_value=available) as check:
             commit_hash, update_status = launcher._auto_update_repository(Path("repo"))
-
-        self.assertEqual(commit_hash, "def5678")
-        self.assertEqual(update_status, "Up to Date")
-        self.assertEqual(run.call_args_list[1].args[0], ["git", "pull", "--ff-only", "origin", "main"])
-        self.assertEqual(run.call_args_list[1].kwargs["timeout"], 5)
-        self.assertIn("creationflags", run.call_args_list[1].kwargs)
-
-    def test_startup_auto_update_falls_back_to_cached_commit_when_offline(self):
-        import app.desktop_launcher as launcher
-
-        with patch("app.desktop_launcher.run_hidden", side_effect=[
-            CompletedProcess(["git", "rev-parse", "--short", "HEAD"], 0, "abc1234", ""),
-            TimeoutExpired(["git", "pull"], 5),
-        ]) as run:
-            commit_hash, update_status = launcher._auto_update_repository(Path("repo"))
-
         self.assertEqual(commit_hash, "abc1234")
-        self.assertEqual(update_status, "Offline • Cached")
-        self.assertEqual(run.call_args_list[1].kwargs["timeout"], 5)
+        self.assertEqual(update_status, "Update Available")
+        check.assert_called_once_with(Path("repo"), timeout=5.0)
+
+    def test_startup_update_check_falls_back_to_cached_commit_when_offline(self):
+        import app.desktop_launcher as launcher
+        from app.update_check import UpdateStatus
+
+        offline = UpdateStatus(state="offline", current_commit="abc1234")
+        with patch("app.update_check.check_for_update", return_value=offline):
+            commit_hash, update_status = launcher._auto_update_repository(Path("repo"))
+        self.assertEqual(commit_hash, "abc1234")
+        self.assertEqual(update_status, "Offline \u2022 Cached")
 
     def test_startup_repairs_desktop_shortcut_through_hidden_powershell(self):
         import app.desktop_launcher as launcher

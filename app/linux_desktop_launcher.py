@@ -22,31 +22,32 @@ STARTUP_TIMEOUT_SECONDS = 5.0
 
 
 def _auto_update_repository(root: Path, timeout: float = 5.0) -> tuple[str, str]:
-    """Fast-forward the Linux desktop checkout from origin/main when online."""
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    """Check for an update without changing the checkout.
+
+    Startup never pulls silently: when an update exists the user applies
+    it explicitly with ``python -m app.update_check --apply`` (prompted,
+    fast-forward only, dirty/diverged trees refused). Offline keeps the
+    installed checkout. Set MONKEYBOT_UPDATE_MODE=off to skip the check.
+    """
+    if os.environ.get("MONKEYBOT_UPDATE_MODE", "prompt").strip().lower() == "off":
+        return "unknown", "Update Check Off"
     try:
-        before = subprocess.run(
-            ["git", "rev-parse", "--short", "HEAD"], cwd=root, env=env,
-            capture_output=True, text=True, timeout=1.5, check=False,
-        )
-        commit = before.stdout.strip()[:16] if before.returncode == 0 else "unknown"
-        pull = subprocess.run(
-            ["git", "pull", "--ff-only", "origin", "main"], cwd=root, env=env,
-            capture_output=True, text=True, timeout=timeout, check=False,
-        )
-        if pull.returncode != 0:
-            logging.info("Linux desktop auto-update skipped: %s", (pull.stderr or pull.stdout).strip()[:500])
-            return commit or "unknown", "Update Skipped • Cached"
-        after = subprocess.run(
-            ["git", "rev-parse", "--short", "HEAD"], cwd=root, env=env,
-            capture_output=True, text=True, timeout=1.5, check=False,
-        )
-        if after.returncode == 0 and after.stdout.strip():
-            commit = after.stdout.strip()[:16]
-        return commit or "unknown", "Up to Date"
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        logging.info("Linux desktop auto-update unavailable; using cached checkout: %s", exc)
+        from .update_check import check_for_update
+
+        status = check_for_update(root, timeout=timeout)
+    except Exception as exc:
+        logging.info("Linux desktop update check unavailable; using cached checkout: %s", exc)
         return "unknown", "Offline • Cached"
+    logging.info("Linux desktop update check: %s", status.message)
+    labels = {
+        "up_to_date": "Up to Date",
+        "update_available": "Update Available",
+        "blocked_dirty": "Update Blocked • Local Changes",
+        "blocked_diverged": "Update Blocked • Diverged",
+        "offline": "Offline • Cached",
+        "not_a_checkout": "Installed • Cached",
+    }
+    return status.current_commit, labels.get(status.state, "Update Skipped • Cached")
 
 
 def _port_is_open(port: int = PORT) -> bool:

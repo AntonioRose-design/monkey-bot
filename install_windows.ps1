@@ -1,3 +1,8 @@
+<# MonkeyBot Windows setup: venv + dependencies + shortcuts.
+   Called by install.ps1 (one-click) and the Inno Setup installer;
+   safe to re-run. -NoLaunch skips opening the app at the end. #>
+param([switch]$NoLaunch)
+
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $root
@@ -90,4 +95,8 @@ if (Test-Path $ie4uinit) {
 }
 Write-Host 'Refreshed Desktop and Start Menu shortcuts:' -ForegroundColor Yellow
 $installed | ForEach-Object { Write-Host "  $_" -ForegroundColor Cyan }
-Start-Process -FilePath $pythonw -ArgumentList '-m app.universe_desktop_launcher' -WorkingDirectory $root
+$versionMatch = Select-String -Path (Join-Path $root 'app\version.py') -Pattern 'APP_VERSION\s*=\s*"([^"]+)"' -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($versionMatch) { Write-Host "MonkeyBot v$($versionMatch.Matches[0].Groups[1].Value) ready." -ForegroundColor Green }
+if (-not $NoLaunch) {
+    Start-Process -FilePath $pythonw -ArgumentList '-m app.universe_desktop_launcher' -WorkingDirectory $root
+}
