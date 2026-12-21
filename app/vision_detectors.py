@@ -566,10 +566,18 @@ def detect_close_x(image: Image.Image) -> list[dict[str, Any]]:
         (int(width * .25), int(height * .72), int(width * .75), height),
     ]
     found: list[dict[str, Any]] = []
+    # Largest probe radius is 8; centers must stay 9px from every edge or
+    # pixels[cx +/- radius, cy +/- radius] indexes outside the image
+    # (IndexError crashed brain preflight on bright edge pixels).
+    margin = 9
+    if width <= 2 * margin or height <= 2 * margin:
+        return []
     for zone_left, zone_top, zone_right, zone_bottom in zones:
         # Coarse center sampling bounds CPU cost even on high-resolution frames.
-        for cy in range(max(zone_top + 5, 5), max(zone_top + 5, zone_bottom - 5), 2):
-            for cx in range(max(zone_left + 5, 5), max(zone_left + 5, zone_right - 5), 2):
+        for cy in range(max(zone_top + margin, margin),
+                        min(zone_bottom - margin, height - margin), 2):
+            for cx in range(max(zone_left + margin, margin),
+                            min(zone_right - margin, width - margin), 2):
                 if pixels[cx, cy] < 190:
                     continue
                 match_radius = None
