@@ -1,30 +1,75 @@
-# Monkey Bot
+# MonkeyBot
 
-**An open-source project for remote Android environment management and account organization.**
+**One game deep: a local Ant Legion control deck that runs on your own PC.**
+MonkeyBot is one of the four Ant Legion Universes, alongside AccountMaster,
+Ant META, and MultiPlayer. It drives your local emulator over ADB, reads the
+screen before it taps, and blocks diamond-spend prompts instead of guessing.
 
-Monkey Bot is being developed as a browser-accessible control center for managing persistent remote Android environments, tracking game accounts, and organizing permitted in-game activity.
+## Start here: Simple Mode
 
-## Current development status
+New installs open in **Simple Mode** — pick a nest, pick a preset, press Start:
 
-- Host and Android runtime heartbeat agents are enrolled only after verified Android and Ant Legion readiness; credentials stay in the host OS credential vault. See [MultiPlayer heartbeat operations](docs/MULTIPLAYER_HEARTBEAT_OPERATIONS.md).
+1. Launch your emulator (LDPlayer is the supported automation path) and use
+   **Scan Host**.
+2. Run **Scan Characters** to discover the characters on the nest.
+3. Pick a preset — **Daily Farm** is the safe starting point. A preset turns
+   on the recommended routines for you.
+4. Press **Start** and watch the live mirror. Pause or stop any time.
 
+The onboarding checklist in Simple Mode walks through exactly those steps.
+Advanced Mode (toggle, top right) exposes the full fleet deck, routine
+matrix, and script rules when you want them. Existing configured installs
+keep the Advanced deck they already know.
 
+**Shield protection is never gated.** Auto-shield runs for every user at
+every level — it is not a paid or licensed feature, ever.
 
-The current core includes:
+## Proof, not promises
 
-- FastAPI service with a public health endpoint and authenticated data APIs.
-- SQLite account and Android-instance registry, including additive schema migrations.
-- Account-to-instance assignments with database-enforced one-active-assignment limits, release controls, retained assignment history, active-account-only checks, and online-instance-only assignment checks.
-- Browser dashboard for registering accounts and instances, viewing records, managing lifecycle statuses, and viewing connection diagnostics. The dashboard refreshes diagnostics manually or every 60 seconds while visible.
-- Account activity log for stamina, rallies, event points, upgrades, and notes, with timezone-aware ISO 8601 timestamps.
-- Activity summary endpoint with grouped counts, summed amounts, and latest activity timestamps.
-- Host heartbeat API and Linux-side heartbeat client.
-- Separate Android runtime heartbeat API and host-side ADB monitor. It verifies boot completion, the Ant Legion package/version and foreground state without installing Python or a bearer credential inside the Android guest.
-- Guided Termux installer that can create a Termux:Boot launcher. Automatic startup requires the separate Termux:Boot app to be installed and opened once.
+MonkeyBot measures itself instead of claiming perfection:
 
-The host heartbeat and Android runtime heartbeat are intentionally separate: a host check-in does not verify that Android itself is running. Neither heartbeat client controls the game.
+- **Routine results & first-run health** (panel under Simple Mode) shows
+  per-routine success rate, top failure codes, popups survived, and median /
+  p95 durations from real runs on your PC, plus a first-run health check for
+  the database, ADB, emulator, OCR, and memory headroom — each warning comes
+  with the exact next step. Routines with no runs yet honestly say
+  "Needs first runs".
+- A routine that finds its work already done (for example, dailies already
+  claimed) reports a verified no-op success, not a failure.
+- Dev Verified badges are measured: a routine must earn them from telemetry
+  thresholds, and provisional badges can be revoked by the data.
 
-**Still out of scope:** provisioning remote Android VMs, per-instance VPN configuration, and cloud-hosted scheduling/notification workers. The direct ADB runtime and bounded LDPlayer rotation described below run locally on the Windows desktop host; they do not provision or verify remote Android infrastructure.
+## When something breaks: diagnostics
+
+MonkeyBot writes **no log files**, so there is nothing to dig up by hand.
+Use **Download diagnostics** in the Routine results panel (or
+`GET /api/diagnostics/export`): it produces one JSON bundle with recent
+execution events, failure artifacts, per-routine telemetry, and the
+first-run health check. Tokens, keys, passwords, license keys, and
+home-directory usernames are scrubbed at export, and screenshot images are
+never included — the file is safe to share when asking for help.
+
+## Honest status
+
+- Local-first: the desktop app serves on `127.0.0.1:8000` only; data APIs
+  require authentication and only `/api/health` is public.
+- Routine automation and rotation are LDPlayer-focused; other emulator
+  providers are supported for discovery, launch, and game auto-start, and
+  are not silently passed into the LDPlayer automation pipeline.
+- Ambiguous controls, premium prompts, unverified tiles, and
+  human-confirmation routines are blocked rather than guessed. Not every
+  catalog routine runs fully autonomously yet — the telemetry panel shows
+  which ones are actually proving themselves on your machine.
+- Host and Android runtime heartbeat agents are enrolled only after
+  verified Android and Ant Legion readiness; credentials stay in the host
+  OS credential vault. See
+  [MultiPlayer heartbeat operations](docs/MULTIPLAYER_HEARTBEAT_OPERATIONS.md).
+- Still out of scope: provisioning remote Android VMs, per-instance VPN
+  configuration, and cloud-hosted scheduling/notification workers.
+
+The sections below are the operator and developer reference: desktop
+launch, the direct ADB runtime, rotation capacity, running from source,
+and the API surface.
 
 ## MonkeyBot Desktop (Windows, no tunnel)
 

@@ -534,6 +534,15 @@ body.simple-mode .routine-card{padding:10px 12px}
 .onboard-step .step-state{font-size:18px}
 .onboard-step h3{margin:4px 0;font-size:13px}
 .onboard-step p{color:var(--muted);font-size:11px;margin:4px 0 8px}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+#telemetryPanel{margin:0 0 14px}
+.telemetry-scroll{overflow:auto;border:1px solid var(--line);border-radius:10px}
+.telemetry-table{width:100%;border-collapse:collapse;min-width:720px;font-size:11px}
+.telemetry-table caption{text-align:left;padding:8px 10px;color:var(--muted)}
+.telemetry-table th,.telemetry-table td{padding:7px 9px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
+.telemetry-table thead th{color:var(--muted);text-transform:uppercase;letter-spacing:.05em;font-size:9px}
+#firstRunHealthList{margin:8px 0;padding-left:18px;line-height:1.7;font-size:12px}
+.telemetry-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}
 </style>
 </head>
 <body>
@@ -646,6 +655,26 @@ body.simple-mode .routine-card{padding:10px 12px}
    <button type="button" class="ghost big" id="simpleStop">Stop</button>
    <span class="small" id="simpleStatus" role="status">Advanced controls are one toggle away, top right.</span>
   </div>
+ </div>
+</section>
+<section id="telemetryPanel" class="panel" aria-labelledby="telemetryTitle">
+ <div class="panel-body">
+  <span class="upper">Proof, not promises</span>
+  <h2 id="telemetryTitle">Routine results &amp; first-run health</h2>
+  <p class="small">Measured from real runs on this PC: success rate, top failure codes, popups survived, and durations. Shield protection is never gated — it runs for everyone.</p>
+  <h3>First-run health</h3>
+  <ul id="firstRunHealthList"><li class="small">Health check has not run yet.</li></ul>
+  <div class="telemetry-scroll"><table class="telemetry-table">
+   <caption>Per-routine telemetry (success 7 days; failure codes and popups 30 days)</caption>
+   <thead><tr><th scope="col">Routine</th><th scope="col">Success</th><th scope="col">Top failure codes</th><th scope="col">Popups</th><th scope="col">Duration</th><th scope="col">Last run</th></tr></thead>
+   <tbody id="telemetryRows"><tr><td colspan="6" class="small">Loading routine results…</td></tr></tbody>
+  </table></div>
+  <div class="telemetry-actions">
+   <button type="button" id="telemetryRefresh">Refresh results &amp; health</button>
+   <button type="button" class="primary" id="exportDiagnostics">Download diagnostics (secrets scrubbed)</button>
+   <span class="small" id="telemetryStatus" role="status" aria-live="polite"></span>
+  </div>
+  <p class="small">MonkeyBot writes no log files. If something breaks, download diagnostics and share that file — tokens, keys and passwords are scrubbed before export.</p>
  </div>
 </section>
  <div class="deck">
@@ -3332,5 +3361,6 @@ window.__monkeybotBridge={
 </script>
 <script src="/static/companion.js" defer></script>
 <script src="/static/simple-mode.js" defer></script>
+<script src="/static/telemetry-panel.js" defer></script>
 </body>
 </html>
