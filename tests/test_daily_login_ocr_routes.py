@@ -37,7 +37,8 @@ def test_gift_center_ladybug_anchor_is_at_the_verified_nest_hud_position():
     assert anchor["label"] == "Gift Center Ladybug"
     assert anchor["anchor_id"] == "ant_legion.nest_hud.gift_center.ladybug"
     assert abs((anchor["left"] + anchor["width"] / 2) / 1000 - 0.85) < 0.01
-    assert abs((anchor["top"] + anchor["height"] / 2) / 1000 - 0.34) < 0.01
+    # Tap follows the detected badge centroid (~0.328), not a fixed box.
+    assert abs((anchor["top"] + anchor["height"] / 2) / 1000 - 0.328) < 0.01
 
 
 def test_ladybug_anchor_refuses_non_nest_screens_and_forbidden_icon_overlap():

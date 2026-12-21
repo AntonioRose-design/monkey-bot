@@ -4279,6 +4279,9 @@ class DirectADBExecutor:
             daily_login_region_is_safe,
             daily_login_gold_claim_button,
             daily_login_back_anchor,
+            classify_daily_login_scene,
+            gift_center_context_evidence,
+            daily_login_already_claimed_evidence,
             _DAILY_LOGIN_BLOCKED_RE,
             PAID_PASS_BLOCKLIST,
         )
@@ -4310,17 +4313,11 @@ class DirectADBExecutor:
                      "text": full_text, "ocr_status": ocr_status,
                      "fingerprint": frame_hash64(image), "_instance_id": instance_id}
             self._active_devices[str(instance_id)] = (str(adb_path), adb_serial)
-            text_value = str(frame.get("text") or "").casefold()
-            if re.search(r"main nest|power|food|leaf|water|fungi", text_value) and not re.search(r"gift center|login gift|growth supply|login box", text_value):
-                scene = "nest_overview"
-            elif "login gift" in text_value: scene = "login_gift"
-            elif "ant growth supply" in text_value: scene = "ant_growth_supply"
-            elif "growth weekly pass" in text_value: scene = "growth_weekly_pass"
-            elif "login box" in text_value: scene = "login_box"
-            elif re.search(r"congratulations|claimed successfully|tap to continue", text_value): scene = "popup_dialog"
-            elif re.search(r"modal|dialog|popup", text_value): scene = "modal_open"
-            elif "gift center" in text_value: scene = "gift_center"
-            else: scene = "left_drawer_open" if re.search(r"gift|login|supply", text_value) else "unknown"
+            # Gift Center evidence outranks the nest resource strip (the
+            # drawer slides over the HUD) and OCR phrase matching is
+            # spacing/fuzzy tolerant; see classify_daily_login_scene.
+            label_text = " ".join(str(item.get("label") or "") for item in regions)
+            scene = classify_daily_login_scene(str(frame.get("text") or "") + " " + label_text)
             frame["scene"] = scene
             frame["vision_intelligence_v4"] = {"scene": scene, "confidence": 0.75 if scene != "unknown" else 0.0}
             return frame
@@ -4374,21 +4371,11 @@ class DirectADBExecutor:
             return _inspection_scene(frame) in {"nest_hud", "nest_overview"}
 
         def has_gift_center_context(frame):
-            text = surface_text(frame)
-            scene = _inspection_scene(frame)
-            accepted_scenes = {
-                "gift_center", "login_gift", "left_drawer_open",
-                "popup_dialog", "modal_open",
-            }
-            # Gift Center child transitions can be represented by a drawer or
-            # modal scene in Vision 4.0 even while the OCR header remains visible.
-            return (
-                scene in accepted_scenes
-                or any(token in text for token in (
-                    "gift center", "login gift", "ant growth supply", "login box",
-                    "growth weekly pass", "permanent worker queue",
-                ))
-            )
+            # Drawer/modal aliases plus spacing/fuzzy-tolerant OCR
+            # evidence; a nest_overview frame whose OCR still shows
+            # Gift Center phrases (drawer over HUD) counts as arrived.
+            return gift_center_context_evidence(
+                surface_text(frame), _inspection_scene(frame))
 
         def back_one(frame):
             stopped()
@@ -4436,7 +4423,9 @@ class DirectADBExecutor:
             region = daily_login_back_anchor(frame)
             if region is None:
                 raise RuntimeError("Daily Login Rewards: the top-left back arrow was not verified on this Gift Center page.")
-            return fast_tap(frame, region, {"gift_center","login_gift","left_drawer_open","popup_dialog","modal_open","ant_growth_supply","growth_weekly_pass","login_box"})
+            # Back may land on a Gift Center child, the drawer, or all
+            # the way on the nest HUD; all are verified transitions.
+            return fast_tap(frame, region, {"gift_center","login_gift","left_drawer_open","popup_dialog","modal_open","ant_growth_supply","growth_weekly_pass","login_box","nest_hud","nest_overview"})
 
         def dismiss_reward_popup(frame):
             stopped()
@@ -4495,26 +4484,58 @@ class DirectADBExecutor:
         ladybug = nest_hud_gift_center_ladybug_anchor(inspection)
         nest_hud_image = inspection.get("image")
         if ladybug is None:
-            raise RuntimeError("Daily Login Rewards paused: the red/gold Gift Center Ladybug was not visually verified at the nest HUD.")
-        inspection = fast_tap(inspection, ladybug, set(), settle=0)
-        # Gift Center slides in asynchronously. Give it three quick OCR checks;
-        # if the first check is still the nest overview, re-tap the Ladybug once.
+            raise RuntimeError(
+                "Daily Login Rewards paused [ladybug_not_found]: the red/gold "
+                "Gift Center Ladybug was not visually verified at the nest HUD; "
+                "no tap was sent. Open the nest HUD (no popups) and Run Now again.")
+        ladybug_x = round(float(ladybug["left"]) + float(ladybug["width"]) / 2)
+        ladybug_y = round(float(ladybug["top"]) + float(ladybug["height"]) / 2)
+        record_execution_log(instance_id, routine, "INFO",
+            f"Tapping Gift Center Ladybug at ({ladybug_x}, {ladybug_y}) via "
+            f"{ladybug.get('match_method') or 'anchor'}; waiting for Gift Center.")
+        # Settle before the first check: capturing mid-slide classified
+        # the drawer as nest_overview and the old immediate re-tap could
+        # toggle it closed or tap drawer content.
+        inspection = fast_tap(inspection, ladybug, set(), settle=0.9)
         ladybug_retried = False
-        for check in range(3):
-            if has_gift_center_context(inspection):
+        nest_streak = 0
+        for check in range(6):
+            if has_gift_center_context(inspection) and not is_topup_or_rebate(inspection):
                 break
             if is_topup_or_rebate(inspection):
                 inspection = back_one(inspection)
                 break
-            if check == 0 and is_nest_hud_confirmed(inspection) and not ladybug_retried:
+            # Re-tap once only after two consecutive verified-nest frames
+            # with the Ladybug still detected at the same spot: that
+            # proves the drawer never opened (not a mid-animation frame).
+            nest_streak = nest_streak + 1 if is_nest_hud_confirmed(inspection) else 0
+            if nest_streak >= 2 and not ladybug_retried:
                 retry_anchor = nest_hud_gift_center_ladybug_anchor(inspection)
                 if retry_anchor is not None:
-                    inspection = fast_tap(inspection, retry_anchor, set(), settle=0)
-                    ladybug_retried = True
-            self._sleep(0.45)
+                    retry_x = float(retry_anchor["left"]) + float(retry_anchor["width"]) / 2
+                    retry_y = float(retry_anchor["top"]) + float(retry_anchor["height"]) / 2
+                    frame_image = inspection.get("image")
+                    if frame_image is not None and abs(retry_x - ladybug_x) <= frame_image.width * .03 \
+                            and abs(retry_y - ladybug_y) <= frame_image.height * .03:
+                        record_execution_log(instance_id, routine, "INFO",
+                            "Gift Center did not open and the Ladybug is still at the "
+                            "same spot; re-tapping it once.")
+                        inspection = fast_tap(inspection, retry_anchor, set(), settle=0.9)
+                        ladybug_retried = True
+                        nest_streak = 0
+                        continue
+            self._sleep(0.6)
             inspection = capture_fast()
         if not has_gift_center_context(inspection) or is_topup_or_rebate(inspection):
-            raise RuntimeError("Daily Login Rewards did not reach the verified Gift Center surface after three animation checks.")
+            last_scene = str(inspection.get("scene") or "unknown")
+            ocr_snippet = " ".join(str(inspection.get("text") or "").split())[:160]
+            raise RuntimeError(
+                "Daily Login Rewards blocked [gift_center_not_reached]: tapped "
+                f"the Ladybug at ({ladybug_x}, {ladybug_y}) but the Gift Center "
+                f"did not appear after six animation checks (last scene="
+                f"{last_scene}; OCR saw: {ocr_snippet or 'nothing'}). "
+                "Check the emulator is on the nest HUD and the Ladybug tap "
+                "lands on the red/gold icon.")
         # Save the first confirmed nest Ladybug crop for subsequent multi-scale matching.
         try:
             from .template_matcher import TEMPLATE_DIR, save_template_crop
@@ -4530,6 +4551,7 @@ class DirectADBExecutor:
             log.debug("Ladybug template cache could not be saved; HSV fallback remains active.")
 
         claim_all = None
+        login_gift_already_claimed = False
         if options.get("claim_login_gift", True):
             # B. Login Gift: top banner only; Claim All must be OCR-confirmed, gold,
             # centered near the bottom, and spatially separate from paid reward buttons.
@@ -4540,24 +4562,53 @@ class DirectADBExecutor:
                     x_bounds=(0.0, 1.0), y_bounds=(0.06, 0.24),
                 )
             ), None)
-            if login_gift is None:
-                raise RuntimeError("Daily Login Rewards: top Login Gift banner was not OCR-confirmed in its expected Gift Center position.")
-            inspection = fast_tap(inspection, login_gift, {"gift_center","login_gift","left_drawer_open","popup_dialog","modal_open","ant_growth_supply","growth_weekly_pass","login_box"}, settle=0.40)
-            if not re.search(r"login\s+gift", surface_text(inspection), re.I) or is_topup_or_rebate(inspection):
-                raise RuntimeError("Daily Login Rewards did not open the verified Login Gift screen.")
-            claim_all = next((
-                region for region in exact_regions(inspection, "Claim All")
-                if daily_login_region_is_safe(
-                    inspection, region, expected_label="Claim All",
-                    x_bounds=(0.25, 0.75), y_bounds=(0.88, 0.99),
-                ) and daily_login_gold_claim_button(inspection.get("image"), region)
-            ), None)
-            if claim_all is not None:
-                inspection = fast_tap(inspection, claim_all, {"gift_center","login_gift","left_drawer_open","popup_dialog","modal_open","ant_growth_supply","growth_weekly_pass","login_box"})
-                inspection = dismiss_reward_popup(inspection)
-            inspection = back_one(inspection)
-            if not has_gift_center_context(inspection) or is_topup_or_rebate(inspection):
-                raise RuntimeError("Daily Login Rewards did not return to Gift Center after Login Gift.")
+            if login_gift is None and gift_center_context_evidence(surface_text(inspection)) \
+                    and re.search(r"ant\s*growth\s*supply|login\s*box|growth\s*weekly\s*pass",
+                                  surface_text(inspection), re.I):
+                # Gift Center is open and its other free surfaces are
+                # visible, but no Login Gift banner: already claimed /
+                # not offered today.  Distinct no-op, not a failure.
+                login_gift_already_claimed = True
+                record_execution_log(instance_id, routine, "INFO",
+                    "Login Gift banner not offered on the verified Gift Center "
+                    "(already claimed today); skipping it as a no-op.")
+            elif login_gift is None:
+                raise RuntimeError(
+                    "Daily Login Rewards blocked [login_gift_banner_not_found]: "
+                    "the Gift Center opened but the top Login Gift banner was "
+                    "not OCR-confirmed in its expected position.")
+            if login_gift is not None:
+                inspection = fast_tap(inspection, login_gift, {"gift_center","login_gift","left_drawer_open","popup_dialog","modal_open","ant_growth_supply","growth_weekly_pass","login_box","nest_overview"}, settle=0.40)
+                if not gift_center_context_evidence(surface_text(inspection), inspection.get("scene")) or is_topup_or_rebate(inspection):
+                    raise RuntimeError(
+                        "Daily Login Rewards blocked [login_gift_not_opened]: "
+                        "tapped the Login Gift banner but the verified Login "
+                        "Gift screen did not open.")
+            if login_gift is not None:
+                claim_all = next((
+                    region for region in exact_regions(inspection, "Claim All")
+                    if daily_login_region_is_safe(
+                        inspection, region, expected_label="Claim All",
+                        x_bounds=(0.25, 0.75), y_bounds=(0.88, 0.99),
+                    ) and daily_login_gold_claim_button(inspection.get("image"), region)
+                ), None)
+                if claim_all is not None:
+                    inspection = fast_tap(inspection, claim_all, {"gift_center","login_gift","left_drawer_open","popup_dialog","modal_open","ant_growth_supply","growth_weekly_pass","login_box"})
+                    inspection = dismiss_reward_popup(inspection)
+                else:
+                    # Verified Login Gift screen, no active gold Claim
+                    # All: already claimed today.  Verified no-op
+                    # success, reported distinctly from a fresh claim.
+                    login_gift_already_claimed = True
+                    evidence = "claimed marker visible" if daily_login_already_claimed_evidence(surface_text(inspection)) else "no active gold Claim All"
+                    record_execution_log(instance_id, routine, "INFO",
+                        f"Login Gift already claimed today ({evidence}); "
+                        "verified no-op, nothing tapped.")
+                inspection = back_one(inspection)
+                if not has_gift_center_context(inspection) or is_topup_or_rebate(inspection):
+                    raise RuntimeError(
+                        "Daily Login Rewards blocked [gift_center_return_failed]: "
+                        "did not return to the Gift Center after Login Gift.")
         growth_claimed = False
         # D. Growth Weekly Pass: enter only when its own banner has a red badge.
         growth_pass = next((region for region in exact_regions(inspection, "Growth Weekly Pass")
@@ -4712,6 +4763,9 @@ class DirectADBExecutor:
             "verified": True, "elapsed_seconds": round(time.monotonic()-started_at, 2),
             "tap_count": len(taps), "taps": taps,
             "login_gift_claimed": claim_all is not None,
+            "login_gift_already_claimed": login_gift_already_claimed,
+            "already_done": bool(login_gift_already_claimed and not growth_claimed
+                                 and not growth_clam_claimed and not login_box_claimed),
             "ant_growth_supply_claimed": growth_claimed,
             "growth_weekly_pass_clam_claimed": growth_clam_claimed,
             "login_box_claimed": login_box_claimed, "returned_to_nest": True, "diamond_spend": 0,

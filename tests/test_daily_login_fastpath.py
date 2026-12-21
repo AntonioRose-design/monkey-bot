@@ -49,11 +49,11 @@ class DailyLoginFastPathSourceTests(unittest.TestCase):
         self.assertIn("region_has_red_badge", self.daily_login_source)
         self.assertIn("self.resource_guardian.evaluate_action(", self.daily_login_source)
         self.assertIn("PAID_PASS_BLOCKLIST", self.daily_login_source)
-        self.assertIn("range(3)", self.daily_login_source)
-        self.assertIn("self._sleep(0.45)", self.daily_login_source)
+        self.assertIn("range(6)", self.daily_login_source)
+        self.assertIn("self._sleep(0.6)", self.daily_login_source)
         self.assertIn("nest_hud_gift_center_ladybug_anchor(inspection)", self.daily_login_source)
         self.assertIn("self._tap(adb_path, adb_serial, round(image.width*.075), round(image.height*.042))", self.daily_login_source)
-        self.assertIn("three animation checks", self.daily_login_source)
+        self.assertIn("six animation checks", self.daily_login_source)
 
 
 class RemoteRelayLocalConfigTests(unittest.TestCase):

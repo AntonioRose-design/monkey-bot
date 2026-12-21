@@ -182,6 +182,86 @@ _DAILY_LOGIN_BLOCKED_RE = re.compile(
 PAID_PASS_BLOCKLIST = _DAILY_LOGIN_BLOCKED_RE
 
 
+def _compact_ocr(value: Any) -> str:
+    """OCR text with spacing/punctuation removed, for phrase matching.
+
+    Tesseract/RapidOCR routinely split stylized game labels as
+    "Login\nGift", "LoginGift" or "Gift  Center"; exact spaced-phrase
+    checks missed all of those and misclassified the Gift Center drawer
+    as nest_overview/unknown.
+    """
+    return re.sub(r"[^a-z0-9]+", "", str(value or "").casefold())
+
+
+# Compact phrases that only appear on Gift Center surfaces.  Fuzzy OCR
+# variants cover the common 1/l/i and 0/o confusions in stylized fonts.
+_GIFT_CENTER_COMPACT_RE = re.compile(
+    r"g[i1l]ftcent(?:er|re)|l[o0]g[i1l]ng[i1l]ft|antgrowthsupply|"
+    r"l[o0]g[i1l]nb[o0]x|growthweeklypass|permanentworkerqueue"
+)
+
+
+def gift_center_context_evidence(text: Any, scene: Any = "") -> bool:
+    """True when OCR/scene evidence shows a Gift Center surface.
+
+    Accepts the drawer/modal scene aliases the slide-in animation
+    produces (left_drawer_open, popup_dialog, modal_open) plus tolerant
+    OCR phrase evidence, including partial pairs (gift/login + claim/
+    supply/box) when the header itself was misread.
+    """
+    if str(scene or "").casefold() in {
+        "gift_center", "login_gift", "left_drawer_open",
+        "popup_dialog", "modal_open", "ant_growth_supply",
+        "growth_weekly_pass", "login_box",
+    }:
+        return True
+    compact = _compact_ocr(text)
+    if _GIFT_CENTER_COMPACT_RE.search(compact):
+        return True
+    return bool(
+        re.search(r"g[i1l]ft|l[o0]g[i1l]n", compact)
+        and re.search(r"claim|supply|b[o0]x|weekly|pass", compact)
+    )
+
+
+def classify_daily_login_scene(text: Any) -> str:
+    """Classify one Daily Login frame from OCR text.
+
+    Gift Center evidence is checked BEFORE the nest resource strip:
+    the drawer slides over the nest HUD, so Food/Leaf/Water/Power stay
+    visible behind it and the old nest-first order classified an open
+    Gift Center as nest_overview whenever the header OCR was imperfect.
+    """
+    compact = _compact_ocr(text)
+    if re.search(r"congratulations|claimedsuccessfully|taptocontinue", compact):
+        return "popup_dialog"
+    if "logingift" in compact or re.search(r"l[o0]g[i1l]ng[i1l]ft", compact):
+        return "login_gift"
+    if "antgrowthsupply" in compact:
+        return "ant_growth_supply"
+    if "growthweeklypass" in compact:
+        return "growth_weekly_pass"
+    if re.search(r"l[o0]g[i1l]nb[o0]x", compact):
+        return "login_box"
+    if gift_center_context_evidence(text):
+        return "gift_center"
+    if re.search(r"mainnest|power|food|leaf|water|fungi", compact):
+        return "nest_overview"
+    if re.search(r"modal|dialog|popup", compact):
+        return "modal_open"
+    return "unknown"
+
+
+def daily_login_already_claimed_evidence(text: Any) -> bool:
+    """True when a reward surface shows its claim was already taken."""
+    compact = _compact_ocr(text)
+    return bool(re.search(
+        r"alreadyclaimed|claimed|comebacktomorrow|nextclaim|"
+        r"thankyouforloggingindaily|rewardclaimed",
+        compact,
+    ))
+
+
 def nest_hud_gift_center_ladybug_anchor(inspection: dict[str, Any]) -> dict[str, Any] | None:
     """Find the Gift Center Ladybug with a multi-scale OpenCV template, then HSV fallback."""
     if not isinstance(inspection, dict):
@@ -191,6 +271,11 @@ def nest_hud_gift_center_ladybug_anchor(inspection: dict[str, Any]) -> dict[str,
         return None
     width, height = int(getattr(image, "width", 0) or 0), int(getattr(image, "height", 0) or 0)
     if width < 320 or height < 240:
+        return None
+    # Never hunt for the Ladybug off the nest HUD: with the widened
+    # search window the red/gold badge could match Gift Center art and
+    # tap inside the drawer it is supposed to open.
+    if str((inspection.get("vision_intelligence_v4") or {}).get("scene") or "").casefold() not in {"nest_hud", "nest_overview"}:
         return None
     blocked = list(inspection.get("_daily_login_blocked_boxes") or [])
     for region in inspection.get("regions", []):
@@ -206,28 +291,48 @@ def nest_hud_gift_center_ladybug_anchor(inspection: dict[str, Any]) -> dict[str,
         from .template_matcher import find_ladybug_hud_icon
         match = find_ladybug_hud_icon(image, blocked)
         if match is not None:
-            return match.to_target_dict("Gift Center Ladybug")
+            target = match.to_target_dict("Gift Center Ladybug")
+            target.setdefault("anchor_id", "ant_legion.nest_hud.gift_center.ladybug")
+            target.setdefault("source_scene", "nest_hud")
+            return target
     except (ImportError, OSError, ValueError, TypeError):
         pass
-    # Keep the prior narrowly-scoped red/gold visual detector as a dependency-safe fallback.
-    if str((inspection.get("vision_intelligence_v4") or {}).get("scene") or "").casefold() not in {"nest_hud", "nest_overview"}:
-        return None
-    left, top, right, bottom = round(width*.88), round(height*.14), round(width*.95), round(height*.21)
-    for box in blocked:
-        if box[0] < right and box[2] > left and box[1] < bottom and box[3] > top:
-            return None
+    # Dependency-safe red/gold fallback.  The tap box is centered on the
+    # detected badge centroid: the old code detected in the top-right
+    # crop (x .88-.95, y .14-.21) but tapped a fixed box at (.85, .34),
+    # ~16% of screen height away from what it had actually seen, so the
+    # drawer never opened and verification timed out as "unknown".
+    left, top, right, bottom = round(width*.79), round(height*.09), round(width*.97), round(height*.42)
     try:
         crop = image.convert("RGB").crop((left, top, right, bottom))
-        red = gold = 0
-        for r, g, b in crop.getdata():
-            red += int(r >= 150 and g <= 115 and b <= 120 and r >= g*1.35)
-            gold += int(r >= 165 and 90 <= g <= 205 and b <= 115 and r >= g*1.12)
-        if red < 12 or gold < 16:
+        red_pts: list[tuple[int, int]] = []
+        gold_pts: list[tuple[int, int]] = []
+        for index, (r, g, b) in enumerate(crop.getdata()):
+            if r >= 150 and g <= 115 and b <= 120 and r >= g*1.35:
+                red_pts.append((index % crop.width, index // crop.width))
+            elif r >= 165 and 90 <= g <= 205 and b <= 115 and r >= g*1.12:
+                gold_pts.append((index % crop.width, index // crop.width))
+        if len(red_pts) < 12 or len(gold_pts) < 16:
             return None
-    except (AttributeError, OSError, TypeError, ValueError):
+        red_c = (sum(p[0] for p in red_pts)/len(red_pts), sum(p[1] for p in red_pts)/len(red_pts))
+        gold_c = (sum(p[0] for p in gold_pts)/len(gold_pts), sum(p[1] for p in gold_pts)/len(gold_pts))
+        # Red body and gold shell belong to one icon; far-apart clusters
+        # are unrelated rail art, not the Ladybug.
+        if abs(red_c[0]-gold_c[0]) > width*.09 or abs(red_c[1]-gold_c[1]) > height*.09:
+            return None
+        cx = left + (red_c[0] + gold_c[0]) / 2
+        cy = top + (red_c[1] + gold_c[1]) / 2
+    except (AttributeError, OSError, TypeError, ValueError, ZeroDivisionError):
         return None
-    return {"label": "Gift Center Ladybug", "left": round(width*.82), "top": round(height*.31),
-            "width": round(width*.06), "height": round(height*.06), "confidence": 94.0,
+    # Tap slightly below the badge centroid, on the icon body.
+    box_w, box_h = round(width*.06), round(height*.06)
+    box_left = max(0, min(width-box_w, round(cx-box_w/2)))
+    box_top = max(0, min(height-box_h, round(cy-height*.01)))
+    for box in blocked:
+        if box[0] < box_left+box_w and box[2] > box_left and box[1] < box_top+box_h and box[3] > box_top:
+            return None
+    return {"label": "Gift Center Ladybug", "left": box_left, "top": box_top,
+            "width": box_w, "height": box_h, "confidence": 94.0,
             "match_method": "nest_hud_red_gold_ladybug_badge", "spatial_memory_fallback": True,
             "source_scene": "nest_hud", "anchor_id": "ant_legion.nest_hud.gift_center.ladybug"}
 
