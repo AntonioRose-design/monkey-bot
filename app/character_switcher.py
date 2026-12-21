@@ -743,6 +743,21 @@ class CharacterSwitcher:
         markers = {"more", "alliance", "bag", "quests", "worldmap"}
         return len(labels.intersection(markers)) >= 2
 
+    def _wait_for_hud(self, instance_id, adb_path, adb_serial, timeout=5.0):
+        """Poll for a stable Nest HUD; return as soon as it verifies.
+
+        Replaces fixed sleep(5.0)+single capture: fast switches return
+        in ~one capture, slow ones keep the same 5s deadline.
+        """
+        waited = 0.0
+        hud = self._capture(instance_id, adb_path, adb_serial)
+        while not self._looks_like_hud(hud) and waited < timeout:
+            step = min(1.0, timeout - waited)
+            self._sleep(step)
+            waited += step
+            hud = self._capture(instance_id, adb_path, adb_serial)
+        return hud
+
     def _return_to_hud(self, adb_path: str, adb_serial: str) -> dict:
         last = None
         for _ in range(4):
@@ -899,8 +914,7 @@ class CharacterSwitcher:
                 raise RuntimeError("Character switch stopped: the exact (State, Character Name) card was not found.")
             if chosen["is_active"]:
                 hud = self._return_to_hud(adb_path, adb_serial)
-                self._sleep(5.0)
-                hud = self._capture(instance_id, adb_path, adb_serial)
+                hud = self._wait_for_hud(instance_id, adb_path, adb_serial)
                 if not self._looks_like_hud(hud):
                     raise RuntimeError("Already-active character did not return to a stable Nest HUD.")
                 return {"switched": False, "already_active": True, "verified": True}
@@ -928,8 +942,7 @@ class CharacterSwitcher:
                 raise RuntimeError("Character switch stopped: dialog did not repeat the exact character name and a Switch/Confirm prompt.")
             confirm = self._exact_line(inspection, ("Switch", "Confirm"))
             inspection = self._tap_line(adb_path, adb_serial, inspection, confirm, "Switch confirmation")
-            self._sleep(5.0)
-            hud = self._capture(instance_id, adb_path, adb_serial)
+            hud = self._wait_for_hud(instance_id, adb_path, adb_serial)
             if not self._looks_like_hud(hud):
                 raise RuntimeError("Character switch did not produce a stable Nest HUD after 5 seconds.")
 

@@ -153,7 +153,8 @@ def detect_corner_navigation(image: Any) -> dict:
                             maxLineGap=max(2, int(min(w, h) * .008)))
     close, back = [], []
     if lines is not None:
-        for line in lines[:, 0]:
+        # OpenCV 4 returns (N,1,4), OpenCV 5 returns (N,4).
+        for line in lines.reshape(-1, 4):
             x1, y1, x2, y2 = map(int, line)
             dx, dy = x2-x1, y2-y1
             length = (dx*dx + dy*dy) ** .5
