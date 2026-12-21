@@ -1,0 +1,23 @@
+# Dependency update proposals. Dependabot opens PRs; it never merges.
+# pip updates land in requirements*.txt — regenerate requirements.lock in
+# the same PR before merging (see docs/CI_GATES.md). Grouped minor/patch
+# to keep the queue reviewable; majors arrive individually.
+version: 2
+updates:
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    groups:
+      pip-minor-patch:
+        update-types: ["minor", "patch"]
+    labels: ["dependencies"]
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 3
+    labels: ["dependencies", "ci"]

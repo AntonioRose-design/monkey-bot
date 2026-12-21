@@ -225,3 +225,9 @@ __marimo__/
 
 # MonkeyBot Desktop runtime data and harvested templates
 data/
+
+# Secret material — never commit keys or env variants
+*.pem
+*.key
+.env.*
+!.env.example
