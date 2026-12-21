@@ -294,7 +294,7 @@ DEFAULT_EXECUTION_RULES={
     "periodic_rest_break":{"enabled":False,"rest_minutes":15,"every_hours":4},
     "always_wake_for_shield":True,
     "action_pacing":{"min_seconds":0.5,"max_seconds":1.5},
-    "auto_dismiss_popups_and_reconnect":False,
+    "auto_dismiss_popups_and_reconnect":True,
     "block_all_diamond_confirmation_prompts":True,
     "strict_occupied_tile_guard":True,
     "under_attack_override":{"enabled":True,"shield_threshold_minutes":15,"auto_bubble":False,"pause_outbound_marches":True},

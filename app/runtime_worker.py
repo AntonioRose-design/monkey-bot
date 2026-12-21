@@ -316,6 +316,10 @@ def classify_failure(error: str) -> str:
     day; max_attempts still caps total retries.
     """
     text = str(error or "").casefold()
+    # A parked popup tapped nothing; retrying after backoff is safe even
+    # when the popup was an offer surface.  Never 24h-suppress for it.
+    if "popup interrupter parked" in text:
+        return "transient"
     # Reassurances like "no premium spend was attempted" are not safety blocks.
     text = re.sub(r"\bno\b[^.;]*(spend|purchase|tap)[^.;]*", "", text)
     if any(re.search(pattern, text) for pattern in _SAFETY_FAILURE_PATTERNS):
@@ -897,6 +901,8 @@ class DirectADBExecutor:
         self._sleep = sleeper
         self._random = random_source or random.Random()
         self._routine_machines: dict[str, Any] = {}
+        self._popup_budgets: dict[str, Any] = {}
+        self._popup_capture_guard: set[str] = set()
 
     @staticmethod
     def _quiet_flags() -> int:
@@ -1249,7 +1255,7 @@ class DirectADBExecutor:
             )
             return {"tapped": False, "reason": str(exc)[:240]}
 
-    def _capture_fast_inspection(self, instance_id: str, adb_path: str, adb_serial: str) -> dict:
+    def _capture_fast_inspection_raw(self, instance_id: str, adb_path: str, adb_serial: str) -> dict:
         """One ADB frame + singleton RapidOCR; avoid Brain/V3/V4 multi-pass preflight."""
         png = self.harvester._capture_png(adb_path, adb_serial)
         inspection = self.harvester.inspect_live_frame(instance_id, png)
@@ -1265,7 +1271,7 @@ class DirectADBExecutor:
             log.debug("Fast Nest HUD recognition skipped: %s", str(exc)[:120])
         return inspection
 
-    def _capture_inspection(self, instance_id: str, adb_path: str, adb_serial: str) -> dict:
+    def _capture_inspection_raw(self, instance_id: str, adb_path: str, adb_serial: str) -> dict:
         png = self.harvester._capture_png(adb_path, adb_serial)
         inspection = self.harvester.inspect_live_frame(instance_id, png)
         inspection["_instance_id"] = str(instance_id)
@@ -1591,6 +1597,282 @@ class DirectADBExecutor:
             log.debug("Universal signal scan skipped for %s: %s", instance_id, str(exc)[:160])
         return inspection
 
+    # -- Global popup interrupter -------------------------------------
+    # Every capture (full and fast/flyer) passes through the interrupter
+    # unless opted out or already inside it (recursion guard).  Parked
+    # popups are annotated on the inspection; explicit interception
+    # raises PopupBlockedError, which classify_failure treats as
+    # transient (retry with backoff, never 24h suppression).
+
+    def _popup_enabled(self, instance_id: str) -> bool:
+        context = self._resource_guardian_context.get(instance_id) or {}
+        rules = context.get("rules") or {}
+        # Master flag: auto_dismiss_popups_and_reconnect (UI setting,
+        # default True).  An explicit saved False is respected.
+        return rules.get("auto_dismiss_popups_and_reconnect", True) is not False
+
+    def _popup_budget(self, instance_id: str):
+        from .popup_interrupter import PopupBudget
+        budget = self._popup_budgets.get(str(instance_id))
+        if budget is None:
+            budget = PopupBudget()
+            self._popup_budgets[str(instance_id)] = budget
+        return budget
+
+    def _reset_popup_budget(self, instance_id: str) -> None:
+        self._popup_budgets.pop(str(instance_id), None)
+
+    def _capture_inspection(
+        self, instance_id: str, adb_path: str, adb_serial: str,
+        *, popup_intercept: bool = True,
+    ) -> dict:
+        inspection = self._capture_inspection_raw(instance_id, adb_path, adb_serial)
+        if not popup_intercept or str(instance_id) in self._popup_capture_guard:
+            return inspection
+        return self._apply_popup_interrupter(
+            instance_id, adb_path, adb_serial, inspection,
+            capture_raw=self._capture_inspection_raw,
+        )
+
+    def _capture_fast_inspection(
+        self, instance_id: str, adb_path: str, adb_serial: str,
+        *, popup_intercept: bool = True,
+    ) -> dict:
+        inspection = self._capture_fast_inspection_raw(instance_id, adb_path, adb_serial)
+        if not popup_intercept or str(instance_id) in self._popup_capture_guard:
+            return inspection
+        return self._apply_popup_interrupter(
+            instance_id, adb_path, adb_serial, inspection,
+            capture_raw=self._capture_fast_inspection_raw,
+        )
+
+    def _apply_popup_interrupter(
+        self, instance_id: str, adb_path: str, adb_serial: str,
+        inspection: dict, *, routine_label: str = "",
+        expected_scene: str | None = None, taps: list[dict] | None = None,
+        raise_on_park: bool = False, capture_raw=None,
+    ) -> dict:
+        from .popup_interrupter import (
+            BACK_KEY, DISMISS, NONE, PARK, WAIT, PopupBlockedError,
+            classify_popup, decide_popup, inspection_fingerprint,
+            popup_event_message,
+        )
+        instance_id = str(instance_id)
+        if instance_id in self._popup_capture_guard:
+            return inspection
+        if classify_popup(inspection) == NONE:
+            return inspection
+        context = self._resource_guardian_context.get(instance_id) or {}
+        routine_key = str(context.get("routine_key") or "")
+        if not self._popup_enabled(instance_id):
+            inspection["popup_interrupter"] = {
+                "parked": True, "disabled": True,
+                "popup_class": classify_popup(inspection),
+                "reason": "auto_dismiss_popups_and_reconnect is disabled",
+            }
+            if raise_on_park:
+                raise PopupBlockedError(
+                    classify_popup(inspection),
+                    "auto-dismiss is disabled in execution rules",
+                )
+            return inspection
+        capture_raw = capture_raw or self._capture_inspection_raw
+        budget = self._popup_budget(instance_id)
+        events: list[dict] = list(inspection.get("popup_events") or [])
+        self._popup_capture_guard.add(instance_id)
+        try:
+            current = inspection
+            while True:
+                popup_class = classify_popup(current)
+                if popup_class == NONE:
+                    if events:
+                        current["popup_events"] = events
+                        current["_popup_intercepted"] = True
+                    return current
+                decision = decide_popup(current, budget=budget)
+                scene_before = _inspection_scene(current)
+                if not raise_on_park and decision.popup_class in {
+                    "confirm_action", "unknown_modal", "system",
+                }:
+                    # Capture-hook conservatism: a routine may have opened
+                    # this dialog intentionally.  Annotate and park here;
+                    # only explicit interception may Cancel/Back it.
+                    current["popup_interrupter"] = {
+                        "parked": True, "popup_class": decision.popup_class,
+                        "reason": "parked at capture hook; explicit interception required",
+                        "failure_class": "transient",
+                    }
+                    current["popup_events"] = events
+                    return current
+                if decision.action == WAIT:
+                    # Reconnect/loading: wait and recapture within a
+                    # bounded deadline; tap only an exact reconnect
+                    # control if one appears (decide handles that).
+                    waited = 0.0
+                    wait_deadline = 10.0 if raise_on_park else 2.0
+                    while decision.action == WAIT and waited < wait_deadline:
+                        self._sleep(2.0)
+                        waited += 2.0
+                        current = capture_raw(instance_id, adb_path, adb_serial)
+                        if classify_popup(current) == NONE:
+                            break
+                        decision = decide_popup(current, budget=budget)
+                    if classify_popup(current) == NONE:
+                        events.append({"popup_class": popup_class,
+                                       "action": "wait", "success": True})
+                        record_execution_log(
+                            instance_id, "Popup Interrupter", "SUCCESS",
+                            popup_event_message(
+                                popup_class=popup_class, action="wait",
+                                success=True, routine_key=routine_key,
+                                scene_before=scene_before,
+                                scene_after=_inspection_scene(current)))
+                        continue
+                    if decision.action == WAIT:
+                        decision.action = PARK
+                        decision.reason = "reconnect did not clear within deadline"
+                if decision.action == PARK:
+                    current["popup_interrupter"] = {
+                        "parked": True, "popup_class": decision.popup_class,
+                        "reason": decision.reason, "failure_class": "transient",
+                    }
+                    current["popup_events"] = events
+                    record_execution_log(
+                        instance_id, "Popup Interrupter", "WARN",
+                        popup_event_message(
+                            popup_class=decision.popup_class, action="park",
+                            control_label=decision.control_label,
+                            success=False, routine_key=routine_key,
+                            scene_before=scene_before,
+                            scene_after=scene_before)
+                        + f" reason={decision.reason}")
+                    if raise_on_park:
+                        raise PopupBlockedError(decision.popup_class,
+                                                decision.reason)
+                    return current
+                # DISMISS or BACK_KEY: Guardian-gate every action.
+                label = ("Android Back" if decision.action == BACK_KEY
+                         else str(decision.control_label or "Close"))
+                guardian = self.resource_guardian.evaluate_action(
+                    instance_id=instance_id,
+                    scope_id=str(context.get("scope_id") or f"instance:{instance_id}"),
+                    routine_key="popup_interrupter",
+                    routine_label=routine_label or "Popup Interrupter",
+                    action_label=label, screen_text="",
+                    inspection={"image": current.get("image"), "text": "",
+                                "regions": [dict(decision.control)] if decision.control else []},
+                    rules=context.get("rules") or safe_execution_rules({}),
+                    options=context.get("options") or {},
+                )
+                if not guardian.get("allowed"):
+                    current["popup_interrupter"] = {
+                        "parked": True, "popup_class": decision.popup_class,
+                        "reason": f"Resource Guardian withheld dismissal: {guardian.get('reason')}",
+                        "failure_class": "transient",
+                    }
+                    current["popup_events"] = events
+                    if raise_on_park:
+                        raise PopupBlockedError(
+                            decision.popup_class,
+                            "Resource Guardian withheld the dismissal control")
+                    return current
+                fingerprint_before = inspection_fingerprint(current)
+                budget.record(fingerprint_before)
+                if decision.action == BACK_KEY:
+                    from .adb_transport import run_adb_command
+                    serial = (str(adb_serial).strip() if isinstance(adb_serial, str)
+                              else f"127.0.0.1:{int(adb_serial)}")
+                    result = run_adb_command(
+                        adb_path, serial,
+                        ["shell", "input", "keyevent", "4"], timeout=8)
+                    if getattr(result, "returncode", 1):
+                        current["popup_interrupter"] = {
+                            "parked": True, "popup_class": decision.popup_class,
+                            "reason": "Android Back keyevent failed",
+                            "failure_class": "transient",
+                        }
+                        if raise_on_park:
+                            raise PopupBlockedError(decision.popup_class,
+                                                    "Android Back keyevent failed")
+                        return current
+                    if taps is not None:
+                        taps.append({"label": "Android Back",
+                                     "popup_interception": True,
+                                     "popup_class": decision.popup_class})
+                else:
+                    control = decision.control or {}
+                    image = current.get("image")
+                    x = int(float(control.get("left") or 0)
+                            + float(control.get("width") or 0) / 2)
+                    y = int(float(control.get("top") or 0)
+                            + float(control.get("height") or 0) / 2)
+                    if image is not None and control.get("source") != "universal_close_detector":
+                        safe = self.vision_intelligence_v4.safe_tap_point(
+                            control, image.width, image.height,
+                            current.get("regions") or [],
+                            edge_inset=0.20, safety_buffer=30.0)
+                        if not safe.get("safe"):
+                            current["popup_interrupter"] = {
+                                "parked": True,
+                                "popup_class": decision.popup_class,
+                                "reason": "dismissal tap point failed safety geometry",
+                                "failure_class": "transient",
+                            }
+                            if raise_on_park:
+                                raise PopupBlockedError(
+                                    decision.popup_class,
+                                    "dismissal tap point failed safety geometry")
+                            return current
+                        x, y = int(safe["x"]), int(safe["y"])
+                    self._tap(adb_path, adb_serial, x, y)
+                    if taps is not None:
+                        taps.append({"label": label, "x": x, "y": y,
+                                     "popup_interception": True,
+                                     "popup_class": decision.popup_class})
+                self._sleep(0.45)
+                after = capture_raw(instance_id, adb_path, adb_serial)
+                after_class = classify_popup(after)
+                fingerprint_after = inspection_fingerprint(after)
+                progressed = fingerprint_after != fingerprint_before
+                success = after_class == NONE or progressed
+                events.append({
+                    "popup_class": decision.popup_class,
+                    "action": decision.action, "control": label,
+                    "success": bool(success and after_class == NONE),
+                    "scene_before": scene_before,
+                    "scene_after": _inspection_scene(after),
+                })
+                record_execution_log(
+                    instance_id, "Popup Interrupter",
+                    "SUCCESS" if after_class == NONE else "WARN",
+                    popup_event_message(
+                        popup_class=decision.popup_class,
+                        action=decision.action, control_label=label,
+                        success=after_class == NONE,
+                        routine_key=routine_key,
+                        scene_before=scene_before,
+                        scene_after=_inspection_scene(after)))
+                after["popup_events"] = events
+                if after_class == NONE:
+                    after["_popup_intercepted"] = True
+                    return after
+                if not progressed:
+                    after["popup_interrupter"] = {
+                        "parked": True, "popup_class": after_class,
+                        "reason": "dismissal produced no fingerprint progress",
+                        "failure_class": "transient",
+                    }
+                    if raise_on_park:
+                        raise PopupBlockedError(
+                            after_class,
+                            "dismissal produced no screen progress")
+                    return after
+                # Stacked popup: loop while budget remains; decide_popup
+                # parks when budget/fingerprint progress is exhausted.
+                current = after
+        finally:
+            self._popup_capture_guard.discard(instance_id)
+
     @staticmethod
     def _has_label(inspection: dict, labels: tuple[str, ...]) -> bool:
         wanted = {str(label).casefold() for label in labels}
@@ -1680,155 +1962,21 @@ class DirectADBExecutor:
         expected_scene: str | None = None,
         taps: list[dict] | None = None,
     ) -> dict:
-        """Dismiss only verified safe popup controls, otherwise traceback to a clean nest."""
-        from .vision_intelligence_v4 import SCENE_NODE
-        v4 = inspection.get("vision_intelligence_v4") or {}
-        scene = str(v4.get("scene") or "unknown")
-        if scene not in {"modal_dialog", "reconnect_or_loading", "monetization_overlay"}:
-            return inspection
+        """Explicit popup interception; parked popups raise transient.
 
-        plan = self.vision_intelligence_v4.planned_transition(instance_id) or {}
-        target_scene = (
-            expected_scene
-            or plan.get("expected_scene")
-            or self.vision_intelligence_v4.last_stable_scene(instance_id)
-            or "nest_overview"
-        )
-        source_scene = str(plan.get("source_scene") or self.vision_intelligence_v4.last_stable_scene(instance_id) or "unknown")
-        record_execution_log(
-            instance_id, "Vision Intelligence 4.0", "WARN",
-            f"Autonomous Popup Interception: {scene} detected ({float(v4.get('confidence') or 0):.0%}); "
-            f"target scene={target_scene}. Only Close X / Cancel / Back can be considered.",
-        )
-
-        # Vision 6 popup gate: announcement-only copy can be dismissed with
-        # an exact close/back/continue control; purchase and unknown confirm
-        # prompts remain parked for an operator.
-        popup_text = str(inspection.get("text") or "").casefold()
-        if scene == "monetization_overlay" or any(word in popup_text for word in (
-            "purchase", "buy", "diamond", "confirm", "spend", "cost:", "price:",
-        )):
-            record_execution_log(instance_id, "Vision Intelligence 7.0", "WARN",
-                                 "Popup dismissal withheld because the screen contains a spend or purchase signal.")
-            return inspection
-        safe_promo = any(marker in popup_text for marker in (
-            "announcement", "event notice", "daily reminder", "tap to continue",
-        ))
-        has_continue = any(str(region.get("label") or "").strip().casefold() == "tap to continue"
-                           for region in inspection.get("regions") or [])
-        if scene == "modal_dialog" and not (safe_promo or has_continue):
-            record_execution_log(instance_id, "Vision Intelligence 7.0", "WARN",
-                                 "Popup dismissal withheld because this confirmation dialog is unfamiliar.")
-            return inspection
-
-        image = inspection.get("image")
-        regions = inspection.get("regions") or []
-        if image is not None:
-            candidates = self.vision_intelligence_v4.safe_dismiss_candidates(
-                regions, image.width, image.height,
-            )
-        else:
-            candidates = []
-        context = self._resource_guardian_context.get(instance_id) or {
-            "scope_id": f"instance:{instance_id}",
-            "routine_key": "vision_popup_interceptor",
-            "rules": safe_execution_rules({}), "options": {},
-        }
-        for candidate in candidates:
-            label = str(candidate.get("label") or "").strip()
-            # Evaluate the dismissal as a navigation-only action. The complete live
-            # frame remains available to V4's currency-buffer check, while the
-            # Guardian receives only the safe control to avoid classifying the
-            # popup's underlying offer text as the action being requested.
-            guardian_inspection = {
-                "image": image, "text": "", "regions": [dict(candidate)],
-            }
-            guardian = self.resource_guardian.evaluate_action(
-                instance_id=instance_id,
-                scope_id=str(context.get("scope_id") or f"instance:{instance_id}"),
-                routine_key="vision_popup_interceptor",
-                routine_label="Vision Intelligence 4.0 Popup Interceptor",
-                action_label=label,
-                screen_text="",
-                inspection=guardian_inspection,
-                rules=context.get("rules") or safe_execution_rules({}),
-                options=context.get("options") or {},
-            )
-            if not guardian.get("allowed"):
-                record_execution_log(
-                    instance_id, "Vision Intelligence 4.0", "WARN",
-                    f"Popup dismissal {label!r} was withheld by Resource Guardian: {guardian.get('reason')}.",
-                )
-                continue
-            safe = self.vision_intelligence_v4.safe_tap_point(
-                candidate, image.width, image.height, regions,
-                edge_inset=0.20, safety_buffer=30.0,
-            )
-            if not safe.get("safe"):
-                continue
-            x, y = int(safe["x"]), int(safe["y"])
-            self._tap(adb_path, adb_serial, x, y)
-            if taps is not None:
-                taps.append({
-                    "label": label, "x": x, "y": y,
-                    "x_pct": x / max(1, image.width),
-                    "y_pct": y / max(1, image.height),
-                    "confidence": float(candidate.get("confidence") or 0),
-                    "popup_interception": True,
-                })
-            self._sleep(0.45)
-            after = self._capture_inspection(instance_id, adb_path, adb_serial)
-            after_v4 = after.get("vision_intelligence_v4") or {}
-            verification = self.vision_intelligence_v4.verify_transition(
-                str(target_scene), str(after_v4.get("scene") or "unknown"),
-                source_scene, float(after_v4.get("confidence") or 0),
-            )
-            if not verification.get("unexpected"):
-                method = "OCR"
-                node = SCENE_NODE.get(scene, "unknown_popup")
-                self.vision_intelligence_v4.record_tap_outcome(node, candidate, method, True)
-                after["_v4_popup_intercepted"] = True
-                record_execution_log(
-                    instance_id, "Vision Intelligence 4.0", "SUCCESS",
-                    f"Autonomous Popup Interception cleared {scene} with {label}; "
-                    f"verified scene={after_v4.get('scene')} ({float(after_v4.get('confidence') or 0):.0%}).",
-                )
-                return after
-            if after_v4.get("scene") in {"modal_dialog", "reconnect_or_loading", "monetization_overlay"}:
-                # Do not cycle through several adjacent close/cancel boxes. One
-                # verified dismissal attempt is the limit for this interruption.
-                break
-
-        record_execution_log(
-            instance_id, "Vision Intelligence 4.0", "WARN",
-            "No safe dismissal produced the predicted scene; invoking Traceback to Nest recovery.",
-        )
-        try:
-            from .ui_brain import traceback_to_nest
-            recovery = traceback_to_nest(instance_id, max_hops=5)
-        except Exception as exc:
-            recovery = {"recovered": False, "reason": str(exc)[:180]}
-        if recovery.get("recovered"):
-            restored = self._capture_inspection(instance_id, adb_path, adb_serial)
-            restored_v4 = restored.get("vision_intelligence_v4") or {}
-            restored_node = (restored.get("screen_identification") or {}).get("node_id")
-            restored_confidence = float(restored_v4.get("confidence") or 0)
-            verified_nest = (
-                restored_v4.get("scene") == "nest_overview" and restored_confidence >= 0.55
-            ) or (
-                restored_node == "nest_hud"
-                and float((restored.get("screen_identification") or {}).get("confidence") or 0) >= 55
-            )
-            if verified_nest:
-                restored["_v4_recovered_to_nest"] = True
-                record_execution_log(
-                    instance_id, "Vision Intelligence 4.0", "SUCCESS",
-                    "Traceback to Nest recovered and verified the nest overview after an interruption.",
-                )
-                return restored
-        raise RuntimeError(
-            "Vision Intelligence 4.0: popup/reconnect interruption could not be safely dismissed "
-            "or verified at the nest; the routine was stopped."
+        Delegates to the global popup interrupter (app/popup_interrupter.py):
+        class-based policy, Guardian-gated exact/visual controls only,
+        per-run budget, verified dismissal.  A popup that cannot be
+        safely dismissed raises PopupBlockedError, which the failure
+        policy treats as transient (backoff retry), not a routine abort
+        with full cooldown.  No traceback-to-nest: navigating away from
+        the routine's expected scene is not recovery.
+        """
+        return self._apply_popup_interrupter(
+            instance_id, adb_path, adb_serial, inspection,
+            routine_label=routine_label, expected_scene=expected_scene,
+            taps=taps, raise_on_park=True,
+            capture_raw=self._capture_inspection_raw,
         )
 
     def _brain_preflight(self, instance_id: str, adb_path: str, adb_serial: str, routine_key: str) -> None:
@@ -3411,7 +3559,6 @@ class DirectADBExecutor:
             daily_login_region_is_safe,
             daily_login_gold_claim_button,
             daily_login_back_anchor,
-            safe_popup_dismissal_candidate,
             _DAILY_LOGIN_BLOCKED_RE,
             PAID_PASS_BLOCKLIST,
         )
@@ -3573,27 +3720,19 @@ class DirectADBExecutor:
 
         def dismiss_reward_popup(frame):
             stopped()
-            text = surface_text(frame)
-            scene = str((frame.get("vision_intelligence_v4") or {}).get("scene") or "").casefold()
-            candidate = safe_popup_dismissal_candidate(frame.get("regions", []))
-            text_popup = bool(re.search(r"\b(?:congratulations|claimed successfully|tap to continue)\b", text, re.I))
-            popup_detected = (
-                scene in {"modal_dialog", "reward_popup", "popup", "popup_dialog", "modal_open"}
-                or text_popup or candidate is not None
-            )
-            if not popup_detected:
+            from .popup_interrupter import PopupBlockedError, classify_popup, decide_popup
+            # Route through the global popup policy: exact Close /
+            # Tap-to-continue controls only.  The old fixed lower-center
+            # coordinate tap is gone -- a layout shift could put a paid
+            # control there.  No exact control = transient park.
+            if classify_popup(frame) == "none":
                 return frame
-            if candidate is None and scene not in {"popup_dialog", "modal_open", "modal_dialog", "reward_popup", "popup"} and not text_popup:
-                raise RuntimeError("Daily Login Rewards popup has no exact safe OCR dismissal label.")
-            image = frame.get("image")
-            if image is None:
-                raise RuntimeError("Daily Login Rewards popup has no screenshot for its fixed dismissal target.")
-            # Operator-calibrated lower-center popup dismissal: (0.50, 0.86).
-            target = {"label": "Tap to Continue", "left": round(image.width*.46),
-                "top": round(image.height*.82), "width": round(image.width*.08),
-                "height": round(image.height*.08), "confidence": 90,
-                "source": "verified_reward_popup_lower_center"}
-            return fast_tap(frame, target, {"gift_center","login_gift","left_drawer_open","popup_dialog","modal_open","ant_growth_supply","growth_weekly_pass","login_box"})
+            decision = decide_popup(frame)
+            if decision.action != "dismiss" or decision.control is None:
+                raise PopupBlockedError(
+                    decision.popup_class,
+                    "Daily Login reward popup has no exact safe dismissal control")
+            return fast_tap(frame, decision.control, {"gift_center","login_gift","left_drawer_open","popup_dialog","modal_open","ant_growth_supply","growth_weekly_pass","login_box"})
 
         def exact_regions(frame, label):
             expected = re.sub(r"[^a-z0-9]+", "", label.casefold())
@@ -6577,6 +6716,7 @@ class DirectADBExecutor:
         """Run every live routine through the shared guarded state-machine lifecycle."""
         instance_id = str(instance["id"])
         routine_key = str(task["routine_key"])
+        self._reset_popup_budget(instance_id)
         from .licensing import require_routine_entitlement
         try:
             require_routine_entitlement(routine_key)
@@ -6643,6 +6783,7 @@ class DirectADBExecutor:
         instance_id = str(instance["id"])
         routine_key = str(task["routine_key"])
         policy_rules = safe_execution_rules(rules or {})
+        self._reset_popup_budget(instance_id)
         scope_id = str(task.get("nest_id") or f"instance:{instance_id}")
         self._resource_guardian_context[instance_id] = {
             "scope_id": scope_id, "routine_key": routine_key,
