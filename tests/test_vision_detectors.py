@@ -115,6 +115,15 @@ class VisionDetectorTests(unittest.TestCase):
         detections = __import__("app.vision_detectors", fromlist=["detect_close_x"]).detect_close_x(image)
         self.assertTrue(any(item["kind"] == "close_x" for item in detections))
 
+    def test_close_x_detector_bright_edge_frame_does_not_index_out_of_bounds(self):
+        # Regression: sampling margin was 5px but probes reach radius 8, so
+        # bright pixels near a border-touching zone raised IndexError.
+        detect_close_x = __import__("app.vision_detectors", fromlist=["detect_close_x"]).detect_close_x
+        for size in [(900, 1600), (641, 361), (320, 240), (64, 64), (20, 20)]:
+            with self.subTest(size=size):
+                detections = detect_close_x(Image.new("RGB", size, (255, 255, 255)))
+                self.assertIsInstance(detections, list)
+
     def test_occupied_tile_nameplate_is_not_clear(self):
         image = Image.new("RGB", (640, 360), (25, 30, 40))
         ImageDraw.Draw(image).rectangle((220, 150, 390, 178), fill=(30, 100, 210))
