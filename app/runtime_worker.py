@@ -3816,16 +3816,36 @@ class DirectADBExecutor:
 
         for quest_task in pending:
             skipped.append(quest_task["key"])
+        # Exit the quest menu cleanly: leaving the bot in a submenu makes
+        # the next routine's preflight traceback (and fail) instead of run.
+        # Nothing-to-claim (dailies done manually) is a verified no-op.
+        returned_to_nest = _is_nest_hud_scene(_inspection_scene(inspection))
+        if not returned_to_nest:
+            try:
+                inspection = self._return_via_ocr(
+                    instance_id, routine_label, adb_path, adb_serial,
+                    inspection, taps, stop_event,
+                )
+                returned_to_nest = _is_nest_hud_scene(
+                    _inspection_scene(inspection))
+            except RuntimeError:
+                returned_to_nest = False
+        already_done = not visited and not claimed_milestones and not shop_items_claimed
         record_execution_log(
             instance_id, routine_label, "SUCCESS",
             f"Daily Quest pass finished: {len(visited)} Go target(s), "
             f"{len(claimed_milestones)} milestone chest(s), "
             f"{shop_items_claimed} free/token shop item(s), "
-            f"{len(skipped)} enabled task(s) not visible or not safely actionable.",
+            f"{len(skipped)} enabled task(s) not visible or not safely actionable."
+            + (" Already done / nothing claimable; verified no-op."
+               if already_done else "")
+            + f" Returned to nest HUD: {returned_to_nest}.",
         )
         return {
             "executor": "windows_adb_daily_quest",
             "verified": True,
+            "already_done": already_done,
+            "returned_to_nest": returned_to_nest,
             "visited_tasks": visited,
             "skipped_tasks": skipped,
             "milestones_claimed": claimed_milestones,

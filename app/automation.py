@@ -1437,6 +1437,19 @@ def apply_farm_preset(payload:PresetApplyInput):
             except (ValueError,TypeError,Exception) as exc:
                 raise HTTPException(422,"Saved custom preset is invalid.") from exc
         saved_profile=_persist_routine_profile(db,profile_key,account,update)
+        # Rotation executes character profiles when a roster exists, while
+        # presets are applied from the instance deck. Propagate to included
+        # characters or the UI shows the preset ON while the executor runs
+        # stale character profiles (live 0%-success mismatch).
+        for character in db.execute(
+            """SELECT id,character_name FROM instance_characters
+               WHERE instance_id=? AND include_in_rotation=1""",
+            (payload.instance_id,),
+        ).fetchall():
+            _persist_routine_profile(
+                db,"character:"+character["id"],
+                {"label":character["character_name"]},update,
+            )
         if payload.preset_id=="kill_event_lockdown":
             # Do not let already queued outbound world-map work fire after the
             # lockdown preset is applied. Running marches are left untouched;

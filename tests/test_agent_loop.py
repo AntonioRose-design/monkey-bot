@@ -57,6 +57,24 @@ class AgentLoopTests(unittest.TestCase):
         self.assertTrue(result.success)
         self.assertEqual(result.final_observation["fingerprint"], "c")
 
+    def test_already_done_quest_menu_is_success_noop(self):
+        # Dailies claimed manually: quest menu has no Claim, bot backs out
+        # to HUD and must succeed as no-op, not fail/retry or re-enter.
+        frames = [
+            {"text": "Quests Daily Quest Completed", "fingerprint": "q",
+             "regions": [region("X", 100, 10)]},
+            {"text": "Nest Quests Mail Alliance", "fingerprint": "h",
+             "scene": "nest_overview", "screen_state": "nest_hud",
+             "regions": [region("Quests", 10, 200)]},
+        ]
+        result = run_ooda(
+            goal_for("quest_rewards"), observe=lambda: frames[0],
+            act=lambda _f, _c: frames[1], scroll=lambda _f: None,
+            back=lambda _f, _c: frames[1],
+        )
+        self.assertTrue(result.success)
+        self.assertEqual(result.reason, "already_done_no_claimable")
+
     def test_scroll_occurs_at_most_once(self):
         calls = {"count": 0}
         def scroll(_frame):
