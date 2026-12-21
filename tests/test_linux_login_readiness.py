@@ -1,6 +1,5 @@
 import json
 import os
-import subprocess
 import tempfile
 import urllib.error
 import unittest
@@ -12,25 +11,25 @@ from app import desktop_launcher as windows
 
 
 class LinuxDesktopReadinessTests(unittest.TestCase):
-    def test_linux_launcher_auto_updates_main_with_fast_forward_only(self):
-        results = [
-            subprocess.CompletedProcess(["git"], 0, "abc123\n", ""),
-            subprocess.CompletedProcess(["git"], 0, "Already up to date.\n", ""),
-            subprocess.CompletedProcess(["git"], 0, "def456\n", ""),
-        ]
-        with patch.object(linux.subprocess, "run", side_effect=results) as run:
+    def test_linux_launcher_checks_for_update_without_pulling(self):
+        from app.update_check import UpdateStatus
+
+        available = UpdateStatus(
+            state="update_available", current_commit="abc123", behind=1, source="main")
+        with patch("app.update_check.check_for_update", return_value=available) as check:
             commit, status = linux._auto_update_repository(Path("/tmp/monkeybot"))
-        self.assertEqual(commit, "def456")
-        self.assertEqual(status, "Up to Date")
-        pull = run.call_args_list[1].args[0]
-        self.assertEqual(pull, ["git", "pull", "--ff-only", "origin", "main"])
-        self.assertEqual(run.call_args_list[1].kwargs["env"]["GIT_TERMINAL_PROMPT"], "0")
+        self.assertEqual(commit, "abc123")
+        self.assertEqual(status, "Update Available")
+        check.assert_called_once_with(Path("/tmp/monkeybot"), timeout=5.0)
 
     def test_linux_launcher_falls_back_to_cached_checkout_when_offline(self):
-        with patch.object(linux.subprocess, "run", side_effect=OSError("offline")):
+        from app.update_check import UpdateStatus
+
+        offline = UpdateStatus(state="offline", current_commit="abc123")
+        with patch("app.update_check.check_for_update", return_value=offline):
             commit, status = linux._auto_update_repository(Path("/tmp/monkeybot"))
-        self.assertEqual(commit, "unknown")
-        self.assertEqual(status, "Offline • Cached")
+        self.assertEqual(commit, "abc123")
+        self.assertEqual(status, "Offline \u2022 Cached")
 
     def test_linux_readiness_probe_uses_api_health_route(self):
         response = MagicMock()
@@ -111,7 +110,10 @@ class LinuxDesktopReadinessTests(unittest.TestCase):
         self.assertIn("use app.linux_desktop_launcher on Linux", launcher)
         self.assertNotIn("from .linux_desktop_launcher import run_desktop", launcher)
         linux_launcher = (Path(__file__).resolve().parents[1] / "app" / "linux_desktop_launcher.py").read_text(encoding="utf-8")
-        self.assertIn('"git", "pull", "--ff-only", "origin", "main"', linux_launcher)
+        # Startup checks only; applying an update is the prompted,
+        # fast-forward-only path in app/update_check.py.
+        self.assertIn("from .update_check import check_for_update", linux_launcher)
+        self.assertNotIn('"pull"', linux_launcher)
 
     def test_local_api_cors_allows_loopback_aliases_and_supported_hosted_origins(self):
         from app.main import app
