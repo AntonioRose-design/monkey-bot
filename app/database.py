@@ -18,6 +18,12 @@ CREATE TABLE IF NOT EXISTS membership_licenses (
  status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','revoked','expired')),
  activated_at TEXT NOT NULL, expires_at TEXT, promo_code TEXT, metadata_json TEXT NOT NULL DEFAULT '{}'
 );
+CREATE TABLE IF NOT EXISTS membership_interest (
+ interest_id TEXT PRIMARY KEY, tier TEXT NOT NULL
+  CHECK(tier IN ('STANDARD','ELITE','LEGENDARY_VIP')),
+ contact TEXT, founding_offer_code TEXT,
+ created_at TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'local_ui'
+);
 CREATE TABLE IF NOT EXISTS accounts (
  id TEXT PRIMARY KEY, label TEXT NOT NULL, game_server TEXT,
  account_reference TEXT, status TEXT NOT NULL DEFAULT 'active'
