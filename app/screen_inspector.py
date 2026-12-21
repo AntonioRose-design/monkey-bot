@@ -96,19 +96,10 @@ def classify_nest_hud_fast(image: Image.Image, regions: list[dict] | None = None
 
 
 def frame_hash64(png_or_image):
-    """Fast deterministic 64-bit grayscale downsample hash (16x28 bytes)."""
-    from io import BytesIO
-    if isinstance(png_or_image,Image.Image):
-        image=png_or_image
-    else:
-        image=Image.open(BytesIO(png_or_image))
-    gray=image.convert("L").resize((16,28),Image.Resampling.BILINEAR)
-    data=gray.tobytes()
-    value=0
-    # Byte hash over the downsample is intentionally exact and cheap.
-    import hashlib
-    value=int.from_bytes(hashlib.blake2b(data,digest_size=8).digest(),"big")
-    return value
+    """Delegate to the canonical Perception hash (identical values)."""
+    from .perception import frame_hash64 as _canonical
+
+    return _canonical(png_or_image)
 
 
 _RESOURCE_LABELS = ("Food", "Leaf", "Water", "Fungus", "Diamonds")

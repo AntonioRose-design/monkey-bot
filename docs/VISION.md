@@ -1,8 +1,9 @@
 # Vision architecture — MonkeyBot
 
 Ceiling roadmap T1/T2 (perception consolidation + confidence calibration).
-PR 1 (this foundation) adds the unified facade; it does not yet delete
-any stack. Migration is incremental and golden-screen-gated.
+PR 1 added the unified facade; PR 2 wires it into the live runtime
+capture path. No stack is deleted yet. Migration is incremental and
+golden-screen-gated.
 
 ## Inventory at PR 1 (2026-12-20, main `c3eeff1`)
 
@@ -82,10 +83,29 @@ No vision PR merges if a golden decision regresses.
   golden harness, opt-in adoption in popup interrupter +
   wait-for-condition, undefined-name bug fixed in `vision_verifier`
   (`_ocr_scan` import). No behavior change at historical thresholds.
-- **PR 2:** migrate `runtime_worker` capture/inspection to the facade
-  (cache + ROI polling in wait loops, low-confidence telemetry wired to
-  routine runs), YOLO `popup_close_x` into the dismissal path, retire
-  duplicate hashes/helpers behind facade functions.
+- **PR 2 (this):** runtime capture/inspection runs through the facade.
+  Every `runtime_worker` raw capture (full + fast, all return paths) is
+  annotated by a per-slot `Perception`: calibrated region confidence,
+  scene decision, facade cache, and deduped `perception_low_confidence`
+  telemetry into the active routine run. The harvester's ad-hoc OCR
+  cache is now the facade `PerceptionCache` (per-instance,
+  fingerprint-keyed, 2.5s TTL, copy-isolated regions), so wait-loop
+  polls of an unchanged frame skip OCR and a changed frame can never
+  serve stale regions; verified taps and popup dismissals/back
+  invalidate both caches. YOLO `popup_close_x` enters the dismissal
+  path only when a model file is present (`assets/models/hud_yolo11n.onnx`,
+  never downloaded), inference runs only on popup-plausible frames,
+  and the detection passes the 0.80 safe floor in the top-right
+  quadrant — then it merges as an exact `Close X` region
+  (`yolo_label` preserved). Duplicate hashes/helpers retire behind
+  facade functions with byte-identical values: `frame_hash64`
+  (screen_inspector), `perceptual_dhash`/`hash_similarity` (v3/v4),
+  label normalization (popup/v1) and confidence normalization (v1/v4;
+  NaN/inf now park at 0). Deliberately kept: v4's punctuation-stripping
+  `_normal` (different semantics), the harvester/ui_brain center-crop
+  dHashes (persisted dedup/graph fingerprints), and full-frame capture
+  in generic wait loops (predicates + popup safety need the whole
+  frame; ROI polling stays a facade capability for known-area polls).
 - **PR 3:** fold v1 overlay analysis and v3 temporal signals into
   facade evidence, retire v5/v7 routers or re-home them, delete dead
   code, calibration report from telemetry outcomes.

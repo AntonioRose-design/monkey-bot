@@ -60,6 +60,7 @@ from .auto_explorer import (
     normalized_anchor,
     safe_ocr_region,
 )
+from .perception import PerceptionCache, PerceptionResult, frame_fingerprint
 from .process_utils import run_hidden
 
 logger = logging.getLogger(__name__)
@@ -397,7 +398,11 @@ class AutoHarvester:
         self._lock = threading.RLock()
         self._adb_clients: dict[str, Any] = {}
         self._adb_clients_lock = threading.RLock()
-        self._ocr_cache: dict[str, tuple[float, int, list, str, list]] = {}
+        # Facade-owned frame cache (PR 2): unchanged frames within the
+        # TTL skip OCR; fingerprint keying means a changed frame can
+        # never serve stale regions.  Per-instance keys preserve the
+        # historical isolation between emulator slots.
+        self._perception_cache = PerceptionCache(ttl_seconds=2.5, max_entries=128)
         self._load_existing_catalog()
 
     def _load_existing_catalog(self) -> None:
@@ -949,18 +954,33 @@ class AutoHarvester:
         except Exception as exc:
             raise RuntimeError("Captured screen image could not be decoded.") from exc
 
-        from .screen_inspector import frame_hash64
-        frame_hash = frame_hash64(image)
-        cache_key = str(instance_id)
-        now = time.monotonic()
+        fingerprint = frame_fingerprint(image)
+        cache_key = f"{instance_id}|{fingerprint}" if fingerprint else ""
+        cache_hit = False
+        # OCR stays under the harvester lock as before (shared RapidOCR
+        # singleton); the facade cache only skips the OCR pass itself.
         with self._lock:
-            cached = self._ocr_cache.get(cache_key)
-            if cached and now - cached[0] <= 2.5 and cached[1] == frame_hash:
-                regions, full_text, raw_regions = cached[2], cached[3], cached[4]
+            cached = self._perception_cache.get(cache_key) if cache_key else None
+            if cached is not None:
+                cache_hit = True
+                # Copy isolation: callers mutate regions (template_score,
+                # calibrated_confidence); cached payloads must stay clean.
+                regions = [dict(item) for item in cached.sources.get("regions_data") or []]
+                raw_regions = [dict(item) for item in cached.sources.get("raw_regions") or []]
+                full_text = cached.text
                 ocr_status = "frame_hash_cache"
             else:
                 regions, full_text, ocr_status, raw_regions = self._ocr_scan(image, include_words=True)
-                self._ocr_cache[cache_key] = (now, frame_hash, regions, full_text, raw_regions)
+                if cache_key:
+                    self._perception_cache.put(cache_key, PerceptionResult(
+                        scene="unknown", confidence=0.0, text=full_text,
+                        fingerprint=fingerprint,
+                        sources={
+                            "ocr_status": ocr_status,
+                            "regions_data": [dict(item) for item in regions],
+                            "raw_regions": [dict(item) for item in raw_regions],
+                        },
+                    ))
         for region in regions:
             region["template_score"] = self._template_score(instance_id, image, region)
         return {
@@ -970,7 +990,23 @@ class AutoHarvester:
             "text": full_text,
             "ocr_status": ocr_status,
             "fingerprint": _fingerprint(image),
+            "perception": {
+                "cache_hit": cache_hit,
+                "fingerprint": fingerprint,
+                "ocr_cache": "perception",
+                "cache_stats": self._perception_cache.stats,
+            },
         }
+
+    def invalidate_perception_cache(self, instance_id: str | None = None) -> None:
+        """Executor tap boundary: drop cached OCR for one slot (or all)."""
+        cache = getattr(self, "_perception_cache", None)
+        if cache is None:
+            return
+        if instance_id is None:
+            cache.invalidate()
+        else:
+            cache.invalidate_prefix(f"{instance_id}|")
 
     def _template_score(self, instance_id: str, image: Image.Image, region: dict[str, Any]) -> float | None:
         """Score harvested OCR crops with Vision 4.0 CLAHE edge pyramids."""

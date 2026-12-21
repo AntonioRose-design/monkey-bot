@@ -1,4 +1,4 @@
-"""Unified Perception facade for MonkeyBot vision (consolidation PR 1).
+"""Unified Perception facade for MonkeyBot vision (PR 1 foundation, PR 2 runtime).
 
 MonkeyBot grew five vision stacks (v1/v3/v4/v5/v7) plus a verifier,
 detectors, a YOLO HUD model and a fast screen inspector.  Each speaks a
@@ -125,8 +125,12 @@ def decide(confidence: Any, *, safety_critical: bool = False) -> Decision:
     return Decision.PARK
 
 
-def _normal_label(value: Any) -> str:
+def normal_label(value: Any) -> str:
+    """Canonical label normalization (retires per-stack ``_normal`` copies)."""
     return re.sub(r"\s+", " ", str(value or "").strip().casefold())
+
+
+_normal_label = normal_label
 
 
 @dataclass(frozen=True)
@@ -303,6 +307,51 @@ def frame_fingerprint(image: Any) -> str:
         return ""
 
 
+def frame_hash64(png_or_image: Any) -> int:
+    """Canonical 64-bit exact frame hash (16x28 grayscale downsample).
+
+    Byte-identical to the historical ``screen_inspector.frame_hash64``
+    (which now delegates here) so existing cache keys do not change.
+    Accepts a PIL image or encoded image bytes; returns an int-valued
+    hash as ``int`` for compatibility with legacy callers.
+    """
+    from io import BytesIO
+
+    from PIL import Image
+
+    if isinstance(png_or_image, Image.Image):
+        image = png_or_image
+    else:
+        image = Image.open(BytesIO(png_or_image))
+    gray = image.convert("L").resize((16, 28), Image.Resampling.BILINEAR)
+    return int.from_bytes(
+        hashlib.blake2b(gray.tobytes(), digest_size=8).digest(), "big"
+    )
+
+
+def perceptual_dhash(image: Any) -> str:
+    """Canonical 64-bit difference hash (v3/v4 copies delegate here)."""
+    from PIL import Image
+
+    gray = image.convert("L").resize((9, 8), Image.Resampling.LANCZOS)
+    pixels = list(gray.getdata())
+    bits = 0
+    for y in range(8):
+        for x in range(8):
+            bits = (bits << 1) | int(pixels[y * 9 + x] > pixels[y * 9 + x + 1])
+    return f"{bits:016x}"
+
+
+def hash_similarity(left: str, right: str) -> float:
+    """Similarity in [0, 1] for two 16-hex dHashes; garbage is 0."""
+    if not re.fullmatch(r"[0-9a-fA-F]{16}", str(left or "")) or not re.fullmatch(
+        r"[0-9a-fA-F]{16}", str(right or "")
+    ):
+        return 0.0
+    distance = (int(left, 16) ^ int(right, 16)).bit_count()
+    return 1.0 - distance / 64.0
+
+
 @dataclass
 class _CacheEntry:
     result: PerceptionResult
@@ -361,6 +410,14 @@ class PerceptionCache:
         """Drop everything (executor tap / scene-change boundary)."""
         with self._lock:
             self._entries.clear()
+
+    def invalidate_prefix(self, prefix: str) -> int:
+        """Drop entries whose key starts with ``prefix`` (per-instance)."""
+        with self._lock:
+            doomed = [key for key in self._entries if key.startswith(prefix)]
+            for key in doomed:
+                del self._entries[key]
+            return len(doomed)
 
     @property
     def stats(self) -> dict[str, int]:
@@ -548,7 +605,8 @@ class Perception:
         return result
 
     def _from_inspection(
-        self, inspection: Mapping[str, Any], started: float
+        self, inspection: Mapping[str, Any], started: float,
+        *, fingerprint: str = "", emit: bool = True,
     ) -> PerceptionResult:
         v4 = inspection.get("vision_intelligence_v4") or {}
         legacy = inspection.get("vision_intelligence") or {}
@@ -556,8 +614,14 @@ class Perception:
         raw_confidence: Any = None
         if isinstance(v4, Mapping) and v4.get("confidence") is not None:
             raw_confidence = v4.get("confidence")
-        elif isinstance(legacy, Mapping):
+        elif isinstance(legacy, Mapping) and legacy.get("screen_confidence") is not None:
             raw_confidence = legacy.get("screen_confidence")
+        if raw_confidence is None:
+            # Fast-capture inspections carry screen_confidence at top level
+            # (e.g. fast Nest HUD 0.95) with no v4 payload yet.
+            raw_confidence = inspection.get(
+                "screen_confidence", inspection.get("confidence")
+            )
         result = PerceptionResult(
             scene=scene,
             confidence=calibrate_confidence(raw_confidence),
@@ -569,10 +633,92 @@ class Perception:
             text=str(inspection.get("text") or ""),
             evidence=(f"normalized from legacy inspection scene={scene}",),
             latency_ms=(self._clock() - started) * 1000.0,
-            fingerprint=str(inspection.get("fingerprint") or ""),
+            fingerprint=fingerprint or str(inspection.get("fingerprint") or ""),
             sources={"inspection": True},
         )
-        self._emit_low_confidence(result)
+        if emit:
+            self._emit_low_confidence(result)
+        return result
+
+    def annotate_inspection(
+        self,
+        inspection: dict[str, Any],
+        *,
+        detector_regions: Sequence[Mapping[str, Any]] = (),
+    ) -> PerceptionResult:
+        """Runtime wiring: normalize a live inspection in place.
+
+        Merges already-gated detector regions (e.g. YOLO close X),
+        stamps calibrated confidence on every region, records a
+        ``perception`` summary on the inspection, and emits the
+        low-confidence telemetry event at most once per unchanged
+        frame (facade cache).  Never taps and never removes legacy
+        fields, so existing consumers keep their exact inputs plus
+        calibrated annotations.
+        """
+        regions = inspection.get("regions")
+        if not isinstance(regions, list):
+            regions = list(regions or [])
+            inspection["regions"] = regions
+        existing = {
+            (normal_label(item.get("label")), item.get("left"), item.get("top"),
+             item.get("width"), item.get("height"))
+            for item in regions if isinstance(item, dict)
+        }
+        for item in detector_regions:
+            if not isinstance(item, Mapping):
+                continue
+            key = (normal_label(item.get("label")), item.get("left"),
+                   item.get("top"), item.get("width"), item.get("height"))
+            if key not in existing:
+                regions.append(dict(item))
+                existing.add(key)
+        for item in regions:
+            if isinstance(item, dict):
+                item["calibrated_confidence"] = normalize_confidence(
+                    item.get("confidence")
+                )
+        image = inspection.get("image")
+        fingerprint = frame_fingerprint(image) if image is not None else ""
+        fingerprint = fingerprint or str(inspection.get("fingerprint") or "")
+        scene = scene_of_inspection(inspection) or "unknown"
+        label_key = hashlib.blake2b(
+            " ".join(sorted(
+                normal_label(item.get("label"))
+                for item in regions if isinstance(item, dict)
+            )).encode("utf-8"),
+            digest_size=8,
+        ).hexdigest()
+        v4 = inspection.get("vision_intelligence_v4") or {}
+        raw_conf = v4.get("confidence") if isinstance(v4, Mapping) else None
+        if raw_conf is None:
+            raw_conf = inspection.get("screen_confidence")
+        cache_key = (
+            f"inspection|{fingerprint}|{scene}|{label_key}|{raw_conf}"
+            if fingerprint else ""
+        )
+        cached = self.cache.get(cache_key) if cache_key else None
+        if cached is not None:
+            result = cached
+        else:
+            result = self._from_inspection(
+                inspection, self._clock(), fingerprint=fingerprint
+            )
+            if cache_key:
+                self.cache.put(cache_key, result)
+        prior = inspection.get("perception")
+        summary = dict(prior) if isinstance(prior, Mapping) else {}
+        summary.update({
+            "scene": result.scene,
+            "confidence": result.confidence,
+            "decision": result.decision.value,
+            "fingerprint": fingerprint,
+            "legacy_fingerprint": str(inspection.get("fingerprint") or ""),
+            "cache_hit": bool(result.cache_hit or summary.get("cache_hit")),
+            "cache_stats": self.cache.stats,
+            "detector_regions": len(detector_regions),
+        })
+        inspection["perception"] = summary
         return result
 
     def invalidate(self) -> None:

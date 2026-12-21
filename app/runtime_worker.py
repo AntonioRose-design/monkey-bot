@@ -985,6 +985,14 @@ class DirectADBExecutor:
         self._routine_machines: dict[str, Any] = {}
         self._popup_budgets: dict[str, Any] = {}
         self._popup_capture_guard: set[str] = set()
+        # PR 2 vision wiring: one Perception facade per slot (cache and
+        # low-confidence telemetry are per-instance, never shared across
+        # accounts), plus a lazily-built YOLO detector (only if a model
+        # file is present; False = present but unusable, do not retry).
+        self._perceptions: dict[str, Any] = {}
+        self._perceptions_lock = threading.Lock()
+        self._perception_low_confidence_last: dict[str, tuple] = {}
+        self._yolo_detector: Any = None
         self._telemetry_runs: dict[str, list[dict]] = {}
         self._telemetry_lock = threading.Lock()
         self._deadline_contexts: dict[str, list] = {}
@@ -1078,6 +1086,8 @@ class DirectADBExecutor:
                 safe_prune_routine_telemetry()
         except Exception:
             pass
+        if hasattr(self, "_perception_low_confidence_last"):
+            self._perception_low_confidence_last.pop(instance_id, None)
         run_id = safe_start_routine_run(**identity)
         context = {
             "run_id": run_id, "instance_id": instance_id,
@@ -1570,6 +1580,168 @@ class DirectADBExecutor:
             )
             return {"tapped": False, "reason": str(exc)[:240]}
 
+    # -- Perception facade wiring (vision PR 2) ------------------------
+    # Every live capture is annotated by the per-slot Perception facade:
+    # calibrated region confidence, scene decision, facade cache, and
+    # deduped low-confidence telemetry into the active routine run.
+    # YOLO popup_close_x (only when a model file is present) is gated
+    # at the safe-control floor in the top-right quadrant before it may
+    # enter the dismissal path as an exact "Close X" region.
+
+    def _perception_for(self, instance_id: str):
+        from .perception import Perception
+
+        key = str(instance_id)
+        perceptions = getattr(self, "_perceptions", None)
+        if perceptions is None:
+            perceptions = self._perceptions = {}
+            self._perceptions_lock = threading.Lock()
+            self._perception_low_confidence_last = {}
+        with self._perceptions_lock:
+            facade = perceptions.get(key)
+            if facade is None:
+                def _sink(event, _key=key):
+                    scene = str(event.get("scene") or "unknown")
+                    decision = str(event.get("decision") or "park")
+                    last = self._perception_low_confidence_last.get(_key)
+                    if last == (scene, decision):
+                        return  # one event per scene/decision stretch
+                    self._perception_low_confidence_last[_key] = (scene, decision)
+                    self._record_telemetry_event(
+                        _key, "perception_low_confidence",
+                        step_name=scene, scene_before=scene,
+                        detail={
+                            "confidence": event.get("confidence"),
+                            "decision": decision,
+                            "fingerprint": event.get("fingerprint"),
+                        },
+                    )
+
+                facade = Perception(event_sink=_sink)
+                perceptions[key] = facade
+            return facade
+
+    def _invalidate_perception(self, instance_id: str | None = None) -> None:
+        """Tap/back boundary: cached perception must not outlive the tap.
+
+        Fingerprint keying already prevents stale regions on a changed
+        frame; this is the belt-and-braces drop the facade contract
+        asks executors for.  Tolerant of partially-built executors.
+        """
+        try:
+            perceptions = getattr(self, "_perceptions", {}) or {}
+            if instance_id is None:
+                for facade in list(perceptions.values()):
+                    facade.invalidate()
+            elif str(instance_id) in perceptions:
+                perceptions[str(instance_id)].invalidate()
+            harvester = getattr(self, "harvester", None)
+            invalidate = getattr(harvester, "invalidate_perception_cache", None)
+            if callable(invalidate):
+                invalidate(instance_id)
+        except Exception:
+            log.debug("Perception invalidation skipped", exc_info=True)
+
+    def _yolo_close_regions(self, inspection: dict) -> list[dict]:
+        """Gated YOLO popup_close_x region, or [] when absent/unsafe."""
+        from .perception import SAFE_CONTROL_MIN_CONFIDENCE, normalize_confidence
+
+        image = inspection.get("image")
+        if image is None:
+            return []
+        # Only spend inference where a popup is plausible; normal HUD
+        # polls stay on the OCR/cache speed path.
+        try:
+            from .popup_interrupter import NONE, classify_popup
+
+            popup_class = classify_popup(inspection)
+        except Exception:
+            popup_class = "unknown_modal"
+        text = str(inspection.get("text") or "").casefold()
+        overlay = (inspection.get("vision_intelligence") or {}).get("overlay") or {}
+        plausible = (
+            popup_class != NONE
+            or bool(overlay.get("blocked"))
+            or any(marker in text for marker in (
+                "offer", "pack", "purchase", "announcement",
+                "congratulations", "privilege", "popup", "reward",
+            ))
+        )
+        if not plausible:
+            return []
+        detector = getattr(self, "_yolo_detector", None)
+        if detector is False:
+            return []
+        if detector is None:
+            model = Path(__file__).resolve().parents[1] / "assets" / "models" / "hud_yolo11n.onnx"
+            if not model.is_file():
+                return []  # no model installed; retry if one appears
+            try:
+                from .yolo_detector import YoloHudDetector
+
+                detector = YoloHudDetector(model)
+            except Exception:
+                self._yolo_detector = False
+                return []
+            if not detector.available:
+                self._yolo_detector = False
+                log.debug("YOLO HUD model present but runtime unavailable; skipping")
+                return []
+            self._yolo_detector = detector
+        if not getattr(detector, "available", True):
+            return []
+        try:
+            candidates = detector.candidates(image) or []
+        except Exception:
+            log.debug("YOLO HUD detection skipped", exc_info=True)
+            return []
+        closes = [
+            item for item in candidates
+            if isinstance(item, dict)
+            and str(item.get("label") or "").casefold() == "popup_close_x"
+        ]
+        if not closes:
+            return []
+        best = max(closes, key=lambda item: normalize_confidence(item.get("confidence")))
+        confidence = normalize_confidence(best.get("confidence"))
+        width = float(getattr(image, "width", 0) or 0)
+        height = float(getattr(image, "height", 0) or 0)
+        try:
+            cx = float(best.get("left") or 0) + float(best.get("width") or 0) / 2
+            cy = float(best.get("top") or 0) + float(best.get("height") or 0) / 2
+            box_w = float(best.get("width") or 0)
+            box_h = float(best.get("height") or 0)
+        except (TypeError, ValueError):
+            return []
+        accepted = (
+            confidence >= SAFE_CONTROL_MIN_CONFIDENCE
+            and width > 0 and height > 0 and box_w > 0 and box_h > 0
+            and cx >= width * 0.72 and cy <= height * 0.28
+        )
+        inspection["_yolo_close_x"] = {
+            "confidence": confidence, "accepted": bool(accepted),
+            "reason": "gated_close_x" if accepted else "below_safe_floor_or_quadrant",
+        }
+        if not accepted:
+            return []
+        return [{
+            **best,
+            "label": "Close X",
+            "yolo_label": "popup_close_x",
+            "source": str(best.get("source") or "yolo11n_onnx"),
+            "calibrated_confidence": confidence,
+        }]
+
+    def _annotate_perception(self, instance_id: str, inspection: dict) -> dict:
+        """Annotate one live capture; never break capture on failure."""
+        try:
+            self._perception_for(instance_id).annotate_inspection(
+                inspection, detector_regions=self._yolo_close_regions(inspection)
+            )
+        except Exception:
+            log.debug("Perception annotation skipped for %s", instance_id, exc_info=True)
+        return inspection
+
     def _capture_fast_inspection_raw(self, instance_id: str, adb_path: str, adb_serial: str) -> dict:
         """One ADB frame + singleton RapidOCR; avoid Brain/V3/V4 multi-pass preflight."""
         png = self.harvester._capture_png(adb_path, adb_serial)
@@ -1584,7 +1756,7 @@ class DirectADBExecutor:
                                    "screen_confidence": 0.95, "fast_nest_hud": fast_nest})
         except Exception as exc:
             log.debug("Fast Nest HUD recognition skipped: %s", str(exc)[:120])
-        return inspection
+        return self._annotate_perception(instance_id, inspection)
 
     def _capture_inspection_raw(self, instance_id: str, adb_path: str, adb_serial: str) -> dict:
         png = self.harvester._capture_png(adb_path, adb_serial)
@@ -1629,7 +1801,7 @@ class DirectADBExecutor:
                 record_nest_ledger(instance_id, str(inspection.get("text") or ""))
             except Exception as exc:
                 log.debug("Fast Nest HUD ledger update skipped: %s", str(exc)[:120])
-            return inspection
+            return self._annotate_perception(instance_id, inspection)
         analysis = inspection.get("vision_intelligence", {})
         try:
             from .ui_brain import brain
@@ -1881,7 +2053,7 @@ class DirectADBExecutor:
             )
         if inspection.get("vision_intelligence", {}).get("overlay", {}).get("blocked"):
             # Traceback preflight owns overlay recovery; never auto-dismiss through it here.
-            return inspection
+            return self._annotate_perception(instance_id, inspection)
         labels = [str(item.get("label") or "") for item in inspection.get("regions", [])]
         if is_svip_privilege_card_visible(" ".join([str(inspection.get("text") or ""), *labels])):
             analysis = inspection.setdefault("vision_intelligence", {})
@@ -1889,7 +2061,7 @@ class DirectADBExecutor:
             overlay.update({"unexpected_popup": True, "blocked": True})
             analysis.update({"blocked": True, "reason": "svip_privilege_card_overlay"})
             self._dismiss_svip_privilege_card(instance_id, adb_path, adb_serial, inspection)
-            return inspection
+            return self._annotate_perception(instance_id, inspection)
         # The same Tesseract pass powers the farm scorecard; never recapture
         # or block a safe routine if ledger parsing/storage has a transient error.
         try:
@@ -1910,7 +2082,7 @@ class DirectADBExecutor:
                 inspection["universal_navigation"] = detect_corner_navigation(frame_image)
         except Exception as exc:
             log.debug("Universal signal scan skipped for %s: %s", instance_id, str(exc)[:160])
-        return inspection
+        return self._annotate_perception(instance_id, inspection)
 
     # -- Global popup interrupter -------------------------------------
     # Every capture (full and fast/flyer) passes through the interrupter
@@ -2291,6 +2463,7 @@ class DirectADBExecutor:
                         taps.append({"label": label, "x": x, "y": y,
                                      "popup_interception": True,
                                      "popup_class": decision.popup_class})
+                self._invalidate_perception(instance_id)
                 self._sleep(0.45)
                 after = capture_raw(instance_id, adb_path, adb_serial)
                 after_class = classify_popup(after)
@@ -2820,6 +2993,7 @@ class DirectADBExecutor:
         tap_started = self._clock()
         self.vision_intelligence_v3.arm_watchdog(instance_id)
         self._tap(adb_path, adb_serial, x, y)
+        self._invalidate_perception(instance_id)
         safe_x_pct = x / max(1, image.width)
         safe_y_pct = y / max(1, image.height)
         taps.append({
