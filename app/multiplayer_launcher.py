@@ -826,7 +826,7 @@ class PortraitWindow:
                     raise RuntimeError(done.stderr or done.stdout)
             except Exception as exc:
                 try:
-                    self.window.after(0, lambda: self.screen_status.set("ADB control: " + str(exc)[:160]))
+                    self.window.after(0, lambda message=str(exc)[:160]: self.screen_status.set("ADB control: " + message))
                 except tk.TclError:
                     pass
         threading.Thread(target=worker, daemon=True).start()
@@ -887,11 +887,6 @@ class PortraitWindow:
                     if was_foreground:
                         manager.run_cli("verify", self.instance_id, timeout=180)
         self.app._run_async("Creating pre-update snapshot", operation)
-
-    def auto_update_game(self):
-        def operation():
-            return manager.run_cli("sync-game-update", "--apply", timeout=7200)
-        self.app._run_async("Applying verified Ant Legion update", operation)
 
     def close(self):
         # The QEMU guest intentionally remains running. Persist player geometry

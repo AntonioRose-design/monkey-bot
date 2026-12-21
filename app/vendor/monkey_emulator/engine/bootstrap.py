@@ -398,6 +398,8 @@ def auto_provision_all(*, finalize: bool = False, progress_callback=None) -> dic
     }
 
 def status():
+    from engine import unattended_install
+
     marker = unattended_install.marker_path(BASE_IMAGE)
     return {
         "qemu": locate_qemu(),

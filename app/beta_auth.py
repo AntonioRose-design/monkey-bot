@@ -10,10 +10,12 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import logging
 import os
 import secrets
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 from urllib.request import Request as URLRequest, urlopen
 
@@ -22,6 +24,7 @@ from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
 router = APIRouter(prefix="/api/auth", tags=["authentication"])
+logger = logging.getLogger(__name__)
 SESSION_TTL_SECONDS = 48 * 60 * 60
 
 
@@ -296,6 +299,7 @@ def auth_options(request: Request):
         "beta_key_enabled": bool(os.getenv("MONKEY_BOT_BETA_ACCESS_KEY", "").strip())
         and not is_compromised_beta_access_key(os.getenv("MONKEY_BOT_BETA_ACCESS_KEY", "")),
         "discord_enabled": bool(client_id and client_secret and redirect_uri),
+        "discord_access_mode": discord_access_mode(),
         "guest_mode_enabled": _is_local_guest_request(request),
         "discord_redirect_uri": os.getenv("DISCORD_REDIRECT_URI", "").strip(),
         "session_hours": 48,
@@ -397,6 +401,125 @@ def discord_start(request: Request, return_to: str = ""):
         return _discord_error_redirect(request, "Discord sign-in could not be started. Check the host OAuth configuration.")
 
 
+def _discord_allowlist() -> set[str]:
+    return {
+        item.strip()
+        for item in os.getenv("DISCORD_ALLOWED_USER_IDS", "").split(",")
+        if item.strip()
+    }
+
+
+def _discord_owner_path() -> Path:
+    configured = os.getenv("MONKEY_BOT_DISCORD_OWNER_PATH", "").strip()
+    if configured:
+        return Path(configured).expanduser()
+    return Path(__file__).resolve().parents[1] / "data" / "discord_owner.json"
+
+
+def _persisted_discord_owner() -> str:
+    try:
+        value = json.loads(_discord_owner_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return ""
+    if isinstance(value, dict):
+        return str(value.get("discord_user_id") or "").strip()
+    return ""
+
+
+def _claim_discord_owner(discord_id: str) -> bool:
+    """Atomically record the first Discord signer as this install's owner.
+
+    Returns True when ``discord_id`` is (now) the recorded owner. The
+    exclusive create means two simultaneous first sign-ins cannot both win:
+    the loser re-reads the file and is compared against the winner.
+    """
+    path = _discord_owner_path()
+    payload = json.dumps(
+        {"discord_user_id": discord_id, "claimed_at": int(time.time())},
+        separators=(",", ":"),
+    )
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        return _persisted_discord_owner() == discord_id
+    except OSError:
+        return False
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(payload)
+    except OSError:
+        return False
+    return True
+
+
+def discord_access_mode() -> str:
+    """Describe who may sign in with Discord, without exposing any user ID."""
+    if _discord_allowlist():
+        return "allowlist"
+    if os.getenv("DISCORD_OWNER_USER_ID", "").strip():
+        return "owner"
+    if os.getenv("DISCORD_OPEN_BETA", "").strip() == "1":
+        return "open_beta"
+    if _persisted_discord_owner():
+        return "owner_claimed"
+    return "owner_bootstrap"
+
+
+def _authorize_discord_user(discord_id: str) -> None:
+    """Fail closed unless this Discord account is explicitly admitted.
+
+    Admission, in order: the ``DISCORD_ALLOWED_USER_IDS`` allowlist, an
+    explicit ``DISCORD_OWNER_USER_ID``, an explicitly opted-in open beta
+    (``DISCORD_OPEN_BETA=1``), or the persisted owner. When none of those
+    is configured, the first successful Discord sign-in claims ownership
+    of this install (owner bootstrap) so the operator is never locked
+    out, and every later, different account is denied until the operator
+    configures an allowlist. An empty allowlist therefore no longer
+    admits any Discord account to a full session.
+    """
+    allowlist = _discord_allowlist()
+    owner = os.getenv("DISCORD_OWNER_USER_ID", "").strip()
+    if allowlist or owner:
+        if discord_id in allowlist or (owner and discord_id == owner):
+            return
+        raise HTTPException(
+            status_code=403,
+            detail="This Discord account is not on the beta access allowlist.",
+        )
+    if os.getenv("DISCORD_OPEN_BETA", "").strip() == "1":
+        logger.warning(
+            "DISCORD_OPEN_BETA=1: any Discord account can sign in with full "
+            "beta access. Set DISCORD_ALLOWED_USER_IDS to restrict sign-in."
+        )
+        return
+    persisted = _persisted_discord_owner()
+    if persisted:
+        if discord_id == persisted:
+            return
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "This MonkeyBot install is already claimed by its owner. "
+                "Ask the operator to add your Discord user ID to "
+                "DISCORD_ALLOWED_USER_IDS."
+            ),
+        )
+    if _claim_discord_owner(discord_id):
+        logger.warning(
+            "Discord owner bootstrap: first Discord sign-in claimed this "
+            "MonkeyBot install. Set DISCORD_ALLOWED_USER_IDS to admit "
+            "additional accounts."
+        )
+        return
+    raise HTTPException(
+        status_code=503,
+        detail=(
+            "Discord sign-in could not record this install's owner. Set "
+            "DISCORD_ALLOWED_USER_IDS or DISCORD_OWNER_USER_ID, then retry."
+        ),
+    )
+
 @router.get("/discord/callback")
 def discord_callback(request: Request, code: str = "", state: str = "", error: str = ""):
     return_target = ""
@@ -450,11 +573,7 @@ def discord_callback(request: Request, code: str = "", state: str = "", error: s
         discord_id = str(profile.get("id") or "")
         if not discord_id:
             raise HTTPException(status_code=502, detail="Discord identity could not be verified.")
-        allowlist = {
-            item.strip() for item in os.getenv("DISCORD_ALLOWED_USER_IDS", "").split(",") if item.strip()
-        }
-        if allowlist and discord_id not in allowlist:
-            raise HTTPException(status_code=403, detail="This Discord account is not on the beta access allowlist.")
+        _authorize_discord_user(discord_id)
         display_name = str(profile.get("global_name") or profile.get("username") or "Discord user")
         signed_token, expires_at = issue_session_token(discord_id, "discord", display_name)
         target = _validate_return_target(request, return_target)

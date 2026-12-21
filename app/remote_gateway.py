@@ -856,6 +856,32 @@ def default_thumbnail_snapshot() -> list[dict[str, Any]]:
     return items[:24]
 
 
+def _managed_qemu_instances() -> list[dict[str, Any]]:
+    """Inventory of Monkey Emulator (managed QEMU) guests with stable IDs.
+
+    Rows without a well-formed ID are dropped: every caller passes the ID
+    back into the emulator CLI, so an unvalidated value must never reach it.
+    """
+    from .monkey_emulator_manager import run_cli
+
+    rows = run_cli("instance-manager-status", timeout=40).get("instances") or []
+    return [
+        row for row in rows
+        if isinstance(row, dict) and _INSTANCE_ID.fullmatch(str(row.get("id") or ""))
+    ]
+
+
+def _restart_managed_qemu(instance_id: str) -> dict[str, Any]:
+    """Gracefully stop then restart one managed QEMU guest by validated ID."""
+    if not _INSTANCE_ID.fullmatch(str(instance_id or "")):
+        raise ValueError("Managed QEMU instance ID is not well-formed.")
+    from .monkey_emulator_manager import run_cli
+
+    stopped = run_cli("stop", instance_id, timeout=90)
+    started = run_cli("start", instance_id, "--boot-timeout", "300", timeout=480)
+    return {"stopped": stopped, "started": started}
+
+
 def execute_allowlisted_fleet_command(command: str) -> dict[str, Any]:
     """Map remote controls to audited automation controls and managed-QEMU lifecycle."""
     if command not in _COMMANDS:
