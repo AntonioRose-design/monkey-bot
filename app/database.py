@@ -217,6 +217,55 @@ CREATE TABLE IF NOT EXISTS execution_logs (
 );
 CREATE INDEX IF NOT EXISTS execution_logs_recent ON execution_logs(id DESC);
 CREATE INDEX IF NOT EXISTS execution_logs_instance_level ON execution_logs(instance_id,level,id DESC);
+CREATE TABLE IF NOT EXISTS routine_runs (
+ run_id TEXT PRIMARY KEY,
+ task_id TEXT,
+ routine_key TEXT NOT NULL,
+ instance_id TEXT,
+ nest_id TEXT,
+ account_id TEXT,
+ character_id TEXT,
+ character_name TEXT,
+ source TEXT,
+ attempt INTEGER NOT NULL DEFAULT 1 CHECK(attempt >= 0),
+ started_at TEXT NOT NULL,
+ finished_at TEXT,
+ duration_ms INTEGER CHECK(duration_ms IS NULL OR duration_ms >= 0),
+ outcome TEXT NOT NULL DEFAULT 'running'
+ CHECK(outcome IN ('running','success','transient_failure','safety_block',
+                    'permanent_failure','stopped','timeout')),
+ failure_class TEXT CHECK(failure_class IS NULL OR failure_class IN ('transient','safety','permanent')),
+ failure_code TEXT,
+ failure_message TEXT,
+ popup_count INTEGER NOT NULL DEFAULT 0 CHECK(popup_count >= 0),
+ dismissal_count INTEGER NOT NULL DEFAULT 0 CHECK(dismissal_count >= 0),
+ metadata_json TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS routine_runs_routine_started
+ ON routine_runs(routine_key,started_at DESC);
+CREATE INDEX IF NOT EXISTS routine_runs_instance_started
+ ON routine_runs(instance_id,started_at DESC);
+CREATE INDEX IF NOT EXISTS routine_runs_task_started
+ ON routine_runs(task_id,started_at DESC);
+CREATE INDEX IF NOT EXISTS routine_runs_finished
+ ON routine_runs(finished_at);
+CREATE TABLE IF NOT EXISTS routine_run_events (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ run_id TEXT NOT NULL REFERENCES routine_runs(run_id) ON DELETE CASCADE,
+ seq INTEGER NOT NULL CHECK(seq >= 1),
+ ts TEXT NOT NULL,
+ event_type TEXT NOT NULL,
+ step_name TEXT,
+ scene_before TEXT,
+ scene_after TEXT,
+ duration_ms INTEGER CHECK(duration_ms IS NULL OR duration_ms >= 0),
+ detail_json TEXT NOT NULL DEFAULT '{}',
+ UNIQUE(run_id,seq)
+);
+CREATE INDEX IF NOT EXISTS routine_run_events_run_seq
+ ON routine_run_events(run_id,seq);
+CREATE INDEX IF NOT EXISTS routine_run_events_type_ts
+ ON routine_run_events(event_type,ts DESC);
 CREATE TABLE IF NOT EXISTS commander_intent_settings (
  scope_id TEXT PRIMARY KEY,
  intent_id TEXT NOT NULL DEFAULT 'manual',

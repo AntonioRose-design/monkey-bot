@@ -23,7 +23,7 @@ class BaseRoutineStateMachine:
       press_back:Callable[[float,float],Any]|None=None,logs:Iterable[str]=(),
       failure_dir="logs/failures",scene_key="unknown",freeze_reset=None,ocr=None,
       template_names:Iterable[str]=(),yolo_detector=None,paid_tap_allowlist:Iterable[str]=(),
-      stop_event=None,clock=None,sleeper=None):
+      stop_event=None,clock=None,sleeper=None,event_callback=None):
         self.routine_key=re.sub(r"[^a-zA-Z0-9_-]+","_",str(routine_key)).strip("_") or "routine"
         self.capture,self.tap_callback,self.swipe_callback=capture,tap,swipe
         self.inspect_callback,self.press_back_callback=inspect,press_back
@@ -32,8 +32,14 @@ class BaseRoutineStateMachine:
         self.paid_tap_allowlist={str(x).casefold().strip() for x in paid_tap_allowlist}
         self.last_frame=None; self.logs=deque((str(x) for x in logs),maxlen=15); self.state="ready"; self.step=0
         self.stop_event=stop_event; self._clock=clock or time.monotonic; self._sleep=sleeper or time.sleep
+        self.event_callback=event_callback
 
     def log(self,message): self.logs.append(str(message))
+    def _emit_event(self,event_type,**kwargs):
+        # Structured telemetry is best-effort; never break a routine.
+        if self.event_callback is None:return
+        try:self.event_callback(event_type,**kwargs)
+        except Exception:logging.getLogger(__name__).debug("telemetry event callback failed",exc_info=True)
     def _frame(self):
         frame=self.capture()
         if not isinstance(frame,Image.Image): raise TypeError("capture() must return a PIL.Image.Image")
@@ -55,15 +61,25 @@ class BaseRoutineStateMachine:
         False, in which case the freshest (text,regions) is returned.
         """
         from ..wait_for_condition import WaitTimeoutError,wait_for_condition
+        started=self._clock()
         try:
             result=wait_for_condition(
                 self._text_regions,
                 lambda pair: bool(predicate(pair[0],pair[1])),
                 timeout=timeout,stop_event=self.stop_event,
                 clock=self._clock,sleep=self._sleep,description=description)
+            self._emit_event("wait",step_name=description,
+                duration_ms=max(0,int((self._clock()-started)*1000)),
+                detail={"success":True,"polls":result.polls,"timeout_seconds":float(timeout)})
             return result.inspection
         except WaitTimeoutError as exc:
             self.log(f"wait timed out: {description} ({exc.polls} polls)")
+            self._emit_event("wait_timeout",step_name=description,
+                duration_ms=int(float(timeout)*1000),
+                detail={"success":False,"polls":exc.polls,
+                        "timeout_seconds":float(timeout),
+                        "failure_code":"wait_timeout",
+                        "raise_on_timeout":bool(raise_on_timeout)})
             if raise_on_timeout: raise
             return exc.last_inspection or ("",[])
 
@@ -176,6 +192,8 @@ class BaseRoutineStateMachine:
         decision=decide_popup(inspection)
         if decision.action!="dismiss" or decision.control is None:
             self.log(f"popup parked: class={decision.popup_class} reason={decision.reason}")
+            self._emit_event("popup",step_name=decision.popup_class,
+                detail={"action":"park","success":False,"reason":decision.reason})
             return False
         control=decision.control
         try:
@@ -192,8 +210,15 @@ class BaseRoutineStateMachine:
             after_regions=self.inspect_callback() if self.inspect_callback else []
             after={"text":" ".join(str(r.get("label") or r.get("text") or "") for r in after_regions or []),
                    "regions":after_regions or [],"image":after_frame,"scene":"unknown"}
-            return classify_popup(after)=="none"
+            dismissed=classify_popup(after)=="none"
+            self._emit_event("popup",step_name=decision.popup_class,
+                detail={"action":"dismiss","success":bool(dismissed),
+                        "control":decision.control_label})
+            return dismissed
         except Exception:
+            self._emit_event("popup",step_name=decision.popup_class,
+                detail={"action":"dismiss","success":False,
+                        "control":decision.control_label})
             return False
 
     def _suppress_static_menu_freeze(self):
