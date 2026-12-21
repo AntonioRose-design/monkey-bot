@@ -1,6 +1,6 @@
 """Shared conservative helpers for membership flyer routines."""
 from __future__ import annotations
-import re, time
+import re
 
 def frame_text(machine):
     machine._frame()
@@ -10,6 +10,17 @@ def frame_text(machine):
 def tap_label(machine, terms, *, y_range=(0.0,1.0), x_range=(0.0,1.0), min_conf=45):
     machine._frame()
     return machine.tap_ocr_target(terms, y_range=y_range, x_range=x_range, minimum_confidence=min_conf)
+
+def _nest_ready(machine, text, regions):
+    bottom=set()
+    for region in regions or []:
+        try:
+            y=(float(region.get("top",0))+float(region.get("height",0))/2)/max(1,machine.last_frame.height)
+        except (TypeError,ValueError): continue
+        if y < .88: continue
+        label=re.sub(r"[^a-z]","",str(region.get("label") or "").casefold())
+        if label in {"queen","quests","quest","alliance","mail","bag"}: bottom.add(label)
+    return len(bottom)>=2 and not re.search(r"commander|power|peace shield|resource and speed|gift center",text,re.I)
 
 def gold_claims(machine, max_claims=12):
     from ..template_matcher import button_is_gold_active
@@ -29,21 +40,22 @@ def gold_claims(machine, max_claims=12):
         if candidate is None: break
         x,y,w,h,label=candidate
         machine.tap_normalized((x+w/2)/image.width,(y+h/2)/image.height,label,ocr_text=text)
-        time.sleep(.35); tapped += 1
+        # Wait for the claim result/reward frame instead of a fixed
+        # sleep; timeout is non-fatal, the next loop re-reads fresh.
+        machine.wait_for_change(text, timeout=3.0, description="gold claim result")
+        tapped += 1
     return tapped
 
 def exit_nest(machine):
     for attempt in range(3):
         text, regions = frame_text(machine)
-        bottom=set()
-        for region in regions:
-            try:
-                y=(float(region.get("top",0))+float(region.get("height",0))/2)/max(1,machine.last_frame.height)
-            except (TypeError,ValueError): continue
-            if y < .88: continue
-            label=re.sub(r"[^a-z]","",str(region.get("label") or "").casefold())
-            if label in {"queen","quests","quest","alliance","mail","bag"}: bottom.add(label)
-        if len(bottom)>=2 and not re.search(r"commander|power|peace shield|resource and speed|gift center",text,re.I): return True
+        if _nest_ready(machine, text, regions): return True
         if attempt==2 or not machine.press_back_callback: break
-        machine.press_back_callback(.92,.045); time.sleep(.35)
-    return False
+        machine.press_back_callback(.92,.045)
+        # Poll for nest anchors instead of sleeping a fixed 0.35s.
+        machine.wait_until(
+            lambda t, r: _nest_ready(machine, t, r),
+            timeout=3.0, description="return to nest HUD",
+            raise_on_timeout=False)
+    text, regions = frame_text(machine)
+    return _nest_ready(machine, text, regions)

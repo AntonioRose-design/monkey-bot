@@ -1,6 +1,6 @@
 """Reusable, fail-closed state-machine primitives for Ant Legion routines."""
 from __future__ import annotations
-import json, logging, re, traceback
+import json, logging, re, time, traceback
 from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
@@ -22,7 +22,8 @@ class BaseRoutineStateMachine:
       swipe:Callable[...,Any],inspect:Callable[[],list[dict]]|None=None,
       press_back:Callable[[float,float],Any]|None=None,logs:Iterable[str]=(),
       failure_dir="logs/failures",scene_key="unknown",freeze_reset=None,ocr=None,
-      template_names:Iterable[str]=(),yolo_detector=None,paid_tap_allowlist:Iterable[str]=()):
+      template_names:Iterable[str]=(),yolo_detector=None,paid_tap_allowlist:Iterable[str]=(),
+      stop_event=None,clock=None,sleeper=None):
         self.routine_key=re.sub(r"[^a-zA-Z0-9_-]+","_",str(routine_key)).strip("_") or "routine"
         self.capture,self.tap_callback,self.swipe_callback=capture,tap,swipe
         self.inspect_callback,self.press_back_callback=inspect,press_back
@@ -30,12 +31,60 @@ class BaseRoutineStateMachine:
         self.ocr_callback=ocr; self.template_names=tuple(template_names); self.yolo_detector=yolo_detector
         self.paid_tap_allowlist={str(x).casefold().strip() for x in paid_tap_allowlist}
         self.last_frame=None; self.logs=deque((str(x) for x in logs),maxlen=15); self.state="ready"; self.step=0
+        self.stop_event=stop_event; self._clock=clock or time.monotonic; self._sleep=sleeper or time.sleep
 
     def log(self,message): self.logs.append(str(message))
     def _frame(self):
         frame=self.capture()
         if not isinstance(frame,Image.Image): raise TypeError("capture() must return a PIL.Image.Image")
         self.last_frame=frame; return frame
+
+    def _text_regions(self):
+        self._frame()
+        regions=self.inspect_callback() if self.inspect_callback else []
+        text=" ".join(str(r.get("label") or r.get("text") or "") for r in regions or [])
+        return text,regions or []
+
+    def wait_until(self,predicate,*,timeout=8.0,description="condition",raise_on_timeout=True):
+        """Poll fresh frames until predicate(text,regions); no sleep floor.
+
+        Replaces fixed sleep + single OCR check after navigation taps.
+        Capture goes through the injected fast-inspection path, so the
+        popup interrupter handles/park popups during the wait.  Timeout
+        raises WaitTimeoutError (transient) unless raise_on_timeout is
+        False, in which case the freshest (text,regions) is returned.
+        """
+        from ..wait_for_condition import WaitTimeoutError,wait_for_condition
+        try:
+            result=wait_for_condition(
+                self._text_regions,
+                lambda pair: bool(predicate(pair[0],pair[1])),
+                timeout=timeout,stop_event=self.stop_event,
+                clock=self._clock,sleep=self._sleep,description=description)
+            return result.inspection
+        except WaitTimeoutError as exc:
+            self.log(f"wait timed out: {description} ({exc.polls} polls)")
+            if raise_on_timeout: raise
+            return exc.last_inspection or ("",[])
+
+    def wait_for_text(self,terms,*,timeout=8.0,description=None,before_text=None):
+        # before_text guards against bottom-nav labels that already
+        # contain the term on the pre-tap screen (Mail/Alliance/Bag):
+        # the screen must both show the term and have changed.
+        wanted=tuple(str(t).casefold() for t in terms)
+        before=str(before_text).casefold() if before_text is not None else None
+        return self.wait_until(
+            lambda text,regions: any(t in text.casefold() for t in wanted)
+                and (before is None or text.casefold()!=before),
+            timeout=timeout,
+            description=description or f"screen text {wanted!r}")
+
+    def wait_for_change(self,before_text,*,timeout=3.0,description="screen change"):
+        """Wait for OCR text to differ from before_text; never raises on timeout."""
+        before=str(before_text or "").casefold()
+        return self.wait_until(
+            lambda text,regions: text.casefold()!=before,
+            timeout=timeout,description=description,raise_on_timeout=False)
 
     def resolve_anchor(self,target,*,regions=None,template_names=None,search_region_norm=(0,0,1,1),threshold=.78):
         """YOLO candidate, OpenCV multiscale, OCR+learned anchor, then HSV cues."""

@@ -320,6 +320,10 @@ def classify_failure(error: str) -> str:
     # when the popup was an offer surface.  Never 24h-suppress for it.
     if "popup interrupter parked" in text:
         return "transient"
+    # A wait timeout tapped nothing extra; even if the last scene named
+    # in the message is a monetization overlay, retrying is safe.
+    if "wait-for-condition timed out" in text:
+        return "transient"
     # Reassurances like "no premium spend was attempted" are not safety blocks.
     text = re.sub(r"\bno\b[^.;]*(spend|purchase|tap)[^.;]*", "", text)
     if any(re.search(pattern, text) for pattern in _SAFETY_FAILURE_PATTERNS):
@@ -883,6 +887,7 @@ class DirectADBExecutor:
         harvester=None,
         sleeper: Callable[[float], None] = time.sleep,
         random_source=None,
+        clock: Callable[[], float] = time.monotonic,
     ):
         from .auto_harvester import AutoHarvester
         from .vision_intelligence import VisionIntelligence
@@ -899,6 +904,7 @@ class DirectADBExecutor:
         self._active_devices: dict[str, tuple[str, str | int]] = {}
         self._vision7_recall_active: set[str] = set()
         self._sleep = sleeper
+        self._clock = clock
         self._random = random_source or random.Random()
         self._routine_machines: dict[str, Any] = {}
         self._popup_budgets: dict[str, Any] = {}
@@ -1646,6 +1652,93 @@ class DirectADBExecutor:
             capture_raw=self._capture_fast_inspection_raw,
         )
 
+    # -- Wait-for-condition -------------------------------------------
+    # Polling uses the popup-interrupter capture hook, so a popup that
+    # appears mid-wait is dismissed or parked transient by that layer.
+    # Full inspection is the default because post-tap predicates need
+    # the v4 scene / v3 temporal state the fast path does not compute;
+    # the first poll is immediate, so the capture itself (not a fixed
+    # sleep) is the transition time on the success path.  Callers whose
+    # predicate only needs OCR text/fingerprint should pass fast=True.
+
+    def _wait_for_condition(
+        self, instance_id: str, adb_path: str, adb_serial: str,
+        predicate, *, timeout: float = 8.0, stop_event=None,
+        fast: bool = False, description: str = "condition",
+    ):
+        from .wait_for_condition import wait_for_condition
+        capture = (
+            (lambda: self._capture_fast_inspection(instance_id, adb_path, adb_serial))
+            if fast else
+            (lambda: self._capture_inspection(instance_id, adb_path, adb_serial))
+        )
+        return wait_for_condition(
+            capture, predicate, timeout=timeout, stop_event=stop_event,
+            clock=self._clock, sleep=self._sleep, description=description,
+        )
+
+    def _wait_post_tap(
+        self, instance_id: str, adb_path: str, adb_serial: str, *,
+        before: dict, expected_scene: str, source_scene: str,
+        require_transition: bool, timeout: float, stop_event=None,
+        region_label: str = "",
+    ) -> dict:
+        """Wait until the post-tap frame settles; return that inspection.
+
+        Settled means: not mid-transition, and (expected scene matched,
+        or an interruption scene the caller must intercept, or -- for
+        same-scene actions -- the frame changed when a transition is
+        required).  On timeout the freshest frame is returned instead
+        of raising, so the caller's existing unexpected-scene / guarded
+        retry logic decides on current evidence, never a stale frame.
+        """
+        from .wait_for_condition import WaitTimeoutError
+
+        # A predicted destination different from the source earns the
+        # full deadline.  Same-scene actions only wait for a frame
+        # change, capped shorter so a dead tap reaches the guarded
+        # retry promptly instead of burning the whole deadline.
+        destination_wait = expected_scene not in {
+            "same_scene", "unknown", source_scene,
+        }
+        effective_timeout = timeout if destination_wait else min(timeout, 2.5)
+
+        def settled(after: dict) -> bool:
+            temporal = after.get("vision_intelligence_v3") or {}
+            if temporal.get("temporal_state") == "Transitioning":
+                return False
+            after_v4 = after.get("vision_intelligence_v4") or {}
+            transition = self.vision_intelligence_v4.verify_transition(
+                expected_scene, _inspection_scene(after), source_scene,
+                float(after_v4.get("confidence") or 0),
+            )
+            if transition.get("interruption"):
+                return True
+            changed = after.get("fingerprint") != before.get("fingerprint")
+            if destination_wait:
+                return bool(transition.get("matched"))
+            if require_transition:
+                return changed
+            return True
+
+        try:
+            result = self._wait_for_condition(
+                instance_id, adb_path, adb_serial, settled,
+                timeout=effective_timeout, stop_event=stop_event,
+                description=f"post-tap scene after {region_label or 'tap'} "
+                            f"(expected {expected_scene})",
+            )
+            return result.inspection
+        except WaitTimeoutError as exc:
+            log.info(
+                "Post-tap wait timed out after %s (expected %s, last %s); "
+                "proceeding to verification on the freshest frame.",
+                region_label or "tap", expected_scene, exc.last_scene or "?",
+            )
+            if exc.last_inspection is None:
+                raise
+            return exc.last_inspection
+
     def _apply_popup_interrupter(
         self, instance_id: str, adb_path: str, adb_serial: str,
         inspection: dict, *, routine_label: str = "",
@@ -2369,18 +2462,17 @@ class DirectADBExecutor:
             f"method={method_choice.get('method')}, expected scene={expected_v4_scene}.",
         )
         daily_login_fast_path = routine_label.strip().casefold() == "daily login rewards"
-        self._sleep(0.40 if daily_login_fast_path else 0.35)
-        after = self._capture_inspection(instance_id, adb_path, adb_serial)
-        temporal = after.get("vision_intelligence_v3") or {}
-        # Daily Login uses one bounded follow-up only; other routines retain
-        # the existing two-poll transition verification behavior.
-        poll_count = 1 if daily_login_fast_path else 2
-        for _ in range(poll_count):
-            if temporal.get("temporal_state") != "Transitioning":
-                break
-            self._sleep(0.35 if daily_login_fast_path else 0.25)
-            after = self._capture_inspection(instance_id, adb_path, adb_serial)
-            temporal = after.get("vision_intelligence_v3") or {}
+        # Wait-for-condition instead of the old 0.35s sleep + <=2 polls
+        # (~0.85s window): first poll immediate, slow transitions get
+        # the deadline, fast ones return with no sleep floor.  Daily
+        # Login keeps a shorter deadline to preserve its fast path.
+        after = self._wait_post_tap(
+            instance_id, adb_path, adb_serial, before=inspection,
+            expected_scene=expected_v4_scene, source_scene=source_scene,
+            require_transition=require_transition,
+            timeout=4.0 if daily_login_fast_path else 8.0,
+            stop_event=stop_event, region_label=region_label,
+        )
         verification = self.vision_intelligence_v3.verify_post_tap(
             image, after.get("image"),
             overlay_blocked=bool((after.get("vision_intelligence") or {}).get("overlay", {}).get("blocked")),
@@ -2471,10 +2563,19 @@ class DirectADBExecutor:
                 "Routine stopped rather than continuing on an unpredicted screen."
             )
         if require_transition and not changed:
-            retry_region = self._best_region(after, (region_label,)) if not (
+            # Retry only on a fresh, unblocked, non-popup frame where the
+            # exact target is re-verified below (Guardian + vision +
+            # safe-interior).  Never re-tap original coordinates onto a
+            # popup or changed scene.
+            retry_frame_blocked = bool(
                 (after.get("vision_intelligence") or {}).get("blocked")
+                or (after.get("popup_interrupter") or {}).get("parked")
+                or v4_transition.get("interruption")
+            )
+            retry_region = self._best_region(after, (region_label,)) if not (
+                retry_frame_blocked
             ) else None
-            if retry_region is None and not (after.get("vision_intelligence") or {}).get("blocked"):
+            if retry_region is None and not retry_frame_blocked:
                 from .vision_verifier import recover_selector
                 retry_region = recover_selector(after.get("image"), after.get("regions") or [], region_label)
             guardian_retry = {"allowed": False, "reason": "no_retry_candidate"}
@@ -2497,6 +2598,8 @@ class DirectADBExecutor:
                 after_blocked=bool(
                     (after.get("vision_intelligence") or {}).get("blocked")
                     or (after.get("vision_intelligence") or {}).get("overlay", {}).get("blocked")
+                    or (after.get("popup_interrupter") or {}).get("parked")
+                    or v4_transition.get("interruption")
                 ),
             )
             if retry_safe:
@@ -2527,8 +2630,14 @@ class DirectADBExecutor:
                     })
                     method_choice = retry_method_choice
                     retry_region["_vision_v4_match"] = retry_method_choice
-                    self._sleep(0.45)
-                    retried = self._capture_inspection(instance_id, adb_path, adb_serial)
+                    retried = self._wait_post_tap(
+                        instance_id, adb_path, adb_serial, before=inspection,
+                        expected_scene=expected_v4_scene,
+                        source_scene=source_scene,
+                        require_transition=require_transition,
+                        timeout=4.0 if daily_login_fast_path else 8.0,
+                        stop_event=stop_event, region_label=region_label,
+                    )
                     retried_v4 = retried.get("vision_intelligence_v4") or {}
                     retry_transition = self.vision_intelligence_v4.verify_transition(
                         expected_v4_scene, str(retried_v4.get("scene") or "unknown"),
@@ -6767,6 +6876,7 @@ class DirectADBExecutor:
                 routine_key, capture=capture_frame, tap=tap_pixels,
                 swipe=swipe_pixels, inspect=inspect_regions,
                 press_back=in_game_back, scene_key="nest_hud",
+                stop_event=stop_event,
                 failure_dir=Path(__file__).resolve().parents[1] / "logs" / "failures",
             )
             machine.log(f"Runtime state machine attached to instance {instance_id}.")
