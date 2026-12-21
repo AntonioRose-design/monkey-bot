@@ -2804,7 +2804,12 @@ class DirectADBExecutor:
         stop_event: threading.Event | None = None,
         require_transition: bool = True,
         expected_scene: str | None = None,
+        expected_screen_state: str | None = None,
     ) -> dict:
+        # expected_scene is the Vision 4.0 *destination* scene;
+        # expected_screen_state declares the *source* screen the caller has
+        # independently verified, used only to resolve an ambiguous frame
+        # (see VisionIntelligence.EXPECTED_SCREEN_RESOLUTION).
         from .vision_intelligence_v4 import SCENE_NODE
         if stop_event is not None and stop_event.is_set():
             raise RuntimeError("Direct execution stopped by operator.")
@@ -2856,7 +2861,9 @@ class DirectADBExecutor:
                 overlay = dict(analysis.get("overlay") or {})
                 overlay.update({"blocked": False, "unexpected_popup": False})
                 analysis["overlay"] = overlay
-        vision_decision = self.vision_intelligence.assess_tap(analysis, region)
+        vision_decision = self.vision_intelligence.assess_tap(
+            analysis, region, expected_screen_state=expected_screen_state,
+        )
         guardian_decision = self.resource_guardian.evaluate_action(
             instance_id=instance_id, scope_id=context["scope_id"],
             routine_key=context["routine_key"], routine_label=routine_label,
@@ -3151,6 +3158,7 @@ class DirectADBExecutor:
                 )
                 vision_retry = self.vision_intelligence.assess_tap(
                     after.get("vision_intelligence") or {}, retry_region,
+                    expected_screen_state=expected_screen_state,
                 )
             retry_safe = self.vision_intelligence_v3.retry_is_safe(
                 region_label,
@@ -3794,6 +3802,7 @@ class DirectADBExecutor:
         inspection = self._tap_verified_region(
             instance_id, routine_label, adb_path, adb_serial,
             inspection, quest_region, taps, stop_event,
+            expected_screen_state="nest_hud",
         )
         daily_region = self._best_region(inspection, ("Daily Quest",))
         if daily_region is None:
@@ -3801,6 +3810,7 @@ class DirectADBExecutor:
         inspection = self._tap_verified_region(
             instance_id, routine_label, adb_path, adb_serial,
             inspection, daily_region, taps, stop_event,
+            expected_screen_state="daily_quest",
         )
         if not self._daily_quest_page_visible(inspection):
             raise RuntimeError("Daily Quest navigation completed without a verifiable Daily Quest screen.")
@@ -3829,6 +3839,7 @@ class DirectADBExecutor:
             inspection = self._tap_verified_region(
                 instance_id, routine_label, adb_path, adb_serial,
                 inspection, region, taps, stop_event,
+                expected_screen_state="daily_quest",
             )
             claimed.append(points)
             record_execution_log(
@@ -3935,6 +3946,7 @@ class DirectADBExecutor:
                 inspection = self._tap_verified_region(
                     instance_id, routine_label, adb_path, adb_serial,
                     inspection, region, taps, stop_event,
+                    expected_screen_state="daily_quest",
                 )
                 found_on_page = True
                 if (

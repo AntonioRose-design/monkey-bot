@@ -248,3 +248,50 @@ class ResourceGuardianRuntimeTests(unittest.TestCase):
         tap.assert_called_once()
         self.assertEqual(result["text"], "Regular Events")
 
+    def test_ambiguous_daily_quest_go_tap_requires_expected_screen(self):
+        # Execution path for the live screen_not_confident:ambiguous:0.668
+        # block: same frame, same Go region -- denied without the declared
+        # source screen, tapped with it, all other gates unchanged.
+        executor, vision, guardian = _executor(self.tmp_path)
+        image = Image.new("RGB", (1280, 720), (18, 22, 30))
+        region = {"label": "Go", "left": 1050, "top": 120, "width": 80,
+                  "height": 34, "confidence": 95}
+        regions = [
+            {"label": "Daily Quest", "left": 40, "top": 30, "width": 200,
+             "height": 28, "confidence": 90},
+            {"label": "Alliance Tech", "left": 40, "top": 120, "width": 220,
+             "height": 28, "confidence": 90},
+            {"label": "Challenge", "left": 40, "top": 200, "width": 160,
+             "height": 28, "confidence": 90},
+            region,
+        ]
+        text = "Daily Quest Alliance Tech Challenge Go"
+        inspection = {
+            "image": image, "fingerprint": "before-frame", "text": text,
+            "regions": regions,
+            "vision_intelligence": vision.analyze(image, regions, text),
+        }
+        self.assertEqual(
+            inspection["vision_intelligence"]["screen_state"], "ambiguous",
+        )
+        after = {**inspection, "fingerprint": "after-frame"}
+        executor._capture_inspection = lambda *_args: after
+        with patch.object(executor, "_tap") as tap, \
+             patch.object(executor, "_guard_incoming_attack"), \
+             patch.object(executor, "_record_brain_transition"), \
+             patch("app.runtime_worker.record_execution_log"):
+            with self.assertRaisesRegex(
+                RuntimeError, "screen_not_confident:ambiguous:",
+            ):
+                executor._tap_verified_region(
+                    "slot-1", "Daily Quest", "adb.exe", "127.0.0.1:5555",
+                    inspection, region, [], threading.Event(),
+                )
+            tap.assert_not_called()
+            result = executor._tap_verified_region(
+                "slot-1", "Daily Quest", "adb.exe", "127.0.0.1:5555",
+                inspection, region, [], threading.Event(),
+                expected_screen_state="daily_quest",
+            )
+        tap.assert_called_once()
+        self.assertEqual(result["fingerprint"], "after-frame")

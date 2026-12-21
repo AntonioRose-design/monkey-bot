@@ -137,6 +137,33 @@ def _spinner_detected(image: Image.Image | None) -> bool:
 class VisionIntelligence:
     SCREEN_MINIMUM = 0.48
     TARGET_MINIMUM = 0.50
+    # Top-two candidates closer than this are "ambiguous" and fail closed,
+    # unless the caller declares the source screen it independently verified
+    # (see _expected_screen_candidate). The margin itself is not calibrated
+    # per routine: lowering it globally would re-admit the Queen + Research
+    # Lab class of incompatible-screen frames for every routine.
+    AMBIGUITY_MARGIN = 0.12
+    # Source screens a caller may declare to resolve an ambiguous frame, the
+    # anchor evidence that candidate must carry, and the only target labels
+    # that declaration may authorize. Daily Quest legitimately produces
+    # ambiguous frames: its task rows name other screens (Alliance Tech,
+    # Challenge, Dark Cavern) and the nest HUD bleeds through the quest
+    # panel, so daily_quest/nest_hud routinely score within the margin
+    # (live: screen_not_confident:ambiguous:0.668) even though the exact
+    # "Daily Quest" header and the geometry-paired Go/Claim region are
+    # already verified by the routine before the tap is requested.
+    EXPECTED_SCREEN_RESOLUTION = {
+        "daily_quest": {
+            "required_anchor": "daily quest",
+            "min_anchors": 1,
+            "labels": frozenset({"go", "claim", "daily quest"}),
+        },
+        "nest_hud": {
+            "required_anchor": None,
+            "min_anchors": 2,
+            "labels": frozenset({"quest", "quests"}),
+        },
+    }
 
     def __init__(self, graph_path: str | Path | None = None, db_path: str | Path | None = None):
         self.graph_path = Path(graph_path or (Path(__file__).resolve().parents[1] / "data" / "ui_graph.json"))
@@ -343,7 +370,7 @@ class VisionIntelligence:
             and len(candidates) > 1
             and candidates[0]["confidence"] >= self.SCREEN_MINIMUM
             and candidates[1]["confidence"] >= self.SCREEN_MINIMUM
-            and candidates[0]["confidence"] - candidates[1]["confidence"] <= 0.12
+            and candidates[0]["confidence"] - candidates[1]["confidence"] <= self.AMBIGUITY_MARGIN
         ):
             if not (brain_state == candidates[0]["screen_state"] and brain_conf >= 0.72):
                 ambiguous = True
@@ -425,7 +452,47 @@ class VisionIntelligence:
             },
         }
 
-    def assess_tap(self, analysis: dict[str, Any], region: dict[str, Any]) -> dict[str, Any]:
+    def _expected_screen_candidate(
+        self, analysis: dict[str, Any], expected_screen_state: str | None, label: str,
+    ) -> dict[str, Any] | None:
+        """Resolve an ambiguous frame only for a caller-declared source screen.
+
+        This is not a threshold relaxation: SCREEN_MINIMUM, the ambiguity
+        margin, overlay blocking, and TARGET_MINIMUM all still apply. The
+        declared screen must be one of the top-two competing candidates
+        (within AMBIGUITY_MARGIN of the leader), clear SCREEN_MINIMUM, carry
+        its required anchor evidence, and the target label must be on that
+        screen's allowlist. Anything else stays fail-closed.
+        """
+        rule = self.EXPECTED_SCREEN_RESOLUTION.get(str(expected_screen_state or ""))
+        if rule is None or _normal(label) not in rule["labels"]:
+            return None
+        candidates = [
+            item for item in analysis.get("screen_candidates", [])
+            if isinstance(item, dict)
+        ]
+        if len(candidates) < 2:
+            return None
+        leader = _confidence(candidates[0].get("confidence"))
+        for candidate in candidates[:2]:
+            if str(candidate.get("screen_state") or "") != expected_screen_state:
+                continue
+            confidence = _confidence(candidate.get("confidence"))
+            anchors = [_normal(anchor) for anchor in candidate.get("matched_anchors", [])]
+            if (
+                confidence < self.SCREEN_MINIMUM
+                or leader - confidence > self.AMBIGUITY_MARGIN
+                or len(anchors) < rule["min_anchors"]
+                or (rule["required_anchor"] and rule["required_anchor"] not in anchors)
+            ):
+                return None
+            return candidate
+        return None
+
+    def assess_tap(
+        self, analysis: dict[str, Any], region: dict[str, Any],
+        expected_screen_state: str | None = None,
+    ) -> dict[str, Any]:
         label = str(region.get("label") or "").strip()
         if not label:
             return {"allowed": False, "decision": "DENY", "reason": "target_label_missing", "target_confidence": 0.0}
@@ -435,7 +502,15 @@ class VisionIntelligence:
             return {"allowed": False, "decision": "DENY", "reason": "overlay_blocks_tap:" + ",".join(kinds), "target_confidence": 0.0}
         state = str(analysis.get("screen_state") or "unknown")
         screen_confidence = _confidence(analysis.get("screen_confidence"))
-        if state in {"unknown", "ambiguous"} or (
+        expected_candidate = None
+        if state == "ambiguous":
+            expected_candidate = self._expected_screen_candidate(
+                analysis, expected_screen_state, label,
+            )
+        if expected_candidate is not None:
+            state = str(expected_candidate["screen_state"])
+            screen_confidence = _confidence(expected_candidate.get("confidence"))
+        elif state in {"unknown", "ambiguous"} or (
             screen_confidence < self.SCREEN_MINIMUM and not analysis.get("gift_center_verified")
         ):
             return {
@@ -467,12 +542,17 @@ class VisionIntelligence:
             }
         return {
             "allowed": True, "decision": "ALLOW",
-            "reason": "screen_and_control_confidence_verified",
+            "reason": (
+                f"expected_screen_resolved_ambiguous:{state}"
+                if expected_candidate is not None
+                else "screen_and_control_confidence_verified"
+            ),
             "target_confidence": round(target_confidence, 4),
             "breakdown": {
                 "screen_state": state, "screen_confidence": round(screen_confidence, 4),
                 "ocr": round(ocr_score, 4), "template": round(template_score, 4),
                 "proportional_hud": round(hud_score, 4),
+                "expected_screen_state": expected_screen_state if expected_candidate is not None else None,
             },
         }
 
