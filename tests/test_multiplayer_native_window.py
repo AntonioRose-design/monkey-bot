@@ -108,6 +108,46 @@ class MonkeyMultiPlayerNativeWindowTests(unittest.TestCase):
         self.assertIn("monkey-multiplayer.desktop", linux)
         self.assertIn("app.multiplayer_launcher", linux)
 
+    def test_boot_never_hangs_on_connecting(self):
+        """Live bug: no fetch timeouts + blocking host discovery left the
+        page on CONNECTING forever. Boot must time out, surface an error
+        state with retry, and paint the fleet before discovery finishes."""
+        page = (ROOT / "app" / "static" / "multiplayer.html").read_text(encoding="utf-8")
+        self.assertIn("AbortController", page)
+        self.assertIn("timeoutMs:6000", page)          # health/auth
+        self.assertIn("timeoutMs:15000", page)         # guest list
+        self.assertIn("timeoutMs:45000", page)         # host discovery
+        self.assertIn('id="retryConnect"', page)
+        self.assertIn("NOT CONNECTED", page)
+        self.assertIn("GUEST LIST DEGRADED", page)
+        boot = page.split("async function boot()", 1)[1]
+        self.assertLess(boot.index("await refresh()"),
+                        boot.index("discoverHost().then"))
+        # Polling must not fire unauthenticated before connect finishes.
+        self.assertIn("if(token&&!document.hidden&&!busy)refresh()", page)
+
+    def test_page_script_parses(self):
+        import re, shutil, subprocess
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node not available")
+        page = (ROOT / "app" / "static" / "multiplayer.html").read_text(encoding="utf-8")
+        scripts = re.findall(r"<script>(.*?)</script>", page, re.S)
+        self.assertTrue(scripts)
+        for script in scripts:
+            # Pipe via stdin as raw UTF-8 bytes: the script exceeds
+            # Windows' 32,767-char command-line limit as an argument,
+            # and text mode would encode stdin with the Windows locale
+            # codec (cp1252), which cannot represent the script's
+            # emoji/symbol characters.
+            subprocess.run(
+                [node, "-e",
+                 "const c=[];process.stdin.on('data',d=>c.push(d))"
+                 ".on('end',()=>new Function("
+                 "Buffer.concat(c).toString('utf8')))"],
+                input=script.encode("utf-8"), check=True,
+                capture_output=True, timeout=30)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -123,8 +123,8 @@ class CompanionPlacementTests(unittest.TestCase):
 
     def test_default_position_is_bottom_right_with_margin(self):
         pos = self.call("m.defaultPosition(1600, 900, m.SIZES.medium)")
-        self.assertEqual(pos["x"], 1600 - 128 - 18)
-        self.assertEqual(pos["y"], 900 - 160 - 18)
+        self.assertEqual(pos["x"], 1600 - 128 - 36)
+        self.assertEqual(pos["y"], 900 - 160 - 36)
 
     def test_sizes_larger_than_v1(self):
         self.assertGreater(self.call("m.SIZES.medium"), 92)
@@ -133,16 +133,16 @@ class CompanionPlacementTests(unittest.TestCase):
 
     def test_clamp_keeps_pet_inside_viewport(self):
         pos = self.call("m.clampPosition(-500, 99999, 1600, 900, 128)")
-        self.assertEqual(pos["x"], 18)
-        self.assertEqual(pos["y"], 900 - 160 - 18)
+        self.assertEqual(pos["x"], 36)
+        self.assertEqual(pos["y"], 900 - 160 - 36)
         tiny = self.call("m.clampPosition(50, 50, 120, 140, 128)")
         self.assertGreaterEqual(tiny["x"], 0)
         self.assertGreaterEqual(tiny["y"], 0)
 
     def test_snap_to_edges(self):
         pos = self.call("m.snapPosition(30, 700, 1600, 900, 128)")
-        self.assertEqual(pos["x"], 18)          # near left edge
-        self.assertEqual(pos["y"], 900 - 160 - 18)  # near bottom edge
+        self.assertEqual(pos["x"], 36)          # near left edge
+        self.assertEqual(pos["y"], 900 - 160 - 36)  # near bottom edge
         mid = self.call("m.snapPosition(700, 400, 1600, 900, 128)")
         self.assertEqual((mid["x"], mid["y"]), (700, 400))  # no snap mid-screen
 
@@ -152,7 +152,7 @@ class CompanionPlacementTests(unittest.TestCase):
         self.assertIsNone(saved["x"])
         resolved = self.call(
             "m.resolvePosition(m.migrateSettings({x:22,y:25}), 1600, 900, 128)")
-        self.assertEqual(resolved["x"], 1600 - 128 - 18)
+        self.assertEqual(resolved["x"], 1600 - 128 - 36)
         self.assertFalse(resolved["moved"])
 
     def test_migration_legacy_dragged_position_preserved(self):
@@ -165,10 +165,10 @@ class CompanionPlacementTests(unittest.TestCase):
     def test_unmoved_anchors_on_resize_moved_clamps(self):
         unmoved = self.call(
             "m.resolvePosition({moved:false,x:null,y:null}, 1024, 768, 128)")
-        self.assertEqual(unmoved["x"], 1024 - 128 - 18)
+        self.assertEqual(unmoved["x"], 1024 - 128 - 36)
         moved = self.call(
             "m.resolvePosition({moved:true,x:1500,y:800}, 1024, 768, 128)")
-        self.assertLessEqual(moved["x"], 1024 - 128 - 18)
+        self.assertLessEqual(moved["x"], 1024 - 128 - 36)
         self.assertLessEqual(moved["y"], 768 - 160 - 18)
 
     def test_drag_threshold_distinguishes_click(self):
@@ -223,7 +223,7 @@ class CompanionPolishStructureTests(unittest.TestCase):
 
     def test_no_top_left_default_remains(self):
         self.assertNotIn("x: 22, y: 25, tucked", self.js)
-        self.assertIn("calc(100vw - 146px)", self.js)  # pre-JS home corner
+        self.assertIn("calc(100vw - 164px)", self.js)  # pre-JS home corner
 
 
 if __name__ == "__main__":

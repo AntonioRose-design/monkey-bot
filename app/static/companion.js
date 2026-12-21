@@ -67,7 +67,10 @@ function mapStatusToExpression(input) {
 /* ---------- placement / interaction math (unit-tested) ---------- */
 const SIZES = { small: 80, medium: 128, large: 168 };
 const PET_ASPECT = 1.25;               /* height = width * 1.25 (120x150 art) */
-const EDGE_MARGIN = 18;                /* safe gap from viewport edges */
+const EDGE_MARGIN = 36;                /* safe gap from viewport edges:
+   covers the halo overflow (10% of size), tuck button (-7px), and the
+   desktop webview scrollbar, which innerWidth includes — at 18px the
+   pet sat half-clipped against the right edge of the desktop window */
 const SNAP_PX = 26;                    /* drag-end snap-to-edge distance */
 const DRAG_THRESHOLD_PX = 6;           /* below this a press is a click */
 const LEGACY_DEFAULT_POS = { x: 22, y: 25 };  /* pre-v2 top-left default */
@@ -375,8 +378,8 @@ const root = document.createElement('aside');
 root.className = 'universe-companion';
 root.setAttribute('aria-label', 'Universe Companion');
 root.innerHTML = `<style>
-.universe-companion{position:fixed;left:var(--uc-x,calc(100vw - 146px));
-  top:var(--uc-y,calc(100vh - 178px));z-index:2147482000;
+.universe-companion{position:fixed;left:var(--uc-x,calc(100vw - 164px));
+  top:var(--uc-y,calc(100vh - 196px));z-index:2147482000;
   pointer-events:none;font:12px/1.35 system-ui,sans-serif;color:#f8fafc;
   --uc-look-x:0px;--uc-look-y:0px}
 .uc-dock{position:relative;display:flex;align-items:flex-end;gap:8px}
