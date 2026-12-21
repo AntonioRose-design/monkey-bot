@@ -198,10 +198,10 @@ def task_priority_key(item: dict, rank: dict, now: datetime) -> tuple:
         return (0, 0, created, task_id)
     if source == "pre_sleep_sweep":
         sweep_rank = {"gather_resources": 0, "shield": 1}
-        return (0, 1 + sweep_rank.get(item.get("routine_key"), 2), created, task_id)
+        return (0, 1 + sweep_rank.get(str(item.get("routine_key") or ""), 2), created, task_id)
     if task_age_seconds(item, now) >= TASK_AGING_THRESHOLD_SECONDS:
         return (1, 0, created, task_id)
-    return (2, rank.get(item.get("routine_key"), len(rank)), created, task_id)
+    return (2, rank.get(str(item.get("routine_key") or ""), len(rank)), created, task_id)
 
 
 def format_queue_event(code: str, **fields: Any) -> str:
