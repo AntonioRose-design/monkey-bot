@@ -164,6 +164,14 @@ class EmulatorWatchdog:
 
     def _recover(self, instance: dict[str, Any], reason: str, serial: str,
                  adb_path: str, console_path: str, index: int) -> bool:
+        # Invalidate any live routine execution first: it must abort at
+        # its next capture/tap boundary instead of tapping into the
+        # relaunched game session.
+        try:
+            from .routine_deadlines import bump_generation
+            bump_generation(str(instance.get("id") or ""), reason)
+        except Exception:
+            pass
         if self._recover_override:
             return bool(self._recover_override(instance, reason))
         run_hidden(

@@ -162,6 +162,8 @@ def sanitize_detail(value: Any, *, _depth: int = 0) -> Any:
 _FAILURE_CODE_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("popup_blocked", (r"popup interrupter parked", r"popup.*parked",
                        r"no exact safe dismissal control")),
+    ("routine_deadline", (r"routine deadline exceeded",)),
+    ("routine_cancelled", (r"routine cancelled",)),
     ("wait_timeout", (r"wait-for-condition timed out",)),
     ("stopped", (r"stopped by operator", r"execution stopped",
                  r"wait.*stopped")),
@@ -230,7 +232,7 @@ def outcome_for_failure(error: Any, failure_class: str | None) -> str:
     code = failure_code_for(error, failure_class)
     if code == "stopped":
         return "stopped"
-    if code == "wait_timeout":
+    if code in ("wait_timeout", "routine_deadline"):
         return "timeout"
     if failure_class == "safety":
         return "safety_block"

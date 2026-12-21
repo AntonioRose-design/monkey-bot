@@ -23,7 +23,7 @@ class BaseRoutineStateMachine:
       press_back:Callable[[float,float],Any]|None=None,logs:Iterable[str]=(),
       failure_dir="logs/failures",scene_key="unknown",freeze_reset=None,ocr=None,
       template_names:Iterable[str]=(),yolo_detector=None,paid_tap_allowlist:Iterable[str]=(),
-      stop_event=None,clock=None,sleeper=None,event_callback=None):
+      stop_event=None,clock=None,sleeper=None,event_callback=None,deadline_context=None):
         self.routine_key=re.sub(r"[^a-zA-Z0-9_-]+","_",str(routine_key)).strip("_") or "routine"
         self.capture,self.tap_callback,self.swipe_callback=capture,tap,swipe
         self.inspect_callback,self.press_back_callback=inspect,press_back
@@ -32,7 +32,7 @@ class BaseRoutineStateMachine:
         self.paid_tap_allowlist={str(x).casefold().strip() for x in paid_tap_allowlist}
         self.last_frame=None; self.logs=deque((str(x) for x in logs),maxlen=15); self.state="ready"; self.step=0
         self.stop_event=stop_event; self._clock=clock or time.monotonic; self._sleep=sleeper or time.sleep
-        self.event_callback=event_callback
+        self.event_callback=event_callback; self.deadline_context=deadline_context
 
     def log(self,message): self.logs.append(str(message))
     def _emit_event(self,event_type,**kwargs):
@@ -40,7 +40,13 @@ class BaseRoutineStateMachine:
         if self.event_callback is None:return
         try:self.event_callback(event_type,**kwargs)
         except Exception:logging.getLogger(__name__).debug("telemetry event callback failed",exc_info=True)
+    def _check_deadline(self,where=""):
+        if self.deadline_context is not None:
+            self.deadline_context.check(where)
+        elif self.stop_event is not None and self.stop_event.is_set():
+            raise RuntimeError("Direct execution stopped by operator.")
     def _frame(self):
+        self._check_deadline("capture")
         frame=self.capture()
         if not isinstance(frame,Image.Image): raise TypeError("capture() must return a PIL.Image.Image")
         self.last_frame=frame; return frame
@@ -67,6 +73,7 @@ class BaseRoutineStateMachine:
                 self._text_regions,
                 lambda pair: bool(predicate(pair[0],pair[1])),
                 timeout=timeout,stop_event=self.stop_event,
+                deadline=self.deadline_context,
                 clock=self._clock,sleep=self._sleep,description=description)
             self._emit_event("wait",step_name=description,
                 duration_ms=max(0,int((self._clock()-started)*1000)),
@@ -136,6 +143,7 @@ class BaseRoutineStateMachine:
         if any(term in combined for term in PAID_PASS_BLOCKLIST): raise UnsafeTapError("Tap blocked: paid-pass or monetization surface detected.")
 
     def tap_normalized(self,x_norm,y_norm,label,*,ocr_text="",paid_whitelisted=False):
+        self._check_deadline("tap")
         self._guard_target(label,ocr_text=ocr_text,paid_whitelisted=paid_whitelisted)
         frame=self._frame(); x,y=float(x_norm),float(y_norm)
         if not(0<=x<=1 and 0<=y<=1): raise ValueError("Normalized tap coordinates must be within 0..1.")
@@ -159,6 +167,7 @@ class BaseRoutineStateMachine:
         _,x,y,label=max(candidates); return self.tap_normalized(x,y,label,ocr_text=label)
 
     def swipe_normalized(self,x1,y1,x2,y2,duration_ms=350,label="swipe"):
+        self._check_deadline("swipe")
         values=(x1,y1,x2,y2)
         if any(not 0<=float(v)<=1 for v in values): raise ValueError("Normalized swipe coordinates must be within 0..1.")
         frame=self._frame()
@@ -168,6 +177,7 @@ class BaseRoutineStateMachine:
     def press_in_game_back_to(self,predicate,max_presses=3):
         if not self.press_back_callback: raise RuntimeError("No in-game back-arrow callback is configured.")
         for _ in range(max(0,min(3,int(max_presses)))):
+            self._check_deadline("back")
             if predicate(): return True
             self.press_back_callback(.075,.042); self._suppress_static_menu_freeze(); self.log("pressed in-game back arrow")
         return bool(predicate())

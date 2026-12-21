@@ -190,7 +190,7 @@ class RunLifecycleTests(TelemetryTestCase):
         self.assertEqual(run["dismissal_count"], 1)
         self.assertEqual(run["source"], "routine_scheduler")
         types = [e["event_type"] for e in run["events"]]
-        self.assertEqual(types, ["run_started", "popup", "verified_tap", "run_finished"])
+        self.assertEqual(types, ["run_started", "deadline_started", "popup", "verified_tap", "run_finished"])
 
     def test_executor_records_transient_and_safety_failures(self):
         task, instance = self._task_instance()

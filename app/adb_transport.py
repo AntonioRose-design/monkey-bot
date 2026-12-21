@@ -8,6 +8,7 @@ from __future__ import annotations
 import socket
 import subprocess
 import threading
+import time
 
 class ADBSocketClient:
     def __init__(self, host="127.0.0.1", port=5037, timeout=5.0, adb_path="adb"):
@@ -15,9 +16,15 @@ class ADBSocketClient:
         self._lock = threading.RLock()
 
     @staticmethod
-    def _read_exact(sock, size):
+    def _read_exact(sock, size, deadline_at=None):
         chunks = []
         while size:
+            if deadline_at is not None:
+                remaining = deadline_at - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError(
+                        "ADB socket read exceeded its total deadline")
+                sock.settimeout(remaining)
             chunk = sock.recv(size)
             if not chunk:
                 raise ConnectionError("ADB server closed the socket")
@@ -26,28 +33,37 @@ class ADBSocketClient:
         return b"".join(chunks)
 
     def _service(self, serial, service, timeout=None):
+        # Total deadline for the whole exchange: a peer that drips one
+        # byte per per-recv timeout must not extend the read forever.
+        total = float(timeout or self.timeout)
+        deadline_at = time.monotonic() + total
         payload = (f"host:transport:{serial}" if serial else service).encode("utf-8")
-        sock = socket.create_connection((self.host, self.port), timeout or self.timeout)
-        sock.settimeout(timeout or self.timeout)
+        sock = socket.create_connection((self.host, self.port), total)
+        sock.settimeout(total)
         try:
             sock.sendall(f"{len(payload):04x}".encode("ascii") + payload)
-            status = self._read_exact(sock, 4)
+            status = self._read_exact(sock, 4, deadline_at)
             if status == b"FAIL":
-                length = int(self._read_exact(sock, 4), 16)
-                raise RuntimeError(self._read_exact(sock, length).decode("utf-8", "replace"))
+                length = int(self._read_exact(sock, 4, deadline_at), 16)
+                raise RuntimeError(self._read_exact(sock, length, deadline_at).decode("utf-8", "replace"))
             if status != b"OKAY":
                 raise ConnectionError("Invalid ADB server response")
             if serial:
                 command = service.encode("utf-8")
                 sock.sendall(f"{len(command):04x}".encode("ascii") + command)
-                status = self._read_exact(sock, 4)
+                status = self._read_exact(sock, 4, deadline_at)
                 if status == b"FAIL":
-                    length = int(self._read_exact(sock, 4), 16)
-                    raise RuntimeError(self._read_exact(sock, length).decode("utf-8", "replace"))
+                    length = int(self._read_exact(sock, 4, deadline_at), 16)
+                    raise RuntimeError(self._read_exact(sock, length, deadline_at).decode("utf-8", "replace"))
                 if status != b"OKAY":
                     raise ConnectionError("Invalid ADB transport response")
             chunks = []
             while True:
+                remaining = deadline_at - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError(
+                        "ADB socket read exceeded its total deadline")
+                sock.settimeout(remaining)
                 chunk = sock.recv(65536)
                 if not chunk:
                     break
