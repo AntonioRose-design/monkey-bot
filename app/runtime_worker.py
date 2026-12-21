@@ -22,6 +22,12 @@ from .vision_intelligence_v7 import is_enabled as vision7_enabled
 from .event_phase_sync import (
     phase_for_routine, parse_colony_action_banner, select_phase_eligible_tasks,
 )
+from .queue_health import (
+    DegradationBackoff, PoisonTracker, format_queue_event,
+    is_fatal_slot_signal, phase_deferral_expired, plan_fallback_candidates,
+    slot_pause_seconds, task_priority_key, SLOT_ERROR_STRIKE_LIMIT,
+    SLOT_REBOOT_COOLDOWN_SECONDS,
+)
 from .emulator_scanner import (
     find_adb_for_console, find_monkeybot_adb,
     resolve_ldplayer_adb_serial, resolve_tcp_adb_serial,
@@ -191,66 +197,106 @@ def next_sleep_start(now_local, start_time):
         candidate+=timedelta(days=1)
     return candidate
 
+def _enqueue_one_profile(db,profile,current,ts,fresh_after):
+    """Queue one due profile; return (instance_id, routine_key) or None.
+
+    Raises on corrupt profile data -- the caller isolates the failure
+    with a savepoint so one poison profile cannot stall the fleet.
+    """
+    last=parse(profile["last_run_at"])
+    if last and current<last+timedelta(hours=int(profile["cooldown_hours"])):return None
+    active=db.execute("SELECT id FROM automation_tasks WHERE nest_id=? AND routine_key=? AND status IN ('queued','claimed','running') LIMIT 1",
+        (profile["nest_id"],profile["routine_key"])).fetchone()
+    if active:return None
+    if str(profile["nest_id"]).startswith("character:"):
+        character_id=str(profile["nest_id"])[len("character:"):]
+        instance=db.execute("""SELECT i.id FROM instance_characters c
+            JOIN android_instances i ON i.id=c.instance_id
+            JOIN network_guard_states ng ON ng.instance_id=i.id AND ng.connected=1 AND ng.checked_at>=?
+            WHERE c.id=? AND c.include_in_rotation=1 AND c.is_active=1
+              AND i.emulator_engine='LDPlayer' AND i.status='online' AND i.bot_enabled=1
+            LIMIT 1""",(fresh_after,character_id)).fetchone()
+    elif str(profile["nest_id"]).startswith("instance:"):
+        instance_id=str(profile["nest_id"])[len("instance:"):]
+        instance=db.execute("""SELECT i.id FROM android_instances i
+            JOIN network_guard_states ng ON ng.instance_id=i.id AND ng.connected=1 AND ng.checked_at>=?
+            WHERE i.id=? AND i.emulator_engine='LDPlayer' AND i.status='online'
+              AND i.bot_enabled=1
+              AND NOT EXISTS (SELECT 1 FROM instance_characters c
+                WHERE c.instance_id=i.id AND c.include_in_rotation=1)
+            LIMIT 1""",(fresh_after,instance_id)).fetchone()
+    else:
+        account=db.execute("SELECT id FROM accounts WHERE account_reference=? OR id=? LIMIT 1",(profile["nest_id"],profile["nest_id"])).fetchone()
+        if not account:return None
+        instance=db.execute("""SELECT i.id FROM assignments a JOIN android_instances i ON i.id=a.instance_id
+            JOIN network_guard_states ng ON ng.instance_id=i.id AND ng.connected=1 AND ng.checked_at>=?
+            WHERE a.account_id=? AND a.released_at IS NULL AND i.status='online' AND i.bot_enabled=1
+              AND NOT EXISTS (SELECT 1 FROM instance_characters c
+                WHERE c.instance_id=i.id AND c.include_in_rotation=1)
+            ORDER BY a.assigned_at DESC LIMIT 1""",(fresh_after,account["id"])).fetchone()
+    if not instance:return None
+    db.execute("""INSERT INTO automation_tasks(id,nest_id,routine_key,instance_id,status,payload_json,attempt_count,max_attempts,created_at,updated_at,available_at)
+        VALUES(?,?,?,?, 'queued',?,0,5,?,?,?)""",
+        (str(uuid4()),profile["nest_id"],profile["routine_key"],instance["id"],json.dumps({"source":"routine_scheduler"}),ts,ts,ts))
+    return (instance["id"],profile["routine_key"])
+
 def enqueue_due_tasks(current=None):
     current=(current or datetime.now(timezone.utc)).astimezone(timezone.utc); ts=current.isoformat(); count=0
     queued_events=[]
     expired_events=[]
+    profile_error_events=[]
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
-        refresh_direct_pc_states(db)
+        try:
+            refresh_direct_pc_states(db)
+        except Exception as refresh_error:
+            # A network-guard refresh failure degrades freshness checks;
+            # it must not kill the whole scheduler cycle.
+            log.warning("Network guard refresh failed; continuing enqueue: %s",
+                        refresh_error)
+            profile_error_events.append((None, "network_guard_refresh", str(refresh_error)[:300]))
         expired=db.execute("SELECT id,instance_id,routine_key,attempt_count,max_attempts FROM automation_tasks WHERE status IN ('claimed','running') AND lease_expires_at<=?",(ts,)).fetchall()
         for task in expired:
-            terminal=int(task["attempt_count"])>=int(task["max_attempts"])
-            db.execute("UPDATE automation_tasks SET status=?,claimed_by=NULL,claimed_at=NULL,lease_expires_at=NULL,available_at=?,last_error=?,updated_at=? WHERE id=?",
-                ("failed" if terminal else "queued",(current+timedelta(seconds=30)).isoformat(),"Agent lease expired before completion.",ts,task["id"]))
-            expired_events.append((task["instance_id"],task["routine_key"],terminal,task["id"]))
+            try:
+                terminal=int(task["attempt_count"])>=int(task["max_attempts"])
+                db.execute("UPDATE automation_tasks SET status=?,claimed_by=NULL,claimed_at=NULL,lease_expires_at=NULL,available_at=?,last_error=?,updated_at=? WHERE id=?",
+                    ("failed" if terminal else "queued",(current+timedelta(seconds=30)).isoformat(),"Agent lease expired before completion.",ts,task["id"]))
+                expired_events.append((task["instance_id"],task["routine_key"],terminal,task["id"]))
+            except Exception as expired_error:
+                log.warning("Lease-expiry handling failed for task %s: %s",
+                            task["id"], expired_error)
+                profile_error_events.append((task["instance_id"], task["routine_key"], str(expired_error)[:300]))
         fresh_after=(current-timedelta(seconds=90)).isoformat()
         profiles=db.execute("SELECT * FROM nest_routine_profiles WHERE enabled=1 ORDER BY updated_at").fetchall()
         order_cache={}
         def _profile_order_key(profile):
             nest=profile["nest_id"]
-            if nest not in order_cache:
-                order_cache[nest]=routine_order_for_profile(db,nest)
-            return (nest,order_cache[nest].index(profile["routine_key"]) if profile["routine_key"] in order_cache[nest] else len(order_cache[nest]))
+            try:
+                if nest not in order_cache:
+                    order_cache[nest]=routine_order_for_profile(db,nest)
+                order=order_cache[nest]
+                return (nest,order.index(profile["routine_key"]) if profile["routine_key"] in order else len(order))
+            except Exception:
+                return (nest, 10**6)
         profiles=sorted(profiles,key=_profile_order_key)
         for profile in profiles:
-            last=parse(profile["last_run_at"])
-            if last and current<last+timedelta(hours=int(profile["cooldown_hours"])):continue
-            active=db.execute("SELECT id FROM automation_tasks WHERE nest_id=? AND routine_key=? AND status IN ('queued','claimed','running') LIMIT 1",
-                (profile["nest_id"],profile["routine_key"])).fetchone()
-            if active:continue
-            if str(profile["nest_id"]).startswith("character:"):
-                character_id=str(profile["nest_id"])[len("character:"):]
-                instance=db.execute("""SELECT i.id FROM instance_characters c
-                    JOIN android_instances i ON i.id=c.instance_id
-                    JOIN network_guard_states ng ON ng.instance_id=i.id AND ng.connected=1 AND ng.checked_at>=?
-                    WHERE c.id=? AND c.include_in_rotation=1 AND c.is_active=1
-                      AND i.emulator_engine='LDPlayer' AND i.status='online' AND i.bot_enabled=1
-                    LIMIT 1""",(fresh_after,character_id)).fetchone()
-            elif str(profile["nest_id"]).startswith("instance:"):
-                instance_id=str(profile["nest_id"])[len("instance:"):]
-                instance=db.execute("""SELECT i.id FROM android_instances i
-                    JOIN network_guard_states ng ON ng.instance_id=i.id AND ng.connected=1 AND ng.checked_at>=?
-                    WHERE i.id=? AND i.emulator_engine='LDPlayer' AND i.status='online'
-                      AND i.bot_enabled=1
-                      AND NOT EXISTS (SELECT 1 FROM instance_characters c
-                        WHERE c.instance_id=i.id AND c.include_in_rotation=1)
-                    LIMIT 1""",(fresh_after,instance_id)).fetchone()
-            else:
-                account=db.execute("SELECT id FROM accounts WHERE account_reference=? OR id=? LIMIT 1",(profile["nest_id"],profile["nest_id"])).fetchone()
-                if not account:continue
-                instance=db.execute("""SELECT i.id FROM assignments a JOIN android_instances i ON i.id=a.instance_id
-                    JOIN network_guard_states ng ON ng.instance_id=i.id AND ng.connected=1 AND ng.checked_at>=?
-                    WHERE a.account_id=? AND a.released_at IS NULL AND i.status='online' AND i.bot_enabled=1
-                      AND NOT EXISTS (SELECT 1 FROM instance_characters c
-                        WHERE c.instance_id=i.id AND c.include_in_rotation=1)
-                    ORDER BY a.assigned_at DESC LIMIT 1""",(fresh_after,account["id"],)).fetchone()
-            if not instance:continue
-            db.execute("""INSERT INTO automation_tasks(id,nest_id,routine_key,instance_id,status,payload_json,attempt_count,max_attempts,created_at,updated_at,available_at)
-                VALUES(?,?,?,?, 'queued',?,0,5,?,?,?)""",
-                (str(uuid4()),profile["nest_id"],profile["routine_key"],instance["id"],json.dumps({"source":"routine_scheduler"}),ts,ts,ts))
-            queued_events.append((instance["id"],profile["routine_key"]))
-            count+=1
+            # Per-profile isolation: one poison profile (bad cooldown,
+            # corrupt row) rolls back only itself via savepoint and
+            # never stalls enqueue for the rest of the fleet.
+            db.execute("SAVEPOINT enqueue_profile")
+            try:
+                queued=_enqueue_one_profile(db,profile,current,ts,fresh_after)
+            except Exception as profile_error:
+                db.execute("ROLLBACK TO SAVEPOINT enqueue_profile")
+                db.execute("RELEASE SAVEPOINT enqueue_profile")
+                log.warning("Scheduler profile %s/%s failed; isolated: %s",
+                            profile["nest_id"], profile["routine_key"], profile_error)
+                profile_error_events.append((None, profile["routine_key"], str(profile_error)[:300]))
+                continue
+            db.execute("RELEASE SAVEPOINT enqueue_profile")
+            if queued:
+                queued_events.append(queued)
+                count+=1
     for instance_id,routine_key,terminal,expired_task_id in expired_events:
         label=CATALOG.get(routine_key,(routine_key,))[0]
         record_execution_log(instance_id,label,"ERROR" if terminal else "WARN",
@@ -276,6 +322,10 @@ def enqueue_due_tasks(current=None):
     for instance_id,routine_key in queued_events:
         label=CATALOG.get(routine_key,(routine_key,))[0]
         record_execution_log(instance_id,label,"INFO","Routine queued by the scheduler; awaiting an execution agent.")
+    for instance_id,routine_key,error in profile_error_events:
+        record_execution_log(instance_id,"Routine Scheduler","WARN",
+            format_queue_event("scheduler_item_isolated", routine=routine_key)
+            + f" Scheduler item failed and was isolated; fleet enqueue continued: {error}")
     return count
 async def scheduler_loop():
     try:interval=max(5,min(300,int(os.getenv("MONKEY_BOT_SCHEDULER_INTERVAL_SECONDS","15"))))
@@ -7919,6 +7969,11 @@ class DirectRuntimeManager:
         self.executor = executor or DirectADBExecutor()
         self._workers: dict[str, tuple[threading.Event, threading.Thread]] = {}
         self._consecutive_errors: dict[str, int] = {}
+        self._slot_pause_until: dict[str, float] = {}
+        self._slot_pause_counts: dict[str, int] = {}
+        self._slot_last_reboot_at: dict[str, float] = {}
+        self._plan_backoff: dict[str, DegradationBackoff] = {}
+        self._poison = PoisonTracker()
         self._ldplayer_recovery_slots: dict[str, dict] = {}
         # Grace after the routine deadline for cooperative cancellation
         # to land at a boundary before the slot is quarantined.
@@ -7972,46 +8027,99 @@ class DirectRuntimeManager:
             log.warning("LDPlayer recovery did not complete for %s: %s", instance_id, str(exc)[:240])
             return False
 
-    def _record_slot_error(self, instance_id: str, error: Exception, stop_event) -> bool:
-        """Pause one slot after three consecutive worker exceptions; return True when paused."""
+    def _record_slot_error(self, instance_id: str, error: Exception, stop_event,
+                           failure_class: str | None = None) -> bool:
+        """Record a slot error; return True when the slot is paused.
+
+        Policy (queue-stall fixes): transient failures never strike
+        (they retry with backoff under the failure policy).  Three
+        consecutive non-transient errors pause the slot for a bounded,
+        escalating period with auto-resume -- the bot is never
+        permanently disabled by an exception.  An emulator reboot is
+        attempted only on defined fatal signals and at most once per
+        reboot cooldown, so a sick slot cannot reboot-loop.
+        """
+        failure_class = failure_class or classify_failure(str(error))
+        if failure_class == "transient":
+            record_execution_log(
+                instance_id, "Direct ADB Runtime", "WARN",
+                format_queue_event("slot_transient_error")
+                + f" Transient slot error (no strike): {str(error)[:400]}",
+            )
+            return False
         with self._lock:
             count = self._consecutive_errors.get(instance_id, 0) + 1
             self._consecutive_errors[instance_id] = count
-        if count < 3:
+        if count < SLOT_ERROR_STRIKE_LIMIT:
             record_execution_log(
                 instance_id, "Direct ADB Runtime", "WARN",
-                f"Slot worker exception {count}/3: {str(error)[:500]}. "
+                f"Slot worker exception {count}/{SLOT_ERROR_STRIKE_LIMIT} "
+                f"[{failure_class}]: {str(error)[:500]}. "
                 "The worker will retry after its normal backoff.",
             )
             return False
-        if count == 3 and self._attempt_ldplayer_recovery(instance_id):
+        now_mono = time.monotonic()
+        if is_fatal_slot_signal(error):
             with self._lock:
-                self._consecutive_errors.pop(instance_id, None)
-            record_execution_log(
-                instance_id, "LDPlayer Fleet Recovery", "SUCCESS",
-                "Repeated runtime faults triggered a supervised LDPlayer reboot; Android boot and nest HUD readiness were verified. The routine queue may retry safely.",
-            )
-            return False
-        if count == 3:
-            ts = datetime.now(timezone.utc).isoformat()
-            with connect() as db:
-                db.execute(
-                    "UPDATE android_instances SET bot_enabled=0,updated_at=? WHERE id=?",
-                    (ts, instance_id),
-                )
-            record_execution_log(
-                instance_id, "Direct ADB Runtime", "ERROR",
-                "SLOT PAUSED after 3 consecutive unhandled errors. "
-                f"Last error: {str(error)[:500]}. Fix the reported cause, inspect the execution log, "
-                "then explicitly re-enable Bot for this slot.",
-            )
-        if stop_event is not None:
-            stop_event.set()
+                last_reboot = self._slot_last_reboot_at.get(instance_id)
+            if (last_reboot is None
+                    or now_mono - last_reboot >= SLOT_REBOOT_COOLDOWN_SECONDS):
+                with self._lock:
+                    self._slot_last_reboot_at[instance_id] = now_mono
+                if self._attempt_ldplayer_recovery(instance_id):
+                    with self._lock:
+                        self._consecutive_errors.pop(instance_id, None)
+                    record_execution_log(
+                        instance_id, "LDPlayer Fleet Recovery", "SUCCESS",
+                        format_queue_event("slot_reboot_recovered")
+                        + " Fatal slot signal triggered a supervised LDPlayer reboot; "
+                        "Android boot and nest HUD readiness were verified. "
+                        "The routine queue may retry safely.",
+                    )
+                    return False
+            else:
+                log.warning("Fatal slot signal for %s inside reboot cooldown; "
+                            "pausing instead of reboot-looping", instance_id)
+        with self._lock:
+            pause_count = self._slot_pause_counts.get(instance_id, 0) + 1
+            self._slot_pause_counts[instance_id] = pause_count
+            self._consecutive_errors.pop(instance_id, None)
+        pause_seconds = slot_pause_seconds(pause_count, failure_class)
+        with self._lock:
+            self._slot_pause_until[instance_id] = now_mono + pause_seconds
+        record_execution_log(
+            instance_id, "Direct ADB Runtime", "ERROR",
+            format_queue_event("slot_paused", failure_class=failure_class,
+                               pause_seconds=pause_seconds,
+                               pause_count=pause_count)
+            + f" SLOT PAUSED for {pause_seconds // 60} min after "
+            f"{SLOT_ERROR_STRIKE_LIMIT} consecutive {failure_class} errors; "
+            "it will auto-resume. "
+            f"Last error: {str(error)[:500]}",
+        )
         return True
+
+    def _slot_pause_remaining(self, instance_id: str) -> float:
+        """Seconds left in a bounded slot pause; logs auto-resume once."""
+        with self._lock:
+            until = self._slot_pause_until.get(instance_id)
+            if until is None:
+                return 0.0
+            remaining = until - time.monotonic()
+            if remaining > 0:
+                return remaining
+            self._slot_pause_until.pop(instance_id, None)
+        record_execution_log(
+            instance_id, "Direct ADB Runtime", "INFO",
+            format_queue_event("slot_resumed")
+            + " Slot auto-resumed after bounded pause; routine dispatch resumes.",
+        )
+        return 0.0
 
     def _clear_slot_errors(self, instance_id: str) -> None:
         with self._lock:
             self._consecutive_errors.pop(instance_id, None)
+            self._slot_pause_counts.pop(instance_id, None)
 
     def _slot_quarantined(self, instance_id: str) -> bool:
         """True while a deadline-expired execution thread is still alive.
@@ -8220,9 +8328,14 @@ class DirectRuntimeManager:
         record_execution_log(instance_id, "Direct ADB Runtime", "INFO",
                              "Local host-side ADB runtime worker started; no external Android agent is required.")
         while not stop_event.is_set():
+            pause_remaining = self._slot_pause_remaining(instance_id)
+            if pause_remaining > 0:
+                stop_event.wait(min(pause_remaining, 5.0))
+                continue
             try:
                 bedtime_events = []
                 ordered_candidates = []
+                plan_degradation_event = None
                 with connect() as db:
                     instance = db.execute(
                         "SELECT bot_enabled,status,emulator_engine,emulator_index,console_path,endpoint,adb_port "
@@ -8297,7 +8410,12 @@ class DirectRuntimeManager:
                     if candidates:
                         order = routine_order_for_profile(db, nest_id)
                         rank = {key: index for index, key in enumerate(order)}
+                        plan_backoff = self._plan_backoff.setdefault(
+                            instance_id, DegradationBackoff())
                         try:
+                            if not plan_backoff.should_attempt(time.monotonic()):
+                                raise RuntimeError(
+                                    "Commander Intent plan retry is in backoff")
                             intent_row = db.execute(
                                 "SELECT intent_id FROM commander_intent_settings WHERE scope_id=?",
                                 (instance_id,),
@@ -8305,6 +8423,7 @@ class DirectRuntimeManager:
                             intent_id = intent_row["intent_id"] if intent_row else "manual"
                             from .commander_intent import build_execution_plan
                             intent_plan = build_execution_plan(db, instance_id, nest_id, intent_id)
+                            plan_backoff.record_success()
                             planned_rank = {
                                 item["routine_key"]: index
                                 for index, item in enumerate(intent_plan["runnable"])
@@ -8333,27 +8452,82 @@ class DirectRuntimeManager:
                                     planned_rank.setdefault(key, len(planned_rank) + value)
                             rank = planned_rank
                         except Exception as plan_error:
-                            log.error("Commander Intent preflight unavailable for %s; holding queued work: %s",
-                                      instance_id, plan_error)
-                            # An unavailable prerequisite/reserve evaluation is
-                            # never permission to dispatch the unfiltered queue.
-                            candidates = []
-                            rank = {}
+                            # Degrade, never block: guard-gated routines
+                            # (reserve/Diamond prerequisites) stay held
+                            # fail-closed, unaffected work dispatches on
+                            # the standard queue, and plan generation
+                            # retries with backoff instead of every tick.
+                            if "retry is in backoff" in str(plan_error):
+                                # Already backing off: do not re-record,
+                                # or every tick would push the retry out
+                                # forever and the plan would never recover.
+                                delay = max(0.0, plan_backoff.next_attempt_at
+                                            - time.monotonic())
+                            else:
+                                delay = plan_backoff.record_failure(time.monotonic())
+                            dispatchable, held = plan_fallback_candidates(candidates)
+                            log.error(
+                                "Commander Intent preflight unavailable for %s; "
+                                "dispatching %d unaffected task(s), holding %d "
+                                "guard-gated, plan retry in %ss: %s",
+                                instance_id, len(dispatchable), len(held),
+                                int(delay), plan_error)
+                            # Deferred: execution-log writes use their own
+                            # connection and must not nest inside this
+                            # transaction.
+                            plan_degradation_event = (
+                                format_queue_event(
+                                    "commander_plan_unavailable",
+                                    dispatching=len(dispatchable),
+                                    held=len(held), retry_seconds=int(delay))
+                                + " Commander Intent plan unavailable; unaffected "
+                                "work continues on the standard queue, "
+                                f"guard-gated work held. Error: {str(plan_error)[:300]}")
+                            candidates = dispatchable
+                        _now_utc = datetime.now(timezone.utc)
                         def _task_priority(item):
-                            try:
-                                task_payload=json.loads(item["payload_json"] or "{}")
-                            except (ValueError,TypeError):
-                                task_payload={}
-                            if task_payload.get("source")=="matrix_run_now":
-                                return (0,-1,item["created_at"],item["id"])
-                            if task_payload.get("source")=="pre_sleep_sweep":
-                                sweep_rank={"gather_resources":0,"shield":1}
-                                return (0,sweep_rank.get(item["routine_key"],2),item["created_at"],item["id"])
-                            return (1,rank.get(item["routine_key"],len(rank)),item["created_at"],item["id"])
+                            return task_priority_key(item, rank, _now_utc)
                         ordered_candidates = sorted(candidates, key=_task_priority)
                         task = ordered_candidates[0] if ordered_candidates else None
                     else:
                         task = None
+                # Bounded phase deferral: a phase-gated task waiting
+                # past the maximum parks with a code instead of
+                # starving silently behind an unreadable banner.
+                if ordered_candidates and rules.get("sync_colony_action_phase") is True:
+                    _now_utc = datetime.now(timezone.utc)
+                    expired_phase = [
+                        item for item in ordered_candidates
+                        if phase_for_routine(item["routine_key"])
+                        and phase_deferral_expired(item, _now_utc)
+                    ]
+                    if expired_phase:
+                        with connect() as db:
+                            for item in expired_phase:
+                                db.execute(
+                                    "UPDATE automation_tasks SET status='blocked',"
+                                    "last_error=?,updated_at=? WHERE id=? AND status='queued'",
+                                    ("[phase_deferral_expired] Colony Action phase "
+                                     "deferral exceeded the maximum wait; task parked "
+                                     "for operator review.",
+                                     _now_utc.isoformat(), item["id"]))
+                        expired_ids = {item["id"] for item in expired_phase}
+                        ordered_candidates = [
+                            item for item in ordered_candidates
+                            if item["id"] not in expired_ids]
+                        task = ordered_candidates[0] if ordered_candidates else None
+                        for item in expired_phase:
+                            record_execution_log(
+                                instance_id, "Colony Action Phase Sync", "WARN",
+                                format_queue_event(
+                                    "phase_deferral_expired",
+                                    routine=item["routine_key"],
+                                    task=item["id"])
+                                + " Phase deferral expired; task parked "
+                                "instead of waiting indefinitely.")
+                if plan_degradation_event:
+                    record_execution_log(instance_id, "Commander Intent", "WARN",
+                                         plan_degradation_event)
                 for sweep_key in bedtime_events:
                     record_execution_log(instance_id, "Pre-Sleep Bedtime Sweep", "INFO",
                         f"Queued the final {sweep_key} check before the configured sleep window.")
@@ -8423,7 +8597,36 @@ class DirectRuntimeManager:
                     stop_event.wait(2.0)
                     continue
                 if task:
-                    context = _claim_direct_task(task["id"], agent_id)
+                    try:
+                        context = _claim_direct_task(task["id"], agent_id)
+                    except Exception as claim_error:
+                        # Poison-task isolation: a task whose claim keeps
+                        # raising parks itself; it never takes the slot
+                        # (or the fleet queue behind it) down with it.
+                        if self._poison.record_failure(task["id"]):
+                            with connect() as db:
+                                db.execute(
+                                    "UPDATE automation_tasks SET status='blocked',"
+                                    "last_error=?,updated_at=? WHERE id=? AND status='queued'",
+                                    ("[poison_task] Repeated claim failures; task "
+                                     f"parked. Last error: {str(claim_error)[:400]}",
+                                     datetime.now(timezone.utc).isoformat(),
+                                     task["id"]))
+                            self._poison.clear(task["id"])
+                            record_execution_log(
+                                instance_id, "Direct ADB Runtime", "ERROR",
+                                format_queue_event(
+                                    "poison_task", routine=task["routine_key"],
+                                    task=task["id"])
+                                + " Poison task parked after repeated claim "
+                                f"failures: {str(claim_error)[:300]}")
+                        else:
+                            log.warning("Claim failed for task %s (%d/%d): %s",
+                                        task["id"], self._poison.count(task["id"]),
+                                        self._poison.limit, claim_error)
+                            stop_event.wait(2.0)
+                        continue
+                    self._poison.clear(task["id"])
                     if not context:
                         stop_event.wait(0.4)
                         continue
@@ -8475,7 +8678,8 @@ class DirectRuntimeManager:
                         # Transient failures retry with backoff; they must not
                         # trip the 3-strike slot pause on their own.
                         if failure_class != "transient":
-                            self._record_slot_error(instance_id, exc, stop_event)
+                            self._record_slot_error(instance_id, exc, stop_event,
+                                                    failure_class=failure_class)
                         if "Vision Intelligence 3.0 Tactical Radar" not in str(exc):
                             try:
                                 from .fleet_command import recover_slot_after_navigation_failure
@@ -8487,10 +8691,15 @@ class DirectRuntimeManager:
                 else:
                     stop_event.wait(2.0)
             except Exception as exc:
-                log.exception("Direct ADB runtime worker failed for %s", instance_id)
-                paused = self._record_slot_error(instance_id, exc, stop_event)
+                # Per-tick isolation: one candidate/tick exception is
+                # recorded and degraded; the scheduler loop itself
+                # never dies on a single item.
+                log.exception("Direct ADB runtime worker tick failed for %s", instance_id)
+                failure_class = classify_failure(str(exc))
+                paused = self._record_slot_error(
+                    instance_id, exc, stop_event, failure_class=failure_class)
                 if not paused and not stop_event.is_set():
-                    stop_event.wait(3.0)
+                    stop_event.wait(10.0 if failure_class == "transient" else 3.0)
         record_execution_log(instance_id, "Direct ADB Runtime", "INFO", "Windows host-side runtime worker stopped.")
 
 
