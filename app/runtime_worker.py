@@ -346,6 +346,10 @@ def classify_failure(error: str) -> str:
     # in the message is a monetization overlay, retrying is safe.
     if "wait-for-condition timed out" in text:
         return "transient"
+    # A routine deadline / cancellation tapped nothing extra; retrying
+    # with backoff on a fresh session is the designed recovery.
+    if "routine deadline exceeded" in text or "routine cancelled" in text:
+        return "transient"
     # Reassurances like "no premium spend was attempted" are not safety blocks.
     text = re.sub(r"\bno\b[^.;]*(spend|purchase|tap)[^.;]*", "", text)
     if any(re.search(pattern, text) for pattern in _SAFETY_FAILURE_PATTERNS):
@@ -933,6 +937,8 @@ class DirectADBExecutor:
         self._popup_capture_guard: set[str] = set()
         self._telemetry_runs: dict[str, list[dict]] = {}
         self._telemetry_lock = threading.Lock()
+        self._deadline_contexts: dict[str, list] = {}
+        self._deadline_lock = threading.Lock()
         self._last_telemetry_prune = 0.0
 
     # -- Structured telemetry ------------------------------------------
@@ -1124,6 +1130,44 @@ class DirectADBExecutor:
             popup_count=context.get("popup_count", 0),
             dismissal_count=context.get("dismissal_count", 0), **kwargs,
         )
+
+    # -- Routine deadlines / cancellation ------------------------------
+    # One DeadlineContext per active run, checked at capture / tap /
+    # sleep / wait boundaries.  Cooperative by necessity (threads cannot
+    # be force-killed); the scheduler adds deadline+grace enforcement
+    # with slot quarantine for executions that ignore every boundary.
+
+    def _deadline_registry(self):
+        if not hasattr(self, "_deadline_contexts"):
+            self._deadline_contexts = {}
+            self._deadline_lock = threading.Lock()
+        return self._deadline_contexts, self._deadline_lock
+
+    def _active_deadline(self, instance_id: str):
+        contexts, lock = self._deadline_registry()
+        with lock:
+            stack = contexts.get(str(instance_id)) or []
+            return stack[-1] if stack else None
+
+    def _check_deadline(self, instance_id: str, where: str = "") -> None:
+        context = self._active_deadline(instance_id)
+        if context is not None:
+            context.check(where)
+
+    def cancel_routine(self, instance_id: str, reason: str) -> bool:
+        """Cancel the active routine on one slot at its next boundary."""
+        context = self._active_deadline(instance_id)
+        if context is None:
+            return False
+        context.cancel(reason)
+        return True
+
+    def _sleep_for(self, instance_id: str, seconds: float) -> None:
+        context = self._active_deadline(instance_id)
+        if context is None:
+            self._sleep(seconds)
+        else:
+            context.sleep(seconds, sleeper=self._sleep)
 
     @staticmethod
     def _quiet_flags() -> int:
@@ -1847,6 +1891,7 @@ class DirectADBExecutor:
         self, instance_id: str, adb_path: str, adb_serial: str,
         *, popup_intercept: bool = True,
     ) -> dict:
+        self._check_deadline(instance_id, "capture")
         inspection = self._capture_inspection_raw(instance_id, adb_path, adb_serial)
         if not popup_intercept or str(instance_id) in self._popup_capture_guard:
             return inspection
@@ -1859,6 +1904,7 @@ class DirectADBExecutor:
         self, instance_id: str, adb_path: str, adb_serial: str,
         *, popup_intercept: bool = True,
     ) -> dict:
+        self._check_deadline(instance_id, "capture")
         inspection = self._capture_fast_inspection_raw(instance_id, adb_path, adb_serial)
         if not popup_intercept or str(instance_id) in self._popup_capture_guard:
             return inspection
@@ -1890,6 +1936,7 @@ class DirectADBExecutor:
         try:
             return wait_for_condition(
                 capture, predicate, timeout=timeout, stop_event=stop_event,
+                deadline=self._active_deadline(instance_id),
                 clock=self._clock, sleep=self._sleep, description=description,
             )
         except WaitTimeoutError as exc:
@@ -2044,7 +2091,7 @@ class DirectADBExecutor:
                     waited = 0.0
                     wait_deadline = 10.0 if raise_on_park else 2.0
                     while decision.action == WAIT and waited < wait_deadline:
-                        self._sleep(2.0)
+                        self._sleep_for(instance_id, 2.0)
                         waited += 2.0
                         current = capture_raw(instance_id, adb_path, adb_serial)
                         if classify_popup(current) == NONE:
@@ -5099,7 +5146,13 @@ class DirectADBExecutor:
                 instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event,
             )
             claims += count
-            while True:
+            # Bounded claim loop: a Claim button that never clears (or
+            # re-renders identically) must not spin forever.  Deadline /
+            # operator stop are checked every iteration.
+            for _claim_attempt in range(25):
+                self._check_deadline(instance_id, "strike_first_claim")
+                if stop_event is not None and stop_event.is_set():
+                    raise RuntimeError("Strike First claim loop stopped by operator.")
                 free_claim = self._best_region(inspection, ("Claim",))
                 if free_claim is None or not self._green_button_region(inspection, free_claim):
                     break
@@ -7149,16 +7202,52 @@ class DirectADBExecutor:
         Telemetry is best-effort and never alters routine behavior.
         """
         context = self._begin_telemetry_run(task, instance)
+        from .routine_deadlines import DeadlineContext, resolve_deadline_seconds
+        instance_id = str(instance.get("id") or "")
+        routine_key = str(task.get("routine_key") or "unknown")
+        deadline = DeadlineContext(
+            routine_key,
+            resolve_deadline_seconds(routine_key, options, rules),
+            instance_id=instance_id, stop_event=stop_event,
+            clock=getattr(self, "_clock", time.monotonic),
+        )
+        contexts, deadline_lock = self._deadline_registry()
+        with deadline_lock:
+            contexts.setdefault(instance_id, []).append(deadline)
+        self._record_telemetry_event(
+            instance_id, "deadline_started", step_name=routine_key,
+            detail={"deadline_seconds": deadline.deadline_seconds,
+                    "generation": deadline.generation},
+        )
+
+        def _unregister_deadline():
+            with deadline_lock:
+                stack = contexts.get(instance_id) or []
+                if deadline in stack:
+                    stack.remove(deadline)
+                if not stack:
+                    contexts.pop(instance_id, None)
+
         try:
             result = self._execute_inner(task, instance, options, stop_event, rules)
         except Exception as exc:
             failure_class = classify_failure(str(exc))
+            if failure_code_for(str(exc), failure_class) in (
+                    "routine_deadline", "routine_cancelled"):
+                self._record_telemetry_event(
+                    instance_id, "deadline_exceeded", step_name=routine_key,
+                    duration_ms=int(deadline.elapsed() * 1000),
+                    detail={"deadline_seconds": deadline.deadline_seconds,
+                            "failure_code": failure_code_for(
+                                str(exc), failure_class)},
+                )
             self._finish_telemetry_run(
                 context, outcome_for_failure(str(exc), failure_class),
                 failure_class=failure_class,
                 failure_code=failure_code_for(str(exc), failure_class),
                 error=str(exc),
             )
+            _unregister_deadline()
             raise
         if isinstance(result, dict) and result.get("success") is False:
             error = str(result.get("reason") or "Routine reported failure without a reason.")
@@ -7180,6 +7269,7 @@ class DirectADBExecutor:
                     "tap_count": result.get("tap_count"),
                 }
             self._finish_telemetry_run(context, "success", metadata=metadata)
+        _unregister_deadline()
         return result
 
     def _execute_inner(self, task: dict, instance: dict, options: dict, stop_event: threading.Event | None = None, rules: dict | None = None) -> dict:
@@ -7238,6 +7328,7 @@ class DirectADBExecutor:
                 swipe=swipe_pixels, inspect=inspect_regions,
                 press_back=in_game_back, scene_key="nest_hud",
                 stop_event=stop_event,
+                deadline_context=self._active_deadline(instance_id),
                 failure_dir=Path(__file__).resolve().parents[1] / "logs" / "failures",
             )
             machine.event_callback = (
@@ -7829,6 +7920,10 @@ class DirectRuntimeManager:
         self._workers: dict[str, tuple[threading.Event, threading.Thread]] = {}
         self._consecutive_errors: dict[str, int] = {}
         self._ldplayer_recovery_slots: dict[str, dict] = {}
+        # Grace after the routine deadline for cooperative cancellation
+        # to land at a boundary before the slot is quarantined.
+        self.deadline_grace_seconds = 30.0
+        self._quarantine: dict[str, tuple[threading.Thread, float, str]] = {}
         self._lock = threading.RLock()
 
     def _attempt_ldplayer_recovery(self, instance_id: str) -> bool:
@@ -7918,6 +8013,91 @@ class DirectRuntimeManager:
         with self._lock:
             self._consecutive_errors.pop(instance_id, None)
 
+    def _slot_quarantined(self, instance_id: str) -> bool:
+        """True while a deadline-expired execution thread is still alive.
+
+        Python threads cannot be force-killed, so the honest contract
+        is: the task is marked transient-timeout and fenced immediately
+        (its late finish cannot overwrite the retry), the routine is
+        cancelled at its next boundary, and no new routine is
+        dispatched to this slot until the zombie thread actually exits.
+        That prevents double execution on one screen at the cost of the
+        slot waiting for a thread that ignores every boundary.
+        """
+        with self._lock:
+            entry = self._quarantine.get(str(instance_id))
+            if entry is None:
+                return False
+            thread, since, task_id = entry
+            if thread.is_alive():
+                return True
+            self._quarantine.pop(str(instance_id), None)
+        record_execution_log(
+            instance_id, "Direct ADB Runtime", "INFO",
+            f"Slot quarantine lifted: deadline-expired execution of task "
+            f"{task_id} exited after {time.monotonic() - since:.0f}s; "
+            "routine dispatch resumes.")
+        return False
+
+    def _execute_task_with_deadline(self, instance_id: str, task_id: str,
+                                    context: dict, stop_event,
+                                    agent_id: str) -> dict:
+        """Run one claimed task in a child thread bounded by its deadline.
+
+        The routine's own DeadlineContext aborts it cooperatively at
+        capture/tap/sleep/wait boundaries; this join is the backstop
+        for code paths that check nothing.  On expiry + grace the task
+        raises RoutineDeadlineError here (transient; caller blocks /
+        requeues with fencing) and the slot is quarantined until the
+        child thread exits.
+        """
+        from .routine_deadlines import (
+            RoutineDeadlineError, resolve_deadline_seconds,
+        )
+        routine_key = str(context["task"]["routine_key"])
+        deadline_seconds = resolve_deadline_seconds(
+            routine_key, context.get("options"), context.get("rules"))
+        outcome: dict[str, Any] = {}
+
+        def _child():
+            try:
+                from .fleet_command import instance_screen_lock
+                with instance_screen_lock(instance_id), _LeaseHeartbeat(task_id, agent_id):
+                    outcome["result"] = self.executor.execute(
+                        context["task"], context["instance"],
+                        context["options"], stop_event, context.get("rules"),
+                    )
+            except BaseException as exc:  # surfaced in the parent thread
+                outcome["error"] = exc
+
+        thread = threading.Thread(
+            target=_child, name=f"monkey-routine-{instance_id[:8]}",
+            daemon=True)
+        thread.start()
+        thread.join(timeout=deadline_seconds + self.deadline_grace_seconds)
+        if thread.is_alive():
+            cancel = getattr(self.executor, "cancel_routine", None)
+            if callable(cancel):
+                cancel(instance_id,
+                       "scheduler deadline enforcement: execution did not "
+                       "stop at a boundary within the grace period")
+            with self._lock:
+                self._quarantine[str(instance_id)] = (
+                    thread, time.monotonic(), task_id)
+            record_execution_log(
+                instance_id, "Direct ADB Runtime", "WARN",
+                f"Routine {routine_key} exceeded its "
+                f"{deadline_seconds:.0f}s deadline plus "
+                f"{self.deadline_grace_seconds:.0f}s grace; task marked "
+                "transient timeout and slot quarantined until the "
+                "execution thread exits.")
+            raise RoutineDeadlineError(
+                routine_key, deadline_seconds,
+                deadline_seconds + self.deadline_grace_seconds)
+        if "error" in outcome:
+            raise outcome["error"]
+        return outcome.get("result") or {}
+
     @staticmethod
     def enabled() -> bool:
         supported_host = os.name == "nt" or sys.platform.startswith("linux")
@@ -7972,6 +8152,11 @@ class DirectRuntimeManager:
         task_name="Matrix Run Now"
         context=None
         try:
+            if self._slot_quarantined(instance_id):
+                reason="Slot quarantined: a deadline-expired execution is still exiting; Run Now was not dispatched."
+                _block_direct_task(task_id,reason,apply_cooldown=False)
+                record_execution_log(instance_id,task_name,"WARN",reason)
+                return
             context=_claim_direct_task(task_id,agent_id)
             if not context:
                 with connect() as db:
@@ -7983,12 +8168,8 @@ class DirectRuntimeManager:
             task_name=CATALOG.get(context["task"]["routine_key"],("Deep Tally Scan",))[0]
             record_execution_log(instance_id,task_name,"INFO",
                 "Run Now executing this routine only on the selected LDPlayer slot.")
-            from .fleet_command import instance_screen_lock
-            with instance_screen_lock(instance_id), _LeaseHeartbeat(task_id,agent_id):
-                result=self.executor.execute(
-                    context["task"],context["instance"],context["options"],
-                    stop_event,context.get("rules"),
-                )
+            result=self._execute_task_with_deadline(
+                instance_id,task_id,context,stop_event,agent_id)
             _finish_direct_task(task_id,context,result,owner=agent_id)
             record_execution_log(instance_id,task_name,"SUCCESS",
                 "Run Now completed this single-routine test; "+str((result or {}).get("reason") or "execution result persisted.")[:500])
@@ -8238,6 +8419,9 @@ class DirectRuntimeManager:
                         wait_seconds = banner.get("poll_seconds", 8) if banner else 8
                         stop_event.wait(max(2, min(30, int(wait_seconds))))
                         continue
+                if task and self._slot_quarantined(instance_id):
+                    stop_event.wait(2.0)
+                    continue
                 if task:
                     context = _claim_direct_task(task["id"], agent_id)
                     if not context:
@@ -8245,23 +8429,22 @@ class DirectRuntimeManager:
                         continue
                     try:
                         task_started = time.monotonic()
-                        from .fleet_command import instance_screen_lock
-                        with instance_screen_lock(instance_id), _LeaseHeartbeat(task["id"],agent_id):
-                            result = self.executor.execute(
-                                context["task"], context["instance"], context["options"],
-                                stop_event, context.get("rules"),
-                            )
-                            if isinstance(result, dict) and result.get("verified"):
-                                try:
-                                    opportunistic_adb, opportunistic_serial = _resolve_direct_adb_target(
-                                        context["instance"]
-                                    )
+                        result = self._execute_task_with_deadline(
+                            instance_id, task["id"], context, stop_event,
+                            agent_id)
+                        if isinstance(result, dict) and result.get("verified"):
+                            try:
+                                from .fleet_command import instance_screen_lock
+                                opportunistic_adb, opportunistic_serial = _resolve_direct_adb_target(
+                                    context["instance"]
+                                )
+                                with instance_screen_lock(instance_id):
                                     self.executor._run_opportunistic_actions(
                                         instance_id, opportunistic_adb, opportunistic_serial, stop_event,
                                     )
-                                except Exception as opportunistic_error:
-                                    log.debug("Optional Vision 3.0 collect pass skipped for %s: %s",
-                                              instance_id, opportunistic_error)
+                            except Exception as opportunistic_error:
+                                log.debug("Optional Vision 3.0 collect pass skipped for %s: %s",
+                                          instance_id, opportunistic_error)
                         _finish_direct_task(task["id"], context, result, owner=agent_id)
                         self._clear_slot_errors(instance_id)
                         active_runtime += max(0.0, time.monotonic() - task_started)

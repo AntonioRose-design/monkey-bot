@@ -318,6 +318,10 @@ DEFAULT_EXECUTION_RULES={
     "rotation_limits":{"max_minutes":30,"smart_fast_rotate":True},
     "pre_sleep_sweep":{"enabled":True,"lead_minutes":5},
     "sync_colony_action_phase":False,
+    # Per-routine deadline ceilings in seconds, e.g.
+    # {"arena": 1800, "default": 600}.  Empty = built-in category
+    # defaults (app/routine_deadlines.py).
+    "routine_deadlines":{},
 }
 
 def safe_execution_rules(supplied):
@@ -335,7 +339,7 @@ def safe_execution_rules(supplied):
         if isinstance(default,dict):
             if not isinstance(value,dict):
                 raise HTTPException(422,key+" must be an object")
-            extra=set(value)-set(default)
+            extra=set(value)-set(default) if key!="routine_deadlines" else set()
             if extra:
                 raise HTTPException(422,"Unsupported "+key+" option(s): "+", ".join(sorted(extra)))
             if key=="resource_guardian" and "routine_allowances" in value:
@@ -421,6 +425,15 @@ def safe_execution_rules(supplied):
         value=guardian[field]
         if isinstance(value,bool) or not isinstance(value,int) or not low<=value<=high:
             raise HTTPException(422,"resource_guardian."+field+" is outside its supported range")
+    deadlines=merged["routine_deadlines"]
+    if not isinstance(deadlines,dict):
+        raise HTTPException(422,"routine_deadlines must be an object")
+    for routine,seconds in deadlines.items():
+        if routine!="default" and routine not in CATALOG and routine!="deep_tally_scan":
+            raise HTTPException(422,"routine_deadlines contains an unsupported routine: "+str(routine))
+        if isinstance(seconds,bool) or not isinstance(seconds,(int,float)) or not 10<=float(seconds)<=7200:
+            raise HTTPException(422,"routine_deadlines."+str(routine)+" must be between 10 and 7200 seconds")
+        deadlines[routine]=float(seconds)
     allowed_routines={"gather_resources","hunt_predator","host_rally","join_rally","dark_cavern","pheromone"}
     allowances=guardian["routine_allowances"]
     if not isinstance(allowances,dict) or set(allowances)-allowed_routines:

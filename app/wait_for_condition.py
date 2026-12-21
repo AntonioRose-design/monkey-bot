@@ -73,6 +73,7 @@ def wait_for_condition(
     initial_interval: float = DEFAULT_INITIAL_INTERVAL_SECONDS,
     max_interval: float = DEFAULT_MAX_INTERVAL_SECONDS,
     stop_event: Any = None,
+    deadline: Any = None,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
     description: str = "condition",
@@ -83,13 +84,23 @@ def wait_for_condition(
     with the poll interval growing from ``initial_interval`` to
     ``max_interval``.  Capture exceptions (e.g. a parked popup) and
     predicate exceptions propagate unchanged.
+
+    ``deadline`` is an optional routine DeadlineContext: the wait is
+    capped at the routine's remaining time and expiry raises the
+    routine-deadline error (transient timeout), never a plain wait
+    timeout that would let the routine keep running past its ceiling.
     """
+    if deadline is not None:
+        deadline.check("wait")
+        timeout = deadline.cap_timeout(timeout)
     timeout = max(0.0, float(timeout))
     interval = max(0.01, float(initial_interval))
     max_interval = max(interval, float(max_interval))
     started = clock()
     polls = 0
     while True:
+        if deadline is not None:
+            deadline.check("wait")
         if stop_event is not None and stop_event.is_set():
             raise WaitStoppedError(description)
         inspection = capture()
@@ -98,11 +109,16 @@ def wait_for_condition(
             return WaitResult(inspection, clock() - started, polls)
         elapsed = clock() - started
         if elapsed >= timeout:
+            if deadline is not None and deadline.expired():
+                deadline.check("wait")
             raise WaitTimeoutError(
                 description, timeout=timeout, polls=polls,
                 last_inspection=inspection, last_scene=_scene_of(inspection),
             )
         if stop_event is not None and stop_event.is_set():
             raise WaitStoppedError(description)
-        sleep(min(interval, timeout - elapsed))
+        nap = min(interval, timeout - elapsed)
+        if deadline is not None:
+            nap = min(nap, max(0.0, deadline.remaining()))
+        sleep(nap)
         interval = min(max_interval, interval * _INTERVAL_GROWTH)
