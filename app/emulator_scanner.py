@@ -1105,7 +1105,6 @@ def probe_monkey_emulator() -> dict[str, Any]:
                     "ant_legion_installed": bool(engine.get("ant_legion_installed") or any(row.get("ant_legion_installed") for row in instances)),
                     "ant_legion_version": engine.get("ant_legion_version") if isinstance(engine.get("ant_legion_version"), dict) else {},
                     "ant_legion_update_settings": engine.get("ant_legion_update_settings") if isinstance(engine.get("ant_legion_update_settings"), dict) else {},
-                    "ant_legion_foreground_verified": runtime_verified,
                     "accelerator": engine.get("accelerator"),
                     "display_modes": engine.get("display_modes", []),
                     "message": engine.get("note") or "Readiness reflects live QEMU, ADB, package-manager and foreground-package checks."

@@ -75,7 +75,7 @@ Ubuntu job runs the suite under coverage (`source = app`, vendor/static
 omitted), prints the report, writes it to the job summary, and uploads
 `coverage.txt`/`coverage.xml` as the `coverage-report` artifact.
 
-Measured baseline (2026-12-20, full suite): **54%** (25,678 statements, 11,934 missed; floor `fail_under = 50`).
+Measured baseline (2026-12-20, full suite): **54%** (25,678 statements, 11,934 missed; floor raised to `fail_under = 52` on 2026-12-21 (Track E ratchet; re-measure from the coverage artifact and raise again at ≥56)).
 `fail_under` in `pyproject.toml` is set a few points below that as a
 ratchet: coverage may not regress, and the floor rises as tests are added.
 Raise the floor when the measured number climbs; never lower it to make a

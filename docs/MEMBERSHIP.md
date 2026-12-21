@@ -108,10 +108,13 @@ about $25/mo.
     honestly, or correct the flyer to "50 routines". The UI keeps flyer
     copy but pairs it with the real counts; Antonio should decide which
     side changes before checkout opens.
-12. **Beta auth has no tier concept** (`app/beta_auth.py`: full access, and
-    empty `DISCORD_ALLOWED_USER_IDS` admits any Discord account). That is
-    the grandfathering mechanism today, but it means "beta" is effectively
-    public full access. Before charging, beta must close or convert:
+12. **Beta auth has no tier concept** (`app/beta_auth.py`: full access for
+    admitted accounts). Discord sign-in no longer fails open: with no
+    `DISCORD_ALLOWED_USER_IDS`/`DISCORD_OWNER_USER_ID` configured, the first
+    Discord account to sign in claims the install as owner and other
+    accounts are denied (`DISCORD_OPEN_BETA=1` is the explicit public-beta
+    opt-in). Grandfathering still means admitted beta accounts get full
+    access. Before charging, beta must close or convert:
     founding members keep their discount, beta access ends or becomes the
     paid tier, with notice.
 

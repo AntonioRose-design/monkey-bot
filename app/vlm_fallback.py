@@ -51,7 +51,7 @@ def _call_provider(png: bytes, screen: str, goal: str) -> dict[str, Any]:
       "messages":[{"role":"system","content":"Return JSON only with target_label, x, y, confidence, is_safe, reason. Coordinates are in a 540x960 image. Never select purchases, premium currency, deletion, unbinding, or confirmation controls."},
       {"role":"user","content":[{"type":"text","text":f"Current screen classification: {screen}. Active goal: {goal}. Identify one safe actionable control or return an unsafe/no-target result."},{"type":"image_url","image_url":{"url":"data:image/png;base64,"+image}}]}]}
     req=urllib.request.Request(endpoint, data=json.dumps(body).encode(), headers={"Authorization":"Bearer "+key,"Content-Type":"application/json"}, method="POST")
-    with urllib.request.urlopen(req, timeout=18) as response: data=json.loads(response.read().decode("utf-8"))
+    with urllib.request.urlopen(req, timeout=18) as response: data=json.loads(response.read(1024*1024).decode("utf-8"))
     content=data["choices"][0]["message"]["content"]
     return json.loads(content) if isinstance(content,str) else content
 

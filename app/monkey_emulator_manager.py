@@ -307,7 +307,7 @@ def register_host_heartbeat_agent(instance_id: str, *, base_url: str = "http://1
     )
     try:
         with urlopen(discovery, timeout=45) as response:
-            inventory = json.loads(response.read().decode("utf-8"))
+            inventory = json.loads(response.read(2*1024*1024).decode("utf-8"))
         registered_row = next(
             (row for row in inventory.get("instances", [])
              if row.get("discovery_key") == f"monkeyemu:{selected}"),
@@ -332,7 +332,7 @@ def register_host_heartbeat_agent(instance_id: str, *, base_url: str = "http://1
         )
         try:
             with urlopen(request, timeout=12) as response:
-                registered = json.loads(response.read().decode("utf-8"))
+                registered = json.loads(response.read(2*1024*1024).decode("utf-8"))
         except Exception as exc:
             return {
                 "registered": False, "service_registered": False,
@@ -455,7 +455,7 @@ def deploy_android_agent(*, instance_id: str, serial: str | None = None,
         )
         try:
             with urlopen(discovery, timeout=45) as response:
-                inventory = json.loads(response.read().decode("utf-8"))
+                inventory = json.loads(response.read(2*1024*1024).decode("utf-8"))
             mapped = next(
                 (row for row in inventory.get("instances", [])
                  if row.get("discovery_key") == f"monkeyemu:{requested_instance_id}"
@@ -514,7 +514,7 @@ def deploy_android_agent(*, instance_id: str, serial: str | None = None,
                                        "Content-Type": "application/json", "Accept": "application/json"},
                               method="POST")
             with urlopen(request, timeout=10) as response:
-                registered = json.loads(response.read().decode("utf-8"))
+                registered = json.loads(response.read(2*1024*1024).decode("utf-8"))
             token = str(registered.get("heartbeat_token") or "")
             selected_instance = str(registered.get("instance_id") or selected_instance)
             if not token:
