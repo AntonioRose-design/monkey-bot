@@ -126,9 +126,12 @@ def find_ladybug_hud_icon(
     screen: Image.Image,
     blocked_boxes: Iterable[tuple[int, int, int, int]] = (),
 ) -> TemplateMatch | None:
+    # Cover both operator-observed Ladybug positions: top-right rail
+    # (~0.92, 0.18) and the verified tap anchor (~0.85, 0.34).  The old
+    # y<=0.26 window could not see the icon at the tap position at all.
     hit = match_template_multiscale(
         screen, "nest_hud_ladybug",
-        search_region_norm=(0.80, 0.10, 0.99, 0.26), threshold=0.74,
+        search_region_norm=(0.78, 0.08, 0.99, 0.42), threshold=0.74,
     )
     blocked = tuple(blocked_boxes)
     if hit is not None:
@@ -138,7 +141,7 @@ def find_ladybug_hud_icon(
     bgr = pil_to_bgr(screen)
     h, w = bgr.shape[:2]
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
-    x1, y1, x2, y2 = int(w*.80), int(h*.10), int(w*.99), int(h*.26)
+    x1, y1, x2, y2 = int(w*.78), int(h*.08), int(w*.99), int(h*.42)
     roi = hsv[y1:y2, x1:x2]
     red = cv2.bitwise_or(
         cv2.inRange(roi, np.array([0,135,120]), np.array([10,255,255])),
