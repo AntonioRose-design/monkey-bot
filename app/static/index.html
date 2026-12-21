@@ -497,13 +497,35 @@ body.universe-embed{padding-top:0!important}
 .membership-field{display:grid;gap:7px;margin-bottom:15px;color:#f5c542;font-size:11px;font-weight:800;letter-spacing:.05em;text-transform:uppercase}
 .membership-field input{width:100%;padding:12px;border:1px solid rgba(245,197,66,.3);border-radius:9px;background:#080c13;color:#f8fafc;font:13px Inter,sans-serif;text-transform:none;letter-spacing:normal}
 .membership-field input:focus{outline:2px solid rgba(245,197,66,.4);border-color:#f5c542}
+
+/* Simple Mode + onboarding (product front door) */
+#simpleModePanel{display:none;margin:0 0 14px}
+body.simple-mode #simpleModePanel{display:block}
+body.simple-mode #buildHash,body.simple-mode #createLinuxShortcut,body.simple-mode .runtime-control-strip,body.simple-mode #monkeyEmulatorDrawer,body.simple-mode #fleetCommandDrawer,body.simple-mode #farmLedgerDrawer,body.simple-mode .adb-connect-card,body.simple-mode .event-intelligence-card,body.simple-mode .intent-command-bar,body.simple-mode .intent-plan-preview,body.simple-mode .matrix-order-tools,body.simple-mode .routine-options,body.simple-mode .cooldown,body.simple-mode .drag-handle,body.simple-mode [data-record-routine],body.simple-mode [data-order-top],body.simple-mode [data-order-up],body.simple-mode [data-order-down],body.simple-mode .column.right>article:not(:first-child),body.simple-mode #visualRecorderControls,body.simple-mode .brain-meta-card,body.simple-mode .harvest-row,body.simple-mode .explore-status,body.simple-mode #cloneSettingsSelected{display:none!important}
+body.simple-mode .routine-card{padding:10px 12px}
+.simple-hero{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.simple-hero h2{margin:2px 0;font-size:22px}
+.simple-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:12px 0}
+.simple-kpi{border:1px solid var(--line);border-radius:10px;padding:10px;background:rgba(245,197,66,.04)}
+.simple-kpi small{display:block;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;font-size:9px}
+.simple-kpi strong{font-size:20px;color:var(--gold)}
+.simple-actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:10px 0}
+.simple-actions .big{font-size:15px;padding:12px 26px;border-radius:10px}
+.simple-presets{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+.simple-presets button[aria-pressed="true"]{background:var(--gold);color:#111;font-weight:900}
+.onboard-steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin:10px 0}
+.onboard-step{border:1px solid var(--line);border-radius:10px;padding:12px}
+.onboard-step.done{border-color:rgba(34,197,94,.5)}
+.onboard-step .step-state{font-size:18px}
+.onboard-step h3{margin:4px 0;font-size:13px}
+.onboard-step p{color:var(--muted);font-size:11px;margin:4px 0 8px}
 </style>
 </head>
 <body>
 <div class="login-hero-media" aria-hidden="true"><img src="/static/login-hero.png?v=99" alt="" style="width:100%;height:100%;object-fit:contain;background:#07090e;image-rendering:auto;filter:none;"></div>
 <header class="topbar">
  <div class="brand"><div class="brandmark">M</div><div><h1>MonkeyBot Desktop</h1><p>Local Ant Legion control deck • MONKEYBOT OPERATIONS</p></div></div>
- <div class="top-actions"><button class="quick-actions-trigger" type="button" id="quickActionsButton" data-testid="quick-actions-trigger" aria-haspopup="dialog" aria-controls="quickActionsModal">⌘ Quick actions <kbd>Ctrl K</kbd></button><span class="status-pill"><i class="status-dot"></i><span id="connectionState">LOCAL API STARTING</span></span><span class="tag goldtag" id="buildStatus">CHECKING UPDATE</span><span class="tag goldtag" id="membershipBadge" title="Membership entitlement status">MEMBERSHIP —</span><button class="ghost" type="button" id="activateMembershipButton">Activate License</button><button class="whats-new-pill" type="button" id="whatsNewButton">What’s New</button><button class="ghost" type="button" id="createLinuxShortcut">Create Linux Desktop App</button><span class="tag" id="buildHash" title="Build details">MonkeyBot</span><button class="ghost" id="refreshAll">Refresh</button></div>
+<div class="top-actions"><button class="quick-actions-trigger" type="button" id="quickActionsButton" data-testid="quick-actions-trigger" aria-haspopup="dialog" aria-controls="quickActionsModal">⌘ Quick actions <kbd>Ctrl K</kbd></button><span class="status-pill"><i class="status-dot"></i><span id="connectionState">LOCAL API STARTING</span></span><span class="tag goldtag" id="buildStatus">CHECKING UPDATE</span><span class="tag goldtag" id="membershipBadge" title="Membership entitlement status">MEMBERSHIP —</span><button class="ghost" type="button" id="activateMembershipButton">Activate License</button><button class="whats-new-pill" type="button" id="whatsNewButton">What’s New</button><button class="ghost" type="button" id="createLinuxShortcut">Create Linux Desktop App</button><span class="tag" id="buildHash" title="Build details">MonkeyBot</span><button class="ghost" type="button" id="uiModeToggle" aria-pressed="false" title="Switch between Simple and Advanced mode">Simple Mode</button><button class="ghost" id="refreshAll">Refresh</button></div>
 </header>
 <nav class="universe-orbitbar" aria-label="Four Universe navigation">
  <div class="universe-orbitnav">
@@ -571,6 +593,35 @@ body.universe-embed{padding-top:0!important}
  </section>
 </div>
 <main id="appShell" class="hidden">
+
+<section id="simpleModePanel" class="panel" aria-label="Simple Mode">
+ <div class="panel-body">
+  <div class="simple-hero"><div><span class="upper">MonkeyBot Simple Mode</span><h2 id="simpleHeadline">Ready when you are</h2><p class="small" id="simpleSubhead">Pick a nest, pick a preset, press Start. Diamond spending stays blocked.</p></div></div>
+  <div class="simple-kpis">
+   <div class="simple-kpi"><small>Emulators running</small><strong id="simpleRunning">—</strong></div>
+   <div class="simple-kpi"><small>Bot active</small><strong id="simpleBotActive">—</strong></div>
+   <div class="simple-kpi"><small>Routines on</small><strong id="simpleRoutinesOn">—</strong></div>
+   <div class="simple-kpi"><small>Success rate (7d)</small><strong id="simpleSuccess">—</strong></div>
+   <div class="simple-kpi"><small>Selected nest</small><strong id="simpleNest" style="font-size:14px">None yet</strong></div>
+  </div>
+  <div id="onboardingCard">
+   <div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><strong>Get set up</strong><span><button type="button" class="ghost" id="onboardingSkip">Skip setup</button></span></div>
+   <div class="onboard-steps" id="onboardingSteps"></div>
+  </div>
+  <div><span class="upper">Preset</span><div class="simple-presets" id="simplePresets">
+   <button type="button" data-simple-preset="standard_daily_farm" aria-pressed="false">🌾 Daily Farm</button>
+   <button type="button" data-simple-preset="ace_ant_troop_training" aria-pressed="false">🐜 Troop Training</button>
+   <button type="button" data-simple-preset="ace_ant_hatch_evolution" aria-pressed="false">🥚 Hatch &amp; Evolution</button>
+   <button type="button" data-simple-preset="kill_event_lockdown" aria-pressed="false">🛡️ Kill Event Lockdown</button>
+  </div></div>
+  <div class="simple-actions">
+   <button type="button" class="primary big" id="simpleStart">▶ Start</button>
+   <button type="button" class="big" id="simplePause">Pause</button>
+   <button type="button" class="ghost big" id="simpleStop">Stop</button>
+   <span class="small" id="simpleStatus" role="status">Advanced controls are one toggle away, top right.</span>
+  </div>
+ </div>
+</section>
  <div class="deck">
   <section class="column left">
    <article class="panel">
@@ -3207,6 +3258,98 @@ else{
 
 }
 </script>
-<script src="/static/companion.js" defer></script>
+<script src="/static/companion.js" defer>
+/* Simple Mode + onboarding */
+(function(){
+ const MODE_KEY='monkeybot.uiMode',SKIP_KEY='monkeybot.onboardingSkipped',PRESET_KEY='monkeybot.simplePreset';
+ let userChoseMode=!!localStorage.getItem(MODE_KEY);
+ let simpleStats=null,statsBusy=false;
+ function scannedCount(){return Object.values(characterRosterByInstance||{}).reduce(function(n,list){return n+((list&&list.length)||0)},0)}
+ function enabledCount(){return profile&&profile.routines?profile.routines.filter(function(r){return r.enabled}).length:0}
+ function runningCount(){return instances.filter(function(i){return typeof isRunning==='function'?isRunning(i):String(i.status||'').toLowerCase()==='running'}).length}
+ function decideDefault(){
+  if(userChoseMode)return localStorage.getItem(MODE_KEY)==='simple';
+  // New install: no scanned characters and no routines enabled yet -> Simple.
+  // Existing configured users keep the Advanced deck they know.
+  return scannedCount()===0&&enabledCount()===0;
+ }
+ function applyMode(simple){
+  document.body.classList.toggle('simple-mode',!!simple);
+  const btn=byId('uiModeToggle');
+  if(btn){btn.textContent=simple?'Advanced Mode':'Simple Mode';btn.setAttribute('aria-pressed',simple?'true':'false')}
+  renderSimple();
+ }
+ function setMode(simple){userChoseMode=true;localStorage.setItem(MODE_KEY,simple?'simple':'advanced');applyMode(simple)}
+ async function refreshStats(){
+  if(statsBusy||!token)return;statsBusy=true;
+  try{const data=await api('/api/telemetry/routines');const rows=Array.isArray(data)?data:(data.routines||[]);
+   let runs=0,ok=0;rows.forEach(function(r){const w=r.windows&&r.windows['7d']?r.windows['7d']:r;const n=w.runs_7d||w.runs||0;const rate=w.success_rate_7d!==undefined?w.success_rate_7d:w.success_rate;if(n&&rate!==null&&rate!==undefined){runs+=n;ok+=rate*n}});
+   simpleStats=runs?Math.round(1000*ok/runs)/10:null;
+  }catch(e){simpleStats=null}finally{statsBusy=false}
+ }
+ function step(done,title,body,actionLabel,action){
+  return '<div class="onboard-step'+(done?' done':'')+'"><span class="step-state">'+(done?'✅':'⬜')+'</span><h3>'+esc(title)+'</h3><p>'+esc(body)+'</p>'+(done?'<span class="small">Done</span>':'<button type="button" class="primary" data-onboard="'+action+'">'+esc(actionLabel)+'</button>')+'</div>';
+ }
+ function renderSimple(){
+  if(!document.body.classList.contains('simple-mode'))return;
+  const running=runningCount(),on=enabledCount(),scanned=scannedCount();
+  const selected=instances.find(function(i){return i.id===selectedInstanceId});
+  byId('simpleRunning').textContent=running;
+  byId('simpleBotActive').textContent=byId('fleetBots')?byId('fleetBots').textContent:'—';
+  byId('simpleRoutinesOn').textContent=profile?on+' / '+profile.routines.length:'—';
+  byId('simpleSuccess').textContent=simpleStats===null?'Needs first runs':simpleStats+'%';
+  byId('simpleNest').textContent=selected?(selected.name||selected.label||'Selected nest'):'None yet';
+  byId('simpleHeadline').textContent=rotationStatus&&rotationStatus.active?'MonkeyBot is running':(running?'Ready — '+running+' emulator'+(running===1?'':'s')+' running':'Connect an emulator to begin');
+  const skipped=localStorage.getItem(SKIP_KEY)==='true';
+  const presetChosen=!!localStorage.getItem(PRESET_KEY);
+  const allDone=running>0&&scanned>0&&presetChosen&&on>0;
+  byId('onboardingCard').style.display=(skipped||allDone)?'none':'';
+  byId('onboardingSteps').innerHTML=
+   step(running>0,'1. Connect emulator',running?running+' running.':'Launch LDPlayer or connect a device, then scan the host.','Scan host','scan')+
+   step(scanned>0,'2. Scan Characters',scanned?scanned+' characters discovered.':'Run Scan Characters to discover characters on the selected nest.','Scan Characters','characters')+
+   step(presetChosen,'3. Pick a preset',presetChosen?'Preset applied. Change it any time below.':'Daily Farm is the safe starting point.','Use Daily Farm','preset')+
+   step(on>0,'4. Routines on',on?on+' routines enabled.':'A preset turns on recommended routines for you.','Use Daily Farm','preset')+
+   step(!!(rotationStatus&&rotationStatus.active),'5. Start','Press Start and watch the live mirror. Pause or stop any time.','Start now','start');
+  document.querySelectorAll('[data-simple-preset]').forEach(function(b){b.setAttribute('aria-pressed',b.dataset.simplePreset===localStorage.getItem(PRESET_KEY)?'true':'false')});
+  // Friendlier status language in simple mode
+  document.querySelectorAll('[data-routine-status]').forEach(function(pill){
+   if(pill.textContent.trim()==='Not tested')pill.textContent='Needs first run';
+  });
+ }
+ async function applySimplePreset(presetId){
+  if(!profile||!selectedInstanceId){byId('simpleStatus').textContent='Select a running nest first, then pick a preset.';return}
+  try{
+   profile=await api('/api/routines/presets/apply',{method:'POST',body:JSON.stringify({instance_id:selectedInstanceId,preset_id:presetId})});
+   localStorage.setItem(PRESET_KEY,presetId);
+   if(typeof renderRoutines==='function')renderRoutines();
+   byId('simpleStatus').textContent='Preset applied. Press Start when ready.';
+  }catch(e){byId('simpleStatus').textContent='Preset failed: '+e.message}
+  renderSimple();
+ }
+ function bind(){
+  const btn=byId('uiModeToggle');if(btn&&!btn.dataset.bound){btn.dataset.bound='1';btn.addEventListener('click',function(){setMode(!document.body.classList.contains('simple-mode'))})}
+  const skip=byId('onboardingSkip');if(skip)skip.addEventListener('click',function(){localStorage.setItem(SKIP_KEY,'true');renderSimple()});
+  document.querySelectorAll('[data-simple-preset]').forEach(function(b){b.addEventListener('click',function(){applySimplePreset(b.dataset.simplePreset)})});
+  byId('simpleStart').addEventListener('click',function(){const t=byId('startRotation');if(t)t.click()});
+  byId('simplePause').addEventListener('click',function(){const t=byId('pauseRotation');if(t)t.click()});
+  byId('simpleStop').addEventListener('click',function(){const t=byId('stopRotation');if(t)t.click()});
+  byId('onboardingSteps').addEventListener('click',function(ev){
+   const b=ev.target.closest('[data-onboard]');if(!b)return;const a=b.dataset.onboard;
+   if(a==='scan'){const t=byId('scanFleet');if(t)t.click()}
+   else if(a==='characters'){const t=byId('scanAllCharacters');if(t)t.click()}
+   else if(a==='preset'){applySimplePreset('standard_daily_farm')}
+   else if(a==='start'){const t=byId('startRotation');if(t)t.click()}
+  });
+ }
+ bind();
+ applyMode(decideDefault());
+ setInterval(function(){
+  if(byId('appShell').classList.contains('hidden'))return;
+  if(!userChoseMode)applyMode(decideDefault());else renderSimple();
+ },3000);
+ setInterval(refreshStats,30000);refreshStats();
+ window.__monkeybotSimpleMode={setMode:setMode,render:renderSimple};
+})();
+</script>
 </body>
 </html>
