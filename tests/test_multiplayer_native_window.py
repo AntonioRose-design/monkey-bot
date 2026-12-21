@@ -135,8 +135,14 @@ class MonkeyMultiPlayerNativeWindowTests(unittest.TestCase):
         scripts = re.findall(r"<script>(.*?)</script>", page, re.S)
         self.assertTrue(scripts)
         for script in scripts:
-            subprocess.run([node, "-e", "new Function(process.argv[1])", script],
-                           check=True, capture_output=True, text=True, timeout=30)
+            # Pipe via stdin: the script exceeds Windows' 32,767-char
+            # command-line limit when passed as an argument.
+            subprocess.run(
+                [node, "-e",
+                 "let s='';process.stdin.on('data',d=>s+=d)"
+                 ".on('end',()=>new Function(s))"],
+                input=script, check=True, capture_output=True, text=True,
+                timeout=30)
 
 
 if __name__ == "__main__":
