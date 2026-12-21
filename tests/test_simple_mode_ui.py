@@ -16,3 +16,23 @@ class SimpleModeUiTests(unittest.TestCase):
     def test_plain_status_language(self):
         self.assertIn("Needs first run", self.html)
 if __name__ == "__main__": unittest.main()
+
+class SimpleModeScriptPlacementTests(unittest.TestCase):
+    """Regression: PR #155 put Simple Mode JS inside <script src=companion.js>,
+    where browsers ignore inline code, so the toggle was dead live."""
+    @classmethod
+    def setUpClass(cls):
+        import re
+        cls.html = HTML.read_text(encoding="utf-8")
+        cls.scripts = re.findall(r"<script([^>]*)>(.*?)</script>", cls.html, re.S)
+    def test_no_inline_code_inside_src_script(self):
+        for attrs, body in self.scripts:
+            if "src=" in attrs:
+                self.assertEqual(body.strip(), "", f"inline code in src script {attrs!r} never runs")
+    def test_simple_mode_in_own_script(self):
+        owners = [body for attrs, body in self.scripts if "monkeybot.uiMode" in body]
+        self.assertEqual(len(owners), 1)
+        self.assertIn("uiModeToggle", owners[0])
+    def test_state_bridge_exposed(self):
+        self.assertIn("window.__monkeybotBridge", self.html)
+        self.assertIn("get instances()", self.html)
