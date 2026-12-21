@@ -491,9 +491,24 @@ body.universe-embed{padding-top:0!important}
 
 .membership-modal{display:none;position:fixed;inset:0;z-index:10050;align-items:center;justify-content:center;padding:20px;background:rgba(2,5,10,.78);backdrop-filter:blur(12px)}
 .membership-modal.is-open{display:flex}
-.membership-panel{width:min(520px,100%);border:1px solid rgba(245,197,66,.48);border-radius:16px;background:linear-gradient(145deg,#171b25,#090c13);box-shadow:0 24px 80px rgba(0,0,0,.65),inset 0 1px rgba(255,220,130,.08);overflow:hidden}
+.membership-panel{width:min(980px,100%);max-height:92vh;overflow:auto;border:1px solid rgba(245,197,66,.48);border-radius:16px;background:linear-gradient(145deg,#171b25,#090c13);box-shadow:0 24px 80px rgba(0,0,0,.65),inset 0 1px rgba(255,220,130,.08)}
 .membership-panel .panel-head{display:flex;align-items:flex-start;justify-content:space-between;padding:18px 20px;border-bottom:1px solid rgba(245,197,66,.2)}
 .membership-panel .panel-body{padding:20px}
+.membership-coming-soon{border:1px dashed rgba(245,197,66,.55);border-radius:10px;padding:11px 13px;margin:0 0 14px;color:#fde68a;background:rgba(245,197,66,.06);font-size:12px;line-height:1.55}
+.membership-tiers{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin:0 0 14px}
+.membership-tier{border:1px solid rgba(245,197,66,.28);border-radius:12px;padding:14px;background:linear-gradient(160deg,#12151f,#07090e)}
+.membership-tier.is-vip{border-color:rgba(245,197,66,.75);box-shadow:0 0 0 1px rgba(245,197,66,.25),0 12px 34px rgba(0,0,0,.5)}
+.membership-tier h3{margin:2px 0;color:#f5c542;font-size:16px}
+.membership-tier .tier-price{font-size:26px;font-weight:900;color:#f8fafc}
+.membership-tier .tier-price small{font-size:11px;color:#94a3b8;font-weight:700}
+.membership-tier ul{margin:10px 0;padding-left:17px;color:#cbd5e1;font-size:12px;line-height:1.65}
+.membership-tier .tier-readiness{color:#94a3b8;font-size:11px;line-height:1.55}
+.membership-tier button{width:100%;margin-top:8px}
+.membership-state{border:1px solid rgba(148,163,184,.35);border-radius:10px;padding:10px 12px;margin:0 0 14px;color:#cbd5e1;font-size:12px;line-height:1.55}
+.membership-state[data-state="active"]{border-color:rgba(34,197,94,.55)}
+.membership-state[data-state="grace"]{border-color:rgba(245,197,66,.7);color:#fde68a}
+.membership-state[data-state="expired"],.membership-state[data-state="invalid"],.membership-state[data-state="revoked"]{border-color:rgba(239,68,68,.6)}
+.membership-state[data-state="offline"]{border-color:rgba(148,163,184,.6);color:#94a3b8}
 .membership-field{display:grid;gap:7px;margin-bottom:15px;color:#f5c542;font-size:11px;font-weight:800;letter-spacing:.05em;text-transform:uppercase}
 .membership-field input{width:100%;padding:12px;border:1px solid rgba(245,197,66,.3);border-radius:9px;background:#080c13;color:#f8fafc;font:13px Inter,sans-serif;text-transform:none;letter-spacing:normal}
 .membership-field input:focus{outline:2px solid rgba(245,197,66,.4);border-color:#f5c542}
@@ -584,11 +599,22 @@ body.simple-mode .routine-card{padding:10px 12px}
 </section>
 <div class="membership-modal" id="membershipModal" aria-hidden="true">
  <section class="membership-panel" role="dialog" aria-modal="true" aria-labelledby="membershipModalTitle">
-  <div class="panel-head"><div><span class="upper">MEMBERSHIP ACCESS</span><h2 id="membershipModalTitle">Activate MonkeyBot</h2><p>Enter your signed license key and optional first-time offer code.</p></div><button class="ghost" type="button" id="membershipModalClose" aria-label="Close">✕</button></div>
+  <div class="panel-head"><div><span class="upper">MEMBERSHIP · COMING SOON</span><h2 id="membershipModalTitle">MonkeyBot Membership</h2><p>Founding tiers from the public flyer. Checkout is not open yet — no payment is taken here, and beta access stays fully unlocked meanwhile.</p></div><button class="ghost" type="button" id="membershipModalClose" aria-label="Close">✕</button></div>
   <div class="panel-body">
+   <p class="membership-coming-soon" id="membershipComingSoon"><strong>Coming soon.</strong> Reserve a founding tier below to lock the founding offer ($5 off first month; first-time offers $15 / $25 off). Reserve saves your interest on this PC only — it does not take payment or guarantee a paid slot until checkout launches.</p>
+   <div class="membership-state" id="membershipState" data-state="loading" role="status" aria-live="polite">Checking membership status…</div>
+   <div class="membership-tiers" id="membershipTiers">
+    <article class="membership-tier" data-tier="STANDARD"><span class="upper">FOUNDING TIER</span><h3>Standard</h3><div class="tier-price">$50<small>/month</small></div><ul><li>45+ premium routines</li><li>Auto farming</li><li>Auto train troop</li><li>Smart resource management</li><li>Event automation</li><li>24/7 background operation</li><li>Priority updates</li></ul><p class="tier-readiness" data-readiness="STANDARD">45 of 50 runnable routines map to Standard today.</p><button type="button" class="primary" data-reserve-tier="STANDARD">Reserve Standard — $5 founding offer</button></article>
+    <article class="membership-tier" data-tier="ELITE"><span class="upper">FOUNDING TIER</span><h3>Elite</h3><div class="tier-price">$100<small>/month</small></div><ul><li>Everything in Standard</li><li>Advanced routines</li><li>Deep resource scanning</li><li>Auto shield &amp; defense</li><li>Smart alliance support</li><li>Faster execution</li><li>Exclusive features</li></ul><p class="tier-readiness" data-readiness="ELITE">Basic shield protection is never paywalled; it runs at every tier.</p><button type="button" class="primary" data-reserve-tier="ELITE">Reserve Elite — $5 founding offer</button></article>
+    <article class="membership-tier is-vip" data-tier="LEGENDARY_VIP"><span class="upper">FOUNDING TIER</span><h3>Legendary VIP</h3><div class="tier-price">$150<small>/month</small></div><ul><li>Everything in Elite</li><li>50+ routines</li><li>Ultimate auto farming</li><li>Advanced battle support</li><li>VIP priority support</li><li>Early access</li><li>Exclusive VIP rewards</li></ul><p class="tier-readiness" data-readiness="LEGENDARY_VIP">Full catalog today is 50 runnable routines.</p><button type="button" class="primary" data-reserve-tier="LEGENDARY_VIP">Reserve Legendary VIP — $5 founding offer</button></article>
+   </div>
+   <p class="small" id="membershipReadiness">Honest readiness: only Scan Characters and Daily Login carry a Dev Verified badge, and both are provisional until measured telemetry proves ≥98% success over ≥50 runs in 7 days. No routine is measured-verified yet, so tier features are founding promises, not proven results.</p>
+   <label class="membership-field">Reserve contact <span class="small">Optional • Discord handle, stored on this PC only</span><input id="membershipReserveContact" type="text" autocomplete="off" placeholder="@your-discord-handle"></label>
+   <hr>
+   <h3>Already have a license key?</h3>
    <label class="membership-field">License Key<input id="membershipLicenseKey" type="text" autocomplete="off" spellcheck="false" placeholder="MB1.ELITE.…"></label>
    <label class="membership-field">First-time Promo Code <span class="small">Optional • FIRST5 / FIRST15 / FIRST25</span><input id="membershipPromoCode" type="text" autocomplete="off" placeholder="FIRST15"></label>
-   <div class="glass-dialog-actions"><button type="button" id="membershipModalCancel">Cancel</button><button type="button" class="primary" id="membershipActivateSubmit">Activate License</button></div>
+   <div class="glass-dialog-actions"><button type="button" id="membershipModalCancel">Close</button><button type="button" class="primary" id="membershipActivateSubmit">Activate License</button></div>
   </div>
  </section>
 </div>
@@ -936,8 +962,18 @@ async function api(path,options){
  return data;
 }
 
+function membershipStateCopy(membership){
+ const tierName=String(membership.licensed_tier||membership.tier||'').replace('_',' ');
+ if(membership.owner_mode)return{state:'owner',badge:'OWNER / DEV MASTER',detail:'Owner/dev mode: every routine is unlocked on this install.'};
+ if(membership.state==='active')return{state:'active',badge:tierName+' · ACTIVE',detail:tierName+' membership is active'+(membership.expires_at?' until '+membership.expires_at:'')+'.'};
+ if(membership.state==='grace')return{state:'grace',badge:tierName+' · GRACE PERIOD',detail:tierName+' license expired recently; access is kept during the '+(membership.grace_days||7)+'-day grace period. Renewal checkout is coming soon.'};
+ if(membership.state==='expired')return{state:'expired',badge:'MEMBERSHIP EXPIRED',detail:'Your license has expired beyond the grace period. Shield protection still runs. '+(membership.grandfathered?'Beta access remains fully unlocked while membership is coming soon.':'Renewal checkout is coming soon.')};
+ if(membership.state==='revoked')return{state:'revoked',badge:'LICENSE REVOKED',detail:'This license was revoked. Shield protection still runs. '+(membership.grandfathered?'Beta access remains fully unlocked while membership is coming soon.':'Contact support if this is a mistake.')};
+ if(membership.grandfathered)return{state:'beta_grandfathered',badge:'BETA · ALL ACCESS',detail:'Membership is coming soon and checkout is not open, so beta access is grandfathered: every routine is unlocked and nothing is charged.'};
+ return{state:'unlicensed',badge:'MEMBERSHIP COMING SOON',detail:'No active license on this install. Shield protection still runs; reserve a founding tier below.'};
+}
 function openMembershipModal(){
- const modal=byId('membershipModal');modal.classList.add('is-open');modal.setAttribute('aria-hidden','false');byId('membershipLicenseKey').focus();
+ const modal=byId('membershipModal');modal.classList.add('is-open');modal.setAttribute('aria-hidden','false');refreshMembershipBadge();
 }
 function closeMembershipModal(){
  const modal=byId('membershipModal');modal.classList.remove('is-open');modal.setAttribute('aria-hidden','true');
@@ -947,19 +983,48 @@ async function activateMembership(){
  const promo=byId('membershipPromoCode').value.trim().toUpperCase();
  if(!key){toast('Enter a membership license key.');byId('membershipLicenseKey').focus();return}
  const button=byId('membershipActivateSubmit');button.disabled=true;
- try{await api('/api/membership/activate',{method:'POST',body:JSON.stringify({license_key:key,promo_code:promo})});closeMembershipModal();byId('membershipLicenseKey').value='';byId('membershipPromoCode').value='';await refreshMembershipBadge();toast('Membership license activated.');}
- catch(error){toast(error.message)}
+ try{
+  const result=await api('/api/membership/activate',{method:'POST',body:JSON.stringify({license_key:key,promo_code:promo})});
+  byId('membershipLicenseKey').value='';byId('membershipPromoCode').value='';
+  await refreshMembershipBadge();
+  toast(result.license_state==='grace'?'License activated — in grace period, renewal coming soon.':'Membership license activated.');
+ }catch(error){
+  const stateBox=byId('membershipState');
+  if(stateBox){stateBox.dataset.state=/expired/i.test(error.message)?'expired':/revoked/i.test(error.message)?'revoked':/cannot be verified/i.test(error.message)?'offline':'invalid';stateBox.textContent=error.message}
+  toast(error.message);
+ }
+ finally{button.disabled=false}
+}
+async function reserveMembershipTier(tier,button){
+ button.disabled=true;
+ try{
+  const contact=byId('membershipReserveContact').value.trim();
+  const result=await api('/api/membership/reserve',{method:'POST',body:JSON.stringify({tier:tier,contact:contact,founding_offer_code:'FIRST5'})});
+  toast(result.already_reserved?'Already on the founding list for '+tier.replace('_',' ')+' (saved on this PC).':'Founding interest saved on this PC for '+tier.replace('_',' ')+'. No payment taken — membership is coming soon.');
+ }catch(error){toast(error.message)}
  finally{button.disabled=false}
 }
 async function refreshMembershipBadge(){
  const badge=byId('membershipBadge');if(!badge)return;
  try{
   const membership=await api('/api/membership/status');
-  const label=membership.owner_mode?'OWNER / DEV MASTER':String(membership.tier||'STANDARD').replace('_',' ');
-  badge.textContent=label;
-  badge.title=String(membership.status||'')+' • $'+String(membership.monthly_usd)+'/month';
-  badge.dataset.tier=membership.tier||'STANDARD';
- }catch(error){badge.textContent='MEMBERSHIP OFFLINE';badge.title=error.message}
+  const copy=membershipStateCopy(membership);
+  badge.textContent=copy.badge;
+  badge.title=copy.detail;
+  badge.dataset.tier=membership.tier||'';
+  badge.dataset.state=copy.state;
+  const stateBox=byId('membershipState');
+  if(stateBox){stateBox.dataset.state=copy.state;stateBox.textContent=copy.detail}
+  const tiers=(membership.catalog&&membership.catalog.tiers)||{};
+  document.querySelectorAll('[data-readiness]').forEach(function(el){
+   const profile=tiers[el.dataset.readiness];
+   if(profile&&profile.readiness)el.textContent=profile.routine_count+' routines at this tier today. '+profile.readiness;
+  });
+ }catch(error){
+  badge.textContent='MEMBERSHIP OFFLINE';badge.title=error.message;badge.dataset.state='offline';
+  const stateBox=byId('membershipState');
+  if(stateBox){stateBox.dataset.state='offline';stateBox.textContent='Membership status is offline: the local engine could not be reached, so your license state is unknown — this does not mean your license is invalid. Shield protection and beta access are unaffected.'}
+ }
 }
 function openQuickActions(){
  const modal=byId('quickActionsModal');modal.classList.add('is-open');modal.setAttribute('aria-hidden','false');
@@ -3088,6 +3153,7 @@ byId('membershipModalCancel').addEventListener('click',closeMembershipModal);
 byId('membershipActivateSubmit').addEventListener('click',activateMembership);
 byId('membershipModal').addEventListener('click',function(event){if(event.target===byId('membershipModal'))closeMembershipModal()});
 byId('membershipLicenseKey').addEventListener('keydown',function(event){if(event.key==='Enter')activateMembership()});
+document.querySelectorAll('[data-reserve-tier]').forEach(function(button){button.addEventListener('click',function(){reserveMembershipTier(button.dataset.reserveTier,button)})});
 refreshMembershipBadge();
 byId('refreshAll').addEventListener('click',function(){refreshAll().then(function(){toast('Desktop data refreshed.')}).catch(function(error){toast(error.message)})});
 byId('createLinuxShortcut').addEventListener('click',async function(){

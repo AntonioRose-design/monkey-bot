@@ -836,7 +836,7 @@ def _membership_local_request(request: Request) -> bool:
 
 @app.get("/api/membership/status")
 def membership_status(request: Request):
-    from .licensing import TIERS, PROMO_CODES, effective_membership
+    from .licensing import TIERS, PROMO_CODES, effective_membership, membership_catalog
     if not _membership_local_request(request):
         raise HTTPException(403, "Membership status is available only to the local desktop engine.")
     with connect() as db:
@@ -844,20 +844,52 @@ def membership_status(request: Request):
     tier = membership["tier"]
     promo = {code: {"discount_usd": amount, "first_time_only": True}
              for code, amount in PROMO_CODES.items()}
-    return {**membership, "monthly_usd": TIERS[tier]["monthly_usd"],
-            "promos": promo, "tier_profiles": {
-                name: {"monthly_usd": value["monthly_usd"], "entitlements": sorted(value["entitlements"])}
-                for name, value in TIERS.items()}}
+    catalog = membership_catalog()
+    return {**membership,
+            "monthly_usd": TIERS[tier]["monthly_usd"] if tier in TIERS else None,
+            "promos": promo, "catalog": catalog,
+            "tier_profiles": catalog["tiers"]}
+
+@app.post("/api/membership/reserve")
+def reserve_membership(payload: dict[str, Any], request: Request):
+    """Record founding-tier interest locally. No payment, no card data,
+    nothing leaves this PC — there is no membership server yet."""
+    from .licensing import record_reserve_interest
+    if not _membership_local_request(request):
+        raise HTTPException(403, "Membership reserve is available only to the local desktop engine.")
+    forbidden = [k for k in payload
+                 if any(word in str(k).casefold()
+                        for word in ("card", "payment", "cvv", "expiry_date", "billing"))]
+    if forbidden:
+        raise HTTPException(422, "Membership is coming soon: no payment details are accepted.")
+    try:
+        with connect() as db:
+            result = record_reserve_interest(
+                db, str(payload.get("tier") or ""),
+                contact=str(payload.get("contact") or "") or None,
+                founding_offer_code=str(payload.get("founding_offer_code") or "") or None)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    return {**result, "coming_soon": True, "charging_enabled": False,
+            "message": ("Interest saved on this PC only. Membership is coming "
+                        "soon — no payment was taken and no paid slot is "
+                        "reserved until checkout launches.")}
 
 @app.post("/api/membership/activate")
 def activate_membership(payload: dict[str, Any], request: Request):
-    from .licensing import verify_license_key, key_hash, PROMO_CODES, TIERS, effective_membership
+    from .licensing import classify_license_key, key_hash, PROMO_CODES, TIERS, effective_membership
     if not _membership_local_request(request):
         raise HTTPException(403, "License activation is available only to the local desktop engine.")
     key = str(payload.get("license_key") or "").strip()
-    verified = verify_license_key(key)
-    if not verified:
-        raise HTTPException(400, "License key is invalid, expired, or cannot be verified on this host.")
+    classified = classify_license_key(key)
+    # Distinct states, distinct answers — never one blended error.
+    if classified["state"] == "offline":
+        raise HTTPException(503, "License cannot be verified on this host yet (membership verification is not configured here). Your key was not rejected as invalid.")
+    if classified["state"] == "invalid":
+        raise HTTPException(400, "License key is invalid. Check for typos and try again.")
+    if classified["state"] == "expired":
+        raise HTTPException(410, "License key has expired beyond the grace period. Renewal is coming soon; beta access remains grandfathered meanwhile.")
+    verified = classified
     promo = str(payload.get("promo_code") or "").strip().upper()
     if promo and promo not in PROMO_CODES:
         raise HTTPException(400, "Promo code is not recognized.")
@@ -866,6 +898,11 @@ def activate_membership(payload: dict[str, Any], request: Request):
                if verified.get("expires_at") else None)
     digest = key_hash(key)
     with connect() as db:
+        prior_row = db.execute(
+            "SELECT status FROM membership_licenses WHERE license_key_hash=?",
+            (digest,)).fetchone()
+        if prior_row and prior_row["status"] == "revoked":
+            raise HTTPException(403, "This license key has been revoked and cannot be reactivated.")
         if promo:
             prior = db.execute("SELECT license_key_hash FROM membership_licenses WHERE promo_code=? LIMIT 1", (promo,)).fetchone()
             if prior and prior["license_key_hash"] != digest:
@@ -879,6 +916,7 @@ def activate_membership(payload: dict[str, Any], request: Request):
     tier = verified["tier"]
     discount = PROMO_CODES.get(promo, 0)
     return {**membership, "monthly_usd": TIERS[tier]["monthly_usd"],
+            "license_state": classified["state"],
             "promo_discount_usd": discount,
             "first_month_display_price_usd": max(0, TIERS[tier]["monthly_usd"] - discount)}
 
