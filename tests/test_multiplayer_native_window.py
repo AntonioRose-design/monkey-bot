@@ -135,14 +135,18 @@ class MonkeyMultiPlayerNativeWindowTests(unittest.TestCase):
         scripts = re.findall(r"<script>(.*?)</script>", page, re.S)
         self.assertTrue(scripts)
         for script in scripts:
-            # Pipe via stdin: the script exceeds Windows' 32,767-char
-            # command-line limit when passed as an argument.
+            # Pipe via stdin as raw UTF-8 bytes: the script exceeds
+            # Windows' 32,767-char command-line limit as an argument,
+            # and text mode would encode stdin with the Windows locale
+            # codec (cp1252), which cannot represent the script's
+            # emoji/symbol characters.
             subprocess.run(
                 [node, "-e",
-                 "let s='';process.stdin.on('data',d=>s+=d)"
-                 ".on('end',()=>new Function(s))"],
-                input=script, check=True, capture_output=True, text=True,
-                timeout=30)
+                 "const c=[];process.stdin.on('data',d=>c.push(d))"
+                 ".on('end',()=>new Function("
+                 "Buffer.concat(c).toString('utf8')))"],
+                input=script.encode("utf-8"), check=True,
+                capture_output=True, timeout=30)
 
 
 if __name__ == "__main__":
