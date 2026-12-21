@@ -84,4 +84,4 @@ omit = ["app/vendor/*", "app/static/*"]
 show_missing = false
 skip_covered = true
 # Floor set from measured baseline minus buffer; see docs/CI_GATES.md.
-fail_under = 50
+fail_under = 52
