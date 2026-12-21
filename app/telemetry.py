@@ -22,6 +22,11 @@ from typing import Any
 from uuid import uuid4
 
 from .database import connect
+from .dev_verified import (
+    DEV_VERIFIED_MIN_RUNS_7D,
+    DEV_VERIFIED_MIN_SUCCESS_RATE,
+    safe_sync_badges,
+)
 
 log = logging.getLogger("monkey_bot.telemetry")
 
@@ -32,10 +37,8 @@ log = logging.getLogger("monkey_bot.telemetry")
 ROUTINE_RUN_RETENTION_DAYS = 90
 ROUTINE_RUN_MAX_ROWS = 100_000
 
-# Measured Dev Verified badge thresholds (data only in this PR; the badge
-# UI consumes ``dev_verified_eligible`` in a follow-up).
-DEV_VERIFIED_MIN_SUCCESS_RATE = 0.98
-DEV_VERIFIED_MIN_RUNS_7D = 50
+# Measured Dev Verified thresholds live in app/dev_verified.py and are
+# re-exported here for existing callers/tests.
 
 OUTCOMES = (
     "running", "success", "transient_failure", "safety_block",
@@ -571,6 +574,13 @@ def routine_stats(
                 "min_runs_7d": DEV_VERIFIED_MIN_RUNS_7D,
             },
         })
+    badges = safe_sync_badges(
+        {entry["routine_key"]: entry for entry in stats},
+        [entry["routine_key"] for entry in stats],
+        now=current,
+    )
+    for entry in stats:
+        entry["dev_verified"] = badges[entry["routine_key"]]
     return stats
 
 

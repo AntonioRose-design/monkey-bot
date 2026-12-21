@@ -16,6 +16,7 @@ from fastapi import APIRouter,HTTPException,Query,Request
 from fastapi.responses import Response
 from pydantic import BaseModel,Field
 from .database import connect
+from .dev_verified import DECLARED_DEV_VERIFIED, compute_badge, safe_sync_badges
 from .alerts_webhook import send_discord_alert
 from .network_guard import refresh_direct_pc_states
 from .execution_logs import record_execution_log, get_execution_logs, clear_execution_logs
@@ -287,7 +288,7 @@ for _routine_key, _routine_entry in tuple(CATALOG.items()):
     if len(_routine_entry) == 3:
         CATALOG[_routine_key] = (
             *_routine_entry,
-            _routine_key in {"scan_characters", "daily_login_rewards"},
+            _routine_key in DECLARED_DEV_VERIFIED,
         )
 DEFAULT_EXECUTION_RULES={
     "daily_sleep_window":{"enabled":False,"start_time":"23:00","end_time":"07:00"},
@@ -788,6 +789,14 @@ def profile_data(db,nest_id,account):
     rows=db.execute("SELECT * FROM nest_routine_profiles WHERE nest_id=?",(nest_id,)).fetchall()
     stored={r["routine_key"]:r for r in rows}
     current=now_dt()
+    # Measured Dev Verified badge per routine (best-effort: telemetry or
+    # badge-history failure must never break the catalog).
+    try:
+        from .telemetry import routine_stats as _routine_stats
+        _stats={entry["routine_key"]:entry for entry in _routine_stats()}
+        _badges=safe_sync_badges(_stats,list(CATALOG))
+    except Exception:
+        _badges={key:compute_badge(key) for key in CATALOG}
     routines=[]
     for key,entry in CATALOG.items():
         label,group,defaults=entry[:3]
@@ -802,7 +811,7 @@ def profile_data(db,nest_id,account):
         remaining=max(0,int((next_dt-current).total_seconds())) if next_dt else 0
         routines.append({"routine_key":key,"label":label,"group":group,"enabled":enabled,"sub_options":options,
             "cooldown_hours":cooldown,"last_run_at":last,"next_available_at":next_dt.isoformat() if next_dt else None,
-            "remaining_seconds":remaining,"cooldown_state":"Cooldown" if remaining else "Ready","last_status":last_status,"verified_by_dev":verified_by_dev})
+            "remaining_seconds":remaining,"cooldown_state":"Cooldown" if remaining else "Ready","last_status":last_status,"verified_by_dev":verified_by_dev,"dev_verified":_badges.get(key) or compute_badge(key,declared=verified_by_dev)})
     routine_order=routine_order_for_profile(db,nest_id)
     order_index={key:index for index,key in enumerate(routine_order)}
     routines.sort(key=lambda item:order_index.get(item["routine_key"],len(order_index)))
