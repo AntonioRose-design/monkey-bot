@@ -17,11 +17,32 @@ No pixel/block rendering.
 | Shellback Tortoise | Patterned shell dome, gold bandana |
 
 Customize (hover pet → Customize): skin picker with live preview
-thumbnails, accent color, scale (small/medium/large), speech bubbles
-on/muted, and expression preview buttons. Choices persist in
-`localStorage` (`universe-companion-v1`, same key as before — existing
-settings carry over). Drag to move; `T` tucks/untucks; double-click or
-Enter celebrates.
+thumbnails, accent color, scale (small 80px / medium 128px / large
+168px), speech bubbles on/muted, and expression preview buttons.
+Choices persist in `localStorage` (`universe-companion-v1`, same key as
+before — existing settings carry over).
+
+## Placement & interaction (polish v2)
+
+- **Home corner:** bottom-right with an 18px safe margin, clear of the
+  deck/panels and Start/Pause controls. A pet that has never been moved
+  stays anchored there across window resizes. Migration: v1 auto-saved
+  its top-left default (22,25) on any settings change, so a saved spot
+  equal to that default is treated as "never moved" and adopts the home
+  corner; any other saved spot could only come from dragging and is
+  kept (clamped into the current viewport).
+- **Drag** (mouse or touch) to reposition: a 6px threshold keeps plain
+  clicks from nudging it, the pet lifts while dragging, clamps inside
+  the viewport, snaps to edges on release, and the spot persists.
+  **Reset spot** (hover pill), `R` while focused, or
+  `MonkeyBotCompanion.resetPosition()` returns it home.
+- **Click** to say hi: happy bounce, floating hearts, and a speech
+  line. Rapid pokes escalate (hello → happy → excited → dizzy);
+  poking a sleeping pet wakes it. Double-click still celebrates.
+  `Enter`/`Space` pokes from the keyboard; `T` tucks/untucks.
+- **Grounding:** soft accent halo, blurred ground shadow that scales
+  with a gentle float/bob, and a drop shadow — the pet sits in the
+  scene instead of floating flat on it.
 
 ## Expressions and triggers
 
@@ -38,7 +59,7 @@ State is driven by real bot status, polled every 12s from
 | `surprised` | Success with popup dismissals, or `popup_blocked` | Startle hop, wide eyes, raised brows, "Popup dismissed!" |
 | `concerned` | Recent transient/timeout/safety/permanent failure | Worried brows, sweat drop, shiver; bubble explains retry/safe block |
 | `sleeping` | Fleet exists but nothing online/enabled | Closed eyes, slow breathing, floating zZ |
-| `idle` | Anything else / endpoints unreachable | Breathing, blinking, eye-tracking, sparse chatter |
+| `idle` | Anything else / endpoints unreachable | Breathing + float, blinking, eye-tracking, sparse idle life (below) |
 
 Speech bubbles speak real status first; idle chatter is occasional flavor.
 Custom events also drive it: `monkeybot:vision:start`,
@@ -48,12 +69,19 @@ Custom events also drive it: `monkeybot:vision:start`,
 `sleepy`, `scanning` still accepted).
 
 Programmatic: `window.MonkeyBotCompanion.setState(state, line)`,
-`.previewState(state)`, `.show()/.hide()`, `.getState()`.
+`.previewState(state)`, `.poke()`, `.resetPosition()`,
+`.show()/.hide()`, `.getState()`.
 
 ## Motion & accessibility
 
 - Randomized blinking (with occasional double-blink), pupils drift toward
   the cursor, squash-stretch easing, shadow scaling.
+- Idle life: every ~9–23s while idle, one sparse gentle action —
+  look around, stretch (arms up), yawn, wave, or rarely (≥90s apart)
+  a chatter line. Never while working/alerting/previewing/dragging.
+- Expression changes morph: the mouth path interpolates between shapes
+  (all shapes share one path structure) while brows/eyes/cheeks/effects
+  crossfade — no hard swaps.
 - `prefers-reduced-motion`: animations/transitions disabled.
 - Polling, blinking, and eye-tracking pause when the tab is hidden or the
   pet is tucked.

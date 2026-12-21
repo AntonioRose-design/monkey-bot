@@ -105,5 +105,126 @@ class CompanionMappingTests(unittest.TestCase):
                                    "runs": []})["state"], "idle")
 
 
+
+@unittest.skipUnless(shutil.which("node"), "node not available")
+class CompanionPlacementTests(unittest.TestCase):
+    """Pet polish v2: placement, drag threshold, idle scheduler, poke tiers."""
+
+    def call(self, expr):
+        script = (
+            "const m=require(process.argv[1]);"
+            "console.log(JSON.stringify(eval(process.argv[2])));"
+        )
+        out = subprocess.run(
+            ["node", "-e", script, str(COMPANION), expr],
+            capture_output=True, text=True, timeout=30, check=True,
+        )
+        return json.loads(out.stdout)
+
+    def test_default_position_is_bottom_right_with_margin(self):
+        pos = self.call("m.defaultPosition(1600, 900, m.SIZES.medium)")
+        self.assertEqual(pos["x"], 1600 - 128 - 18)
+        self.assertEqual(pos["y"], 900 - 160 - 18)
+
+    def test_sizes_larger_than_v1(self):
+        self.assertGreater(self.call("m.SIZES.medium"), 92)
+        self.assertGreater(self.call("m.SIZES.small"), 64)
+        self.assertGreater(self.call("m.SIZES.large"), 124)
+
+    def test_clamp_keeps_pet_inside_viewport(self):
+        pos = self.call("m.clampPosition(-500, 99999, 1600, 900, 128)")
+        self.assertEqual(pos["x"], 18)
+        self.assertEqual(pos["y"], 900 - 160 - 18)
+        tiny = self.call("m.clampPosition(50, 50, 120, 140, 128)")
+        self.assertGreaterEqual(tiny["x"], 0)
+        self.assertGreaterEqual(tiny["y"], 0)
+
+    def test_snap_to_edges(self):
+        pos = self.call("m.snapPosition(30, 700, 1600, 900, 128)")
+        self.assertEqual(pos["x"], 18)          # near left edge
+        self.assertEqual(pos["y"], 900 - 160 - 18)  # near bottom edge
+        mid = self.call("m.snapPosition(700, 400, 1600, 900, 128)")
+        self.assertEqual((mid["x"], mid["y"]), (700, 400))  # no snap mid-screen
+
+    def test_migration_legacy_default_adopts_home_corner(self):
+        saved = self.call("m.migrateSettings({x:22, y:25, scale:'medium'})")
+        self.assertFalse(saved["moved"])
+        self.assertIsNone(saved["x"])
+        resolved = self.call(
+            "m.resolvePosition(m.migrateSettings({x:22,y:25}), 1600, 900, 128)")
+        self.assertEqual(resolved["x"], 1600 - 128 - 18)
+        self.assertFalse(resolved["moved"])
+
+    def test_migration_legacy_dragged_position_preserved(self):
+        saved = self.call("m.migrateSettings({x:400, y:300})")
+        self.assertTrue(saved["moved"])
+        resolved = self.call(
+            "m.resolvePosition(m.migrateSettings({x:400,y:300}), 1600, 900, 128)")
+        self.assertEqual((resolved["x"], resolved["y"]), (400, 300))
+
+    def test_unmoved_anchors_on_resize_moved_clamps(self):
+        unmoved = self.call(
+            "m.resolvePosition({moved:false,x:null,y:null}, 1024, 768, 128)")
+        self.assertEqual(unmoved["x"], 1024 - 128 - 18)
+        moved = self.call(
+            "m.resolvePosition({moved:true,x:1500,y:800}, 1024, 768, 128)")
+        self.assertLessEqual(moved["x"], 1024 - 128 - 18)
+        self.assertLessEqual(moved["y"], 768 - 160 - 18)
+
+    def test_drag_threshold_distinguishes_click(self):
+        self.assertFalse(self.call("m.isDrag(3, 4)"))    # 5px: still a click
+        self.assertFalse(self.call("m.isDrag(6, 0)"))    # at threshold: click
+        self.assertTrue(self.call("m.isDrag(7, 0)"))     # past: drag
+        self.assertTrue(self.call("m.isDrag(0, -40)"))
+
+    def test_idle_scheduler_sparse_and_weighted(self):
+        self.assertEqual(self.call("m.idleDelay(0)"), 9000)
+        self.assertEqual(self.call("m.idleDelay(1)"), 23000)
+        self.assertEqual(self.call("m.pickIdleAction(0.1)"), "look")
+        self.assertEqual(self.call("m.pickIdleAction(0.5)"), "stretch")
+        self.assertEqual(self.call("m.pickIdleAction(0.65)"), "yawn")
+        self.assertEqual(self.call("m.pickIdleAction(0.8)"), "wave")
+        self.assertEqual(self.call("m.pickIdleAction(0.95)"), "chatter")
+
+    def test_poke_tiers_escalate(self):
+        tiers = self.call("[1,2,3,4,9].map(n => m.pokeTier(n))")
+        self.assertEqual(tiers, ["hello", "happy", "excited", "dizzy", "dizzy"])
+
+    def test_mouth_paths_uniform_for_morphing(self):
+        shapes = self.call(
+            "['idle','working','success','concerned','surprised','sleeping',"
+            "'alert','yawn'].map(s => m.mouthPath('royal-ant', s))")
+        for d in shapes:
+            self.assertRegex(d, r"^M-?[\d.]+ -?[\d.]+Q-?[\d.]+ -?[\d.]+ -?[\d.]+ -?[\d.]+"
+                                r"Q-?[\d.]+ -?[\d.]+ -?[\d.]+ -?[\d.]+Z$")
+
+
+class CompanionPolishStructureTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.js = COMPANION.read_text(encoding="utf-8")
+
+    def test_grounding_float_and_shadow(self):
+        self.assertIn("uc-float", self.js)
+        self.assertIn("uc-ground", self.js)
+        self.assertIn("drop-shadow", self.js)
+
+    def test_click_poke_hearts_and_reset(self):
+        self.assertIn("uc-heart", self.js)
+        self.assertIn("resetPosition", self.js)
+        self.assertIn('data-action="reset"', self.js)
+        self.assertIn("suppressClickUntil", self.js)
+
+    def test_idle_actions_and_morph_present(self):
+        for cls_name in ("uc-act-stretch", "uc-act-wave", "uc-act-yawn"):
+            self.assertIn(cls_name, self.js)
+        self.assertIn("morphMouth", self.js)
+        self.assertIn("idleLoop", self.js)
+
+    def test_no_top_left_default_remains(self):
+        self.assertNotIn("x: 22, y: 25, tucked", self.js)
+        self.assertIn("calc(100vw - 146px)", self.js)  # pre-JS home corner
+
+
 if __name__ == "__main__":
     unittest.main()

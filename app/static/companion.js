@@ -64,8 +64,105 @@ function mapStatusToExpression(input) {
   return { state: 'idle', line: '' };
 }
 
+/* ---------- placement / interaction math (unit-tested) ---------- */
+const SIZES = { small: 80, medium: 128, large: 168 };
+const PET_ASPECT = 1.25;               /* height = width * 1.25 (120x150 art) */
+const EDGE_MARGIN = 18;                /* safe gap from viewport edges */
+const SNAP_PX = 26;                    /* drag-end snap-to-edge distance */
+const DRAG_THRESHOLD_PX = 6;           /* below this a press is a click */
+const LEGACY_DEFAULT_POS = { x: 22, y: 25 };  /* pre-v2 top-left default */
+const clampNum = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+function clampPosition(x, y, viewW, viewH, size, margin = EDGE_MARGIN) {
+  const maxX = Math.max(0, viewW - size - margin);
+  const maxY = Math.max(0, viewH - size * PET_ASPECT - margin);
+  return {
+    x: clampNum(Number(x) || 0, Math.min(margin, maxX), maxX),
+    y: clampNum(Number(y) || 0, Math.min(margin, maxY), maxY),
+  };
+}
+/* Home corner: bottom-right, clear of the deck/panels and Start/Pause. */
+function defaultPosition(viewW, viewH, size) {
+  return clampPosition(viewW - size - EDGE_MARGIN,
+    viewH - size * PET_ASPECT - EDGE_MARGIN, viewW, viewH, size);
+}
+function snapPosition(x, y, viewW, viewH, size) {
+  const p = clampPosition(x, y, viewW, viewH, size);
+  const maxX = Math.max(0, viewW - size - EDGE_MARGIN);
+  const maxY = Math.max(0, viewH - size * PET_ASPECT - EDGE_MARGIN);
+  if (p.x - EDGE_MARGIN <= SNAP_PX) p.x = Math.min(EDGE_MARGIN, maxX);
+  if (maxX - p.x <= SNAP_PX) p.x = maxX;
+  if (p.y - EDGE_MARGIN <= SNAP_PX) p.y = Math.min(EDGE_MARGIN, maxY);
+  if (maxY - p.y <= SNAP_PX) p.y = maxY;
+  return p;
+}
+/* Unmoved pets stay anchored to the home corner (also across resizes);
+   moved pets keep their spot, clamped into the current viewport. */
+function resolvePosition(saved, viewW, viewH, size) {
+  if (saved && saved.moved && Number.isFinite(saved.x) && Number.isFinite(saved.y))
+    return { ...clampPosition(saved.x, saved.y, viewW, viewH, size), moved: true };
+  return { ...defaultPosition(viewW, viewH, size), moved: false };
+}
+/* Migration: v1 auto-saved x/y on any settings change, so a saved spot
+   equal to the old default means "never dragged" -> adopt the new home
+   corner. Any other saved spot could only come from dragging -> keep it.
+   (Someone who dragged exactly onto 22,25 gets the new corner; the Reset
+   button / R key / drag puts them anywhere they like.) */
+function migrateSettings(saved) {
+  const s = { ...(saved || {}) };
+  const hasPos = Number.isFinite(s.x) && Number.isFinite(s.y);
+  if (s.moved === undefined) {
+    s.moved = hasPos &&
+      !(s.x === LEGACY_DEFAULT_POS.x && s.y === LEGACY_DEFAULT_POS.y);
+  }
+  if (!s.moved) { s.x = null; s.y = null; }
+  if (!SIZES[s.scale]) s.scale = 'medium';
+  return s;
+}
+const isDrag = (dx, dy, threshold = DRAG_THRESHOLD_PX) =>
+  Math.hypot(dx, dy) > threshold;
+/* Sparse idle life: one gentle action every ~9-23s, mostly looking around. */
+const idleDelay = (r) => 9000 + clampNum(Number(r) || 0, 0, 1) * 14000;
+function pickIdleAction(r) {
+  const v = clampNum(Number(r) || 0, 0, 0.999999);
+  if (v < 0.38) return 'look';
+  if (v < 0.58) return 'stretch';
+  if (v < 0.72) return 'yawn';
+  if (v < 0.88) return 'wave';
+  return 'chatter';
+}
+/* Rapid pokes escalate: hello -> happy -> excited -> dizzy. */
+const pokeTier = (n) => (n >= 4 ? 'dizzy' : n === 3 ? 'excited'
+  : n === 2 ? 'happy' : 'hello');
+
+/* Face rig anchors per skin (viewBox 0 0 120 150). */
+/* Face rig anchors per skin (viewBox 0 0 120 150). */
+const FACE = {
+  'cyber-primate':    { eyes: [[46, 52], [74, 52]], mouth: [60, 72], browY: 40 },
+  'royal-ant':        { eyes: [[46, 58], [74, 58]], mouth: [60, 76], browY: 46 },
+  'ghost-bot':        { eyes: [[47, 58], [73, 58]], mouth: [60, 76], browY: 46 },
+  'cloud-terminal':   { eyes: [[47, 62], [73, 62]], mouth: [60, 82], browY: 50 },
+  'shellback-tortoise': { eyes: [[47, 46], [73, 46]], mouth: [60, 62], browY: 35 },
+};
+/* Every mouth shape uses the SAME path structure (M Q Q Z, 10 numbers)
+   so JS can morph between expressions instead of hard-swapping. */
+function mouthPath(skin, st) {
+  const [x, y] = (FACE[skin] || FACE['cyber-primate']).mouth;
+  const shape = {            /* [halfWidth, lowerCurve, upperCurve, yOffset] */
+    idle: [6, 7, 2, 0], success: [8, 13, 3, -2], working: [5, 1, 0, 1],
+    concerned: [6, -6, -2, 4], surprised: [3.5, 9, -5, 0],
+    alert: [6, -4, -1, 3], sleeping: [4, 4, 1, 1], yawn: [4.5, 12, -6, 1],
+  }[st] || [6, 7, 2, 0];
+  const [w, lo, hi, dy] = shape;
+  return `M${x - w} ${y + dy}Q${x} ${y + dy + lo} ${x + w} ${y + dy}` +
+    `Q${x} ${y + dy + hi} ${x - w} ${y + dy}Z`;
+}
+
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { mapStatusToExpression, STATES, LEGACY, routineLabel };
+  module.exports = { mapStatusToExpression, STATES, LEGACY, routineLabel,
+    SIZES, EDGE_MARGIN, DRAG_THRESHOLD_PX, clampPosition, defaultPosition,
+    snapPosition, resolvePosition, migrateSettings, isDrag, idleDelay,
+    pickIdleAction, pokeTier, mouthPath };
 }
 if (typeof document === 'undefined') return;
 
@@ -96,10 +193,12 @@ const IDLE_CHATTER = {
   'shellback-tortoise': ['Slow is smooth, smooth is fast.', 'Steady pace wins every SvS.'],
 };
 const defaults = () => ({ skin: SKINS[0], accent: ACCENTS[SKINS[0]], scale: 'medium',
-  x: 22, y: 25, tucked: false, chatter: true });
+  x: null, y: null, moved: false, tucked: false, chatter: true });
 const read = () => {
-  try { return Object.assign(defaults(), JSON.parse(localStorage.getItem(KEY) || '{}')); }
-  catch { return defaults(); }
+  try {
+    return Object.assign(defaults(),
+      migrateSettings(JSON.parse(localStorage.getItem(KEY) || '{}')));
+  } catch { return defaults(); }
 };
 let settings = read();
 if (!SKINS.includes(settings.skin)) settings.skin = SKINS[0];
@@ -113,13 +212,6 @@ let lastLine = '';
    .uc-eye (with .uc-pupil), .uc-brow, .uc-mouth, .uc-cheek,
    plus state accessories .uc-fx-* shown by data-state CSS.
    Mouth anchor differs per skin; JS swaps mouth path per state. */
-const FACE = {
-  'cyber-primate':    { eyes: [[46, 52], [74, 52]], mouth: [60, 72], browY: 40 },
-  'royal-ant':        { eyes: [[46, 58], [74, 58]], mouth: [60, 76], browY: 46 },
-  'ghost-bot':        { eyes: [[47, 58], [73, 58]], mouth: [60, 76], browY: 46 },
-  'cloud-terminal':   { eyes: [[47, 62], [73, 62]], mouth: [60, 82], browY: 50 },
-  'shellback-tortoise': { eyes: [[47, 46], [73, 46]], mouth: [60, 62], browY: 35 },
-};
 const eye = (cx, cy, iris) => `
   <g class="uc-eye" transform="translate(${cx} ${cy})">
     <ellipse rx="8.5" ry="9.5" fill="#fff"/>
@@ -137,8 +229,10 @@ const brows = (f, color) => `
 const cheeks = (f) => `
   <ellipse class="uc-cheek" cx="${f.eyes[0][0] - 13}" cy="${f.mouth[1] - 4}" rx="6" ry="3.6" fill="#ff9d9d" opacity="0"/>
   <ellipse class="uc-cheek" cx="${f.eyes[1][0] + 13}" cy="${f.mouth[1] - 4}" rx="6" ry="3.6" fill="#ff9d9d" opacity="0"/>`;
-const mouth = (f) => `<path class="uc-mouth" d="M${f.mouth[0] - 6} ${f.mouth[1]}q6 5 12 0"
-  fill="none" stroke="#2a1a12" stroke-width="3" stroke-linecap="round"/>`;
+const mouth = (f) => `<path class="uc-mouth" d="${mouthPath(
+  Object.keys(FACE).find((k) => FACE[k] === f) || 'cyber-primate', 'idle')}"
+  fill="none" stroke="#2a1a12" stroke-width="3" stroke-linecap="round"
+  stroke-linejoin="round"/>`;
 const fx = (f) => `
   <g class="uc-fx uc-fx-sparkles" fill="var(--uc-accent)">
     <path d="M18 34l2.2 5.8L26 42l-5.8 2.2L18 50l-2.2-5.8L10 42l5.8-2.2Z"/>
@@ -173,7 +267,7 @@ function characterSVG(skin) {
       <stop offset="1" stop-color="var(--uc-accent)"/>
     </linearGradient>
   </defs>`;
-  const shadow = '<ellipse class="uc-shadow" cx="60" cy="143" rx="34" ry="6" fill="#020617" opacity=".5"/>';
+  const shadow = '<ellipse class="uc-shadow" cx="60" cy="143" rx="34" ry="6" fill="#020617" opacity=".3"/>';
   let body = '';
   if (skin === 'cyber-primate') {
     body = `
@@ -275,43 +369,51 @@ function characterSVG(skin) {
     ${defs}${shadow}<g class="uc-body">${body}</g>${fx(f)}</svg>`;
 }
 
-/* Mouth shapes per state, relative to skin mouth anchor. */
-function mouthPath(skin, st) {
-  const [x, y] = (FACE[skin] || FACE['cyber-primate']).mouth;
-  switch (st) {
-    case 'success': return `M${x - 8} ${y - 2}q8 10 16 0q-8 3-16 0Z`;
-    case 'working': return `M${x - 5} ${y + 1}h10`;
-    case 'concerned': return `M${x - 6} ${y + 4}q6-6 12 0`;
-    case 'surprised': return `M${x - 3.5} ${y}q3.5-4 7 0q0 7-3.5 7q-3.5 0-3.5-7Z`;
-    case 'alert': return `M${x - 6} ${y + 3}q6-5 12 0`;
-    case 'sleeping': return `M${x - 4} ${y + 1}q4 2.5 8 0`;
-    default: return `M${x - 6} ${y}q6 5 12 0`;
-  }
-}
 
 /* ---------- DOM ---------- */
 const root = document.createElement('aside');
 root.className = 'universe-companion';
 root.setAttribute('aria-label', 'Universe Companion');
 root.innerHTML = `<style>
-.universe-companion{position:fixed;left:var(--uc-x,22px);top:var(--uc-y,25px);z-index:2147482000;
+.universe-companion{position:fixed;left:var(--uc-x,calc(100vw - 146px));
+  top:var(--uc-y,calc(100vh - 178px));z-index:2147482000;
   pointer-events:none;font:12px/1.35 system-ui,sans-serif;color:#f8fafc;
   --uc-look-x:0px;--uc-look-y:0px}
 .uc-dock{position:relative;display:flex;align-items:flex-end;gap:8px}
-.uc-pet{position:relative;width:var(--uc-size,92px);height:calc(var(--uc-size,92px)*1.25);
-  padding:0;border:0;background:transparent;cursor:grab;pointer-events:auto;touch-action:none}
+.uc-pet{position:relative;width:var(--uc-size,128px);height:calc(var(--uc-size,128px)*1.25);
+  padding:0;border:0;background:transparent;cursor:grab;pointer-events:auto;touch-action:none;
+  user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;
+  filter:drop-shadow(0 12px 16px rgba(0,0,0,.45));transition:filter .3s ease}
+/* grounding: accent halo behind + soft ground shadow that breathes with
+   the float, so the pet sits IN the scene instead of pasted on it */
+.uc-pet::before{content:"";position:absolute;inset:4% -10% 0;z-index:0;pointer-events:none;
+  background:radial-gradient(ellipse at 50% 60%,var(--uc-accent) 0%,transparent 62%);
+  opacity:.15;filter:blur(12px)}
+.uc-pet::after{content:"";position:absolute;left:13%;right:13%;bottom:-3px;height:17px;z-index:0;
+  pointer-events:none;border-radius:50%;filter:blur(3px);
+  background:radial-gradient(ellipse at center,rgba(0,0,0,.58),transparent 68%);
+  animation:uc-ground 3.6s ease-in-out infinite}
+.uc-art{position:relative;z-index:1;animation:uc-float 3.6s ease-in-out infinite;
+  transition:transform .18s ease;will-change:transform}
+.uc-pet[data-state="sleeping"] .uc-art{animation:uc-float-soft 4.8s ease-in-out infinite}
+.uc-pet[data-state="sleeping"]::after{animation-duration:4.8s}
+.uc-pet[data-state="working"] .uc-art{animation-duration:1.8s}
+.uc-pet[data-state="alert"] .uc-art{animation:none}
+.uc-pet.uc-dragging{cursor:grabbing;filter:drop-shadow(0 22px 22px rgba(0,0,0,.55))}
+.uc-pet.uc-dragging .uc-art{animation:none;transform:scale(1.05) rotate(-2deg)}
+.uc-pet.uc-dragging::after{animation:none;transform:scaleX(.78);opacity:.6}
 .uc-pet:active{cursor:grabbing}
 .uc-pet:focus-visible{outline:2px solid var(--uc-accent);outline-offset:3px;border-radius:14px}
 .uc-pet svg{display:block;width:100%;height:100%;overflow:visible}
 .uc-body{transform-origin:60px 140px;animation:uc-breathe 3.6s ease-in-out infinite}
 .uc-shadow{transform-origin:60px 143px;animation:uc-shadow 3.6s ease-in-out infinite}
-.uc-arm{transform-box:fill-box;transform-origin:50% 8%}
+.uc-arm{transform-box:fill-box;transform-origin:50% 8%;transition:transform .5s ease}
 .uc-pupil{transform:translate(var(--uc-look-x),var(--uc-look-y));transition:transform .25s ease-out}
 .uc-eye{transform-box:fill-box;transform-origin:center;transition:transform .09s ease-in}
 .uc-pet.uc-blinking .uc-eye{transform:scaleY(.08)}
 .uc-brow{transition:transform .3s ease}
 .uc-cheek{transition:opacity .3s ease}
-.uc-mouth{transition:d .25s ease}
+.uc-mouth{transition:fill .3s ease}
 .uc-fx{opacity:0;transition:opacity .3s ease;pointer-events:none}
 .uc-stop-hi{stop-color:#3b4a63}.uc-stop-lo{stop-color:#141b2a}
 .uc-stop-face-hi{stop-color:#e8b07e}.uc-stop-face-lo{stop-color:#b97c46}
@@ -356,7 +458,20 @@ root.innerHTML = `<style>
 .uc-pet[data-state="alert"] .uc-eye{transform:scale(1.22)}
 .uc-pet[data-state="alert"] .uc-fx-alert{opacity:1;animation:uc-pulse .7s ease-in-out infinite}
 .uc-pet[data-state="alert"]{filter:drop-shadow(0 0 14px rgba(251,113,133,.55))}
-@keyframes uc-breathe{50%{transform:translateY(-2.5px) scale(1.012,.992)}}
+@keyframes uc-breathe{50%{transform:translateY(-3.5px) scale(1.016,.987)}}
+@keyframes uc-float{50%{transform:translateY(-6px)}}
+@keyframes uc-float-soft{50%{transform:translateY(-3px)}}
+@keyframes uc-ground{50%{transform:scaleX(.84);opacity:.62}}
+@keyframes uc-poke{0%{transform:translateY(0) scale(1.07,.9)}
+  45%{transform:translateY(calc(var(--uc-poke-h,12px)*-1)) scale(.95,1.06)}
+  100%{transform:translateY(0) scale(1,1)}}
+@keyframes uc-dizzy{25%{transform:rotate(-7deg)}55%{transform:rotate(6deg)}
+  80%{transform:rotate(-3deg)}}
+@keyframes uc-heart-rise{0%{transform:translate(0,0) scale(.6) rotate(0);opacity:0}
+  18%{opacity:1}100%{transform:translate(var(--hx,0px),-72px) scale(1.15)
+  rotate(var(--hr,10deg));opacity:0}}
+@keyframes uc-stretch{30%,70%{transform:translateY(-4px) scale(.97,1.07)}}
+@keyframes uc-wave{from{transform:rotate(-148deg)}to{transform:rotate(-112deg)}}
 @keyframes uc-sleep-breathe{50%{transform:translateY(-1.5px) scale(1.02,.985)}}
 @keyframes uc-shadow{50%{transform:scaleX(.92);opacity:.4}}
 @keyframes uc-work-bob{50%{transform:translateY(-3px) rotate(-1.2deg)}}
@@ -371,6 +486,18 @@ root.innerHTML = `<style>
 @keyframes uc-sparkle{from{transform:scale(.9);opacity:.7}to{transform:scale(1.08);opacity:1}}
 @keyframes uc-drip{0%{transform:translateY(0);opacity:0}25%{opacity:1}100%{transform:translateY(14px);opacity:0}}
 @keyframes uc-zfloat{50%{transform:translateY(-6px);opacity:.45}}
+.uc-pet.uc-poking .uc-body{animation:uc-poke .6s cubic-bezier(.28,1.6,.5,1) 1}
+.uc-pet.uc-poking-dizzy .uc-body{animation:uc-dizzy .8s ease-in-out 1}
+.uc-pet.uc-poking .uc-cheek,.uc-pet.uc-poking-dizzy .uc-cheek{opacity:.7}
+.uc-heart{position:absolute;bottom:58%;z-index:4;width:16px;height:16px;
+  pointer-events:none;animation:uc-heart-rise 1.15s ease-out forwards}
+.uc-heart svg{display:block;width:100%;height:100%}
+.uc-pet.uc-act-stretch .uc-body{animation:uc-stretch 1.6s ease-in-out 1}
+.uc-pet.uc-act-stretch .uc-arm-l{transform:rotate(138deg)}
+.uc-pet.uc-act-stretch .uc-arm-r{transform:rotate(-138deg)}
+.uc-pet.uc-act-wave .uc-arm-r{animation:uc-wave .42s ease-in-out 3 alternate}
+.uc-pet.uc-act-yawn .uc-eye{transform:scaleY(.16)}
+.uc-pet.uc-act-yawn .uc-mouth{fill:#7c2d12}
 /* chrome */
 .uc-pill{position:absolute;right:calc(100% + 8px);bottom:0;display:flex;align-items:center;gap:5px;
   padding:6px;border:1px solid #ffffff24;border-radius:999px;background:#080c14ed;
@@ -378,6 +505,13 @@ root.innerHTML = `<style>
   pointer-events:none;white-space:nowrap}
 .universe-companion:hover .uc-pill,.universe-companion:focus-within .uc-pill{
   opacity:1;transform:none;pointer-events:auto}
+.universe-companion.uc-flip-x .uc-pill{right:auto;left:calc(100% + 8px);
+  transform:translateX(-5px)}
+.universe-companion.uc-flip-x:hover .uc-pill,
+.universe-companion.uc-flip-x:focus-within .uc-pill{transform:none}
+.universe-companion.uc-flip-x .uc-customize{right:auto;left:0}
+.universe-companion.uc-flip-x .uc-bubble{right:auto;left:0}
+.universe-companion.uc-flip-x .uc-bubble:after{right:auto;left:38px}
 .uc-pill button{border:0;border-radius:999px;background:#ffffff0b;color:#e5e7eb;
   padding:6px 8px;font:700 9px system-ui;cursor:pointer}
 .uc-pill button:hover{background:#ffffff20;color:var(--uc-accent)}
@@ -388,6 +522,7 @@ root.innerHTML = `<style>
   padding:12px;border:1px solid #ffffff26;border-radius:13px;background:#0b111cf5;
   box-shadow:0 14px 45px #000b;pointer-events:auto}
 .uc-customize.is-open{display:grid;gap:10px}
+.uc-customize.uc-flip-y{bottom:auto;top:calc(100% + 9px)}
 .uc-customize label{display:flex;align-items:center;justify-content:space-between;gap:8px;
   color:#cbd5e1;font-size:10px}
 .uc-customize select,.uc-customize input{max-width:120px;background:#111827;color:#f8fafc;
@@ -405,27 +540,30 @@ root.innerHTML = `<style>
   padding:4px 8px;font:600 9px system-ui;cursor:pointer;text-transform:capitalize}
 .uc-exprs button:hover{border-color:var(--uc-accent);color:var(--uc-accent)}
 .uc-hidden{display:none!important}
-.uc-label{position:absolute;left:50%;bottom:-18px;transform:translateX(-50%);opacity:0;
+.uc-label{position:absolute;right:2px;bottom:-16px;opacity:0;
   white-space:nowrap;color:#cbd5e1;font-size:8px;transition:.15s}
 .universe-companion:hover .uc-label{opacity:1}
-.uc-bubble{position:absolute;left:50%;bottom:calc(100% + 10px);transform:translateX(-50%);
+.uc-bubble{position:absolute;right:0;bottom:calc(100% + 10px);
   max-width:min(260px,80vw);width:max-content;padding:9px 12px;border:1px solid var(--uc-accent);
   border-radius:12px;background:#080e0bf5;color:#fff;font-size:11px;font-weight:700;
   line-height:1.45;box-shadow:0 5px 24px #000d;pointer-events:none;z-index:3}
 .uc-bubble[hidden]{display:none!important}
-.uc-bubble:after{content:"";position:absolute;left:50%;top:100%;border:7px solid transparent;
-  border-top-color:#080e0b;transform:translateX(-50%)}
+.uc-bubble:after{content:"";position:absolute;right:38px;top:100%;border:7px solid transparent;
+  border-top-color:#080e0b}
 .uc-bubble.flip{bottom:auto;top:calc(100% + 10px)}
 .uc-bubble.flip:after{top:auto;bottom:100%;border-top-color:transparent;border-bottom-color:#080e0b}
 .uc-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 @media(prefers-reduced-motion:reduce){
-  .uc-body,.uc-shadow,.uc-arm,.uc-fx,.uc-pet[data-state] .uc-body{animation:none!important}
-  .uc-pupil,.uc-eye,.uc-brow,.uc-cheek,.uc-mouth{transition:none!important}}
+  .uc-body,.uc-shadow,.uc-arm,.uc-fx,.uc-art,.uc-pet::after,.uc-heart,
+  .uc-pet[data-state] .uc-body,.uc-pet[data-state] .uc-art{animation:none!important}
+  .uc-pupil,.uc-eye,.uc-brow,.uc-cheek,.uc-mouth,.uc-art,.uc-arm,.uc-pet{
+    transition:none!important}}
 </style>
 <div class="uc-dock">
   <div class="uc-pill">
-    <button data-action="social">Social &amp; Community ↗</button>
+    <button data-action="social">Social ↗</button>
     <button data-action="customize" aria-expanded="false">Customize</button>
+    <button data-action="reset" title="Back to the bottom-right corner">Reset spot</button>
     <button data-action="tuck">Tuck</button>
   </div>
   <div class="uc-customize" role="dialog" aria-label="Customize Universe Companion">
@@ -440,8 +578,8 @@ root.innerHTML = `<style>
     <div class="uc-exprs"></div>
   </div>
   <div class="uc-pet" role="button" tabindex="0"
-       aria-label="Universe Companion. Drag to move, double-click to celebrate, T to tuck."
-       title="Drag to move · double-click to celebrate · T to tuck">
+       aria-label="Universe Companion. Click to say hi, drag to move, R resets position, T to tuck."
+       title="Click to say hi · drag to move · double-click to celebrate · R reset spot · T tuck">
     <div class="uc-bubble" hidden></div>
     <div class="uc-art"></div>
     <span class="uc-label"></span>
@@ -500,30 +638,59 @@ function renderExprButtons() {
     wrap.append(b);
   }
 }
-const sizePx = () => ({ small: 64, medium: 92, large: 124 })[settings.scale] || 92;
+const sizePx = () => SIZES[settings.scale] || SIZES.medium;
 function apply() {
   const size = sizePx();
+  const pos = resolvePosition(settings, innerWidth, innerHeight, size);
+  if (settings.moved) { settings.x = pos.x; settings.y = pos.y; }
   root.style.setProperty('--uc-size', size + 'px');
   root.style.setProperty('--uc-accent', settings.accent || ACCENTS[settings.skin]);
-  root.style.setProperty('--uc-x',
-    Math.max(0, Math.min(innerWidth - size, settings.x ?? 22)) + 'px');
-  root.style.setProperty('--uc-y',
-    Math.max(0, Math.min(innerHeight - size * 1.25, settings.y ?? 25)) + 'px');
+  root.style.setProperty('--uc-x', pos.x + 'px');
+  root.style.setProperty('--uc-y', pos.y + 'px');
   root.classList.toggle('uc-hidden', !!settings.tucked);
+  root.classList.toggle('uc-flip-x', pos.x < 360);
+  custom.classList.toggle('uc-flip-y', pos.y < 380);
   pet.dataset.state = state;
-  bubble.classList.toggle('flip', pet.getBoundingClientRect().top < 110);
+  bubble.classList.toggle('flip', pos.y < 120);
 }
 function save() {
   try { localStorage.setItem(KEY, JSON.stringify(settings)); } catch { /* private mode */ }
   apply();
 }
 function say(line, force) {
-  if (!line || (!settings.chatter && !force)) return;
+  if (!line) return;
+  if (force) sr.textContent = line;      /* direct interaction: always announced */
+  if (!settings.chatter) return;         /* muted: no bubble, ever */
   bubble.textContent = line;
   bubble.hidden = false;
-  sr.textContent = line;
+  if (!force) sr.textContent = line;
   clearTimeout(bubbleTimer);
   bubbleTimer = setTimeout(() => { bubble.hidden = true; }, 6500);
+}
+/* Morph the mouth between expressions (uniform path structure) instead
+   of hard-swapping; brows/eyes/cheeks/fx crossfade via CSS transitions. */
+let mouthAnim = 0;
+const mouthNums = (d) => (String(d).match(/-?\d*\.?\d+/g) || []).map(Number);
+function morphMouth(target) {
+  const m = art.querySelector('.uc-mouth');
+  if (!m) return;
+  const from = mouthNums(m.getAttribute('d'));
+  const to = mouthNums(target);
+  cancelAnimationFrame(mouthAnim);
+  if (reducedMotion.matches || from.length !== to.length || !from.length) {
+    m.setAttribute('d', target);
+    return;
+  }
+  const t0 = performance.now();
+  const frame = (t) => {
+    const k = Math.min(1, (t - t0) / 300);
+    const e = 1 - Math.pow(1 - k, 3);
+    const n = from.map((v, i) => +(v + (to[i] - v) * e).toFixed(2));
+    m.setAttribute('d',
+      `M${n[0]} ${n[1]}Q${n[2]} ${n[3]} ${n[4]} ${n[5]}Q${n[6]} ${n[7]} ${n[8]} ${n[9]}Z`);
+    if (k < 1) mouthAnim = requestAnimationFrame(frame);
+  };
+  mouthAnim = requestAnimationFrame(frame);
 }
 function setState(next, line) {
   const normalized = LEGACY[next] || next;
@@ -531,10 +698,10 @@ function setState(next, line) {
   const changed = normalized !== state;
   state = normalized;
   pet.dataset.state = state;
-  const m = art.querySelector('.uc-mouth');
-  if (m) m.setAttribute('d', mouthPath(settings.skin, state));
+  morphMouth(mouthPath(settings.skin, state));
   pet.setAttribute('aria-label',
-    `${NAMES[settings.skin]} — ${state}. Drag to move, T to tuck.`);
+    `${NAMES[settings.skin]} — ${state}. Click to say hi, drag to move, ` +
+    'R resets position, T to tuck.');
   if (line && line !== lastLine) { lastLine = line; say(line); }
   else if (changed && !line) sr.textContent = `${NAMES[settings.skin]} is ${state}.`;
   if (window.parent !== window)
@@ -549,6 +716,69 @@ function previewState(st) {
 }
 
 /* ---------- interaction ---------- */
+const POKE_LINES = {
+  hello: ['Hey, Boss!', '*happy chirp*', 'Reporting for duty!', 'You rang?'],
+  happy: ['Hehe, that tickles!', 'Best boss ever.', 'Again! Again!'],
+  excited: ["Okay, I'm awake! I'm awake!", 'Zoomies incoming!', 'Wheee!'],
+  dizzy: ['Whoa… the nest is spinning.', 'Mercy! Mercy!', 'I see stars…'],
+};
+let pokeCount = 0;
+let pokeWindowUntil = 0;
+let pokeTimer = null;
+let suppressClickUntil = 0;
+
+function spawnHearts(count) {
+  if (reducedMotion.matches) return;
+  const colors = ['#fb7185', 'var(--uc-accent)', '#fda4af'];
+  for (let i = 0; i < count; i++) {
+    const h = document.createElement('span');
+    h.className = 'uc-heart';
+    h.setAttribute('aria-hidden', 'true');
+    h.style.left = (34 + Math.random() * 34) + '%';
+    h.style.setProperty('--hx', (Math.random() * 56 - 28).toFixed(0) + 'px');
+    h.style.setProperty('--hr', (Math.random() * 36 - 18).toFixed(0) + 'deg');
+    h.style.animationDelay = (i * 70) + 'ms';
+    h.innerHTML = '<svg viewBox="0 0 24 24"><path fill="' +
+      colors[i % colors.length] +
+      '" d="M12 21s-7.5-4.9-10-9.3C.4 8.6 2.3 5 5.7 5c2 0 3.4 1.1 4.3 2.4' +
+      'l2 2.8 2-2.8C15 6.1 16.4 5 18.3 5c3.4 0 5.3 3.6 3.7 6.7C19.5 16.1 12 21 12 21Z"/></svg>';
+    pet.append(h);
+    setTimeout(() => h.remove(), 1500 + i * 70);
+  }
+}
+/* Click = say hi. Rapid pokes escalate; poking a sleeping pet wakes it. */
+function poke() {
+  if (state === 'sleeping') {
+    previewUntil = Date.now() + 4000;
+    setState('idle');
+    spawnHearts(2);
+    say('Mm? Five more minutes…', true);
+    return;
+  }
+  const now = Date.now();
+  pokeCount = now < pokeWindowUntil ? pokeCount + 1 : 1;
+  pokeWindowUntil = now + 2500;
+  const tier = pokeTier(pokeCount);
+  const heights = { hello: 12, happy: 18, excited: 26, dizzy: 6 };
+  pet.style.setProperty('--uc-poke-h', heights[tier] + 'px');
+  pet.classList.remove('uc-poking', 'uc-poking-dizzy');
+  void pet.offsetWidth;               /* restart the bounce animation */
+  pet.classList.add(tier === 'dizzy' ? 'uc-poking-dizzy' : 'uc-poking');
+  clearTimeout(pokeTimer);
+  pokeTimer = setTimeout(() =>
+    pet.classList.remove('uc-poking', 'uc-poking-dizzy'), 850);
+  spawnHearts({ hello: 3, happy: 5, excited: 7, dizzy: 2 }[tier]);
+  const lines = POKE_LINES[tier];
+  say(lines[Math.floor(Math.random() * lines.length)], true);
+}
+function resetPosition() {
+  settings.moved = false;
+  settings.x = null;
+  settings.y = null;
+  save();
+  say('Back to my corner!', true);
+}
+
 root.addEventListener('click', (event) => {
   const action = event.target.closest('[data-action]')?.dataset.action;
   if (action === 'social')
@@ -558,16 +788,24 @@ root.addEventListener('click', (event) => {
     const open = custom.classList.toggle('is-open');
     event.target.closest('[data-action]').setAttribute('aria-expanded', String(open));
   }
+  if (action === 'reset') resetPosition();
   if (action === 'tuck') { settings.tucked = true; save(); }
 });
 root.querySelector('.uc-tuck').addEventListener('click', () => {
   settings.tucked = true; save();
 });
-pet.addEventListener('dblclick', () => previewState('success'));
+pet.addEventListener('click', (event) => {
+  if (event.target.closest('.uc-tuck')) return;
+  if (Date.now() < suppressClickUntil) return;   /* it was a drag, not a click */
+  poke();
+});
+pet.addEventListener('dblclick', () => { pokeCount = 0; previewState('success'); });
 pet.addEventListener('keydown', (event) => {
-  if (event.key.toLowerCase() === 't') { settings.tucked = true; save(); }
+  const key = event.key.toLowerCase();
+  if (key === 't') { settings.tucked = true; save(); }
+  if (key === 'r') resetPosition();
   if (event.key === 'Enter' || event.key === ' ') {
-    event.preventDefault(); previewState('success');
+    event.preventDefault(); poke();
   }
 });
 document.addEventListener('keydown', (event) => {
@@ -586,29 +824,58 @@ root.querySelectorAll('[data-setting]').forEach((control) => {
     save();
   });
 });
+/* Drag with a click threshold: under DRAG_THRESHOLD_PX the press stays a
+   click (poke); past it, the pet follows the pointer (mouse or touch),
+   clamped inside the viewport, snapping to edges on release. */
 pet.addEventListener('pointerdown', (event) => {
-  if (event.target.closest('.uc-tuck')) return;
-  drag = { x: event.clientX, y: event.clientY,
-           startX: settings.x ?? 22, startY: settings.y ?? 25 };
-  pet.setPointerCapture(event.pointerId);
+  if (event.target.closest('.uc-tuck') || (event.button && event.button !== 0))
+    return;
+  const r = pet.getBoundingClientRect();
+  drag = { x: event.clientX, y: event.clientY, startX: r.left, startY: r.top,
+           active: false };
+  try { pet.setPointerCapture(event.pointerId); } catch { /* older engines */ }
 });
 pet.addEventListener('pointermove', (event) => {
   if (!drag) return;
-  const size = sizePx();
-  settings.x = Math.max(0, Math.min(innerWidth - size,
-    drag.startX + event.clientX - drag.x));
-  settings.y = Math.max(0, Math.min(innerHeight - size * 1.25,
-    drag.startY + event.clientY - drag.y));
+  const dx = event.clientX - drag.x;
+  const dy = event.clientY - drag.y;
+  if (!drag.active && !isDrag(dx, dy)) return;
+  if (!drag.active) {
+    drag.active = true;
+    settings.moved = true;
+    pet.classList.add('uc-dragging');
+  }
+  const pos = clampPosition(drag.startX + dx, drag.startY + dy,
+    innerWidth, innerHeight, sizePx());
+  settings.x = pos.x;
+  settings.y = pos.y;
   apply();
 });
-pet.addEventListener('pointerup', () => { if (drag) { drag = null; save(); } });
-pet.addEventListener('pointercancel', () => { drag = null; });
+function endDrag() {
+  if (!drag) return;
+  const wasActive = drag.active;
+  drag = null;
+  pet.classList.remove('uc-dragging');
+  if (wasActive) {
+    const pos = snapPosition(settings.x, settings.y,
+      innerWidth, innerHeight, sizePx());
+    settings.x = pos.x;
+    settings.y = pos.y;
+    suppressClickUntil = Date.now() + 250;
+    save();
+  }
+}
+pet.addEventListener('pointerup', endDrag);
+pet.addEventListener('pointercancel', endDrag);
 window.addEventListener('resize', apply);
+
 
 /* Eye tracking: pupils drift slightly toward the cursor. */
 let lookRaf = 0;
+let lookOverrideUntil = 0;   /* idle look-around briefly outranks cursor */
 window.addEventListener('pointermove', (event) => {
-  if (reducedMotion.matches || settings.tucked || document.hidden || lookRaf) return;
+  if (reducedMotion.matches || settings.tucked || document.hidden || lookRaf ||
+      Date.now() < lookOverrideUntil) return;
   lookRaf = requestAnimationFrame(() => {
     lookRaf = 0;
     const r = pet.getBoundingClientRect();
@@ -637,13 +904,50 @@ window.addEventListener('pointermove', (event) => {
   }, 2200 + Math.random() * 3600);
 })();
 
-/* Idle chatter, sparse. */
-setInterval(() => {
-  if (document.hidden || settings.tucked || state !== 'idle' ||
-      Date.now() < previewUntil || Math.random() > 0.35) return;
-  const lines = IDLE_CHATTER[settings.skin];
-  say(lines[Math.floor(Math.random() * lines.length)]);
-}, 45000);
+/* Idle life: every ~9-23s one sparse, gentle action while idle —
+   look around, stretch, yawn, wave, or (rarely, >=90s apart) chatter.
+   Paused when hidden/tucked/reduced-motion/previewing/dragging. */
+let lastChatterAt = 0;
+function idleAction() {
+  const act = pickIdleAction(Math.random());
+  if (act === 'look' || (act === 'chatter' &&
+      (Date.now() - lastChatterAt < 90000 || !settings.chatter))) {
+    lookOverrideUntil = Date.now() + 1700;
+    root.style.setProperty('--uc-look-x',
+      ((Math.random() * 2 - 1) * 3).toFixed(2) + 'px');
+    root.style.setProperty('--uc-look-y',
+      ((Math.random() * 2 - 1) * 2).toFixed(2) + 'px');
+    setTimeout(() => {
+      if (Date.now() >= lookOverrideUntil) {
+        root.style.setProperty('--uc-look-x', '0px');
+        root.style.setProperty('--uc-look-y', '0px');
+      }
+    }, 1750);
+  } else if (act === 'stretch' || act === 'wave') {
+    pet.classList.add('uc-act-' + act);
+    setTimeout(() => pet.classList.remove('uc-act-' + act),
+      act === 'stretch' ? 1650 : 1350);
+  } else if (act === 'yawn') {
+    pet.classList.add('uc-act-yawn');
+    morphMouth(mouthPath(settings.skin, 'yawn'));
+    setTimeout(() => {
+      pet.classList.remove('uc-act-yawn');
+      if (state === 'idle') morphMouth(mouthPath(settings.skin, state));
+    }, 1500);
+  } else {   /* chatter */
+    lastChatterAt = Date.now();
+    const lines = IDLE_CHATTER[settings.skin];
+    say(lines[Math.floor(Math.random() * lines.length)]);
+  }
+}
+(function idleLoop() {
+  setTimeout(() => {
+    if (!document.hidden && !settings.tucked && !reducedMotion.matches &&
+        state === 'idle' && Date.now() >= previewUntil && !drag)
+      idleAction();
+    idleLoop();
+  }, idleDelay(Math.random()));
+})();
 
 /* ---------- live wiring ---------- */
 document.addEventListener('monkeybot:vision:start', () => setState('working', 'Scanning…'));
@@ -683,6 +987,8 @@ window.MonkeyBotCompanion = {
   setState: (s, line) => { previewUntil = Date.now() + 6000; setState(s, line); },
   previewState,
   mapStatusToExpression,
+  poke,
+  resetPosition,
   show() { settings.tucked = false; save(); },
   hide() { settings.tucked = true; save(); },
   getState: () => ({ state, face: state, settings: { ...settings } }),
