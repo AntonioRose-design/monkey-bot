@@ -1,7 +1,29 @@
 # Universe Companion (animated pet)
 
 The floating desktop pet in `app/static/companion.js`. Zero-dependency,
-loaded by `index.html`. Characters are hand-built vector SVG — gradients,
+loaded by `index.html` and `multiplayer.html`.
+
+**Default OFF (2026-12-21).** The pet floated over the Visual Routine
+Recorder and confidence panel in the bottom-right corner and clipped
+against the right edge, so it no longer renders by default — including
+on existing installs (legacy saved settings have no `enabled` field and
+migrate to off; only an explicit opt-in writes `enabled: true`). When
+off, the pet element is not in the DOM at all: no pet, hover controls,
+speech bubble, or status polling.
+
+- **Turn it on:** **Companion Pet: Off** button in the top bar (deck or
+  MultiPlayer) or in Quick actions (Ctrl K). It becomes
+  **Companion Pet: On**; click again to remove the pet completely.
+- **Turn it off from the pet:** hover → **Turn off**, the × on the pet,
+  Customize → **Companion pet: Off — remove pet**, or `T` while the pet
+  is focused. Turning it off in one window turns it off in the other.
+- **Remove it permanently:** leave it off (the choice persists in
+  `localStorage`), or delete the two `<script src="/static/companion.js">`
+  tags (`index.html`, `multiplayer.html`) and the
+  `data-companion-toggle` buttons.
+- Opting in means accepting the overlap: a 128×160px (medium) fixed
+  overlay in the bottom-right corner will sit over whatever panel is
+  underneath. Drag it somewhere emptier, or pick the small scale. Characters are hand-built vector SVG — gradients,
 rim light in the accent color, detailed faces (iris/pupil/highlight eyes,
 brows, cheeks, state-shaped mouths) — in the gold/obsidian brand family.
 No pixel/block rendering.
@@ -24,8 +46,13 @@ before — existing settings carry over).
 
 ## Placement & interaction (polish v2)
 
-- **Home corner:** bottom-right with an 18px safe margin, clear of the
-  deck/panels and Start/Pause controls. A pet that has never been moved
+- **Home corner:** bottom-right with a 36px margin from the *visible*
+  viewport (`clientWidth`/`clientHeight`, which exclude the classic
+  scrollbar that `innerWidth`/`100vw` include — using those placed the
+  pet's halo under the desktop webview scrollbar, the right-edge
+  clipping). It is **not** clear of the deck panels; that overlap is
+  why the pet is opt-in. `z-index: 60` keeps it below toasts, What's
+  New, and every modal/dialog. A pet that has never been moved
   stays anchored there across window resizes. Migration: v1 auto-saved
   its top-left default (22,25) on any settings change, so a saved spot
   equal to that default is treated as "never moved" and adopts the home
@@ -39,7 +66,9 @@ before — existing settings carry over).
 - **Click** to say hi: happy bounce, floating hearts, and a speech
   line. Rapid pokes escalate (hello → happy → excited → dizzy);
   poking a sleeping pet wakes it. Double-click still celebrates.
-  `Enter`/`Space` pokes from the keyboard; `T` tucks/untucks.
+  `Enter`/`Space` pokes from the keyboard; `T` while focused turns
+  the pet off. No global key turns it back on — only the Companion
+  Pet toggle does, so a stray keypress cannot resurrect it.
 - **Grounding:** soft accent halo, blurred ground shadow that scales
   with a gentle float/bob, and a drop shadow — the pet sits in the
   scene instead of floating flat on it.
@@ -70,7 +99,8 @@ Custom events also drive it: `monkeybot:vision:start`,
 
 Programmatic: `window.MonkeyBotCompanion.setState(state, line)`,
 `.previewState(state)`, `.poke()`, `.resetPosition()`,
-`.show()/.hide()`, `.getState()`.
+`.show()/.hide()`, `.setEnabled(bool)`, `.toggle()`, `.isEnabled()`,
+`.getState()`.
 
 ## Motion & accessibility
 
@@ -83,8 +113,8 @@ Programmatic: `window.MonkeyBotCompanion.setState(state, line)`,
   (all shapes share one path structure) while brows/eyes/cheeks/effects
   crossfade — no hard swaps.
 - `prefers-reduced-motion`: animations/transitions disabled.
-- Polling, blinking, and eye-tracking pause when the tab is hidden or the
-  pet is tucked.
+- Polling, blinking, and eye-tracking pause when the tab is hidden, the
+  pet is tucked, or the pet is off (the default).
 - State changes announced via a polite `aria-live` region; pet is
   keyboard-focusable with visible focus ring.
 

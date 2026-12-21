@@ -1,4 +1,9 @@
 /* Universe Companion — animated pet with live expressions for MonkeyBot.
+   DEFAULT OFF: the pet overlapped the Visual Routine Recorder /
+   confidence panel and clipped at the right edge, so it now renders
+   only after explicit opt-in via a [data-companion-toggle] button
+   (top bar / Quick actions) or Customize. When off, the root element
+   is not in the DOM at all — no pet, pill, bubble, or polling.
    Zero-dependency. Characters are hand-built vector SVG (gradients, rim
    light, detailed faces); expression state machine is wired to real bot
    state via /api/fleet/status + /api/telemetry/runs with idle fallback.
@@ -120,6 +125,10 @@ function migrateSettings(saved) {
   }
   if (!s.moved) { s.x = null; s.y = null; }
   if (!SIZES[s.scale]) s.scale = 'medium';
+  /* Default OFF, including for existing installs: legacy settings have
+     no `enabled` field, and only an explicit post-change opt-in
+     (enabled === true, written by the toggle) turns the pet on. */
+  s.enabled = s.enabled === true;
   return s;
 }
 const isDrag = (dx, dy, threshold = DRAG_THRESHOLD_PX) =>
@@ -196,7 +205,7 @@ const IDLE_CHATTER = {
   'shellback-tortoise': ['Slow is smooth, smooth is fast.', 'Steady pace wins every SvS.'],
 };
 const defaults = () => ({ skin: SKINS[0], accent: ACCENTS[SKINS[0]], scale: 'medium',
-  x: null, y: null, moved: false, tucked: false, chatter: true });
+  x: null, y: null, moved: false, tucked: false, chatter: true, enabled: false });
 const read = () => {
   try {
     return Object.assign(defaults(),
@@ -378,10 +387,11 @@ const root = document.createElement('aside');
 root.className = 'universe-companion';
 root.setAttribute('aria-label', 'Universe Companion');
 root.innerHTML = `<style>
-.universe-companion{position:fixed;left:var(--uc-x,calc(100vw - 164px));
-  top:var(--uc-y,calc(100vh - 196px));z-index:2147482000;
+.universe-companion{position:fixed;right:36px;bottom:36px;z-index:60;
   pointer-events:none;font:12px/1.35 system-ui,sans-serif;color:#f8fafc;
   --uc-look-x:0px;--uc-look-y:0px}
+.universe-companion.uc-placed{right:auto;bottom:auto;
+  left:var(--uc-x);top:var(--uc-y)}
 .uc-dock{position:relative;display:flex;align-items:flex-end;gap:8px}
 .uc-pet{position:relative;width:var(--uc-size,128px);height:calc(var(--uc-size,128px)*1.25);
   padding:0;border:0;background:transparent;cursor:grab;pointer-events:auto;touch-action:none;
@@ -567,9 +577,11 @@ root.innerHTML = `<style>
     <button data-action="social">Social ↗</button>
     <button data-action="customize" aria-expanded="false">Customize</button>
     <button data-action="reset" title="Back to the bottom-right corner">Reset spot</button>
-    <button data-action="tuck">Tuck</button>
+    <button data-action="off" title="Remove the companion pet (re-enable from the top bar)">Turn off</button>
   </div>
   <div class="uc-customize" role="dialog" aria-label="Customize Universe Companion">
+    <label>Companion pet<select data-setting="enabled">
+      <option value="on">On</option><option value="off">Off — remove pet</option></select></label>
     <div class="uc-skins" role="radiogroup" aria-label="Skin"></div>
     <label>Accent<input data-setting="accent" type="color"></label>
     <label>Scale<select data-setting="scale">
@@ -581,16 +593,16 @@ root.innerHTML = `<style>
     <div class="uc-exprs"></div>
   </div>
   <div class="uc-pet" role="button" tabindex="0"
-       aria-label="Universe Companion. Click to say hi, drag to move, R resets position, T to tuck."
-       title="Click to say hi · drag to move · double-click to celebrate · R reset spot · T tuck">
+       aria-label="Universe Companion. Click to say hi, drag to move, R resets position, T turns the pet off."
+       title="Click to say hi · drag to move · double-click to celebrate · R reset spot · T turn off">
     <div class="uc-bubble" hidden></div>
     <div class="uc-art"></div>
     <span class="uc-label"></span>
-    <button type="button" class="uc-tuck" aria-label="Tuck companion">×</button>
+    <button type="button" class="uc-tuck" aria-label="Turn companion pet off" title="Turn companion pet off">×</button>
   </div>
   <span class="uc-sr" role="status" aria-live="polite"></span>
 </div>`;
-document.body.append(root);
+/* Root is appended only while enabled (see reflectEnabled). */
 
 const pet = root.querySelector('.uc-pet');
 const art = root.querySelector('.uc-art');
@@ -642,15 +654,25 @@ function renderExprButtons() {
   }
 }
 const sizePx = () => SIZES[settings.scale] || SIZES.medium;
+/* Visible viewport: clientWidth/clientHeight exclude the classic
+   scrollbar that innerWidth/100vw include. Using innerWidth placed
+   the pet's right edge (plus halo overflow) under the desktop
+   webview scrollbar — the reported right-edge clipping. */
+const viewSize = () => ({
+  w: document.documentElement.clientWidth || innerWidth,
+  h: document.documentElement.clientHeight || innerHeight,
+});
 function apply() {
   const size = sizePx();
-  const pos = resolvePosition(settings, innerWidth, innerHeight, size);
+  const view = viewSize();
+  const pos = resolvePosition(settings, view.w, view.h, size);
   if (settings.moved) { settings.x = pos.x; settings.y = pos.y; }
   root.style.setProperty('--uc-size', size + 'px');
   root.style.setProperty('--uc-accent', settings.accent || ACCENTS[settings.skin]);
   root.style.setProperty('--uc-x', pos.x + 'px');
   root.style.setProperty('--uc-y', pos.y + 'px');
-  root.classList.toggle('uc-hidden', !!settings.tucked);
+  root.classList.add('uc-placed');
+  root.classList.toggle('uc-hidden', !settings.enabled || !!settings.tucked);
   root.classList.toggle('uc-flip-x', pos.x < 360);
   custom.classList.toggle('uc-flip-y', pos.y < 380);
   pet.dataset.state = state;
@@ -661,7 +683,7 @@ function save() {
   apply();
 }
 function say(line, force) {
-  if (!line) return;
+  if (!line || !settings.enabled) return;
   if (force) sr.textContent = line;      /* direct interaction: always announced */
   if (!settings.chatter) return;         /* muted: no bubble, ever */
   bubble.textContent = line;
@@ -704,7 +726,7 @@ function setState(next, line) {
   morphMouth(mouthPath(settings.skin, state));
   pet.setAttribute('aria-label',
     `${NAMES[settings.skin]} — ${state}. Click to say hi, drag to move, ` +
-    'R resets position, T to tuck.');
+    'R resets position, T turns the pet off.');
   if (line && line !== lastLine) { lastLine = line; say(line); }
   else if (changed && !line) sr.textContent = `${NAMES[settings.skin]} is ${state}.`;
   if (window.parent !== window)
@@ -792,11 +814,9 @@ root.addEventListener('click', (event) => {
     event.target.closest('[data-action]').setAttribute('aria-expanded', String(open));
   }
   if (action === 'reset') resetPosition();
-  if (action === 'tuck') { settings.tucked = true; save(); }
+  if (action === 'off' || action === 'tuck') setEnabled(false);
 });
-root.querySelector('.uc-tuck').addEventListener('click', () => {
-  settings.tucked = true; save();
-});
+root.querySelector('.uc-tuck').addEventListener('click', () => setEnabled(false));
 pet.addEventListener('click', (event) => {
   if (event.target.closest('.uc-tuck')) return;
   if (Date.now() < suppressClickUntil) return;   /* it was a drag, not a click */
@@ -805,28 +825,33 @@ pet.addEventListener('click', (event) => {
 pet.addEventListener('dblclick', () => { pokeCount = 0; previewState('success'); });
 pet.addEventListener('keydown', (event) => {
   const key = event.key.toLowerCase();
-  if (key === 't') { settings.tucked = true; save(); }
+  if (key === 't') setEnabled(false);
   if (key === 'r') resetPosition();
   if (event.key === 'Enter' || event.key === ' ') {
     event.preventDefault(); poke();
   }
 });
-document.addEventListener('keydown', (event) => {
-  if (settings.tucked && event.key.toLowerCase() === 't' &&
-      !/input|textarea|select/i.test(event.target.tagName || '')) {
-    settings.tucked = false; save(); pet.focus();
-  }
-});
+/* No global key re-enables the pet: default-off must stay off until the
+   user deliberately clicks a Companion Pet toggle. (A stray 't' press
+   on the deck must not bring back an overlay they removed.) */
+function syncSettingControls() {
+  root.querySelectorAll('[data-setting]').forEach((control) => {
+    const key = control.dataset.setting;
+    control.value = key === 'chatter' ? (settings.chatter ? 'on' : 'off')
+      : key === 'enabled' ? (settings.enabled ? 'on' : 'off')
+      : (settings[key] || control.value);
+  });
+}
 root.querySelectorAll('[data-setting]').forEach((control) => {
   const key = control.dataset.setting;
-  control.value = key === 'chatter' ? (settings.chatter ? 'on' : 'off')
-    : (settings[key] || control.value);
   control.addEventListener('change', () => {
+    if (key === 'enabled') { setEnabled(control.value === 'on'); return; }
     if (key === 'chatter') settings.chatter = control.value === 'on';
     else settings[key] = control.value;
     save();
   });
 });
+syncSettingControls();
 /* Drag with a click threshold: under DRAG_THRESHOLD_PX the press stays a
    click (poke); past it, the pet follows the pointer (mouse or touch),
    clamped inside the viewport, snapping to edges on release. */
@@ -848,8 +873,9 @@ pet.addEventListener('pointermove', (event) => {
     settings.moved = true;
     pet.classList.add('uc-dragging');
   }
+  const view = viewSize();
   const pos = clampPosition(drag.startX + dx, drag.startY + dy,
-    innerWidth, innerHeight, sizePx());
+    view.w, view.h, sizePx());
   settings.x = pos.x;
   settings.y = pos.y;
   apply();
@@ -860,8 +886,9 @@ function endDrag() {
   drag = null;
   pet.classList.remove('uc-dragging');
   if (wasActive) {
+    const view = viewSize();
     const pos = snapPosition(settings.x, settings.y,
-      innerWidth, innerHeight, sizePx());
+      view.w, view.h, sizePx());
     settings.x = pos.x;
     settings.y = pos.y;
     suppressClickUntil = Date.now() + 250;
@@ -877,7 +904,7 @@ window.addEventListener('resize', apply);
 let lookRaf = 0;
 let lookOverrideUntil = 0;   /* idle look-around briefly outranks cursor */
 window.addEventListener('pointermove', (event) => {
-  if (reducedMotion.matches || settings.tucked || document.hidden || lookRaf ||
+  if (reducedMotion.matches || !settings.enabled || settings.tucked || document.hidden || lookRaf ||
       Date.now() < lookOverrideUntil) return;
   lookRaf = requestAnimationFrame(() => {
     lookRaf = 0;
@@ -893,7 +920,7 @@ window.addEventListener('pointermove', (event) => {
 /* Randomized blinking; paused when hidden/tucked/sleeping. */
 (function blinkLoop() {
   setTimeout(() => {
-    if (!document.hidden && !settings.tucked && state !== 'sleeping' &&
+    if (!document.hidden && settings.enabled && !settings.tucked && state !== 'sleeping' &&
         !reducedMotion.matches) {
       pet.classList.add('uc-blinking');
       setTimeout(() => pet.classList.remove('uc-blinking'), 130);
@@ -945,7 +972,7 @@ function idleAction() {
 }
 (function idleLoop() {
   setTimeout(() => {
-    if (!document.hidden && !settings.tucked && !reducedMotion.matches &&
+    if (!document.hidden && settings.enabled && !settings.tucked && !reducedMotion.matches &&
         state === 'idle' && Date.now() >= previewUntil && !drag)
       idleAction();
     idleLoop();
@@ -964,7 +991,7 @@ window.addEventListener('message', (event) => {
 });
 
 async function poll() {
-  if (document.hidden || settings.tucked || Date.now() < previewUntil) return;
+  if (document.hidden || !settings.enabled || settings.tucked || Date.now() < previewUntil) return;
   let fleet = null, runs = null;
   try {
     const r = await fetch('/api/fleet/status', { cache: 'no-store' });
@@ -978,11 +1005,55 @@ async function poll() {
   setState(mapped.state, mapped.line);
 }
 
-renderArt();
-renderSkinPicker();
-renderExprButtons();
-apply();
-poll();
+/* ---------- enable / disable (default OFF) ---------- */
+function syncToggles() {
+  document.querySelectorAll('[data-companion-toggle]').forEach((btn) => {
+    const label = 'Companion Pet: ' + (settings.enabled ? 'On' : 'Off');
+    const bold = btn.querySelector('b');
+    if (bold) bold.textContent = label; else btn.textContent = label;
+    btn.setAttribute('aria-pressed', String(!!settings.enabled));
+    btn.title = settings.enabled
+      ? 'Turn the companion pet off and remove it from the deck'
+      : 'Show the companion pet (it floats over the bottom-right panels)';
+  });
+}
+/* Reflect settings.enabled in the DOM without persisting. When off the
+   root is removed entirely: no pet, hover pill, bubble, or controls. */
+function reflectEnabled() {
+  syncToggles();
+  syncSettingControls();
+  if (settings.enabled) {
+    renderArt();
+    renderSkinPicker();
+    renderExprButtons();
+    if (!root.parentNode) document.body.append(root);
+    apply();
+    poll();
+  } else {
+    bubble.hidden = true;
+    custom.classList.remove('is-open');
+    if (root.parentNode) root.remove();
+  }
+}
+function setEnabled(on) {
+  settings.enabled = !!on;
+  if (settings.enabled) settings.tucked = false;
+  try { localStorage.setItem(KEY, JSON.stringify(settings)); } catch { /* private mode */ }
+  reflectEnabled();
+}
+document.querySelectorAll('[data-companion-toggle]').forEach((btn) => {
+  btn.addEventListener('click', () => setEnabled(!settings.enabled));
+});
+/* Turning the pet off in one window (deck / MultiPlayer) turns it off
+   in the other; both share the same localStorage key. */
+window.addEventListener('storage', (event) => {
+  if (event.key !== KEY) return;
+  settings = read();
+  if (!SKINS.includes(settings.skin)) settings.skin = SKINS[0];
+  reflectEnabled();
+});
+
+reflectEnabled();
 setInterval(poll, 12000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
 
@@ -992,8 +1063,11 @@ window.MonkeyBotCompanion = {
   mapStatusToExpression,
   poke,
   resetPosition,
-  show() { settings.tucked = false; save(); },
-  hide() { settings.tucked = true; save(); },
+  show() { setEnabled(true); },
+  hide() { setEnabled(false); },
+  setEnabled,
+  toggle() { setEnabled(!settings.enabled); },
+  isEnabled: () => !!settings.enabled,
   getState: () => ({ state, face: state, settings: { ...settings } }),
 };
 })();

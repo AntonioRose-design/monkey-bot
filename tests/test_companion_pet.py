@@ -223,7 +223,174 @@ class CompanionPolishStructureTests(unittest.TestCase):
 
     def test_no_top_left_default_remains(self):
         self.assertNotIn("x: 22, y: 25, tucked", self.js)
-        self.assertIn("calc(100vw - 164px)", self.js)  # pre-JS home corner
+        # 100vw/innerWidth include the classic scrollbar and pushed the
+        # pet under it; placement now uses the visible viewport.
+        self.assertNotIn("calc(100vw", self.js)
+        self.assertIn("clientWidth", self.js)
+        self.assertIn("right:36px", self.js)  # pre-JS home corner
+
+
+class CompanionDefaultOffTests(unittest.TestCase):
+    """Pet is OFF by default (it overlapped the Visual Routine Recorder
+    and confidence panel and clipped at the right edge). Only explicit
+    opt-in via the top-bar / Quick actions toggle turns it on; when off
+    the root element is not in the DOM at all."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.js = COMPANION.read_text(encoding="utf-8")
+        cls.index = (ROOT / "app" / "static" / "index.html").read_text(
+            encoding="utf-8")
+        cls.multiplayer = (ROOT / "app" / "static" /
+                           "multiplayer.html").read_text(encoding="utf-8")
+
+    def test_toggle_present_outside_the_pet_on_both_pages(self):
+        # Re-enable must not depend on the (hidden) pet itself.
+        self.assertIn("data-companion-toggle", self.index)
+        self.assertIn("data-companion-toggle", self.multiplayer)
+        self.assertIn('data-setting="enabled"', self.js)  # Customize too
+
+    def test_not_above_modals_or_toast(self):
+        self.assertNotIn("2147482000", self.js)
+        self.assertIn("z-index:60", self.js)
+
+    @unittest.skipUnless(shutil.which("node"), "node not available")
+    def test_migration_requires_explicit_opt_in(self):
+        script = (
+            "const m=require(process.argv[1]);"
+            "console.log(JSON.stringify(["
+            "m.migrateSettings({}).enabled,"
+            "m.migrateSettings({tucked:false,x:400,y:300}).enabled,"
+            "m.migrateSettings({enabled:'yes'}).enabled,"
+            "m.migrateSettings({enabled:true}).enabled]));"
+        )
+        out = subprocess.run(
+            ["node", "-e", script, str(COMPANION)],
+            capture_output=True, text=True, timeout=30, check=True)
+        self.assertEqual(json.loads(out.stdout), [False, False, False, True])
+
+    @unittest.skipUnless(shutil.which("node"), "node not available")
+    def run_dom_harness(self, saved):
+        """Load companion.js against a stub DOM the way the page does and
+        drive the real toggle click handler."""
+        harness = r"""
+class El {
+  constructor(tag) {
+    this.tagName = (tag || 'div').toUpperCase();
+    this.children = []; this.dataset = {}; this.attrs = {};
+    this._cls = new Set(); this._q = {}; this._handlers = {};
+    this.parentNode = null; this.textContent = ''; this.innerHTML = '';
+    this.style = { setProperty: (k, v) => { this.style[k] = v; } };
+    const cls = this._cls;
+    this.classList = {
+      add: (...c) => c.forEach((x) => cls.add(x)),
+      remove: (...c) => c.forEach((x) => cls.delete(x)),
+      toggle: (c, f) => { if (f) cls.add(c); else cls.delete(c); },
+      contains: (c) => cls.has(c),
+    };
+  }
+  setAttribute(k, v) { this.attrs[k] = v; }
+  getAttribute(k) { return this.attrs[k]; }
+  addEventListener(t, f) { (this._handlers[t] = this._handlers[t] || []).push(f); }
+  querySelector(sel) {
+    if (sel === 'b') return null;
+    return this._q[sel] || (this._q[sel] = new El('div'));
+  }
+  querySelectorAll() { return []; }
+  append(c) { c.parentNode = this; this.children.push(c); }
+  remove() {
+    if (this.parentNode) {
+      this.parentNode.children =
+        this.parentNode.children.filter((x) => x !== this);
+      this.parentNode = null;
+    }
+  }
+  closest() { return null; }
+  focus() {}
+}
+const toggle = new El('button');
+const store = {};
+if (process.env.PET_SAVED) store['universe-companion-v1'] = process.env.PET_SAVED;
+globalThis.window = globalThis;
+globalThis.parent = globalThis;
+globalThis.innerWidth = 1600; globalThis.innerHeight = 900;
+globalThis.matchMedia = () => ({ matches: false });
+globalThis.addEventListener = () => {};
+globalThis.fetch = async () => ({ ok: false });
+globalThis.requestAnimationFrame = () => 0;
+globalThis.cancelAnimationFrame = () => {};
+globalThis.localStorage = {
+  getItem: (k) => (k in store ? store[k] : null),
+  setItem: (k, v) => { store[k] = String(v); },
+};
+globalThis.document = {
+  createElement: (t) => new El(t),
+  body: new El('body'),
+  documentElement: { clientWidth: 1583, clientHeight: 883 },
+  hidden: false,
+  addEventListener: () => {},
+  querySelectorAll: (sel) =>
+    sel.includes('data-companion-toggle') ? [toggle] : [],
+};
+require(process.env.COMPANION_JS);
+const snap = () => ({
+  bodyChildren: document.body.children.length,
+  label: toggle.textContent,
+  pressed: toggle.attrs['aria-pressed'],
+  apiEnabled: window.MonkeyBotCompanion.isEnabled(),
+  stored: store['universe-companion-v1']
+    ? JSON.parse(store['universe-companion-v1']).enabled : null,
+});
+(async () => {
+  const states = [snap()];
+  for (let i = 0; i < 2; i++) {
+    toggle._handlers.click.forEach((f) => f());
+    await new Promise((r) => setTimeout(r, 20));
+    states.push(snap());
+  }
+  console.log(JSON.stringify(states));
+  process.exit(0);
+})();
+"""
+        import os
+        env = dict(os.environ, COMPANION_JS=str(COMPANION),
+                   PET_SAVED=json.dumps(saved) if saved is not None else "")
+        out = subprocess.run(
+            ["node", "-"], input=harness.encode("utf-8"),
+            capture_output=True, timeout=30, env=env)
+        self.assertEqual(out.returncode, 0,
+                         out.stderr.decode("utf-8", "replace"))
+        return json.loads(out.stdout.decode("utf-8"))
+
+    def test_legacy_install_starts_off_and_toggle_round_trips(self):
+        # Antonio's existing saved settings: pet visible, never tucked,
+        # no `enabled` field -> must come up OFF with nothing in the DOM.
+        states = self.run_dom_harness(
+            {"skin": "cyber-primate", "scale": "medium", "tucked": False,
+             "x": 400, "y": 300, "moved": True, "chatter": True})
+        self.assertEqual(states[0]["bodyChildren"], 0)   # no floating pet
+        self.assertEqual(states[0]["label"], "Companion Pet: Off")
+        self.assertEqual(states[0]["pressed"], "false")
+        self.assertFalse(states[0]["apiEnabled"])
+        # Opt in from the top-bar toggle.
+        self.assertEqual(states[1]["bodyChildren"], 1)
+        self.assertEqual(states[1]["label"], "Companion Pet: On")
+        self.assertTrue(states[1]["stored"])
+        # Turn it back off: removed from the DOM, choice persisted.
+        self.assertEqual(states[2]["bodyChildren"], 0)
+        self.assertEqual(states[2]["label"], "Companion Pet: Off")
+        self.assertFalse(states[2]["stored"])
+
+    def test_fresh_install_starts_off(self):
+        states = self.run_dom_harness(None)
+        self.assertEqual(states[0]["bodyChildren"], 0)
+        self.assertFalse(states[0]["apiEnabled"])
+
+    def test_explicit_opt_in_is_respected_on_load(self):
+        states = self.run_dom_harness({"enabled": True, "scale": "medium"})
+        self.assertEqual(states[0]["bodyChildren"], 1)
+        self.assertEqual(states[0]["label"], "Companion Pet: On")
+        self.assertEqual(states[1]["bodyChildren"], 0)  # toggle turns off
 
 
 if __name__ == "__main__":
