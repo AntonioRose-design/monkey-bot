@@ -21,6 +21,8 @@ try:
 except ImportError:  # Keep the API importable when Pillow is unavailable.
     Image = ImageChops = ImageFilter = ImageOps = ImageStat = None
 
+from .perception import hash_similarity, normalize_confidence, perceptual_dhash as _perceptual_dhash
+
 router = APIRouter(prefix="/api/vision-intelligence-v4", tags=["vision-intelligence-v4"])
 
 SCENES = (
@@ -148,11 +150,8 @@ def _clamp(value: float, lower: float = 0.0, upper: float = 1.0) -> float:
 
 
 def _confidence(region: dict[str, Any]) -> float:
-    try:
-        value = float(region.get("confidence") or 0.0)
-    except (TypeError, ValueError):
-        return 0.0
-    return _clamp(value / 100.0 if value > 1.0 else value)
+    # Calibrated 0-1 scale; NaN/inf park at 0 instead of clamping to 1.
+    return normalize_confidence(region.get("confidence"))
 
 
 def _rect(region: dict[str, Any], width: int, height: int) -> tuple[int, int, int, int]:
@@ -171,21 +170,12 @@ def _center(region: dict[str, Any]) -> tuple[float, float]:
 
 
 def perceptual_dhash(image: Image.Image) -> str:
-    gray = image.convert("L").resize((9, 8), Image.Resampling.LANCZOS)
-    pixels = list(gray.getdata())
-    bits = 0
-    for y in range(8):
-        for x in range(8):
-            bits = (bits << 1) | int(pixels[y * 9 + x] > pixels[y * 9 + x + 1])
-    return f"{bits:016x}"
+    """Delegate to the canonical Perception dHash (identical values)."""
+    return _perceptual_dhash(image)
 
 
 def _hash_similarity(left: str, right: str) -> float:
-    if not re.fullmatch(r"[0-9a-f]{16}", str(left or ""), re.I):
-        return 0.0
-    if not re.fullmatch(r"[0-9a-f]{16}", str(right or ""), re.I):
-        return 0.0
-    return 1.0 - (int(left, 16) ^ int(right, 16)).bit_count() / 64.0
+    return hash_similarity(left, right)
 
 
 def _color_signature(image: Image.Image, bins: int = 8) -> list[float]:

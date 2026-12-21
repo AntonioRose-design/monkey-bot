@@ -24,6 +24,7 @@ except ImportError:  # Keep the API importable when Pillow is unavailable.
     Image = ImageChops = ImageStat = None
 
 from .database import database_path
+from .perception import hash_similarity, perceptual_dhash as _perceptual_dhash
 
 router = APIRouter(prefix="/api/vision-intelligence-v3", tags=["vision-intelligence-v3"])
 
@@ -65,23 +66,12 @@ def _rect(region: dict[str, Any], width: int, height: int) -> tuple[int, int, in
 
 
 def perceptual_dhash(image: Image.Image) -> str:
-    """Return a stable 64-bit difference hash for an image crop."""
-    gray = image.convert("L").resize((9, 8), Image.Resampling.LANCZOS)
-    pixels = list(gray.getdata())
-    bits = 0
-    for y in range(8):
-        for x in range(8):
-            bits = (bits << 1) | int(pixels[y * 9 + x] > pixels[y * 9 + x + 1])
-    return f"{bits:016x}"
+    """Delegate to the canonical Perception dHash (identical values)."""
+    return _perceptual_dhash(image)
 
 
 def _hash_similarity(left: str, right: str) -> float:
-    if not re.fullmatch(r"[0-9a-fA-F]{16}", str(left or "")) or not re.fullmatch(
-        r"[0-9a-fA-F]{16}", str(right or "")
-    ):
-        return 0.0
-    distance = (int(left, 16) ^ int(right, 16)).bit_count()
-    return 1.0 - distance / 64.0
+    return hash_similarity(left, right)
 
 
 def _pixel_delta(left: Image.Image, right: Image.Image) -> float:

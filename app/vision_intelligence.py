@@ -22,6 +22,7 @@ except ImportError:  # Optional image-processing dependency.
     Image = None
 
 from .database import connect, database_path
+from .perception import normal_label, normalize_confidence
 
 def _tesseract_command() -> str | None:
     """Resolve the system OCR executable, including standard Linux package paths."""
@@ -102,17 +103,12 @@ _CLOSE_WORDS = re.compile(r"\b(?:back|close|close\s+x)\b", re.I)
 
 
 def _normal(value: Any) -> str:
-    return re.sub(r"\s+", " ", str(value or "").casefold()).strip()
+    return normal_label(value)
 
 
 def _confidence(value: Any) -> float:
-    try:
-        result = float(value or 0)
-    except (TypeError, ValueError):
-        return 0.0
-    if result > 1:
-        result /= 100.0
-    return max(0.0, min(1.0, result))
+    # Calibrated 0-1 scale; NaN/inf park at 0 instead of clamping to 1.
+    return normalize_confidence(value)
 
 
 def _anchor_matches(anchor: str, text: str) -> bool:

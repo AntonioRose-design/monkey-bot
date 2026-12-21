@@ -22,7 +22,11 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from .perception import SAFE_CONTROL_MIN_CONFIDENCE_PERCENT, normalize_confidence
+from .perception import (
+    SAFE_CONTROL_MIN_CONFIDENCE_PERCENT,
+    normal_label,
+    normalize_confidence,
+)
 
 # Popup classes
 ANNOUNCEMENT = "announcement"
@@ -149,7 +153,7 @@ class PopupBudget:
 
 
 def _normal(label: Any) -> str:
-    return re.sub(r"\s+", " ", str(label or "").strip().casefold())
+    return normal_label(label)
 
 
 def _text(inspection: dict) -> str:
@@ -280,6 +284,21 @@ def _visual_close_x(inspection: dict) -> dict | None:
     image = inspection.get("image")
     width = float(getattr(image, "width", 0) or inspection.get("image_width") or 0)
     height = float(getattr(image, "height", 0) or inspection.get("image_height") or 0)
+    yolo_controls = [
+        {**region, "label": "Close X"}
+        for region in inspection.get("regions") or []
+        if isinstance(region, dict)
+        and _normal(region.get("label")) == "popup_close_x"
+    ]
+    if yolo_controls:
+        probe = {**inspection, "regions": yolo_controls}
+        for control in _exact_controls(probe, {"close x"}):
+            if width <= 0 or height <= 0:
+                continue
+            cx = float(control.get("left") or 0) + float(control.get("width") or 0) / 2
+            cy = float(control.get("top") or 0) + float(control.get("height") or 0) / 2
+            if cx >= width * 0.72 and cy <= height * 0.28:
+                return {**control, "source": str(control.get("source") or "yolo11n_onnx")}
     for control in _exact_controls(inspection, {"close x", "x"}):
         if width <= 0 or height <= 0:
             continue
