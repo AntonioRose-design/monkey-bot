@@ -12,6 +12,11 @@ from typing import Any
 from .database import connect, row_to_dict, rows_to_dicts
 from .network_guard import refresh_direct_pc_states
 from .execution_logs import record_execution_log
+from .telemetry import (
+    failure_code_for, latest_run_for_task, outcome_for_failure,
+    safe_finish_routine_run, safe_prune_routine_telemetry,
+    safe_record_run_event, safe_start_routine_run,
+)
 from .event_center_suite import event_paid_surface_reason
 from .vision_intelligence_v7 import is_enabled as vision7_enabled
 from .event_phase_sync import (
@@ -198,7 +203,7 @@ def enqueue_due_tasks(current=None):
             terminal=int(task["attempt_count"])>=int(task["max_attempts"])
             db.execute("UPDATE automation_tasks SET status=?,claimed_by=NULL,claimed_at=NULL,lease_expires_at=NULL,available_at=?,last_error=?,updated_at=? WHERE id=?",
                 ("failed" if terminal else "queued",(current+timedelta(seconds=30)).isoformat(),"Agent lease expired before completion.",ts,task["id"]))
-            expired_events.append((task["instance_id"],task["routine_key"],terminal))
+            expired_events.append((task["instance_id"],task["routine_key"],terminal,task["id"]))
         fresh_after=(current-timedelta(seconds=90)).isoformat()
         profiles=db.execute("SELECT * FROM nest_routine_profiles WHERE enabled=1 ORDER BY updated_at").fetchall()
         order_cache={}
@@ -246,11 +251,28 @@ def enqueue_due_tasks(current=None):
                 (str(uuid4()),profile["nest_id"],profile["routine_key"],instance["id"],json.dumps({"source":"routine_scheduler"}),ts,ts,ts))
             queued_events.append((instance["id"],profile["routine_key"]))
             count+=1
-    for instance_id,routine_key,terminal in expired_events:
+    for instance_id,routine_key,terminal,expired_task_id in expired_events:
         label=CATALOG.get(routine_key,(routine_key,))[0]
         record_execution_log(instance_id,label,"ERROR" if terminal else "WARN",
             "Agent lease expired; task reached its attempt limit." if terminal else
             "Agent lease expired before completion; task was returned to the retry queue.")
+        # Close any still-running structured run for the expired lease;
+        # a stale executor finishing later is fenced by outcome!='running'.
+        try:
+            stale_run = latest_run_for_task(expired_task_id, only_running=True)
+            if stale_run:
+                safe_record_run_event(
+                    stale_run["run_id"], "lease_expired", step_name=routine_key,
+                    detail={"terminal": bool(terminal),
+                            "failure_code": "lease_expired"},
+                )
+                safe_finish_routine_run(
+                    stale_run["run_id"], "transient_failure",
+                    failure_class="transient", failure_code="lease_expired",
+                    error="Agent lease expired before completion.",
+                )
+        except Exception:
+            log.debug("Lease-expiry telemetry skipped", exc_info=True)
     for instance_id,routine_key in queued_events:
         label=CATALOG.get(routine_key,(routine_key,))[0]
         record_execution_log(instance_id,label,"INFO","Routine queued by the scheduler; awaiting an execution agent.")
@@ -909,6 +931,199 @@ class DirectADBExecutor:
         self._routine_machines: dict[str, Any] = {}
         self._popup_budgets: dict[str, Any] = {}
         self._popup_capture_guard: set[str] = set()
+        self._telemetry_runs: dict[str, list[dict]] = {}
+        self._telemetry_lock = threading.Lock()
+        self._last_telemetry_prune = 0.0
+
+    # -- Structured telemetry ------------------------------------------
+    # Best-effort only: safe_* wrappers swallow write failures so a
+    # telemetry problem can never break a routine.  Dual-writes alongside
+    # execution_logs; the live UI keeps reading the ring.
+
+    def _telemetry_identity(self, task: dict, instance: dict) -> dict:
+        instance_id = str(instance.get("id") or "")
+        nest_id = str(task.get("nest_id") or "") or None
+        identity: dict[str, Any] = {
+            "task_id": str(task.get("id") or "") or None,
+            "routine_key": str(task.get("routine_key") or "unknown"),
+            "instance_id": instance_id or None,
+            "nest_id": nest_id,
+            "account_id": None, "character_id": None, "character_name": None,
+            "source": None, "attempt": 1,
+        }
+        try:
+            payload = json.loads(task.get("payload_json") or "{}")
+            if isinstance(payload, dict):
+                identity["source"] = payload.get("source")
+        except (TypeError, ValueError):
+            pass
+        try:
+            identity["attempt"] = max(1, int(task.get("attempt_count") or 1))
+        except (TypeError, ValueError):
+            identity["attempt"] = 1
+        try:
+            with connect() as db:
+                if identity["task_id"]:
+                    row = db.execute(
+                        "SELECT attempt_count FROM automation_tasks WHERE id=?",
+                        (identity["task_id"],),
+                    ).fetchone()
+                    if row is not None:
+                        identity["attempt"] = max(1, int(row["attempt_count"] or 1))
+                character = None
+                if nest_id and nest_id.startswith("character:"):
+                    character = db.execute(
+                        "SELECT id,character_name FROM instance_characters WHERE id=?",
+                        (nest_id[len("character:"):],),
+                    ).fetchone()
+                if character is None and instance_id:
+                    character = db.execute(
+                        """SELECT id,character_name FROM instance_characters
+                           WHERE instance_id=? AND is_active=1
+                           ORDER BY sort_order LIMIT 1""",
+                        (instance_id,),
+                    ).fetchone()
+                if character is not None:
+                    identity["character_id"] = character["id"]
+                    identity["character_name"] = character["character_name"]
+                account = None
+                if nest_id and not nest_id.startswith(("character:", "instance:")):
+                    account = db.execute(
+                        "SELECT id FROM accounts WHERE id=? OR account_reference=? LIMIT 1",
+                        (nest_id, nest_id),
+                    ).fetchone()
+                if account is None and instance_id:
+                    account = db.execute(
+                        """SELECT account_id AS id FROM assignments
+                           WHERE instance_id=? AND released_at IS NULL LIMIT 1""",
+                        (instance_id,),
+                    ).fetchone()
+                if account is not None:
+                    identity["account_id"] = account["id"]
+        except Exception:
+            log.debug("Telemetry identity lookup skipped", exc_info=True)
+        return identity
+
+    def _begin_telemetry_run(self, task: dict, instance: dict) -> dict:
+        # Tolerate executors constructed without __init__ (tests/fakes).
+        if not hasattr(self, "_telemetry_runs"):
+            self._telemetry_runs = {}
+            self._telemetry_lock = threading.Lock()
+            self._last_telemetry_prune = 0.0
+        if not hasattr(self, "_clock"):
+            self._clock = time.monotonic
+        instance_id = str(instance.get("id") or "")
+        identity = self._telemetry_identity(task, instance)
+        # Opportunistic retention prune, throttled; never blocks a routine.
+        try:
+            now_mono = self._clock()
+            if now_mono - self._last_telemetry_prune > 6 * 3600:
+                self._last_telemetry_prune = now_mono
+                safe_prune_routine_telemetry()
+        except Exception:
+            pass
+        run_id = safe_start_routine_run(**identity)
+        context = {
+            "run_id": run_id, "instance_id": instance_id,
+            "routine_key": identity["routine_key"],
+            "started_monotonic": self._clock(),
+            "popup_count": 0, "dismissal_count": 0,
+            "parked_popup_keys": set(),
+        }
+        with self._telemetry_lock:
+            self._telemetry_runs.setdefault(instance_id, []).append(context)
+        safe_record_run_event(
+            run_id, "run_started", step_name=identity["routine_key"],
+            detail={"source": identity.get("source"),
+                    "attempt": identity.get("attempt"),
+                    "task_id": identity.get("task_id")},
+        )
+        return context
+
+    def _active_telemetry_context(self, instance_id: str) -> dict | None:
+        runs = getattr(self, "_telemetry_runs", None)
+        lock = getattr(self, "_telemetry_lock", None)
+        if runs is None or lock is None:
+            return None
+        with lock:
+            stack = runs.get(str(instance_id)) or []
+            return stack[-1] if stack else None
+
+    def _record_telemetry_event(self, instance_id: str, event_type: str, **kwargs):
+        context = self._active_telemetry_context(instance_id)
+        if context is None:
+            return None
+        return safe_record_run_event(context.get("run_id"), event_type, **kwargs)
+
+    def _record_popup_telemetry(
+        self, instance_id: str, *, popup_class: str, action: str,
+        success: bool, control_label: str = "", scene_before: str = "",
+        scene_after: str = "", reason: str = "", dedupe_key: str = "",
+    ) -> None:
+        context = self._active_telemetry_context(instance_id)
+        if context is None:
+            return
+        if dedupe_key:
+            if dedupe_key in context["parked_popup_keys"]:
+                return
+            context["parked_popup_keys"].add(dedupe_key)
+        context["popup_count"] += 1
+        if success:
+            context["dismissal_count"] += 1
+        safe_record_run_event(
+            context.get("run_id"), "popup", step_name=popup_class,
+            scene_before=scene_before or None, scene_after=scene_after or None,
+            detail={"action": action, "success": bool(success),
+                    "control": control_label or None,
+                    "reason": reason or None},
+        )
+
+    def _machine_telemetry_event(self, instance_id: str, event_type: str, **kwargs):
+        """Route flyer state-machine events into the active run."""
+        if event_type == "popup":
+            detail = kwargs.get("detail") or {}
+            self._record_popup_telemetry(
+                instance_id, popup_class=str(kwargs.get("step_name") or "unknown_modal"),
+                action=str(detail.get("action") or "park"),
+                success=bool(detail.get("success")),
+                control_label=str(detail.get("control") or ""),
+                reason=str(detail.get("reason") or ""),
+            )
+            return None
+        return self._record_telemetry_event(instance_id, event_type, **kwargs)
+
+    def _finish_telemetry_run(self, context: dict, outcome: str, **kwargs) -> None:
+        instance_id = str(context.get("instance_id") or "")
+        clock = getattr(self, "_clock", time.monotonic)
+        lock = getattr(self, "_telemetry_lock", None)
+        runs = getattr(self, "_telemetry_runs", {})
+        if lock is None:
+            stack = runs.get(instance_id) or []
+            if context in stack:
+                stack.remove(context)
+        else:
+            with lock:
+                stack = runs.get(instance_id) or []
+                if context in stack:
+                    stack.remove(context)
+                if not stack:
+                    runs.pop(instance_id, None)
+        duration_ms = max(
+            0, int((clock() - context.get("started_monotonic", clock())) * 1000)
+        )
+        safe_record_run_event(
+            context.get("run_id"), "run_finished",
+            step_name=context.get("routine_key"), duration_ms=duration_ms,
+            detail={"outcome": outcome,
+                    "failure_code": kwargs.get("failure_code"),
+                    "popup_count": context.get("popup_count", 0),
+                    "dismissal_count": context.get("dismissal_count", 0)},
+        )
+        safe_finish_routine_run(
+            context.get("run_id"), outcome, duration_ms=duration_ms,
+            popup_count=context.get("popup_count", 0),
+            dismissal_count=context.get("dismissal_count", 0), **kwargs,
+        )
 
     @staticmethod
     def _quiet_flags() -> int:
@@ -1666,16 +1881,26 @@ class DirectADBExecutor:
         predicate, *, timeout: float = 8.0, stop_event=None,
         fast: bool = False, description: str = "condition",
     ):
-        from .wait_for_condition import wait_for_condition
+        from .wait_for_condition import WaitTimeoutError, wait_for_condition
         capture = (
             (lambda: self._capture_fast_inspection(instance_id, adb_path, adb_serial))
             if fast else
             (lambda: self._capture_inspection(instance_id, adb_path, adb_serial))
         )
-        return wait_for_condition(
-            capture, predicate, timeout=timeout, stop_event=stop_event,
-            clock=self._clock, sleep=self._sleep, description=description,
-        )
+        try:
+            return wait_for_condition(
+                capture, predicate, timeout=timeout, stop_event=stop_event,
+                clock=self._clock, sleep=self._sleep, description=description,
+            )
+        except WaitTimeoutError as exc:
+            self._record_telemetry_event(
+                instance_id, "wait_timeout", step_name=description,
+                scene_after=exc.last_scene or None,
+                duration_ms=int(float(timeout) * 1000),
+                detail={"polls": exc.polls, "timeout_seconds": float(timeout),
+                        "failure_code": "wait_timeout"},
+            )
+            raise
 
     def _wait_post_tap(
         self, instance_id: str, adb_path: str, adb_serial: str, *,
@@ -1763,6 +1988,14 @@ class DirectADBExecutor:
                 "popup_class": classify_popup(inspection),
                 "reason": "auto_dismiss_popups_and_reconnect is disabled",
             }
+            self._record_popup_telemetry(
+                instance_id, popup_class=classify_popup(inspection),
+                action="park", success=False,
+                scene_before=_inspection_scene(inspection),
+                scene_after=_inspection_scene(inspection),
+                reason="auto-dismiss is disabled in execution rules",
+                dedupe_key=f"disabled:{classify_popup(inspection)}:{inspection_fingerprint(inspection)}",
+            )
             if raise_on_park:
                 raise PopupBlockedError(
                     classify_popup(inspection),
@@ -1796,6 +2029,13 @@ class DirectADBExecutor:
                         "failure_class": "transient",
                     }
                     current["popup_events"] = events
+                    self._record_popup_telemetry(
+                        instance_id, popup_class=decision.popup_class,
+                        action="park", success=False,
+                        scene_before=scene_before, scene_after=scene_before,
+                        reason="parked at capture hook; explicit interception required",
+                        dedupe_key=f"capture-park:{decision.popup_class}:{inspection_fingerprint(current)}",
+                    )
                     return current
                 if decision.action == WAIT:
                     # Reconnect/loading: wait and recapture within a
@@ -1820,6 +2060,12 @@ class DirectADBExecutor:
                                 success=True, routine_key=routine_key,
                                 scene_before=scene_before,
                                 scene_after=_inspection_scene(current)))
+                        self._record_popup_telemetry(
+                            instance_id, popup_class=popup_class,
+                            action="wait", success=True,
+                            scene_before=scene_before,
+                            scene_after=_inspection_scene(current),
+                        )
                         continue
                     if decision.action == WAIT:
                         decision.action = PARK
@@ -1839,6 +2085,13 @@ class DirectADBExecutor:
                             scene_before=scene_before,
                             scene_after=scene_before)
                         + f" reason={decision.reason}")
+                    self._record_popup_telemetry(
+                        instance_id, popup_class=decision.popup_class,
+                        action="park", success=False,
+                        control_label=decision.control_label,
+                        scene_before=scene_before, scene_after=scene_before,
+                        reason=decision.reason,
+                    )
                     if raise_on_park:
                         raise PopupBlockedError(decision.popup_class,
                                                 decision.reason)
@@ -1864,6 +2117,12 @@ class DirectADBExecutor:
                         "failure_class": "transient",
                     }
                     current["popup_events"] = events
+                    self._record_popup_telemetry(
+                        instance_id, popup_class=decision.popup_class,
+                        action="park", success=False, control_label=label,
+                        scene_before=scene_before, scene_after=scene_before,
+                        reason=f"Resource Guardian withheld dismissal: {guardian.get('reason')}",
+                    )
                     if raise_on_park:
                         raise PopupBlockedError(
                             decision.popup_class,
@@ -1884,6 +2143,13 @@ class DirectADBExecutor:
                             "reason": "Android Back keyevent failed",
                             "failure_class": "transient",
                         }
+                        self._record_popup_telemetry(
+                            instance_id, popup_class=decision.popup_class,
+                            action="park", success=False,
+                            control_label="Android Back",
+                            scene_before=scene_before, scene_after=scene_before,
+                            reason="Android Back keyevent failed",
+                        )
                         if raise_on_park:
                             raise PopupBlockedError(decision.popup_class,
                                                     "Android Back keyevent failed")
@@ -1911,6 +2177,12 @@ class DirectADBExecutor:
                                 "reason": "dismissal tap point failed safety geometry",
                                 "failure_class": "transient",
                             }
+                            self._record_popup_telemetry(
+                                instance_id, popup_class=decision.popup_class,
+                                action="park", success=False, control_label=label,
+                                scene_before=scene_before, scene_after=scene_before,
+                                reason="dismissal tap point failed safety geometry",
+                            )
                             if raise_on_park:
                                 raise PopupBlockedError(
                                     decision.popup_class,
@@ -1945,6 +2217,15 @@ class DirectADBExecutor:
                         routine_key=routine_key,
                         scene_before=scene_before,
                         scene_after=_inspection_scene(after)))
+                self._record_popup_telemetry(
+                    instance_id, popup_class=decision.popup_class,
+                    action=decision.action, success=after_class == NONE,
+                    control_label=label, scene_before=scene_before,
+                    scene_after=_inspection_scene(after),
+                    reason="" if after_class == NONE else (
+                        "dismissal produced no fingerprint progress"
+                        if not progressed else "stacked popup remains"),
+                )
                 after["popup_events"] = events
                 if after_class == NONE:
                     after["_popup_intercepted"] = True
@@ -2439,6 +2720,7 @@ class DirectADBExecutor:
         except (TypeError, ValueError):
             pass
         region["_vision_v4_match"] = method_choice
+        tap_started = self._clock()
         self.vision_intelligence_v3.arm_watchdog(instance_id)
         self._tap(adb_path, adb_serial, x, y)
         safe_x_pct = x / max(1, image.width)
@@ -2556,6 +2838,14 @@ class DirectADBExecutor:
                     f"Unexpected scene after {region_label}: expected {expected_v4_scene}, "
                     f"observed {after_v4.get('scene')}; Traceback to Nest was attempted.",
                 )
+            self._record_telemetry_event(
+                instance_id, "verified_tap", step_name=region_label,
+                scene_before=source_scene, scene_after=actual_v4_scene,
+                duration_ms=max(0, int((self._clock() - tap_started) * 1000)),
+                detail={"success": False, "expected_scene": expected_v4_scene,
+                        "failure_code": "unverified_transition",
+                        "routine_label": routine_label},
+            )
             self.vision_intelligence_v3.disarm_watchdog(instance_id)
             raise RuntimeError(
                 f"Vision Intelligence 4.0: unexpected destination scene after {region_label}; "
@@ -2658,6 +2948,16 @@ class DirectADBExecutor:
                             SCENE_NODE.get(source_scene, "unknown"), retry_region,
                             str(method_choice.get("method") or "OCR"), False,
                         )
+                        self._record_telemetry_event(
+                            instance_id, "verified_tap", step_name=region_label,
+                            scene_before=source_scene,
+                            scene_after=str(retried_v4.get("scene") or "unknown"),
+                            duration_ms=max(0, int((self._clock() - tap_started) * 1000)),
+                            detail={"success": False, "retry": True,
+                                    "expected_scene": expected_v4_scene,
+                                    "failure_code": "unverified_transition",
+                                    "routine_label": routine_label},
+                        )
                         self.vision_intelligence_v3.disarm_watchdog(instance_id)
                         raise RuntimeError(
                             f"Vision Intelligence 4.0: retry landed on unexpected scene "
@@ -2673,6 +2973,16 @@ class DirectADBExecutor:
                     )
                     after = retried
                     if not changed:
+                        self._record_telemetry_event(
+                            instance_id, "verified_tap", step_name=region_label,
+                            scene_before=source_scene,
+                            scene_after=_inspection_scene(after),
+                            duration_ms=max(0, int((self._clock() - tap_started) * 1000)),
+                            detail={"success": False, "retry": True,
+                                    "expected_scene": expected_v4_scene,
+                                    "failure_code": "unverified_transition",
+                                    "routine_label": routine_label},
+                        )
                         self.vision_intelligence_v3.disarm_watchdog(instance_id)
                         raise RuntimeError(
                             f"Vision Intelligence 3.0: {region_label} remained unchanged after one guarded retry; "
@@ -2746,6 +3056,16 @@ class DirectADBExecutor:
                         verified=True)
         except Exception as exc:
             log.debug("Verified anchor learning skipped for %s: %s", region_label, str(exc)[:160])
+        self._record_telemetry_event(
+            instance_id, "verified_tap", step_name=region_label,
+            scene_before=source_scene, scene_after=_inspection_scene(after),
+            duration_ms=max(0, int((self._clock() - tap_started) * 1000)),
+            detail={"success": True, "expected_scene": expected_v4_scene,
+                    "matched": bool(v4_transition.get("matched")),
+                    "changed": bool(changed),
+                    "method": method_choice.get("method"),
+                    "routine_label": routine_label},
+        )
         return after
 
     @staticmethod
@@ -6822,6 +7142,47 @@ class DirectADBExecutor:
         return {"executor": "deep_tally_state_machine", **result}
 
     def execute(self, task: dict, instance: dict, options: dict, stop_event: threading.Event | None = None, rules: dict | None = None) -> dict:
+        """Execute one routine with structured run telemetry around it.
+
+        Covers every entry path -- main loop, Run-Now, and the unwrapped
+        Deep Tally / Daily Login flows -- because they all funnel here.
+        Telemetry is best-effort and never alters routine behavior.
+        """
+        context = self._begin_telemetry_run(task, instance)
+        try:
+            result = self._execute_inner(task, instance, options, stop_event, rules)
+        except Exception as exc:
+            failure_class = classify_failure(str(exc))
+            self._finish_telemetry_run(
+                context, outcome_for_failure(str(exc), failure_class),
+                failure_class=failure_class,
+                failure_code=failure_code_for(str(exc), failure_class),
+                error=str(exc),
+            )
+            raise
+        if isinstance(result, dict) and result.get("success") is False:
+            error = str(result.get("reason") or "Routine reported failure without a reason.")
+            failure_class = classify_failure(error)
+            code = failure_code_for(error, failure_class)
+            self._finish_telemetry_run(
+                context, outcome_for_failure(error, failure_class),
+                failure_class=failure_class,
+                failure_code=code if code != "unknown" else "routine_reported_failure",
+                error=error,
+                metadata={"executor": result.get("executor")},
+            )
+        else:
+            metadata = {}
+            if isinstance(result, dict):
+                metadata = {
+                    "executor": result.get("executor"),
+                    "verified": result.get("verified"),
+                    "tap_count": result.get("tap_count"),
+                }
+            self._finish_telemetry_run(context, "success", metadata=metadata)
+        return result
+
+    def _execute_inner(self, task: dict, instance: dict, options: dict, stop_event: threading.Event | None = None, rules: dict | None = None) -> dict:
         """Run every live routine through the shared guarded state-machine lifecycle."""
         instance_id = str(instance["id"])
         routine_key = str(task["routine_key"])
@@ -6878,6 +7239,10 @@ class DirectADBExecutor:
                 press_back=in_game_back, scene_key="nest_hud",
                 stop_event=stop_event,
                 failure_dir=Path(__file__).resolve().parents[1] / "logs" / "failures",
+            )
+            machine.event_callback = (
+                lambda event_type, **kwargs: self._machine_telemetry_event(
+                    instance_id, event_type, **kwargs)
             )
             machine.log(f"Runtime state machine attached to instance {instance_id}.")
             self._routine_machines[instance_id] = machine
@@ -7355,6 +7720,7 @@ def _block_direct_task(task_id: str, error: str, apply_cooldown: bool = True,
     now = datetime.now(timezone.utc)
     ts = now.isoformat()
     failure_class = failure_class or classify_failure(error)
+    retry_scheduled = None
     with connect() as db:
         task = db.execute(
             """SELECT nest_id,routine_key,instance_id,attempt_count,max_attempts,
@@ -7387,6 +7753,11 @@ def _block_direct_task(task_id: str, error: str, apply_cooldown: bool = True,
                 task_id, task["routine_key"], attempt, max_attempts, backoff,
                 str(error)[:300])
             status, cooldown_until = "queued", available_at
+            retry_scheduled = {
+                "attempt": attempt, "max_attempts": max_attempts,
+                "backoff_minutes": backoff, "available_at": available_at,
+                "routine_key": task["routine_key"],
+            }
             message = (f"Transient failure (attempt {attempt}/{max_attempts}); "
                        f"retry scheduled in {backoff} min: {str(error)[:700]}")
         else:
@@ -7424,6 +7795,18 @@ def _block_direct_task(task_id: str, error: str, apply_cooldown: bool = True,
                   updated_at=excluded.updated_at""",
                 (task["instance_id"],task["routine_key"],task["nest_id"],status,message,
                  prior["started_at"] if prior and prior["started_at"] else ts,ts,cooldown_until,ts))
+    if retry_scheduled:
+        try:
+            run = latest_run_for_task(task_id)
+            if run:
+                safe_record_run_event(
+                    run["run_id"], "retry_scheduled",
+                    step_name=retry_scheduled["routine_key"],
+                    detail={**retry_scheduled,
+                            "failure_code": failure_code_for(error, failure_class)},
+                )
+        except Exception:
+            log.debug("Retry-scheduled telemetry skipped", exc_info=True)
     return True
 
 

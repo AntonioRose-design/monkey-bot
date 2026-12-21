@@ -35,6 +35,7 @@ from . import monkey_emulator_manager
 from .process_utils import run_hidden
 from .network_guard import refresh_direct_pc_states
 from .execution_logs import record_execution_log, get_execution_logs
+from .telemetry import recent_routine_runs, routine_stats
 from .auto_harvester import AutoHarvester
 from .rotation_scheduler import rotation_scheduler
 from .self_healing_repair import read_self_heal_audit, repair_adb_target
@@ -794,6 +795,36 @@ def ai_diagnostic_bundle(instance_id: str | None = None, limit: int = 100):
         "events": events,
         "failure_artifacts": failures,
         "failure_directory": str(failure_dir),
+    }
+
+
+@app.get("/api/telemetry/routines")
+def telemetry_routine_stats(routine_key: str | None = None,
+                            instance_id: str | None = None,
+                            account_id: str | None = None,
+                            character_id: str | None = None):
+    """Per-routine structured telemetry: success rates, durations,
+    failure-code breakdown, popup survival, Dev Verified eligibility."""
+    return {
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "filters": {"routine_key": routine_key, "instance_id": instance_id,
+                    "account_id": account_id, "character_id": character_id},
+        "routines": routine_stats(
+            routine_key=routine_key, instance_id=instance_id,
+            account_id=account_id, character_id=character_id),
+    }
+
+
+@app.get("/api/telemetry/runs")
+def telemetry_recent_runs(limit: int = 50, routine_key: str | None = None,
+                          instance_id: str | None = None,
+                          include_events: bool = False):
+    """Newest structured routine runs, optionally with step events."""
+    return {
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "runs": recent_routine_runs(
+            limit=limit, routine_key=routine_key, instance_id=instance_id,
+            include_events=include_events),
     }
 
 
