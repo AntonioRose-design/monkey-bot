@@ -22,6 +22,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from .perception import SAFE_CONTROL_MIN_CONFIDENCE_PERCENT, normalize_confidence
+
 # Popup classes
 ANNOUNCEMENT = "announcement"
 REWARD = "reward"
@@ -41,7 +43,8 @@ WAIT = "wait"            # reconnect: wait and recapture within deadline
 PARK = "park"            # transient-block; do not tap anything
 NO_POPUP = "none"
 
-MIN_CONTROL_CONFIDENCE = 80.0
+# Single calibrated floor from app.perception (0.80), in legacy percent.
+MIN_CONTROL_CONFIDENCE = SAFE_CONTROL_MIN_CONFIDENCE_PERCENT
 MAX_DISMISSALS_PER_RUN = 3
 
 _FORBIDDEN_LABEL = re.compile(
@@ -237,13 +240,9 @@ def _exact_controls(
             continue
         if _FORBIDDEN_LABEL.search(label):
             continue
-        try:
-            confidence = float(region.get("confidence") or 0)
-        except (TypeError, ValueError):
-            confidence = 0.0
-        # Vision candidates sometimes carry 0..1 confidence.
-        if 0 < confidence <= 1.0:
-            confidence *= 100.0
+        # Calibrated 0-1 scale (app.perception); legacy percent form kept
+        # in _popup_confidence for existing consumers/logs.
+        confidence = normalize_confidence(region.get("confidence")) * 100.0
         if confidence < min_confidence:
             continue
         try:

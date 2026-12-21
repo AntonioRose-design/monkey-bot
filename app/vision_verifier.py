@@ -453,12 +453,19 @@ def ocr_target_candidates(
 
 
 def safe_popup_dismissal_candidate(regions: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """Return only exact, high-confidence harmless dismissal controls."""
+    """Return only exact, high-confidence harmless dismissal controls.
+
+    Confidence uses the single calibrated scale from app.perception
+    (safe-control floor 0.80); legacy percent and unit confidences are
+    both accepted via normalize_confidence.
+    """
+    from .perception import SAFE_CONTROL_MIN_CONFIDENCE, normalize_confidence
+
     candidates = [r for r in (regions or [])
                   if str(r.get("label") or "").strip().casefold() in _SAFE_POPUPS
-                  and float(r.get("confidence") or 0) >= 80
+                  and normalize_confidence(r.get("confidence")) >= SAFE_CONTROL_MIN_CONFIDENCE
                   and not any(word in str(r.get("context") or "").casefold() for word in _FORBIDDEN)]
-    return max(candidates, key=lambda r: float(r.get("confidence") or 0), default=None)
+    return max(candidates, key=lambda r: normalize_confidence(r.get("confidence")), default=None)
 
 
 def verify_action_transition(before: dict[str, Any], after: dict[str, Any],
@@ -528,6 +535,7 @@ def _live_safe_routine_audit(instance_id: str, routine_key: str) -> dict[str, An
                 raise RuntimeError(f"Live routine audit refused the current {scene} screen.")
             if (before.get("vision_intelligence") or {}).get("blocked"):
                 raise RuntimeError("Vision safety classified the pre-tap frame as blocked.")
+            from .ui_brain import _ocr_scan
             regions, _screen_text, _status = _ocr_scan(image)
             if routine_key != "daily_login_rewards" and any(re.search(r"\b(?:purchase|buy|diamond|confirm|spend|top[ -]?up|payment)\b",
                              str(region.get("label") or ""), re.I) for region in regions):

@@ -1,0 +1,77 @@
+{
+  "version": 1,
+  "description": "Synthetic golden screens: inspection fixtures with expected perception/popup decisions. Add real captures as new cases (see README.md).",
+  "cases": [
+    {
+      "name": "announcement_close",
+      "inspection": {
+        "text": "Announcement New event started",
+        "vision_intelligence_v4": {"scene": "modal_dialog", "confidence": 0.82},
+        "regions": [
+          {"label": "Announcement", "left": 300, "top": 120, "width": 360, "height": 60, "confidence": 95},
+          {"label": "Close", "left": 430, "top": 420, "width": 100, "height": 48, "confidence": 92}
+        ]
+      },
+      "expected": {"scene": "modal_dialog", "popup_class": "announcement", "popup_action": "dismiss", "safe_control": "Close"}
+    },
+    {
+      "name": "offer_never_taps_labeled_button",
+      "inspection": {
+        "text": "Exclusive pack Buy now $4.99",
+        "vision_intelligence_v4": {"scene": "monetization_overlay", "confidence": 0.96},
+        "regions": [
+          {"label": "Buy now", "left": 380, "top": 400, "width": 200, "height": 60, "confidence": 98},
+          {"label": "Close", "left": 430, "top": 480, "width": 100, "height": 48, "confidence": 95}
+        ],
+        "image_width": 960,
+        "image_height": 540
+      },
+      "expected": {"scene": "monetization_overlay", "popup_class": "offer_monetization", "popup_action": "back_key", "safe_control": null}
+    },
+    {
+      "name": "reward_tap_to_continue",
+      "inspection": {
+        "text": "Congratulations Tap to Continue",
+        "vision_intelligence_v4": {"scene": "modal_dialog", "confidence": 0.88},
+        "regions": [
+          {"label": "Tap to Continue", "left": 330, "top": 450, "width": 300, "height": 50, "confidence": 90}
+        ]
+      },
+      "expected": {"scene": "modal_dialog", "popup_class": "reward", "popup_action": "dismiss", "safe_control": "Tap to Continue"}
+    },
+    {
+      "name": "low_confidence_close_parks",
+      "inspection": {
+        "text": "Announcement",
+        "vision_intelligence_v4": {"scene": "modal_dialog", "confidence": 0.82},
+        "regions": [
+          {"label": "Close", "left": 430, "top": 420, "width": 100, "height": 48, "confidence": 55}
+        ]
+      },
+      "expected": {"scene": "modal_dialog", "popup_class": "announcement", "popup_action": "park", "safe_control": null}
+    },
+    {
+      "name": "nest_hud_no_popup",
+      "inspection": {
+        "text": "Queen Quests Bag Mail Alliance",
+        "vision_intelligence_v4": {"scene": "nest_overview", "confidence": 0.93},
+        "regions": [
+          {"label": "Mail", "left": 700, "top": 480, "width": 80, "height": 40, "confidence": 94},
+          {"label": "Alliance", "left": 800, "top": 480, "width": 100, "height": 40, "confidence": 93}
+        ]
+      },
+      "expected": {"scene": "nest_overview", "popup_class": "none", "popup_action": "none", "safe_control": null}
+    },
+    {
+      "name": "unknown_modal_parks_or_back",
+      "inspection": {
+        "text": "Something unfamiliar",
+        "vision_intelligence_v4": {"scene": "modal_dialog", "confidence": 0.6},
+        "regions": [
+          {"label": "OK", "left": 430, "top": 420, "width": 100, "height": 48, "confidence": 97}
+        ]
+      },
+      "expected": {"scene": "modal_dialog", "popup_class": "unknown_modal", "popup_action": "back_key", "safe_control": null}
+    }
+  ]
+}

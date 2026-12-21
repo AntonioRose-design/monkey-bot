@@ -64,6 +64,7 @@ Lenient config in `pyproject.toml` (`ignore_missing_imports`,
 - `app/telemetry.py`
 - `app/routine_deadlines.py`
 - `app/queue_health.py`
+- `app/perception.py`
 
 Add a module to the workflow list when it gains annotations. Do not add
 `# type: ignore` to make a real error pass — fix the type.

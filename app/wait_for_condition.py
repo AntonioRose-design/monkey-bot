@@ -18,6 +18,8 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable
 
+from .perception import scene_of_inspection
+
 DEFAULT_TIMEOUT_SECONDS = 8.0
 DEFAULT_INITIAL_INTERVAL_SECONDS = 0.20
 DEFAULT_MAX_INTERVAL_SECONDS = 0.50
@@ -57,12 +59,7 @@ class WaitResult:
 
 
 def _scene_of(inspection: Any) -> str:
-    if isinstance(inspection, dict):
-        scene = str((inspection.get("vision_intelligence_v4") or {}).get("scene") or "")
-        if scene:
-            return scene
-        return str(inspection.get("scene") or inspection.get("screen_state") or "")
-    return ""
+    return scene_of_inspection(inspection)
 
 
 def wait_for_condition(

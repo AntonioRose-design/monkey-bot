@@ -878,7 +878,9 @@ class VisionIntelligenceV4:
             label = _normal(region.get("label"))
             if label not in {_normal(item) for item in SAFE_DISMISS_LABELS}:
                 continue
-            if _confidence(region) < 0.70:
+            # General verify floor from the single calibrated scale.
+            from .perception import VERIFY_CONFIDENCE
+            if _confidence(region) < VERIFY_CONFIDENCE:
                 continue
             safety = safe_tap_point(
                 region, image_width, image_height, regions,
