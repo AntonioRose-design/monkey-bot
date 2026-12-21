@@ -108,17 +108,44 @@ class BaseRoutineStateMachine:
         return bool(predicate())
 
     def dismiss_reward_popup(self):
+        """Dismiss a reward popup via the global popup policy only.
+
+        Exact Close / Tap-to-continue labels at >=80 confidence; the old
+        substring match (including "ok" anywhere in a label) is gone.
+        The dismissal is verified by recapture: the popup class must be
+        gone afterwards.  Returns False when no safe dismissal exists --
+        the caller then fails closed / parks transient, never guesses.
+        """
+        from ..popup_interrupter import classify_popup, decide_popup
         regions=self.inspect_callback() if self.inspect_callback else []
-        for region in regions or []:
-            label=str(region.get("label") or region.get("text") or "").casefold()
-            if any(t in label for t in ("close","tap to continue","ok")) and not any(t in label for t in ("buy","purchase","confirm")):
-                try:
-                    frame=self.last_frame or self._frame()
-                    x=float(region.get("x_norm",(float(region.get("left",0))+float(region.get("width",0))/2)/frame.width))
-                    y=float(region.get("y_norm",(float(region.get("top",0))+float(region.get("height",0))/2)/frame.height))
-                    self.tap_normalized(x,y,label); return True
-                except (TypeError,ValueError,ZeroDivisionError): continue
-        return False
+        frame=self.last_frame
+        inspection={"text":" ".join(str(r.get("label") or r.get("text") or "") for r in regions or []),
+                    "regions":regions or [],"image":frame,
+                    "scene":"modal_dialog"}
+        if classify_popup(inspection)=="none":
+            return False
+        decision=decide_popup(inspection)
+        if decision.action!="dismiss" or decision.control is None:
+            self.log(f"popup parked: class={decision.popup_class} reason={decision.reason}")
+            return False
+        control=decision.control
+        try:
+            frame=frame or self._frame()
+            x=float(control.get("x_norm",(float(control.get("left",0))+float(control.get("width",0))/2)/frame.width))
+            y=float(control.get("y_norm",(float(control.get("top",0))+float(control.get("height",0))/2)/frame.height))
+        except (TypeError,ValueError,ZeroDivisionError):
+            return False
+        self.tap_normalized(x,y,decision.control_label)
+        self.log(f"popup dismissed: class={decision.popup_class} control={decision.control_label}")
+        # Verify by recapture when an inspect path exists.
+        try:
+            after_frame=self._frame()
+            after_regions=self.inspect_callback() if self.inspect_callback else []
+            after={"text":" ".join(str(r.get("label") or r.get("text") or "") for r in after_regions or []),
+                   "regions":after_regions or [],"image":after_frame,"scene":"unknown"}
+            return classify_popup(after)=="none"
+        except Exception:
+            return False
 
     def _suppress_static_menu_freeze(self):
         if self.freeze_reset:self.freeze_reset()
