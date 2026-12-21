@@ -62,8 +62,14 @@ def classify_nest_hud_fast(image: Image.Image, regions: list[dict] | None = None
     height = max(1, image.height)
     labels = set()
     combined = " ".join(str(region.get("label") or region.get("text") or "") for region in regions or []).casefold()
-    if re.search(r"entrance|commander|power|profile|popup|modal|dialog|gift center|resource and speed", combined):
+    if re.search(r"popup|modal|dialog|gift center|resource and speed", combined):
         return None
+    # "Entrance" (often clipped to "Entra..."), Commander, Power and Profile
+    # are elements of the nest HUD itself (launcher badge, avatar, power
+    # readout), not proof of an overlay screen. They only disqualify the
+    # frame when the bottom-nav anchors those overlay screens lack are also
+    # absent (checked below, once anchors are counted).
+    hud_element_visible = bool(re.search(r"\bentra\w*|commander|power|profile", combined))
     if any(str(region.get("label") or "").strip().casefold() == "bag"
            and float(region.get("top", 0)) / height < 0.20 for region in regions or []):
         return None
@@ -84,6 +90,10 @@ def classify_nest_hud_fast(image: Image.Image, regions: list[dict] | None = None
     if len(labels) >= 2:
         return {"screen_state": "nest_hud", "screen_confidence": 0.95,
                 "reason": "fast_bottom_bar_anchors", "matched_anchors": sorted(labels)}
+    if hud_element_visible:
+        # Entrance/Commander/Power without bottom-nav anchors is an overlay
+        # screen (or unverifiable); do not let the Ladybug template promote it.
+        return None
     try:
         from .template_matcher import match_template_multiscale
         hit = match_template_multiscale(image, "nest_hud_ladybug", search_region_norm=(0.78, 0.08, 0.99, 0.27), threshold=0.72)

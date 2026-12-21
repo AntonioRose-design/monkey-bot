@@ -568,8 +568,12 @@ def detect_close_x(image: Image.Image) -> list[dict[str, Any]]:
     found: list[dict[str, Any]] = []
     for zone_left, zone_top, zone_right, zone_bottom in zones:
         # Coarse center sampling bounds CPU cost even on high-resolution frames.
-        for cy in range(max(zone_top + 5, 5), max(zone_top + 5, zone_bottom - 5), 2):
-            for cx in range(max(zone_left + 5, 5), max(zone_left + 5, zone_right - 5), 2):
+        # Sampling margin must cover the largest probe radius (8); a 5px
+        # margin let cx/cy +/- radius step outside the image (IndexError)
+        # for centers near a zone edge that touches the frame border.
+        margin = 8
+        for cy in range(max(zone_top + margin, margin), max(zone_top + margin, zone_bottom - margin), 2):
+            for cx in range(max(zone_left + margin, margin), max(zone_left + margin, zone_right - margin), 2):
                 if pixels[cx, cy] < 190:
                     continue
                 match_radius = None

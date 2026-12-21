@@ -6,6 +6,18 @@ import time
 from typing import Any, Callable
 
 RESOURCE_ITEMS = ("Food", "Leaf", "Water", "Fungus", "Stamina", "AP")
+# Bottom-navigation labels on the nest HUD. Their simultaneous presence is
+# what distinguishes the nest (where "Entrance" is merely a top-right
+# launcher badge, clipped by OCR to "Entra...") from the Entrance screen
+# itself, and a missed Bag tap (still on the nest) from the Bag screen
+# (whose "Bag" is a top header and which has no bottom nav).
+BOTTOM_NAV_LABELS = ("queen", "quests", "quest", "bag", "mail", "alliance")
+# Overlays that must never be mistaken for the nest HUD. Entrance,
+# Commander, Power and Profile are deliberately absent: they are nest-HUD
+# elements themselves (launcher badge, avatar, power readout), handled by
+# the bottom-anchor rule instead of a blanket text veto.
+_NEST_BLOCKERS = r"modal|popup|dialog|gift center|resource and speed"
+_ENTRANCE_RE = re.compile(r"\bentra\w*", re.I)
 SPEED_ITEMS = (
     "Generic Speed ↑", "Building Speed ↑", "Research Speed ↑",
     "Training Speed ↑", "Heal Speed ↑",
@@ -96,22 +108,135 @@ class DeepTallyStateMachine:
             raise RuntimeError("Deep Tally Scan stopped by operator.")
         return self.capture()
 
+    @staticmethod
+    def _dims(frame: dict) -> tuple[float, float] | None:
+        image = frame.get("image")
+        try:
+            width, height = float(image.width), float(image.height)
+        except (AttributeError, TypeError, ValueError):
+            return None
+        return (width, height) if width > 0 and height > 0 else None
+
+    @classmethod
+    def _region_centers(cls, frame: dict) -> list[tuple[str, float, float]]:
+        """(normalized label, center_x, center_y) for usable OCR regions."""
+        dims = cls._dims(frame)
+        if dims is None:
+            return []
+        width, height = dims
+        centers = []
+        for region in frame.get("regions", []) or []:
+            if not isinstance(region, dict):
+                continue
+            label = re.sub(r"[^a-z]", "", str(region.get("label") or region.get("text") or "").casefold())
+            if not label:
+                continue
+            try:
+                confidence = float(region.get("confidence") or 0)
+                left, top = float(region["left"]), float(region["top"])
+                box_w, box_h = float(region["width"]), float(region["height"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if confidence <= 1:
+                confidence *= 100
+            if confidence < 35 or box_w <= 0 or box_h <= 0:
+                continue
+            centers.append((label, (left + box_w / 2) / width, (top + box_h / 2) / height))
+        return centers
+
+    @classmethod
+    def _bottom_anchors(cls, frame: dict) -> dict[str, tuple[float, float]]:
+        """Seeded spatial anchors (queen/quests/bag/mail/...) in the bottom nav."""
+        anchors: dict[str, tuple[float, float]] = {}
+        for label, cx, cy in cls._region_centers(frame):
+            if label in BOTTOM_NAV_LABELS and cy >= 0.85 and 0.0 <= cx <= 1.0:
+                anchors.setdefault(label, (cx, cy))
+        return anchors
+
+    @classmethod
+    def _entrance_present(cls, frame: dict) -> bool:
+        if _ENTRANCE_RE.search(cls._text(frame)):
+            return True
+        return any(label.startswith("entra") for label, _, _ in cls._region_centers(frame))
+
     def _nest_hud(self, frame: dict) -> bool:
         scene = self._scene(frame)
         text = self._text(frame).casefold()
-        for region in frame.get("regions", []):
-            if str(region.get("label") or "").strip().casefold() == "bag":
-                try:
-                    if float(region.get("top", 0)) / max(1, int(frame.get("image").height)) < 0.20:
-                        return False
-                except (TypeError, ValueError, AttributeError):
-                    pass
-        return (scene in {"nest_hud", "nest_overview"} and
-                not re.search(r"entrance|modal|popup|dialog|commander|power|gift center|resource and speed", text)) or bool(
-            re.search(r"main nest|nest hud|queen", text) and
-            re.search(r"food|leaf|water|fungus", text) and
-            not re.search(r"entrance|modal|popup|dialog|commander|power|gift center|resource and speed", text)
-        )
+        if re.search(_NEST_BLOCKERS, text):
+            return False
+        # A "Bag" header near the top means the Bag screen, not the nest.
+        if any(label == "bag" and cy < 0.20 for label, _, cy in self._region_centers(frame)):
+            return False
+        # Bottom-nav anchors are decisive: the Entrance screen, Commander
+        # profile and modals do not carry queen/quests/bag/mail, while the
+        # nest HUD carries them alongside its Entrance launcher, Commander
+        # avatar and Power readout. A scene label is also trusted here
+        # because the Bag tap that follows is OCR-gated and fails closed
+        # if the anchors are not actually on screen.
+        if len(self._bottom_anchors(frame)) >= 2:
+            return True
+        if scene in {"nest_hud", "nest_overview"}:
+            return True
+        if self._entrance_present(frame) or re.search(r"commander|power|profile", text):
+            return False
+        return bool(re.search(r"main nest|nest hud|queen", text) and
+                    re.search(r"food|leaf|water|fungus", text))
+
+    def _locate_bag_nav(self, frame: dict) -> tuple[float, float]:
+        """OCR-locate the Bag bottom-nav control; fail closed, never blind-tap.
+
+        The tap x comes from the OCR'd Bag label, cross-checked against the
+        seeded spatial anchors: at least one other bottom-nav anchor must be
+        present, and Bag must sit between Quests and Mail when both are seen.
+        """
+        anchors = self._bottom_anchors(frame)
+        bag = anchors.get("bag")
+        others = [label for label in anchors if label != "bag"]
+        if bag is None or not others:
+            raise RuntimeError(
+                "Deep Tally Scan refused a blind Bag tap: Bag was not OCR-located "
+                f"in the bottom nav (anchors seen: {sorted(anchors) or 'none'})."
+            )
+        cx, cy = bag
+        if not 0.30 <= cx <= 0.80:
+            raise RuntimeError(
+                f"Deep Tally Scan refused the Bag tap: OCR Bag anchor at x={cx:.3f} "
+                "is outside the bottom-nav band."
+            )
+        if "quests" in anchors and cx <= anchors["quests"][0]:
+            raise RuntimeError("Deep Tally Scan refused the Bag tap: Bag anchor is not right of Quests.")
+        if "mail" in anchors and cx >= anchors["mail"][0]:
+            raise RuntimeError("Deep Tally Scan refused the Bag tap: Bag anchor is not left of Mail.")
+        # The label sits under its icon; aim slightly above the label center,
+        # staying inside the bottom-nav band.
+        return round(cx, 4), round(min(0.955, max(0.90, cy - 0.025)), 4)
+
+    def _bag_screen(self, frame: dict) -> bool:
+        """Bag screen = top Bag header, no nest bottom nav, no Entrance."""
+        if self._scene(frame) in {"nest_hud", "nest_overview"}:
+            return False
+        if self._entrance_present(frame):
+            return False
+        if len(self._bottom_anchors(frame)) >= 2:
+            return False
+        return any(label == "bag" and cy < 0.20
+                   for label, _, cy in self._region_centers(frame))
+
+    def _guard_no_entrance(self, frame: dict, action: str) -> None:
+        """Entrance launcher sits at ~(0.73, 0.10), where the chart/Speed
+        taps land on the nest. Never issue a top-right tap while it is up."""
+        if self._entrance_present(frame):
+            raise RuntimeError(
+                f"Deep Tally Scan refused the {action} tap: Entrance is visible, "
+                "so the screen is not the verified Bag/Tally surface."
+            )
+
+    @classmethod
+    def _locate_speed_tab(cls, frame: dict) -> tuple[float, float] | None:
+        for label, cx, cy in cls._region_centers(frame):
+            if label.startswith("speed") and 0.45 <= cx <= 0.95 and 0.08 <= cy <= 0.28:
+                return cx, cy
+        return None
 
     def _tally(self, frame: dict) -> bool:
         text = self._text(frame).casefold()
@@ -128,7 +253,8 @@ class DeepTallyStateMachine:
             if frame.get("image") is None:
                 raise RuntimeError("Deep Tally Scan cannot clear the screen without a live frame.")
             text = self._text(frame).casefold()
-            verified_overlay = bool(re.search(r"entrance|commander|power|profile|modal|popup|dialog|gift center|resource and speed", text))
+            verified_overlay = bool(re.search(r"commander|power|profile|modal|popup|dialog|gift center|resource and speed", text)) or (
+                self._entrance_present(frame) and len(self._bottom_anchors(frame)) < 2)
             if not verified_overlay:
                 raise RuntimeError("Deep Tally Scan refused a back tap because the current non-Nest screen was not verified as an overlay.")
             self.tap(0.92, 0.045) if re.search(r"commander|power|profile", text) else self.tap(0.075, 0.042)
@@ -137,12 +263,21 @@ class DeepTallyStateMachine:
         if not self._nest_hud(frame):
             raise RuntimeError("Deep Tally Scan could not verify nest_hud after clearing overlays.")
 
-        # Bag bottom HUD control, then OCR-confirm its header before proceeding.
-        self.tap(0.545, 0.945)
+        # OCR-locate Bag in the bottom nav (fail closed: no blind tap),
+        # then require the Bag *header* — a bottom "Bag" label is just the
+        # nest HUD and proves the tap missed.
+        bag_x, bag_y = self._locate_bag_nav(frame)
+        self.tap(bag_x, bag_y)
         self.sleep(0.45)
         bag = self._observe()
-        if not re.search(r"\bbag\b", self._text(bag), re.I):
-            raise RuntimeError("Deep Tally Scan tapped Bag but the Bag header was not OCR-verified.")
+        if not self._bag_screen(bag):
+            anchors = sorted(self._bottom_anchors(bag))
+            detail = (f"still on nest HUD (bottom anchors: {anchors})" if len(anchors) >= 2
+                      else "Bag header not OCR-verified")
+            raise RuntimeError(
+                f"Deep Tally Scan Bag tap missed: {detail}; refusing top-right taps."
+            )
+        self._guard_no_entrance(bag, "gold bar-chart")
 
         # Gold circular bar-chart icon immediately left of Bag's close button.
         self.tap(0.835, 0.045)
@@ -152,18 +287,31 @@ class DeepTallyStateMachine:
             raise RuntimeError("Bag's gold bar-chart icon did not open a verified Resource and Speed ↑ Tally screen.")
         resource_text = self._text(resource)
 
-        self.tap(0.72, 0.15)
+        self._guard_no_entrance(resource, "Speed ↑ tab")
+        # Prefer the OCR-located Speed tab; the fixed point is only used on
+        # this already-verified Tally screen with Entrance confirmed absent.
+        speed_x, speed_y = self._locate_speed_tab(resource) or (0.72, 0.15)
+        self.tap(speed_x, speed_y)
         self.sleep(0.35)
         speed = self._observe()
         speed_text = self._text(speed)
         if not self._tally(speed) or not re.search(r"speed|generic|building|research|training|heal", speed_text, re.I):
             raise RuntimeError("Speed ↑ tab transition was not verified; scan stopped without guessing.")
 
-        # Close tally, then Bag; keep the close targets explicit and verify nest.
+        # Close tally, verify we are back on Bag (or already on the nest),
+        # then close Bag; Entrance guard before every top-right tap.
+        self._guard_no_entrance(speed, "Tally close")
         self.tap(0.92, 0.045)
         self.sleep(0.35)
-        self.tap(0.92, 0.045)
-        returned = self._observe()
+        after_close = self._observe()
+        if not self._nest_hud(after_close):
+            if not self._bag_screen(after_close):
+                raise RuntimeError("Deep Tally Scan could not verify Bag or nest_hud after closing Tally; refusing another top-right tap.")
+            self._guard_no_entrance(after_close, "Bag close")
+            self.tap(0.92, 0.045)
+            self.sleep(0.35)
+            after_close = self._observe()
+        returned = after_close
         if not self._nest_hud(returned):
             raise RuntimeError("Deep Tally Scan could not verify return to nest_hud after closing Tally and Bag.")
         return {"verified": True, "returned_to_nest": True,
