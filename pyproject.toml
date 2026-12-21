@@ -1,0 +1,89 @@
+# CI quality gates — see docs/CI_GATES.md.
+# Ruff gates syntax errors (E9) and pyflakes (F) everywhere. Legacy files
+# below carry a per-file baseline of pre-existing F codes (106 findings at
+# adoption, 2026-12-20) so new files/modules are gated immediately without
+# a whole-repo reformat. Shrink this list as files are cleaned; never add
+# new files to it. E9 is never baselined.
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E9", "F"]
+
+[tool.ruff.lint.per-file-ignores]
+"app/agent_loop.py" = ["F841"]
+"app/auto_explorer.py" = ["F841"]
+"app/auto_harvester.py" = ["F401", "F821"]
+"app/automation.py" = ["F841"]
+"app/beta_auth.py" = ["F401"]
+"app/character_switcher.py" = ["F401", "F821", "F841"]
+"app/desktop_icon.py" = ["F841"]
+"app/emulator_scanner.py" = ["F601", "F841"]
+"app/event_intelligence.py" = ["F401"]
+"app/linux_desktop_launcher.py" = ["F401"]
+"app/main.py" = ["F401"]
+"app/multiplayer_launcher.py" = ["F811", "F821", "F841"]
+"app/remote_gateway.py" = ["F821"]
+"app/resource_guardian.py" = ["F841"]
+"app/rotation_scheduler.py" = ["F401"]
+"app/runtime_worker.py" = ["F401", "F811", "F823", "F841"]
+"app/screen_inspector.py" = ["F401"]
+"app/threat_guard.py" = ["F401"]
+"app/universe_vpn.py" = ["F401"]
+"app/vendor/monkey_emulator/engine/android_runtime_agent.py" = ["F821"]
+"app/vendor/monkey_emulator/engine/ant_legion_runtime.py" = ["F401"]
+"app/vendor/monkey_emulator/engine/bootstrap.py" = ["F401", "F821"]
+"app/vendor/monkey_emulator/engine/fleet_governor.py" = ["F401"]
+"app/vendor/monkey_emulator/engine/smoke_test_host.py" = ["F401"]
+"app/vendor/monkey_emulator/engine/unattended_install.py" = ["F401"]
+"app/vision_intelligence.py" = ["F401"]
+"app/vision_intelligence_v3.py" = ["F401"]
+"app/vision_intelligence_v4.py" = ["F401", "F601", "F841"]
+"app/vision_intelligence_v5.py" = ["F401", "F841"]
+"app/vision_intelligence_v7.py" = ["F401"]
+"app/vision_verifier.py" = ["F401", "F821", "F841"]
+"app/vlm_fallback.py" = ["F401"]
+"app/watchdog.py" = ["F401", "F841"]
+"app/yolo_detector.py" = ["F401"]
+"tests/test_api.py" = ["F401"]
+"tests/test_automation.py" = ["F841"]
+"tests/test_daily_login_ocr_routes.py" = ["F401"]
+"tests/test_desktop_launcher.py" = ["F401"]
+"tests/test_direct_runtime.py" = ["F401", "F841"]
+"tests/test_event_intelligence.py" = ["F401"]
+"tests/test_local_vlm_advisor.py" = ["F401"]
+"tests/test_membership_entitlements.py" = ["F401"]
+"tests/test_monkey_emulator_integration.py" = ["F401"]
+"tests/test_monkey_emulator_manager.py" = ["F841"]
+"tests/test_process_utils.py" = ["F401"]
+"tests/test_rapidocr_and_learning.py" = ["F401"]
+"tests/test_remote_gateway.py" = ["F401"]
+"tests/test_self_healing_repair.py" = ["F401"]
+"tests/test_self_healing_supervisor.py" = ["F401"]
+"tests/test_vision_intelligence_v3.py" = ["F841"]
+"tests/test_vision_intelligence_v7.py" = ["F401"]
+"tests/test_world_navigator.py" = ["F401"]
+"tests/vendored_emulator/test_ant_legion_runtime.py" = ["F841"]
+"tests/vendored_emulator/test_ghost_runtime.py" = ["F401"]
+
+[tool.mypy]
+python_version = "3.11"
+ignore_missing_imports = true
+follow_imports = "skip"
+warn_unused_ignores = false
+# Lenient by design: only the new typed modules are checked in CI
+# (see .github/workflows/tests.yml quality job). Expand the file list
+# as modules gain annotations.
+
+[tool.coverage.run]
+source = ["app"]
+branch = false
+omit = ["app/vendor/*", "app/static/*"]
+
+[tool.coverage.report]
+show_missing = false
+skip_covered = true
+# Floor set from measured baseline minus buffer; see docs/CI_GATES.md.
+fail_under = 50
