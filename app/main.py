@@ -48,6 +48,7 @@ from .remote_gateway import (
     router as remote_gateway_router, configured_remote_agent, set_active_remote_agent, stop_configured_agent,
 )
 from .universe_vpn import router as universe_vpn_router, start_vpn_reconnect_monitor, stop_vpn_reconnect_monitor
+from .version import APP_VERSION, VISION_LABEL, VISION_VERSION
 
 # Vision and OCR are optional at API boot. A missing native/image wheel must
 # disable only the affected intelligence routes, never the local login API.
@@ -237,7 +238,7 @@ class UTF8StaticFiles(StaticFiles):
         return response
 
 
-app = FastAPI(title='Monkey Bot API', version='0.6.0')
+app = FastAPI(title='Monkey Bot API', version=APP_VERSION)
 
 _AUTO_SETUP_JOBS: dict[str, dict[str, Any]] = {}
 _AUTO_SETUP_LOCK = threading.Lock()
@@ -923,7 +924,7 @@ def activate_membership(payload: dict[str, Any], request: Request):
 @app.get('/health')
 @app.get('/api/health')
 def health():
-    return {'status': 'ok', 'service': 'monkey-bot-api', 'version': '0.6.0'}
+    return {'status': 'ok', 'service': 'monkey-bot-api', 'version': APP_VERSION, 'vision_version': VISION_VERSION}
 
 
 @app.post('/api/universe/launch-desktop')
@@ -1090,6 +1091,9 @@ def desktop_build():
     if not update_status:
         update_status = 'Local Checkout' if os.getenv('MONKEY_BOT_DESKTOP', '').strip() == '1' else 'Build Metadata'
     return {
+        'app_version': APP_VERSION,
+        'vision_version': VISION_VERSION,
+        'vision_label': VISION_LABEL,
         'commit_hash': commit_hash or 'unknown',
         'update_status': update_status,
     }

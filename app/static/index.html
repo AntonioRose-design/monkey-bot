@@ -540,7 +540,7 @@ body.simple-mode .routine-card{padding:10px 12px}
 <div class="login-hero-media" aria-hidden="true"><img src="/static/login-hero.png?v=99" alt="" style="width:100%;height:100%;object-fit:contain;background:#07090e;image-rendering:auto;filter:none;"></div>
 <header class="topbar">
  <div class="brand"><div class="brandmark">M</div><div><h1>MonkeyBot Desktop</h1><p>Local Ant Legion control deck • MONKEYBOT OPERATIONS</p></div></div>
- <div class="top-actions"><button class="quick-actions-trigger" type="button" id="quickActionsButton" data-testid="quick-actions-trigger" aria-haspopup="dialog" aria-controls="quickActionsModal">⌘ Quick actions <kbd>Ctrl K</kbd></button><span class="status-pill"><i class="status-dot"></i><span id="connectionState">LOCAL API STARTING</span></span><span class="tag goldtag" id="buildStatus">CHECKING UPDATE</span><span class="tag goldtag" id="membershipBadge" title="Membership entitlement status">MEMBERSHIP —</span><button class="ghost" type="button" id="activateMembershipButton">Activate License</button><button class="whats-new-pill" type="button" id="whatsNewButton">What’s New</button><button class="ghost" type="button" id="createLinuxShortcut">Create Linux Desktop App</button><span class="tag" id="buildHash">COMMIT —</span><button class="ghost" type="button" id="uiModeToggle" aria-pressed="false" title="Switch between Simple and Advanced mode">Simple Mode</button><button class="ghost" id="refreshAll">Refresh</button></div>
+<div class="top-actions"><button class="quick-actions-trigger" type="button" id="quickActionsButton" data-testid="quick-actions-trigger" aria-haspopup="dialog" aria-controls="quickActionsModal">⌘ Quick actions <kbd>Ctrl K</kbd></button><span class="status-pill"><i class="status-dot"></i><span id="connectionState">LOCAL API STARTING</span></span><span class="tag goldtag" id="buildStatus">CHECKING UPDATE</span><span class="tag goldtag" id="membershipBadge" title="Membership entitlement status">MEMBERSHIP —</span><button class="ghost" type="button" id="activateMembershipButton">Activate License</button><button class="whats-new-pill" type="button" id="whatsNewButton">What’s New</button><button class="ghost" type="button" id="createLinuxShortcut">Create Linux Desktop App</button><span class="tag" id="buildHash" title="Build details">MonkeyBot</span><button class="ghost" type="button" id="uiModeToggle" aria-pressed="false" title="Switch between Simple and Advanced mode">Simple Mode</button><button class="ghost" id="refreshAll">Refresh</button></div>
 </header>
 <nav class="universe-orbitbar" aria-label="Four Universe navigation">
  <div class="universe-orbitnav">
@@ -549,7 +549,7 @@ body.simple-mode .routine-card{padding:10px 12px}
   <a href="http://localhost:8000/" aria-current="page"><i class="orbit-dot"></i>MonkeyBot</a>
   <a href="http://localhost:8000/?view=multiplayer"><i class="orbit-dot"></i>Monkey Emulator</a>
  </div>
- <div class="universe-status-pills"><span class="connected">Connected · localhost:8000</span><span>44+ Routines</span><span>36 Buildings</span><span>Vision 7.0</span></div>
+ <div class="universe-status-pills"><span class="connected">Connected · localhost:8000</span><span>44+ Routines</span><span>36 Buildings</span><span id="visionPill">Vision</span></div>
 </nav>
 <section class="runtime-control-strip" aria-label="Ghost Runtime and host recovery controls">
  <span class="runtime-kicker">Runtime command deck</span>
@@ -573,7 +573,7 @@ body.simple-mode .routine-card{padding:10px 12px}
  <div class="quick-actions-grid">
   <button type="button" data-quick-action="switch-accountmaster"><b>Switch Universe · AccountMaster</b><small>Registry and intelligence workspace</small></button>
   <button type="button" data-quick-action="switch-ant-meta"><b>Switch Universe · Ant META</b><small>Learning, comics and arcade</small></button>
-  <button type="button" data-quick-action="switch-monkeybot"><b>Switch Universe · MonkeyBot</b><small>Local execution engine and Vision 7.0</small></button>
+  <button type="button" data-quick-action="switch-monkeybot"><b>Switch Universe · MonkeyBot</b><small>Local execution engine and <span class="vision-label">Vision</span></small></button>
   <button type="button" data-quick-action="switch-monkey-emulator"><b>Switch Universe · Monkey Emulator</b><small>QEMU guests and ADB runtime</small></button>
  </div>
  <div id="quickActionsStatus" class="quick-actions-status" role="status">Ready. Quick Actions never starts or stops third-party emulator processes.</div>
@@ -670,12 +670,12 @@ body.simple-mode .routine-card{padding:10px 12px}
   <div><small>ADB readiness</small><strong id="monkeyEmuAdb">—</strong></div><div><small>Android guest</small><strong id="monkeyEmuBoot">Not verified</strong></div><div><small>Ant Legion APK</small><strong id="monkeyEmuApkReady">Not verified</strong></div>
   <div><small>Ant Legion version</small><strong id="monkeyEmuGameVersion">Not checked</strong></div>
  </div><p class="small" id="monkeyEmuMessage">Read-only prerequisite detection. No runtime actions are enabled.</p>
- <p class="small" id="monkeyEmuPaths">QEMU path and ADB mapping will appear after the prerequisite scan.</p>
+ <details class="small"><summary>Technical details (tool locations)</summary><p class="small" id="monkeyEmuPaths">Tool locations will appear after the prerequisite scan.</p></details>
  <p class="small monkeyemu-version-status" id="monkeyEmuUpdateStatus">Ant Legion update source has not been checked.</p>
  <div class="monkeyemu-actions monkeyemu-setup-actions">
    <button type="button" id="refreshMonkeyEmu">Refresh prerequisites</button>
    <button type="button" id="installMonkeyEmuQemu">1. Install QEMU</button>
-   <button type="button" id="provisionMonkeyEmuBase">2. Import / Fetch Android QCOW2 Disk</button>
+   <button type="button" id="provisionMonkeyEmuBase">2. Import / Fetch Android Disk Image</button>
    <button type="button" id="installMonkeyEmuApk">3. Load Ant Legion APK/XAPK</button>
    <button type="button" id="extractLocalAntLegion">Extract From Local Emulator</button>
    <button type="button" id="checkAntLegionUpdate">Check / Update Now</button>
@@ -875,7 +875,9 @@ body.simple-mode .routine-card{padding:10px 12px}
 
 <div id="remoteRelayModal" class="whats-new-overlay hidden" aria-hidden="true">
  <section class="whats-new-dialog" role="dialog" aria-modal="true" aria-labelledby="remoteRelayTitle" style="max-width:720px">
-  <header class="whats-new-head"><div><small>MONKEYBOT DESKTOP • OUTBOUND WSS</small><h2 id="remoteRelayTitle">Remote Relay Control Panel</h2><p>Configure this desktop's outbound host connection. Secrets are never returned to the browser.</p></div><button type="button" class="ghost" id="closeRemoteRelay" aria-label="Close Remote Relay">✕</button></header>
+  <header class="whats-new-head"><div><small>MONKEYBOT DESKTOP • SECURE OUTBOUND CONNECTION</small><h2 id="remoteRelayTitle">Remote Relay Control Panel</h2><p>Optional: reach this desktop from elsewhere. Most people never need this. Secrets are never shown back in the browser.</p></div><button type="button" class="ghost" id="closeRemoteRelay" aria-label="Close Remote Relay">✕</button></header>
+  <div id="remoteRelayChecklist" aria-live="polite" style="margin:0 0 14px"><p class="small">Checking setup…</p></div>
+  <details id="remoteRelayAdvanced"><summary class="small" style="cursor:pointer;margin-bottom:10px">Relay settings</summary>
   <div class="remote-relay-grid">
    <label class="small" style="grid-column:1/-1"><input id="remoteRelayEnabled" type="checkbox" checked> Enable outbound relay agent</label>
    <label class="small" style="grid-column:1/-1">Relay URL (HTTPS/WSS · Tailscale/LAN/tunnel)<input id="remoteRelayUrl" type="url" placeholder="https://relay.example.com or wss://relay.example.com" style="width:100%;margin-top:5px"></label>
@@ -884,6 +886,7 @@ body.simple-mode .routine-card{padding:10px 12px}
    <label class="small" style="grid-column:1/-1">Operator Login Token (issued by the relay)<input id="remoteRelayOperatorLogin" type="password" autocomplete="off" style="width:100%;margin-top:5px"></label>
    <label class="small" style="grid-column:1/-1">Operator passcode (6–12 digits)<input id="remoteRelayPasscode" type="password" inputmode="numeric" maxlength="12" autocomplete="new-password" style="width:100%;margin-top:5px"></label>
   </div>
+  </details>
   <p class="small" id="remoteRelayConfigStatus" aria-live="polite" style="margin:14px 0">Load relay settings…</p>
   <footer class="whats-new-foot"><span id="remoteRelayConnectionState">Not connected</span><div style="display:flex;gap:8px"><button type="button" class="ghost" id="closeRemoteRelayFooter">Cancel</button><button type="button" class="primary" id="saveTestRemoteRelay">Save &amp; Test Connection</button></div></footer>
  </section>
@@ -1372,12 +1375,16 @@ async function refreshDesktopBuild(){
   const response=await fetch('/api/desktop/build',{cache:'no-store'});
   const build=await response.json().catch(function(){return {}});
   if(!response.ok)throw new Error(build.detail||'Build metadata returned '+response.status);
-  byId('buildHash').textContent='COMMIT '+(build.commit_hash||'unknown');
+  window.__visionLabel=build.vision_label||'Vision';
+  byId('buildHash').textContent='MonkeyBot v'+(build.app_version||'—')+' · '+window.__visionLabel;
+  byId('buildHash').title='Build '+(build.commit_hash||'unknown');
+  const pill=byId('visionPill');if(pill)pill.textContent=window.__visionLabel;
+  document.querySelectorAll('.vision-label').forEach(el=>{el.textContent=window.__visionLabel});
   byId('buildStatus').textContent=build.update_status||'Local Checkout';
   byId('buildStatus').classList.toggle('goldtag',['Up to Date','Local Checkout','Offline • Cached'].includes(build.update_status));
  }catch(error){
   byId('buildStatus').textContent='LOCAL BUILD';
-  byId('buildHash').textContent='COMMIT —';
+  byId('buildHash').textContent='MonkeyBot';byId('buildHash').title='Build details unavailable';
  }
 }
 async function refreshMonkeyEmulator(){
@@ -1436,7 +1443,7 @@ async function provisionMonkeyEmuBase(){
    const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.detail||'Disk import failed.');return data;
   });
  }
- if(!url){toast('Choose a local disk or provide an HTTPS QCOW2 URL.');return}
+ if(!url){toast('Choose a local disk image or provide its HTTPS download URL.');return}
  return runMonkeyEmuAction('provisionMonkeyEmuBase','Fetching Android disk',()=>api('/api/monkey-emulator/provision-base',{method:'POST',body:JSON.stringify({url:url,sha256:sha})}));
 }
 async function installMonkeyEmuApk(){
@@ -2652,7 +2659,7 @@ function renderVisionXray(data){
   svg.appendChild(text);
  });
  byId('visionV3Screen').dataset.v4Scene=String(data.scene||'unknown');
- byId('visionV3Screen').title='Vision 7.0 semantic scene: '+String(data.scene||'unknown')+' ('+Number(data.scene_confidence||0)*100+'%)';
+ byId('visionV3Screen').title=(window.__visionLabel||'Vision')+' semantic scene: '+String(data.scene||'unknown')+' ('+Number(data.scene_confidence||0)*100+'%)';
  byId('screenState').dataset.visionXray=String(data.scene||'unknown');
 }
 async function refreshVisionXray(){
@@ -3071,11 +3078,23 @@ async function openRemoteRelayPanel(){
   byId('remoteRelayUrl').value=config.relay_url||'';
   byId('remoteRelayHostId').value=config.host_id||'monkeybot-desktop';
   byId('remoteRelayHostToken').value='';byId('remoteRelayHostToken').type='password';byId('remoteRelayOperatorLogin').value='';byId('remoteRelayPasscode').value='';
-  byId('remoteRelayConfigStatus').textContent='Host token: '+(config.host_token_configured?'Configured':'Not configured')+' · Operator login: '+(config.operator_login_configured?'Configured':'Not configured')+'. Re-enter secrets to change them.';
+  byId('remoteRelayConfigStatus').textContent='Re-enter secrets only to change them.';
   const status=await api('/api/remote/status');
-  byId('remoteRelayConnectionState').textContent=status.agent_connected?'Connected · outbound WSS heartbeat active':'Not connected';
+  renderRemoteRelayChecklist(config,status);
+  byId('remoteRelayConnectionState').textContent=status.agent_connected?'Connected':'Not connected';
  }catch(error){byId('remoteRelayConfigStatus').textContent=error.message||'Could not load local configuration.'}
  byId('closeRemoteRelay').focus();
+}
+function renderRemoteRelayChecklist(config,status){
+ const steps=[
+  ['Relay address set',!!(config&&config.relay_url)],
+  ['This desktop has an identity',!!(config&&config.host_token_configured)],
+  ['Operator sign-in ready',!!(config&&config.operator_login_configured)],
+  ['Connected now',!!(status&&status.agent_connected)],
+ ];
+ const done=steps.filter(s=>s[1]).length;
+ byId('remoteRelayChecklist').innerHTML='<p class="small"><b>'+(done===steps.length?'Remote Relay is ready.':'Remote Relay setup: '+done+' of '+steps.length+' steps done.')+'</b>'+(done<steps.length?' Finish the steps below only if you want remote access — MonkeyBot works fully without it.':'')+'</p><ul class="small" style="margin:8px 0 0;padding-left:18px">'+steps.map(s=>'<li>'+(s[1]?'✓ ':'○ ')+s[0]+'</li>').join('')+'</ul>';
+ const adv=byId('remoteRelayAdvanced');if(adv)adv.open=done<steps.length;
 }
 function closeRemoteRelayPanel(){byId('remoteRelayModal').classList.add('hidden');byId('remoteRelayModal').setAttribute('aria-hidden','true')}
 byId('remoteRelayButton').addEventListener('click',openRemoteRelayPanel);
@@ -3089,14 +3108,14 @@ byId('generateRemoteHostToken').addEventListener('click',function(){
 });
 byId('saveTestRemoteRelay').addEventListener('click',async function(){
  const button=byId('saveTestRemoteRelay');button.disabled=true;button.textContent='Testing…';
- byId('remoteRelayConfigStatus').textContent='Testing operator authentication and outbound WSS host handshake…';
+ byId('remoteRelayConfigStatus').textContent='Testing the connection…';
  try{
   const result=await api('/api/remote/config',{method:'POST',body:JSON.stringify({
    enabled:byId('remoteRelayEnabled').checked,relay_url:byId('remoteRelayUrl').value.trim(),
    host_id:byId('remoteRelayHostId').value.trim(),host_token:byId('remoteRelayHostToken').value,
    operator_login:byId('remoteRelayOperatorLogin').value,operator_passcode:byId('remoteRelayPasscode').value
   })});
-  byId('remoteRelayConfigStatus').textContent='Saved. Operator authentication and host WSS handshake both passed. '+(result.secret_storage||'');
+  byId('remoteRelayConfigStatus').textContent='Saved and connection test passed.';renderRemoteRelayChecklist({relay_url:byId('remoteRelayUrl').value,host_token_configured:true,operator_login_configured:true},{agent_connected:true});
   byId('remoteRelayConnectionState').textContent='Connection test passed · heartbeat agent reconnecting';
   byId('remoteRelayHostToken').value='';byId('remoteRelayHostToken').type='password';byId('remoteRelayOperatorLogin').value='';byId('remoteRelayPasscode').value='';
   toast('Remote Relay settings saved and handshake verified.');
