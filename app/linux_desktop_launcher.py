@@ -128,6 +128,7 @@ def _launch_qt_window(url: str = BASE_URL) -> int:
     try:
         from PyQt6.QtCore import QUrl
         from PyQt6.QtWidgets import QApplication, QMainWindow
+        from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile
         from PyQt6.QtWebEngineWidgets import QWebEngineView
     except ImportError as exc:
         raise RuntimeError(
@@ -145,7 +146,8 @@ def _launch_qt_window(url: str = BASE_URL) -> int:
         from PyQt6.QtGui import QIcon
         app.setWindowIcon(QIcon(str(icon_path)))
         window.setWindowIcon(QIcon(str(icon_path)))
-    view = QWebEngineView(window)
+    from .webview_storage import persistent_qt_view
+    view = persistent_qt_view(QWebEngineView, QWebEnginePage, QWebEngineProfile, 'monkeybot', window)
     view.setUrl(QUrl(url))
     window.setCentralWidget(view)
     window.show()

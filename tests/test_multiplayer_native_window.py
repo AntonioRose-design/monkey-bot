@@ -10,7 +10,7 @@ class MonkeyMultiPlayerNativeWindowTests(unittest.TestCase):
         source = (ROOT / "app" / "multiplayer_launcher.py").read_text(encoding="utf-8")
         self.assertIn('DEFAULT_MANAGER_URL = "http://localhost:8000/?view=multiplayer"', source)
         self.assertIn('frameless=False', source)
-        self.assertIn('webview.start(gui="edgechromium", debug=False)', source)
+        self.assertIn('start_webview(webview, "multiplayer", gui="edgechromium", debug=False)', source)
         self.assertIn('from PyQt6.QtWebEngineWidgets import QWebEngineView', source)
         self.assertIn('window.show()', source)
         self.assertNotIn("FramelessWindowHint", source)
