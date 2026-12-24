@@ -23,9 +23,10 @@ Flyer (published by Antonio, 2026-12-20):
 | Elite | $25/mo | Everything in Basic + 17 growth/event/alliance routines (44 total) |
 | Legendary VIP | $34.99/mo | Everything in Elite + deep scanning, rally battle support (all 50 routines) + priority support/early access |
 
-Founding offers: reserve a founding tier for $5 off the first month;
-first-time offers of $15 / $25 off. Benchmark: BoostBot.org premium is
-about $25/mo.
+Founding offer: reserve a founding tier for $5 off the first month.
+The old first-time $15 / $25 off offers were dropped 2026-12-24 (they
+exceed the $10 Basic price; see #187). Benchmark: BoostBot.org premium
+is about $25/mo.
 
 ## Reality check (2026-12-20)
 
