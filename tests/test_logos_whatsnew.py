@@ -69,11 +69,15 @@ console.log(JSON.stringify(out));
 
     def test_badges_and_honest_coming(self) -> None:
         html = self.out["monkeybotHtml"] + self.out["emulatorHtml"]
-        for badge in ("New", "Fixed", "Improved", "Coming"):
+        for badge in ("New", "Fixed", "Improved"):
             self.assertIn(f">{badge}<", html)
-        # Every Coming entry is labelled not-live, never dressed as shipped.
+        # Every Coming entry is labelled not-live; shipped work (top page,
+        # Remote Relay, ADB recovery) must not stay labelled Coming.
         self.assertEqual(html.count("Not live yet"), html.count(">Coming<"))
-        self.assertGreater(html.count(">Coming<"), 0)
+        for shipped in ("New top page with honest numbers",
+                        "One-button Remote Relay", "Automatic ADB recovery"):
+            self.assertIn(shipped, html)
+        self.assertNotIn(">Coming<", html)
 
     def test_universes_never_mixed(self) -> None:
         self.assertIn("Self-Healing is now automatic", self.out["monkeybotHtml"])

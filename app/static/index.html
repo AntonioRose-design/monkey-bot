@@ -551,13 +551,11 @@ body.simple-mode .routine-card{padding:10px 12px}
 .onboard-step h3{margin:4px 0;font-size:13px}
 .onboard-step p{color:var(--muted);font-size:11px;margin:4px 0 8px}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
-/* Top page (Antonio-approved preview) is the EXPANDED view: compact KPI
-   cards + donut + per-routine bars + health chips, full table in nested
-   Details. It ships COLLAPSED to a one-line summary chip (#170 rule,
-   regressed by #180): expanded above the deck it pushed Fleet/Matrix/
-   Vision below the fold, which is not what the preview showed -- the
-   preview was a standalone page with the command deck strip on top.
-   Summary line stays visible so proof/health are never hidden. */
+/* Top page = Antonio-approved preview, OPEN by default (2026-12-24 live
+   correction: collapsed chip hid the KPI cards + donut he approved).
+   Order matches preview: runtime deck strip, then KPI cards, donut +
+   per-routine bars + health chips, full table in nested Details, then
+   the Fleet/Matrix/Vision deck. Summary toggle collapses it on demand. */
 #telemetryPanel{margin:0 0 10px}
 #telemetryPanel>summary{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:9px 12px;cursor:pointer;list-style:none;font-size:11px;font-weight:900;color:var(--text)}
 #telemetryPanel>summary::-webkit-details-marker{display:none}
@@ -734,8 +732,8 @@ body.simple-mode .routine-card{padding:10px 12px}
   </div>
  </div>
 </section>
-<details id="telemetryPanel" class="panel" aria-label="Routine results and first-run health">
- <summary><span>📊 Routine results &amp; health</span><span class="telemetry-summary-text" id="telemetrySummary">Checking…</span><span class="telemetry-toggle">Show results ▾</span></summary>
+<details id="telemetryPanel" class="panel" open aria-label="Routine results and first-run health">
+ <summary><span>📊 Routine results &amp; health</span><span class="telemetry-summary-text" id="telemetrySummary">Checking…</span><span class="telemetry-toggle" id="telemetryToggle">Hide results ▴</span></summary>
  <div class="panel-body">
   <div class="tp-head"><div><span class="upper">Proof, not promises</span>
   <h2 id="telemetryTitle">Routine results &amp; first-run health</h2></div></div>

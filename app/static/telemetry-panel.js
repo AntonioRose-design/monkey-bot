@@ -354,6 +354,10 @@
   if(refreshBtn&&!refreshBtn.dataset.bound){
    refreshBtn.dataset.bound='1';refreshBtn.addEventListener('click',refresh);
   }
+  const panel=byId('telemetryPanel'),toggle=byId('telemetryToggle');
+  if(panel&&toggle&&!panel.dataset.bound){panel.dataset.bound='1';
+   const sync=function(){toggle.textContent=panel.open?'Hide results \u25b4':'Show results \u25be'};
+   panel.addEventListener('toggle',sync);sync();}
   const exportBtn=byId('exportDiagnostics');
   if(exportBtn&&!exportBtn.dataset.bound){
    exportBtn.dataset.bound='1';exportBtn.addEventListener('click',exportDiagnostics);

@@ -8,7 +8,7 @@ expanded above the real deck, burying Fleet/Matrix/Vision. Contract now:
 one-line summary chip by default (proof/health visible), approved top
 page on expand, nested Details for the full table. The panel module is
 executed in Node the way the browser loads it; index.html structure is
-parsed, not just grep-matched, so collapsed-by-default is real.
+parsed, not just grep-matched, so open-by-default is real.
 """
 import re
 import shutil
@@ -175,18 +175,18 @@ class TopPageStructureTests(unittest.TestCase):
         return next(i for i, (_, k) in enumerate(self.doc.order)
                     if k == key)
 
-    def test_controls_on_top_telemetry_collapsed_then_deck_grid(self):
-        # Runtime command deck first, Simple Mode, collapsed telemetry
-        # chip, then the full deck grid -- results never bury controls.
+    def test_controls_on_top_telemetry_open_then_deck_grid(self):
+        # Preview order: runtime deck strip, Simple Mode, OPEN top page
+        # (KPI/donut visible, Antonio live correction 2026-12-24), deck.
         self.assertLess(self._pos("runtime-control-strip"),
                         self._pos("simpleModePanel"))
         self.assertLess(self._pos("simpleModePanel"),
                         self._pos("telemetryPanel"))
         self.assertLess(self._pos("telemetryPanel"), self._pos("deck"))
         panel = self.doc.details["telemetryPanel"]
-        self.assertFalse(panel["open"])  # collapsed by default, always
+        self.assertTrue(panel["open"])  # KPI/donut visible by default
         self.assertTrue(panel["summary"])  # expandable by the user
-        # One-line proof/health summary is in the always-visible chip.
+        # Proof/health summary stays in the always-visible summary line.
         self.assertIn("telemetrySummary", panel["children"])
 
     def test_details_collapsed_by_default_and_expandable(self):

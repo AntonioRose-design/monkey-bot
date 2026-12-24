@@ -89,6 +89,10 @@ body{background:radial-gradient(900px 500px at 85% -10%,rgba(139,92,246,.35),tra
 .mp-card:hover{transform:translateY(-3px);border-color:rgba(196,181,253,.6)}
 .mp-screen{border-radius:18px;height:150px;position:relative;overflow:hidden;background:radial-gradient(240px 150px at 50% 115%,rgba(139,92,246,.55),transparent),linear-gradient(180deg,#150a2c,#0a0518);border:1px solid rgba(59,37,102,.9);display:grid;place-items:center;color:#b3a3d9;font-size:11px;text-align:center;padding:12px}
 .mp-screen img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.mp-nest-plate{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;background:radial-gradient(240px 150px at 50% 115%,rgba(139,92,246,.65),transparent),radial-gradient(180px 110px at 85% -10%,rgba(34,211,238,.22),transparent),linear-gradient(180deg,#1b0f33,#0d0618)}
+.mp-hex{width:54px;height:54px;display:grid;place-items:center;font-size:24px;font-weight:900;color:#f1efff;background:linear-gradient(145deg,rgba(139,92,246,.85),rgba(34,211,238,.35));clip-path:polygon(25% 5%,75% 5%,100% 50%,75% 95%,25% 95%,0 50%);box-shadow:0 0 30px rgba(139,92,246,.55)}
+.mp-plate-name{font-weight:850;color:#f1efff;font-size:13px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mp-plate-note{color:#a99bc7;font-size:10px}
 .mp-pill{position:absolute;top:10px;left:10px;z-index:3;display:inline-flex;gap:7px;align-items:center;background:rgba(10,5,24,.85);border:1px solid #3b2566;border-radius:999px;padding:5px 11px;font-size:11px;font-weight:850}
 .mp-pill .dot{background:#6b5a94}.mp-pill.on .dot{background:#34d399;box-shadow:0 0 10px #34d399}
 .mp-check{position:absolute;top:10px;right:10px;z-index:3;width:22px;height:22px;accent-color:#22d3ee}
@@ -319,8 +323,13 @@ details.sources-panel summary::-webkit-details-marker{display:none}
   const pill='<span class="mp-pill'+(running?' on':'')+'"><i class="dot"></i>'+mpEsc(mpStatusLabel(item,kind))+'</span>';
   if(preview&&(kind==='managed'||running))
    return '<div class="mp-screen instance-preview">'+pill+'<img loading="lazy" src="'+mpEsc(preview)+'" alt="Latest nest screen"></div>';
-  const note=running?'Window open on this PC — no live preview reported':'No live preview — Start opens its window';
-  return '<div class="mp-screen instance-preview">'+pill+'<span aria-hidden="true">🪟<br>'+mpEsc(note)+'</span></div>';
+  const note=running?'Window open on this PC — no live preview reported':'Stopped — Start opens its window';
+  const name=String(item.name||item.id||'Nest').replace(/^\[[^\]]+\]\s*/,'');
+  const initial=mpEsc((name.trim()[0]||'N').toUpperCase());
+  return '<div class="mp-screen instance-preview mp-nest-plate">'+pill+
+   '<span class="mp-hex" aria-hidden="true">'+initial+'</span>'+
+   '<span class="mp-plate-name">'+mpEsc(name)+'</span>'+
+   '<span class="mp-plate-note">'+mpEsc(note)+'</span></div>';
  }
  function mpManagedCard(item,selected){
   const running=mpIsRunning(item,'managed'),id=mpEsc(item.id);

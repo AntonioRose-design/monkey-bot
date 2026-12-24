@@ -91,12 +91,16 @@ class IdentityRestyleTests(unittest.TestCase):
         self.assertEqual(self.out["desktopScope"], ["universe-monkeybot"])
 
     def test_monkeybot_is_amber_fleet_engine(self):
+        # Approved top-page preview palette exactly; brown mono deck was
+        # rejected live 2026-12-24. Figma primary/accent retained.
         css = self.out["mb"].lower()
-        for token in ("#14100a", "#1f1a12", "#f59e0b", "#f97316", "#d4a94e"):
+        for token in ("#07090f", "#0e1320", "#121a2c", "#26324d",
+                      "#f59e0b", "#fbbf24", "#f5c542", "#2ee6a8"):
             self.assertIn(token, css)
-        # Riveted plates + industrial type + chunky pressable buttons.
-        self.assertIn("text-transform:uppercase", css)
-        self.assertIn("box-shadow:0 4px 0 #7c4a03", css)
+        for brown in ("#14100a", "#1f1a12", "#2a2317", "#453a26"):
+            self.assertNotIn(brown, css)
+        self.assertIn(".simple-kpi", css)
+        self.assertIn(".onboard-step", css)
         # Top page / telemetry and relay/self-healing dialog surfaces.
         for sel in (".tp-card", ".tp-bar", ".tp-chip", ".glass-dialog-panel",
                     ".remote-relay-grid", ".routine-card"):
@@ -111,7 +115,7 @@ class IdentityRestyleTests(unittest.TestCase):
 
     def test_emulator_is_violet_runtime_cyan_rim_only(self):
         css = self.out["emu"].lower()
-        for token in ("#0d0618", "#180d2e", "#8b5cf6", "#c4b5fd"):
+        for token in ("#0d0618", "#1b0f33", "#4c1d95", "#8b5cf6", "#c4b5fd"):
             self.assertIn(token, css)
         # Cyan exists only as rim/focus, never the dominant fill.
         self.assertIn("#22d3ee", css)
@@ -127,7 +131,7 @@ class IdentityRestyleTests(unittest.TestCase):
         css = self.out["emu"].lower()
         self.assertNotIn("#f59e0b", css)   # MonkeyBot amber
         self.assertNotIn("#f97316", css)   # MonkeyBot flame/orange primary
-        self.assertNotIn("#14100a", css)   # MonkeyBot warm-charcoal bg
+        self.assertNotIn("#07090f", css)   # MonkeyBot preview bg
         self.assertNotIn("#2ee66b", css)   # Ant META emerald
 
     def test_wiring_exactly_once_in_head_of_each_page(self):
@@ -145,16 +149,22 @@ class IdentityRestyleTests(unittest.TestCase):
     def test_bar_track_is_groove_fill_carries_tone(self):
         css = self.out["mb"].lower()
         # Regression: track painted amber = every bar looked full.
-        self.assertIn(".tp-bar{background:#171208", css)
-        self.assertIn(".tp-bar i.tp-good{background:#84cc16}", css)
+        self.assertIn(".tp-bar{background:#1c2740}", css)
+        self.assertIn(".tp-bar i.tp-good{background:#2ee6a8}", css)
         self.assertIn(".tp-bar i.tp-mid{background:linear-gradient", css)
         # Donut is SVG: identity must set stroke, not background.
-        self.assertIn(".tp-track{stroke:#2a2317}", css)
-        self.assertIn(".tp-arc-good{stroke:#84cc16}", css)
+        self.assertIn(".tp-track{stroke:#24304d}", css)
+        self.assertIn(".tp-arc-good{stroke:#2ee6a8}", css)
         # Front-door hard-coded cyan/navy surfaces are remapped.
         self.assertIn(".runtime-control-strip{", css)
         self.assertIn(".runtime-primary{", css)
         self.assertIn(".simple-kpi{", css)
+
+    def test_multiplayer_stopped_card_is_nest_plate_not_empty(self):
+        for marker in ("mp-nest-plate", "mp-hex", "mp-plate-name",
+                       "Stopped — Start opens its window"):
+            self.assertIn(marker, self.multi)
+        self.assertNotIn("No live preview — Start opens its window", self.multi)
 
     def test_pet_off_and_shield_never_gated_untouched(self):
         self.assertIn("Companion Pet: Off", self.index)
