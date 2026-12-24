@@ -3,7 +3,7 @@ from PIL import Image
 from app.screen_inspector import classify_nest_hud_fast
 
 class FastNestHudTests(unittest.TestCase):
-    def test_two_bottom_bar_anchors_promote_nest_hud_to_point_95(self):
+    def test_two_bottom_bar_anchors_promote_nest_hud_with_derived_confidence(self):
         image=Image.new("RGB",(900,1600))
         regions=[
             {"label":"Queen","left":20,"top":1480,"width":60,"height":40,"confidence":90},
@@ -11,7 +11,7 @@ class FastNestHudTests(unittest.TestCase):
         ]
         result=classify_nest_hud_fast(image,regions)
         self.assertEqual(result["screen_state"],"nest_hud")
-        self.assertEqual(result["screen_confidence"],.95)
+        self.assertEqual(result["screen_confidence"],.94)  # derived: 0.86+0.04*2, not flat .95
 
     def test_entrance_launcher_with_bottom_anchors_is_still_nest_hud(self):
         # Live nest HUD carries the clipped "Entra..." launcher top-right;

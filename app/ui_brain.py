@@ -72,12 +72,45 @@ NODE_ANCHORS: dict[str, tuple[str, ...]] = {
     "unknown_popup": ("reconnect", "connection lost", "network error", "tap to continue", "try again"),
 }
 NODE_NAMES = tuple(NODE_ANCHORS)
+# Seeded screen graph (tech audit P5): known menu topology as PLANNING
+# hints only.  Seeded edges carry traversal_count=0, no coordinates
+# (layout/level-agnostic: the tap label is relocated by live OCR), and
+# verified=False.  shortest_path() already refuses traversal_count=0
+# edges, so a seeded edge can never drive a tap until record_transition
+# observes the destination scene after a real traversal -- learned edges
+# are verified transitions only.  Teach anchors stay advisory (#206).
+SEEDED_EDGES: tuple[tuple[str, str, str], ...] = (
+    ("nest_hud", "alliance_hub", "Alliance"),
+    ("nest_hud", "daily_quest", "Quests"),
+    ("nest_hud", "world_map", "World Map"),
+    ("nest_hud", "event_center", "Event Center"),
+    ("nest_hud", "arena_hub", "Arena"),
+    ("nest_hud", "hatchery", "Hatchery"),
+    ("nest_hud", "building_hub", "Building"),
+    ("nest_hud", "research_lab", "Research Lab"),
+    ("nest_hud", "gift_center", "Gift Center"),
+    ("nest_hud", "snail", "Snail"),
+    ("nest_hud", "beast_den", "Beast Den"),
+    ("alliance_hub", "alliance_shop", "Alliance Shop"),
+    ("alliance_hub", "nest_hud", "Back"),
+    ("daily_quest", "nest_hud", "Back"),
+    ("world_map", "nest_hud", "Home"),
+    ("event_center", "nest_hud", "Back"),
+    ("arena_hub", "nest_hud", "Back"),
+    ("hatchery", "nest_hud", "Back"),
+    ("building_hub", "nest_hud", "Back"),
+    ("research_lab", "nest_hud", "Back"),
+    ("gift_center", "nest_hud", "Back"),
+    ("snail", "nest_hud", "Back"),
+    ("beast_den", "nest_hud", "Back"),
+    ("alliance_shop", "alliance_hub", "Back"),
+)
 SAFE_BACK_LABELS = {"close x", "close", "back", "x", "android back", "keycode back"}
 NAVIGATION_EDGE_LABELS = {
     "more", "building", "construction", "queue", "world map", "map",
     "research lab", "event center", "quests", "quest", "alliance", "arena",
     "hatchery", "bag", "mail", "profile", "buffs", "buff",
-    "gift center", "specialized ant", "vip", "vip points", "snail",
+    "gift center", "specialized ant", "vip", "vip points", "snail", "alliance shop",
     "beast den", "odyssey", "evolution cave", "mechanical workshop",
     "insect farm", "mantis cave", "merchant", "bazaar", "dark cavern",
     "healing pool", "scout post", "pheromone", "daily quest", "event",
@@ -315,8 +348,27 @@ class UIBrain:
                         )]
             except sqlite3.Error:
                 pass
+        self._merge_seeded_edges()
         if not self.graph_path.exists():
             self._persist()
+
+    def _merge_seeded_edges(self) -> None:
+        """Add missing seeded planning edges; never overwrite learned ones."""
+        known = {
+            (item.get("from_node"), item.get("to_node"),
+             str(item.get("tap_label", "")).casefold())
+            for item in self._edges if isinstance(item, dict)
+        }
+        for from_node, to_node, label in SEEDED_EDGES:
+            if (from_node, to_node, label.casefold()) in known:
+                continue
+            self._edges.append({
+                "from_node": from_node, "to_node": to_node,
+                "tap_label": label, "normalized_x": None,
+                "normalized_y": None, "traversal_count": 0,
+                "successes": 0, "failures": 0, "confidence": 0,
+                "seeded": True, "verified": False,
+            })
 
     def _persist(self, changed_nodes: set[str] | None = None,
                  edges_changed: bool = True) -> None:
@@ -445,6 +497,8 @@ class UIBrain:
             return {
                 "version": 1, "nodes": {key: dict(value) for key, value in self._nodes.items()},
                 "edges": edges, "node_count": len(self._nodes), "edge_count": len(edges),
+                "seeded_edge_count": sum(1 for e in edges if e.get("seeded")),
+                "verified_edge_count": sum(1 for e in edges if e.get("verified")),
                 "learned_actions": [dict(item) for item in self._learned_actions],
                 "learned_action_count": len(self._learned_actions),
                 "tap_reliability": dict(self._tap_reliability),
@@ -681,6 +735,8 @@ class UIBrain:
             edge["traversal_count"] = int(edge.get("traversal_count", 0)) + 1
             edge["successes" if success else "failures"] = int(edge.get("successes" if success else "failures", 0)) + 1
             edge["confidence"] = round(100 * edge["successes"] / max(1, edge["traversal_count"]), 2)
+            # Verified = destination actually observed after traversal.
+            edge["verified"] = bool(edge["successes"]) and edge["confidence"] >= 50
             edge["updated_at"] = _utc_now()
             self._persist()
             return dict(edge)
@@ -782,6 +838,36 @@ class UIBrain:
                 if next_node in visited:
                     continue
                 next_path = path + [dict(edge)]
+                if next_node == target:
+                    return next_path
+                visited.add(next_node)
+                queue.append((next_node, next_path))
+        return []
+
+    def planned_path(self, start: str, target: str) -> list[dict[str, Any]]:
+        """Planning hint over seeded+learned edges.  NOT tap authority:
+        every step is stamped verified/unverified, and navigate_to keeps
+        using shortest_path (verified traversals only)."""
+        if start == target:
+            return []
+        queue = deque([(start, [])])
+        visited = {start}
+        while queue:
+            current, path = queue.popleft()
+            outgoing = sorted(
+                (edge for edge in self._edges
+                 if edge.get("from_node") == current
+                 and not is_blocked_action(edge.get("tap_label", ""))),
+                key=lambda item: (not item.get("verified"),
+                                  -float(item.get("confidence", 0))),
+            )
+            for edge in outgoing:
+                next_node = str(edge.get("to_node", ""))
+                if next_node in visited:
+                    continue
+                step = {**edge, "verified": bool(edge.get("verified")),
+                        "tap_authority": bool(edge.get("verified"))}
+                next_path = path + [step]
                 if next_node == target:
                     return next_path
                 visited.add(next_node)

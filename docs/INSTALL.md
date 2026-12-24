@@ -60,12 +60,15 @@ deliberate:
   served by the headless build.)
 - **Explicit `onnxruntime==1.32.0`** in `requirements.txt` (was
   transitive-only via RapidOCR, so it could drift unnoticed).
-- **RapidOCR migration is staged, not done.** The code still imports
-  `rapidocr_onnxruntime`, so `rapidocr-onnxruntime==1.4.4` stays pinned
-  exactly. The successor package is `rapidocr==3.10.1` (Apache-2.0,
-  headless OpenCV); it is adopted only in the same change that lands
-  the code adapter and re-tests the OCR models — declaring it earlier
-  would silently disable RapidOCR at runtime.
+- **RapidOCR migration: code adapter done, package pin staged.** All OCR
+  paths (UI brain and the fast screen inspector) load through
+  `app/ocr_second_pass.py`, which prefers the successor `rapidocr` 3.x
+  package and falls back to `rapidocr-onnxruntime==1.4.4`. The installer
+  still pins 1.4.4 exactly: bumping the lock to `rapidocr==3.10.1`
+  (Apache-2.0, headless OpenCV) happens only with a regenerated lock
+  plus OCR model re-test on a real PC frame set — declaring it earlier
+  would silently disable RapidOCR at runtime. See
+  `docs/TECH_FREE_STACK.md`.
 - **Tesseract is optional and non-fatal.** `pytesseract` is only a
   wrapper. On Windows the installer checks for `tesseract.exe`
   (`TESSERACT_CMD`, PATH, standard Program Files locations) and, if
