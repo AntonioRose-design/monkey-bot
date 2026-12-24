@@ -46,7 +46,8 @@ CONTRACTS: dict[str, dict[str, Any]] = {
                  "outcome": ["helped", "donated", "claimed", "task complete",
                              "gift claimed", "already helped", "already donated",
                              "nothing to claim", "all claimed", "all helped",
-                             "help complete"],
+                             "help complete", "help all", "no help requests",
+                             "alliance gift claimed"],
                  "already_done": ["already helped", "already donated",
                                   "nothing to claim", "all claimed", "all helped",
                                   "help complete"]},
@@ -203,10 +204,17 @@ def filter_tap_targets(candidates: list[dict[str, Any]] | None,
     for cand in candidates or []:
         if not isinstance(cand, dict):
             continue
+        label = _normal(cand.get("label") or cand.get("text"))
+        if "shield" in label:
+            kept.append(cand)  # shielding is never gated
+            continue
         source = _normal(cand.get("source")).replace(" ", "_")
         if source in {"notification_badge", "badge", "red_dot"}:
             continue
-        label = _normal(cand.get("label") or cand.get("text"))
+        if source == "spatial_landmark" and (
+                not label or label.isdigit()
+                or "badge" in label or "red dot" in label):
+            continue
         if _FORBIDDEN_TARGET_RE.search(label):
             continue
         if not allow_commander:

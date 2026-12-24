@@ -795,12 +795,16 @@ class CharacterSwitcher:
         return inspection
 
     def _scroll_down(self, adb_path: str, adb_serial: str, inspection: dict) -> dict:
+        # Character list is tap-sensitive: a long slow swipe starting on a
+        # card can register as a card tap (rotation stuck 1/6, 2026-12-24).
+        # Shorter, faster swipe inside the list body, then prove we are
+        # still on the roster with no Switch dialog / HUD before returning.
         image = inspection["image"]
         x = max(1, int(image.width * 0.52))
-        y1, y2 = int(image.height * 0.80), int(image.height * 0.28)
+        y1, y2 = int(image.height * 0.74), int(image.height * 0.40)
         self._adb(
             adb_path, adb_serial, "shell", "input", "swipe",
-            str(x), str(y1), str(x), str(y2), "520", timeout=8,
+            str(x), str(y1), str(x), str(y2), "300", timeout=8,
         )
         before = inspection["fingerprint"]
         after = inspection
@@ -810,7 +814,17 @@ class CharacterSwitcher:
             if after["fingerprint"] != before:
                 break
         if after["fingerprint"] == before:
-            raise RuntimeError("Manage Char. list did not scroll; discovery stopped without tapping a card.")
+            raise RuntimeError("[character_scroll_no_progress] Manage Char. list did not scroll; discovery stopped without tapping a card.")
+        after_text = str(after.get("text") or "")
+        roster = any(_norm(line["text"]) in {"newcharacter", "queenlevel"}
+                     or _state_number(line["text"]) for line in after.get("lines", []))
+        dialog = bool(re.search(r"\bswitch\b", after_text, re.I)
+                      and re.search(r"\bconfirm\b", after_text, re.I))
+        if dialog or self._looks_like_hud(after) or not roster:
+            raise RuntimeError(
+                "[character_scroll_misclick_guard] Scroll left the Manage Char. "
+                "roster or opened a Switch dialog; no confirmation was tapped. "
+                f"Observed: {after_text[:180]!r}")
         return after
 
     def _scan_open_list(self, adb_path: str, adb_serial: str, limit: int = 160) -> list[dict]:
@@ -917,7 +931,10 @@ class CharacterSwitcher:
                 hud = self._wait_for_hud(instance_id, adb_path, adb_serial)
                 if not self._looks_like_hud(hud):
                     raise RuntimeError("Already-active character did not return to a stable Nest HUD.")
-                return {"switched": False, "already_active": True, "verified": True}
+                return {"switched": False, "already_active": True, "verified": True,
+                        "game_state": target_state, "character_name": target_name,
+                        "proof": {"active_check": True, "hud_verified": True,
+                                  "identity": [target_state, target_name]}}
 
             # Capture again immediately before tapping: OCR must still show one
             # exact state/name pair, and the tappable line must be the name itself.
@@ -973,6 +990,9 @@ class CharacterSwitcher:
             return {
                 "switched": True, "already_active": False, "verified": True,
                 "game_state": target_state, "character_name": target_name,
+                "proof": {"active_check": True, "hud_verified": True,
+                          "dialog_name_verified": True,
+                          "identity": [target_state, target_name]},
             }
         finally:
             self._return_to_hud(adb_path, adb_serial)

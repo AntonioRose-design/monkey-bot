@@ -75,9 +75,11 @@ GOALS: dict[str, GoalSpec] = {
     ),
     "alliance_tasks": GoalSpec(
         "Collect safe free alliance help/rewards and return to the nest.",
-        ("alliance", "help", "claim", "collect", "free", "gift"),
+        ("alliance help", "help all", "alliance gift", "help", "claim",
+         "collect", "free", "gift"),
         ("alliance", "help", "nest_hud"),
-        surface_signals=("alliance", "gift level"),
+        surface_signals=("alliance help", "help all", "gift level",
+                         "alliance gift"),
         routine_key="alliance_tasks",
     ),
 }
@@ -229,7 +231,9 @@ def rank_candidates(
         label = str(item.get("label") or "")
         evidence = " ".join((label, str(item.get("ocr_text") or "")))
         point = _center(item)
-        if point is None or point in tried_coords:
+        # OCR jitter: same control re-read a few px away is still tried.
+        if point is None or any(abs(point[0]-x) <= 24 and abs(point[1]-y) <= 24
+                                for x, y in tried_coords):
             continue
         if PAID_RE.search(evidence) or PAID_RE.search(text):
             # A global purchase prompt blocks actions only when it is the active
@@ -247,13 +251,14 @@ def rank_candidates(
         # 2026-12-24). Badges are evidence, never tap targets.
         if item.get("source") == "notification_badge":
             continue
-        badge = item.get("source") == "spatial_landmark"
+        # Spatial landmarks are badge-adjacent evidence, never a reason to
+        # tap by themselves (Base Rewards badge loop, 2026-12-24).
         matches = [signal for signal in targets if signal in evidence.casefold()]
         if back:
             continue
-        if not back and not (claim or badge or matches):
+        if not (claim or matches):
             continue
-        score = 20 * len(matches) + (45 if claim else 0) + (24 if badge else 0)
+        score = 20 * len(matches) + (45 if claim else 0)
         score += _teach_boost(teach_advisory, label)
         score += min(20, float(item.get("confidence") or item.get("score") or 0) / 5)
         if item.get("tap_approved") and item.get("cost_safe"):
@@ -294,6 +299,7 @@ def run_ooda(
     checked_goal_surface = False
     nonclaim_submenu_taps = 0
     tried_nonclaim_labels: set[str] = set()
+    no_progress_labels: set[str] = set()
     android_backs = 0
     entry_frame: dict[str, Any] | None = None
     outcome_frame: dict[str, Any] | None = None
@@ -379,11 +385,12 @@ def run_ooda(
                     ocr_labels)
             except Exception:
                 teach_advisory = None
-        candidates = rank_candidates(
+        candidates = [c for c in rank_candidates(
             observation, goal, tried,
             allow_back=(state == "sub_menu"),
             teach_advisory=teach_advisory,
-        )
+        ) if re.sub(r"\s+", " ", str(c.get("label") or "").casefold()).strip()
+            not in no_progress_labels]
         if state == "unknown":
             candidates = []  # fail closed: recover, never tap unknown UI
         if state == "sub_menu":
@@ -452,8 +459,17 @@ def run_ooda(
                         continue
             if goal_complete(observation):
                 return gated_success("goal_progress_verified", step, observation)
-            return OODAResult(False, "no_safe_untried_action", step, actions,
-                              observation, teach_advisory=teach_advisory)
+            observed = ", ".join(
+                str(r.get("label") or r.get("text") or "")
+                for r in (observation.get("regions") or [])[:10]
+                if isinstance(r, dict) and (r.get("label") or r.get("text")))
+            code = (f"{goal.routine_key}_no_safe_untried_action"
+                    if goal.routine_key else "no_safe_untried_action")
+            return OODAResult(
+                False,
+                f"[{code}] expected a safe {goal.goal_description} control; "
+                f"observed scene={state} labels=[{observed}]; no blind tap issued",
+                step, actions, observation, teach_advisory=teach_advisory)
 
         chosen = candidates[0]
         if state == "sub_menu" and not is_claimable(chosen):
@@ -474,6 +490,9 @@ def run_ooda(
             actions.append({"action": "tap", "point": point, "verified": False})
             continue
         changed = after.get("fingerprint") != before_fingerprint
+        if not changed:
+            no_progress_labels.add(re.sub(
+                r"\s+", " ", str(chosen.get("label") or "").casefold()).strip())
         actions.append({
             "action": "tap", "label": str(chosen.get("label") or ""),
             "point": point, "source": chosen.get("source"), "verified": bool(changed),

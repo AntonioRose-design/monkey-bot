@@ -19,7 +19,7 @@ def _nest_ready(machine, text, regions):
         except (TypeError,ValueError): continue
         if y < .88: continue
         label=re.sub(r"[^a-z]","",str(region.get("label") or "").casefold())
-        if label in {"queen","quests","quest","alliance","mail","bag"}: bottom.add(label)
+        if label in {"queen","quests","quest","alliance","mail","bag","world","more"}: bottom.add(label)
     # Nest HUD shows Commander *with* Power, so vetoing both made Mail
     # return unverifiable (bundle 2026-12-24). A bare Commander header
     # is the Commander profile overlay and still vetoes, as do the
@@ -32,13 +32,15 @@ def _nest_ready(machine, text, regions):
 def gold_claims(machine, max_claims=12):
     from ..template_matcher import button_is_gold_active
     tapped = 0
+    tapped_points = set()
     for _ in range(max_claims):
         text, regions = frame_text(machine)
         image = machine.last_frame
         candidate = None
         for region in regions:
             label = str(region.get("label") or "").casefold()
-            if not any(word in label for word in ("claim", "read & claim", "chest")): continue
+            if not any(word in label for word in ("claim", "read & claim")): continue
+            if re.search(r"diamond|gem|buy|purchase|\$", label): continue
             try:
                 x,y,w,h = (int(region[k]) for k in ("left","top","width","height"))
                 if button_is_gold_active(image,(x,y,x+w,y+h)):
@@ -46,6 +48,10 @@ def gold_claims(machine, max_claims=12):
             except (KeyError,TypeError,ValueError): continue
         if candidate is None: break
         x,y,w,h,label=candidate
+        point = (round((x+w/2)/12), round((y+h/2)/12))
+        if point in tapped_points:
+            break  # same gold control re-read: badge/claim loop guard
+        tapped_points.add(point)
         machine.tap_normalized((x+w/2)/image.width,(y+h/2)/image.height,label,ocr_text=text)
         # Wait for the claim result/reward frame instead of a fixed
         # sleep; timeout is non-fatal, the next loop re-reads fresh.
