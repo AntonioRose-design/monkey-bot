@@ -139,7 +139,8 @@ _OCR_CACHE_MAX = 256
 
 
 def _ocr_scan(image: Image.Image) -> tuple[list[dict[str, Any]], str, str]:
-    """RapidOCR singleton first; Tesseract only if RapidOCR cannot initialize.
+    """RapidOCR (3.x adapter, legacy fallback) first, second-pass retry on
+    empty, then Tesseract --psm 11 if its executable is present.
 
     Exact-pixel cache: universal-button crops repeat verbatim across
     polling frames of a static screen, and OCR of identical pixels is
@@ -170,9 +171,13 @@ def _ocr_scan(image: Image.Image) -> tuple[list[dict[str, Any]], str, str]:
 
 def _ocr_scan_uncached(image: Image.Image) -> tuple[list[dict[str, Any]], str, str]:
     try:
-        from .screen_inspector import rapidocr_words
-        rapid = rapidocr_words(image)
-        if rapid is not None:
+        from .ocr_second_pass import rapidocr_words_compat, second_pass_rapidocr
+        rapid = rapidocr_words_compat(image)
+        if not rapid:
+            # Empty RapidOCR must not suppress Tesseract: ROI upscale+
+            # contrast retry first, then fall through to --psm 11 below.
+            rapid = second_pass_rapidocr(image) or None
+        if rapid:
             regions = [{
                 "label": word["text"], "left": word["left"], "top": word["top"],
                 "width": word["width"], "height": word["height"],
