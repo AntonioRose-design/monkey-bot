@@ -1022,6 +1022,67 @@ def activate_membership(payload: dict[str, Any], request: Request):
             "promo_discount_usd": discount,
             "first_month_display_price_usd": max(0, TIERS[tier]["monthly_usd"] - discount)}
 
+@app.get("/api/membership/checkout/config")
+def membership_checkout_config(request: Request):
+    """Secret-free checkout readiness. Test mode only; see app/checkout.py."""
+    from .checkout import checkout_config
+    if not _membership_local_request(request):
+        raise HTTPException(403, "Checkout config is available only to the local desktop engine.")
+    return checkout_config()
+
+@app.post("/api/membership/checkout")
+def membership_checkout(payload: dict[str, Any], request: Request):
+    """Create a Stripe-hosted TEST checkout session. No card data here,
+    no live charge possible: live keys are refused in app/checkout.py."""
+    from .checkout import CheckoutNotConfigured, create_checkout_session
+    if not _membership_local_request(request):
+        raise HTTPException(403, "Checkout is available only to the local desktop engine.")
+    forbidden = [k for k in payload
+                 if any(word in str(k).casefold()
+                        for word in ("card", "payment", "cvv", "billing"))]
+    if forbidden:
+        raise HTTPException(422, "Card details are never accepted here; Stripe hosts checkout.")
+    try:
+        return create_checkout_session(
+            str(payload.get("tier") or ""),
+            founding=bool(payload.get("founding")))
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    except CheckoutNotConfigured as error:
+        raise HTTPException(503, str(error)) from error
+
+@app.post("/api/membership/stripe/webhook")
+async def membership_stripe_webhook(request: Request):
+    """Stripe webhook (test mode). Signature-verified; livemode rejected.
+    Not loopback-gated because Stripe calls it — the HMAC signature is
+    the gate, exactly as Stripe documents."""
+    from .checkout import WebhookRejected, handle_webhook_event, verify_webhook_signature
+    payload = await request.body()
+    try:
+        event = verify_webhook_signature(
+            payload, request.headers.get("stripe-signature", ""))
+        with connect() as db:
+            result = handle_webhook_event(db, event)
+    except WebhookRejected as error:
+        raise HTTPException(400, str(error)) from error
+    return {"received": True, **result}
+
+@app.post("/api/membership/checkout/claim")
+def membership_checkout_claim(payload: dict[str, Any], request: Request):
+    """One-time local claim of the license key for a paid test checkout."""
+    from .checkout import claim_license_key
+    if not _membership_local_request(request):
+        raise HTTPException(403, "License claim is available only to the local desktop engine.")
+    try:
+        with connect() as db:
+            return claim_license_key(db, str(payload.get("session_id") or ""))
+    except LookupError as error:
+        raise HTTPException(404, str(error)) from error
+    except PermissionError as error:
+        raise HTTPException(409, str(error)) from error
+    except RuntimeError as error:
+        raise HTTPException(503, str(error)) from error
+
 @app.get('/health')
 @app.get('/api/health')
 def health():
