@@ -1,0 +1,294 @@
+# Pinned USER runtime lock: exactly what install_windows.ps1 and
+# install_linux.sh install on a user PC, with --no-deps. Complete
+# transitive closure of requirements-desktop.txt plus the Linux
+# PyQt6-WebEngine desktop stack (linux markers; Windows skips them,
+# macOS/openbsd markers come from pywebview). NO dev tools
+# (playwright/mypy/ruff/coverage/httpx live only in requirements.lock
+# for CI) and NO opencv-python GUI build: rapidocr-onnxruntime declares
+# it transitively, but opencv-python-headless provides the same cv2
+# module, so the GUI build is deliberately omitted here and the
+# --no-deps install cannot pull it back. constraints.txt pins it to
+# the headless version for any resolving (non-lock) install path.
+# Regenerate (then delete the opencv-python entry the resolver adds):
+#   printf '%s\n' '-r requirements-desktop.txt' \
+#     "PyQt6-WebEngine>=6.7,<7; sys_platform == 'linux'" > /tmp/runtime.in
+#   uv pip compile /tmp/runtime.in --python-version 3.11 --universal \
+#     --constraint requirements.lock --constraint constraints.txt \
+#     --output-file requirements-runtime.lock
+annotated-doc==0.0.7
+    # via
+    #   -c requirements.lock
+    #   fastapi
+annotated-types==0.8.0
+    # via
+    #   -c requirements.lock
+    #   pydantic
+anyio==4.16.0
+    # via
+    #   -c requirements.lock
+    #   fastapi
+    #   starlette
+    #   watchfiles
+backports-tarfile==1.2.0 ; python_full_version < '3.12'
+    # via
+    #   -c requirements.lock
+    #   jaraco-context
+bottle==0.13.5
+    # via pywebview
+cffi==2.1.1 ; (platform_python_implementation != 'PyPy' and sys_platform == 'linux') or sys_platform == 'win32'
+    # via
+    #   -c requirements.lock
+    #   clr-loader
+    #   cryptography
+click==8.5.1
+    # via
+    #   -c requirements.lock
+    #   uvicorn
+clr-loader==0.3.1 ; sys_platform == 'win32'
+    # via pythonnet
+colorama==0.4.6 ; sys_platform == 'win32'
+    # via
+    #   -c requirements.lock
+    #   tqdm
+cryptography==51.0.1 ; sys_platform == 'linux'
+    # via
+    #   -c requirements.lock
+    #   secretstorage
+fastapi==0.168.3
+    # via
+    #   -c requirements.lock
+    #   -r requirements.txt
+flatbuffers==26.12.11
+    # via
+    #   -c requirements.lock
+    #   onnxruntime
+h11==0.16.0
+    # via
+    #   -c requirements.lock
+    #   uvicorn
+httptools==0.9.0
+    # via
+    #   -c requirements.lock
+    #   uvicorn
+idna==3.22
+    # via
+    #   -c requirements.lock
+    #   anyio
+importlib-metadata==10.2.0 ; python_full_version < '3.12'
+    # via
+    #   -c requirements.lock
+    #   keyring
+jaraco-classes==3.4.0
+    # via
+    #   -c requirements.lock
+    #   keyring
+jaraco-context==6.1.2
+    # via
+    #   -c requirements.lock
+    #   keyring
+jaraco-functools==4.6.0
+    # via
+    #   -c requirements.lock
+    #   keyring
+jeepney==0.9.0 ; sys_platform == 'linux'
+    # via
+    #   -c requirements.lock
+    #   keyring
+    #   secretstorage
+keyring==25.7.0
+    # via
+    #   -c requirements.lock
+    #   -r requirements.txt
+lazy-importer==0.1.0 ; python_full_version < '3.12'
+    # via
+    #   -c requirements.lock
+    #   importlib-metadata
+more-itertools==11.2.1
+    # via
+    #   -c requirements.lock
+    #   jaraco-classes
+    #   jaraco-functools
+numpy==2.4.6 ; python_full_version < '3.12'
+    # via
+    #   -c requirements.lock
+    #   -r requirements.txt
+    #   onnxruntime
+        #   opencv-python-headless
+    #   rapidocr-onnxruntime
+    #   shapely
+numpy==2.5.5 ; python_full_version >= '3.12'
+    # via
+    #   -c requirements.lock
+    #   -r requirements.txt
+    #   onnxruntime
+        #   opencv-python-headless
+    #   rapidocr-onnxruntime
+    #   shapely
+onnxruntime==1.32.0
+    # via
+    #   -c constraints.txt
+    #   -c requirements.lock
+    #   -r requirements.txt
+    #   rapidocr-onnxruntime
+opencv-python-headless==4.14.0.94
+    # via
+    #   -c constraints.txt
+    #   -c requirements.lock
+    #   -r requirements.txt
+opentelemetry-api==1.46.2
+    # via
+    #   -c requirements.lock
+    #   fastapi
+packaging==26.4
+    # via
+    #   -c requirements.lock
+    #   onnxruntime
+    #   pytesseract
+    #   qtpy
+pillow==11.3.0
+    # via
+    #   -c requirements.lock
+    #   -r requirements.txt
+    #   pytesseract
+    #   rapidocr-onnxruntime
+protobuf==7.37.1
+    # via
+    #   -c requirements.lock
+    #   onnxruntime
+proxy-tools==0.1.0
+    # via pywebview
+psutil==7.2.2
+    # via
+    #   -c requirements.lock
+    #   -r requirements.txt
+pyclipper==1.4.0
+    # via
+    #   -c requirements.lock
+    #   rapidocr-onnxruntime
+pycparser==3.12 ; implementation_name != 'PyPy' and ((platform_python_implementation != 'PyPy' and sys_platform == 'linux') or sys_platform == 'win32')
+    # via
+    #   -c requirements.lock
+    #   cffi
+pydantic==2.14.4
+    # via
+    #   -c requirements.lock
+    #   fastapi
+pydantic-core==2.50.5
+    # via
+    #   -c requirements.lock
+    #   pydantic
+pyobjc-core==13.1 ; sys_platform == 'darwin'
+    # via
+    #   pyobjc-framework-cocoa
+    #   pyobjc-framework-quartz
+    #   pyobjc-framework-security
+    #   pyobjc-framework-webkit
+    #   pywebview
+pyobjc-framework-cocoa==13.1 ; sys_platform == 'darwin'
+    # via
+    #   pyobjc-framework-quartz
+    #   pyobjc-framework-security
+    #   pyobjc-framework-webkit
+    #   pywebview
+pyobjc-framework-quartz==13.1 ; sys_platform == 'darwin'
+    # via pywebview
+pyobjc-framework-security==13.1 ; sys_platform == 'darwin'
+    # via pywebview
+pyobjc-framework-webkit==13.1 ; sys_platform == 'darwin'
+    # via pywebview
+pyqt6==6.12.2 ; sys_platform == 'linux'
+    # via pyqt6-webengine
+pyqt6-qt6==6.12.1 ; sys_platform == 'linux'
+    # via
+    #   pyqt6
+    #   pyqt6-webengine-qt6
+pyqt6-sip==13.13.2 ; sys_platform == 'linux'
+    # via
+    #   pyqt6
+    #   pyqt6-webengine
+pyqt6-webengine==6.140.1 ; sys_platform == 'linux'
+    # via -r requirements-runtime.in.tmp
+pyqt6-webengine-qt6==6.140.1 ; sys_platform == 'linux'
+    # via pyqt6-webengine
+pytesseract==0.3.13
+    # via -r requirements-desktop.txt
+python-dotenv==1.2.4
+    # via
+    #   -c requirements.lock
+    #   uvicorn
+pythonnet==3.2.1 ; sys_platform == 'win32'
+    # via pywebview
+pywebview==5.4
+    # via -r requirements-desktop.txt
+pywin32-ctypes==0.2.3 ; sys_platform == 'win32'
+    # via
+    #   -c requirements.lock
+    #   keyring
+pyyaml==6.0.5
+    # via
+    #   -c requirements.lock
+    #   rapidocr-onnxruntime
+    #   uvicorn
+qtpy==2.4.3 ; sys_platform == 'openbsd6'
+    # via pywebview
+rapidocr-onnxruntime==1.4.4
+    # via
+    #   -c constraints.txt
+    #   -c requirements.lock
+    #   -r requirements.txt
+secretstorage==3.5.0 ; sys_platform == 'linux'
+    # via
+    #   -c requirements.lock
+    #   keyring
+shapely==2.2.0
+    # via
+    #   -c requirements.lock
+    #   rapidocr-onnxruntime
+six==1.17.0
+    # via
+    #   -c requirements.lock
+    #   rapidocr-onnxruntime
+starlette==1.11.2
+    # via
+    #   -c requirements.lock
+    #   fastapi
+tqdm==4.70.2
+    # via
+    #   -c requirements.lock
+    #   rapidocr-onnxruntime
+typing-extensions==4.16.0
+    # via
+    #   -c requirements.lock
+    #   anyio
+    #   fastapi
+    #   opentelemetry-api
+    #   pydantic
+    #   pydantic-core
+    #   pywebview
+    #   starlette
+    #   typing-inspection
+typing-inspection==0.4.5
+    # via
+    #   -c requirements.lock
+    #   fastapi
+    #   pydantic
+uvicorn==0.58.0
+    # via
+    #   -c requirements.lock
+    #   -r requirements.txt
+uvloop==0.24.0 ; platform_python_implementation != 'PyPy' and sys_platform != 'cygwin' and sys_platform != 'win32'
+    # via
+    #   -c requirements.lock
+    #   uvicorn
+watchfiles==1.3.0
+    # via
+    #   -c requirements.lock
+    #   uvicorn
+websockets==17.4
+    # via
+    #   -c requirements.lock
+    #   uvicorn
+zipp==4.1.2 ; python_full_version < '3.12'
+    # via
+    #   -c requirements.lock
+    #   importlib-metadata
