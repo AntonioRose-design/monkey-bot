@@ -157,7 +157,8 @@ class UIBrainTests(unittest.TestCase):
         self.graph.record_transition("nest_hud", "daily_quest", "Quests", .13, .08)
         self.graph.record_transition("nest_hud", "daily_quest", "Quests", .13, .08)
         self.graph.record_transition("nest_hud", "daily_quest", "Quests", .13, .08, success=False)
-        edge = self.graph.graph()["edges"][0]
+        edge = next(e for e in self.graph.graph()["edges"]
+                    if e["from_node"] == "nest_hud" and e["to_node"] == "daily_quest")
         self.assertEqual(edge["traversal_count"], 3)
         self.assertEqual(edge["successes"], 2)
         self.assertEqual(edge["failures"], 1)
