@@ -29,6 +29,8 @@ except ImportError:  # Vision endpoints degrade gracefully; FastAPI still boots.
 from .database import connect, database_path
 from .emulator_scanner import find_adb_for_console, resolve_ldplayer_adb_serial
 from .process_utils import run_hidden
+from .failure_dataset import FailureDataset, xray_polling_policy
+from .teach_consumer import TeachAnchorConsumer
 from .vision_detectors import detect_visual_cues
 from .world_navigator import pan_world_map, spiral_search_world_map, scroll_menu_until_target, reverse_pan_path
 
@@ -800,6 +802,22 @@ class UIBrain:
             "vlm_advice": advice,
         }
 
+    def teach_anchors(self, label: str, *, screen_dhash: str | None = None,
+                      ocr_labels: list[str] | None = None,
+                      max_results: int = 5) -> dict[str, Any]:
+        """Advisory Teach Mode candidates for routines (audit P5).
+
+        In-process consumer API: a routine may ask where a control was
+        taught, but must corroborate on the current frame and verify the
+        transition after any tap. Never blind tap authority; spend-like
+        labels are filtered inside the consumer.
+        """
+        with self._lock:
+            actions = [dict(item) for item in self._learned_actions]
+        return TeachAnchorConsumer(actions).query(
+            label, screen_dhash=screen_dhash, ocr_labels=ocr_labels,
+            max_results=max_results)
+
 
 brain = UIBrain()
 
@@ -1192,6 +1210,81 @@ def teach_live_action(payload: TeachActionRequest):
         "template_size": [64, 64],
         "directory": "data/harvested_templates/buttons/",
     }
+
+
+@router.get("/teach/anchors")
+def teach_anchor_candidates(label: str, screen_dhash: str | None = None,
+                            ocr_labels: str | None = None):
+    """Advisory-only Teach Mode candidates; never tap authority."""
+    labels = [item.strip() for item in (ocr_labels or "").split(",") if item.strip()]
+    return brain.teach_anchors(label, screen_dhash=screen_dhash, ocr_labels=labels)
+
+
+def _failure_dataset() -> FailureDataset:
+    return FailureDataset(brain.db_path.parent / "failure_dataset")
+
+
+class FailureLabelRequest(BaseModel):
+    routine: str = Field(min_length=1, max_length=80)
+    scene: str = Field(min_length=1, max_length=80)
+    correct_control: str = Field(min_length=1, max_length=80)
+    x_pct: float = Field(ge=0, le=1)
+    y_pct: float = Field(ge=0, le=1)
+    instance_id: str | None = Field(default=None, max_length=120)
+    failure_code: str = Field(default="", max_length=120)
+    expected_outcome: str = Field(default="", max_length=240)
+    notes: str = Field(default="", max_length=500)
+    label_kind: str = "correct_control"
+    verified: bool = False
+
+
+@router.post("/failure-labels")
+def create_failure_label(payload: FailureLabelRequest):
+    """Label a failure screenshot for golden regression (audit P3).
+
+    With instance_id, captures the live frame; without, stores the label
+    alone. Spend-like controls can only be labeled do_not_tap.
+    """
+    screenshot = None
+    if payload.instance_id:
+        screenshot = _capture_instance(payload.instance_id)[2]
+    try:
+        return _failure_dataset().add_label(
+            routine=payload.routine, scene=payload.scene,
+            correct_control=payload.correct_control,
+            x_pct=payload.x_pct, y_pct=payload.y_pct,
+            failure_code=payload.failure_code,
+            expected_outcome=payload.expected_outcome, notes=payload.notes,
+            label_kind=payload.label_kind, verified=payload.verified,
+            screenshot_bytes=screenshot)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.get("/failure-labels")
+def list_failure_labels():
+    dataset = _failure_dataset()
+    labels = dataset.list_labels()
+    return {"labels": labels, "count": len(labels),
+            "golden_case_count": len(dataset.golden_cases())}
+
+
+@router.get("/failure-labels/export")
+def export_failure_evidence():
+    """Secret-scrubbed incident-evidence bundle (relay P6 payload)."""
+    return StreamingResponse(
+        io.BytesIO(_failure_dataset().export_evidence_bundle()),
+        media_type="application/zip",
+        headers={"Content-Disposition":
+                 'attachment; filename="monkeybot-incident-evidence.zip"'})
+
+
+@router.get("/xray-polling-policy")
+def get_xray_polling_policy(routine_running: bool = False,
+                            teach_mode: bool = False):
+    """Frontend polls this: pause X-Ray while a routine runs."""
+    return xray_polling_policy(routine_running=routine_running,
+                               teach_mode=teach_mode)
 
 
 @router.get("/classify")
