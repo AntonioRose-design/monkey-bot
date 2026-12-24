@@ -53,6 +53,22 @@ class RelayAndLanguageTests(unittest.TestCase):
         self.assertIn("Remote Relay setup:", MULTI)
         self.assertNotIn("'Incomplete'", MULTI)
 
+    def test_relay_one_button_and_modal_not_clipped(self):
+        # One-button flow: generate everything, paste relay address, Connect.
+        for marker in ("generateRemoteSetup", "copyRemoteBundle",
+                       "disconnectRemoteRelay", "/api/remote/provision",
+                       "/api/remote/connect", "No hosted relay exists yet",
+                       "pollRemoteRelayStatus"):
+            self.assertIn(marker, INDEX)
+        self.assertIn('id="saveTestRemoteRelay">Connect</button>', INDEX)
+        # Clipping regression: dialog bounded to viewport, body padded,
+        # grid tracks cannot force min-content overflow.
+        self.assertIn("width:min(720px,calc(100vw - 36px))", INDEX)
+        self.assertIn(".remote-relay-body{padding:14px 18px", INDEX)
+        self.assertIn("grid-template-columns:minmax(0,1fr) minmax(0,1fr)", INDEX)
+        # MultiPlayer "Connected now" is the outbound agent, not relay-side hosts.
+        self.assertIn("['Connected now',!!status.agent_connected]", MULTI)
+
     def test_plain_language_disk_and_no_beardai(self):
         self.assertIn("Import / Fetch Android Disk Image", INDEX)
         self.assertNotIn("Android QCOW2 Disk", INDEX)
