@@ -726,6 +726,18 @@ class UIBrain:
                 and item.get("normalized_y") == normalized_y
             )), None)
             if edge is None:
+                # Promote the seeded planning edge in place (it has no
+                # coordinates yet) instead of duplicating it.
+                edge = next((item for item in self._edges if (
+                    item.get("seeded")
+                    and item.get("from_node") == from_node
+                    and item.get("to_node") == to_node
+                    and item.get("tap_label") == label
+                )), None)
+                if edge is not None:
+                    edge["normalized_x"] = normalized_x
+                    edge["normalized_y"] = normalized_y
+            if edge is None:
                 edge = {
                     "from_node": from_node, "to_node": to_node, "tap_label": label,
                     "normalized_x": normalized_x, "normalized_y": normalized_y,
