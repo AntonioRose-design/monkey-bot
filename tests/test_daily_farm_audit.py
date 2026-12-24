@@ -121,7 +121,7 @@ class OodaStrandedAndAlreadyDoneTests(unittest.TestCase):
             tapped.append(candidate["label"])
             return menu  # same menu every time; labels repeat at new coords
 
-        result = run_ooda(goal_for("alliance_tasks"), observe=lambda: menu,
+        run_ooda(goal_for("alliance_tasks"), observe=lambda: menu,
                           act=act, scroll=lambda _f: None,
                           back=lambda _f, _c: nest)
         # Help is claim-like (CLAIM_RE) so it may tap once; signal-only
