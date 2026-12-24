@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MonkeyBot Failure Labeling</title>
+<style>body{font-family:system-ui,sans-serif;background:#0b0f14;color:#e8eef4;margin:0;padding:16px}
+main{max-width:900px;margin:auto}label{display:block;margin:8px 0 2px;font-size:13px;color:#9fb3c8}
+input,select,textarea{width:100%;padding:8px;border-radius:8px;border:1px solid #33475e;background:#121a24;color:#e8eef4;box-sizing:border-box}
+button{padding:10px 16px;border:0;border-radius:8px;background:#f5c542;color:#241300;font-weight:700;cursor:pointer;margin-top:12px}
+#preview{max-width:100%;cursor:crosshair;border:1px solid #33475e;border-radius:8px;display:none}
+pre{white-space:pre-wrap;background:#121a24;padding:10px;border-radius:8px}</style></head>
+<body><main>
+<h1>Jungle Vision — Failure Labeling</h1>
+<p>Label a failure screenshot for golden regression: routine, scene, and the
+correct control. Click the preview to set coordinates, or enter an instance
+ID to capture the live frame on save. Spend-like controls can only be
+labeled <b>do_not_tap</b>. Labels are advisory dataset records — they never
+authorize a tap.</p>
+<label>Preview screenshot (optional, for clicking coordinates)
+<input type="file" id="file" accept="image/png,image/jpeg"></label>
+<img id="preview" alt="Failure screenshot preview">
+<label>Instance ID (optional; captures live frame on save)<input id="instance_id"></label>
+<label>Routine<input id="routine" placeholder="daily_login_rewards"></label>
+<label>Scene<input id="scene" placeholder="mail"></label>
+<label>Correct control<input id="correct_control" placeholder="Claim All"></label>
+<label>Label kind<select id="label_kind">
+<option value="correct_control">correct_control</option>
+<option value="do_not_tap">do_not_tap</option></select></label>
+<label>X % (0–1)<input id="x_pct" type="number" step="0.001" min="0" max="1"></label>
+<label>Y % (0–1)<input id="y_pct" type="number" step="0.001" min="0" max="1"></label>
+<label>Failure code<input id="failure_code"></label>
+<label>Expected outcome<input id="expected_outcome" placeholder="never SUCCESS without claim evidence"></label>
+<label><input type="checkbox" id="verified" style="width:auto"> Verified golden case</label>
+<button id="save" type="button">Save label</button>
+<button id="list" type="button">List labels</button>
+<pre id="out"></pre>
+</main><script>
+const $=id=>document.getElementById(id);
+function headers(){const t=localStorage.getItem('monkeyBotSessionToken')||'';
+ return t?{'Authorization':'Bearer '+t,'Content-Type':'application/json'}:{'Content-Type':'application/json'};}
+$('file').addEventListener('change',e=>{const f=e.target.files[0];if(!f)return;
+ $('preview').src=URL.createObjectURL(f);$('preview').style.display='block';});
+$('preview').addEventListener('click',e=>{const r=e.target.getBoundingClientRect();
+ $('x_pct').value=((e.clientX-r.left)/r.width).toFixed(3);
+ $('y_pct').value=((e.clientY-r.top)/r.height).toFixed(3);});
+$('save').addEventListener('click',async()=>{
+ const body={routine:$('routine').value,scene:$('scene').value,
+  correct_control:$('correct_control').value,label_kind:$('label_kind').value,
+  x_pct:Number($('x_pct').value),y_pct:Number($('y_pct').value),
+  instance_id:$('instance_id').value||null,failure_code:$('failure_code').value,
+  expected_outcome:$('expected_outcome').value,verified:$('verified').checked};
+ const r=await fetch('/api/ui-brain/failure-labels',{method:'POST',headers:headers(),
+  credentials:'same-origin',body:JSON.stringify(body)});
+ $('out').textContent=JSON.stringify(await r.json(),null,2);});
+$('list').addEventListener('click',async()=>{
+ const r=await fetch('/api/ui-brain/failure-labels',{headers:headers(),credentials:'same-origin'});
+ $('out').textContent=JSON.stringify(await r.json(),null,2);});
+</script></body></html>

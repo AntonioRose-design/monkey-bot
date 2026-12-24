@@ -18,8 +18,11 @@
        fast-forwards an existing clean checkout there. A checkout with
        local changes is never overwritten - the script stops and says so.
     3. Hands off to install_windows.ps1 in the checkout, which creates
-       the .venv, installs dependencies, creates the Desktop / Start
-       Menu shortcuts, and launches Ant Legion Universe.
+       the .venv, installs the pinned runtime dependencies
+       (requirements-runtime.lock; no dev tools), optionally installs
+       the Tesseract OCR executable via winget (UB-Mannheim.TesseractOCR,
+       non-fatal if unavailable), creates the Desktop / Start Menu
+       shortcuts, and launches Ant Legion Universe.
 
   Re-running this script is the update path: it fast-forwards and
   re-runs the setup. It never deletes your data folder, .env, or venv.
