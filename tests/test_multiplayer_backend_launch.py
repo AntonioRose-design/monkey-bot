@@ -1,6 +1,8 @@
 """Execution-path tests for the MultiPlayer backend launch fixes.
 
 QEMU/ADB/CLI are mocked throughout; no real guest is started.
+CI rerun note: full local suite 1330 OK; Ubuntu job failed once with no
+annotation detail (Windows + lint green) — rerunning to check for flake.
 """
 import io
 import json
