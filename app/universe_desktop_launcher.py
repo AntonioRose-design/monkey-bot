@@ -53,6 +53,7 @@ def _start_local_engine() -> subprocess.Popen:
     env.setdefault("MONKEY_BOT_AUTOMATION_SCHEDULER", "1")
     env["MONKEY_BOT_API_TOKEN"] = env.get("MONKEY_BOT_API_TOKEN") or os.urandom(32).hex()
     command = [sys.executable, "-m", "uvicorn", "app.main:app", "--host", HOST, "--port", str(PORT), "--log-level", "warning", "--no-access-log"]
+    logging.info("Universe shell root=%s python=%s", ROOT, sys.executable)
     logging.info("Starting local engine: %s", command)
     return subprocess.Popen(
         command, cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
@@ -89,6 +90,43 @@ def _shutdown_engine() -> None:
             _server.kill()
             _server.wait(timeout=3)
     _server = None
+
+
+def _repair_desktop_shortcuts() -> None:
+    """Point the Desktop shortcuts at THIS checkout's venv + launcher.
+
+    A shortcut created from an older/stale clone keeps launching that
+    clone's code forever: pulling the canonical clone then changes
+    nothing the user sees (outdated desktop apps, Remember me still
+    broken after the fix merged). Repairing on every launch makes the
+    shortcut follow whichever checkout was most recently run from.
+    Best-effort: never blocks startup.
+    """
+    if os.name != "nt":
+        return
+    pythonw = ROOT / ".venv" / "Scripts" / "pythonw.exe"
+    if not pythonw.is_file():
+        return
+    script = (
+        "$shell = New-Object -ComObject WScript.Shell; "
+        "$desktop = [Environment]::GetFolderPath('Desktop'); "
+        "foreach ($spec in @(@('Ant Legion Universe','-m app.universe_desktop_launcher'),"
+        "@('MonkeyBot Desktop','-m app.desktop_launcher'))) { "
+        "$lnk = $shell.CreateShortcut((Join-Path $desktop ($spec[0] + '.lnk'))); "
+        f"$lnk.TargetPath = '{pythonw}'; $lnk.Arguments = $spec[1]; "
+        f"$lnk.WorkingDirectory = '{ROOT}'; $lnk.Save() }}"
+    )
+    try:
+        subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive",
+             "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden",
+             "-Command", script],
+            cwd=str(ROOT), capture_output=True, text=True, timeout=15,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        logging.info("Desktop shortcuts repaired to launch from %s", ROOT)
+    except Exception:
+        logging.exception("Desktop shortcut repair failed.")
 
 
 def _run_windows() -> int:
@@ -130,6 +168,7 @@ def _run_windows() -> int:
         except Exception:
             logging.exception("Could not apply the native Universe icon.")
         threading.Thread(target=progress_worker, name="universe-startup", daemon=True).start()
+        threading.Thread(target=_repair_desktop_shortcuts, name="shortcut-repair", daemon=True).start()
     window.events.shown += on_shown
     try:
         from .webview_storage import start_webview
