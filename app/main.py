@@ -241,6 +241,11 @@ class UTF8StaticFiles(StaticFiles):
             if not media_type and javascript_path:
                 media_type = "application/javascript"
             response.headers["content-type"] = f"{media_type}; charset=utf-8"
+            # Local server, cheap revalidation: after a pull the webview
+            # must never pair fresh (no-store) HTML with stale cached JS
+            # (identity/telemetry) -- that mix looks like a half-applied
+            # redesign and needed Ctrl+F5 to clear. ETag still 304s.
+            response.headers["cache-control"] = "no-cache"
         return response
 
 

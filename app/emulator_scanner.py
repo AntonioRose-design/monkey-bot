@@ -1098,9 +1098,20 @@ def probe_monkey_emulator() -> dict[str, Any]:
                     "runtime_status": "Ant Legion Runtime Verified" if runtime_verified else ("Android Guest Boot Verified" if boot_verified else "Ghost Runtime (QEMU + WHPX/KVM)"),
                     "runtime_verified": runtime_verified,
                     "instance_controls_enabled": bool(engine.get("instance_controls_enabled") and available),
-                    # The authenticated local-agent API serving this probe is the browser bridge.
-                    "browser_bridge_ready": runtime_verified,
-                    "browser_bridge_transport": "Authenticated MonkeyBot Local Agent HTTP API" if runtime_verified else None,
+                    # The bridge is the authenticated local-agent API answering
+                    # this probe. It is ready whenever the engine answered,
+                    # even with no guest running; emulator/game verification
+                    # is reported separately and must not read as "bridge
+                    # not verified" on an idle-but-online engine.
+                    "engine_online": True,
+                    "emulator_state": (
+                        "verified" if runtime_verified
+                        else "boot_verified" if boot_verified
+                        else "running" if running_instances
+                        else "idle"
+                    ),
+                    "browser_bridge_ready": True,
+                    "browser_bridge_transport": "Authenticated MonkeyBot Local Agent HTTP API",
                     "instances": instances,
                     "counts": {"total": len(instances),
                                "running": len(running_instances),
@@ -1156,6 +1167,7 @@ def probe_monkey_emulator() -> dict[str, Any]:
         "ant_legion_foreground_verified": False,
         "runtime_status": "Ghost Runtime (QEMU + WHPX/KVM)" if available else "Not detected",
         "runtime_verified": False, "instance_controls_enabled": False,
+        "engine_online": False, "emulator_state": "unknown",
         "browser_bridge_ready": False, "instances": [],
         "counts": {"total": 0, "running": 0, "stopped": 0, "boot_verified": 0, "active": 0},
         "base_image_verified": False,

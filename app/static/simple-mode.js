@@ -32,7 +32,7 @@
   }catch(e){simpleStats=null}finally{statsBusy=false}
  }
  function step(done,title,body,actionLabel,action){
-  return '<div class="onboard-step'+(done?' done':'')+'"><span class="step-state">'+(done?'✅':'⬜')+'</span><h3>'+esc(title)+'</h3><p>'+esc(body)+'</p>'+(done?'<span class="small">Done</span>':'<button type="button" class="primary" data-onboard="'+action+'">'+esc(actionLabel)+'</button>')+'</div>';
+  return '<div class="onboard-step'+(done?' done':'')+'"><span class="step-state">'+(done?'✓':'○')+'</span><h3>'+esc(title)+'</h3><p>'+esc(body)+'</p>'+(done?'<span class="small">Done</span>':'<button type="button" class="primary" data-onboard="'+action+'">'+esc(actionLabel)+'</button>')+'</div>';
  }
  function renderSimple(){try{renderSimpleInner()}catch(e){if(window.console)console.warn('Simple Mode render',e)}}
  function renderSimpleInner(){
