@@ -1,6 +1,24 @@
 {
   "monkey-emulator": [
     {
+      "badge": "Improved",
+      "body": "Merged 2026-12-24. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-24",
+      "pr": 202,
+      "sha": "767210c",
+      "status": "merged-not-live-proven",
+      "title": "Hard reload cache-bust: F5/Ctrl+R/Ctrl+F5 + Refresh on all views incl MultiPlayer"
+    },
+    {
+      "badge": "Fixed",
+      "body": "Merged 2026-12-24. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-24",
+      "pr": 201,
+      "sha": "776aaec",
+      "status": "merged-not-live-proven",
+      "title": "Fix LDPlayer launch deadlock + MultiPlayer QEMU fallback"
+    },
+    {
       "badge": "Fixed",
       "body": "Merged 2026-12-24. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
       "date": "2026-12-24",
@@ -56,6 +74,42 @@
   ],
   "monkeybot": [
     {
+      "badge": "Improved",
+      "body": "Merged 2026-12-24. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-24",
+      "pr": 203,
+      "sha": "e1ce4a3",
+      "status": "merged-not-live-proven",
+      "title": "Routine startup speed: wake worker on Run Now, reuse startup frame, single ADB resolve, warm OCR"
+    },
+    {
+      "badge": "Fixed",
+      "body": "Merged 2026-12-24. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-24",
+      "pr": 200,
+      "sha": "4f1caa6",
+      "status": "merged-not-live-proven",
+      "title": "Fix mobile zoom scale: whole hero art, compact topbar/type"
+    },
+    {
+      "badge": "Improved",
+      "body": "Merged 2026-12-24. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-24",
+      "pr": 199,
+      "sha": "490eb76",
+      "status": "merged-not-live-proven",
+      "title": "T hero responsive front door: restored photoreal art, KPI/donut open, fits any device"
+    },
+    {
+      "badge": "New",
+      "body": "Merged 2026-12-24. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-24",
+      "pr": 197,
+      "sha": "de2ff25",
+      "status": "merged-not-live-proven",
+      "title": "What's New auto-updates from merged PRs (merged-not-live-proven)"
+    },
+    {
       "badge": "New",
       "body": "Merged 2026-12-24. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
       "date": "2026-12-24",
@@ -63,6 +117,15 @@
       "sha": "e2e7607",
       "status": "merged-not-live-proven",
       "title": "Mobile/PWA all platforms: manifest, network-first SW, install meta, safe-area layer"
+    },
+    {
+      "badge": "New",
+      "body": "Merged 2026-12-24. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-24",
+      "pr": 192,
+      "sha": "e3e63e5",
+      "status": "merged-not-live-proven",
+      "title": "Linux: tarball/.deb/AppImage packaging + installer/desktop-entry fixes"
     },
     {
       "badge": "Improved",
@@ -84,30 +147,14 @@
     },
     {
       "badge": "New",
-      "body": "Merged 2026-12-24. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "body": "Live-verified by Antonio on 2026-12-24: Basic $10/month (27 routines), Elite $25/month (44 routines), Legendary VIP $34.99/month (50 routines). Checkout is still Coming soon and nothing is charged yet; the routine counts are catalog tiers, not live-proven routines.",
+      "curated": true,
       "date": "2026-12-24",
       "pr": 187,
+      "proof": "Antonio verified the pricing display live on 2026-12-24 (screenshot): Basic $10, Elite $25, Legendary VIP $34.99, with 27/44/50 routine tiers. Pricing display only.",
       "sha": "7dd81ef",
-      "status": "merged-not-live-proven",
+      "status": "live-proven",
       "title": "Membership pricing: Basic $10 / Elite $25 / VIP $34.99, fair routine tiers"
-    },
-    {
-      "badge": "Improved",
-      "body": "Merged 2026-12-24. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
-      "date": "2026-12-24",
-      "pr": 185,
-      "sha": "3ffcbe8",
-      "status": "merged-not-live-proven",
-      "title": "YOLO HUD: letterbox loader, synthetic dataset pipeline, YOLO26n shadow model docs"
-    },
-    {
-      "badge": "New",
-      "body": "Merged 2026-12-24. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
-      "date": "2026-12-24",
-      "pr": 182,
-      "sha": "40d8c0e",
-      "status": "merged-not-live-proven",
-      "title": "Approved realistic logos + per-universe What's New"
     },
     {
       "badge": "New",
@@ -140,15 +187,6 @@
       "title": "One-button Remote Relay"
     },
     {
-      "badge": "Improved",
-      "body": "Merged 2026-12-24. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
-      "date": "2026-12-24",
-      "pr": 178,
-      "sha": "a198c23",
-      "status": "merged-not-live-proven",
-      "title": "Vision speed: vectorize CLAHE, cache template/candidate edge signatures"
-    },
-    {
       "badge": "Fixed",
       "body": "Already-done dailies now count as done instead of looping, unknown screens recover safely instead of tapping blind, and Event Sweep ends back on your nest.",
       "curated": true,
@@ -167,24 +205,6 @@
       "sha": "9643eb6",
       "status": "merged-not-live-proven",
       "title": "Train Ants goes to the habitats"
-    },
-    {
-      "badge": "Improved",
-      "body": "Merged 2026-12-21. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
-      "date": "2026-12-21",
-      "pr": 175,
-      "sha": "77bc88e",
-      "status": "merged-not-live-proven",
-      "title": "Speed track: batch spatial seeding, cache captures/OCR, poll instead of fixed sleeps"
-    },
-    {
-      "badge": "Fixed",
-      "body": "Merged 2026-12-21. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
-      "date": "2026-12-21",
-      "pr": 174,
-      "sha": "c0154f5",
-      "status": "merged-not-live-proven",
-      "title": "Fix Daily Login Gift Center arrival, ladybug tap mapping, close-X bounds"
     }
   ]
 }
