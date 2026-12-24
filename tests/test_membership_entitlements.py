@@ -128,10 +128,12 @@ class MembershipTests(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 require_routine_entitlement("not_a_routine", standard)
             elite = license_db(tier="ELITE")
-            require_routine_entitlement("deep_tally_scan", elite)
+            with self.assertRaises(PermissionError):
+                require_routine_entitlement("deep_tally_scan", elite)
             with self.assertRaises(PermissionError):
                 require_routine_entitlement("join_rally", elite)
             vip = license_db(tier="LEGENDARY_VIP")
+            require_routine_entitlement("deep_tally_scan", vip)
             require_routine_entitlement("join_rally", vip)
 
     def test_license_states_are_distinct(self):
