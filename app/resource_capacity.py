@@ -105,6 +105,9 @@ def plan_rotation_capacity(
         "memory_capacity": memory_budget,
         "limited_by": limits,
         "admitted": effective > 0,
+        # Named code so a queued-but-not-running slot is never a silent
+        # generic "queued": budget 0 means NOT running, waiting on host.
+        "failure_code": None if effective > 0 else "host_budget_zero",
         "minimum_one_admitted": bool(minimum_one and effective == 1),
         "message": (
             "Host RAM is tight: admitting 1 slot (reserve waived for the "

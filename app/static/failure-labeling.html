@@ -1,20 +1,29 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>MonkeyBot Failure Labeling</title>
+<title>MonkeyBot Auto-Labeled Failures</title>
 <style>body{font-family:system-ui,sans-serif;background:#0b0f14;color:#e8eef4;margin:0;padding:16px}
 main{max-width:900px;margin:auto}label{display:block;margin:8px 0 2px;font-size:13px;color:#9fb3c8}
 input,select,textarea{width:100%;padding:8px;border-radius:8px;border:1px solid #33475e;background:#121a24;color:#e8eef4;box-sizing:border-box}
 button{padding:10px 16px;border:0;border-radius:8px;background:#f5c542;color:#241300;font-weight:700;cursor:pointer;margin-top:12px}
 #preview{max-width:100%;cursor:crosshair;border:1px solid #33475e;border-radius:8px;display:none}
-pre{white-space:pre-wrap;background:#121a24;padding:10px;border-radius:8px}</style></head>
+pre{white-space:pre-wrap;background:#121a24;padding:10px;border-radius:8px}
+.card{background:#121a24;border:1px solid #33475e;border-radius:8px;padding:10px;margin:8px 0}
+.card b{color:#f5c542}.muted{color:#9fb3c8;font-size:13px}details{margin-top:20px}</style></head>
 <body><main>
-<h1>Jungle Vision — Failure Labeling</h1>
-<p>Label a failure screenshot for golden regression: routine, scene, and the
-correct control. Click the preview to set coordinates, or enter an instance
-ID to capture the live frame on save. Spend-like controls can only be
-labeled <b>do_not_tap</b>. Labels are advisory dataset records — they never
-authorize a tap.</p>
+<h1>Jungle Vision — Auto-Labeled Failures</h1>
+<p><b>Labeling is automatic.</b> Every routine failure is labeled by
+MonkeyBot itself — scene, expected vs observed, failure code and OCR
+evidence, with the failure frame when one was captured. There is no
+manual Label Failure step. Auto labels are evidence only: never verified,
+never golden, and they never authorize a tap.</p>
+<p class="muted" id="counts">Loading auto-labeled failures…</p>
+<div id="labels"></div>
+<button id="list" type="button">Refresh</button>
+<details>
+<summary>Optional: manual correction / verify a golden case</summary>
+<p class="muted">Only for naming the correct control or verifying a golden
+regression case. Spend-like controls can only be labeled <b>do_not_tap</b>.</p>
 <label>Preview screenshot (optional, for clicking coordinates)
 <input type="file" id="file" accept="image/png,image/jpeg"></label>
 <img id="preview" alt="Failure screenshot preview">
@@ -30,13 +39,31 @@ authorize a tap.</p>
 <label>Failure code<input id="failure_code"></label>
 <label>Expected outcome<input id="expected_outcome" placeholder="never SUCCESS without claim evidence"></label>
 <label><input type="checkbox" id="verified" style="width:auto"> Verified golden case</label>
-<button id="save" type="button">Save label</button>
-<button id="list" type="button">List labels</button>
+<button id="save" type="button">Save correction</button>
+</details>
 <pre id="out"></pre>
 </main><script>
 const $=id=>document.getElementById(id);
 function headers(){const t=localStorage.getItem('monkeyBotSessionToken')||'';
  return t?{'Authorization':'Bearer '+t,'Content-Type':'application/json'}:{'Content-Type':'application/json'};}
+function esc(v){return String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+async function load(){
+ const r=await fetch('/api/ui-brain/failure-labels',{headers:headers(),credentials:'same-origin'});
+ const data=await r.json();
+ $('counts').textContent=(data.auto_count||0)+' auto-labeled • '+(data.manual_count||0)+
+  ' manual correction(s) • '+(data.golden_case_count||0)+' verified golden case(s)';
+ const labels=(data.labels||[]).slice().reverse();
+ $('labels').innerHTML=labels.length?labels.map(function(item){
+  const ocr=item.ocr_evidence||{};
+  return '<div class="card"><b>'+esc(item.routine)+'</b> ['+esc(item.failure_code||'unknown')+'] '+
+   '<span class="muted">'+esc(item.source||'manual')+' • '+esc(item.labeled_at||'')+'</span><br>'+
+   'Scene: '+esc(item.scene||'')+'<br>Expected: '+esc(item.expected||item.expected_outcome||'')+
+   '<br>Observed: '+esc(item.observed||'')+
+   (item.error?'<br>Error: '+esc(item.error):'')+
+   (ocr.labels&&ocr.labels.length?'<br><span class="muted">OCR: '+esc(ocr.labels.join(', '))+'</span>':'')+
+   (item.screenshot?'<br><span class="muted">Frame: '+esc(item.screenshot)+'</span>':'')+'</div>';
+ }).join(''):'<p class="muted">No failures labeled yet. The next routine failure will appear here automatically.</p>';
+}
 $('file').addEventListener('change',e=>{const f=e.target.files[0];if(!f)return;
  $('preview').src=URL.createObjectURL(f);$('preview').style.display='block';});
 $('preview').addEventListener('click',e=>{const r=e.target.getBoundingClientRect();
@@ -50,8 +77,7 @@ $('save').addEventListener('click',async()=>{
   expected_outcome:$('expected_outcome').value,verified:$('verified').checked};
  const r=await fetch('/api/ui-brain/failure-labels',{method:'POST',headers:headers(),
   credentials:'same-origin',body:JSON.stringify(body)});
- $('out').textContent=JSON.stringify(await r.json(),null,2);});
-$('list').addEventListener('click',async()=>{
- const r=await fetch('/api/ui-brain/failure-labels',{headers:headers(),credentials:'same-origin'});
- $('out').textContent=JSON.stringify(await r.json(),null,2);});
+ $('out').textContent=JSON.stringify(await r.json(),null,2);load();});
+$('list').addEventListener('click',load);
+load();
 </script></body></html>

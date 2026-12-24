@@ -57,6 +57,11 @@ from .auto_explorer import (
     building_go_region,
     daily_quest_go_region,
     daily_quest_tasks_to_run,
+    alliance_hub_proof,
+    alliance_tech_already_done,
+    alliance_tech_donate_region,
+    alliance_tech_donation_outcome,
+    alliance_tech_screen_proof,
     free_token_claim_region,
     has_red_notification_badge,
     has_spend_hazard,
@@ -371,7 +376,7 @@ _SAFETY_FAILURE_PATTERNS = (
     r"paid[- ](control|marker|price)", r"svip privilege",
     r"never (actionable|taps inside)", r"is prohibited",
     r"claim withheld", r"top-up safety", r"emergency override",
-    r"hard-locked to zero diamond",
+    r"hard-locked to zero diamond", r"alliance_tech_diamond_blocked",
 )
 _PERMANENT_FAILURE_PATTERNS = (
     r"unknown routine", r"profile is missing", r"routine is disabled",
@@ -1030,6 +1035,9 @@ class DirectADBExecutor:
         # Speed track: verified startup frame reused by the routine body's
         # first capture instead of paying a second screencap+OCR.
         self._startup_frames: dict[str, tuple[float, dict]] = {}
+        # Last captured frame per slot, for AUTOMATIC failure labeling:
+        # every routine failure is labeled with this frame's scene/OCR.
+        self._last_inspections: dict[str, dict] = {}
         try:
             from .screen_inspector import warm_rapidocr
             warm_rapidocr()
@@ -1214,13 +1222,21 @@ class DirectADBExecutor:
         duration_ms = max(
             0, int((clock() - context.get("started_monotonic", clock())) * 1000)
         )
+        _captures = (getattr(self, "_capture_counters", {}) or {}).pop(
+            instance_id, {"count": 0, "total_ms": 0, "fast": 0, "full": 0})
         safe_record_run_event(
             context.get("run_id"), "run_finished",
             step_name=context.get("routine_key"), duration_ms=duration_ms,
             detail={"outcome": outcome,
                     "failure_code": kwargs.get("failure_code"),
                     "popup_count": context.get("popup_count", 0),
-                    "dismissal_count": context.get("dismissal_count", 0)},
+                    "dismissal_count": context.get("dismissal_count", 0),
+                    "capture_count": _captures.get("count", 0),
+                    "capture_total_ms": _captures.get("total_ms", 0),
+                    "capture_avg_ms": int(_captures["total_ms"] / _captures["count"])
+                    if _captures.get("count") else 0,
+                    "capture_fast": _captures.get("fast", 0),
+                    "capture_full": _captures.get("full", 0)},
         )
         safe_finish_routine_run(
             context.get("run_id"), outcome, duration_ms=duration_ms,
@@ -1418,7 +1434,7 @@ class DirectADBExecutor:
                 item,
                 str((inspection.get("vision_intelligence_v4") or {}).get("scene") or "unknown"),
             )
-        return max(
+        best = max(
             choices,
             key=lambda item: (
                 float((item.get("_vision_v4_match") or {}).get("reliability") or 0.5),
@@ -1427,6 +1443,33 @@ class DirectADBExecutor:
                 float(item.get("confidence") or 0),
             ),
         )
+        # Verified-coordinate cache (per slot/session): a control whose
+        # tap previously verified, re-corroborated by current-frame OCR
+        # at the same normalized position (+-2%), skips template tier
+        # routing. Mismatch invalidates; cached coords are never tapped
+        # without current-frame OCR corroboration.
+        try:
+            cache = getattr(self, "_verified_anchor_cache", None)
+            if cache is None:
+                cache = self._verified_anchor_cache = {}
+            image = inspection.get("image")
+            scene = _inspection_scene(inspection)
+            key = (str(inspection.get("_instance_id") or ""), scene,
+                   str(best.get("label") or ""))
+            if image is not None and getattr(image, "width", 0):
+                cx = (float(best.get("left") or 0)
+                      + float(best.get("width") or 0) / 2) / image.width
+                cy = (float(best.get("top") or 0)
+                      + float(best.get("height") or 0) / 2) / image.height
+                hit = cache.get(key)
+                if hit and abs(hit[0] - cx) <= 0.02 and abs(hit[1] - cy) <= 0.02 \
+                        and hit[2] == (image.width, image.height):
+                    best["_anchor_cache_verified"] = True
+                elif hit:
+                    cache.pop(key, None)
+        except Exception:
+            pass
+        return best
 
     @staticmethod
     def _tier_is_locked(inspection: dict, region: dict) -> bool:
@@ -1962,8 +2005,39 @@ class DirectADBExecutor:
             log.debug("Perception annotation skipped for %s", instance_id, exc_info=True)
         return inspection
 
+    def _note_capture_timing(self, instance_id: str, inspection: dict,
+                             *, path: str, started: float) -> dict:
+        """Per-step ms evidence: capture path timing on every frame.
+
+        Antonio 2026-12-24: routines must feel almost instant and speed
+        claims must be measured, not vibes. Every inspection now carries
+        timing_ms {capture_total, path, ...harvester inspect/template},
+        and the active run accumulates capture count/total/avg into its
+        run_finished telemetry detail.
+        """
+        try:
+            total_ms = max(0, int((self._now() - started) * 1000))
+            timing = {"capture_total": total_ms, "path": path}
+            perception = inspection.get("perception") or {}
+            if isinstance(perception.get("timing_ms"), dict):
+                timing.update(perception["timing_ms"])
+            inspection["timing_ms"] = timing
+            counters = getattr(self, "_capture_counters", None)
+            if counters is None:
+                counters = self._capture_counters = {}
+            entry = counters.setdefault(str(instance_id),
+                                        {"count": 0, "total_ms": 0,
+                                         "fast": 0, "full": 0})
+            entry["count"] += 1
+            entry["total_ms"] += total_ms
+            entry[path] = entry.get(path, 0) + 1
+        except Exception:
+            pass
+        return inspection
+
     def _capture_fast_inspection_raw(self, instance_id: str, adb_path: str, adb_serial: str) -> dict:
         """One ADB frame + singleton RapidOCR; avoid Brain/V3/V4 multi-pass preflight."""
+        _started = self._now()
         png = self.harvester._capture_png(adb_path, adb_serial)
         inspection = self.harvester.inspect_live_frame(instance_id, png)
         inspection["_instance_id"] = str(instance_id)
@@ -1976,9 +2050,12 @@ class DirectADBExecutor:
                                    "screen_confidence": 0.95, "fast_nest_hud": fast_nest})
         except Exception as exc:
             log.debug("Fast Nest HUD recognition skipped: %s", str(exc)[:120])
-        return self._annotate_perception(instance_id, inspection)
+        return self._note_capture_timing(
+            instance_id, self._annotate_perception(instance_id, inspection),
+            path="fast", started=_started)
 
     def _capture_inspection_raw(self, instance_id: str, adb_path: str, adb_serial: str) -> dict:
+        _started = self._now()
         png = self.harvester._capture_png(adb_path, adb_serial)
         inspection = self.harvester.inspect_live_frame(instance_id, png)
         inspection["_instance_id"] = str(instance_id)
@@ -2021,15 +2098,32 @@ class DirectADBExecutor:
                 record_nest_ledger(instance_id, str(inspection.get("text") or ""))
             except Exception as exc:
                 log.debug("Fast Nest HUD ledger update skipped: %s", str(exc)[:120])
-            return self._annotate_perception(instance_id, inspection)
+            return self._note_capture_timing(
+                instance_id, self._annotate_perception(instance_id, inspection),
+                path="full", started=_started)
         analysis = inspection.get("vision_intelligence", {})
         try:
             from .ui_brain import brain
-            identified = brain.classify(inspection["image"], inspection.get("regions", []))
-            analysis = self.vision_intelligence.analyze(
-                inspection.get("image"), inspection.get("regions", []),
-                str(inspection.get("text") or ""), graph=brain.graph(), brained=identified,
-            )
+            # Brain classify and V4 classify are independent read-only
+            # passes over the same regions; run them concurrently instead
+            # of serially on every full capture. Analyze still waits for
+            # Brain (it consumes brained=), V4 scene is joined below.
+            from concurrent.futures import ThreadPoolExecutor as _Pool
+            with _Pool(max_workers=2) as _pool:
+                _brain_f = _pool.submit(
+                    brain.classify, inspection["image"],
+                    inspection.get("regions", []))
+                _v4_f = _pool.submit(
+                    self.vision_intelligence_v4.classify, instance_id,
+                    inspection.get("image"), inspection.get("regions", []),
+                    str(inspection.get("text") or ""))
+                identified = _brain_f.result()
+                analysis = self.vision_intelligence.analyze(
+                    inspection.get("image"), inspection.get("regions", []),
+                    str(inspection.get("text") or ""), graph=brain.graph(),
+                    brained=identified,
+                )
+                _v4_scene_parallel = _v4_f.result()
             inspection["screen_identification"] = identified
             inspection["vision_intelligence"] = analysis
             # Fast high-confidence Nest HUD recognition overrides legacy Brain unknowns.
@@ -2049,10 +2143,7 @@ class DirectADBExecutor:
                     inspection["screen_confidence"] = 0.95
             except Exception as fast_exc:
                 log.debug("Fast Nest HUD recognition skipped: %s", str(fast_exc)[:120])
-            v4_scene = self.vision_intelligence_v4.classify(
-                instance_id, inspection.get("image"), inspection.get("regions", []),
-                str(inspection.get("text") or ""),
-            )
+            v4_scene = _v4_scene_parallel
             self.vision_intelligence_v4.annotate_landmark_scores(
                 inspection.get("image"), inspection.get("regions", []),
                 brain.graph(), str(v4_scene.get("scene") or "unknown"),
@@ -2323,7 +2414,9 @@ class DirectADBExecutor:
             )
         if inspection.get("vision_intelligence", {}).get("overlay", {}).get("blocked"):
             # Traceback preflight owns overlay recovery; never auto-dismiss through it here.
-            return self._annotate_perception(instance_id, inspection)
+            return self._note_capture_timing(
+                instance_id, self._annotate_perception(instance_id, inspection),
+                path="full", started=_started)
         labels = [str(item.get("label") or "") for item in inspection.get("regions", [])]
         if is_svip_privilege_card_visible(" ".join([str(inspection.get("text") or ""), *labels])):
             analysis = inspection.setdefault("vision_intelligence", {})
@@ -2331,7 +2424,9 @@ class DirectADBExecutor:
             overlay.update({"unexpected_popup": True, "blocked": True})
             analysis.update({"blocked": True, "reason": "svip_privilege_card_overlay"})
             self._dismiss_svip_privilege_card(instance_id, adb_path, adb_serial, inspection)
-            return self._annotate_perception(instance_id, inspection)
+            return self._note_capture_timing(
+                instance_id, self._annotate_perception(instance_id, inspection),
+                path="full", started=_started)
         # The same Tesseract pass powers the farm scorecard; never recapture
         # or block a safe routine if ledger parsing/storage has a transient error.
         try:
@@ -2385,7 +2480,9 @@ class DirectADBExecutor:
                     _cache[str(instance_id)] = (_digest, _copy.deepcopy(_signals))
         except Exception as exc:
             log.debug("Universal signal scan skipped for %s: %s", instance_id, str(exc)[:160])
-        return self._annotate_perception(instance_id, inspection)
+        return self._note_capture_timing(
+            instance_id, self._annotate_perception(instance_id, inspection),
+            path="full", started=_started)
 
     # -- Global popup interrupter -------------------------------------
     # Every capture (full and fast/flyer) passes through the interrupter
@@ -2412,6 +2509,17 @@ class DirectADBExecutor:
     def _reset_popup_budget(self, instance_id: str) -> None:
         self._popup_budgets.pop(str(instance_id), None)
 
+    def _remember_inspection(self, instance_id: str, inspection: dict) -> dict:
+        """Keep the newest frame per slot for automatic failure labeling."""
+        try:
+            if isinstance(inspection, dict):
+                if not hasattr(self, "_last_inspections"):
+                    self._last_inspections = {}
+                self._last_inspections[str(instance_id)] = inspection
+        except Exception:
+            pass
+        return inspection
+
     def _capture_inspection(
         self, instance_id: str, adb_path: str, adb_serial: str,
         *, popup_intercept: bool = True,
@@ -2421,14 +2529,14 @@ class DirectADBExecutor:
         if startup is not None and self._clock() - startup[0] <= 4.0:
             # Frame was popup-intercepted and nest-verified at routine
             # start; no tap has happened since (taps clear it).
-            return startup[1]
+            return self._remember_inspection(instance_id, startup[1])
         inspection = self._capture_inspection_raw(instance_id, adb_path, adb_serial)
         if not popup_intercept or str(instance_id) in self._popup_capture_guard:
-            return inspection
-        return self._apply_popup_interrupter(
+            return self._remember_inspection(instance_id, inspection)
+        return self._remember_inspection(instance_id, self._apply_popup_interrupter(
             instance_id, adb_path, adb_serial, inspection,
             capture_raw=self._capture_inspection_raw,
-        )
+        ))
 
     def _capture_fast_inspection(
         self, instance_id: str, adb_path: str, adb_serial: str,
@@ -2437,11 +2545,11 @@ class DirectADBExecutor:
         self._check_deadline(instance_id, "capture")
         inspection = self._capture_fast_inspection_raw(instance_id, adb_path, adb_serial)
         if not popup_intercept or str(instance_id) in self._popup_capture_guard:
-            return inspection
-        return self._apply_popup_interrupter(
+            return self._remember_inspection(instance_id, inspection)
+        return self._remember_inspection(instance_id, self._apply_popup_interrupter(
             instance_id, adb_path, adb_serial, inspection,
             capture_raw=self._capture_fast_inspection_raw,
-        )
+        ))
 
     # -- Wait-for-condition -------------------------------------------
     # Polling uses the popup-interrupter capture hook, so a popup that
@@ -2533,13 +2641,91 @@ class DirectADBExecutor:
                 return changed
             return True
 
+        # Fast-first settle (Antonio 2026-12-24 speed): poll the fast
+        # OCR path first; a settled fast frame must carry the same proof
+        # the full path demands -- expected destination scene matched by
+        # OCR scene evidence, or (same-scene) a changed fingerprint --
+        # with no popup/spend/blocked markers. Anything ambiguous
+        # escalates to full-capture polls for the remaining deadline, so
+        # destination proof and fail-closed behavior are unchanged; only
+        # the Brain/V3/V4/universal stack is skipped on proven frames.
+        def settled_fast(after: dict) -> bool:
+            if (after.get("popup_interrupter") or {}).get("parked"):
+                return False
+            text = str(after.get("text") or "").casefold()
+            if any(marker in text for marker in (
+                    "top-up", "top up", "purchase", "buy now", "$")):
+                return False
+            changed = after.get("fingerprint") != before.get("fingerprint")
+            if not changed:
+                return False
+            if destination_wait:
+                scene = _inspection_scene(after)
+                if scene in {"unknown", ""}:
+                    try:
+                        from .scene_arbiter import arbitrate_scene
+                        verdict = arbitrate_scene(after)
+                        if verdict.get("scene") not in {None, "unknown"} \
+                                and float(verdict.get("confidence") or 0) >= 0.7:
+                            scene = str(verdict["scene"])
+                            after["scene_arbiter"] = verdict
+                    except Exception:
+                        pass
+                transition = self.vision_intelligence_v4.verify_transition(
+                    expected_scene, scene, source_scene, 0.9)
+                if not transition.get("matched"):
+                    return False
+                after.setdefault("vision_intelligence", {
+                    "screen_state": scene, "screen_confidence": 0.9,
+                    "blocked": False, "ambiguous": False,
+                    "overlay": {"blocked": False},
+                    "reason": "fast_post_tap_destination_proof"})
+                after.setdefault("vision_intelligence_v4", {
+                    "scene": scene, "confidence": 0.9,
+                    "reason": "fast_post_tap_destination_proof"})
+                after.setdefault("vision_intelligence_v3", {
+                    "temporal_state": "Settled"})
+                return True
+            if require_transition:
+                after.setdefault("vision_intelligence", {
+                    "screen_state": _inspection_scene(after),
+                    "screen_confidence": 0.9, "blocked": False,
+                    "ambiguous": False, "overlay": {"blocked": False},
+                    "reason": "fast_post_tap_change_proof"})
+                after.setdefault("vision_intelligence_v4", {
+                    "scene": _inspection_scene(after), "confidence": 0.9,
+                    "reason": "fast_post_tap_change_proof"})
+                after.setdefault("vision_intelligence_v3", {
+                    "temporal_state": "Settled"})
+                return True
+            return True
+
+        _wait_started = self._now()
+        try:
+            result = self._wait_for_condition(
+                instance_id, adb_path, adb_serial, settled_fast,
+                timeout=min(effective_timeout, 1.6), stop_event=stop_event,
+                fast=True,
+                description=f"post-tap fast settle after {region_label or 'tap'} "
+                            f"(expected {expected_scene})",
+            )
+            result.inspection["post_tap_wait"] = {
+                "path": "fast", "polls": result.polls,
+                "elapsed_ms": int(result.elapsed_seconds * 1000)}
+            return result.inspection
+        except WaitTimeoutError:
+            pass  # escalate to full proof below; nothing was tapped
+        _remaining = max(0.5, effective_timeout - (self._now() - _wait_started))
         try:
             result = self._wait_for_condition(
                 instance_id, adb_path, adb_serial, settled,
-                timeout=effective_timeout, stop_event=stop_event,
+                timeout=_remaining, stop_event=stop_event,
                 description=f"post-tap scene after {region_label or 'tap'} "
                             f"(expected {expected_scene})",
             )
+            result.inspection["post_tap_wait"] = {
+                "path": "full", "polls": result.polls,
+                "elapsed_ms": int((self._now() - _wait_started) * 1000)}
             return result.inspection
         except WaitTimeoutError as exc:
             log.info(
@@ -3300,7 +3486,7 @@ class DirectADBExecutor:
         # coordinate corroborated by current-frame OCR, Tier 3 live OCR/HSV.
         try:
             from .template_matcher import select_anchor_tier
-            tier_candidate = select_anchor_tier(
+            tier_candidate = None if region.get("_anchor_cache_verified") else select_anchor_tier(
                 image, source_scene, region_label, inspection.get("regions") or [],
             )
             if tier_candidate is not None and int(tier_candidate.get("anchor_tier", 3)) in (1, 2, 3):
@@ -3679,11 +3865,22 @@ class DirectADBExecutor:
                         verified=True)
         except Exception as exc:
             log.debug("Verified anchor learning skipped for %s: %s", region_label, str(exc)[:160])
+        try:
+            cache = getattr(self, "_verified_anchor_cache", None)
+            if cache is None:
+                cache = self._verified_anchor_cache = {}
+            cache[(str(instance_id), source_scene, region_label)] = (
+                safe_x_pct, safe_y_pct, (image.width, image.height))
+        except Exception:
+            pass
         self._record_telemetry_event(
             instance_id, "verified_tap", step_name=region_label,
             scene_before=source_scene, scene_after=_inspection_scene(after),
             duration_ms=max(0, int((self._clock() - tap_started) * 1000)),
             detail={"success": True, "expected_scene": expected_v4_scene,
+                    "anchor_cache_verified": bool(
+                        region.get("_anchor_cache_verified")),
+                    "post_tap_wait": after.get("post_tap_wait"),
                     "matched": bool(v4_transition.get("matched")),
                     "changed": bool(changed),
                     "method": method_choice.get("method"),
@@ -4291,6 +4488,178 @@ class DirectADBExecutor:
             claimed += 1
         return inspection, claimed
 
+    def _complete_alliance_tech_donation(
+        self,
+        instance_id: str,
+        routine_label: str,
+        adb_path: str,
+        adb_serial: str,
+        inspection: dict,
+        taps: list[dict],
+        stop_event: threading.Event | None = None,
+        *,
+        max_donations: int = 10,
+    ) -> tuple[dict, dict]:
+        """Donate on the Alliance Tech screen after a Daily Quest Go jump.
+
+        Live failure 2026-12-24 13:14: Go clicked Alliance (hub) and the
+        task counted as visited -- Alliance Tech was never opened and no
+        donation happened. Contract now, fail closed at every step:
+        Alliance hub proof -> exact Alliance Tech tile tap -> Alliance
+        Tech destination proof (>=2 evidences, hub tile alone never
+        counts) -> exact safe Donate tap (resource contribution only;
+        diamond/gem/cash markers reject) -> per-tap outcome evidence
+        (donated/contribution/counter/limit), up to the quest's 10x.
+        Already-done (limit/already donated) is a verified no-op.
+        Every failure raises a named [alliance_tech_*] code, which the
+        execute() funnel auto-labels with scene/expected/observed/OCR.
+        Level-agnostic: no queen/tech level or node cost is assumed.
+        """
+        def _observed(frame: dict) -> str:
+            labels = [str(item.get("label") or "")
+                      for item in frame.get("regions", [])
+                      if isinstance(item, dict) and item.get("label")]
+            return (f"scene={_inspection_scene(frame)}; OCR: "
+                    + ", ".join(labels[:12]))
+
+        def _proof(frame: dict) -> dict:
+            return alliance_tech_screen_proof(
+                str(frame.get("text") or ""), frame.get("regions", []))
+
+        proof = _proof(inspection)
+        if not proof["proven"]:
+            hub = alliance_hub_proof(
+                str(inspection.get("text") or ""),
+                inspection.get("regions", []))
+            if not hub["proven"]:
+                raise RuntimeError(
+                    "[alliance_tech_destination_unverified] Daily Quest Go "
+                    "for Donate for alliance tech did not land on the "
+                    "Alliance hub or Alliance Tech screen (expected "
+                    "Alliance Tech screen with Recommended/Donate; "
+                    f"observed {_observed(inspection)}). No tap was issued.")
+            region = self._best_region(inspection, ("Alliance Tech",))
+            if region is None:
+                raise RuntimeError(
+                    "[alliance_tech_entry_not_found] Alliance hub is open "
+                    "but the Alliance Tech tile was not OCR-confirmed "
+                    "(expected Alliance Tech tile; observed "
+                    f"{_observed(inspection)}). No blind tap was issued.")
+            inspection = self._tap_verified_region(
+                instance_id, routine_label, adb_path, adb_serial,
+                inspection, region, taps, stop_event,
+            )
+            proof = _proof(inspection)
+            if not proof["proven"]:
+                # One fresh frame for a loading screen, then fail closed.
+                inspection = self._capture_inspection(
+                    instance_id, adb_path, adb_serial)
+                proof = _proof(inspection)
+            if not proof["proven"]:
+                raise RuntimeError(
+                    "[alliance_tech_destination_unverified] Alliance Tech "
+                    "tile was tapped but the Alliance Tech screen was not "
+                    "proven (expected Alliance Tech title plus "
+                    "Recommended/Donate/contribution evidence; observed "
+                    f"{_observed(inspection)}). Donation was not attempted.")
+        # Recommended tab only when no donate control is visible yet.
+        if alliance_tech_donate_region(inspection.get("regions", [])) is None:
+            recommended = self._best_region(inspection, ("Recommended",))
+            if recommended is not None:
+                inspection = self._tap_verified_region(
+                    instance_id, routine_label, adb_path, adb_serial,
+                    inspection, recommended, taps, stop_event,
+                )
+                proof = _proof(inspection)
+                if not proof["proven"]:
+                    raise RuntimeError(
+                        "[alliance_tech_destination_unverified] Recommended "
+                        "tab left the proven Alliance Tech screen (expected "
+                        "Alliance Tech screen; observed "
+                        f"{_observed(inspection)}).")
+        donations = 0
+        outcome_evidences: list[str] = []
+        already_done = alliance_tech_already_done(
+            str(inspection.get("text") or ""), inspection.get("regions", []))
+        while donations < max(1, int(max_donations)):
+            if stop_event is not None and stop_event.is_set():
+                raise RuntimeError("Daily Quest execution stopped by operator.")
+            text = str(inspection.get("text") or "")
+            if has_diamond_purchase_prompt(text):
+                raise RuntimeError(
+                    "[alliance_tech_diamond_blocked] HARD BLOCK: Diamond "
+                    "spend prompt on the Alliance Tech screen; no donation "
+                    "tap was issued beyond the intended resource donation.")
+            region = alliance_tech_donate_region(
+                inspection.get("regions", []))
+            if region is None:
+                if donations:
+                    break
+                if already_done:
+                    break
+                raise RuntimeError(
+                    "[alliance_tech_donate_not_found] Alliance Tech screen "
+                    "is proven but no exact safe Donate/Contribute control "
+                    "was OCR-confirmed (expected Donate control; observed "
+                    f"{_observed(inspection)}). No blind tap was issued.")
+            before_text = text
+            # Same-scene tap: counter/toast change is the proof, checked
+            # as outcome evidence below -- not a scene transition.
+            inspection = self._tap_verified_region(
+                instance_id, routine_label, adb_path, adb_serial,
+                inspection, region, taps, stop_event,
+                require_transition=False,
+            )
+            after_text = str(inspection.get("text") or "")
+            if re.search(r"not enough|insufficient|lack of|no resources",
+                         after_text, re.IGNORECASE):
+                raise RuntimeError(
+                    "[alliance_tech_insufficient_resources] Alliance Tech "
+                    "donation was refused for insufficient resources "
+                    f"(observed {_observed(inspection)}).")
+            outcome = alliance_tech_donation_outcome(
+                before_text, after_text, inspection.get("regions", []))
+            if not outcome["proven"]:
+                # One fresh frame: reward toast / counter may lag the tap.
+                inspection = self._capture_inspection(
+                    instance_id, adb_path, adb_serial)
+                outcome = alliance_tech_donation_outcome(
+                    before_text, str(inspection.get("text") or ""),
+                    inspection.get("regions", []))
+            if not outcome["proven"]:
+                raise RuntimeError(
+                    "[alliance_tech_donation_unverified] Donate was tapped "
+                    "on the proven Alliance Tech screen but no donation "
+                    "outcome evidence appeared (expected donated / "
+                    "contribution / counter increase / limit; observed "
+                    f"{_observed(inspection)}).")
+            donations += 1
+            outcome_evidences.extend(outcome["evidences"])
+            already_done = alliance_tech_already_done(
+                str(inspection.get("text") or ""),
+                inspection.get("regions", []))
+            if already_done:
+                break
+            if not _proof(inspection)["proven"]:
+                # Donation proven, then the screen moved (reward page):
+                # stop rather than tapping on an unproven surface.
+                break
+        result = {
+            "donations": donations,
+            "already_done": bool(already_done and donations == 0),
+            "destination_proof": proof,
+            "outcome_evidence": sorted(set(outcome_evidences)),
+        }
+        record_execution_log(
+            instance_id, routine_label, "SUCCESS",
+            "Alliance Tech donation verified: "
+            f"{donations} donation(s)"
+            + ("; already done / limit reached (verified no-op)"
+               if result["already_done"] else "")
+            + f"; destination={proof['evidences']}; "
+            f"outcome={result['outcome_evidence']}.")
+        return inspection, result
+
     def _execute_daily_quest(
         self,
         task: dict,
@@ -4307,6 +4676,8 @@ class DirectADBExecutor:
         skipped: list[str] = []
         claimed_milestones: list[int] = []
         shop_items_claimed = 0
+        alliance_tech_donations = 0
+        alliance_tech_already_done = False
         pending = list(daily_quest_tasks_to_run(options))
         inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
         if (
@@ -4361,7 +4732,22 @@ class DirectADBExecutor:
                         inspection, taps, stop_event,
                     )
                     shop_items_claimed += claimed_shop
-                # The Go jump is intentionally navigation-only. Quiz answers,
+                if quest_task.get("key") == "donate_alliance_tech":
+                    # NOT navigation-only (2026-12-24 13:14 live failure:
+                    # Go clicked Alliance hub, task counted visited, no
+                    # Alliance Tech, no donation). Destination proof +
+                    # donate tap + outcome evidence, or a named
+                    # [alliance_tech_*] failure that execute() auto-labels.
+                    inspection, donation = (
+                        self._complete_alliance_tech_donation(
+                            instance_id, routine_label, adb_path, adb_serial,
+                            inspection, taps, stop_event,
+                        ))
+                    alliance_tech_donations += donation["donations"]
+                    alliance_tech_already_done = bool(
+                        alliance_tech_already_done
+                        or donation["already_done"])
+                # Other Go jumps remain navigation-only. Quiz answers,
                 # combat confirmations and other task completions remain untouched.
                 inspection = self._return_via_ocr(
                     instance_id, routine_label, adb_path, adb_serial,
@@ -4375,7 +4761,9 @@ class DirectADBExecutor:
                 record_execution_log(
                     instance_id, routine_label, "SUCCESS",
                     f"Visited Daily Quest Go target: {quest_task['label']}."
-                    + (f" Claimed {claimed_shop} free/token shop item(s)." if quest_task.get("shop") else ""),
+                    + (f" Claimed {claimed_shop} free/token shop item(s)." if quest_task.get("shop") else "")
+                    + (f" Alliance Tech donations verified: {alliance_tech_donations}."
+                       if quest_task.get("key") == "donate_alliance_tech" else ""),
                 )
             if not pending:
                 if options.get("claim_milestone_chests", True) is True:
@@ -4441,6 +4829,8 @@ class DirectADBExecutor:
             "skipped_tasks": skipped,
             "milestones_claimed": claimed_milestones,
             "shop_items_claimed": shop_items_claimed,
+            "alliance_tech_donations": alliance_tech_donations,
+            "alliance_tech_already_done": alliance_tech_already_done,
             "tap_count": len(taps),
             "taps": taps,
         }
@@ -8232,13 +8622,91 @@ class DirectADBExecutor:
             "Resource and Speed ↑ Tally parsed and persisted; nest HUD return verified.")
         return {"executor": "deep_tally_state_machine", **result}
 
+    def _auto_label_failure(self, task: dict, instance: dict, error: str,
+                            failure_code: str, failure_class: str) -> None:
+        """AUTOMATIC Jungle Vision failure labeling; no manual step.
+
+        Every routine failure that reaches execute() is labeled into the
+        failure dataset with the last captured frame's scene, expected
+        (routine goal) vs observed (scene + OCR), the named failure code
+        and OCR evidence. Best-effort only: a labeling problem is logged
+        and never masks, replaces or retries the routine failure.
+        """
+        try:
+            from .failure_dataset import auto_label_failure_frame
+            instance_id = str(instance.get("id") or "")
+            routine_key = str(task.get("routine_key") or "unknown")
+            inspection = getattr(self, "_last_inspections", {}).get(instance_id) or {}
+            scene = _inspection_scene(inspection) if inspection else "unknown_no_frame"
+            regions = []
+            image = inspection.get("image") if isinstance(inspection, dict) else None
+            width = float(getattr(image, "width", 0) or 0)
+            height = float(getattr(image, "height", 0) or 0)
+            for region in list(inspection.get("regions") or [])[:40]:
+                if not isinstance(region, dict):
+                    continue
+                entry = {"label": region.get("label"),
+                         "confidence": region.get("confidence")}
+                if width and height:
+                    try:
+                        entry["x_pct"] = (float(region.get("left") or 0)
+                                          + float(region.get("width") or 0) / 2) / width
+                        entry["y_pct"] = (float(region.get("top") or 0)
+                                          + float(region.get("height") or 0) / 2) / height
+                    except (TypeError, ValueError):
+                        pass
+                regions.append(entry)
+            screenshot = None
+            if image is not None:
+                try:
+                    import io as _io
+                    frame = image
+                    if width > 960:
+                        frame = image.resize(
+                            (960, max(1, int(height * 960 / width))))
+                    buffer = _io.BytesIO()
+                    frame.save(buffer, format="PNG")
+                    screenshot = buffer.getvalue()
+                except Exception:
+                    screenshot = None
+            try:
+                from .agent_loop import goal_for
+                goal = goal_for(routine_key)
+                expected = goal.goal_description
+                if goal.success_criteria:
+                    expected += " Success evidence: " + ", ".join(
+                        goal.success_criteria) + "."
+            except Exception:
+                expected = f"{routine_key} completes with verified outcome evidence."
+            record = auto_label_failure_frame(
+                routine=routine_key, scene=scene, expected=expected,
+                failure_code=failure_code or "unknown",
+                failure_class=failure_class, error=str(error or ""),
+                instance_id=instance_id,
+                task_id=str(task.get("id") or ""),
+                ocr_text=str(inspection.get("text") or ""),
+                ocr_regions=regions, screenshot_bytes=screenshot)
+            if record:
+                log.info(
+                    "Auto-labeled %s failure [%s] scene=%s label=%s%s",
+                    routine_key, failure_code, scene, record.get("id"),
+                    " (duplicate)" if record.get("duplicate") else "")
+        except Exception:
+            log.debug("Automatic failure labeling skipped", exc_info=True)
+
     def execute(self, task: dict, instance: dict, options: dict, stop_event: threading.Event | None = None, rules: dict | None = None) -> dict:
         """Execute one routine with structured run telemetry around it.
 
         Covers every entry path -- main loop, Run-Now, and the unwrapped
         Deep Tally / Daily Login flows -- because they all funnel here.
         Telemetry is best-effort and never alters routine behavior.
+        Failure labeling is automatic here: exception and success=False
+        results are labeled into the Jungle Vision failure dataset with
+        no manual step (see _auto_label_failure).
         """
+        # Never label a failure with a previous routine/character's frame.
+        getattr(self, "_last_inspections", {}).pop(
+            str(instance.get("id") or ""), None)
         context = self._begin_telemetry_run(task, instance)
         from .routine_deadlines import DeadlineContext, resolve_deadline_seconds
         instance_id = str(instance.get("id") or "")
@@ -8285,6 +8753,9 @@ class DirectADBExecutor:
                 failure_code=failure_code_for(str(exc), failure_class),
                 error=str(exc),
             )
+            self._auto_label_failure(
+                task, instance, str(exc),
+                failure_code_for(str(exc), failure_class), failure_class)
             _unregister_deadline()
             raise
         if isinstance(result, dict) and result.get("success") is False:
@@ -8298,6 +8769,10 @@ class DirectADBExecutor:
                 error=error,
                 metadata={"executor": result.get("executor")},
             )
+            self._auto_label_failure(
+                task, instance, error,
+                code if code != "unknown" else "routine_reported_failure",
+                failure_class)
         else:
             metadata = {}
             if isinstance(result, dict):
@@ -8982,6 +9457,26 @@ def _pause_outbound_for_emergency(instance_id: str, reason: str, stop_event=None
     if stop_event is not None:stop_event.set()
 
 
+def _queued_candidates(db, instance_id: str, nest_id: str,
+                       now_iso: str) -> list[dict]:
+    """Dispatchable queued tasks for one slot.
+
+    Ordinary work is scoped to the active nest/character. An explicit
+    single-routine Matrix test (``matrix_run_now``) is operator intent for
+    THIS slot and must be a candidate whatever character is currently
+    active -- otherwise it sits "queued" forever while BOT is OFF and the
+    worker thread exits without ever seeing it (2026-12-24 live stall:
+    Daily Quest queued, not running, BOT OFF).
+    """
+    rows = db.execute(
+        """SELECT id,routine_key,nest_id,created_at,payload_json
+           FROM automation_tasks
+           WHERE instance_id=? AND status='queued' AND available_at<=?
+             AND (nest_id=? OR payload_json LIKE '%matrix_run_now%')""",
+        (instance_id, now_iso, nest_id)).fetchall()
+    return rows_to_dicts(rows)
+
+
 class DirectRuntimeManager:
     """One local ADB task consumer per explicitly started LDPlayer slot."""
 
@@ -9425,12 +9920,13 @@ class DirectRuntimeManager:
                     if sleep_active:
                         candidates = []
                     else:
-                        candidates = db.execute("""SELECT id,routine_key,nest_id,created_at,payload_json FROM automation_tasks
-                            WHERE instance_id=? AND nest_id=? AND status='queued' AND available_at<=?""",
-                            (instance_id, nest_id, datetime.now(timezone.utc).isoformat())).fetchall()
-                    # sqlite3.Row supports keyed indexing but not dict.get(); all
-                    # queue candidates become plain dictionaries before payload access.
-                    candidates = rows_to_dicts(candidates)
+                        # Includes explicit Matrix run-now tests for this
+                        # slot even when another character is active, so a
+                        # queued manual routine runs or fails named instead
+                        # of stranding behind BOT OFF.
+                        candidates = _queued_candidates(
+                            db, instance_id, nest_id,
+                            datetime.now(timezone.utc).isoformat())
                     if candidates:
                         order = routine_order_for_profile(db, nest_id)
                         rank = {key: index for index, key in enumerate(order)}

@@ -883,6 +883,165 @@ def daily_quest_tasks_to_run(options: dict[str, Any]) -> tuple[dict[str, Any], .
     )
 
 
+# --- Alliance Tech donation (Daily Quest "Donate for alliance tech 10x") ---
+# Live failure 2026-12-24 13:14: Go clicked Alliance (hub) and the routine
+# counted the task "visited" without ever opening Alliance Tech or
+# donating. Destination proof + donate tap + outcome evidence are now
+# required; anything less fails closed with a named code. Level-agnostic:
+# no queen/tech level, node name or cost is assumed -- only live OCR
+# labels. The intended donation is a resource contribution; any diamond /
+# gem / cash marker on or beside the donate control rejects it.
+
+_ALLIANCE_TECH_DONATE_LABELS = {
+    "donate", "donatex1", "donate1x", "donatex10", "donate10x",
+    "contribute", "donatefree", "freedonate",
+}
+_DONATE_SPEND_MARKERS = (
+    "diamond", "gem", "$", "buy", "topup", "top up", "instant",
+    "speedupnow", "speed up now", "premium", "recharge",
+)
+_ALLIANCE_TECH_ALREADY_DONE = (
+    "already donated", "donation limit", "max donations",
+    "maximum donations", "daily limit reached", "come back tomorrow",
+    "no donations left", "donations complete",
+)
+_ALLIANCE_TECH_OUTCOME = (
+    "donated", "donation successful", "donation complete",
+    "contribution +", "contribution points +", "thank you for your donation",
+    "successfully donated",
+)
+
+
+def _frame_label_text(text: str, regions: list[dict[str, Any]] | None) -> str:
+    labels = " ".join(
+        str(item.get("label") or "") for item in regions or []
+        if isinstance(item, dict))
+    return f"{text or ''} {labels}".casefold()
+
+
+def alliance_tech_screen_proof(
+    text: str, regions: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Prove the Alliance Tech screen, not merely the Alliance hub.
+
+    Requires the Alliance Tech title/phrase AND a tech-screen-only
+    evidence (Recommended tab, a Donate/Contribute control, or
+    contribution wording). The hub tile alone never proves it.
+    """
+    haystack = _frame_label_text(text, regions)
+    evidences = []
+    if "alliance tech" in haystack:
+        evidences.append("alliance_tech_title")
+    if "recommended" in haystack:
+        evidences.append("recommended_tab")
+    if re.search(r"\b(donate|contribute|contribution)\b", haystack):
+        evidences.append("donate_control_or_contribution")
+    if "tech level" in haystack or "research progress" in haystack:
+        evidences.append("tech_progress")
+    return {
+        "proven": "alliance_tech_title" in evidences and len(evidences) >= 2,
+        "evidences": evidences,
+    }
+
+
+def alliance_hub_proof(
+    text: str, regions: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Prove the Alliance hub (where the Alliance Tech tile lives)."""
+    haystack = _frame_label_text(text, regions)
+    evidences = [
+        phrase for phrase in (
+            "alliance tech", "alliance help", "gift level",
+            "alliance territory", "alliance member", "alliance shop",
+            "alliance war", "alliance treasury",
+        ) if phrase in haystack
+    ]
+    return {"proven": len(evidences) >= 2, "evidences": evidences}
+
+
+def alliance_tech_donate_region(
+    regions: list[dict[str, Any]] | None,
+    *,
+    minimum_confidence: float = 70.0,
+) -> dict[str, Any] | None:
+    """Exact safe Donate/Contribute control, or None (fail closed).
+
+    Resource amounts beside the button are the intended donation and are
+    allowed; diamond/gem/cash/instant markers on the control or in its
+    row reject it. No coordinate fallback exists.
+    """
+    rows = [item for item in regions or [] if isinstance(item, dict)]
+    candidates = []
+    for region in rows:
+        label = str(region.get("label") or "")
+        if normalize_label(label) not in _ALLIANCE_TECH_DONATE_LABELS:
+            continue
+        if float(region.get("confidence") or 0) < minimum_confidence:
+            continue
+        lowered = label.casefold()
+        if any(marker in lowered for marker in _DONATE_SPEND_MARKERS):
+            continue
+        try:
+            center_y = (int(region.get("top", 0))
+                        + int(region.get("height", 0)) / 2)
+            row_height = max(24, int(region.get("height", 0)))
+        except (TypeError, ValueError):
+            continue
+        row_spend = any(
+            other is not region
+            and abs((int(other.get("top", 0))
+                     + int(other.get("height", 0)) / 2) - center_y) <= row_height
+            and any(marker in str(other.get("label") or "").casefold()
+                    for marker in ("diamond", "gem", "$", "💎"))
+            for other in rows
+            if all(isinstance(other.get(key), (int, float))
+                   for key in ("top", "height"))
+        )
+        if row_spend:
+            continue
+        candidates.append(region)
+    if not candidates:
+        return None
+    return max(candidates,
+               key=lambda item: float(item.get("confidence") or 0))
+
+
+def alliance_tech_already_done(
+    text: str, regions: list[dict[str, Any]] | None = None,
+) -> bool:
+    haystack = _frame_label_text(text, regions)
+    if any(phrase in haystack for phrase in _ALLIANCE_TECH_ALREADY_DONE):
+        return True
+    # A full daily counter in a donation context (level-agnostic: any
+    # N/N, never a specific queen/tech level).
+    return bool(re.search(r"\b(\d+)\s*/\s*\1\b", haystack)
+                and re.search(r"\b(donat|contribut)", haystack))
+
+
+def alliance_tech_donation_outcome(
+    before_text: str, after_text: str,
+    after_regions: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Outcome evidence for one donation tap; a screen change alone is not."""
+    after = _frame_label_text(after_text, after_regions)
+    evidences = [phrase for phrase in _ALLIANCE_TECH_OUTCOME
+                 if phrase in after]
+    before_counts = {
+        (int(a), int(b)) for a, b in
+        re.findall(r"\b(\d+)\s*/\s*(\d+)\b", str(before_text or ""))
+    }
+    after_counts = {
+        (int(a), int(b)) for a, b in re.findall(r"\b(\d+)\s*/\s*(\d+)\b", after)
+    }
+    for done, total in after_counts:
+        if total and any(done > prev and total == prev_total
+                         for prev, prev_total in before_counts):
+            evidences.append(f"donation_counter_{done}_of_{total}")
+    if alliance_tech_already_done(after_text, after_regions):
+        evidences.append("donation_limit_or_already_done")
+    return {"proven": bool(evidences), "evidences": evidences}
+
+
 def arena_modes_to_run(options: dict[str, Any]) -> tuple[str, ...]:
     modes = []
     for mode, key in (

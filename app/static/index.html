@@ -912,7 +912,7 @@ body.simple-mode .routine-card{padding:10px 12px}
 
   <section class="column right">
    <article class="panel">
-    <div class="panel-head"><div><span class="upper">03 • Jungle Vision Relay · Vision Intelligence 7.0</span><h2>Live Vision X-Ray · ADB Screen Mirror</h2><p>Automatic refresh from a selected running LDPlayer slot.</p></div><div class="panel-tools"><button type="button" id="teachModeToggle" class="ghost" aria-pressed="false">TEACH MODE: OFF</button><button type="button" id="visionXrayToggle" class="ghost" aria-pressed="false">VISION X-RAY: OFF</button><a class="ghost" id="failureLabelingLink" href="/static/failure-labeling.html" target="_blank" rel="noopener" title="Label a routine failure screenshot for golden regression">LABEL FAILURE</a><span class="tag goldtag" id="visionXrayInterval">1.5 SEC</span></div></div>
+    <div class="panel-head"><div><span class="upper">03 • Jungle Vision Relay · Vision Intelligence 7.0</span><h2>Live Vision X-Ray · ADB Screen Mirror</h2><p>Automatic refresh from a selected running LDPlayer slot.</p></div><div class="panel-tools"><button type="button" id="teachModeToggle" class="ghost" aria-pressed="false">TEACH MODE: OFF</button><button type="button" id="visionXrayToggle" class="ghost" aria-pressed="false">VISION X-RAY: OFF</button><a class="ghost" id="failureLabelingLink" href="/static/failure-labeling.html" target="_blank" rel="noopener" title="Every routine failure is auto-labeled with scene, expected vs observed, failure code and OCR evidence — no manual step. View the dataset.">AUTO-LABELED FAILURES</a><span class="tag goldtag" id="visionXrayInterval">1.5 SEC</span></div></div>
     <div class="panel-body screen-panel">
      <select id="screenInstance" class="screen-select"><option value="">Select running instance</option></select>
      <div class="screen-frame" id="screenFrame"><div class="screen-placeholder">Launch a named emulator to stream its live ADB screen here.</div></div>
@@ -1823,13 +1823,17 @@ function renderFleet(){
   const badge=item.provider_badge||(engine==='BlueStacks'?'BS5':engine==='MEmu'?'MEmu':engine==='Nox'?'Nox':engine==='LDPlayer'?'LD':'ADB');
   const displayName=String(item.name||'').replace(/^\[[^\]]+\]\s*/,'');
   const slot=rotationSlot(item.id);let queueBadge='';
+  const admission=rotationStatus.admission||{};
+  const waitingHost=!!(slot&&slot.state==='queued'&&admission.failure_code);
   if(slot){
    const state=slot.state||'queued';
    const label=state==='running'?'RUNNING SLOT '+(slot.running_slot||1)+'/'+rotationStatus.max_concurrent_slots:
+    state==='queued'&&waitingHost?'QUEUED #'+(slot.queue_position||'—')+' • WAITING: HOST RAM ['+admission.failure_code+']':
     state==='queued'?'QUEUED #'+(slot.queue_position||'—'):
     state==='cooldown'?'COOLDOWN '+formatDuration(slot.cooldown_seconds):state.toUpperCase();
-   queueBadge='<span class="rotation-badge '+(state==='queued'?'queued':state==='cooldown'?'cooldown':state==='error'?'error':'')+'">'+esc(label)+'</span>';
+   queueBadge='<span class="rotation-badge '+(state==='queued'?'queued':state==='cooldown'?'cooldown':state==='error'?'error':'')+'" title="'+esc(slot.message||'')+'">'+esc(label)+'</span>';
   }
+  const botTag=item.bot_enabled?'BOT ON':slot&&slot.state==='queued'?'BOT QUEUED':slot&&slot.state==='paused'?'BOT PAUSED':'BOT OFF';
   const status=String(item.adb_status||'unknown');
   const note=['disabled','not_attached','unknown','waiting'].includes(status)&&item.adb_message
    ?'<div class="fleet-note">'+esc(item.adb_message)+'</div>':'';
@@ -1864,7 +1868,7 @@ function renderFleet(){
    return '<article class="fleet-card '+(item.id===selectedInstanceId?'selected':'')+'" data-select-instance="'+esc(item.id)+'">'+
    '<div class="fleet-top">'+rotationControl+
    '<div class="fleet-title">'+esc(displayName)+'</div><span class="tag '+(isRunning(item)?'running':'')+'">'+(isRunning(item)?'RUNNING':'STOPPED')+'</span></div>'+
-   '<div class="fleet-meta"><span class="tag goldtag">['+esc(badge)+']</span><span class="tag">'+(item.adb_port?'ADB '+esc(item.adb_port):status==='native'?'NATIVE':'ADB —')+'</span><span class="tag">'+(item.bot_enabled?'BOT ON':'BOT OFF')+'</span>'+queueBadge+'</div>'+
+   '<div class="fleet-meta"><span class="tag goldtag">['+esc(badge)+']</span><span class="tag">'+(item.adb_port?'ADB '+esc(item.adb_port):status==='native'?'NATIVE':'ADB —')+'</span><span class="tag" title="'+esc(waitingHost?(admission.message||'Queued but not running: host budget 0. Bot turns ON when a slot is admitted.'):'')+'">'+botTag+'</span>'+queueBadge+'</div>'+
    (item.id===selectedInstanceId?scannedCharacterStripMarkup(item.id):'')+
    note+
    '<div class="fleet-actions"><button class="primary" data-launch="'+esc(item.id)+'" '+(!canLaunch?'disabled':'')+' title="'+esc(launchTitle)+'">Launch & Run</button>'+stopControl+'</div>'+
@@ -1878,9 +1882,12 @@ async function refreshRotationStatus(){
   const active=!!rotationStatus.active,paused=!!rotationStatus.paused;
   byId('pauseRotation').textContent=paused?'Resume Rotation':'Pause Rotation';
   byId('pauseRotation').disabled=!active;byId('stopRotation').disabled=!active;
-  byId('rotationSummary').textContent=active?
-   (paused?'Rotation paused • ':'Rotation active • ')+(rotationStatus.active_count||0)+' active • current host budget '+rotationStatus.max_concurrent_slots+' • '+rotationStatus.selected_count+' queued • requested '+(rotationStatus.requested_max_concurrent_slots||rotationStatus.max_concurrent_slots)+' • cycle '+rotationStatus.cycle:
-   'Rotation queue is idle.'+(rotationStatus.last_error?' Last error: '+rotationStatus.last_error:'');
+  const admission=rotationStatus.admission||{};
+  byId('rotationSummary').textContent=!active?
+   'Rotation queue is idle.'+(rotationStatus.last_error?' Last error: '+rotationStatus.last_error:''):
+   paused?'Rotation paused • '+(rotationStatus.active_count||0)+' active • '+(rotationStatus.queued_count||0)+' queued':
+   admission.failure_code?'Rotation QUEUED but NOT running ['+admission.failure_code+'] • host budget 0 • '+(rotationStatus.queued_count||rotationStatus.selected_count)+' slot(s) waiting • close other apps — starts automatically when RAM frees • BOT stays OFF until admitted':
+   'Rotation running • '+(rotationStatus.active_count||0)+' active • current host budget '+rotationStatus.max_concurrent_slots+' • '+(rotationStatus.queued_count||0)+' queued • requested '+(rotationStatus.requested_max_concurrent_slots||rotationStatus.max_concurrent_slots)+' • cycle '+rotationStatus.cycle;
   renderFleet();
  }catch(error){byId('rotationSummary').textContent='Rotation status unavailable: '+error.message}
  finally{rotationBusy=false}
@@ -2284,7 +2291,9 @@ function routineStatusView(item){
  if(!item)return {label:'Not tested',state:'idle',title:'No execution result recorded for this LDPlayer slot.'};
  const message=String(item.message||'');
  const normalized=message.toLowerCase();
- if(item.status==='queued')return {label:'◷ Queued',state:'running',title:message||'Routine test queued.'};
+ if(item.status==='queued')return item.waiting_code==='bot_off'
+  ? {label:'◷ Queued — BOT OFF',state:'blocked',title:message||'Queued but BOT is OFF; not running.'}
+  : {label:'◷ Queued',state:'cooldown',title:message||'Routine queued; not running yet.'};
  if(item.status==='running')return {label:'● Running',state:'running',title:message||'Routine is executing.'};
  if(item.status==='completed'){
   const cooldown=item.cooldown_until?new Date(item.cooldown_until).getTime():0;
@@ -2308,7 +2317,7 @@ async function refreshRoutineStatuses(){
   routineRunningForXray=!!activeKey;
   document.querySelectorAll('[data-routine-status]').forEach(function(pill){
    const routineKey=pill.dataset.routineStatus;
-   const isLive=!!activeKey&&routineKey===activeKey;
+   const isLive=!!activeKey&&routineKey===activeKey&&statuses[routineKey]&&statuses[routineKey].status==='running';
    const view=isLive?{label:'RUNNING',state:'live-running',
     title:'Live execution: '+String(data.active_routine_step||'In progress')}:routineStatusView(statuses[routineKey]);
    const card=pill.closest('.routine-card');
@@ -2731,13 +2740,15 @@ async function launchAndRun(id){
   const queue=await api('/api/instances/'+encodeURIComponent(id)+'/start-bot',{method:'POST'});
   byId('queueNotice').textContent=queue.message||('Queued '+queue.queued_count+' routine(s).');
   if(queue.character_rotation){
-   byId('queueSummary').textContent='Ordered character rotation • '+queue.character_count+' selected character(s) • top-to-bottom execution.';
-   await refreshRotationStatus();
-   toast('Ant Legion is open. Ordered character rotation started for '+queue.character_count+' character(s).');
+   byId('queueSummary').textContent=queue.execution_started?
+    'Ordered character rotation running • '+queue.character_count+' selected character(s) • top-to-bottom execution.':
+    'Ordered character rotation QUEUED, not running yet ['+(queue.failure_code||'queued')+'] • '+queue.character_count+' selected character(s) • BOT OFF until admitted.';
+   await refreshRotationStatus();await refreshFleet();
+   toast(queue.execution_started?'Ant Legion is open. Ordered character rotation started for '+queue.character_count+' character(s).':'Ant Legion is open. '+(queue.message||'Rotation queued but not running yet.'));
    return;
   }
-  byId('queueSummary').textContent=queue.queued_count+' due routine(s) queued. '+(queue.execution_started?'Direct Windows ADB runtime is active.':'External-agent queue mode is active.');
-  toast(queue.execution_started?'Ant Legion is open. Direct ADB runtime started.':'Ant Legion is open. '+queue.queued_count+' routine(s) queued.');
+  byId('queueSummary').textContent=queue.queued_count+' due routine(s) queued. '+(queue.execution_started?'Direct Windows ADB runtime is active.':'NOT running yet ['+(queue.failure_code||'queued')+'] — waiting for a runtime.');
+  toast(queue.execution_started?'Ant Legion is open. Direct ADB runtime started.':'Ant Legion is open. '+(queue.message||queue.queued_count+' routine(s) queued but not running.'));
  }catch(error){
   byId('queueNotice').textContent='Emulator is running, but the routine queue was not started: '+error.message;
   toast('Ant Legion launched. Queue remains paused: '+error.message);
@@ -2755,7 +2766,7 @@ async function stopInstance(id){
 async function queueSelected(){
  if(!selectedInstanceId){toast('Select a fleet slot first.');return}
  if(!supportsDirectAutomation(currentInstance())){toast('Routine automation is currently supported for LDPlayer slots only.');return}
- try{const result=await api('/api/instances/'+encodeURIComponent(selectedInstanceId)+'/start-bot',{method:'POST'});byId('queueSummary').textContent=result.queued_count+' routine(s) queued for '+result.instance_name+'. '+(result.execution_started?'Direct Windows ADB executor active.':'External agent mode.');byId('queueNotice').textContent=result.message;toast(result.message)}
+ try{const result=await api('/api/instances/'+encodeURIComponent(selectedInstanceId)+'/start-bot',{method:'POST'});byId('queueSummary').textContent=result.character_rotation?(result.execution_started?'Character rotation running for '+result.character_count+' character(s).':'Character rotation QUEUED, not running yet ['+(result.failure_code||'queued')+'] for '+result.character_count+' character(s); BOT OFF until admitted.'):result.queued_count+' routine(s) queued for '+result.instance_name+'. '+(result.execution_started?'Direct Windows ADB executor active.':'NOT running yet ['+(result.failure_code||'queued')+'].');byId('queueNotice').textContent=result.message;toast(result.message);await refreshRotationStatus();await refreshFleet()}
  catch(error){byId('queueNotice').textContent='Queue blocked: '+error.message;toast(error.message)}
 }
 async function startRotation(){
@@ -2766,7 +2777,7 @@ async function startRotation(){
  const max=Number(byId('maxConcurrentSlots').value);
  if(!ids.length){toast('Check one or more LDPlayer instances before starting rotation.');return}
  if(!Number.isSafeInteger(max)||max<1){toast('Requested concurrency must be a positive whole number. The host will admit only what its current resources support.');return}
- try{rotationStatus=await api('/api/rotation/start',{method:'POST',body:JSON.stringify({instance_ids:ids,max_concurrent_slots:max})});await refreshRotationStatus();toast('Rotation queue started for '+ids.length+' LDPlayer slot(s).')}
+ try{rotationStatus=await api('/api/rotation/start',{method:'POST',body:JSON.stringify({instance_ids:ids,max_concurrent_slots:max})});const admission=rotationStatus.admission||{};await refreshRotationStatus();await refreshFleet();toast(admission.failure_code?'Rotation QUEUED but NOT running ['+admission.failure_code+'] for '+ids.length+' LDPlayer slot(s): close other apps — starts automatically when RAM frees.':'Rotation running for '+ids.length+' LDPlayer slot(s).')}
  catch(error){toast('Rotation could not start: '+error.message)}
 }
 async function toggleRotationPause(){

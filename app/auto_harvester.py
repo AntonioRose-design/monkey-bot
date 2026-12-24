@@ -985,6 +985,7 @@ class AutoHarvester:
         except Exception as exc:
             raise RuntimeError("Captured screen image could not be decoded.") from exc
 
+        _inspect_started = time.monotonic()
         fingerprint = frame_fingerprint(image)
         cache_key = f"{instance_id}|{fingerprint}" if fingerprint else ""
         cache_hit = False
@@ -1023,14 +1024,31 @@ class AutoHarvester:
             except TypeError:
                 # Tolerate older/stubbed scorers without the cache key.
                 return self._template_score(instance_id, image, region)
-        if len(regions) > 1:
+        # Template-first where it matters, skipped where it cannot change
+        # a decision: a high-confidence OCR region whose label is not a
+        # canonical actionable control never gates a tap (tap targets are
+        # canonical labels or low-confidence regions needing template
+        # corroboration). Scoring those burned up to 20 multiscale
+        # matches per region per frame for a signal nothing consumed.
+        _canonical = {str(v).casefold() for v in CLICKABLE_LABELS.values()}
+        def _needs_template(region):
+            try:
+                confidence = float(region.get("confidence") or 0)
+            except (TypeError, ValueError):
+                confidence = 0.0
+            label = str(region.get("label") or "").casefold()
+            return confidence < 90.0 or label in _canonical
+        _scored = [r for r in regions if _needs_template(r)]
+        _template_started = time.monotonic()
+        if len(_scored) > 1:
             from concurrent.futures import ThreadPoolExecutor
-            with ThreadPoolExecutor(max_workers=min(4, len(regions))) as pool:
-                scores = list(pool.map(_score, regions))
-            for region, score in zip(regions, scores):
+            with ThreadPoolExecutor(max_workers=min(4, len(_scored))) as pool:
+                scores = list(pool.map(_score, _scored))
+            for region, score in zip(_scored, scores):
                 region["template_score"] = score
-        elif regions:
-            regions[0]["template_score"] = _score(regions[0])
+        elif _scored:
+            _scored[0]["template_score"] = _score(_scored[0])
+        _template_ms = int((time.monotonic() - _template_started) * 1000)
         return {
             "image": image,
             "regions": regions,
@@ -1043,6 +1061,13 @@ class AutoHarvester:
                 "fingerprint": fingerprint,
                 "ocr_cache": "perception",
                 "cache_stats": self._perception_cache.stats,
+                "timing_ms": {
+                    "inspect_total": int((time.monotonic() - _inspect_started) * 1000),
+                    "template_scoring": _template_ms,
+                    "template_regions_scored": len(_scored),
+                    "template_regions_skipped": len(regions) - len(_scored),
+                    "ocr_cache_hit": bool(cache_hit),
+                },
             },
         }
 
