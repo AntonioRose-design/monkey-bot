@@ -44,7 +44,7 @@ console.log(JSON.stringify(out));
 """
         result = subprocess.run(
             ["node", "-e", script, str(MODULE)],
-            capture_output=True, text=True, timeout=60, check=False,
+            capture_output=True, text=True, encoding="utf-8", timeout=60, check=False,
         )
         assert result.returncode == 0, result.stderr
         cls.out = json.loads(result.stdout)
