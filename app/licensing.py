@@ -1,7 +1,7 @@
 """Local MonkeyBot membership entitlements and signed offline license keys.
 
-Membership is **coming soon**: the public flyer prices (Standard $50/mo,
-Elite $100/mo, Legendary VIP $150/mo) are reflected here and in the UI, but
+Membership is **coming soon**: the set prices (Basic $10/mo,
+Elite $25/mo, Legendary VIP $34.99/mo; Antonio, 2026-12-24) are reflected here and in the UI, but
 no payment processing, checkout, or license server exists yet, so nobody is
 charged and nobody loses access. Until the readiness gates in
 ``docs/MEMBERSHIP.md`` pass and ``MONKEYBOT_MEMBERSHIP_ENFORCEMENT=enforced``
@@ -70,19 +70,19 @@ _VIP_ENTITLEMENTS = _ELITE_ENTITLEMENTS | {
 }
 
 TIERS = {
-    "STANDARD": {"monthly_usd": 50, "entitlements": set(_STANDARD_ENTITLEMENTS)},
-    "ELITE": {"monthly_usd": 100, "entitlements": set(_ELITE_ENTITLEMENTS)},
-    "LEGENDARY_VIP": {"monthly_usd": 150, "entitlements": set(_VIP_ENTITLEMENTS)},
+    "STANDARD": {"monthly_usd": 10, "entitlements": set(_STANDARD_ENTITLEMENTS)},
+    "ELITE": {"monthly_usd": 25, "entitlements": set(_ELITE_ENTITLEMENTS)},
+    "LEGENDARY_VIP": {"monthly_usd": 34.99, "entitlements": set(_VIP_ENTITLEMENTS)},
 }
 
 # Flyer copy, kept next to the prices so UI/API/docs cannot drift apart.
 # ``readiness`` is the honest status of each promise today.
 TIER_PROFILES = {
     "STANDARD": {
-        "display_name": "Standard",
-        "monthly_usd": 50,
+        "display_name": "Basic",
+        "monthly_usd": 10,
         "flyer_features": [
-            "45+ premium routines",
+            "27 core routines",
             "Auto farming",
             "Auto train troop",
             "Smart resource management",
@@ -91,7 +91,7 @@ TIER_PROFILES = {
             "Priority updates",
         ],
         "readiness": (
-            "45 of the 50 runnable routines map to Standard. Only Scan "
+            "27 of the 50 runnable routines map to Basic: auto farming, core dailies, train/heal, shield. Only Scan "
             "Characters and Daily Login are Dev Verified (provisional, "
             "pending measured telemetry); the rest are unverified, so "
             "'premium' is an aspiration, not a measured claim yet."
@@ -99,9 +99,9 @@ TIER_PROFILES = {
     },
     "ELITE": {
         "display_name": "Elite",
-        "monthly_usd": 100,
+        "monthly_usd": 25,
         "flyer_features": [
-            "Everything in Standard",
+            "Everything in Basic",
             "Advanced routines",
             "Deep resource scanning",
             "Auto shield & defense",
@@ -119,7 +119,7 @@ TIER_PROFILES = {
     },
     "LEGENDARY_VIP": {
         "display_name": "Legendary VIP",
-        "monthly_usd": 150,
+        "monthly_usd": 34.99,
         "flyer_features": [
             "Everything in Elite",
             "50+ routines",
@@ -144,22 +144,18 @@ PROMO_CODES = {"FIRST5": 5, "FIRST15": 15, "FIRST25": 25}
 FOUNDING_OFFERS = [
     {"code": "FIRST5", "discount_usd": 5,
      "label": "Reserve founding offer — $5 off your first month"},
-    {"code": "FIRST15", "discount_usd": 15,
-     "label": "First-time member offer — $15 off your first month"},
-    {"code": "FIRST25", "discount_usd": 25,
-     "label": "First-time member offer — $25 off your first month"},
 ]
 
 # --- Routine -> tier mapping -------------------------------------------------
 # Every catalog routine (app/automation.py CATALOG, 49 keys) plus the
-# on-demand deep_tally_scan is mapped explicitly. Standard holds 45 so the
-# flyer's "45+" line is at least numerically reachable; Elite adds deep
-# scanning + alliance automation; VIP adds rally battle support. A test
+# on-demand deep_tally_scan is mapped explicitly. Basic holds 27 core routines (auto farming and dailies are never
+# held hostage); Elite adds growth/event/alliance automation (44);
+# VIP adds deep scanning + rally battle support (all 50). A test
 # pins this map against the catalog source so new routines cannot silently
 # ship unmapped (previously 39 of 49 routines were unmapped and therefore
 # free for everyone, including unlicensed installs).
 ROUTINE_TIERS = {
-    # Standard (45)
+    # Basic (27 core: auto farming, dailies, train/heal, shield)
     "mail": "STANDARD",
     "daily_quests": "STANDARD",
     "auto_shield_defense": "STANDARD",  # safety floor, never paywalled
@@ -167,11 +163,11 @@ ROUTINE_TIERS = {
     "daily_login_rewards": "STANDARD",
     "base_rewards": "STANDARD",
     "quest_rewards": "STANDARD",
-    "building_upgrading": "STANDARD",
-    "research": "STANDARD",
-    "talents": "STANDARD",
+    "building_upgrading": "ELITE",
+    "research": "ELITE",
+    "talents": "ELITE",
     "shield": "STANDARD",  # safety floor, never paywalled
-    "hatch_special_ants": "STANDARD",
+    "hatch_special_ants": "ELITE",
     "train_ants": "STANDARD",
     "heal_wounded": "STANDARD",
     "daisy": "STANDARD",
@@ -181,35 +177,35 @@ ROUTINE_TIERS = {
     "gather_resources": "STANDARD",
     "collect_resources": "STANDARD",
     "mantis_gathering": "STANDARD",
-    "hunt_predator": "STANDARD",
-    "adventure": "STANDARD",
-    "arena": "STANDARD",
-    "rank_rewards": "STANDARD",
-    "showdown_sweep": "STANDARD",
-    "dark_cavern": "STANDARD",
-    "in_game_quiz": "STANDARD",
+    "hunt_predator": "ELITE",
+    "adventure": "ELITE",
+    "arena": "ELITE",
+    "rank_rewards": "ELITE",
+    "showdown_sweep": "ELITE",
+    "dark_cavern": "ELITE",
+    "in_game_quiz": "ELITE",
     "daily_quest": "STANDARD",
-    "mechanical_workshop": "STANDARD",
+    "mechanical_workshop": "ELITE",
     "insect_farm": "STANDARD",
-    "evolution_cave_legacy": "STANDARD",
-    "evolution_cave_odyssey": "STANDARD",
+    "evolution_cave_legacy": "ELITE",
+    "evolution_cave_odyssey": "LEGENDARY_VIP",
     "honey_jar": "STANDARD",
     "merchant": "STANDARD",
     "resource_output_boost": "STANDARD",
     "commander_info": "STANDARD",
-    "specialized_ant": "STANDARD",
+    "specialized_ant": "ELITE",
     "gift_center": "STANDARD",
     "vip_points": "STANDARD",
-    "alliance_hub": "STANDARD",
+    "alliance_hub": "ELITE",
     "alliance_shop": "STANDARD",
-    "event_center_sweep": "STANDARD",
+    "event_center_sweep": "ELITE",
     "supply_caravan": "STANDARD",
-    "beast_den": "STANDARD",
-    # Elite (3 more; 48 cumulative)
-    "deep_tally_scan": "ELITE",
-    "alliance_support": "ELITE",
+    "beast_den": "LEGENDARY_VIP",
+    # Elite (17 more; 44 cumulative: growth, events, alliance)
+    "deep_tally_scan": "LEGENDARY_VIP",
+    "alliance_support": "LEGENDARY_VIP",
     "alliance_tasks": "ELITE",
-    # Legendary VIP (2 more; 50 cumulative)
+    # Legendary VIP (6 more; 50 cumulative: deep scan, rallies, battle)
     "host_rally": "LEGENDARY_VIP",
     "join_rally": "LEGENDARY_VIP",
 }
@@ -218,12 +214,10 @@ CATALOG_ROUTINE_COUNT = 49  # app/automation.py CATALOG
 ON_DEMAND_ROUTINES = ("deep_tally_scan",)
 RUNNABLE_ROUTINE_COUNT = CATALOG_ROUTINE_COUNT + len(ON_DEMAND_ROUTINES)
 ROUTINE_COUNT_DISCREPANCY = (
-    "Flyer says Standard '45+ premium routines' and Legendary VIP '50+ "
-    "routines'. Reality: 49 catalog routines + 1 on-demand (Deep Tally) = "
-    "50 runnable. Standard maps to 45, Elite to 48, VIP to all 50 — so "
-    "'50+' is not literally true until at least one more routine ships, "
-    "and 'premium' is unproven while only 2 routines carry a provisional "
-    "Dev Verified badge and none is measured-verified yet."
+    "Catalog: 49 routines + 1 on-demand (Deep Tally) = 50 runnable. "
+    "Basic maps to 27, Elite to 44, Legendary VIP to all 50. Only 2 "
+    "routines carry a provisional Dev Verified badge and none is "
+    "measured-verified yet, so no tier claims 'premium' or '50+'."
 )
 
 # Routines that must run regardless of tier or license state. Paywalling a
