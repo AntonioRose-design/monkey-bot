@@ -1,0 +1,54 @@
+{
+  "monkeybot": [
+    {
+      "badge": "New",
+      "body": "MonkeyBot watches its emulators and reconnects dropped ADB on its own — bounded, backoff-protected, never a global restart. Every heal is recorded in the Self-Healing panel.",
+      "date": "2026-12-24",
+      "title": "Self-Healing is now automatic"
+    },
+    {
+      "badge": "Coming",
+      "body": "Command deck on top, KPI cards, a success donut, per-routine bars, and health chips. Built and in final checks — not live until it merges and you pull.",
+      "date": "2026-12-24",
+      "title": "New top page with honest numbers"
+    },
+    {
+      "badge": "Coming",
+      "body": "Generate my setup creates everything for you; paste one settings block into your relay, connect, and after that it's a single Connect button. In review, not merged yet.",
+      "date": "2026-12-24",
+      "title": "One-button Remote Relay"
+    },
+    {
+      "badge": "Fixed",
+      "body": "Already-done dailies now count as done instead of looping, unknown screens recover safely instead of tapping blind, and Event Sweep ends back on your nest.",
+      "date": "2026-12-23",
+      "title": "Daily Farm stops stranding you"
+    },
+    {
+      "badge": "Fixed",
+      "body": "No more commander-profile detour. Configured tier, quantity slider, green Train only — Train Now and diamond spends stay blocked, always.",
+      "date": "2026-12-21",
+      "title": "Train Ants goes to the habitats"
+    }
+  ],
+  "monkey-emulator": [
+    {
+      "badge": "Improved",
+      "body": "Emulator readiness, memory headroom warnings, and connection status now surface in MonkeyBot's health chips, so a starved host is obvious before routines queue.",
+      "date": "2026-12-24",
+      "title": "Fleet health at a glance"
+    },
+    {
+      "badge": "Coming",
+      "body": "Dropped emulator connections reconnect themselves through MonkeyBot's new Self-Healing — no manual serial typing, no global restarts.",
+      "date": "2026-12-24",
+      "title": "Automatic ADB recovery"
+    },
+    {
+      "badge": "Fixed",
+      "body": "Fleet paints before discovery finishes, every request has a timeout, and a degraded state with Retry replaces the endless CONNECTING screen.",
+      "date": "2026-12-21",
+      "title": "MultiPlayer actually connects"
+    }
+  ]
+}
