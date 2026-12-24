@@ -22,6 +22,13 @@ class FakeNewEngine:
         return SimpleNamespace(boxes=[BOX], txts=["Alliance"], scores=[0.91])
 
 
+class FakeEmptyNewEngine:
+    """rapidocr 3.10.1 empty detection: boxes/txts/scores all None."""
+
+    def __call__(self, array):
+        return SimpleNamespace(boxes=None, txts=None, scores=None)
+
+
 class FakeOldEngine:
     """rapidocr_onnxruntime 1.4.4 shape: (rows, elapse)."""
     def __call__(self, array):
@@ -44,6 +51,30 @@ class AdapterTests(unittest.TestCase):
             self.assertTrue(words[0]["confidence_known"])
         self.assertEqual(new[0]["source"], "rapidocr")
         self.assertEqual(old[0]["source"], "rapidocr_onnxruntime")
+
+    def test_empty_new_engine_output_is_empty_words_not_error(self):
+        # rapidocr 3.10.1 blank-frame output: boxes/txts/scores=None.
+        words = ocr.rapidocr_words_compat(
+            Image.new("RGB", (100, 100), "white"),
+            engine=FakeEmptyNewEngine(), source="rapidocr")
+        self.assertEqual(words, [])
+
+    def test_new_engine_numpy_boxes_normalize(self):
+        # Real rapidocr 3.10.1 returns boxes as a numpy array; the
+        # adapter must not truthiness-test it.
+        import numpy as np
+
+        class NumpyEngine:
+            def __call__(self, array):
+                return SimpleNamespace(
+                    boxes=np.array([BOX], dtype=float),
+                    txts=["Alliance"], scores=[0.91])
+
+        words = ocr.rapidocr_words_compat(
+            Image.new("RGB", (100, 100), "white"),
+            engine=NumpyEngine(), source="rapidocr")
+        self.assertEqual([w["text"] for w in words], ["Alliance"])
+        self.assertEqual(words[0]["confidence"], 91.0)
 
     def test_loader_prefers_new_package_then_falls_back(self):
         def importer(name):

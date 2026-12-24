@@ -26,12 +26,18 @@ class RapidOCRLearningTests(unittest.TestCase):
         self.assertEqual(frame_hash64(a),frame_hash64(a.copy()))
         self.assertNotEqual(frame_hash64(a),frame_hash64(b))
     def test_rapidocr_import_missing_returns_none(self):
-        from app import screen_inspector
-        with mock.patch.dict("sys.modules",{"rapidocr_onnxruntime":None}):
-            screen_inspector._engine=None
-            screen_inspector._engine_error=None
-            self.assertIsNone(screen_inspector._get_rapid_ocr())
-            screen_inspector._engine_error=None
+        # screen_inspector delegates to ocr_second_pass (rapidocr 3.x
+        # first, legacy package only if present): with both absent the
+        # engine is None and rapidocr_words reports unavailable (None),
+        # never a fabricated empty success.
+        from app import ocr_second_pass, screen_inspector
+        with mock.patch.dict("sys.modules",{"rapidocr":None,"rapidocr_onnxruntime":None}):
+            ocr_second_pass.reset_engine_cache()
+            try:
+                self.assertIsNone(screen_inspector._get_rapid_ocr())
+                self.assertIsNone(screen_inspector.rapidocr_words(Image.new("RGB",(64,64),"white")))
+            finally:
+                ocr_second_pass.reset_engine_cache()
 
     def test_frame_cache_reuses_ocr_and_invalidates_changed_pixels(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -77,7 +83,7 @@ class RapidOCRLearningTests(unittest.TestCase):
 
     def test_tesseract_path_is_used_when_rapidocr_is_unavailable(self):
         from types import SimpleNamespace
-        from app import auto_harvester, screen_inspector
+        from app import ocr_second_pass
         fake_module=SimpleNamespace(
             Output=SimpleNamespace(DICT="dict"),
             pytesseract=SimpleNamespace(tesseract_cmd=""),
@@ -88,7 +94,8 @@ class RapidOCRLearningTests(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as tmp:
             harvester=AutoHarvester(Path(tmp))
-            with mock.patch.object(screen_inspector,"rapidocr_words",return_value=None), \
+            with mock.patch.object(ocr_second_pass,"rapidocr_words_compat",return_value=None), \
+                 mock.patch.object(ocr_second_pass,"second_pass_rapidocr",return_value=[]), \
                  mock.patch.dict("sys.modules",{"pytesseract":fake_module}), \
                  mock.patch.object(harvester,"_tesseract_command",return_value="fake-tesseract"):
                 regions,text,status,words=harvester._ocr_scan(Image.new("RGB",(100,100),"white"),include_words=True)

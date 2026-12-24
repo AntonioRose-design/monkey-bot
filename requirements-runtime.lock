@@ -4,17 +4,19 @@
 # PyQt6-WebEngine desktop stack (linux markers; Windows skips them,
 # macOS/openbsd markers come from pywebview). NO dev tools
 # (playwright/mypy/ruff/coverage/httpx live only in requirements.lock
-# for CI) and NO opencv-python GUI build: rapidocr-onnxruntime declares
-# it transitively, but opencv-python-headless provides the same cv2
-# module, so the GUI build is deliberately omitted here and the
-# --no-deps install cannot pull it back. constraints.txt pins it to
-# the headless version for any resolving (non-lock) install path.
-# Regenerate (then delete the opencv-python entry the resolver adds):
+# for CI) and NO opencv-python GUI build: rapidocr 3.x declares
+# opencv-python-headless itself, so the single headless build is the
+# whole OpenCV story; constraints.txt pins the GUI build to the
+# headless version as a guard for any resolving (non-lock) install.
+# Regenerate:
 #   printf '%s\n' '-r requirements-desktop.txt' \
-#     "PyQt6-WebEngine>=6.7,<7; sys_platform == 'linux'" > /tmp/runtime.in
-#   uv pip compile /tmp/runtime.in --python-version 3.11 --universal \
-#     --constraint requirements.lock --constraint constraints.txt \
+#     "PyQt6-WebEngine>=6.7,<7; sys_platform == 'linux'" \
+#     > requirements-runtime.in.tmp
+#   uv pip compile requirements-runtime.in.tmp --python-version 3.11 \
+#     --universal --constraint requirements.lock \
+#     --constraint constraints.txt \
 #     --output-file requirements-runtime.lock
+#   rm requirements-runtime.in.tmp
 annotated-doc==0.0.7
     # via
     #   -c requirements.lock
@@ -35,11 +37,19 @@ backports-tarfile==1.2.0 ; python_full_version < '3.12'
     #   jaraco-context
 bottle==0.13.5
     # via pywebview
+certifi==2026.11.20
+    # via
+    #   -c requirements.lock
+    #   requests
 cffi==2.1.1 ; (platform_python_implementation != 'PyPy' and sys_platform == 'linux') or sys_platform == 'win32'
     # via
     #   -c requirements.lock
     #   clr-loader
     #   cryptography
+charset-normalizer==3.5.3
+    # via
+    #   -c requirements.lock
+    #   requests
 click==8.5.1
     # via
     #   -c requirements.lock
@@ -49,7 +59,12 @@ clr-loader==0.3.1 ; sys_platform == 'win32'
 colorama==0.4.6 ; sys_platform == 'win32'
     # via
     #   -c requirements.lock
+    #   colorlog
     #   tqdm
+colorlog==6.12.0
+    # via
+    #   -c requirements.lock
+    #   rapidocr
 cryptography==51.0.1 ; sys_platform == 'linux'
     # via
     #   -c requirements.lock
@@ -74,6 +89,7 @@ idna==3.22
     # via
     #   -c requirements.lock
     #   anyio
+    #   requests
 importlib-metadata==10.2.0 ; python_full_version < '3.12'
     # via
     #   -c requirements.lock
@@ -113,28 +129,32 @@ numpy==2.4.6 ; python_full_version < '3.12'
     #   -c requirements.lock
     #   -r requirements.txt
     #   onnxruntime
-        #   opencv-python-headless
-    #   rapidocr-onnxruntime
+    #   opencv-python-headless
+    #   rapidocr
     #   shapely
 numpy==2.5.5 ; python_full_version >= '3.12'
     # via
     #   -c requirements.lock
     #   -r requirements.txt
     #   onnxruntime
-        #   opencv-python-headless
-    #   rapidocr-onnxruntime
+    #   opencv-python-headless
+    #   rapidocr
     #   shapely
+omegaconf==2.4.0
+    # via
+    #   -c requirements.lock
+    #   rapidocr
 onnxruntime==1.32.0
     # via
     #   -c constraints.txt
     #   -c requirements.lock
     #   -r requirements.txt
-    #   rapidocr-onnxruntime
 opencv-python-headless==4.14.0.94
     # via
     #   -c constraints.txt
     #   -c requirements.lock
     #   -r requirements.txt
+    #   rapidocr
 opentelemetry-api==1.46.2
     # via
     #   -c requirements.lock
@@ -150,7 +170,7 @@ pillow==11.3.0
     #   -c requirements.lock
     #   -r requirements.txt
     #   pytesseract
-    #   rapidocr-onnxruntime
+    #   rapidocr
 protobuf==7.37.1
     # via
     #   -c requirements.lock
@@ -164,7 +184,7 @@ psutil==7.2.2
 pyclipper==1.4.0
     # via
     #   -c requirements.lock
-    #   rapidocr-onnxruntime
+    #   rapidocr
 pycparser==3.12 ; implementation_name != 'PyPy' and ((platform_python_implementation != 'PyPy' and sys_platform == 'linux') or sys_platform == 'win32')
     # via
     #   -c requirements.lock
@@ -227,15 +247,20 @@ pywin32-ctypes==0.2.3 ; sys_platform == 'win32'
 pyyaml==6.0.5
     # via
     #   -c requirements.lock
-    #   rapidocr-onnxruntime
+    #   omegaconf
+    #   rapidocr
     #   uvicorn
 qtpy==2.4.3 ; sys_platform == 'openbsd6'
     # via pywebview
-rapidocr-onnxruntime==1.4.4
+rapidocr==3.10.1
     # via
     #   -c constraints.txt
     #   -c requirements.lock
     #   -r requirements.txt
+requests==2.34.2
+    # via
+    #   -c requirements.lock
+    #   rapidocr
 secretstorage==3.5.0 ; sys_platform == 'linux'
     # via
     #   -c requirements.lock
@@ -243,11 +268,11 @@ secretstorage==3.5.0 ; sys_platform == 'linux'
 shapely==2.2.0
     # via
     #   -c requirements.lock
-    #   rapidocr-onnxruntime
+    #   rapidocr
 six==1.17.0
     # via
     #   -c requirements.lock
-    #   rapidocr-onnxruntime
+    #   rapidocr
 starlette==1.11.2
     # via
     #   -c requirements.lock
@@ -255,7 +280,7 @@ starlette==1.11.2
 tqdm==4.70.2
     # via
     #   -c requirements.lock
-    #   rapidocr-onnxruntime
+    #   rapidocr
 typing-extensions==4.16.0
     # via
     #   -c requirements.lock
@@ -272,6 +297,10 @@ typing-inspection==0.4.5
     #   -c requirements.lock
     #   fastapi
     #   pydantic
+urllib3==2.8.1
+    # via
+    #   -c requirements.lock
+    #   requests
 uvicorn==0.58.0
     # via
     #   -c requirements.lock

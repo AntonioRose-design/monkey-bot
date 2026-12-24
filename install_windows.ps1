@@ -16,16 +16,18 @@ if (-not (Test-Path $pythonw)) { throw 'Python 3.11+ with pythonw.exe is require
 # Pinned user install: requirements-runtime.lock is the complete,
 # exact-version runtime closure (no dev tools -- playwright/mypy/ruff/
 # coverage stay in the CI lock, requirements.lock, which is passed as
-# a constraint so user and CI versions cannot drift). --no-deps is
-# load-bearing: rapidocr-onnxruntime declares the GUI opencv-python
-# build transitively, and only the pinned opencv-python-headless
-# build (same cv2 module) may land on a user PC. The desktop
+# a constraint so user and CI versions cannot drift). --no-deps keeps
+# the installed set exactly the pinned closure: only the pinned
+# opencv-python-headless build (the cv2 module) may land on a user PC,
+# never a GUI opencv-python. The desktop
 # declarations are listed too so a lock/declaration mismatch fails
 # loudly instead of silently installing the wrong set.
 # Remove the GUI OpenCV build from older installs FIRST: it shares
 # cv2 files with the headless build, so uninstalling it afterwards
-# would delete the headless install. Absent is fine.
-& $python -m pip uninstall -y opencv-python 2>$null | Out-Null
+# would delete the headless install. Also remove the legacy
+# rapidocr-onnxruntime package (replaced by rapidocr 3.x) so a stale
+# copy cannot shadow the new engine. Absent is fine.
+& $python -m pip uninstall -y opencv-python rapidocr-onnxruntime 2>$null | Out-Null
 & $python -m pip install --disable-pip-version-check --no-deps `
     -r (Join-Path $root 'requirements-runtime.lock') `
     -r (Join-Path $root 'requirements-desktop.txt') `

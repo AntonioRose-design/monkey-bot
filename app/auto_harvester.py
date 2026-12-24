@@ -828,7 +828,7 @@ class AutoHarvester:
                 if retry:
                     rapid_words = retry
         except Exception as exc:
-            log.debug("RapidOCR failed; using Tesseract fallback: %s", str(exc)[:180])
+            logger.debug("RapidOCR failed; using Tesseract fallback: %s", str(exc)[:180])
             rapid_words = None
         if rapid_words:
             grouped_rapid: dict[int, list[dict[str, Any]]] = {}

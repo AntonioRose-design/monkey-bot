@@ -36,15 +36,16 @@ python3 -m venv .venv
 # Pinned runtime dependencies only. The dev toolchain
 # (ruff/mypy/playwright/coverage) is for CI/contributors and must not
 # land on a user machine. requirements-runtime.lock is the complete
-# exact-version closure; --no-deps stops rapidocr-onnxruntime's
-# transitive GUI opencv-python build from landing next to the single
-# pinned opencv-python-headless build, and requirements.lock +
+# exact-version closure; --no-deps keeps the installed set exactly
+# that closure (single pinned opencv-python-headless build, never a
+# GUI opencv-python), and requirements.lock +
 # constraints.txt keep user and CI versions from drifting. The
 # declarations below are listed too so a lock/declaration mismatch
 # fails loudly instead of silently installing the wrong set.
 # Remove the GUI OpenCV build from older installs first (it shares
-# cv2 files with the headless build); absent is fine.
-.venv/bin/python -m pip uninstall -y opencv-python >/dev/null 2>&1 || true
+# cv2 files with the headless build), plus the legacy
+# rapidocr-onnxruntime package replaced by rapidocr 3.x; absent is fine.
+.venv/bin/python -m pip uninstall -y opencv-python rapidocr-onnxruntime >/dev/null 2>&1 || true
 .venv/bin/python -m pip install --no-deps -r requirements-runtime.lock \
   -r requirements.txt -c requirements.lock -c constraints.txt \
   "pytesseract>=0.3.13,<1" "PyQt6-WebEngine>=6.7,<7"
