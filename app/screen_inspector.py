@@ -1,35 +1,20 @@
-"""Fast OCR adapter (RapidOCR 3.x preferred, legacy 1.4.4 fallback).
+"""Fast OCR adapter.
 
-Engine loading/normalization is owned by app.ocr_second_pass (tech audit
-P1) so the fast path and the UI-brain path can never drift onto different
-RapidOCR packages again: this module previously imported
-rapidocr_onnxruntime directly, bypassing the 3.x adapter merged in #205.
+The RapidOCR engine lives in app/ocr_second_pass.py (rapidocr 3.x
+first, legacy rapidocr_onnxruntime only as an if-present fallback);
+this module delegates to it so there is exactly one engine singleton
+and no direct legacy-package import left.
 """
 from __future__ import annotations
 import threading
 import re
-from typing import Any
 from PIL import Image
-import numpy as np
-
-_lock = threading.RLock()
-_engine = None
-_engine_source = None
-_engine_tried = False
 
 def _get_rapid_ocr():
-    """(engine, package) via the shared adapter; (None, None) if absent."""
-    global _engine, _engine_source, _engine_tried
-    with _lock:
-        if not _engine_tried:
-            from .ocr_second_pass import load_rapidocr_engine
-            _engine, _engine_source = load_rapidocr_engine()
-            _engine_tried = True
-        return _engine, _engine_source
-
-def rapidocr_package() -> str | None:
-    """Which RapidOCR package the fast path loaded (None = unavailable)."""
-    return _get_rapid_ocr()[1]
+    """Back-compat shim: the shared engine, or None when unavailable."""
+    from .ocr_second_pass import _get_engine
+    engine, _source = _get_engine()
+    return engine
 
 def normalize_rapidocr_result(result, image_size):
     """Convert RapidOCR polygon tuples into the stable MonkeyBot OCR word schema."""
@@ -62,25 +47,20 @@ def warm_rapidocr() -> None:
     click does not pay model-load latency. Best-effort, idempotent."""
     def _load():
         try:
-            engine, _package = _get_rapid_ocr()
-            if engine is not None:
-                engine(np.zeros((64, 64, 3), dtype=np.uint8))
+            from .ocr_second_pass import rapidocr_words_compat
+            rapidocr_words_compat(Image.new("RGB", (64, 64)))
         except Exception:
             pass
     threading.Thread(target=_load, name="monkey-ocr-warm", daemon=True).start()
 
 def rapidocr_words(image: Image.Image):
-    """Words via the shared adapter, or None when no engine is installed.
+    """OCR words via the ocr_second_pass compat adapter.
 
-    [] means the engine ran and found nothing; callers must treat both
-    None and [] as "try the next fallback" (empty never suppresses
-    Tesseract -- audit P1).
+    None = no engine available; [] = engine ran, found nothing. Word
+    dicts carry the stable schema plus raw_text/confidence_known/source.
     """
-    engine, package = _get_rapid_ocr()
-    if engine is None:
-        return None
-    from .ocr_second_pass import run_engine
-    return run_engine(engine, image, package or "rapidocr")
+    from .ocr_second_pass import rapidocr_words_compat
+    return rapidocr_words_compat(image)
 
 _NEST_HUD_BOTTOM_LABELS = {"queen", "quests", "quest", "bag", "mail", "alliance"}
 
@@ -115,8 +95,7 @@ def classify_nest_hud_fast(image: Image.Image, regions: list[dict] | None = None
                 if normalized == re.sub(r"[^a-z]", "", candidate):
                     labels.add(candidate)
     if len(labels) >= 2:
-        # Honest confidence from evidence count, capped below 1.0: two
-        # bottom-bar anchors is good evidence, not a fabricated flat 0.95.
+        # Honest confidence from evidence count, capped below 1.0.
         confidence = round(min(0.97, 0.86 + 0.04 * len(labels)), 4)
         return {"screen_state": "nest_hud", "screen_confidence": confidence,
                 "confidence_known": True,
@@ -129,15 +108,13 @@ def classify_nest_hud_fast(image: Image.Image, regions: list[dict] | None = None
         from .template_matcher import match_template_multiscale
         hit = match_template_multiscale(image, "nest_hud_ladybug", search_region_norm=(0.78, 0.08, 0.99, 0.27), threshold=0.72)
         if hit and float(getattr(hit, "score", 0.0)) >= 0.72:
-            # Confidence derives from the measured template correlation
-            # (constrained search region is the second evidence), never
-            # a fabricated flat 0.95: a 0.72 hit reports 0.86 and the
-            # fast-path 0.92 gate falls through to full classification.
+            # Derived from measured template correlation, never flat 0.95:
+            # a 0.72 hit reports 0.86 and falls through the 0.92 fast gate.
             score = float(hit.score)
             return {"screen_state": "nest_hud",
                     "screen_confidence": round(min(0.97, 0.5 + 0.5 * score), 4),
                     "confidence_known": True,
-                    "reason": "cached_nest_hud_ladybug_template", "template_score": score}
+                    "reason": "cached_nest_hud_ladybug_template", "template_score": float(hit.score)}
     except (ImportError, OSError, ValueError, AttributeError):
         pass
     return None

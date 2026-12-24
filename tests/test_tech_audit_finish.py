@@ -120,16 +120,15 @@ class ScreenInspectorAdapterTests(unittest.TestCase):
         from app import screen_inspector
         sentinel = [{"text": "Mail", "left": 0, "top": 0, "width": 10,
                      "height": 10, "confidence": 90.0}]
-        with patch.object(screen_inspector, "_get_rapid_ocr",
-                          return_value=(object(), "rapidocr")), \
-             patch("app.ocr_second_pass.run_engine", return_value=sentinel) as run:
+        with patch("app.ocr_second_pass.rapidocr_words_compat",
+                   return_value=sentinel) as run:
             self.assertEqual(screen_inspector.rapidocr_words(object()), sentinel)
         run.assert_called_once()
 
     def test_no_engine_returns_none_not_empty(self):
         from app import screen_inspector
-        with patch.object(screen_inspector, "_get_rapid_ocr",
-                          return_value=(None, None)):
+        with patch("app.ocr_second_pass.rapidocr_words_compat",
+                   return_value=None):
             self.assertIsNone(screen_inspector.rapidocr_words(object()))
 
 

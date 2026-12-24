@@ -22,10 +22,9 @@ Detection is level-agnostic (every nest differs; troops to T14).
 
 - **RapidOCR**: code adapter done (`app/ocr_second_pass.py`, all OCR paths
   including the fast screen inspector route through it; prefers
-  `rapidocr` 3.x, falls back to legacy). Installer pin stays
-  `rapidocr-onnxruntime==1.4.4` until the lock is regenerated for
-  `rapidocr==3.10.1` **and** OCR models are re-tested on real frames.
-  That lock bump is the one remaining package step; do not hand-edit pins.
+  `rapidocr` 3.x, falls back to legacy). Package swap merged in #213:
+  installer pins `rapidocr==3.10.1`, locks regenerated. OCR model
+  behaviour on Antonio's real frames is still pending live proof.
 - **ONNX Runtime**: explicit `onnxruntime==1.32.0` pin (was transitive).
 - **OpenCV**: single headless build 4.14.0.94; GUI build omitted from the
   runtime lock, constrained for resolving installs. No blind OpenCV 5.

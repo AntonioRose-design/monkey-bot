@@ -46,29 +46,26 @@ deliberate:
   (`requirements.lock`, compiled from the dev file). The desktop file
   no longer includes the dev file.
 - **One OpenCV build.** Only `opencv-python-headless` (4.14.0.94) is
-  installed; it provides the `cv2` module. `rapidocr-onnxruntime`
-  declares the GUI `opencv-python` build transitively, which used to
-  float to 5.1.0.95 next to headless 4.14 — two builds overwriting the
-  same package. The runtime lock omits the GUI build and `--no-deps`
-  stops pip pulling it back; `constraints.txt` pins it to the headless
-  version for any resolving install path. The installers also uninstall
-  a leftover GUI build from older installs before installing. OpenCV
-  5.x is **not** adopted blind: routine vision must be tested against
-  it first. (Known cosmetic consequence: `pip check` reports
-  `rapidocr-onnxruntime requires opencv-python, which is not
-  installed` — that is this deliberate omission; `import cv2` is
-  served by the headless build.)
-- **Explicit `onnxruntime==1.32.0`** in `requirements.txt` (was
-  transitive-only via RapidOCR, so it could drift unnoticed).
-- **RapidOCR migration: code adapter done, package pin staged.** All OCR
-  paths (UI brain and the fast screen inspector) load through
-  `app/ocr_second_pass.py`, which prefers the successor `rapidocr` 3.x
-  package and falls back to `rapidocr-onnxruntime==1.4.4`. The installer
-  still pins 1.4.4 exactly: bumping the lock to `rapidocr==3.10.1`
-  (Apache-2.0, headless OpenCV) happens only with a regenerated lock
-  plus OCR model re-test on a real PC frame set — declaring it earlier
-  would silently disable RapidOCR at runtime. See
-  `docs/TECH_FREE_STACK.md`.
+  installed; it provides the `cv2` module. The old
+  `rapidocr-onnxruntime` declared the GUI `opencv-python` build
+  transitively, which used to float to 5.1.0.95 next to headless 4.14
+  — two builds overwriting the same package. `rapidocr` 3.x declares
+  the headless build itself, so nothing pulls the GUI build now;
+  `constraints.txt` still pins it to the headless version as a guard
+  for any resolving install path, and the installers uninstall a
+  leftover GUI build (and the legacy `rapidocr-onnxruntime` package)
+  from older installs before installing. OpenCV 5.x is **not** adopted
+  blind: routine vision must be tested against it first.
+- **Explicit `onnxruntime==1.32.0`** in `requirements.txt`: `rapidocr`
+  3.x does not declare it (onnxruntime is its default engine backend,
+  chosen at runtime), so the pin is what guarantees an inference
+  engine in a fresh install.
+- **RapidOCR 3.x.** `rapidocr==3.10.1` (Apache-2.0) is pinned exactly;
+  `app/ocr_second_pass.py` is the adapter and
+  `app/screen_inspector.py` delegates to it. The legacy
+  `rapidocr-onnxruntime==1.4.4` is no longer installed (the adapter
+  only falls back to it if it happens to be present).
+  Full free-stack audit state: `docs/TECH_FREE_STACK.md`.
 - **Tesseract is optional and non-fatal.** `pytesseract` is only a
   wrapper. On Windows the installer checks for `tesseract.exe`
   (`TESSERACT_CMD`, PATH, standard Program Files locations) and, if
@@ -85,9 +82,9 @@ deliberate:
 
 Regenerating the locks after a declaration bump: the exact commands
 are in the headers of `requirements.lock` and
-`requirements-runtime.lock`; delete any `opencv-python` entry the
-resolver re-adds, and keep the two locks' shared versions identical
-(the runtime compile is constrained by `requirements.lock`).
+`requirements-runtime.lock`; keep the two locks' shared versions
+identical (the runtime compile is constrained by
+`requirements.lock`).
 
 ## Windows — installer .exe (for handing to other people)
 
