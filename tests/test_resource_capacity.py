@@ -23,14 +23,26 @@ class RotationCapacityTests(unittest.TestCase):
         self.assertEqual(plan["effective_concurrency"], 4)
         self.assertEqual(plan["limited_by"], [])
 
-    def test_insufficient_free_memory_admits_no_new_guest(self):
+    def test_tight_memory_admits_minimum_one_guest_not_zero_deadlock(self):
+        # Live failure 2026-12-24: 3,122 MB available, 2,048 reserve,
+        # 1,536/slot admitted 0 and no LDPlayer ever launched.
+        plan = plan_rotation_capacity(3, {
+            "logical_cpus": 16,
+            "available_memory_mb": 3122,
+        })
+        self.assertEqual(plan["effective_concurrency"], 1)
+        self.assertTrue(plan["admitted"])
+        self.assertTrue(plan["minimum_one_admitted"])
+        self.assertIn("memory", plan["limited_by"])
+
+    def test_below_one_guest_budget_admits_no_new_guest(self):
         plan = plan_rotation_capacity(8, {
             "logical_cpus": 32,
-            "available_memory_mb": 2500,
+            "available_memory_mb": 1200,
         })
         self.assertEqual(plan["effective_concurrency"], 0)
         self.assertFalse(plan["admitted"])
-        self.assertIn("memory", plan["limited_by"])
+        self.assertIn("close other apps", plan["message"])
 
     def test_very_large_request_is_admitted_only_to_current_host_capacity(self):
         plan = plan_rotation_capacity(10**12, {
