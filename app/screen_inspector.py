@@ -95,7 +95,10 @@ def classify_nest_hud_fast(image: Image.Image, regions: list[dict] | None = None
                 if normalized == re.sub(r"[^a-z]", "", candidate):
                     labels.add(candidate)
     if len(labels) >= 2:
-        return {"screen_state": "nest_hud", "screen_confidence": 0.95,
+        # Honest confidence from evidence count, capped below 1.0.
+        confidence = round(min(0.97, 0.86 + 0.04 * len(labels)), 4)
+        return {"screen_state": "nest_hud", "screen_confidence": confidence,
+                "confidence_known": True,
                 "reason": "fast_bottom_bar_anchors", "matched_anchors": sorted(labels)}
     if hud_element_visible:
         # Entrance/Commander/Power without bottom-nav anchors is an overlay
@@ -105,7 +108,12 @@ def classify_nest_hud_fast(image: Image.Image, regions: list[dict] | None = None
         from .template_matcher import match_template_multiscale
         hit = match_template_multiscale(image, "nest_hud_ladybug", search_region_norm=(0.78, 0.08, 0.99, 0.27), threshold=0.72)
         if hit and float(getattr(hit, "score", 0.0)) >= 0.72:
-            return {"screen_state": "nest_hud", "screen_confidence": 0.95,
+            # Derived from measured template correlation, never flat 0.95:
+            # a 0.72 hit reports 0.86 and falls through the 0.92 fast gate.
+            score = float(hit.score)
+            return {"screen_state": "nest_hud",
+                    "screen_confidence": round(min(0.97, 0.5 + 0.5 * score), 4),
+                    "confidence_known": True,
                     "reason": "cached_nest_hud_ladybug_template", "template_score": float(hit.score)}
     except (ImportError, OSError, ValueError, AttributeError):
         pass

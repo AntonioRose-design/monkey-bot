@@ -125,6 +125,114 @@ def decide(confidence: Any, *, safety_critical: bool = False) -> Decision:
     return Decision.PARK
 
 
+# --- Template/icon fusion (tech audit P4) ---------------------------------
+# OCR text, OpenCV template correlation and icon/YOLO detections are
+# independent evidence kinds.  Agreement between kinds at the same place
+# raises confidence; a single kind is capped so no lone detector can
+# fabricate certainty, and the fused value is never 1.0.  Notification
+# badges are evidence, never tap targets (2026-12-24 Base Rewards loop).
+_SINGLE_SOURCE_CAP = 0.92
+_FUSED_CAP = 0.98
+_BADGE_LABEL = re.compile(r"^\d{1,3}\+?$")
+
+
+def _evidence_kind(source: Any) -> str:
+    raw = str(source or "").casefold()
+    if raw.startswith("opencv_template") or "template" in raw:
+        return "template"
+    if "yolo" in raw or "icon" in raw or "detector" in raw:
+        return "icon"
+    return "ocr"
+
+
+def is_badge_region(item: Mapping[str, Any]) -> bool:
+    """True for notification-badge-like regions: evidence, never a target."""
+    if item.get("is_badge") is True or item.get("badge") is True:
+        return True
+    label = normal_label(item.get("label") or item.get("text"))
+    try:
+        width, height = float(item.get("width") or 0), float(item.get("height") or 0)
+    except (TypeError, ValueError):
+        return False
+    return bool(_BADGE_LABEL.match(label)) and 0 < width <= 64 and 0 < height <= 64
+
+
+def fuse_evidence(items: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
+    """Fuse overlapping OCR/template/icon evidence into one honest score.
+
+    Noisy-or over per-kind best confidences, capped: one kind alone
+    <= 0.92, agreement <= 0.98, unknown confidence contributes 0.
+    Returns {confidence, kinds, agreement, tap_target}.
+    """
+    best: dict[str, float] = {}
+    tap_target = False
+    for item in items or []:
+        if not isinstance(item, Mapping):
+            continue
+        if is_badge_region(item):
+            continue  # badges corroborate presence, never become targets
+        tap_target = True
+        kind = _evidence_kind(item.get("source"))
+        score = normalize_confidence(
+            item.get("calibrated_confidence", item.get("confidence"))
+        )
+        if item.get("confidence_known") is False:
+            score = 0.0
+        best[kind] = max(best.get(kind, 0.0), score)
+    if not best:
+        return {"confidence": 0.0, "kinds": [], "agreement": False,
+                "tap_target": False}
+    survival = 1.0
+    for score in best.values():
+        survival *= 1.0 - score
+    fused = 1.0 - survival
+    cap = _FUSED_CAP if len(best) >= 2 else _SINGLE_SOURCE_CAP
+    return {"confidence": round(min(cap, fused), 4),
+            "kinds": sorted(best), "agreement": len(best) >= 2,
+            "tap_target": tap_target}
+
+
+def _overlap_ratio(a: Mapping[str, Any], b: Mapping[str, Any]) -> float:
+    def box(item):
+        try:
+            left, top = float(item.get("left") or 0), float(item.get("top") or 0)
+            return left, top, left + float(item.get("width") or 0), top + float(item.get("height") or 0)
+        except (TypeError, ValueError):
+            return 0.0, 0.0, 0.0, 0.0
+    ax0, ay0, ax1, ay1 = box(a)
+    bx0, by0, bx1, by1 = box(b)
+    inter = max(0.0, min(ax1, bx1) - max(ax0, bx0)) * max(0.0, min(ay1, by1) - max(ay0, by0))
+    smaller = min(max(0.0, (ax1 - ax0) * (ay1 - ay0)), max(0.0, (bx1 - bx0) * (by1 - by0)))
+    return inter / smaller if smaller > 0 else 0.0
+
+
+def annotate_fusion(regions: list[dict[str, Any]]) -> int:
+    """Stamp fused_confidence/evidence_kinds on overlapping region groups.
+
+    Wired into Perception.annotate_inspection so live inspections carry
+    P4 fusion; never removes regions and never raises a lone source
+    above the single-source cap.  Returns how many regions were fused
+    from >= 2 evidence kinds.
+    """
+    fused_count = 0
+    for item in regions:
+        if not isinstance(item, dict):
+            continue
+        group = [item] + [
+            other for other in regions
+            if other is not item and isinstance(other, dict)
+            and _overlap_ratio(item, other) >= 0.5
+        ]
+        fused = fuse_evidence(group)
+        item["fused_confidence"] = fused["confidence"]
+        item["evidence_kinds"] = fused["kinds"]
+        # A badge overlapping a real control is still never the target.
+        item["tap_target"] = fused["tap_target"] and not is_badge_region(item)
+        if fused["agreement"]:
+            fused_count += 1
+    return fused_count
+
+
 def normal_label(value: Any) -> str:
     """Canonical label normalization (retires per-stack ``_normal`` copies)."""
     return re.sub(r"\s+", " ", str(value or "").strip().casefold())
@@ -678,6 +786,10 @@ class Perception:
                 item["calibrated_confidence"] = normalize_confidence(
                     item.get("confidence")
                 )
+        # P4: OCR/template/icon agreement, honest caps, badges not targets.
+        fused_regions = annotate_fusion(
+            [item for item in regions if isinstance(item, dict)]
+        )
         image = inspection.get("image")
         fingerprint = frame_fingerprint(image) if image is not None else ""
         fingerprint = fingerprint or str(inspection.get("fingerprint") or "")
@@ -717,6 +829,7 @@ class Perception:
             "cache_hit": bool(result.cache_hit or summary.get("cache_hit")),
             "cache_stats": self.cache.stats,
             "detector_regions": len(detector_regions),
+            "fused_regions": fused_regions,
         })
         inspection["perception"] = summary
         return result
