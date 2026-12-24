@@ -1027,6 +1027,14 @@ class DirectADBExecutor:
         # Speed track: spatial seed/heal throttle + universal-signal cache.
         self._spatial_maintenance_last: dict[tuple, float] = {}
         self._universal_signal_cache: dict[str, tuple[bytes, dict]] = {}
+        # Speed track: verified startup frame reused by the routine body's
+        # first capture instead of paying a second screencap+OCR.
+        self._startup_frames: dict[str, tuple[float, dict]] = {}
+        try:
+            from .screen_inspector import warm_rapidocr
+            warm_rapidocr()
+        except Exception:
+            pass
 
     # -- Structured telemetry ------------------------------------------
     # Best-effort only: safe_* wrappers swallow write failures so a
@@ -1268,6 +1276,7 @@ class DirectADBExecutor:
         return getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
 
     def _tap(self, adb_path: str, adb_serial: str | int, x: int, y: int) -> None:
+        getattr(self, "_startup_frames", {}).clear()
         serial = (
             str(adb_serial).strip() if isinstance(adb_serial, str)
             else f"127.0.0.1:{int(adb_serial)}"
@@ -2408,6 +2417,11 @@ class DirectADBExecutor:
         *, popup_intercept: bool = True,
     ) -> dict:
         self._check_deadline(instance_id, "capture")
+        startup = getattr(self, "_startup_frames", {}).pop(str(instance_id), None)
+        if startup is not None and self._clock() - startup[0] <= 4.0:
+            # Frame was popup-intercepted and nest-verified at routine
+            # start; no tap has happened since (taps clear it).
+            return startup[1]
         inspection = self._capture_inspection_raw(instance_id, adb_path, adb_serial)
         if not popup_intercept or str(instance_id) in self._popup_capture_guard:
             return inspection
@@ -8220,7 +8234,7 @@ class DirectADBExecutor:
             # This routine has its own fail-closed scene and paid-control checks.
             # Avoid the generic BaseRoutineStateMachine frame/graph loop, which
             # otherwise repeats multi-frame verification around every sub-step.
-            return self._execute_unwrapped(task, instance, options, stop_event, rules)
+            return self._execute_unwrapped(task, instance, options, stop_event, rules, adb_target=(adb_path, adb_serial))
         latest = {}
 
         def capture_frame():
@@ -8268,14 +8282,15 @@ class DirectADBExecutor:
             machine.log(f"Runtime state machine attached to instance {instance_id}.")
             self._routine_machines[instance_id] = machine
             return machine.run_guarded(
-                lambda: self._execute_unwrapped(task, instance, options, stop_event, rules)
+                lambda: self._execute_unwrapped(task, instance, options, stop_event, rules, adb_target=(adb_path, adb_serial))
             )
         finally:
             self._routine_machines.pop(instance_id, None)
 
     def _execute_unwrapped(self, task: dict, instance: dict, options: dict,
                            stop_event: threading.Event | None = None,
-                           rules: dict | None = None) -> dict:
+                           rules: dict | None = None,
+                           adb_target: tuple[str, str] | None = None) -> dict:
         instance_id = str(instance["id"])
         routine_key = str(task["routine_key"])
         policy_rules = safe_execution_rules(rules or {})
@@ -8286,7 +8301,8 @@ class DirectADBExecutor:
             "rules": policy_rules, "options": dict(options or {}),
         }
         self.resource_guardian.begin_run(instance_id)
-        adb_path, adb_serial = _resolve_direct_adb_target(instance)
+        _startup_t0 = self._clock()
+        adb_path, adb_serial = adb_target or _resolve_direct_adb_target(instance)
         record_execution_log(instance_id, CATALOG[routine_key][0], "INFO",
             f"Direct local ADB execution started on confirmed serial {adb_serial}.")
         if routine_key in {"mail", "alliance_support", "daily_quests", "auto_shield_defense"}:
@@ -8312,8 +8328,21 @@ class DirectADBExecutor:
             fast_start = self._capture_fast_inspection(instance_id, adb_path, adb_serial)
             if fast_start.get("screen_state") != "nest_hud" or float(fast_start.get("screen_confidence") or 0) < 0.92:
                 self._brain_preflight(instance_id, adb_path, adb_serial, routine_key)
+            else:
+                fast_start.setdefault("scene", "nest_overview")
+                fast_start.setdefault("vision_intelligence", {
+                    "screen_state": "nest_hud", "screen_confidence": 0.95,
+                    "blocked": False, "ambiguous": False,
+                    "reason": "fast_startup_frame", "overlay": {"blocked": False},
+                })
+                fast_start.setdefault("vision_intelligence_v4",
+                                      {"scene": "nest_overview", "confidence": 0.95})
+                self._startup_frames[str(instance_id)] = (self._clock(), fast_start)
         else:
             self._brain_preflight(instance_id, adb_path, adb_serial, routine_key)
+        record_execution_log(instance_id, CATALOG[routine_key][0], "INFO",
+            f"Routine startup ready in {int((self._clock() - _startup_t0) * 1000)} ms "
+            "(ADB resolve + screen check) before routine body.")
         recorded_result = self._execute_saved_visual_recording(
             task, instance, adb_path, adb_serial, stop_event,
         )
@@ -8874,6 +8903,7 @@ class DirectRuntimeManager:
         # to land at a boundary before the slot is quarantined.
         self.deadline_grace_seconds = 30.0
         self._quarantine: dict[str, tuple[threading.Thread, float, str]] = {}
+        self._wake_events: dict[str, threading.Event] = {}
         self._lock = threading.RLock()
 
     def _attempt_ldplayer_recovery(self, instance_id: str) -> bool:
@@ -9140,6 +9170,9 @@ class DirectRuntimeManager:
         with self._lock:
             current=self._workers.get(instance_id)
             if current and current[1].is_alive():
+                # Wake the idle poll immediately instead of waiting out
+                # its 2s tick after a Run Now click.
+                self._wake_events.setdefault(instance_id, threading.Event()).set()
                 return {"instance_id":instance_id,"active":True,"mode":mode,"queued":True,"task_id":task_id}
             stop_event=threading.Event()
             thread=threading.Thread(
@@ -9584,7 +9617,9 @@ class DirectRuntimeManager:
                         else:
                             log.info("Skipping navigation recovery for %s: incoming threat already paused outbound work.", instance_id)
                 else:
-                    stop_event.wait(2.0)
+                    wake = self._wake_events.setdefault(instance_id, threading.Event())
+                    wake.wait(2.0)
+                    wake.clear()
             except Exception as exc:
                 # Per-tick isolation: one candidate/tick exception is
                 # recorded and degraded; the scheduler loop itself
