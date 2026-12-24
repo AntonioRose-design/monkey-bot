@@ -61,7 +61,9 @@ class VisionIntelligenceV4Tests(unittest.TestCase):
                 self.assertEqual(result["scene"], expected, result)
                 self.assertGreaterEqual(result["confidence"], 0.70)
                 self.assertIn("signature", result)
-        self.assertEqual(len(SCENES), 12)
+        # Tech audit P2 added alliance/mail/bag/snail/peanut/daisy/
+        # commander_info/building_detail destination scenes.
+        self.assertEqual(len(SCENES), 20)
 
     def test_remote_currency_hud_labels_do_not_classify_an_unrelated_center_control_as_store(self):
         image = Image.new("RGB", (960, 540), (18, 22, 30))
@@ -74,7 +76,8 @@ class VisionIntelligenceV4Tests(unittest.TestCase):
         result = classify_semantic_scene(image, regions)
         self.assertNotEqual(result["scene"], "monetization_overlay")
 
-    def test_classifier_uses_perceptual_signature_as_secondary_confirmation(self):
+    def test_classifier_does_not_record_training_signature_on_classify(self):
+        # Tech audit P2: record-on-classify trained on its own guess.
         image = Image.new("RGB", (320, 200), (18, 22, 30))
         ImageDraw.Draw(image).rectangle((20, 20, 80, 60), fill=(180, 170, 80))
         engine = VisionIntelligenceV4()
@@ -82,7 +85,8 @@ class VisionIntelligenceV4Tests(unittest.TestCase):
         second = engine.classify("slot-a", image.copy(), [box("Queen", 30, 20), box("Food", 120, 20)])
         self.assertEqual(first["scene"], "nest_overview")
         self.assertEqual(second["scene"], "nest_overview")
-        self.assertIn("signature_support", second)
+        self.assertNotIn("signature_support", second)
+        self.assertEqual(engine._signatures, {})
 
     def test_multiscale_pyramid_matching_handles_same_and_scaled_template(self):
         source = Image.new("RGB", (260, 180), (16, 20, 28))
