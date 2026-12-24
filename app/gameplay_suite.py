@@ -254,6 +254,60 @@ def _capture(executor: Any, instance_id: str, adb_path: str, adb_serial: str) ->
     return executor._capture_inspection(instance_id, adb_path, adb_serial)
 
 
+def _filtered_region(routine: str, region: dict | None) -> dict | None:
+    """destination_proof tap filter for gameplay taps.
+
+    Badges, Train Now / diamond-instant buttons and (when normalized
+    coordinates are known) the commander-avatar corner are never tap
+    targets.  Shield targets always pass -- shielding is never gated.
+    Commander Info routines may deliberately open the avatar corner.
+    """
+    if region is None:
+        return None
+    from .destination_proof import filter_tap_targets
+
+    allow_commander = "commander" in str(routine or "").casefold()
+    kept = filter_tap_targets([region], allow_commander=allow_commander)
+    if not kept:
+        raise RuntimeError(
+            f"{routine}: destination_proof refused tap target "
+            f"{region.get('label') or region.get('text')!r} "
+            "(badge / Train Now / commander corner is never a tap target).")
+    return region
+
+
+def _teach_advisory_hint(executor: Any, labels: tuple[str, ...],
+                         inspection: dict) -> str:
+    """Advisory Teach query for a navigation miss; never tap authority.
+
+    Returns a human hint for the failure message.  Candidates are not
+    tapped: the caller still fails closed without an OCR-confirmed
+    control on the current frame.
+    """
+    try:
+        query = getattr(executor, "_teach_advisory_query", None)
+        if query is None:
+            from .ui_brain import brain
+
+            query = lambda label, ocr: brain.teach_anchors(  # noqa: E731
+                label, ocr_labels=ocr)
+        ocr_labels = [str(r.get("label") or r.get("text") or "")
+                      for r in inspection.get("regions") or []
+                      if isinstance(r, dict)]
+        for label in labels:
+            advisory = query(label, ocr_labels) or {}
+            candidates = advisory.get("candidates") or []
+            if candidates and not advisory.get("tap_authority"):
+                cand = candidates[0]
+                return (f" Teach advisory (no tap authority): "
+                        f"{cand.get('label')!r} was taught at "
+                        f"x_pct={cand.get('x_pct')}, y_pct={cand.get('y_pct')}; "
+                        "corroborate it on the current frame before any tap.")
+    except Exception:
+        pass
+    return ""
+
+
 def _tap(
     executor: Any, instance_id: str, routine: str, adb_path: str, adb_serial: str,
     inspection: dict, labels: tuple[str, ...], taps: list[dict], stop_event=None,
@@ -265,6 +319,7 @@ def _tap(
     region = executor._best_region(inspection, labels) if labels else None
     if region is None and row_labels:
         region = executor._find_same_row_action(inspection, row_labels, labels)
+    region = _filtered_region(routine, region)
     if region is None:
         if allow_missing:
             return None
@@ -354,6 +409,7 @@ def _navigate_to_hud_menu(
     if target is None:
         raise RuntimeError(
             f"{routine}: no OCR-confirmed HUD / More / Profile route to {', '.join(target_labels)} was visible."
+            + _teach_advisory_hint(executor, target_labels, inspection)
         )
     return _safe_screen_tap(
         executor, instance_id, routine, adb_path, adb_serial, inspection, target, taps, stop_event,
@@ -366,7 +422,10 @@ def _navigate_to_colony_target(executor, instance_id, routine, target, adb_path,
     )
     region = executor._best_region(inspection, (target,))
     if region is None:
-        raise RuntimeError(f"{routine}: the nest HUD drawer did not expose an OCR-confirmed {target} entry.")
+        raise RuntimeError(
+            f"{routine}: the nest HUD drawer did not expose an OCR-confirmed {target} entry."
+            + _teach_advisory_hint(executor, (target,), inspection))
+    region = _filtered_region(routine, region)
     return executor._tap_verified_region(
         instance_id, routine, adb_path, adb_serial, inspection, region, taps, stop_event,
     )
@@ -1299,6 +1358,7 @@ def _skip_checkbox_checked(inspection: dict, region: dict | None = None) -> bool
 
 
 def _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, region, taps, stop_event=None):
+    region = _filtered_region(routine, region)
     return executor._tap_verified_region(
         instance_id, routine, adb_path, adb_serial, inspection, region, taps, stop_event,
     )

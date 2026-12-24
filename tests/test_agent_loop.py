@@ -36,12 +36,21 @@ class AgentLoopTests(unittest.TestCase):
         self.assertEqual(ranked, [])
 
     def test_ooda_verifies_progress_and_returns_to_nest(self):
+        # Destination-proof wiring: entry (Mail + System Mail), outcome
+        # (Claimed on the destination frame) and exit (nest anchors)
+        # must all be proven on current-run frames for SUCCESS.
         frames = [
-            {"text": "Mail", "fingerprint": "a", "regions": [region("Claim", 10, 10)]},
-            {"text": "Mail", "fingerprint": "b", "regions": [region("X", 100, 10)]},
-            {"text": "Nest Quests Mail Alliance Bag", "fingerprint": "c",
+            {"text": "Mail System Mail Reports", "fingerprint": "a",
+             "regions": [region("Mail", 300, 10), region("System Mail", 300, 60),
+                         region("Claim", 300, 110)]},
+            {"text": "Mail System Mail Claimed", "fingerprint": "b",
+             "regions": [region("Mail", 300, 10), region("System Mail", 300, 60),
+                         region("Claimed", 300, 110), region("X", 500, 10)]},
+            {"text": "Nest Quests Specialized Ant Queen More", "fingerprint": "c",
              "scene": "nest_overview", "screen_state": "nest_hud",
-             "regions": []},
+             "regions": [region("Quests", 100, 900),
+                         region("Specialized Ant", 200, 900),
+                         region("Queen", 300, 400), region("More", 500, 900)]},
         ]
         index = {"value": 0}
         def observe():

@@ -16,15 +16,16 @@ Antonio runs it on his PC.
   (`app.teach_consumer.verify_transition`); same-scene claims need outcome
   evidence. Spend-like labels are filtered in the consumer even if a stale
   graph contains them; existing spend guards stay authoritative.
-- Remaining wiring step (deliberately not in this change): call
-  `brain.teach_anchors(...)` from `app/runtime_worker.py` as a fallback hint
-  when OCR/template lookup misses. That file is being changed by open PRs
-  #203/#204, so wiring lands after they merge to avoid collisions.
+- Wired into the navigation path: `runtime_worker._teach_advisory_query`
+  feeds `agent_loop.run_ooda` (reorders OCR-corroborated candidates only)
+  and navigation misses in `runtime_worker.navigate_to_screen` /
+  `gameplay_suite` surface the advisory hint in the failure message.
+  Zero blind taps: a hint alone never taps.
 
 ## Failure labeling (P3)
 
-- UI: `/static/failure-labeling.html` (standalone page; linking it from the
-  Jungle Vision panel in `index.html` waits for open PRs #198/#204).
+- UI: `/static/failure-labeling.html`, linked as LABEL FAILURE from the
+  Jungle Vision X-Ray panel in `index.html`.
 - API: `POST /api/ui-brain/failure-labels` (optional `instance_id` captures
   the live frame), `GET /api/ui-brain/failure-labels`,
   `GET /api/ui-brain/failure-labels/export` (secret-scrubbed evidence zip).
@@ -37,9 +38,10 @@ Antonio runs it on his PC.
 
 `GET /api/ui-brain/xray-polling-policy?routine_running=true` returns
 `{paused: true, interval_ms: 5000}` (idle: 1500 ms; Teach Mode stays live).
-Frontend wiring step: in `index.html` `refreshVisionXray()`, skip/space polls
-per this policy — that file is in open PRs #198/#204, so the one-line check
-lands with/after them. Policy logic itself is implemented and tested in
+Frontend wiring: `index.html` `refreshVisionXray()` polls this policy
+(cached 5 s, local mirror as fail-open fallback), spaces X-Ray polls to
+the policy interval while a routine runs, and shows PAUSED · ROUTINE
+RUNNING in the panel. Policy logic is in
 `app/failure_dataset.xray_polling_policy`.
 
 ## YOLO

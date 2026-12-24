@@ -77,7 +77,7 @@ class DeepTallyStateMachineTests(unittest.TestCase):
             _nest_frame(),
             _bag_frame(),
             _tally_frame("Resource and Speed \u2191 Tally Item Quantity Total Resources Total Resource Box\nFood 1 2 3"),
-            _tally_frame("Resource and Speed \u2191 Tally Generic Speed \u2191 1d 2hrs 3mins"),
+            _tally_frame("Resource and Speed \u2191 Tally Generic Speed \u2191 1d 2hrs 3mins Building Speed \u2191 1d"),
             _bag_frame(),
             _nest_frame(),
         ])
@@ -107,7 +107,7 @@ class DeepTallyStateMachineTests(unittest.TestCase):
             _nest_frame(),
             _bag_frame(),
             _tally_frame("Resource and Speed \u2191 Tally Item Quantity Total Resources"),
-            _tally_frame("Speed \u2191 Generic Speed \u2191 1h"),
+            _tally_frame("Speed \u2191 Generic Speed \u2191 1h Building Speed \u2191 2h"),
             _bag_frame(),
             _nest_frame(),
         ])

@@ -28,6 +28,9 @@ class GoalSpec:
     # Text that proves THIS goal's surface was actually checked.  Any
     # sub-menu (e.g. Commander Info) must not count as already-done.
     surface_signals: tuple[str, ...] = ()
+    # Destination-proof contract key (app.destination_proof.CONTRACTS).
+    # Contracted routines may report SUCCESS only through evaluate_routine.
+    routine_key: str = ""
 
 
 @dataclass
@@ -37,6 +40,8 @@ class OODAResult:
     steps: int
     actions: list[dict[str, Any]] = field(default_factory=list)
     final_observation: dict[str, Any] | None = None
+    destination_proof: dict[str, Any] | None = None
+    teach_advisory: dict[str, Any] | None = None
 
 
 GOALS: dict[str, GoalSpec] = {
@@ -45,30 +50,35 @@ GOALS: dict[str, GoalSpec] = {
         ("login gift", "login box", "daily", "gift center", "ladybug", "claim", "free"),
         ("login box", "claim", "nest_hud"),
         surface_signals=("gift center", "login gift", "login box"),
+        routine_key="daily_login_rewards",
     ),
     "base_rewards": GoalSpec(
         "Collect safe free mailbox rewards and return to the nest.",
         ("mail", "inbox", "claim", "collect", "free", "receive"),
         ("mail", "claim", "nest_hud"),
         surface_signals=("mail", "inbox"),
+        routine_key="base_rewards",
     ),
     "quest_rewards": GoalSpec(
         "Collect safe free quest rewards and return to the nest.",
         ("quests", "quest", "claim", "collect", "free", "milestone"),
         ("quest", "claim", "nest_hud"),
         surface_signals=("quest", "milestone"),
+        routine_key="quest_rewards",
     ),
     "rank_rewards": GoalSpec(
         "Collect safe free ranking/event rewards and return to the nest.",
         ("events", "rank", "ranking", "reward", "claim", "collect", "free"),
         ("rank", "claim", "nest_hud"),
         surface_signals=("rank", "ranking"),
+        routine_key="rank_rewards",
     ),
     "alliance_tasks": GoalSpec(
         "Collect safe free alliance help/rewards and return to the nest.",
         ("alliance", "help", "claim", "collect", "free", "gift"),
         ("alliance", "help", "nest_hud"),
         surface_signals=("alliance", "gift level"),
+        routine_key="alliance_tasks",
     ),
 }
 
@@ -81,6 +91,7 @@ def goal_for(routine_key: str) -> GoalSpec:
             f"Complete the safe, free objective for {routine_key}.",
             ("claim", "collect", "free", "help", "receive"),
             ("success", "complete", "nest_hud"),
+            routine_key=str(routine_key),
         ),
     )
 
@@ -165,18 +176,56 @@ def _candidate_pool(observation: dict[str, Any]) -> list[dict[str, Any]]:
     return pool
 
 
+def _teach_boost(teach_advisory: dict[str, Any] | None, label: str) -> int:
+    """Ranking hint from a Teach advisory query.  Advisory only: it can
+    reorder candidates already corroborated on the current frame, never
+    create a candidate or grant tap authority."""
+    if not teach_advisory or teach_advisory.get("tap_authority"):
+        return 0
+    wanted = re.sub(r"[^a-z0-9]+", "", str(label or "").casefold())
+    for cand in teach_advisory.get("candidates") or []:
+        taught = re.sub(r"[^a-z0-9]+", "",
+                        str(cand.get("label") or "").casefold())
+        if taught and taught == wanted and cand.get("advisory_only"):
+            return 15
+    return 0
+
+
 def rank_candidates(
     observation: dict[str, Any],
     goal: GoalSpec,
     tried_coords: set[tuple[int, int]],
     *,
     allow_back: bool = False,
+    teach_advisory: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
-    """Rank all visible safe candidates, highest score first."""
+    """Rank all visible safe candidates, highest score first.
+
+    Candidates first pass destination_proof.filter_tap_targets: badges,
+    Train Now / diamond-instant buttons and the commander-avatar corner
+    are never tap targets; shield targets always pass (never gated).
+    """
+    from .destination_proof import filter_tap_targets
+
     text = str(observation.get("text") or "")
     scored = []
     targets = tuple(x.casefold() for x in goal.target_signals)
-    for item in _candidate_pool(observation):
+    pool = _candidate_pool(observation)
+    width = float(observation.get("width") or observation.get("screen_width") or 0)
+    height = float(observation.get("height") or observation.get("screen_height") or 0)
+    image = observation.get("image")
+    if not width and image is not None:
+        width = float(getattr(image, "width", 0) or 0)
+        height = float(getattr(image, "height", 0) or 0)
+    for item in pool:
+        point = _center(item)
+        if point is not None and width > 0 and height > 0 \
+                and item.get("x_pct") is None:
+            item["x_pct"] = point[0] / width
+            item["y_pct"] = point[1] / height
+    allow_commander = any("commander" in signal for signal in targets)
+    pool = filter_tap_targets(pool, allow_commander=allow_commander)
+    for item in pool:
         label = str(item.get("label") or "")
         evidence = " ".join((label, str(item.get("ocr_text") or "")))
         point = _center(item)
@@ -205,6 +254,7 @@ def rank_candidates(
         if not back and not (claim or badge or matches):
             continue
         score = 20 * len(matches) + (45 if claim else 0) + (24 if badge else 0)
+        score += _teach_boost(teach_advisory, label)
         score += min(20, float(item.get("confidence") or item.get("score") or 0) / 5)
         if item.get("tap_approved") and item.get("cost_safe"):
             score += 12
@@ -225,8 +275,16 @@ def run_ooda(
     back: Callable[[dict[str, Any], dict[str, Any]], dict[str, Any]],
     stop_requested: Callable[[], bool] = lambda: False,
     max_steps: int | None = None,
+    teach_query: Callable[[str, list[str]], dict[str, Any] | None] | None = None,
 ) -> OODAResult:
-    """Run bounded OODA cycles; each action is followed by a fresh observation."""
+    """Run bounded OODA cycles; each action is followed by a fresh observation.
+
+    Contracted routines (destination_proof.CONTRACTS) report SUCCESS only
+    when evaluate_routine proves entry + outcome/already-done + exit on
+    current-run frames; step_limit_reached is always failure.  Teach
+    anchors are queried advisory-only in the navigation path: they may
+    reorder OCR-corroborated candidates, never create a tap target.
+    """
     limit = max(1, min(MAX_STEPS, int(max_steps or goal.max_steps)))
     tried: set[tuple[int, int]] = set()
     actions: list[dict[str, Any]] = []
@@ -237,22 +295,54 @@ def run_ooda(
     nonclaim_submenu_taps = 0
     tried_nonclaim_labels: set[str] = set()
     android_backs = 0
-    evidence = str(observation.get("text") or "").casefold()
+    entry_frame: dict[str, Any] | None = None
+    outcome_frame: dict[str, Any] | None = None
+    teach_advisory: dict[str, Any] | None = None
 
     def is_claimable(candidate: dict[str, Any]) -> bool:
         return bool(CLAIM_RE.search(str(candidate.get("label") or "")))
 
     def goal_complete(current: dict[str, Any]) -> bool:
-        state_now = classify_screen(current)
-        combined = evidence + " " + str(current.get("text") or "").casefold()
-        for criterion in goal.success_criteria:
-            token = str(criterion).casefold()
-            if token == "nest_hud":
-                if state_now != "nest_hud":
-                    return False
-            elif token not in combined:
-                return False
-        return state_now == "nest_hud" and progress
+        # Current-frame evidence only (destination_proof.ooda_success):
+        # history from earlier frames never counts toward success.
+        from .destination_proof import CONTRACTS, ooda_success
+
+        if classify_screen(current) != "nest_hud" or not progress:
+            return False
+
+        if goal.routine_key in CONTRACTS:
+            return True  # evaluate_routine gate in gated_success decides
+        phrases = [str(c) for c in goal.success_criteria
+                   if str(c).casefold() != "nest_hud"]
+        if not phrases:
+            return True
+        # Outcome phrases may live on the destination frame checked this
+        # run; the exit frame alone (nest chrome) proves no outcome.
+        frame = outcome_frame or current
+        return ooda_success(frame, phrases)["success"] or \
+            ooda_success(current, phrases)["success"]
+
+    def destination_gate(exit_frame: dict[str, Any]) -> dict[str, Any] | None:
+        """evaluate_routine verdict for contracted routines, else None."""
+        from .destination_proof import CONTRACTS, evaluate_routine
+
+        if goal.routine_key not in CONTRACTS:
+            return None
+        return evaluate_routine(
+            goal.routine_key, entry=entry_frame,
+            outcome=outcome_frame or entry_frame, exit_frame=exit_frame)
+
+    def gated_success(reason: str, step: int,
+                      exit_frame: dict[str, Any]) -> OODAResult:
+        verdict = destination_gate(exit_frame)
+        if verdict is not None and not verdict["success"]:
+            return OODAResult(
+                False, f"destination_proof:{verdict['code']}", step, actions,
+                exit_frame, destination_proof=verdict,
+                teach_advisory=teach_advisory)
+        return OODAResult(True, reason, step, actions, exit_frame,
+                          destination_proof=verdict,
+                          teach_advisory=teach_advisory)
 
     for step in range(limit):
         if stop_requested():
@@ -274,9 +364,25 @@ def run_ooda(
             normalized_text = re.sub(r"\s+", " ", text)
             if any(signal.casefold() in normalized_text for signal in surface):
                 checked_goal_surface = True
+                if entry_frame is None:
+                    entry_frame = observation
+                outcome_frame = observation
+        if teach_query is not None and state != "unknown":
+            # Advisory Teach query in the navigation path: hint only,
+            # corroborated candidates keep their OCR coordinates.
+            try:
+                ocr_labels = [str(r.get("label") or r.get("text") or "")
+                              for r in observation.get("regions") or []
+                              if isinstance(r, dict)]
+                teach_advisory = teach_query(
+                    goal.target_signals[0] if goal.target_signals else "",
+                    ocr_labels)
+            except Exception:
+                teach_advisory = None
         candidates = rank_candidates(
             observation, goal, tried,
             allow_back=(state == "sub_menu"),
+            teach_advisory=teach_advisory,
         )
         if state == "unknown":
             candidates = []  # fail closed: recover, never tap unknown UI
@@ -300,8 +406,8 @@ def run_ooda(
         # retrying for hours. Claim candidates still take priority above.
         if state == "nest_hud" and checked_goal_surface:
             if not any(is_claimable(c) for c in candidates):
-                return OODAResult(True, "already_done_no_claimable",
-                                  step, actions, observation)
+                return gated_success("already_done_no_claimable",
+                                     step, observation)
         # In a sub-menu with nothing claimable visible, scroll once to
         # look below the fold BEFORE tapping signal-only labels.
         if (state == "sub_menu" and not scroll_used
@@ -344,8 +450,10 @@ def run_ooda(
                     if isinstance(after, dict):
                         observation = after
                         continue
-            success = goal_complete(observation)
-            return OODAResult(success, "goal_progress_verified" if success else "no_safe_untried_action", step, actions, observation)
+            if goal_complete(observation):
+                return gated_success("goal_progress_verified", step, observation)
+            return OODAResult(False, "no_safe_untried_action", step, actions,
+                              observation, teach_advisory=teach_advisory)
 
         chosen = candidates[0]
         if state == "sub_menu" and not is_claimable(chosen):
@@ -370,7 +478,8 @@ def run_ooda(
             "action": "tap", "label": str(chosen.get("label") or ""),
             "point": point, "source": chosen.get("source"), "verified": bool(changed),
         })
-        evidence += " " + str(chosen.get("label") or "").casefold() + " " + str(after.get("text") or "").casefold()
+        if classify_screen(after) == "sub_menu":
+            outcome_frame = after
         if changed:
             progress = True
             observation = after

@@ -12,10 +12,14 @@ Notification badges are never tap targets.  "Train Now" / diamond instant
 buttons are forbidden targets.  Shielding is never gated: a shield target is
 never filtered out by these contracts.
 
-WIRING STATUS: vision_intelligence_v4 (disjoint from open PRs #203/#204)
-already routes through app.scene_arbiter.  Routine-level wiring into
-runtime_worker / agent_loop / gameplay_suite must wait until #204 merges --
-those files are owned by that PR.  Exact TODO is in WIRING_TODO below.
+WIRING STATUS: wired after #204 merged -- agent_loop.run_ooda gates
+contracted-routine SUCCESS on evaluate_routine() and ranks candidates
+through filter_tap_targets(); runtime_worker._tap_verified_region and
+gameplay_suite taps refuse badge / Train Now / commander-corner targets
+(shield always passes); deep_tally gates its Speed tab on
+prove_deep_scan_speed().  vision_intelligence_v4 routes scene
+classification through app.scene_arbiter.  Not live-proven until Antonio
+runs it on his PC.
 """
 from __future__ import annotations
 
@@ -25,14 +29,15 @@ from typing import Any
 from .scene_arbiter import arbitrate_scene, extract_evidences
 
 WIRING_TODO = (
-    "After #204 merges: in runtime_worker routine completion and agent_loop "
-    "run_ooda, replace goal_complete/step-limit success with "
-    "destination_proof.evaluate_routine(routine, entry=..., outcome=..., "
-    "exit_frame=..., step_limit_reached=..., run_id=...) and rank tap "
-    "candidates through filter_tap_targets(); in gameplay_suite/deep_tally "
-    "DeepScan, gate the Speed tab on prove_deep_scan_speed(). Until then "
-    "these contracts are enforced in vision_intelligence_v4 scene routing "
-    "and by tests, not yet by routine completion paths."
+    "Done after #204 merged: agent_loop run_ooda replaces goal_complete/"
+    "step-limit success with destination_proof.evaluate_routine(routine, "
+    "entry=..., outcome=..., exit_frame=..., step_limit_reached=...) for "
+    "contracted routines and ranks tap candidates through "
+    "filter_tap_targets(); runtime_worker._execute_ooda_goal records the "
+    "verdict and _tap_verified_region refuses filtered targets; "
+    "gameplay_suite taps are filtered the same way; deep_tally DeepScan "
+    "gates the Speed tab on prove_deep_scan_speed(). Remaining: live "
+    "proof on Antonio's PC (merged != proven)."
 )
 
 # routine -> destination scene + outcome/already-done label phrases.
@@ -40,21 +45,26 @@ CONTRACTS: dict[str, dict[str, Any]] = {
     "alliance": {"scene": "alliance",
                  "outcome": ["helped", "donated", "claimed", "task complete",
                              "gift claimed", "already helped", "already donated",
-                             "nothing to claim", "all claimed"],
+                             "nothing to claim", "all claimed", "all helped",
+                             "help complete"],
                  "already_done": ["already helped", "already donated",
-                                  "nothing to claim", "all claimed"]},
+                                  "nothing to claim", "all claimed", "all helped",
+                                  "help complete"]},
     "alliance_tasks": {"scene": "alliance"},
     "alliance_hub": {"scene": "alliance"},
     "mail": {"scene": "mail",
              "outcome": ["claimed", "gold claimed", "no unread", "already claimed",
-                         "nothing to claim", "all claimed"],
+                         "nothing to claim", "all claimed", "no mail",
+                         "inbox empty"],
              "already_done": ["no unread", "already claimed", "nothing to claim",
-                              "all claimed"]},
+                              "all claimed", "no mail", "inbox empty"]},
     "base_rewards": {"scene": "mail",
                      "outcome": ["claimed", "gold claimed", "no unread",
-                                 "already claimed", "nothing to claim", "all claimed"],
+                                 "already claimed", "nothing to claim", "all claimed",
+                                 "no mail", "inbox empty"],
                      "already_done": ["no unread", "already claimed",
-                                      "nothing to claim", "all claimed"]},
+                                      "nothing to claim", "all claimed", "no mail",
+                                      "inbox empty"]},
     "bag": {"scene": "bag", "outcome": ["used", "opened", "already"],
             "already_done": []},
     "deep_scan": {"scene": "bag", "outcome": [], "already_done": []},
@@ -84,10 +94,15 @@ CONTRACTS["building_upgrading"].update(
 _DRAWER_ANCHORS = ("manage characters", "construction queue", "building list")
 _FORBIDDEN_TARGET_RE = re.compile(
     r"\b(train now|heal now|instant|speed up now|buy now|top up)\b")
+_DURATION = r"\d+\s*(?:min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days)"
 _SPEED_ROW_RE = re.compile(
-    r"\b(\d+\s*(?:min|mins|minute|minutes|h|hr|hour|hours|d|day|days))\b.*"
+    rf"\b({_DURATION})\b.*"
     r"\b(speedup|speed up|construction|research|healing|training|general)\b|"
-    r"\b(speedup|speed up)\b.*\b(\d+\s*(?:min|mins|minute|minutes|h|hr|hour|hours|d|day|days))\b")
+    rf"\b(speedup|speed up)\b.*\b({_DURATION})\b|"
+    # Resource and Speed Tally rows: "Generic Speed 1d 2hrs",
+    # "Building Speed 1d", ... (the DeepScan Speed tab's own rows).
+    rf"\b(generic|building|research|training|heal|healing) speed\b[^0-9]*"
+    rf"\b({_DURATION})\b")
 
 
 def _normal(value: Any) -> str:
@@ -165,11 +180,13 @@ def prove_deep_scan_speed(observation: dict[str, Any] | None) -> dict[str, Any]:
                         ("selected" if region.get("selected") else ""))
         if label == "speed" and state in {"gold", "selected", "active", "highlighted"}:
             gold_tab = True
-        if _SPEED_ROW_RE.search(label):
-            rows.append(label)
+        rows.extend(m.group(0) for m in _SPEED_ROW_RE.finditer(label))
     for label in _labels(obs):
-        if _SPEED_ROW_RE.search(label) and label not in rows:
-            rows.append(label)
+        # Screen text is one label holding every row; count row matches,
+        # not labels, so a full tally proves itself and a title cannot.
+        for match in _SPEED_ROW_RE.finditer(label):
+            if match.group(0) not in rows:
+                rows.append(match.group(0))
     proven = gold_tab or len(rows) >= 2
     return {"proven": proven, "gold_tab": gold_tab, "parsed_speed_rows": rows,
             "code": "deep_scan_speed_proven" if proven

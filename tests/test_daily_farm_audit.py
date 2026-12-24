@@ -88,18 +88,29 @@ class OodaStrandedAndAlreadyDoneTests(unittest.TestCase):
         # Claim below the fold: scroll once before tapping signal-only
         # labels (each tap is a full verified-tap vision cycle and can
         # strand the routine in a neighbouring menu).
-        menu = {"text": "Mail Inbox System Alliance", "fingerprint": "m1",
-                "regions": [region("Mail", 10, 10), region("Alliance", 10, 60)]}
-        scrolled = {"text": "Mail Inbox Claim", "fingerprint": "m2",
-                    "regions": [region("Claim", 10, 100)]}
-        nest = {"text": "Nest Mail Quests", "fingerprint": "h",
+        menu = {"text": "Mail Inbox System Mail", "fingerprint": "m1",
+                "regions": [region("Mail", 300, 10),
+                            region("System Mail", 300, 60)]}
+        scrolled = {"text": "Mail Inbox System Mail Claim", "fingerprint": "m2",
+                    "regions": [region("Mail", 300, 10),
+                                region("System Mail", 300, 60),
+                                region("Claim", 300, 100)]}
+        # Outcome evidence on the destination frame's text; only the
+        # Close control remains tappable, so the loop backs to nest.
+        claimed = {"text": "Mail System Mail Claimed", "fingerprint": "m3",
+                   "regions": [region("X", 500, 10)]}
+        nest = {"text": "Nest Quests Specialized Ant Queen More",
+                "fingerprint": "h",
                 "scene": "nest_overview", "screen_state": "nest_hud",
-                "regions": [region("Mail", 10, 200)]}
+                "regions": [region("Quests", 100, 900),
+                            region("Specialized Ant", 200, 900),
+                            region("Queen", 300, 400),
+                            region("More", 500, 900)]}
         tapped = []
 
         def act(_before, candidate):
             tapped.append(candidate["label"])
-            return nest
+            return claimed
 
         result = run_ooda(goal_for("base_rewards"), observe=lambda: menu,
                           act=act, scroll=lambda _f: scrolled,

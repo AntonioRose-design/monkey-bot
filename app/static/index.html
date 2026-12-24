@@ -891,7 +891,7 @@ body.simple-mode .routine-card{padding:10px 12px}
 
   <section class="column right">
    <article class="panel">
-    <div class="panel-head"><div><span class="upper">03 • Jungle Vision Relay · Vision Intelligence 7.0</span><h2>Live Vision X-Ray · ADB Screen Mirror</h2><p>Automatic refresh from a selected running LDPlayer slot.</p></div><div class="panel-tools"><button type="button" id="teachModeToggle" class="ghost" aria-pressed="false">TEACH MODE: OFF</button><button type="button" id="visionXrayToggle" class="ghost" aria-pressed="false">VISION X-RAY: OFF</button><span class="tag goldtag">1.5 SEC</span></div></div>
+    <div class="panel-head"><div><span class="upper">03 • Jungle Vision Relay · Vision Intelligence 7.0</span><h2>Live Vision X-Ray · ADB Screen Mirror</h2><p>Automatic refresh from a selected running LDPlayer slot.</p></div><div class="panel-tools"><button type="button" id="teachModeToggle" class="ghost" aria-pressed="false">TEACH MODE: OFF</button><button type="button" id="visionXrayToggle" class="ghost" aria-pressed="false">VISION X-RAY: OFF</button><a class="ghost" id="failureLabelingLink" href="/static/failure-labeling.html" target="_blank" rel="noopener" title="Label a routine failure screenshot for golden regression">LABEL FAILURE</a><span class="tag goldtag" id="visionXrayInterval">1.5 SEC</span></div></div>
     <div class="panel-body screen-panel">
      <select id="screenInstance" class="screen-select"><option value="">Select running instance</option></select>
      <div class="screen-frame" id="screenFrame"><div class="screen-placeholder">Launch a named emulator to stream its live ADB screen here.</div></div>
@@ -2262,6 +2262,7 @@ async function refreshRoutineStatuses(){
   const data=await api('/api/instances/'+encodeURIComponent(selectedInstanceId)+'/routine-status');
   const statuses=data.statuses||{};
   const activeKey=data.active_routine_key||null;
+  routineRunningForXray=!!activeKey;
   document.querySelectorAll('[data-routine-status]').forEach(function(pill){
    const routineKey=pill.dataset.routineStatus;
    const isLive=!!activeKey&&routineKey===activeKey;
@@ -2736,6 +2737,10 @@ async function stopRotation(){
 }
 
 let teachModeEnabled=false;
+let routineRunningForXray=false;
+let lastVisionXrayPollAt=0;
+let visionXrayPolicyCache=null;
+let visionXrayPolicyAt=0;
 let teachPoint=null;
 let visionXrayEnabled=false;
 let visionXrayBusy=false;
@@ -2798,11 +2803,32 @@ function renderVisionXray(data){
  byId('visionV3Screen').title=(window.__visionLabel||'Vision')+' semantic scene: '+String(data.scene||'unknown')+' ('+Number(data.scene_confidence||0)*100+'%)';
  byId('screenState').dataset.visionXray=String(data.scene||'unknown');
 }
+async function visionXrayPollingPolicy(){
+ // Server policy (app.failure_dataset.xray_polling_policy): pause X-Ray
+ // OCR/mirror polling while a routine runs so it stops competing with
+ // routine ADB/OCR; Teach Mode stays live. Cached 5s; local mirror is
+ // the fail-open fallback so X-Ray never wedges on a policy fetch.
+ const now=Date.now();
+ if(visionXrayPolicyCache&&now-visionXrayPolicyAt<5000&&visionXrayPolicyCache.routineRunning===routineRunningForXray&&visionXrayPolicyCache.teachMode===teachModeEnabled)return visionXrayPolicyCache.policy;
+ let policy={paused:routineRunningForXray&&!teachModeEnabled,interval_ms:(routineRunningForXray&&!teachModeEnabled)?5000:1500};
+ try{
+  const response=await fetch('/api/ui-brain/xray-polling-policy?routine_running='+String(routineRunningForXray)+'&teach_mode='+String(teachModeEnabled),{headers:{'Authorization':'Bearer '+token},cache:'no-store'});
+  if(response.ok){const data=await response.json();if(data&&typeof data.paused==='boolean')policy={paused:data.paused,interval_ms:Number(data.interval_ms)||policy.interval_ms}}
+ }catch(error){}
+ visionXrayPolicyCache={policy:policy,routineRunning:routineRunningForXray,teachMode:teachModeEnabled};
+ visionXrayPolicyAt=now;
+ return policy;
+}
 async function refreshVisionXray(){
  if(!visionXrayEnabled||!token||visionXrayBusy||document.hidden)return;
- const instanceId=byId('screenInstance').value||selectedInstanceId;
- if(!instanceId){const layer=byId('screenFrame').querySelector('.vision-xray-layer');if(layer)layer.replaceChildren();return}
  visionXrayBusy=true;
+ const policy=await visionXrayPollingPolicy();
+ const intervalTag=byId('visionXrayInterval');
+ if(intervalTag)intervalTag.textContent=policy.paused?'PAUSED · ROUTINE RUNNING':(String(policy.interval_ms/1000)+' SEC');
+ if(policy.paused&&Date.now()-lastVisionXrayPollAt<policy.interval_ms){visionXrayBusy=false;return}
+ lastVisionXrayPollAt=Date.now();
+ const instanceId=byId('screenInstance').value||selectedInstanceId;
+ if(!instanceId){const layer=byId('screenFrame').querySelector('.vision-xray-layer');if(layer)layer.replaceChildren();visionXrayBusy=false;return}
  try{
   const response=await fetch('/api/vision-intelligence-v4/xray?instance_id='+encodeURIComponent(instanceId),{
    headers:{'Authorization':'Bearer '+token},cache:'no-store'

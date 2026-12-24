@@ -160,6 +160,12 @@ class DestinationProofTests(unittest.TestCase):
         self.assertTrue(prove_deep_scan_speed(
             obs("30 min speedup", "1 hour construction speedup"))["proven"])
         self.assertFalse(prove_deep_scan_speed(obs("Speed", "30 min speedup"))["proven"])
+        # DeepScan tally rows prove the Speed tab; a title alone cannot.
+        self.assertTrue(prove_deep_scan_speed(
+            {"text": "Resource and Speed Tally Generic Speed 1d 2hrs "
+                     "Building Speed 1d"})["proven"])
+        self.assertFalse(prove_deep_scan_speed(
+            {"text": "Resource and Speed Tally Generic Speed 1d"})["proven"])
 
     def test_forbidden_targets_and_shield_never_gated(self):
         candidates = [
@@ -174,6 +180,9 @@ class DestinationProofTests(unittest.TestCase):
 
     def test_wiring_todo_names_204(self):
         self.assertIn("#204", WIRING_TODO)
+        self.assertIn("evaluate_routine", WIRING_TODO)
+        self.assertIn("filter_tap_targets", WIRING_TODO)
+        self.assertIn("prove_deep_scan_speed", WIRING_TODO)
         self.assertTrue(prove_entry("mail", obs("Mail", "Reports", "System Mail"))["proven"])
 
 
