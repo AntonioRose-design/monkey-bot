@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Export Auto-Capture & Learn screenshots to YOLO format and train YOLO11n ONNX.
+"""Export screenshots to YOLO format and train the HUD detector (YOLO26n) to ONNX.
+
+LICENSE: Ultralytics YOLO26 weights/code are AGPL-3.0. The exported model is
+shadow/eval only until Antonio makes the licensing call for closed paid use
+(repo is GPLv3; see docs/HUD_YOLO.md). Do not ship it commercially silently.
+Export uses the DEFAULT detect head ([1,12,8400] for 8 classes); never
+nms=True/False, which would change the loader contract in app/yolo_detector.py.
 
 Expected annotations are YOLO text files beside images or in labels/<split>.
 Each line: class_id x_center y_center width height (normalized 0..1).
@@ -85,23 +91,34 @@ def export_dataset(source: Path, destination: Path, *, validation_ratio=0.2, see
 
 def main():
     parser=argparse.ArgumentParser()
-    parser.add_argument("--source",type=Path,required=True,help="Auto-Capture & Learn image/YOLO-label export")
+    parser.add_argument("--source",type=Path,default=None,help="Auto-Capture & Learn image/YOLO-label export")
     parser.add_argument("--output",type=Path,default=Path("data/hud_yolo"))
     parser.add_argument("--epochs",type=int,default=80)
     parser.add_argument("--imgsz",type=int,default=640)
-    parser.add_argument("--weights",default="yolo11n.pt")
+    parser.add_argument("--weights",default="yolo26n.pt")
+    parser.add_argument("--batch",type=int,default=4)
+    parser.add_argument("--workers",type=int,default=0)
+    parser.add_argument("--device",default="cpu")
+    parser.add_argument("--freeze",type=int,default=0,help="freeze first N layers (CPU timebox)")
+    parser.add_argument("--dataset",type=Path,default=None,help="pre-built YOLO dataset dir with data.yaml (e.g. from tools/make_hud_dataset.py); skips export")
     parser.add_argument("--export",action="store_true",help="Only export dataset; do not train")
     parser.add_argument("--auto-label-sidecars",action="store_true",help="Generate starter YOLO labels from Auto-Capture & Learn button sidecars (review before production training)")
     args=parser.parse_args()
-    train_count,val_count=export_dataset(args.source,args.output,auto_label_sidecars=args.auto_label_sidecars)
-    print(f"Exported {train_count} train / {val_count} validation samples to {args.output}")
+    if args.dataset:
+        args.output=args.dataset
+        print(f"Using pre-built dataset at {args.output}")
+    else:
+        train_count,val_count=export_dataset(args.source,args.output,auto_label_sidecars=args.auto_label_sidecars)
+        print(f"Exported {train_count} train / {val_count} validation samples to {args.output}")
     if args.auto_label_sidecars: print("Auto-generated labels are starter annotations; review them before production training.")
     if args.export:return
     try: from ultralytics import YOLO
     except ImportError as exc: raise SystemExit("Install optional training dependencies: pip install ultralytics") from exc
     model=YOLO(args.weights)
-    result=model.train(data=str(args.output/"data.yaml"),epochs=args.epochs,imgsz=args.imgsz,project=str(args.output/"runs"),name="hud_yolo11n")
-    exported=model.export(format="onnx",imgsz=args.imgsz)
+    result=model.train(data=str(args.output/"data.yaml"),epochs=args.epochs,imgsz=args.imgsz,batch=args.batch,workers=args.workers,device=args.device,project=str(args.output/"runs"),name="hud_yolo26n",fliplr=0.0,mosaic=0.0,erasing=0.0,save_period=1,patience=15,freeze=args.freeze or None)  # HUD glyphs are not flip-invariant; mosaic would destroy zone priors
+    best=Path(result.save_dir)/"weights"/"best.pt"
+    if best.is_file(): model=YOLO(str(best))
+    exported=model.export(format="onnx",imgsz=args.imgsz)  # default head, no nms=
     target=Path("assets/models/hud_yolo11n.onnx"); target.parent.mkdir(parents=True,exist_ok=True)
     shutil.copy2(exported,target)
     print(f"ONNX model exported to {target}")
