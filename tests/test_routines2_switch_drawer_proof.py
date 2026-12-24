@@ -115,3 +115,27 @@ class MailTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MacroReplayGateTests(unittest.TestCase):
+    def test_spend_step_rejected_and_three_clean_promotes(self):
+        from app.macro_replay_gate import ReplayGate, validate_macro
+        bad = validate_macro("arena", [{"label": "Buy Diamonds", "x_pct": .5,
+                                        "y_pct": .5, "expected": "shop"}])
+        self.assertFalse(bad["valid"])
+        macro = validate_macro("arena", [{"label": "Challenge", "x_pct": .5,
+                                          "y_pct": .8, "expected": "result"}])
+        self.assertTrue(macro["valid"])
+        gate = ReplayGate()
+        for streak in (1, 2):
+            verdict = gate.record_run("arena", macro["macro_hash"], success=True,
+                                      destination_proven=True, spend=0)
+            self.assertEqual(verdict["clean_streak"], streak)
+            self.assertFalse(verdict["promoted"])
+        verdict = gate.record_run("arena", macro["macro_hash"], success=True,
+                                  destination_proven=True, spend=0)
+        self.assertTrue(verdict["promoted"])
+        dirty = gate.record_run("arena", macro["macro_hash"], success=True,
+                                destination_proven=True, spend=10)
+        self.assertEqual(dirty["clean_streak"], 0)
+        self.assertFalse(dirty["promoted"])

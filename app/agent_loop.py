@@ -42,6 +42,7 @@ class OODAResult:
     final_observation: dict[str, Any] | None = None
     destination_proof: dict[str, Any] | None = None
     teach_advisory: dict[str, Any] | None = None
+    macro_gate: dict[str, Any] | None = None
 
 
 GOALS: dict[str, GoalSpec] = {
@@ -346,9 +347,35 @@ def run_ooda(
                 False, f"destination_proof:{verdict['code']}", step, actions,
                 exit_frame, destination_proof=verdict,
                 teach_advisory=teach_advisory)
+        # Deterministic macro + 3-clean-replay gate: record this run's
+        # tap sequence; promotion needs 3 consecutive clean replays of
+        # the same hash, zero spend. Gate never changes success itself.
+        macro_gate = None
+        try:
+            from .macro_replay_gate import ReplayGate, validate_macro
+            width = float(exit_frame.get("width") or exit_frame.get("screen_width") or 0)
+            height = float(exit_frame.get("height") or exit_frame.get("screen_height") or 0)
+            steps = [{"label": a.get("label"), "x_pct": a["point"][0] / width,
+                      "y_pct": a["point"][1] / height, "expected": reason}
+                     for a in actions if a.get("action") == "tap" and a.get("point")
+                     and width > 0 and height > 0]
+            macro = validate_macro(goal.routine_key or "routine", steps)
+            if macro["valid"]:
+                gate = getattr(run_ooda, "_replay_gate", None)
+                if gate is None:
+                    gate = run_ooda._replay_gate = ReplayGate()
+                macro_gate = gate.record_run(
+                    goal.routine_key or "routine", macro["macro_hash"],
+                    success=True,
+                    destination_proven=verdict is None or bool(verdict.get("success")),
+                    spend=0)
+            else:
+                macro_gate = macro
+        except Exception:
+            macro_gate = None
         return OODAResult(True, reason, step, actions, exit_frame,
                           destination_proof=verdict,
-                          teach_advisory=teach_advisory)
+                          teach_advisory=teach_advisory, macro_gate=macro_gate)
 
     for step in range(limit):
         if stop_requested():
