@@ -112,7 +112,7 @@ class MonkeyEmulatorHostApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.json()["adb_link"]["connected"])
         self.assertEqual(response.json()["adb_link"]["serial"], "127.0.0.1:5555")
-        launch.assert_called_once_with(name="MonkeyEmu-01", adb_port=5555, vnc_port=5901, display="auto", boot_timeout=300)
+        launch.assert_called_once_with(name="MonkeyEmu-01", adb_port=16555, vnc_port=5901, display="auto", boot_timeout=300)
         connect.assert_called_once_with("127.0.0.1:5555")
         discover.assert_called_once_with()
 

@@ -625,7 +625,7 @@ def ensure_default_instance() -> dict[str, Any]:
     instances = snapshot.get("instances") or []
     item = next((entry for entry in instances if entry.get("name") == "MonkeyEmu-01"), None)
     if item is None:
-        item = run_cli("create", "MonkeyEmu-01", "--adb-port", "5555", "--vnc-port", "5901", "--display", "auto", timeout=180)
+        item = run_cli("create", "MonkeyEmu-01", "--vnc-port", "5901", "--display", "auto", timeout=180)
     return item
 
 
@@ -647,11 +647,14 @@ def install_apk(apk_path: str, instance_id: str | None = None) -> dict[str, Any]
     return {"success": True, "instance_id": selected, "result": result, "readiness": probe_monkey_emulator()}
 
 
-def launch(name: str = "MonkeyEmu-01", adb_port: int = 5555, vnc_port: int = 5901, display: str = "auto", boot_timeout: int = 300) -> dict[str, Any]:
+def launch(name: str = "MonkeyEmu-01", adb_port: int = 16555, vnc_port: int = 5901, display: str = "auto", boot_timeout: int = 300) -> dict[str, Any]:
     if not re.fullmatch(r"[A-Za-z0-9 _.-]{1,48}", str(name or "")):
         raise ValueError("Instance name must be 1–48 safe characters.")
     if not 1024 <= int(adb_port) <= 65535 or not 5900 <= int(vnc_port) <= 65535:
         raise ValueError("ADB port must be 1024–65535 and VNC port 5900–65535.")
+    # Managed guests never squat on the LDPlayer ADB range (5555-5643);
+    # the runtime allocates the first free managed port at/above 16555.
+    adb_port = max(16555, int(adb_port))
     if display not in {"auto", "gtk", "sdl", "vnc", "none"}:
         raise ValueError("Unsupported QEMU display mode.")
     result = run_cli("launch", "--name", name, "--adb-port", str(adb_port), "--vnc-port", str(vnc_port), "--display", display, "--boot-timeout", str(max(30, min(int(boot_timeout), 900))), timeout=max(240, int(boot_timeout) + 180))
