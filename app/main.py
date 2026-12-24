@@ -42,6 +42,7 @@ from .diagnostics import (
 )
 from .auto_harvester import AutoHarvester
 from .rotation_scheduler import rotation_scheduler
+from .self_healing_auto import AutoAdbHealer, auto_heal_enabled, auto_heal_interval
 from .self_healing_repair import read_self_heal_audit, repair_adb_target
 from .beta_auth import is_compromised_beta_access_key, resolve_beta_access_key, router as beta_auth_router, is_authorized_bearer, _is_local_guest_request
 from .character_switcher import CharacterSwitcher, character_key
@@ -683,6 +684,54 @@ async def stop_ant_legion_update_monitor():
             await task
         except asyncio.CancelledError:
             pass
+
+
+def _self_heal_targets() -> list[dict[str, Any]]:
+    """Known/registered ADB targets the auto-healer may repair.
+
+    Only bot-enabled instances that are (believed) running: a stopped
+    emulator is an operator choice, not a fault to fight. A target with
+    an active task lease is reported leased so the healer defers.
+    """
+    now = datetime.now(timezone.utc).isoformat()
+    targets: list[dict[str, Any]] = []
+    with connect() as db:
+        rows = db.execute(
+            """SELECT i.id, i.endpoint, i.adb_port,
+                      EXISTS(SELECT 1 FROM automation_tasks t
+                             WHERE t.instance_id=i.id
+                               AND t.status IN ('claimed','running')
+                               AND (t.lease_expires_at IS NULL OR t.lease_expires_at>?))
+                          AS leased
+               FROM android_instances i
+               WHERE i.bot_enabled=1
+                 AND (i.emulator_state='running' OR i.emulator_state IS NULL)
+                 AND (i.endpoint IS NOT NULL OR i.adb_port IS NOT NULL)""",
+            (now,),
+        ).fetchall()
+    for row in rows:
+        endpoint = str(row["endpoint"] or "").strip()
+        serial = endpoint if endpoint else f"127.0.0.1:{int(row['adb_port'])}"
+        targets.append({
+            "serial": serial, "instance_id": row["id"], "leased": bool(row["leased"]),
+        })
+    return targets
+
+
+auto_healer = AutoAdbHealer(
+    _self_heal_targets, interval_seconds=auto_heal_interval(),
+)
+
+
+@app.on_event('startup')
+async def start_self_healing_auto():
+    if auto_heal_enabled():
+        auto_healer.start()
+
+
+@app.on_event('shutdown')
+async def stop_self_healing_auto():
+    auto_healer.stop()
 
 
 @app.on_event('shutdown')
@@ -2868,6 +2917,14 @@ def get_self_healing_audit(limit: int = 50):
         return {"records": read_self_heal_audit(limit)}
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+
+
+@app.get('/api/self-healing/status')
+def get_self_healing_status():
+    records = read_self_heal_audit(1)
+    status_payload = auto_healer.status()
+    status_payload["enabled"] = auto_heal_enabled()
+    return {"auto": status_payload, "last_heal": records[0] if records else None}
 
 
 @app.get('/api/harvester/status')

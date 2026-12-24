@@ -3168,10 +3168,14 @@ byId('saveTestRemoteRelay').addEventListener('click',async function(){
 });
 byId('selfHealingButton').addEventListener('click',async()=>{
  try{
-  const audit=await api('/api/self-healing/audit?limit=5');
+  const [audit,statusPayload]=await Promise.all([api('/api/self-healing/audit?limit=5'),api('/api/self-healing/status').catch(()=>null)]);
   const records=Array.isArray(audit.records)?audit.records.filter(item=>item&&typeof item.serial==='string'&&item.serial.trim()&&typeof item.action==='string'&&item.action.trim()&&!/^(unknown|test|synthetic)(?:[-_ ]|$)/i.test(item.serial+' '+item.action)):[];
-  const recent=records.length?records.map(item=>(item.success?'OK':'CHECK')+' · '+(item.serial||'unknown')+' · '+(item.action||'probe')+' · '+(item.timestamp||'')).join('\n'):'No ADB recovery audit records yet.';
-  const serial=await showGlassDialog({title:'Self-Healing · Targeted ADB Recovery',message:'Recent recovery history:\n'+recent+'\n\nEnter one exact ADB serial or loopback host:port. Recovery never restarts the global ADB server or changes host keys.',input:true,placeholder:'127.0.0.1:5555',confirmLabel:'Review repair'});
+  const recent=records.length?records.map(item=>(item.success?'OK':'CHECK')+' · '+(item.source||'manual')+' · '+(item.serial||'unknown')+' · '+(item.action||'probe')+' · '+(item.timestamp||'')).join('\n'):'No recovery audit records yet.';
+  const auto=statusPayload&&statusPayload.auto?statusPayload.auto:null;
+  const last=statusPayload&&statusPayload.last_heal?statusPayload.last_heal:null;
+  const autoLine=auto?('Auto-healing: '+(auto.enabled?(auto.running?'ON':'starting'):'OFF')+' · watching '+(auto.watched_targets??0)+' known target(s) · checks every '+(auto.interval_seconds??60)+'s'):'Auto-healing status unavailable.';
+  const lastLine=last?('Last heal: '+(last.success?'OK':'CHECK')+' · '+(last.source||'manual')+' · '+(last.serial||'unknown')+' · '+(last.action||'probe')+' · '+(last.timestamp||'')):'Last heal: none recorded yet.';
+  const serial=await showGlassDialog({title:'Self-Healing · Targeted ADB Recovery',message:autoLine+'\n'+lastLine+'\n\nRecent recovery history:\n'+recent+'\n\nAutomatic healing repairs known offline targets by itself; manual entry below is the fallback. Enter one exact ADB serial or loopback host:port. Recovery never restarts the global ADB server or changes host keys.',input:true,placeholder:'127.0.0.1:5555',confirmLabel:'Review repair'});
   if(!serial)return;
   if(!await confirmAction('Run the allowlisted ADB recovery probe for '+serial+'? Only this target is checked; unsafe or unauthorized cases are reported for manual action.','Approve safe recovery'))return;
   const result=await api('/api/self-healing/adb',{method:'POST',body:JSON.stringify({serial})});
