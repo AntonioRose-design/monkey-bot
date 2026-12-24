@@ -116,6 +116,9 @@ class OllamaAdvisorTests(unittest.TestCase):
 
 
 class ScreenInspectorAdapterTests(unittest.TestCase):
+    # Post-#213 the fast path delegates to rapidocr_words_compat (one
+    # engine singleton in ocr_second_pass); pin that contract, not the
+    # pre-#213 (engine, package) tuple shim.
     def test_fast_path_uses_shared_rapidocr_adapter(self):
         from app import screen_inspector
         sentinel = [{"text": "Mail", "left": 0, "top": 0, "width": 10,

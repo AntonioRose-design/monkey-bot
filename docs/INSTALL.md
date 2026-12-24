@@ -64,8 +64,8 @@ deliberate:
   `app/ocr_second_pass.py` is the adapter and
   `app/screen_inspector.py` delegates to it. The legacy
   `rapidocr-onnxruntime==1.4.4` is no longer installed (the adapter
-  only falls back to it if it happens to be present).
-  Full free-stack audit state: `docs/TECH_FREE_STACK.md`.
+  only falls back to it if it happens to be present). See
+  `docs/TECH_FREE_STACK.md`.
 - **Tesseract is optional and non-fatal.** `pytesseract` is only a
   wrapper. On Windows the installer checks for `tesseract.exe`
   (`TESSERACT_CMD`, PATH, standard Program Files locations) and, if
