@@ -19,3 +19,12 @@ state until that retest.
 Speed guardrail: not too fast -- destination proof, spend guards and
 fail-closed named codes outrank every shortcut above. A shortcut that
 cannot prove its frame escalates to the full path.
+
+## Deterministic macro + 3-clean-replay gate
+
+Paid macro tools sell deterministic replay; MonkeyBot steals the
+pattern free: routine = deterministic macro of verified steps
+(target + destination proof + outcome + spend guard, no blind
+coordinates, `app/macro_replay_gate.validate_macro`). PROVEN requires
+3 consecutive clean live replays (`ReplayGate`); failure resets the
+streak and auto-labels. Merged/green/one lucky run is not proof.
