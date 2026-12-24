@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import secrets
+import socket
 import shlex
 import threading
 import subprocess
@@ -1260,13 +1261,106 @@ def _instance_response(row):
         'ADB' if engine == 'ADB' else
         'LD' if engine == 'LDPlayer' else provider
     )
-    item['can_launch'] = bool(
-        engine in {'LDPlayer', 'BlueStacks', 'MEmu', 'Nox'}
-        and console_path
-        and Path(console_path).is_file()
-        and item.get('emulator_index') is not None
-    )
+    # Launch contract for the UI: can_launch says whether a Launch/Open
+    # action exists at all, launch_reason always explains it in plain
+    # language, and launch_via says which route the button must call.
+    discovery_key = str(item.get('discovery_key') or '')
+    managed_id = discovery_key.split(':', 1)[1] if discovery_key.startswith('monkeyemu:') else None
+    item['managed_instance_id'] = managed_id
+    running = str(item.get('emulator_state') or '').lower() == 'running'
+    external = engine in {'LDPlayer', 'BlueStacks', 'MEmu', 'Nox'}
+    if managed_id or engine == 'MonkeyEmu':
+        item['can_launch'] = True
+        item['launch_via'] = 'monkey_emulator'
+        item['launch_reason'] = (
+            'Already running — Open brings Ant Legion forward.'
+            if running else 'Ready to start this managed nest.'
+        )
+        item['can_delete'] = not running
+        item['delete_reason'] = (
+            'Stop this nest before deleting it.' if running
+            else 'Stopped managed nest can be deleted.'
+        )
+    elif external:
+        item['launch_via'] = 'instance'
+        if engine == 'BlueStacks' and item.get('adb_status') == 'disabled':
+            item['can_launch'] = False
+            item['launch_reason'] = item.get('adb_message') or (
+                'Enable ADB access in BlueStacks settings, then rescan.'
+            )
+        elif not console_path or not Path(console_path).is_file():
+            item['can_launch'] = False
+            item['launch_reason'] = (
+                f"{engine} launcher was not found on this PC. "
+                'Rescan after reinstalling or moving it.'
+            )
+        elif item.get('emulator_index') is None:
+            item['can_launch'] = False
+            item['launch_reason'] = (
+                f"{engine} did not report a slot index for this nest. Rescan to refresh it."
+            )
+        else:
+            item['can_launch'] = True
+            item['launch_reason'] = (
+                f"Already running in {engine} — Open brings Ant Legion forward."
+                if running else f"Ready to launch in {engine} and open Ant Legion."
+            )
+        item['can_delete'] = False
+        item['delete_reason'] = (
+            f"External {engine} nest — delete it inside {engine}; "
+            'MonkeyBot only mirrors it.'
+        )
+    elif engine == 'ADB' or provider == 'ADB':
+        item['can_launch'] = False
+        item['launch_via'] = None
+        item['launch_reason'] = (
+            'ADB-only device: no emulator manager is attached, so MonkeyBot '
+            'cannot power it on. Start it in its own emulator, then rescan.'
+        )
+        item['can_delete'] = False
+        item['delete_reason'] = 'ADB-only device — disconnect it to remove it from the fleet.'
+    else:
+        item['can_launch'] = False
+        item['launch_via'] = None
+        item['launch_reason'] = (
+            'Planned nest with no emulator attached yet. '
+            'Create a managed nest or rescan to attach one.'
+        )
+        item['can_delete'] = not running
+        item['delete_reason'] = (
+            'Stop this nest before deleting it.' if running
+            else 'Planned nest can be deleted.'
+        )
+    state = str(item.get('emulator_state') or '').lower()
+    if state == 'running':
+        item['state_label'] = 'Running' if item.get('status') == 'online' else 'Running — not verified'
+    elif state == 'starting':
+        item['state_label'] = 'Starting'
+    elif state == 'error':
+        item['state_label'] = 'Error'
+    elif item.get('status') == 'planned':
+        item['state_label'] = 'Planned'
+    else:
+        item['state_label'] = 'Stopped'
     return item
+
+
+def _fleet_counts(instances: list[dict]) -> dict[str, int]:
+    """Honest KPI counts computed from the exact rows being returned."""
+    return {
+        'total': len(instances),
+        'running': sum(1 for row in instances
+                       if str(row.get('emulator_state') or '').lower() == 'running'
+                       or row.get('running')),
+        'stopped': sum(1 for row in instances
+                       if str(row.get('emulator_state') or '').lower() != 'running'
+                       and not row.get('running')),
+        'managed': sum(1 for row in instances if row.get('managed_instance_id')
+                       or row.get('emulator_engine') == 'MonkeyEmu'),
+        'external': sum(1 for row in instances
+                        if row.get('emulator_engine') in {'LDPlayer', 'BlueStacks', 'MEmu', 'Nox'}),
+        'launchable': sum(1 for row in instances if row.get('can_launch')),
+    }
 
 
 def discover_and_register_instances():
@@ -1459,11 +1553,13 @@ def discover_and_register_instances():
             ORDER BY provider,name,emulator_index''').fetchall()
 
     instances = [_instance_response(row) for row in rows]
+    counts = _fleet_counts(instances)
     return {
         'supported': True,
-        'discovered': len(discovered),
-        'running': sum(1 for row in discovered if row['emulator_state'] == 'running'),
-        'stopped': sum(1 for row in discovered if row['emulator_state'] == 'stopped'),
+        'discovered': counts['total'],
+        'running': counts['running'],
+        'stopped': counts['stopped'],
+        'counts': counts,
         'instances': instances,
     }
 
@@ -1483,6 +1579,108 @@ def monkey_emulator_status():
     with _AUTO_SETUP_LOCK:
         status["auto_setup_jobs"] = [dict(job) for job in list(_AUTO_SETUP_JOBS.values())[-12:]]
     return status
+
+
+MANAGED_ADB_PORT_START = 16555
+_AUTO_SETUP_NEXT_STEP = 'Run Auto-Setup first, then try again.'
+
+
+def _auto_setup_required(missing: list[str]) -> HTTPException:
+    return HTTPException(409, {
+        'code': 'auto_setup_required',
+        'message': ("Monkey MultiPlayer isn't set up yet — missing "
+                    + ', '.join(missing) + '.'),
+        'next_step': _AUTO_SETUP_NEXT_STEP,
+        'missing': missing,
+    })
+
+
+def _create_preflight(require_base: bool = True) -> dict[str, Any]:
+    """Fail Create Nest fast with a human 409 instead of a raw path error."""
+    probe = probe_monkey_emulator()
+    missing: list[str] = []
+    if not probe.get('cli_path'):
+        missing.append('the Monkey MultiPlayer engine')
+    if not probe.get('qemu_available'):
+        missing.append('QEMU')
+    if not probe.get('qemu_img_available'):
+        missing.append('qemu-img')
+    if require_base and not probe.get('base_image_verified'):
+        missing.append('the verified Android base image')
+    if missing:
+        raise _auto_setup_required(missing)
+    return probe
+
+
+def _port_listening(port: int) -> bool:
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.bind(('127.0.0.1', int(port)))
+    except OSError:
+        return True
+    return False
+
+
+def _fleet_reserved_ports(probe: dict[str, Any] | None = None) -> set[int]:
+    reserved: set[int] = set()
+    try:
+        with connect() as db:
+            rows = db.execute(
+                'SELECT adb_port,endpoint,emulator_index,emulator_engine '
+                'FROM android_instances'
+            ).fetchall()
+    except Exception:
+        rows = []
+    for row in rows:
+        if row['adb_port'] is not None:
+            try:
+                reserved.add(int(row['adb_port']))
+            except (TypeError, ValueError):
+                pass
+        endpoint = str(row['endpoint'] or '')
+        match = re.fullmatch(r'(?:127\.0\.0\.1|localhost):(\d{1,5})', endpoint, re.IGNORECASE)
+        if match:
+            reserved.add(int(match.group(1)))
+        if row['emulator_engine'] in {'LDPlayer', 'BlueStacks', 'MEmu', 'Nox'} \
+                and row['emulator_index'] is not None:
+            try:
+                console_port = 5554 + int(row['emulator_index']) * 2
+                reserved.update((console_port, console_port + 1))
+            except (TypeError, ValueError):
+                pass
+    for item in (probe or {}).get('instances') or []:
+        if isinstance(item, dict):
+            for key in ('adb_port', 'vnc_port'):
+                if item.get(key) is not None:
+                    try:
+                        reserved.add(int(item[key]))
+                    except (TypeError, ValueError):
+                        pass
+    return reserved
+
+
+def _allocate_port(start: int, reserved: set[int]) -> int:
+    for port in range(max(1024, int(start)), 65536):
+        if port not in reserved and not _port_listening(port):
+            return port
+    raise HTTPException(409, 'No free local port is available for this nest.')
+
+
+def _allocate_managed_adb_port(requested: int | None,
+                               probe: dict[str, Any] | None = None) -> int:
+    """Managed ADB ports live at/above 16555, skipping fleet/listening ports.
+
+    A legacy/default request inside the LDPlayer range (5555-5643) is
+    remapped rather than colliding with an external emulator.
+    """
+    start = max(MANAGED_ADB_PORT_START, int(requested or MANAGED_ADB_PORT_START))
+    return _allocate_port(start, _fleet_reserved_ports(probe))
+
+
+def _sanitize_cli_detail(detail: str) -> str:
+    text = re.sub(r"[A-Za-z]:\\[^\s'\"]+", '<path>', str(detail))
+    text = re.sub(r"/(?:[\w.+-]+/)+[\w.+-]*", '<path>', text)
+    return text[:500]
 
 
 def _monkey_emulator_cli(command: str, *args: str, timeout: int = 180) -> dict[str, Any]:
@@ -1509,7 +1707,21 @@ def _monkey_emulator_cli(command: str, *args: str, timeout: int = 180) -> dict[s
             detail = json.loads(detail).get("error", detail)
         except (ValueError, AttributeError):
             pass
-        raise HTTPException(502, str(detail)[:500])
+        detail = str(detail)
+        lowered = detail.lower()
+        if 'base image' in lowered or 'auto-setup' in lowered:
+            raise _auto_setup_required(['the verified Android base image'])
+        if 'stop this nest before deleting' in lowered:
+            raise HTTPException(409, {
+                'code': 'instance_running',
+                'message': 'Stop this nest before deleting it.',
+                'next_step': 'Stop the nest, then delete it.',
+            })
+        if 'unknown ant legion instance' in lowered or 'unknown instance' in lowered:
+            raise HTTPException(404, 'Managed nest was not found.')
+        if 'already assigned' in lowered or 'already running' in lowered:
+            raise HTTPException(409, _sanitize_cli_detail(detail))
+        raise HTTPException(502, _sanitize_cli_detail(detail))
     try:
         result = json.loads(output) if output else {}
     except ValueError as exc:
@@ -1624,7 +1836,8 @@ def monkey_emulator_create(payload: dict[str, Any]):
     if not name or len(name) > 48:
         raise HTTPException(400, "Instance name must be 1–48 characters.")
     try:
-        adb_port = int(payload.get("adb_port", 5555))
+        requested_port = payload.get("adb_port")
+        requested_port = int(requested_port) if requested_port is not None else None
         vnc_port = payload.get("vnc_port")
         vnc_port = int(vnc_port) if vnc_port is not None else None
     except (TypeError, ValueError):
@@ -1632,14 +1845,22 @@ def monkey_emulator_create(payload: dict[str, Any]):
     display = str(payload.get("display") or "auto")
     if display not in {"auto", "gtk", "sdl", "vnc", "none"}:
         raise HTTPException(400, "Unsupported display mode.")
-    if not 1024 <= adb_port <= 65535 or (vnc_port is not None and not 5900 <= vnc_port <= 65535):
+    if (requested_port is not None and not 1024 <= requested_port <= 65535) or \
+            (vnc_port is not None and not 5900 <= vnc_port <= 65535):
         raise HTTPException(400, "ADB ports must be 1024–65535; VNC ports must be 5900–65535.")
     if display == "vnc" and vnc_port is None:
         raise HTTPException(400, "VNC display requires vnc_port (5900–65535).")
+    probe = _create_preflight(require_base=True)
+    adb_port = _allocate_managed_adb_port(requested_port, probe)
+    if vnc_port is not None:
+        vnc_port = _allocate_port(vnc_port, _fleet_reserved_ports(probe) | {adb_port})
     args = [name, "--adb-port", str(adb_port), "--display", display]
     if vnc_port is not None:
         args.extend(["--vnc-port", str(vnc_port)])
-    return _monkey_emulator_action("create", *args, timeout=180)
+    result = _monkey_emulator_action("create", *args, timeout=180)
+    result["adb_port"] = (result.get("result") or {}).get("adb_port", adb_port)
+    result["vnc_port"] = vnc_port
+    return result
 
 
 @app.post('/api/monkey-emulator/clone')
@@ -1651,19 +1872,27 @@ def monkey_emulator_clone(payload: dict[str, Any]):
     if len(name) > 48:
         raise HTTPException(400, "Clone name must be at most 48 characters.")
     try:
-        adb_port = int(payload.get("adb_port", 5556))
+        requested_port = payload.get("adb_port")
+        requested_port = int(requested_port) if requested_port is not None else None
         vnc_port = payload.get("vnc_port")
         vnc_port = int(vnc_port) if vnc_port is not None else None
     except (TypeError, ValueError):
         raise HTTPException(400, "ADB and VNC ports must be integers.")
+    if requested_port is not None and not 1024 <= requested_port <= 65535:
+        raise HTTPException(400, "ADB ports must be 1024–65535.")
+    if vnc_port is not None and not 5900 <= vnc_port <= 65535:
+        raise HTTPException(400, "VNC ports must be 5900–65535.")
+    probe = _create_preflight(require_base=False)
+    adb_port = _allocate_managed_adb_port(requested_port, probe)
+    if vnc_port is not None:
+        vnc_port = _allocate_port(vnc_port, _fleet_reserved_ports(probe) | {adb_port})
     args = [instance_id, name, "--adb-port", str(adb_port)]
     if vnc_port is not None:
-        if not 5900 <= vnc_port <= 65535:
-            raise HTTPException(400, "VNC ports must be 5900–65535.")
         args.extend(["--vnc-port", str(vnc_port)])
-    if not 1024 <= adb_port <= 65535:
-        raise HTTPException(400, "ADB ports must be 1024–65535.")
-    return _monkey_emulator_action("clone", *args, timeout=180)
+    result = _monkey_emulator_action("clone", *args, timeout=180)
+    result["adb_port"] = (result.get("result") or {}).get("adb_port", adb_port)
+    result["vnc_port"] = vnc_port
+    return result
 
 
 @app.post('/api/monkey-emulator/start')
@@ -1680,7 +1909,26 @@ def monkey_emulator_start(payload: dict[str, Any]):
     args = [instance_id, "--boot-timeout", str(boot_timeout)]
     if payload.get("launch_game") is False:
         args.append("--no-launch")
-    launched = _monkey_emulator_action("start", *args, timeout=boot_timeout + 120)
+    try:
+        launched = _monkey_emulator_action("start", *args, timeout=boot_timeout + 120)
+    except HTTPException as exc:
+        # Legacy CLI builds raised "already running"; Open must be
+        # idempotent, so treat a live guest as success, never an error.
+        if exc.status_code == 409 and 'already running' in str(exc.detail).lower():
+            launched = {"success": True, "operation": "start",
+                        "result": {"id": instance_id, "already_running": True,
+                                   "running": True, "boot_verified": False},
+                        "readiness": probe_monkey_emulator()}
+        else:
+            raise
+    early = launched.get("result") or {}
+    if early.get("qemu_exited_early"):
+        raise HTTPException(502, {
+            'code': 'qemu_exited_early',
+            'message': early.get("message") or 'QEMU exited immediately before Android could boot.',
+            'next_step': early.get("next_step") or 'Try Start again; if it repeats, run Auto-Setup to repair QEMU.',
+            'exit_code': early.get("exit_code"),
+        })
     result = launched.get("result") or {}
     adb_link = None
     discovery = None
@@ -1707,6 +1955,71 @@ def monkey_emulator_stop(payload: dict[str, Any]):
     return _monkey_emulator_action("stop", instance_id, timeout=45)
 
 
+def _delete_managed_nest(managed_id: str) -> dict[str, Any]:
+    """Delete one managed QEMU nest via CLI; refuses while it is running."""
+    if not managed_id or len(managed_id) > 100 or "/" in managed_id or "\\" in managed_id:
+        raise HTTPException(400, "A valid instance_id is required.")
+    result = _monkey_emulator_action("delete", managed_id, timeout=120)
+    with connect() as db:
+        db.execute("DELETE FROM android_instances WHERE discovery_key=?",
+                   (f"monkeyemu:{managed_id}",))
+    return {**result, "deleted": True, "id": managed_id,
+            "message": (result.get("result") or {}).get("message")
+                       or "Deleted managed nest."}
+
+
+@app.delete('/api/monkey-emulator/instance/{instance_id}')
+@app.delete('/api/monkey-emulator/instances/{instance_id}')
+def monkey_emulator_delete(instance_id: str):
+    return _delete_managed_nest(instance_id)
+
+
+@app.delete('/api/instances/{instance_id}')
+def delete_instance(instance_id: str):
+    """Delete a managed/planned nest. External emulators are refused.
+
+    Accepts the fleet (DB) id from /api/instances or /api/state; a managed
+    guest id is also accepted for direct MultiPlayer callers.
+    """
+    with connect() as db:
+        row = db.execute(
+            "SELECT id,name,provider,emulator_engine,emulator_state,discovery_key "
+            "FROM android_instances WHERE id=?", (instance_id,),
+        ).fetchone()
+    if row is None:
+        # Direct managed-guest id (not yet mirrored into the fleet DB).
+        return _delete_managed_nest(instance_id)
+    discovery_key = str(row["discovery_key"] or "")
+    engine = str(row["emulator_engine"] or row["provider"] or "")
+    if discovery_key.startswith("monkeyemu:") or engine == "MonkeyEmu":
+        if str(row["emulator_state"] or "").lower() == "running":
+            raise HTTPException(409, {
+                "code": "instance_running",
+                "message": "Stop this nest before deleting it.",
+                "next_step": "Stop the nest, then delete it.",
+            })
+        managed_id = discovery_key.split(":", 1)[1] if ":" in discovery_key else instance_id
+        result = _delete_managed_nest(managed_id)
+        return {**result, "id": instance_id, "managed_instance_id": managed_id}
+    if engine in {"LDPlayer", "BlueStacks", "MEmu", "Nox", "ADB"} or discovery_key:
+        raise HTTPException(409, {
+            "code": "external_instance",
+            "message": (f"External {engine or 'emulator'} nest — delete it inside "
+                        "that emulator; MonkeyBot only mirrors it."),
+            "next_step": "Remove it in its own emulator, then rescan.",
+        })
+    if str(row["emulator_state"] or "").lower() == "running":
+        raise HTTPException(409, {
+            "code": "instance_running",
+            "message": "Stop this nest before deleting it.",
+            "next_step": "Stop the nest, then delete it.",
+        })
+    with connect() as db:
+        db.execute("DELETE FROM android_instances WHERE id=?", (instance_id,))
+    return {"success": True, "deleted": True, "id": instance_id,
+            "message": f"Deleted planned nest {row['name']}."}
+
+
 @app.get('/api/monkey-emulator/instances')
 def monkey_emulator_instances():
     """List Monkey MultiPlayer groups and live guest/process status."""
@@ -1719,7 +2032,31 @@ def monkey_emulator_instances():
                             and time.monotonic() - last <= 5 else None)
         if not item.get("running"):
             item["cpu_percent"] = item["ram_mb"] = item["fps"] = None
+            item["state_label"] = "Stopped"
+            item["can_delete"] = True
+            item["delete_reason"] = "Stopped managed nest can be deleted."
+        else:
+            if item.get("state_label") == "Ant Legion Active" and not item.get("runtime_verified"):
+                item["state_label"] = ("Android Ready — game not verified"
+                                       if item.get("boot_verified")
+                                       else "Running — boot not verified")
+            item["can_delete"] = False
+            item["delete_reason"] = "Stop this nest before deleting it."
+        item["can_launch"] = True
+        item["launch_reason"] = (
+            "Already running — Open brings Ant Legion forward."
+            if item.get("running") else "Ready to start this managed nest."
+        )
         item.setdefault("thumbnail_url", f"/api/monkey-emulator/instances/{item.get('id')}/thumbnail")
+    rows = result.get("instances") or []
+    result["counts"] = {
+        "total": len(rows),
+        "running": sum(1 for row in rows if row.get("running")),
+        "stopped": sum(1 for row in rows if not row.get("running")),
+        "boot_verified": sum(1 for row in rows if row.get("running") and row.get("boot_verified")),
+        "active": sum(1 for row in rows if row.get("running") and row.get("runtime_verified")
+                      and row.get("game_foreground_verified")),
+    }
     return result
 
 
@@ -2089,13 +2426,14 @@ def monkey_emulator_launch(payload: dict[str, Any] | None = None):
     try:
         launched = monkey_emulator_manager.launch(
             name=str(payload.get("name") or "MonkeyEmu-01"),
-            adb_port=int(payload.get("adb_port", 5555)),
+            adb_port=max(MANAGED_ADB_PORT_START, int(payload.get("adb_port", MANAGED_ADB_PORT_START))),
             vnc_port=int(payload.get("vnc_port", 5901)),
             display=str(payload.get("display") or "auto"),
             boot_timeout=int(payload.get("boot_timeout", 300)),
         )
         result = launched.get("result") or {}
-        serial = str(result.get("serial") or f"127.0.0.1:{int(payload.get('adb_port', 5555))}")
+        serial = str(result.get("serial") or
+                     f"127.0.0.1:{int(result.get('adb_port') or max(MANAGED_ADB_PORT_START, int(payload.get('adb_port', MANAGED_ADB_PORT_START))))}")
         adb_link = None
         discovery = None
         if result.get("boot_verified"):
@@ -2270,8 +2608,10 @@ def get_api_state():
         current = latest_by_instance.get(character["instance_id"])
         if not current or str(character.get("scanned_at") or "") > str(current):
             latest_by_instance[character["instance_id"]] = character.get("scanned_at")
+    instances = [_instance_response(row) for row in instance_rows]
     return {
-        "instances": [_instance_response(row) for row in instance_rows],
+        "instances": instances,
+        "counts": _fleet_counts(instances),
         "characters": characters,
         "latest_character_scan_by_instance": latest_by_instance,
         "routine_catalog": {
@@ -2477,6 +2817,25 @@ def launch_instance(instance_id: str, background_tasks: BackgroundTasks):
         raise HTTPException(404, 'Android emulator instance not found')
 
     provider = str(row['emulator_engine'] or row['provider'] or '')
+    discovery_key = str(row['discovery_key'] or '')
+    if provider == 'MonkeyEmu' or discovery_key.startswith('monkeyemu:'):
+        # One Launch/Open contract for every can_launch row: managed guests
+        # delegate to the idempotent MultiPlayer start path.
+        managed_id = discovery_key.split(':', 1)[1] if ':' in discovery_key else instance_id
+        started = monkey_emulator_start({'instance_id': managed_id})
+        result = started.get('result') or {}
+        return {
+            'id': instance_id, 'managed_instance_id': managed_id,
+            'name': row['name'], 'provider': 'MonkeyEmu',
+            'launch_requested': not bool(result.get('already_running')),
+            'already_running': bool(result.get('already_running')),
+            'game_launch_requested': True,
+            'emulator_state': 'running' if result.get('running', True) else 'starting',
+            'status': 'online' if result.get('boot_verified') else 'provisioning',
+            'boot_verified': bool(result.get('boot_verified')),
+            'message': result.get('message') or 'Managed nest start requested; Ant Legion will open after boot.',
+            'result': result,
+        }
     supported = {'LDPlayer', 'BlueStacks', 'MEmu', 'Nox'}
     if provider not in supported or not row['console_path']:
         raise HTTPException(
@@ -2517,9 +2876,10 @@ def launch_instance(instance_id: str, background_tasks: BackgroundTasks):
             )
             raise HTTPException(409, str(exc)) from exc
 
-    with connect() as db:
-        db.execute("""UPDATE android_instances SET status='provisioning',
-            emulator_state='starting',updated_at=? WHERE id=?""", (now(), instance_id))
+    if launch_requested:
+        with connect() as db:
+            db.execute("""UPDATE android_instances SET status='provisioning',
+                emulator_state='starting',updated_at=? WHERE id=?""", (now(), instance_id))
 
     background_tasks.add_task(
         _finish_emulator_launch,
@@ -2541,11 +2901,14 @@ def launch_instance(instance_id: str, background_tasks: BackgroundTasks):
         'name': row['name'],
         'provider': provider,
         'launch_requested': launch_requested,
+        'already_running': not launch_requested,
         'game_launch_requested': True,
-        'emulator_state': 'starting',
-        'status': 'provisioning',
+        'emulator_state': 'starting' if launch_requested else 'running',
+        'status': 'provisioning' if launch_requested else 'online',
         'stabilization_seconds': 5,
-        'message': f'{provider} launch requested. Ant Legion will open after the emulator stabilizes.',
+        'message': (f'{provider} launch requested. Ant Legion will open after the emulator stabilizes.'
+                    if launch_requested else
+                    f'Already running in {provider} — Ant Legion is being brought forward.'),
     }
 
 @app.post('/api/instances/{instance_id}/start-bot')

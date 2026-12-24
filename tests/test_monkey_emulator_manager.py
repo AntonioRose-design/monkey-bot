@@ -191,12 +191,12 @@ class MonkeyEmulatorManagerTests(unittest.TestCase):
         self.assertIsNone(result["adb"])
 
     def test_launch_uses_single_default_profile_and_vnc_framebuffer(self):
-        expected = {"id": "emu-1", "boot_verified": True, "serial": "127.0.0.1:5555"}
+        expected = {"id": "emu-1", "boot_verified": True, "serial": "127.0.0.1:16555"}
         with patch.object(manager, "run_cli", return_value=expected) as run, \
              patch.object(manager, "probe_monkey_emulator", return_value={"runtime_status": "ready"}):
             result = manager.launch()
         self.assertTrue(result["success"])
-        run.assert_called_once_with("launch", "--name", "MonkeyEmu-01", "--adb-port", "5555", "--vnc-port", "5901", "--display", "auto", "--boot-timeout", "300", timeout=480)
+        run.assert_called_once_with("launch", "--name", "MonkeyEmu-01", "--adb-port", "16555", "--vnc-port", "5901", "--display", "auto", "--boot-timeout", "300", timeout=480)
 
     def test_invalid_instance_name_is_rejected_before_cli(self):
         with patch.object(manager, "run_cli") as run:
