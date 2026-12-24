@@ -1,0 +1,164 @@
+ANT META — R36 BUILD STATUS
+Version: 36.0.0 (single source: ant-meta-release.js)
+Documentation updated: December 24, 2026 (America/New_York)
+
+R36 is the current canon release line on main. R35 and earlier labels below
+are historical checkpoints, not the current release.
+
+CURRENT STATE
+- R36 source landed on main from the r24 trunk plus rescue prep
+  (version single-source, public footer, sync watchdog,
+  Theater/Apocalypse/crossword polish, QA test).
+- Comics art: 240 of 240 first-sheet chapter illustrations complete
+  (36 protected legacy + 204 R30 sheets, sha256-registered). Facing
+  sheets (240) and zombie preview chapters (20) remain unillustrated.
+- Windows ZIP, Android debug APK and iPhone PWA are test artifacts;
+  full release and physical-device acceptance remain outstanding.
+- No public store release is authorized or verified yet.
+
+---
+HISTORICAL BUILD LEDGER (R29 and earlier, preserved from the R36 trunk)
+
+ANT META — R29 CONTINUED PRIVATE QUALITY REPAIR
+Date: 2026-10-29. Branch: r24-cinematic-social-redesign. RELEASE: BLOCKED.
+
+New committed work this pass:
+1. Ant Domination: fixed a real pointerdown + synthetic-click duplicate input bug. Tap queues once; keyboard and accessibility clicks still queue once. Source-extracted gesture test PASS for all eight controls, and it is in Windows/CI preflight.
+2. Community: corrected the authenticated feed querySelector vs querySelectorAll TypeError, exposed by the simulated DOM test. Improved presence refresh: skip rebuilding identical Social Feed content rather than replacing DOM every member update. Test PASS for privacy, content, interaction and stable scroll. R26 concept regression also PASS.
+3. Theater: removed missing 'assets/theater/army_ants_hero.webp' CSS fallback and replaced it with shipped photographic ant artwork. Rebuilt the split left-image/right-empty-panel design as a full-width cinematic poster with overlay; video mode moves the controls below a real iframe. Source Theater state test PASS, and browser script verifies poster/play/stop when browser testing becomes available.
+4. Asset integrity: tested 179 local HTML references in both Android and Windows documents; checked 8 current CSS art references, all twelve separate Comics covers and six Arcade fallback sprite sheets. R29 static asset QA PASS. Added to Windows/CI QA.
+5. Updated private browser acceptance to demand an actually decoded, high-resolution owner-approved ant WebP and unique decoded Comics covers; this may correctly fail until the approved photo is installed into the runner.
+6. The previously approved ant portrait remains the intended primary WebP. Its exact SHA-256 is verified by the offline installer; its binary is NOT yet committed to the private GitHub repo. Windows packaging blocks until installed.
+
+Evidence scope: real source unit/simulated DOM tests PASS. Not a rendered page, hardware joystick, end-to-end media upload, or actual embedded-video playback certification.
+
+OPEN: GitHub Actions jobs fail before runner starts. No screenshots/device verification yet. Distinct complete Comics chapter illustrations are still absent for many chapters; the ant portraits and other visuals still need owner-approved comparison. Native app and App Store release remain blocked. Do not present a public/owner preview as finished.
+
+---
+ANT META — R28 PRIVATE CONTINUED WORK
+Date 2026-10-29 | Branch r24-cinematic-social-redesign | RELEASE: HOLD
+
+Added from latest owner-authorized development pass:
+- R28 authenticated Social Feed assembled from real private Community room messages with genuine member names, optional signed media, View & react, Reply, honest empty states and scroll preservation. Sign-out wipes it.
+- R28 Social Feed simulated DOM runtime PASS (auth gating, real content, reactions, reply, scroll, account privacy, no fake activity). Included in Windows/CI QA.
+- R28 combat-engine integration PASS (six ants, eight inputs per ant = 48 cases, six genuine hitbox strikes, low energy/stamina protections). Included in Windows/CI QA.
+- Previously approved photorealistic AI ant WebP is now the primary portrait source in current/legacy AI layouts. Original supplied artwork SHA-256 known; new offline installer validates original user ZIP; Windows builder refuses package if image missing or mismatched. Portrait BINARY NOT YET IN GITHUB.
+- Supabase ant-meta-colony-sage v9 is ACTIVE with independent ant-science system instructions. Only policy line changed from live v8; verify_jwt remains true, approval guard/quotas/provider secrets maintained. Authenticated live inference still UNTESTED.
+- Comics shelf scroll correction and 240-text-chapter simulated DOM PASS from prior R28 pass.
+
+Still blocked: visually exact approved concept on desktop/mobile, 240 distinct illustrated comic pages, authentic two-member real backend Community/media test, live AI response/voice, Theater playback, touchscreen joystick/sounds/pixel crispness, actual Windows/Android/iPhone preview. GitHub Actions runner jobs fail before starting, so NO real rendered screenshots available. Do not present unfinished preview or publish public release.
+
+Read docs/ANT_META_R28_PRIVATE_FUNCTIONAL_ACCEPTANCE.md
+
+---
+ANT META — R28 PRIVATE RELEASE REPAIR STATUS
+Date: October 29, 2026
+Branch: r24-cinematic-social-redesign
+Status: NOT FINISHED — NO PUBLIC PREVIEW OR STORE RELEASE AUTHORIZED
+
+New verified source work:
+- Comics Nook rainforest book-carousel scroll now snapshots horizontal offsets BEFORE rebuilding cards and restores after layout; categories intentionally reset the rail.
+- Comics simulated-DOM runtime regression PASS: 12 unique series, all 240 chapter assignments, two-page reader, controls and forest horizontal position after a featured-story change.
+- Community member profile photos now re-check the approved account after upload and before profile update; stale signed avatar images cannot display after account changes.
+- Community account and upload regressions PASS in isolated JS harness after the source edits; duplicate approved-context call removed without dropping safeguards.
+- Supabase live-project READ-ONLY audit: Community media storage is PRIVATE, supports JPEG/PNG/WebP/GIF up to 8 MiB and owner-path/approved-member INSERT restrictions. The relevant Community tables have RLS enabled.
+- Live ant-meta-colony-sage Edge Function is version 8 and STILL carries outdated third-party game guidance, different from the independent GitHub source. It was deliberately NOT deployed to live production pending private acceptance.
+- Security advisory reports exist for callable SECURITY DEFINER functions; inspected function definitions include explicit role/membership checks. No production SQL policies changed.
+- Private R27 browser Action continues to fail before runner assignment (GitHub Actions account/runner state). Neither screenshots nor real hardware QA are available.
+
+UNRESOLVED BLOCKERS:
+1. Actual desktop / Android / iOS browser rendered comparison against approved concepts.
+2. Photoreal approved ant AI portrait binary committed and used in all shipped platforms (currently interim SVG, not exact photograph).
+3. Live AI provider prompt deployed and confirmed with an approved test account.
+4. Community two-member end-to-end message/post, photo/GIF, profile avatar, report/block, moderation and account-deletion checks.
+5. Comics full 240 distinct chapter illustrations to owner-accepted standard.
+6. Real Theater in-app video playback and player behavior.
+7. Ant Domination device input (all buttons and joystick), collisions, audio, fighter crispness and stable cavern visuals.
+8. Signed Windows / Android release builds, Safari mobile checks and owner approval.
+
+A passing source test does not prove a release works. DO NOT PRESENT ANOTHER PREVIEW AS FINISHED.
+---
+ANT META — R27 PRIVATE RELEASE HARDENING
+Updated October 29, 2026. Private branch: r24-cinematic-social-redesign.
+Status: NOT COMPLETE, NOT DEVICE-VERIFIED, DO NOT DISTRIBUTE.
+
+R27 implementation:
+- Prevent previous approved user's private Community messages and Featured Discussions from persisting after signout/account switch/unapproved session.
+- Clear signed-media URL cache and invalidate stale room/account fetches; avoid clearing same-user messages on token refresh.
+- Sign out securely in the UI before waiting for remote network logout.
+- Protect photo/GIF upload against account switches while a transfer is running.
+- Retry attachment links only when a post receipt is confirmed; never automatically repeat a potentially duplicated message.
+- R27 Community behavior regression executed on current GitHub code: PASS, mandatory for Windows package.
+- Real desktop/iPhone-sized browser test source added (Home, More, Community, AI portrait, Guides, Comics covers, Theater, Arena); private GitHub workflow set to run without publishing.
+- GitHub workflow run 40864429835: FAILED BEFORE RUNNER START; both jobs had 0 steps / zero runner time. It is NOT visual verification, and test logs are unavailable. Runner/Actions account state needs repair before QA can be rerun.
+- No private screenshot/video evidence, APK/Windows build, or live Community two-user tests produced.
+
+Remaining acceptance: original concept screenshot matching; realistic ant AI persona art; provider deploy+live AI; community two-user uploads/moderation/deletion and signed media; comics 240 unique art pages/reader controls; Theater video playback; fighting engine full physical inputs, joystick, audio, collisions on devices; platform release signing. Owner approval required. Unlicensed game references, including old GitHub repo description, must not be marketed as affiliations.
+
+---
+ANT META — R26 PRIVATE CONCEPT RESTORATION / RELEASE GATE
+Updated: October 29, 2026
+Repository: AntonioRose-design/Ant-META
+Branch: r24-cinematic-social-redesign
+State: SOURCE PROGRESS VERIFIED; RENDERED PREVIEW / STORE RELEASE NOT APPROVED
+No public website or native store release updated.
+
+COMMITTED R26
+- Corrected ANT-only AI persona: original queen SVG is bundled and displayed by both legacy and R24 UI; enlarged into central hero. ART STATUS: illustrated source, not yet exact photorealistic visual reference.
+- Safe AI answer renderer shows true headings, list items, bold text and section rules instead of raw asterisk formatting. Tested with actual model-style sample text.
+- Ant science AI source prompt now independent, readable and concise. LIVE EDGE DEPLOYMENT: NOT PERFORMED; existing public/private backend responses may still use the previous deployed prompt until verified rollout.
+- Rebuilt primary Community concept structure: panoramic ant hero, Overview / Members / Feed / Events / Rooms, Create Post and GIF controls, Featured Discussions from actual authenticated messages, approved directory, profile photos/bios, block/report/moderation. No fabricated posts or users.
+- Live Community scroll avoids unnecessary DOM updates during polling. Shared media attachment retry reduces duplicate posts after partial failures.
+- Corrected topbar overlaid labels to exactly one icon and one text label per button.
+- Removed old game software screenshots from Home / More / Theater / Arena card art; art is distinct between destinations.
+- Theater retains one genuine player, now with a local original ant cover fallback for thumbnails that fail to load.
+- Comics Nook has twelve original unique bundled vector covers and fewer forced scroll jumps. FULL CHAPTER ART uniqueness remains UNVERIFIED.
+- Ant Domination has 1920x1080 scalable cavern scene, high-DPI fighter canvases, input pulse buffering and audio-unlock repairs; actual physical buttons need owner-device verification.
+- Command, Ascend, Vision Map, Intel, old Verified and Strategy Lab no longer promoted. Guides consolidates scientific resources and original Ant Learning.
+- R26 concept QA source gate included in Windows builder.
+
+PASS RESULTS (SOURCE / IN-MEMORY ONLY)
+- R25 AI response parser runtime: PASS.
+- R25 visual/social source gate: PASS.
+- R24 cinematic/social/learning regression: PASS.
+- R21 compatibility source regression: PASS.
+- R26 concept source acceptance gate: PASS.
+- These are NOT browser screenshots, signed Windows/Android build tests, uploaded-image tests, or real video playback results.
+
+OPEN RELEASE BLOCKERS
+- Owner screenshot inspection against approved original visual concepts across desktop / tablet / phone.
+- Dedicated ant queen must reach accepted photorealistic fidelity: bundled SVG is interim concept source, not accepted final art.
+- Real private Community two-account messaging, avatar/post GIF upload, signed media previews, scroll, replies/reactions, moderation, profile/account deletion.
+- AI provider answer policy needs safe private function rollout and live verification.
+- Comic reader must get distinct chapter illustrations, text, audio/volume controls and correct book-spread proportions.
+- Real embedded Theater video tests and permission fallback.
+- Ant Domination all action buttons, joystick, audio, combat backgrounds and device DPI must work on Windows/Android/iPhone Safari hardware.
+- Verify signed APK, Windows release artifact and correct iPhone distribution pathway.
+- User must explicitly accept visual + functional build before publication.
+- No unlicensed third-party game association or publisher outreach.
+
+Docs:
+docs/ANT_META_R26_VISUAL_ACCEPTANCE.md
+https://github.com/AntonioRose-design/Ant-META/issues/9
+Build entry point (owner Windows checkout):
+BUILD_R24_PREVIEW_NO_ACTIONS.cmd
+
+IMPORTANT: Internal code commits do not mean all approved concepts are visually exact or functioning end to end.
+
+R27 ACTIVE REPAIR PASS — OCTOBER 29, 2026
+
+Source commits verified in connected private GitHub:
+- Fixed Community room/account race: old async refresh results cannot paint content in another room/member session.
+- Sign-out and nonapproved state clear existing message DOM, Featured Discussions outside private chat and signed media link cache.
+- Prevented duplicate photo/GIF posts when the server POST receipt is unknown; attachment retry only with confirmed receipt.
+- Media uploads revalidate approved user identity after object upload and before message attachment, and pending drafts are discarded on account change.
+- Repaired Arena eight on-screen touch/click actions: shorter movement/guard tap windows, queued attacks consumed when executed, and explicit SPECIAL/KICK/DASH meter/energy/cooldown messages.
+- Removed additional obsolete blurred fighter gallery artwork from Home card backgrounds.
+- Added executable qa/test_ant_meta_r27_community_privacy.cjs and qa/test_ant_meta_r27_arena_controls.cjs to Windows private builder.
+- Both R27 tests executed using actual fetched GitHub source in an isolated JavaScript harness: PASS.
+- Added qa/test_ant_meta_r27_private_browser.mjs and a private CI workflow on r24-cinematic-social-redesign.
+
+R27 BLOCKER / NO APPROVAL:
+GitHub Actions private browser run 40864429835 completed as failure; BOTH jobs have zero executed steps and no runner ID. This is not evidence of app pass/fail; no Chromium render or screenshot verification was obtained. Check GitHub Actions account/repository runner or billing configuration with owner access before claiming full verification. No public deployment occurred.
+Still required: true photoreal ant AI portrait accepted by owner (current SVG stylized), visual comparisons, working Community two-account + upload live tests, unique Comics chapter art, video playback, Arena hardware and audio, Android/Windows/iOS checks.
+Do not publish/preview as finished until those gates pass.

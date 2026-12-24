@@ -1,0 +1,766 @@
+{
+  "schemaVersion": 1,
+  "scope": "Source-derived repository chapter titles and scenes; not a reconciliation claim about an unavailable incoming archive.",
+  "source": {
+    "path": "app/src/main/assets/ant-meta-comics-expansion-v1.js",
+    "sha256": "cd82c497cc53560b8b481f0ee4da51f54db3f83f7356394a96738b1264223e74"
+  },
+  "books": [
+    {
+      "seriesId": "jungle",
+      "title": "Jungle Predators",
+      "genre": "Survival",
+      "framing": "Rainforest predator/prey narrative from current reader.",
+      "chapters": [
+        {
+          "number": 1,
+          "title": "The Broken Sunbeam",
+          "scene": "Sunlight breaks through the canopy and reveals a leaf bridge. A scout crosses carefully, not noticing the shadow moving beneath the branch.",
+          "dialogueRole": "SCOUT",
+          "dialogue": "The bright trail may be the most dangerous.",
+          "scienceNote": "Rainforest ants navigate complex vertical habitats.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 2,
+          "title": "Eyes in the Moss",
+          "scene": "A jumping spider watches the patrol from a mossy stump. The lead worker senses movement and signals the carriers to stop.",
+          "dialogueRole": "SENTINEL",
+          "dialogue": "Something has learned our route.",
+          "scienceNote": "Jumping spiders are visual predators that may hunt insects.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 3,
+          "title": "The Trap-Jaw Warning",
+          "scene": "A trap-jaw worker snaps her mandibles at a trespasser. The sharp sound sends a nearby patrol back toward shelter.",
+          "dialogueRole": "GUARD",
+          "dialogue": "One warning is enough. Move.",
+          "scienceNote": "Some trap-jaw ants use rapid mandible strikes for attack and defense.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 4,
+          "title": "The Orchid Crossing",
+          "scene": "Scouts move across an orchid root slick with mist. Below them, the forest floor vanishes into layers of green foliage.",
+          "dialogueRole": "SCOUT",
+          "dialogue": "Stay on the root. Do not look down.",
+          "scienceNote": "Arboreal foraging routes can cross exposed plant surfaces.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 5,
+          "title": "Silence Before Rain",
+          "scene": "The air grows heavy before a storm. Workers secure loose food beneath bark while a mantis waits among the dripping leaves.",
+          "dialogueRole": "CARRIER",
+          "dialogue": "Get everyone under cover.",
+          "scienceNote": "Heavy rain can disrupt insect foraging activity.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 6,
+          "title": "The Ambush Leaf",
+          "scene": "A mantis unfolds from a curled leaf as a patrol passes. A sentry distracts it long enough for the others to escape.",
+          "dialogueRole": "SENTINEL",
+          "dialogue": "Run beneath the stem now.",
+          "scienceNote": "Mantises capture prey with specialized grasping forelegs.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 7,
+          "title": "The Night Patrol",
+          "scene": "Twilight replaces the bright forest. Antennae meet in the dark as workers reinforce the chemical route back toward home.",
+          "dialogueRole": "SCOUT",
+          "dialogue": "The trail is still here.",
+          "scienceNote": "Chemical cues help many ant species navigate in low light.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 8,
+          "title": "Under the Fern",
+          "scene": "A band of foragers shelters beneath a broad fern while a hunting spider investigates the forest floor just outside.",
+          "dialogueRole": "GUARD",
+          "dialogue": "No movement until it passes.",
+          "scienceNote": "Cover and complex vegetation can affect encounters between predators and prey.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 9,
+          "title": "The Fallen Fruit",
+          "scene": "Workers discover a ripe fallen fruit visited by flies and beetles. They collect food carefully while avoiding larger hunters attracted to the feast.",
+          "dialogueRole": "FORAGER",
+          "dialogue": "Take what we can carry.",
+          "scienceNote": "Ants can exploit a wide variety of forest food sources.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 10,
+          "title": "A Rival Scent",
+          "scene": "An unfamiliar colony's chemical trail crosses the patrol's path. The ants stop, antennae extended, while both groups weigh the danger.",
+          "dialogueRole": "SCOUT",
+          "dialogue": "This trail does not belong to us.",
+          "scienceNote": "Colonies may recognize foreign ants through chemical cues.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 11,
+          "title": "The Narrow Escape",
+          "scene": "A beetle blocks the safest tunnel under a root. Small workers squeeze through cracks and find a new route to the nest.",
+          "dialogueRole": "WORKER",
+          "dialogue": "There is always another passage.",
+          "scienceNote": "Body size can influence which spaces ants can use.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 12,
+          "title": "A Signal Through Bark",
+          "scene": "A guard drums her body against a dry twig as the patrol regroups. Nestmates respond to the disturbance and approach from cover.",
+          "dialogueRole": "GUARD",
+          "dialogue": "Follow the vibration home.",
+          "scienceNote": "Some ant species communicate using substrate-borne vibrations.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 13,
+          "title": "The Emerald Hunter",
+          "scene": "A green lynx spider stalks an insect beside the foraging path. Ants detour around the predator before it can strike.",
+          "dialogueRole": "SCOUT",
+          "dialogue": "Give the hunter its clearing.",
+          "scienceNote": "Spider hunting strategies vary widely among species.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 14,
+          "title": "The False Clearing",
+          "scene": "A patch of exposed earth looks empty, but predatory insects wait at the rim. Scouts test the soil and retreat into the roots.",
+          "dialogueRole": "SCOUT",
+          "dialogue": "Open ground gives us nowhere to hide.",
+          "scienceNote": "Habitat structure shapes predator-prey encounters.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 15,
+          "title": "A Guard's Choice",
+          "scene": "A giant worker holds a narrow path while smaller carriers bring food past her. The colony gains precious moments to withdraw.",
+          "dialogueRole": "GUARD",
+          "dialogue": "The small ones carry our future.",
+          "scienceNote": "Worker size and role specialization differ among ant species.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 16,
+          "title": "The Poisoned Shortcut",
+          "scene": "A scout approaches a leaf bearing unfamiliar chemical traces. She turns away and leads the patrol along a longer, safer route.",
+          "dialogueRole": "SCOUT",
+          "dialogue": "Fast is not always safe.",
+          "scienceNote": "Ants respond to chemical signals and environmental substances.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 17,
+          "title": "The Riverbank Hunt",
+          "scene": "Floodwater exposes a new strip of mud where insects gather. Foragers move quickly before rising water destroys the temporary route.",
+          "dialogueRole": "FORAGER",
+          "dialogue": "Collect now. The river will return.",
+          "scienceNote": "Seasonal waterways alter available insect habitats.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 18,
+          "title": "The Hollow Log",
+          "scene": "The patrol finds a decaying log filled with narrow chambers. Shelter from predators comes at the price of sharing space with unknown insects.",
+          "dialogueRole": "SENTINEL",
+          "dialogue": "Search every entrance first.",
+          "scienceNote": "Dead wood supports diverse invertebrate communities.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 19,
+          "title": "The Safe Return",
+          "scene": "At dawn, surviving workers reach the nest carrying food. Guards welcome them through a narrow gate beneath tangled roots.",
+          "dialogueRole": "CARRIER",
+          "dialogue": "Every journey changes us.",
+          "scienceNote": "Cooperative foraging can help colonies gather and defend resources.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 20,
+          "title": "Forest Without End",
+          "scene": "A new patrol departs as sunlight returns to the same dangerous canopy. The ants follow scent marks into an ecosystem that never sleeps.",
+          "dialogueRole": "SCOUT",
+          "dialogue": "We live by learning the forest.",
+          "scienceNote": "Rainforests contain diverse insects and predator-prey interactions.",
+          "verifiedFirstSheet": true
+        }
+      ]
+    },
+    {
+      "seriesId": "polar",
+      "title": "Polar Pioneers",
+      "genre": "Adaptations",
+      "framing": "Northern boreal woodland seasonal ecology; permanent arctic glacier scenes are not documentary chapter evidence.",
+      "chapters": [
+        {
+          "number": 1,
+          "title": "The Last Warm Day",
+          "scene": "Late summer sunlight warms a mound of pine needles. Workers rush to finish repairs before the cold weather returns.",
+          "dialogueRole": "BUILDER",
+          "dialogue": "We have little daylight left.",
+          "scienceNote": "Northern forest ants often build nests in sunny, insulated sites.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 2,
+          "title": "Frost at the Entrance",
+          "scene": "A pale morning frost coats the grasses. Guards retreat into the mound as the soil near the entrance begins to cool.",
+          "dialogueRole": "GUARD",
+          "dialogue": "Close the outer passages.",
+          "scienceNote": "Low temperatures strongly affect ant activity.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 3,
+          "title": "The Needle Roof",
+          "scene": "Workers carry dry needles to strengthen the nest dome. Each small piece helps form a protective layer over the chambers below.",
+          "dialogueRole": "BUILDER",
+          "dialogue": "One needle can still matter.",
+          "scienceNote": "Some wood ants build mounds using plant debris.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 4,
+          "title": "The Shortening Sky",
+          "scene": "Days grow shorter. Foraging paths become quieter as workers spend more time below the surface.",
+          "dialogueRole": "SCOUT",
+          "dialogue": "The forest is changing its rhythm.",
+          "scienceNote": "Seasonal daylight and temperature influence insect activity.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 5,
+          "title": "Sugar Before Snow",
+          "scene": "On a final mild afternoon, foragers visit sap-feeding insects and return with energy-rich honeydew for the colony.",
+          "dialogueRole": "FORAGER",
+          "dialogue": "Make this trip count.",
+          "scienceNote": "Some forest ants collect honeydew from aphids.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 6,
+          "title": "The First Blizzard",
+          "scene": "Wind drives snow through branches, burying the mound's edge. Deep inside, the colony remains sheltered from the worst of the storm.",
+          "dialogueRole": "NURSE",
+          "dialogue": "Stay beneath the warmth of earth.",
+          "scienceNote": "Soil and nest structure moderate environmental temperature changes.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 7,
+          "title": "The Quiet Galleries",
+          "scene": "Winter settles over the forest. Activity slows in underground chambers as the colony conserves resources.",
+          "dialogueRole": "NURSE",
+          "dialogue": "Our work now is to endure.",
+          "scienceNote": "Many temperate ants enter seasonal dormancy.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 8,
+          "title": "Frozen Footprints",
+          "scene": "Aboveground tracks disappear beneath snow. A lone thaw reveals the top of the mound, but the galleries remain silent.",
+          "dialogueRole": "SCOUT",
+          "dialogue": "The road will return.",
+          "scienceNote": "Snow cover can insulate ground-dwelling organisms.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 9,
+          "title": "The Deep Chamber",
+          "scene": "Workers cluster farther below the frost line. Brood remains in protected nest areas through the long cold season.",
+          "dialogueRole": "NURSE",
+          "dialogue": "Keep the young together.",
+          "scienceNote": "Ants can move within nests to seek favorable conditions.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 10,
+          "title": "The Sleeping Forest",
+          "scene": "Birds and mammals leave marks on the snowy ground. Below, the ant colony waits for temperature conditions to improve.",
+          "dialogueRole": "SENTINEL",
+          "dialogue": "Even the forest is resting.",
+          "scienceNote": "Winter changes the activity of many boreal organisms.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 11,
+          "title": "A Midwinter Thaw",
+          "scene": "A rare warm spell softens snow at the mound's crest. The colony stays cautious as freezing conditions may return.",
+          "dialogueRole": "GUARD",
+          "dialogue": "One warm day is not spring.",
+          "scienceNote": "Insects respond to sustained seasonal conditions, not just a single warm hour.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 12,
+          "title": "Cracks in the Ice",
+          "scene": "Melting water runs into the outer galleries. Workers shift to drier chambers before the cold night freezes the surface again.",
+          "dialogueRole": "NURSE",
+          "dialogue": "Move toward the high tunnels.",
+          "scienceNote": "Water and temperature affect nest microclimates.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 13,
+          "title": "The South-Facing Ridge",
+          "scene": "Spring sunlight strikes the southern face of the mound first. Workers emerge cautiously and warm on its surface.",
+          "dialogueRole": "SCOUT",
+          "dialogue": "Follow the light.",
+          "scienceNote": "Sun exposure can warm forest-ant nests.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 14,
+          "title": "First Antennae of Spring",
+          "scene": "The first patrol meets in the thawing grass. They touch antennae and start searching for the year's earliest food.",
+          "dialogueRole": "FORAGER",
+          "dialogue": "The world has opened again.",
+          "scienceNote": "Ants often resume foraging as temperatures rise.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 15,
+          "title": "The Meltwater Bridge",
+          "scene": "A rivulet divides the path to the pines. Scouts find a fallen needle bridge and mark a temporary detour.",
+          "dialogueRole": "SCOUT",
+          "dialogue": "This winter left new rivers.",
+          "scienceNote": "Spring snowmelt reshapes small ground-level routes.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 16,
+          "title": "The New Nursery",
+          "scene": "Workers carry developing brood into warmer chambers close to the sunlit mound surface.",
+          "dialogueRole": "NURSE",
+          "dialogue": "The morning warmth belongs to them.",
+          "scienceNote": "Ant workers can move brood to suitable temperatures.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 17,
+          "title": "The First Green Shoot",
+          "scene": "Fresh buds appear on shrubs beyond the nest. Aphids return to tender growth, offering renewed opportunities to forage.",
+          "dialogueRole": "FORAGER",
+          "dialogue": "The sweet trail has returned.",
+          "scienceNote": "Sap-feeding insects often track seasonal plant growth.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 18,
+          "title": "The Rising Mound",
+          "scene": "Construction teams replace plant debris lost to winter weather. The nest dome gradually regains its shape.",
+          "dialogueRole": "BUILDER",
+          "dialogue": "Build for winters we have not seen.",
+          "scienceNote": "Wood-ant mounds can be maintained for years.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 19,
+          "title": "New Wings",
+          "scene": "On a favorable day, winged reproductive ants prepare to leave their natal colony and establish new lives elsewhere.",
+          "dialogueRole": "QUEEN",
+          "dialogue": "Our future does not fit one nest.",
+          "scienceNote": "Many ant species produce winged reproductives for mating flights.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 20,
+          "title": "Beyond the Snowline",
+          "scene": "Summer returns to the northern forest. A young scout crosses the same ridge that spent months under snow.",
+          "dialogueRole": "SCOUT",
+          "dialogue": "We know how to begin again.",
+          "scienceNote": "Northern ant populations survive by adapting activity to seasonal cycles.",
+          "verifiedFirstSheet": true
+        }
+      ]
+    },
+    {
+      "seriesId": "island",
+      "title": "Island Conquest",
+      "genre": "Survival",
+      "framing": "Introduced ants and island ecosystem impacts; not a conquest endorsement.",
+      "chapters": [
+        {
+          "number": 1,
+          "title": "The Stranded Branch",
+          "scene": "A tropical storm washes a branch onto a small island. Ants sheltering inside explore unfamiliar sand at first light.",
+          "dialogueRole": "SCOUT",
+          "dialogue": "There is land beneath us.",
+          "scienceNote": "Human activity and drifting material can transport organisms to islands.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 2,
+          "title": "The First Shore",
+          "scene": "Workers leave the driftwood and discover seeds, fallen fruit, and sheltered crevices above the tide line.",
+          "dialogueRole": "FORAGER",
+          "dialogue": "The coast offers a beginning.",
+          "scienceNote": "Island shorelines provide varied habitats for invertebrates.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 3,
+          "title": "Beneath the Palm",
+          "scene": "A queen and attendants move into a protected pocket under roots. Scouts mark routes to nearby food sources.",
+          "dialogueRole": "NURSE",
+          "dialogue": "Build where the tide cannot reach.",
+          "scienceNote": "Nest-site choice influences colony survival.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 4,
+          "title": "Salt Wind",
+          "scene": "Warm salty air sweeps over the coast. Workers shift their foraging paths away from exposed sand and toward damp vegetation.",
+          "dialogueRole": "SCOUT",
+          "dialogue": "The inner forest is kinder.",
+          "scienceNote": "Humidity and heat can influence ant foraging.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 5,
+          "title": "The Crab's Domain",
+          "scene": "A shore crab crosses the ants' new trail. The workers scatter and later rebuild a route around its resting place.",
+          "dialogueRole": "GUARD",
+          "dialogue": "Do not challenge the giant.",
+          "scienceNote": "Island food webs include interactions among terrestrial arthropods and crabs.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 6,
+          "title": "A New Scent",
+          "scene": "Scouts find traces of an established ant colony. The newcomers test the boundary instead of rushing into unfamiliar territory.",
+          "dialogueRole": "SCOUT",
+          "dialogue": "Others were here before us.",
+          "scienceNote": "Islands may host native or previously introduced ants.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 7,
+          "title": "The Fallen Coconut",
+          "scene": "A split coconut attracts fruit flies and other insects. Foragers feed while the colony's transport line grows busier.",
+          "dialogueRole": "FORAGER",
+          "dialogue": "A feast brings strangers.",
+          "scienceNote": "Decaying plant matter supports diverse small consumers.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 8,
+          "title": "Rainforest Interior",
+          "scene": "The trail leaves the beach for shaded forest. Ants discover tree roots, leaf litter, and unfamiliar nesting possibilities.",
+          "dialogueRole": "SCOUT",
+          "dialogue": "The island is larger than the shore.",
+          "scienceNote": "Island forests contain distinct microhabitats.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 9,
+          "title": "The Red Crab Migration",
+          "scene": "A seasonal movement of crabs crosses the forest floor. Ant workers retreat to roots and watch the giants pass.",
+          "dialogueRole": "SENTINEL",
+          "dialogue": "The whole forest is moving.",
+          "scienceNote": "Land-crab migrations can affect island forest ecosystems.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 10,
+          "title": "The Honeydew Tree",
+          "scene": "Workers find sap-feeding insects on a young tree. They return repeatedly for sugary secretions as the colony expands.",
+          "dialogueRole": "FORAGER",
+          "dialogue": "A single tree can change everything.",
+          "scienceNote": "Some invasive ants benefit from honeydew-producing scale insects.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 11,
+          "title": "The Native Nest",
+          "scene": "A smaller native ant colony forages nearby. Scouts observe how the two groups overlap along shared resources.",
+          "dialogueRole": "SCOUT",
+          "dialogue": "This ground has its own history.",
+          "scienceNote": "Introduced ants can compete with native invertebrates.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 12,
+          "title": "A Forest Out of Balance",
+          "scene": "High worker numbers change the activity around the honeydew tree. Other insects withdraw as the trail becomes crowded.",
+          "dialogueRole": "SENTINEL",
+          "dialogue": "Our strength casts a shadow.",
+          "scienceNote": "Invasive ants can alter food webs and local biodiversity.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 13,
+          "title": "The Keeper's Trail",
+          "scene": "An island ecologist walks among the trees, recording where ant trails appear. The workers scatter beneath her passing boots.",
+          "dialogueRole": "SCOUT",
+          "dialogue": "The giants are counting our roads.",
+          "scienceNote": "Conservation monitoring helps track invasive species.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 14,
+          "title": "The Barrier Line",
+          "scene": "A baited monitoring station appears near an infested clearing. Foragers investigate and return to the nest by a new route.",
+          "dialogueRole": "FORAGER",
+          "dialogue": "The forest has changed overnight.",
+          "scienceNote": "Invasive-ant management often uses surveys and targeted controls.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 15,
+          "title": "The Last Palm Grove",
+          "scene": "Native insects still thrive in a separated grove. A patrol approaches, but the barrier of water and bare sand remains difficult to cross.",
+          "dialogueRole": "SCOUT",
+          "dialogue": "Not every shore is ours to take.",
+          "scienceNote": "Habitat barriers can constrain colonization and spread.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 16,
+          "title": "The Mangrove Passage",
+          "scene": "Tidal channels divide roots and mudflats. The colony must navigate a coastline transformed by rising and falling water.",
+          "dialogueRole": "SCOUT",
+          "dialogue": "Wait for the tide to fall.",
+          "scienceNote": "Mangrove ecosystems experience regular tidal flooding.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 17,
+          "title": "Storm over the Colony",
+          "scene": "A cyclone drives rain through palms and floods shallow nest chambers. Workers carry vulnerable brood to higher ground.",
+          "dialogueRole": "NURSE",
+          "dialogue": "The young come first.",
+          "scienceNote": "Ant workers relocate brood when nests become threatened.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 18,
+          "title": "The Forest Recovers",
+          "scene": "Conservation teams restore habitat in cleared areas. Native species gradually return where invasive pressure has fallen.",
+          "dialogueRole": "KEEPER",
+          "dialogue": "The island needs room for everyone.",
+          "scienceNote": "Restoration and invasive-species control can support native ecosystems.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 19,
+          "title": "An Uncertain Future",
+          "scene": "Scouts approach the restored clearing and hesitate at unfamiliar boundaries. The colony must adapt to a changing island landscape.",
+          "dialogueRole": "SCOUT",
+          "dialogue": "Survival is not the same as ownership.",
+          "scienceNote": "Ecological outcomes depend on interactions among many species.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 20,
+          "title": "The Living Island",
+          "scene": "At sunrise, shore crabs, birds, plants, and ants share the landscape. No single colony tells the whole island's story.",
+          "dialogueRole": "NARRATOR",
+          "dialogue": "An island is more than one kingdom.",
+          "scienceNote": "Biodiversity conservation seeks to protect entire ecosystems.",
+          "verifiedFirstSheet": true
+        }
+      ]
+    },
+    {
+      "seriesId": "legends",
+      "title": "Ant Legends",
+      "genre": "Fiction",
+      "framing": "Explicitly fictional.",
+      "chapters": [
+        {
+          "number": 1,
+          "title": "Awakening Beneath Stone",
+          "scene": "In an imagined ancient forest, a scout discovers a glowing stone beneath an old root. Its light summons a forgotten colony council.",
+          "dialogueRole": "SCOUT",
+          "dialogue": "The oldest path has awakened.",
+          "scienceNote": "FICTION: This fantasy chapter is inspired by real ant colony communication.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 2,
+          "title": "The Crown of Seeds",
+          "scene": "A queen receives a ceremonial crown woven from seeds. She asks her workers to protect the nursery before seeking glory.",
+          "dialogueRole": "QUEEN",
+          "dialogue": "A crown is a promise to the young.",
+          "scienceNote": "FICTION: Real ant queens lay eggs and do not wear crowns.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 3,
+          "title": "The Hollow Throne",
+          "scene": "Deep inside a hollow tree, the colony finds an abandoned chamber rumored to belong to a vanished royal line.",
+          "dialogueRole": "HISTORIAN",
+          "dialogue": "History is written in tunnels.",
+          "scienceNote": "FICTION: Real nests can occupy preexisting cavities.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 4,
+          "title": "The Glass River",
+          "scene": "A stream reflects the stars like glass. Scouts debate whether to risk its narrow bridge in search of the lost garden.",
+          "dialogueRole": "SCOUT",
+          "dialogue": "Even legends need a safe crossing.",
+          "scienceNote": "FICTION: Ants can navigate around physical barriers.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 5,
+          "title": "The Six Guardians",
+          "scene": "Six elite defenders stand at the gate of a mythical nursery as an unfamiliar scent reaches the walls.",
+          "dialogueRole": "GUARD",
+          "dialogue": "One colony. Six watchful eyes.",
+          "scienceNote": "FICTION: Real workers can defend nest entrances.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 6,
+          "title": "The Ember Cavern",
+          "scene": "A chamber glows red with imaginary embers. Builders search for another route as heat threatens the sacred brood vault.",
+          "dialogueRole": "BUILDER",
+          "dialogue": "Find the cool stone passage.",
+          "scienceNote": "FICTION: Temperature is a real concern for ant brood.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 7,
+          "title": "The Moonlit Treaty",
+          "scene": "Rival colonies meet under a silver leaf and exchange an impossible vow of peace rather than contest a narrow passage.",
+          "dialogueRole": "ENVOY",
+          "dialogue": "The forest is large enough to dream.",
+          "scienceNote": "FICTION: Ant colonies usually recognize and defend against non-nestmates.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 8,
+          "title": "The Song of Silk",
+          "scene": "Weaver ants spin a legendary silver banner from the silk of their larvae, joining scattered leaf shelters into one great hall.",
+          "dialogueRole": "WEAVER",
+          "dialogue": "Our city is bound by care.",
+          "scienceNote": "FICTION: Weaver ants really use larval silk to build nests.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 9,
+          "title": "The Stone Titan",
+          "scene": "A vast beetle appears like a mountain above a root tunnel. Workers organize an escape through hidden galleries.",
+          "dialogueRole": "SCOUT",
+          "dialogue": "No hero should stand alone.",
+          "scienceNote": "FICTION: Real ants encounter much larger arthropods.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 10,
+          "title": "The Crownless Scout",
+          "scene": "A worker refuses a golden title and follows a faint trail toward a lost group beyond the forest.",
+          "dialogueRole": "SCOUT",
+          "dialogue": "Bring them home. Forget my name.",
+          "scienceNote": "FICTION: Real workers generally follow decentralized cues.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 11,
+          "title": "The Labyrinth of Roots",
+          "scene": "Twisting tunnels lead the search party beneath a giant fig tree. Each junction holds a different colony memory.",
+          "dialogueRole": "GUIDE",
+          "dialogue": "A maze becomes a map when shared.",
+          "scienceNote": "FICTION: Ants use environmental and chemical cues in navigation.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 12,
+          "title": "The Sleeping Queen",
+          "scene": "An old queen dreams of a garden that can feed every nest in the forest. Her attendants prepare for a journey nobody has attempted.",
+          "dialogueRole": "QUEEN",
+          "dialogue": "Dream boldly, but count the brood.",
+          "scienceNote": "FICTION: Real ant queens do not direct colony plans through dreams.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 13,
+          "title": "The Storm of Wings",
+          "scene": "A mythical flight of winged queens darkens the sky. The colony watches new kingdoms depart beyond the canopy.",
+          "dialogueRole": "NARRATOR",
+          "dialogue": "A thousand futures take flight.",
+          "scienceNote": "FICTION: Real reproductive ants may swarm during mating flights.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 14,
+          "title": "The Broken Sigil",
+          "scene": "The colony's decorated entrance collapses in heavy rain. Builders recover its fragments and excavate a safer doorway.",
+          "dialogueRole": "BUILDER",
+          "dialogue": "A symbol survives only if we do.",
+          "scienceNote": "FICTION: Real ants can repair and relocate nest structures.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 15,
+          "title": "Fire Across the Leaf",
+          "scene": "A floating ember sets a dry leaf alight. Workers flee across the damp soil toward the safety of a living tree.",
+          "dialogueRole": "GUARD",
+          "dialogue": "Leave the treasure. Save the young.",
+          "scienceNote": "FICTION: Fire and habitat disturbance can threaten insects.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 16,
+          "title": "The Hundred Trails",
+          "scene": "Scouts discover hundreds of tiny paths converging on a secret garden. They must choose which routes can sustain the colony.",
+          "dialogueRole": "SCOUT",
+          "dialogue": "Follow what the forest tells us.",
+          "scienceNote": "FICTION: Pheromone trails support collective foraging.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 17,
+          "title": "The Whispering Soil",
+          "scene": "Vibrations tremble through the earth like distant music. A builder follows them to a trapped team behind a collapsed passage.",
+          "dialogueRole": "BUILDER",
+          "dialogue": "I hear their digging.",
+          "scienceNote": "FICTION: Some ants sense substrate vibrations.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 18,
+          "title": "The Last Stand of Dawn",
+          "scene": "The colony confronts a fictional shadow creature at the nest mouth. Guards hold a passage while nurses move brood below.",
+          "dialogueRole": "GUARD",
+          "dialogue": "Our future moves behind us.",
+          "scienceNote": "FICTION: Real colonies may defend nests and transport brood.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 19,
+          "title": "The New Kingdom",
+          "scene": "The survivors reach a sheltered hillside and rebuild with pieces from their former nest. A dawn patrol begins the first new trail.",
+          "dialogueRole": "QUEEN",
+          "dialogue": "A home is made by all of us.",
+          "scienceNote": "FICTION: Some ant species establish new nest sites.",
+          "verifiedFirstSheet": true
+        },
+        {
+          "number": 20,
+          "title": "The Story Continues",
+          "scene": "A young scout stands where the glowing stone was found and looks toward a forest full of untold paths.",
+          "dialogueRole": "SCOUT",
+          "dialogue": "There are more worlds beneath our feet.",
+          "scienceNote": "FICTION: The story is imaginary, but ant societies offer real inspiration.",
+          "verifiedFirstSheet": true
+        }
+      ]
+    }
+  ],
+  "totals": {
+    "books": 4,
+    "chapters": 80
+  }
+}

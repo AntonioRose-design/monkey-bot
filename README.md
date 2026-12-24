@@ -1,97 +1,42 @@
-# MonkeyBot
+<p align="center"><img src="docs/assets/ant-meta-github-hero.webp" alt="ANT META cinematic ant universe" width="100%"/></p>
+<p align="center"><img src="docs/assets/ant-meta-github-icon.png" alt="ANT META emblem" width="96"/></p>
 
-**One game deep: a local Ant Legion control deck that runs on your own PC.**
-MonkeyBot is one of the four Ant Legion Universes, alongside AccountMaster,
-Ant META, and MultiPlayer. It drives your local emulator over ADB, reads the
-screen before it taps, and blocks diamond-spend prompts instead of guessing.
+<h1 align="center">ANT META</h1>
+<p align="center"><strong>One universe. Endless discovery.</strong><br/>An independent world of ant science, original stories, gaming, AI and community.</p>
+<p align="center"><strong>R36</strong> · Version <strong>36.0.0</strong></p>
 
-## Start here: Simple Mode
+## Explore the universe
 
-New installs open in **Simple Mode** — pick a nest, pick a preset, press Start:
+| Experience | Direction |
+| --- | --- |
+| Social — The Hive | Member profiles, media, community and discovery |
+| Theater | Cinematic browsing, nature documentaries and video playback |
+| Comics Nook | Original stories and reading tools — 240 written chapters, 240 illustrated |
+| Studios | Original worlds, characters and artwork |
+| ANT META AI | Interactive ant-science assistant and voice experience |
+| Gaming | Ant Domination and Apocalypse |
+| Earth | Species, habitats and scientific discovery |
+| Academy | Knowledge Arena, quizzes and interactive learning |
 
-1. Launch your emulator (LDPlayer is the supported automation path) and use
-   **Scan Host**.
-2. Run **Scan Characters** to discover the characters on the nest.
-3. Pick a preset — **Daily Farm** is the safe starting point. A preset turns
-   on the recommended routines for you.
-4. Press **Start** and watch the live mirror. Pause or stop any time.
+## R36 — current canon
 
-The onboarding checklist in Simple Mode walks through exactly those steps.
-Advanced Mode (toggle, top right) exposes the full fleet deck, routine
-matrix, and script rules when you want them. Existing configured installs
-keep the Advanced deck they already know.
+R36 (36.0.0) is the current Ant META release line. The version is single-sourced in `ant-meta-release.js`; other surfaces read from that source rather than carrying their own version labels. R35 and earlier labels in historical documents describe earlier checkpoints, not the current release.
 
-**Shield protection is never gated.** Auto-shield runs for every user at
-every level — it is not a paid or licensed feature, ever.
-
-## Proof, not promises
-
-MonkeyBot measures itself instead of claiming perfection:
-
-- **Routine results & first-run health** (panel under Simple Mode) shows
-  per-routine success rate, top failure codes, popups survived, and median /
-  p95 durations from real runs on your PC, plus a first-run health check for
-  the database, ADB, emulator, OCR, and memory headroom — each warning comes
-  with the exact next step. Routines with no runs yet honestly say
-  "Needs first runs".
-- A routine that finds its work already done (for example, dailies already
-  claimed) reports a verified no-op success, not a failure.
-- Dev Verified badges are measured: a routine must earn them from telemetry
-  thresholds, and provisional badges can be revoked by the data.
-
-## When something breaks: diagnostics
-
-MonkeyBot writes **no log files**, so there is nothing to dig up by hand.
-Use **Download diagnostics** in the Routine results panel (or
-`GET /api/diagnostics/export`): it produces one JSON bundle with recent
-execution events, failure artifacts, per-routine telemetry, and the
-first-run health check. Tokens, keys, passwords, license keys, and
-home-directory usernames are scrubbed at export, and screenshot images are
-never included — the file is safe to share when asking for help.
+The R36 source preserves the existing application and data, and brings the Theater, Apocalypse and crossword polish, the public footer and the sync watchdog onto `main`.
 
 ## Honest status
 
-- Local-first: the desktop app serves on `127.0.0.1:8000` only; data APIs
-  require authentication and only `/api/health` is public.
-- Routine automation and rotation are LDPlayer-focused; other emulator
-  providers are supported for discovery, launch, and game auto-start, and
-  are not silently passed into the LDPlayer automation pipeline.
-- Ambiguous controls, premium prompts, unverified tiles, and
-  human-confirmation routines are blocked rather than guessed. Not every
-  catalog routine runs fully autonomously yet — the telemetry panel shows
-  which ones are actually proving themselves on your machine.
-- Host and Android runtime heartbeat agents are enrolled only after
-  verified Android and Ant Legion readiness; credentials stay in the host
-  OS credential vault. See
-  [MultiPlayer heartbeat operations](docs/MULTIPLAYER_HEARTBEAT_OPERATIONS.md).
-- Still out of scope: provisioning remote Android VMs, per-instance VPN
-  configuration, and cloud-hosted scheduling/notification workers.
+- Comics first-sheet art is complete: 240 of 240 chapter illustrations are installed (36 protected legacy sheets + 204 R30 sheets). Facing-page sheets (240) and the 20 zombie preview chapters are not illustrated yet; do not read "240 illustrated chapters" as 480 illustrated pages.
+- Windows ZIP, Android debug APK and iPhone PWA are test artifacts. Full release and physical-device acceptance remain outstanding, and no public store release is authorized or verified yet.
+- The full feature set above describes product direction; it is not a claim that every feature is shipped and device-certified.
 
-## Install
+## Project status
 
-Windows one-click install, the installer `.exe`, auto-update and uninstall
-are documented in [docs/INSTALL.md](docs/INSTALL.md). MonkeyBot requires
-**Python 3.11 or newer**.
+- [Release & development status](docs/ANT_META_PROJECT_STATUS.md)
+- [Build status](BUILD_STATUS.txt)
+- [Development backlog](docs/development-backlog.json)
+- [AccountMaster embed publish contract](docs/ACCOUNTMASTER_EMBED_PUBLISH_CONTRACT.md) — how the AccountMaster copy of Ant META is regenerated from this source without regressing it
 
-## Operator & developer reference
+---
 
-Desktop launch details, the direct ADB runtime, rotation capacity, running
-from source, the API surface, heartbeat services, security status and
-update mechanics live in
-[docs/OPERATOR_REFERENCE.md](docs/OPERATOR_REFERENCE.md).
-
-## Documentation
-
-- [MonkeyBot documentation hub](docs/index.html)
-- [Install & update](docs/INSTALL.md)
-- [Operator & developer reference](docs/OPERATOR_REFERENCE.md)
-- [Cross-repository upgrade status](docs/UNIVERSE_UPGRADE_STATUS.md)
-- [AccountMaster documentation hub](https://github.com/AntonioRose-design/AccountMaster/blob/main/docs/index.html)
-
-Status labels describe code and tests that exist today. Per-nest VPN, public
-mobile relay and subscription entitlement services remain unconnected until
-their infrastructure and security gates are implemented.
-
-## License
-
-GNU General Public License v3.0 (GPL-3.0).
+<sub>ANT META is independently developed and is not endorsed by or affiliated with the Ant Legion publisher. Scientific and fictional content are distinct.</sub>
