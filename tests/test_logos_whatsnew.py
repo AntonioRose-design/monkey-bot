@@ -1,0 +1,126 @@
+"""Execution-path tests for approved logos + per-universe What's New.
+
+The static module is executed in Node (its real runtime for the pure
+render path); page wiring is asserted on the shipped HTML. Pet
+default-off and shield-never-gated copy must survive untouched.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+STATIC = ROOT / "app" / "static"
+MODULE = STATIC / "logos-whatsnew.js"
+
+
+@unittest.skipUnless(shutil.which("node"), "node is required")
+class LogosWhatsNewModuleTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        script = """
+const m = require(process.argv[1]);
+const out = {
+  counts: Object.fromEntries(
+    Object.entries(m.whatsNew).map(([k, v]) => [k, v.length])),
+  whatsNew: m.whatsNew,
+  logoPrefixes: Object.fromEntries(
+    Object.entries(m.logos).map(([k, v]) => [k, v.slice(0, 22)])),
+  logoBytes: Object.fromEntries(Object.entries(m.logos).map(([k, v]) => {
+    const b = Buffer.from(v.split(",")[1], "base64");
+    return [k, [b.length, b.toString("ascii", 0, 4), b.toString("ascii", 8, 12)]];
+  })),
+  monkeybotHtml: m.renderWhatsNewHtml("monkeybot"),
+  emulatorHtml: m.renderWhatsNewHtml("monkey-emulator"),
+  panelHtml: m.panelHtml("monkey-emulator"),
+  escaped: m.escapeHtml('<img src=x onerror="1">'),
+};
+console.log(JSON.stringify(out));
+"""
+        result = subprocess.run(
+            ["node", "-e", script, str(MODULE)],
+            capture_output=True, text=True, timeout=60, check=False,
+        )
+        assert result.returncode == 0, result.stderr
+        cls.out = json.loads(result.stdout)
+
+    def test_entry_counts_per_universe(self) -> None:
+        self.assertEqual(self.out["counts"], {"monkeybot": 5, "monkey-emulator": 3})
+
+    def test_module_data_matches_whats_new_json(self) -> None:
+        on_disk = json.loads((STATIC / "whats-new.json").read_text(encoding="utf-8"))
+        self.assertEqual(self.out["whatsNew"], on_disk)
+
+    def test_logos_are_real_webp_data_uris(self) -> None:
+        self.assertEqual(
+            set(self.out["logoPrefixes"]),
+            {"monkeybot", "monkeyEmulator", "antLegionUniverse"},
+        )
+        for prefix in self.out["logoPrefixes"].values():
+            self.assertEqual(prefix, "data:image/webp;base64")
+        for length, riff, webp in self.out["logoBytes"].values():
+            self.assertGreater(length, 4000)
+            self.assertEqual((riff, webp), ("RIFF", "WEBP"))
+
+    def test_badges_and_honest_coming(self) -> None:
+        html = self.out["monkeybotHtml"] + self.out["emulatorHtml"]
+        for badge in ("New", "Fixed", "Improved", "Coming"):
+            self.assertIn(f">{badge}<", html)
+        # Every Coming entry is labelled not-live, never dressed as shipped.
+        self.assertEqual(html.count("Not live yet"), html.count(">Coming<"))
+        self.assertGreater(html.count(">Coming<"), 0)
+
+    def test_universes_never_mixed(self) -> None:
+        self.assertIn("Self-Healing is now automatic", self.out["monkeybotHtml"])
+        self.assertNotIn("Self-Healing is now automatic", self.out["emulatorHtml"])
+        self.assertIn("MultiPlayer actually connects", self.out["emulatorHtml"])
+        self.assertNotIn("MultiPlayer actually connects", self.out["monkeybotHtml"])
+
+    def test_no_snake_case_or_internal_stamps_in_render(self) -> None:
+        html = self.out["monkeybotHtml"] + self.out["emulatorHtml"]
+        visible = re.sub(r'data:image/webp;base64,[A-Za-z0-9+/=]+', "", html)
+        visible = re.sub(r"<[^>]+>", " ", visible)
+        self.assertIsNone(re.search(r"[a-z]+_[a-z]+", visible), visible)
+        self.assertNotIn("R36", visible)
+
+    def test_panel_tabs_and_escaping(self) -> None:
+        self.assertIn('data-wn-universe="monkeybot"', self.out["panelHtml"])
+        self.assertIn('data-wn-universe="monkey-emulator"', self.out["panelHtml"])
+        self.assertNotIn("<img", self.out["escaped"])
+
+
+class LogosWhatsNewWiringTests(unittest.TestCase):
+    def test_pages_load_module_exactly_once(self) -> None:
+        for page in ("index.html", "multiplayer.html"):
+            html = (STATIC / page).read_text(encoding="utf-8")
+            self.assertEqual(
+                html.count('<script src="/static/logos-whatsnew.js" defer></script>'),
+                1, page,
+            )
+
+    def test_pet_off_and_shield_ungated_copy_untouched(self) -> None:
+        html = (STATIC / "index.html").read_text(encoding="utf-8")
+        self.assertIn("Companion Pet: Off", html)
+        self.assertIn("Shield protection is never gated", html)
+        module = MODULE.read_text(encoding="utf-8")
+        self.assertNotIn("companion", module.lower())
+        self.assertNotIn("shield", module.lower())
+
+    def test_installer_icon_preference_with_fallback(self) -> None:
+        generator = (ROOT / "scripts" / "generate_universe_icons.py").read_text(
+            encoding="utf-8")
+        self.assertIn('APPROVED = OUT / "approved"', generator)
+        self.assertIn("approved_icon(name) or fallback()", generator)
+        docs = (ROOT / "docs" / "LOGOS-WHATSNEW.md").read_text(encoding="utf-8")
+        self.assertIn(r"assets\icons\approved\monkeybot.png", docs)
+        self.assertIn("generate_universe_icons.py", docs)
+        self.assertIn("build_installer.ps1", docs)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -9,6 +9,25 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 OUT = ROOT / "assets" / "icons"
 SIZE = 1024
+# Approved realistic logo sources (Antonio, 2026-12-24). Binary art cannot
+# ride the text-only push path, so these PNGs are dropped in by hand per
+# docs/LOGOS-WHATSNEW.md; when present they win, otherwise the drawn
+# fallbacks below keep a clean checkout building exactly as before.
+APPROVED = OUT / "approved"
+APPROVED_SOURCES = {
+    "ant_legion_universe": "ant-legion-universe.png",
+    "monkeybot_desktop": "monkeybot.png",
+    "monkey_multiplayer": "monkey-emulator.png",
+    "monkey_emulator": "monkey-emulator.png",
+}
+
+
+def approved_icon(name):
+    source = APPROVED / APPROVED_SOURCES[name]
+    if not source.is_file():
+        return None
+    with Image.open(source) as artwork:
+        return artwork.convert("RGBA").resize((SIZE, SIZE), Image.Resampling.LANCZOS)
 
 
 def base(bg=(9, 11, 16, 255), rim=(245, 197, 66, 255)):
@@ -62,11 +81,15 @@ def emulator_icon():
 
 def generate() -> list[Path]:
     OUT.mkdir(parents=True, exist_ok=True)
+    fallbacks = {
+        "ant_legion_universe": universe_icon,
+        "monkeybot_desktop": monkeybot_icon,
+        "monkey_multiplayer": multiplayer_icon,
+        "monkey_emulator": emulator_icon,
+    }
     definitions = {
-        "ant_legion_universe": universe_icon(),
-        "monkeybot_desktop": monkeybot_icon(),
-        "monkey_multiplayer": multiplayer_icon(),
-        "monkey_emulator": emulator_icon(),
+        name: approved_icon(name) or fallback()
+        for name, fallback in fallbacks.items()
     }
     created = []
     for name, image in definitions.items():
