@@ -22,6 +22,7 @@ from .emulator_scanner import (
 )
 from .execution_logs import record_execution_log
 from .process_utils import run_hidden
+from .self_healing_repair import record_self_heal_event
 from .ui_brain import dhash, hamming_distance
 
 ANT_LEGION_PACKAGE = "com.global.antgame"
@@ -226,7 +227,8 @@ class EmulatorWatchdog:
             )
         return True
 
-    def _record_event(self, instance_id: str, event_type: str, detail: str, recovered: bool) -> None:
+    def _record_event(self, instance_id: str, event_type: str, detail: str, recovered: bool,
+                      serial: str = "") -> None:
         with connect() as db:
             db.execute(
                 """INSERT INTO watchdog_events(instance_id,event_type,detail,occurred_at,recovered)
@@ -239,6 +241,16 @@ class EmulatorWatchdog:
             "SUCCESS" if recovered else "ERROR",
             detail[:900],
         )
+        # Unify the audit: watchdog heals belong in self_heal_audit.json too,
+        # not only in watchdog_events, or the Self-Healing modal shows
+        # "no records" while the watchdog is actively healing.
+        try:
+            record_self_heal_event(
+                source="watchdog", serial=serial, action=event_type,
+                success=recovered, message=detail, instance_id=instance_id,
+            )
+        except Exception:
+            pass
 
     def _allow_restart(self, instance_id: str) -> bool:
         now = time.monotonic()
@@ -312,7 +324,7 @@ class EmulatorWatchdog:
                             self._record_event(
                                 instance_id, "recovery_limit",
                                 reason + " Automatic relaunch limit reached; slot is left for operator review.",
-                                False,
+                                False, serial=adb_serial,
                             )
                             recovery_limit_reported=True
                         stop_event.wait(max(15.0,self.interval_seconds))
@@ -339,7 +351,7 @@ class EmulatorWatchdog:
                             "frozen_screen" if "Frozen screen" in reason else
                             "adb_disconnect" if "ADB disconnect" in reason else "launcher_detected",
                             reason + (" Ant Legion relaunch was verified." if recovered else " Ant Legion relaunch could not be verified."),
-                            recovered,
+                            recovered, serial=adb_serial,
                         )
                         last_fingerprint = None
                         unchanged_since = None

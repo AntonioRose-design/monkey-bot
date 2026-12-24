@@ -39,6 +39,7 @@ def recover_slot_after_navigation_failure(instance_id: str, error: str) -> dict[
         return {"attempted": False, "recovered": False, "reason": "not a navigation failure"}
 
     result: dict[str, Any] = {"attempted": True, "recovered": False, "method": "traceback_to_nest"}
+    slot = None
     with instance_screen_lock(instance_id):
         try:
             from .ui_brain import traceback_to_nest
@@ -91,6 +92,13 @@ def recover_slot_after_navigation_failure(instance_id: str, error: str) -> dict[
         record_execution_log(
             instance_id, "Nest Fleet Recovery",
             "SUCCESS" if result["recovered"] else "WARN", detail,
+        )
+        from .self_healing_repair import record_self_heal_event
+        record_self_heal_event(
+            source="watchdog", serial=str(slot["endpoint"] or "") if slot is not None else "",
+            action="fleet_navigation_recovery",
+            success=bool(result["recovered"]), message=detail,
+            instance_id=instance_id,
         )
     except Exception:
         pass

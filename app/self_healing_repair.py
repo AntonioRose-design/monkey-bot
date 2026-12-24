@@ -90,6 +90,41 @@ def _write_audit(record: dict[str, Any], path: Path) -> None:
         os.replace(temp, path)
 
 
+_SOURCES = {"manual", "auto", "watchdog", "supervisor"}
+
+
+def record_self_heal_event(
+    *,
+    source: str,
+    serial: str,
+    action: str,
+    success: bool,
+    message: str,
+    state: str = "",
+    details: str = "",
+    instance_id: str | None = None,
+    audit_file: str | Path | None = None,
+) -> dict[str, Any]:
+    """Append one heal record (any source) to the shared self-heal audit."""
+    if source not in _SOURCES:
+        raise ValueError(f"Unknown self-heal source: {source!r}")
+    record = {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "source": source,
+        "serial": str(serial or ""),
+        "action": str(action or "unknown"),
+        "state": str(state or ""),
+        "success": bool(success),
+        "duration_ms": 0,
+        "message": str(message or "")[:500],
+        "details": str(details or "")[:300],
+    }
+    if instance_id:
+        record["instance_id"] = str(instance_id)
+    _write_audit(record, _audit_path(audit_file))
+    return record
+
+
 def read_self_heal_audit(limit: int = 50, *, audit_file: str | Path | None = None) -> list[dict[str, Any]]:
     if type(limit) is not int or not 1 <= limit <= 100:
         raise ValueError("Audit limit must be between 1 and 100.")
@@ -105,6 +140,7 @@ def repair_adb_target(
     runner: Callable[..., Any] = subprocess.run,
     sleep: Callable[[float], None] = time.sleep,
     wait_seconds: float = 8.0,
+    source: str = "manual",
 ) -> dict[str, Any]:
     """Probe and, only for loopback TCP guests, reconnect one ADB target.
 
@@ -112,6 +148,8 @@ def repair_adb_target(
     for manual authorization/recovery. No global server or host credential
     changes are attempted.
     """
+    if source not in _SOURCES:
+        raise ValueError(f"Unknown self-heal source: {source!r}")
     target = _valid_serial(serial)
     if not 0.1 <= float(wait_seconds) <= 30.0:
         raise ValueError("ADB recovery wait must be between 0.1 and 30 seconds.")
@@ -135,7 +173,10 @@ def repair_adb_target(
         elif "unauthorized" in (state + " " + details).lower():
             action = "manual_authorization_required"
             message = "ADB reports this target as unauthorized. Confirm the Android debugging authorization prompt on the device."
-        elif "offline" in (state + " " + details).lower() and _LOOPBACK_RE.fullmatch(target):
+        elif _LOOPBACK_RE.fullmatch(target) and (
+            "offline" in (state + " " + details).lower()
+            or "not found" in (state + " " + details).lower()
+        ):
             action = "reconnect_loopback"
             connected = command("connect", target, timeout=8)
             connect_text = ((getattr(connected, "stdout", "") or "") + " " +
@@ -165,6 +206,7 @@ def repair_adb_target(
 
     record = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
+        "source": source,
         "serial": target,
         "action": action,
         "state": state,
@@ -288,6 +330,7 @@ class RecoverySupervisor:
     def _record(self, tier: int, action: str, success: bool, detail: dict[str, Any]) -> None:
         _write_audit({
             "timestamp": datetime.now(timezone.utc).isoformat(),
+            "source": "supervisor",
             "tier": tier, "action": action, "success": bool(success),
             "detail": detail,
         }, self.audit_file)
@@ -302,7 +345,7 @@ class RecoverySupervisor:
                 result = repair_adb_target(
                     str(context.get("serial") or ""),
                     adb_binary=self.adb_binary, audit_file=self.audit_file,
-                    runner=self.runner,
+                    runner=self.runner, source="supervisor",
                 )
                 success = bool(result.get("success"))
             elif kind == "vision_anchor_rescan":
