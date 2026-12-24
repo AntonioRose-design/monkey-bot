@@ -74,7 +74,16 @@ print("FastAPI import succeeded without Pillow")
 
     def test_linux_installer_installs_required_wheels_and_verifies_app_import(self):
         installer = (ROOT / "install_linux.sh").read_text(encoding="utf-8")
-        for package in ("fastapi", '"uvicorn[standard]"', "httpx", "pillow", "pytesseract", "PyQt6-WebEngine"):
+        # Runtime deps come from requirements.txt (single source of truth);
+        # the dev toolchain (requirements-dev: ruff/mypy/playwright/httpx)
+        # must not land on a user machine.
+        self.assertIn("-r requirements.txt", installer)
+        self.assertNotIn("requirements-dev", installer)
+        requirements = (ROOT / "requirements.txt").read_text(encoding="utf-8").lower()
+        for package in ("fastapi", "uvicorn[standard]", "pillow"):
+            with self.subTest(package=package):
+                self.assertIn(package, requirements)
+        for package in ("pytesseract", "PyQt6-WebEngine"):
             with self.subTest(package=package):
                 self.assertIn(package, installer)
         self.assertIn('import app.main; print(\'MonkeyBot FastAPI import: OK\')', installer)
