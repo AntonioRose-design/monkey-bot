@@ -24,6 +24,7 @@ except ImportError:  # Keep the API importable when Pillow is unavailable.
     Image = ImageChops = ImageFilter = ImageOps = ImageStat = None
 
 from .perception import hash_similarity, normalize_confidence, perceptual_dhash as _perceptual_dhash
+from .scene_arbiter import NEW_SCENES, arbitrate_scene
 
 router = APIRouter(prefix="/api/vision-intelligence-v4", tags=["vision-intelligence-v4"])
 
@@ -39,6 +40,9 @@ SCENES = (
     "event_minigame",
     "reconnect_or_loading",
     "monetization_overlay",
+    # Tech audit P2: real destination scenes, no longer "same_scene".
+    "alliance", "mail", "bag", "snail", "peanut", "daisy", "commander_info",
+    "building_detail",
     "unknown",
 )
 INTERRUPTION_SCENES = frozenset({
@@ -101,9 +105,13 @@ ACTION_DESTINATIONS = {
     "settings": "left_drawer_open",
     "quests": "same_scene",
     "daily quest": "same_scene",
-    "alliance": "same_scene",
-    "bag": "same_scene",
-    "mail": "same_scene",
+    "alliance": "alliance",
+    "bag": "bag",
+    "mail": "mail",
+    "snail": "snail",
+    "peanut": "peanut",
+    "daisy": "daisy",
+    "commander info": "commander_info",
     "build": "left_drawer_open",
     "build 0 1": "left_drawer_open",
     "construct": "left_drawer_open",
@@ -826,31 +834,35 @@ class VisionIntelligenceV4:
         screen_text: str = "",
     ) -> dict[str, Any]:
         result = classify_semantic_scene(image, regions, screen_text)
-        signature = result.get("signature") or {}
+        # One scene arbiter (tech audit P2): destination scenes the semantic
+        # classifier never had (alliance/mail/bag/snail/peanut/daisy/
+        # commander_info) are decided by >=2 current-frame evidences with a
+        # margin, else unknown. Ambiguous destination evidence fails closed
+        # instead of falling back to a nest/drawer guess.
+        arbiter = arbitrate_scene({
+            "regions": regions or [], "text": screen_text,
+            "width": image.width if image is not None else 0,
+            "height": image.height if image is not None else 0,
+        })
+        result["arbiter"] = arbiter
+        if arbiter["scene"] in NEW_SCENES + ("building_detail",):
+            result["scene"] = arbiter["scene"]
+            result["confidence"] = arbiter["confidence"]
+        elif arbiter["fail_closed"] and arbiter["candidates"] and \
+                arbiter["candidates"][0]["scene"] in NEW_SCENES and \
+                arbiter["candidates"][0]["score"] >= 0.9 and \
+                result["scene"] in {"nest_overview", "left_drawer_open"}:
+            result["scene"] = "unknown"
+            result["confidence"] = 0.0
         with self._lock:
-            # Reuse a fleet-local perceptual signature only as corroboration, never
-            # as the sole signal capable of changing a semantic scene.
-            profile_scores = []
-            for known_scene, samples in self._signatures.items():
-                score = max(
-                    (_signature_similarity(signature, sample) for sample in samples[-8:]),
-                    default=0.0,
-                )
-                if score >= 0.84:
-                    profile_scores.append((known_scene, score))
-            if profile_scores and result["confidence"] >= 0.42:
-                known_scene, similarity = max(profile_scores, key=lambda item: item[1])
-                if known_scene == result["scene"]:
-                    result["confidence"] = round(_clamp(result["confidence"] + (similarity - 0.84) * 0.20), 4)
-                    result["signature_support"] = {"scene": known_scene, "similarity": round(similarity, 4)}
+            # Record-on-classify REMOVED (tech audit P2): classifying a frame
+            # must not train signature memory on its own guess. Only the
+            # last stable scene (state, not training data) is kept.
             scene = str(result.get("scene") or "unknown")
             if scene != "unknown" and float(result.get("confidence") or 0) >= 0.52:
-                samples = self._signatures.setdefault(scene, [])
-                samples.append(dict(signature))
-                del samples[:-12]
                 self._last_scene[str(instance_id)] = {
                     "scene": scene, "confidence": result["confidence"],
-                    "signature": dict(signature), "updated_at": _utc_now(),
+                    "signature": dict(result.get("signature") or {}), "updated_at": _utc_now(),
                 }
             result["instance_id"] = str(instance_id)
             result["classified_at"] = _utc_now()

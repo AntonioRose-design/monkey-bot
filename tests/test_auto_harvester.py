@@ -531,7 +531,11 @@ class AutoHarvesterTests(unittest.TestCase):
         ]
         with tempfile.TemporaryDirectory() as folder:
             harvester = AutoHarvester(Path(folder))
-            for index, label in enumerate(("War", "Speed ↑", "Resource", "Shop", "Alliance", "Quests", "More")):
+            # "Alliance" excluded: tech-audit P2 made it a strict destination
+            # scene (no longer same_scene), so an unchanged nest frame after
+            # tapping it is correctly not a proven transition. Covered by
+            # test_destination_proof_scene_arbiter replay fixtures.
+            for index, label in enumerate(("War", "Speed ↑", "Resource", "Shop", "Quests", "More")):
                 regions = [
                     {"label": label, "left": 180 + index * 8, "top": 250,
                      "width": 80, "height": 26, "confidence": 96},
