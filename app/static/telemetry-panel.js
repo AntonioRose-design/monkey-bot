@@ -196,11 +196,12 @@
    :(stats.runs7d<50?'Too early to judge most routines — small sample.'
     :'Measured from real runs on this PC.');
   return '<div class="tp-donutwrap">'+
-   '<svg class="tp-donut" viewBox="0 0 100 100" role="img" aria-label="'+
+   '<div class="tp-donutbox"><svg class="tp-donut" viewBox="0 0 100 100" role="img" aria-label="'+
    esc(stats.successPct===null?'No success rate yet':pct+' percent success')+'">'+
    '<circle class="tp-track" cx="50" cy="50" r="42" pathLength="100"/>'+
    '<circle class="tp-arc '+tone+'" cx="50" cy="50" r="42" pathLength="100" '+
    'stroke-dasharray="'+pct+' '+(100-pct)+'"/></svg>'+
+   '<div class="tp-donut-center">'+esc(big)+'</div></div>'+
    '<div><div class="tp-big">'+esc(big)+'</div><div class="tp-muted">success · 7 days<br>'+
    esc(fmtInt(stats.successes7d))+' of '+esc(fmtInt(stats.runs7d))+' runs finished<br><br>'+
    esc(note)+'</div></div></div>';
@@ -353,6 +354,12 @@
   const refreshBtn=byId('telemetryRefresh');
   if(refreshBtn&&!refreshBtn.dataset.bound){
    refreshBtn.dataset.bound='1';refreshBtn.addEventListener('click',refresh);
+  }
+  const panel=byId('telemetryPanel'),toggle=byId('telemetryToggle');
+  if(panel&&toggle&&!panel.dataset.toggleBound){
+   panel.dataset.toggleBound='1';
+   const sync=function(){toggle.textContent=panel.open?'Hide results \u25b4':'Show results \u25be'};
+   panel.addEventListener('toggle',sync);sync();
   }
   const exportBtn=byId('exportDiagnostics');
   if(exportBtn&&!exportBtn.dataset.bound){

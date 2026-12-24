@@ -175,16 +175,17 @@ class TopPageStructureTests(unittest.TestCase):
         return next(i for i, (_, k) in enumerate(self.doc.order)
                     if k == key)
 
-    def test_controls_on_top_telemetry_collapsed_then_deck_grid(self):
-        # Runtime command deck first, Simple Mode, collapsed telemetry
-        # chip, then the full deck grid -- results never bury controls.
+    def test_controls_on_top_telemetry_open_then_deck_grid(self):
+        # T hero (runtime deck) first, KPI/donut top page open like the
+        # Antonio-approved preview, Simple Mode, then the deck grid.
+        # Nested Details (raw table/codes) stays collapsed.
         self.assertLess(self._pos("runtime-control-strip"),
-                        self._pos("simpleModePanel"))
-        self.assertLess(self._pos("simpleModePanel"),
                         self._pos("telemetryPanel"))
-        self.assertLess(self._pos("telemetryPanel"), self._pos("deck"))
+        self.assertLess(self._pos("telemetryPanel"),
+                        self._pos("simpleModePanel"))
+        self.assertLess(self._pos("simpleModePanel"), self._pos("deck"))
         panel = self.doc.details["telemetryPanel"]
-        self.assertFalse(panel["open"])  # collapsed by default, always
+        self.assertTrue(panel["open"])  # preview KPI/donut visible
         self.assertTrue(panel["summary"])  # expandable by the user
         # One-line proof/health summary is in the always-visible chip.
         self.assertIn("telemetrySummary", panel["children"])
