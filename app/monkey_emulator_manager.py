@@ -222,6 +222,10 @@ def _qemu_paths() -> tuple[str | None, str | None]:
                        Path(r"C:\Program Files\qemu"),
                        Path(r"C:\Program Files (x86)\qemu"),
                        Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "qemu"]
+        local_app_data = Path(os.environ.get("LOCALAPPDATA", ""))
+        winget_packages = local_app_data / "Microsoft" / "WinGet" / "Packages"
+        if winget_packages.is_dir():
+            directories.extend(sorted(winget_packages.glob("SoftwareFreedomConservancy.QEMU*")))
         for directory in directories:
             _add_path_directory(directory)
         qemu = next((str(p / "qemu-system-x86_64.exe") for p in directories if (p / "qemu-system-x86_64.exe").is_file()), None)
@@ -259,9 +263,10 @@ def install_qemu() -> dict[str, Any]:
     if not (qemu and qemu_img):
         if system == "Windows":
             if not shutil.which("winget"):
-                raise RuntimeError("QEMU is missing and winget is unavailable. Install Windows App Installer, then retry.")
+                raise RuntimeError("QEMU is missing and winget is unavailable. Install \"App Installer\" from the Microsoft Store (free), restart MonkeyBot, then tap 1. Install QEMU again.")
             commands.append(["winget", "install", "-e", "--id", "SoftwareFreedomConservancy.QEMU",
-                             "--accept-source-agreements", "--accept-package-agreements"])
+                             "--accept-source-agreements", "--accept-package-agreements",
+                             "--silent", "--disable-interactivity"])
         elif system == "Linux":
             if not shutil.which("apt-get"):
                 raise RuntimeError("Automatic QEMU setup supports Debian/Ubuntu/ChromeOS Linux hosts with apt-get.")
@@ -277,7 +282,7 @@ def install_qemu() -> dict[str, Any]:
             raise RuntimeError(str(detail)[-900:])
         qemu, qemu_img = _qemu_paths()
     if not qemu or not qemu_img:
-        raise RuntimeError("The QEMU installer completed, but qemu-system-x86_64 or qemu-img is not discoverable. Check C:\\Program Files\\qemu and retry.")
+        raise RuntimeError("The QEMU installer finished, but MonkeyBot still cannot find it. Restart MonkeyBot and tap Refresh prerequisites; if it still says missing, install QEMU free from qemu.org/download (Windows installer), then tap Refresh prerequisites. Monkey Emulator is not ready until QEMU says detected.")
     adb = _adb_path()
     return {"installed": True, "already_present": not commands, "engine": engine,
             "qemu": qemu, "qemu_img": qemu_img, "adb": adb, "commands": commands}

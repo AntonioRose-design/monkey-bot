@@ -24,10 +24,15 @@ class DesktopShellControlTests(unittest.TestCase):
             self.assertIn('id="' + button_id + '"', multiplayer)
 
 
-    def test_whats_new_puts_live_commit_feed_before_curated_releases(self):
+    def test_whats_new_dev_history_collapsed_behind_human_panel(self):
         desktop = (ROOT / "app/static/index.html").read_text(encoding="utf-8")
-        self.assertLess(desktop.index('id="whatsNewCommits"'), desktop.index('id="whatsNewGrid"'))
+        # Human What's New first; commit feed lives in collapsed
+        # developer history, never as the default wall (Antonio 2026-12-24).
+        self.assertIn("whats-new-dev-details", desktop)
+        self.assertLess(desktop.index("whats-new-dev-details"),
+                        desktop.index('id="whatsNewCommits"'))
         self.assertIn("LATEST 10 GIT COMMITS", desktop)
+        self.assertIn("What changed for you, in plain language", desktop)
 
     def test_shipped_monkeybot_release_cards_have_no_planned_or_legacy_badges(self):
         payload = json.loads((ROOT / "data/release_notes.json").read_text(encoding="utf-8"))

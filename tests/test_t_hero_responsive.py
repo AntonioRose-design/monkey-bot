@@ -37,16 +37,23 @@ class THeroResponsiveTests(unittest.TestCase):
                    "@media(max-width:480px)"):
             self.assertIn(bp, self.css)
         self.assertIn("background", self.css)
-        self.assertIn("/cover", self.css)
+        self.assertIn("center/contain", self.css)  # whole scene, no zoom crop
+        self.assertIn("backdrop-filter:blur", self.css)  # no black voids
+        self.assertIn("width:100vw", self.css)  # full-bleed hero
         self.assertIn("clamp(40px,6vw,66px)", self.css)  # fluid headline
         self.assertIn("min-height:48px", self.css)  # touch targets
         self.assertIn("86dvh", self.css)  # mobile viewport fit
         self.assertIn("grid-template-columns:repeat(2,1fr)", self.css)
         self.assertIn("prefers-reduced-motion", self.css)
 
-    def test_kpi_open_details_collapsed_pet_off(self):
-        self.assertIn('<details id="telemetryPanel" class="panel" open',
+    def test_kpi_collapsed_by_default_pet_off(self):
+        # Antonio 2026-12-24 screenshots: the 8% telemetry wall must not
+        # be the front door. Collapsed chip by default, tap to expand.
+        self.assertIn('<details id="telemetryPanel" class="panel" aria-label',
                       self.html)
+        self.assertNotIn('<details id="telemetryPanel" class="panel" open',
+                         self.html)
+        self.assertIn("Show results", self.html)
         self.assertIn('<details id="telemetryDetails">', self.html)
         self.assertNotIn('<details id="telemetryDetails" open', self.html)
         self.assertIn("Companion Pet: Off", self.html)

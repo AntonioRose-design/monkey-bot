@@ -2,52 +2,57 @@
   "monkey-emulator": [
     {
       "badge": "Improved",
-      "body": "Merged 2026-12-24. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "body": "Pressing Refresh now loads the newest version instead of an old saved copy. Included in this build. It counts as proven only after it works on a real setup.",
+      "curated": true,
       "date": "2026-12-24",
       "pr": 202,
       "sha": "767210c",
       "status": "merged-not-live-proven",
-      "title": "Hard reload cache-bust: F5/Ctrl+R/Ctrl+F5 + Refresh on all views incl MultiPlayer"
+      "title": "Refresh actually refreshes"
     },
     {
       "badge": "Fixed",
-      "body": "Merged 2026-12-24. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "body": "Fixed a freeze when starting emulators, with a backup way to launch. Included in this build. It counts as proven only after it works on a real setup.",
+      "curated": true,
       "date": "2026-12-24",
       "pr": 201,
       "sha": "776aaec",
       "status": "merged-not-live-proven",
-      "title": "Fix LDPlayer launch deadlock + MultiPlayer QEMU fallback"
+      "title": "Emulator launch fix"
     },
     {
       "badge": "Fixed",
-      "body": "Merged 2026-12-24. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "body": "Fixed MultiPlayer sometimes showing the wrong colours and name. Included in this build. It counts as proven only after it works on a real setup.",
+      "curated": true,
       "date": "2026-12-24",
       "pr": 190,
       "sha": "d34b6c0",
       "status": "merged-not-live-proven",
-      "title": "Fix MultiPlayer identity detection on /?view=multiplayer"
+      "title": "MultiPlayer opens the right world"
     },
     {
       "badge": "Improved",
-      "body": "Merged 2026-12-24. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "body": "MonkeyBot is amber, Monkey Emulator is violet \u2014 each world has its own colour. Included in this build. It counts as proven only after it works on a real setup.",
+      "curated": true,
       "date": "2026-12-24",
       "pr": 188,
       "sha": "46aa37e",
       "status": "merged-not-live-proven",
-      "title": "Identity restyle: MonkeyBot amber fleet engine, Emulator violet runtime"
+      "title": "New look for each world"
     },
     {
       "badge": "Improved",
-      "body": "Merged 2026-12-24. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "body": "MultiPlayer can start or open all your instances together, in its new violet look. Included in this build. It counts as proven only after it works on a real setup.",
+      "curated": true,
       "date": "2026-12-24",
       "pr": 184,
       "sha": "50d2b98",
       "status": "merged-not-live-proven",
-      "title": "MultiPlayer: Start/Open every instance + violet redesign"
+      "title": "Start every emulator at once"
     },
     {
       "badge": "Improved",
-      "body": "Dropped emulator connections reconnect themselves through MonkeyBot's new Self-Healing — no manual serial typing, no global restarts.",
+      "body": "Dropped emulator connections reconnect themselves through MonkeyBot's new Self-Healing \u2014 no manual serial typing, no global restarts.",
       "curated": true,
       "date": "2026-12-24",
       "pr": 181,
@@ -75,75 +80,83 @@
   "monkeybot": [
     {
       "badge": "Improved",
-      "body": "Merged 2026-12-24. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "body": "MonkeyBot wakes up ready, so pressing Run Now gets going sooner. Included in this build. It counts as proven only after it works on a real setup.",
+      "curated": true,
       "date": "2026-12-24",
       "pr": 203,
       "sha": "e1ce4a3",
       "status": "merged-not-live-proven",
-      "title": "Routine startup speed: wake worker on Run Now, reuse startup frame, single ADB resolve, warm OCR"
+      "title": "Routines start faster"
     },
     {
       "badge": "Fixed",
-      "body": "Merged 2026-12-24. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "body": "The front page now shows the whole picture on phones instead of a zoomed-in crop. Included in this build. It counts as proven only after it works on a real setup.",
+      "curated": true,
       "date": "2026-12-24",
       "pr": 200,
       "sha": "4f1caa6",
       "status": "merged-not-live-proven",
-      "title": "Fix mobile zoom scale: whole hero art, compact topbar/type"
+      "title": "Phone view fits your screen"
     },
     {
       "badge": "Improved",
-      "body": "Merged 2026-12-24. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "body": "A fresh command deck with your routine results right under the artwork. Included in this build. It counts as proven only after it works on a real setup.",
+      "curated": true,
       "date": "2026-12-24",
       "pr": 199,
       "sha": "490eb76",
       "status": "merged-not-live-proven",
-      "title": "T hero responsive front door: restored photoreal art, KPI/donut open, fits any device"
+      "title": "New front page"
     },
     {
       "badge": "New",
-      "body": "Merged 2026-12-24. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "body": "New updates appear here automatically \u2014 in plain language, newest first. Included in this build. It counts as proven only after it works on a real setup.",
+      "curated": true,
       "date": "2026-12-24",
       "pr": 197,
       "sha": "de2ff25",
       "status": "merged-not-live-proven",
-      "title": "What's New auto-updates from merged PRs (merged-not-live-proven)"
+      "title": "What's New keeps itself updated"
     },
     {
       "badge": "New",
-      "body": "Merged 2026-12-24. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "body": "Install MonkeyBot like an app and it fits your screen on every device. Included in this build. It counts as proven only after it works on a real setup.",
+      "curated": true,
       "date": "2026-12-24",
       "pr": 194,
       "sha": "e2e7607",
       "status": "merged-not-live-proven",
-      "title": "Mobile/PWA all platforms: manifest, network-first SW, install meta, safe-area layer"
+      "title": "Works on phone, tablet and desktop"
     },
     {
       "badge": "New",
-      "body": "Merged 2026-12-24. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "body": "MonkeyBot can now be installed on Linux computers too. Included in this build. It counts as proven only after it works on a real setup.",
+      "curated": true,
       "date": "2026-12-24",
       "pr": 192,
       "sha": "e3e63e5",
       "status": "merged-not-live-proven",
-      "title": "Linux: tarball/.deb/AppImage packaging + installer/desktop-entry fixes"
+      "title": "Linux version"
     },
     {
       "badge": "Improved",
-      "body": "Merged 2026-12-24. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "body": "The top of the page is tidier and nothing gets clipped off the edge. Included in this build. It counts as proven only after it works on a real setup.",
+      "curated": true,
       "date": "2026-12-24",
       "pr": 191,
       "sha": "963cf6f",
       "status": "merged-not-live-proven",
-      "title": "Top page collapsed chip + engine bridge honest states, no-clip top bar"
+      "title": "Cleaner top bar"
     },
     {
       "badge": "Improved",
-      "body": "Merged 2026-12-24. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "body": "MonkeyBot is amber, Monkey Emulator is violet \u2014 each world has its own colour. Included in this build. It counts as proven only after it works on a real setup.",
+      "curated": true,
       "date": "2026-12-24",
       "pr": 188,
       "sha": "46aa37e",
       "status": "merged-not-live-proven",
-      "title": "Identity restyle: MonkeyBot amber fleet engine, Emulator violet runtime"
+      "title": "New look for each world"
     },
     {
       "badge": "New",
@@ -158,7 +171,7 @@
     },
     {
       "badge": "New",
-      "body": "MonkeyBot watches its emulators and reconnects dropped ADB on its own — bounded, backoff-protected, never a global restart. Every heal is recorded in the Self-Healing panel.",
+      "body": "MonkeyBot watches its emulators and reconnects dropped ADB on its own \u2014 bounded, backoff-protected, never a global restart. Every heal is recorded in the Self-Healing panel.",
       "curated": true,
       "date": "2026-12-24",
       "pr": 181,
@@ -168,7 +181,7 @@
     },
     {
       "badge": "Improved",
-      "body": "Command deck on top, KPI cards, a success donut, per-routine bars, and health chips. Merged — not live-proven until it runs on a real setup.",
+      "body": "Command deck on top, KPI cards, a success donut, per-routine bars, and health chips. Merged \u2014 not live-proven until it runs on a real setup.",
       "curated": true,
       "date": "2026-12-24",
       "pr": 180,
@@ -178,7 +191,7 @@
     },
     {
       "badge": "New",
-      "body": "Generate my setup creates everything for you; paste one settings block into your relay, connect, and after that it's a single Connect button. Merged — not live-proven until a real relay connection confirms it.",
+      "body": "Generate my setup creates everything for you; paste one settings block into your relay, connect, and after that it's a single Connect button. Merged \u2014 not live-proven until a real relay connection confirms it.",
       "curated": true,
       "date": "2026-12-24",
       "pr": 179,
@@ -198,7 +211,7 @@
     },
     {
       "badge": "Fixed",
-      "body": "No more commander-profile detour. Configured tier, quantity slider, green Train only — Train Now and diamond spends stay blocked, always.",
+      "body": "No more commander-profile detour. Configured tier, quantity slider, green Train only \u2014 Train Now and diamond spends stay blocked, always.",
       "curated": true,
       "date": "2026-12-21",
       "pr": 176,
