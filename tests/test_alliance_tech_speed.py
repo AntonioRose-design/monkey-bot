@@ -8,10 +8,7 @@ Speed: fast-first post-tap settle, template-skip, verified-anchor
 cache, tighter wait polls -- destination proof / spend guards /
 fail-closed unchanged, measured with a fake clock harness.
 """
-import json
-import tempfile
 import unittest
-from pathlib import Path
 from unittest.mock import patch
 
 from PIL import Image

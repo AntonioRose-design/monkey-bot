@@ -4531,24 +4531,44 @@ class DirectADBExecutor:
             hub = alliance_hub_proof(
                 str(inspection.get("text") or ""),
                 inspection.get("regions", []))
-            if not hub["proven"]:
+            if not hub["proven"] and _is_nest_hud_scene(
+                    _inspection_scene(inspection)):
+                # Bundle 2026-12-24: Alliance tap (726,1577) expected
+                # alliance, actual nest_overview -- Go tap missed and
+                # the routine stayed home. Recover once via the exact
+                # OCR Alliance bottom-nav control, then re-prove hub.
+                nav = self._best_region(inspection, ("Alliance",))
+                if nav is not None:
+                    inspection = self._tap_verified_region(
+                        instance_id, routine_label, adb_path, adb_serial,
+                        inspection, nav, taps, stop_event,
+                        require_transition=False)
+                    proof = _proof(inspection)
+                    hub = alliance_hub_proof(
+                        str(inspection.get("text") or ""),
+                        inspection.get("regions", []))
+            if not proof["proven"] and not hub["proven"]:
                 raise RuntimeError(
                     "[alliance_tech_destination_unverified] Daily Quest Go "
                     "for Donate for alliance tech did not land on the "
                     "Alliance hub or Alliance Tech screen (expected "
                     "Alliance Tech screen with Recommended/Donate; "
                     f"observed {_observed(inspection)}). No tap was issued.")
-            region = self._best_region(inspection, ("Alliance Tech",))
-            if region is None:
+            if proof["proven"]:
+                region = None
+            else:
+                region = self._best_region(inspection, ("Alliance Tech",))
+            if region is None and not proof["proven"]:
                 raise RuntimeError(
                     "[alliance_tech_entry_not_found] Alliance hub is open "
                     "but the Alliance Tech tile was not OCR-confirmed "
                     "(expected Alliance Tech tile; observed "
                     f"{_observed(inspection)}). No blind tap was issued.")
-            inspection = self._tap_verified_region(
-                instance_id, routine_label, adb_path, adb_serial,
-                inspection, region, taps, stop_event,
-            )
+            if region is not None:
+                inspection = self._tap_verified_region(
+                    instance_id, routine_label, adb_path, adb_serial,
+                    inspection, region, taps, stop_event,
+                )
             proof = _proof(inspection)
             if not proof["proven"]:
                 # One fresh frame for a loading screen, then fail closed.
@@ -7610,7 +7630,9 @@ class DirectADBExecutor:
                 raise RuntimeError(f"{building}: Upgrade screen changed but a safe OCR-confirmed return control was not visible.")
         return {
             "executor": "windows_adb_building_upgrade",
-            "verified": True,
+            # All-skipped is not SUCCESS (older bundle false SUCCESS).
+            "success": bool(upgraded or honor_upgraded),
+            "verified": bool(upgraded or honor_upgraded),
             "upgraded_buildings": upgraded,
             "honor_level_upgraded_buildings": honor_upgraded,
             "skipped_buildings": skipped,
@@ -7710,7 +7732,9 @@ class DirectADBExecutor:
             inspection = self._tap_verified_region(
                 instance_id, routine, adb_path, adb_serial, inspection, claim, taps, stop_event,
             )
-        return {"executor":"windows_adb_peanut_care","verified":True,
+        _acted = bool(watered_back or taps)
+        return {"executor":"windows_adb_peanut_care",
+                "success":_acted,"verified":_acted,
                 "water_back_count":watered_back,"tap_count":len(taps),"taps":taps,"diamond_spend":0}
 
     def _swipe_training_carousel(self, instance_id, routine, adb_path, adb_serial,

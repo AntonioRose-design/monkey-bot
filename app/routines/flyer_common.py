@@ -11,6 +11,28 @@ def tap_label(machine, terms, *, y_range=(0.0,1.0), x_range=(0.0,1.0), min_conf=
     machine._frame()
     return machine.tap_ocr_target(terms, y_range=y_range, x_range=x_range, minimum_confidence=min_conf)
 
+def tap_bottom_nav(machine, labels, fallback_xy, name):
+    """OCR-first bottom navigation; coordinate only as nest-proven fallback.
+
+    Bundle 2026-12-24: blind bottom-nav coordinates missed (Alliance
+    tap landed nest_overview; Quests HUD OCR). Tap the exact OCR label
+    in the bottom band first; the legacy coordinate is used only when
+    the nest HUD bottom labels prove we are home.
+    """
+    if tap_label(machine, labels, y_range=(0.88, 1.0), min_conf=45) is not None:
+        return "ocr"
+    text, regions = frame_text(machine)
+    bottom = {str(r.get("label") or "").strip().casefold()
+              for r in regions or [] if isinstance(r, dict)}
+    if len(bottom & {"queen", "quests", "quest", "bag", "mail",
+                     "alliance"}) >= 2:
+        machine.tap_normalized(fallback_xy[0], fallback_xy[1], name)
+        return "coordinate_nest_proven"
+    raise RuntimeError(
+        f"[bottom_nav_unverified] {name}: OCR label {labels} not found "
+        "in the bottom band and nest HUD is not proven; no blind tap.")
+
+
 def _nest_ready(machine, text, regions):
     bottom=set()
     for region in regions or []:

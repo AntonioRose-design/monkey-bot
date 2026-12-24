@@ -4,9 +4,22 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Sequence
 
-import cv2
+try:
+    import cv2
+except Exception:  # broken cv2 must not block import; OCR path remains
+    cv2 = None  # type: ignore[assignment]
 import numpy as np
 from PIL import Image
+
+
+def _cv2_ok() -> bool:
+    if cv2 is None:
+        return False
+    try:
+        from .opencv_health import opencv_usable
+        return opencv_usable(cv2)
+    except Exception:
+        return False
 
 TEMPLATE_DIR = Path(__file__).resolve().parent.parent / "assets" / "templates"
 
@@ -107,6 +120,8 @@ def match_template_multiscale(
     scales: Sequence[float] = tuple(round(v, 2) for v in np.arange(0.50, 2.051, 0.05)),
     threshold: float = 0.74,
 ) -> TemplateMatch | None:
+    if not _cv2_ok():
+        return None  # broken cv2: OCR-only, never crash
     path = TEMPLATE_DIR / f"{template_name}.png"
     if not path.is_file():
         return None
@@ -139,6 +154,8 @@ def find_ladybug_hud_icon(
     screen: Image.Image,
     blocked_boxes: Iterable[tuple[int, int, int, int]] = (),
 ) -> TemplateMatch | None:
+    if not _cv2_ok():
+        return None  # broken cv2: OCR-only, never crash
     # Cover both operator-observed Ladybug positions: top-right rail
     # (~0.92, 0.18) and the verified tap anchor (~0.85, 0.34).  The old
     # y<=0.26 window could not see the icon at the tap position at all.
@@ -188,6 +205,8 @@ def find_ladybug_hud_icon(
 
 def region_has_red_badge(screen: Image.Image,
                          norm_box: tuple[float,float,float,float]) -> bool:
+    if not _cv2_ok():
+        return False  # broken cv2: OCR-only, never crash
     bgr = pil_to_bgr(screen)
     h,w = bgr.shape[:2]
     x1,y1 = max(0,round(w*norm_box[0])),max(0,round(h*norm_box[1]))
@@ -205,6 +224,8 @@ def region_has_red_badge(screen: Image.Image,
 
 def button_is_gold_active(screen: Image.Image,
                           box_px: tuple[int,int,int,int]) -> bool:
+    if not _cv2_ok():
+        return False  # broken cv2: OCR-only, never crash
     bgr = pil_to_bgr(screen)
     h,w = bgr.shape[:2]
     x1,y1 = max(0,box_px[0]),max(0,box_px[1])

@@ -16,7 +16,7 @@ from ..auto_explorer import (
     alliance_tech_donation_outcome,
     alliance_tech_screen_proof,
 )
-from .flyer_common import tap_label, exit_nest, frame_text
+from .flyer_common import tap_label, exit_nest, frame_text, tap_bottom_nav
 
 
 def _observed(text, regions):
@@ -122,7 +122,7 @@ def _donate_tech(machine, options):
 def run(machine, options=None):
     options = options or {}
     before, _ = frame_text(machine)
-    machine.tap_normalized(.82, .945, "Alliance bottom navigation")
+    tap_bottom_nav(machine, ("Alliance",), (.82, .945), "Alliance bottom navigation")
     machine.wait_for_text(("alliance",), description="Alliance screen",
                           before_text=before)
     help_count = 0

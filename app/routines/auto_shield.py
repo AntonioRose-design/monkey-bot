@@ -1,7 +1,7 @@
 """Auto Shield & Defense uses owned Bag inventory only; never buys shields."""
 from __future__ import annotations
 import re
-from .flyer_common import tap_label, frame_text, exit_nest
+from .flyer_common import tap_label, frame_text, exit_nest, tap_bottom_nav
 def run(machine, options=None):
     options=options or {}; threshold=max(1,int(options.get("below_minutes",30)))
     text,_=frame_text(machine)
@@ -10,9 +10,9 @@ def run(machine, options=None):
     if remaining is not None and int(remaining)>=threshold:
         return {"success":True,"shield_applied":False,"reason":"existing shield above threshold","remaining_minutes":int(remaining)}
     if remaining is None and re.search(r"peace\s+shield|shield\s+remaining",text,re.I):
-        return {"success":False,"shield_applied":False,"reason":"Peace Shield is visible but its remaining timer could not be read; no action taken."}
+        return {"success":False,"shield_applied":False,"failure_code":"shield_timer_unreadable","reason":"[shield_timer_unreadable] Peace Shield is visible but its remaining timer could not be read (scene unknown/0.0 is not proof); no action taken. Shielding is never gated -- retry on a proven frame."}
     before,_=frame_text(machine)
-    machine.tap_normalized(.545,.945,"Bag bottom navigation")
+    tap_bottom_nav(machine, ("Bag",), (.545,.945), "Bag bottom navigation")
     machine.wait_for_text(("bag",),description="Bag screen before shield inventory navigation",before_text=before)
     if tap_label(machine,("War",),min_conf=45) is None: raise RuntimeError("Bag War tab was not found.")
     machine.wait_until(lambda text,regions: "shield" in text.casefold(),

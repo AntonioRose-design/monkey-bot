@@ -73,6 +73,13 @@ def _components(
         import cv2
         import numpy as np
 
+        # Bundle 2026-12-24: a broken/partial cv2 (GUI build shadowing
+        # headless) raised AttributeError mid-routine. Verify the API
+        # surface first; anything missing degrades to Pillow below.
+        from .opencv_health import opencv_usable
+        if not opencv_usable(cv2):
+            raise ImportError("cv2 present but required APIs missing")
+
         rgb = np.asarray(work, dtype=np.uint8)
         if predicate is _red:
             selected = (rgb[:, :, 0] >= 150) & (rgb[:, :, 1] <= 112) & (rgb[:, :, 2] <= 125) & (rgb[:, :, 0] >= rgb[:, :, 1] * 1.35) & (rgb[:, :, 0] >= rgb[:, :, 2] * 1.15)
@@ -122,8 +129,8 @@ def _components(
             })
         regions.sort(key=lambda item: item["area"], reverse=True)
         return regions
-    except ImportError:
-        pass
+    except (ImportError, AttributeError, TypeError, ValueError):
+        pass  # Pillow fallback below; broken cv2 never crashes a routine
 
     pixels = list(work.getdata())
     mask = bytearray(1 if predicate(*pixel) else 0 for pixel in pixels)

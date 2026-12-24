@@ -75,9 +75,11 @@ GOALS: dict[str, GoalSpec] = {
     ),
     "alliance_tasks": GoalSpec(
         "Collect safe free alliance help/rewards and return to the nest.",
-        ("alliance", "help", "claim", "collect", "free", "gift"),
+        ("alliance", "alliance help", "alliance tech", "help all",
+         "help", "claim", "collect", "free", "gift"),
         ("alliance", "help", "nest_hud"),
-        surface_signals=("alliance", "gift level"),
+        surface_signals=("alliance", "gift level", "alliance help",
+                         "territory"),
         routine_key="alliance_tasks",
     ),
 }
