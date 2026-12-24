@@ -1,4 +1,14 @@
-# MonkeyBot membership — flyer alignment, honest readiness, launch gates
+# MonkeyBot membership — prices set 2026-12-24, honest readiness, launch gates
+
+> **Prices set by Antonio 2026-12-24: Basic $10/mo · Elite $25/mo ·
+> Legendary VIP $34.99/mo.** Basic is fair on purpose: auto farming,
+> core dailies, train/heal and shield are in the $10 tier. Shield is
+> NEVER gated at any tier, including free/expired/revoked. Still
+> **coming soon / reserve only — no charging** until live routine
+> proof (5+ routines, week >=98% telemetry) and GPL/commercial
+> licensing are resolved. Historical flyer analysis below retained
+> where it still applies; old $50/$100/$150 prices are superseded.
+
 
 Status: **coming soon. Nobody is charged, checkout does not exist, and beta
 access is grandfathered with every routine unlocked.** This document records
@@ -9,9 +19,9 @@ Flyer (published by Antonio, 2026-12-20):
 
 | Tier | Price | Flyer promises |
 |---|---|---|
-| Standard | $50/mo | 45+ premium routines, auto farming, auto train troop, smart resource management, event automation, 24/7 background, priority updates |
-| Elite | $100/mo | + advanced routines, deep resource scanning, auto shield & defense, smart alliance support, faster execution, exclusive features |
-| Legendary VIP | $150/mo | + 50+ routines, ultimate auto farming, advanced battle support, VIP priority support, early access, exclusive VIP rewards |
+| Basic | $10/mo | 27 core routines: auto farming, core dailies, auto train/heal, shield (never gated) |
+| Elite | $25/mo | Everything in Basic + 17 growth/event/alliance routines (44 total) |
+| Legendary VIP | $34.99/mo | Everything in Elite + deep scanning, rally battle support (all 50 routines) + priority support/early access |
 
 Founding offers: reserve a founding tier for $5 off the first month;
 first-time offers of $15 / $25 off. Benchmark: BoostBot.org premium is
@@ -48,7 +58,7 @@ about $25/mo.
 2. **39 of 49 routines were unmapped** in `ROUTINE_ENTITLEMENTS`, so the
    entitlement check silently allowed them for everyone. Fixed: every
    catalog routine plus Deep Tally is mapped in `ROUTINE_TIERS`
-   (Standard 45 / Elite 48 cumulative / VIP 50), pinned by a test against
+   (Basic 27 / Elite 44 cumulative / VIP 50), pinned by a test against
    the catalog source. In enforced mode an unmapped routine fails closed.
 3. **Shield was paywalled to Elite.** An expired or missing license could
    block `shield` / `auto_shield_defense` — a nest under attack with a
@@ -120,13 +130,13 @@ about $25/mo.
 
 ## Entitlement mapping (launch intent, not enforced yet)
 
-- **Standard (45):** everything except the five below — mail, daily login,
+- **Basic (27):** everything except the five below — mail, daily login,
   scan characters, daily quests, farming/gathering, train ants, building,
   research, event center sweep, shield (safety floor), heal, and the rest
   of the daily/base, ants/troops, and world-map catalog.
 - **Elite (+3 = 48):** `deep_tally_scan` (deep resource scanning),
   `alliance_support`, `alliance_tasks` (smart alliance support).
-- **Legendary VIP (+2 = 50):** `host_rally`, `join_rally` (advanced battle
+- **Legendary VIP (+6 = 50):** `host_rally`, `join_rally` (advanced battle
   support).
 - **Safety floor (never gated):** `shield`, `auto_shield_defense`, plus
   the non-routine guards (diamond-spend blocks, resource guardian, popup
