@@ -237,10 +237,28 @@ class UTF8StaticFiles(StaticFiles):
         media_type = content_type.split(";", 1)[0].strip().lower()
         javascript_path = path.lower().endswith((".js", ".mjs", ".cjs"))
         javascript_type = media_type in {"text/javascript", "application/javascript"}
-        if media_type == "text/html" or javascript_path or javascript_type:
+        # CSS, the PWA manifest, and JSON data (What's New) are part of the
+        # same UI build as the HTML/JS: revalidate them too, or a hard
+        # reload still pairs the new page with a stale stylesheet.
+        text_asset_path = path.lower().endswith(
+            (".css", ".webmanifest", ".json")
+        )
+        text_asset_type = media_type in {
+            "text/css",
+            "application/manifest+json",
+            "application/json",
+        }
+        if (
+            media_type == "text/html"
+            or javascript_path
+            or javascript_type
+            or text_asset_path
+            or text_asset_type
+        ):
             if not media_type and javascript_path:
                 media_type = "application/javascript"
-            response.headers["content-type"] = f"{media_type}; charset=utf-8"
+            if media_type:
+                response.headers["content-type"] = f"{media_type}; charset=utf-8"
             # Local server, cheap revalidation: after a pull the webview
             # must never pair fresh (no-store) HTML with stale cached JS
             # (identity/telemetry) -- that mix looks like a half-applied
