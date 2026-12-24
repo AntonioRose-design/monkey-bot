@@ -434,7 +434,7 @@ class EmulatorScannerParserTests(unittest.TestCase):
         self.assertEqual(rows[1]["emulator_index"], 1)
         self.assertEqual(rows[1]["emulator_state"], "stopped")
 
-    def test_provider_launch_commands_use_the_native_manager_and_hidden_helpers(self):
+    def test_provider_launch_commands_use_the_native_manager_and_visible_helpers(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             memuc = root / "memuc.exe"
@@ -444,8 +444,8 @@ class EmulatorScannerParserTests(unittest.TestCase):
                 path.write_text("fixture", encoding="utf-8")
 
             completed = CompletedProcess([], 0, "", "")
-            with patch("app.emulator_scanner.run_hidden", return_value=completed) as run, \
-                 patch("app.emulator_scanner.popen_hidden") as popen:
+            with patch("app.emulator_scanner.run_visible", return_value=completed) as run, \
+                 patch("app.emulator_scanner.popen_visible") as popen:
                 launch_emulator_instance("MEmu", str(memuc), 2, "memu:2")
                 self.assertEqual(run.call_args.args[0], [str(memuc), "start", "-i", "2"])
                 launch_emulator_instance("Nox", str(nox), 1, "nox:Nox_2")

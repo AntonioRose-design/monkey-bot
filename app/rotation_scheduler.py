@@ -112,7 +112,8 @@ class RotationScheduler:
             self._thread.start()
         record_execution_log(None, "Rotation Scheduler", "SUCCESS",
                              f"Queued {len(unique)} LDPlayer slot(s); requested concurrency {self._requested_max_slots}, "
-                             f"initial host-admitted concurrency {self._max_slots}.")
+                             f"initial host-admitted concurrency {self._max_slots}."
+                             + (f" {capacity_plan['message']}" if capacity_plan.get("message") else ""))
         return self.status()
 
     def _validate_slots(self, instance_ids: list[str]) -> None:
