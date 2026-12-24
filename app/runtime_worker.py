@@ -4061,6 +4061,17 @@ class DirectADBExecutor:
         stop_event: threading.Event | None = None,
     ) -> dict:
         inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
+        # Direct nameplate: Snail/Peanut/Daisy sit on the nest; the drawer
+        # opener often is not OCR-visible, so routines did nothing at all
+        # (live 2026-12-24). Tap the exact OCR building label when seen
+        # outside the Commander avatar zone; transition-verified.
+        aliases0 = BUILDING_NAME_ALIASES.get(building, (building,))
+        direct = self._best_region(inspection, tuple(aliases0))
+        if direct is not None and not self._in_commander_avatar_zone(inspection, direct):
+            return self._tap_verified_region(
+                instance_id, routine_label, adb_path, adb_serial,
+                inspection, direct, taps, stop_event,
+            )
         inspection = self._open_building_drawer(
             instance_id, routine_label, adb_path, adb_serial,
             inspection, taps, stop_event,
@@ -8396,8 +8407,10 @@ class DirectADBExecutor:
             return self._execute_deep_tally_scan(instance_id, adb_path, adb_serial, stop_event)
         if routine_key in {"base_rewards", "quest_rewards", "rank_rewards", "alliance_tasks"}:
             return self._execute_ooda_goal(instance_id, routine_key, adb_path, adb_serial, stop_event)
-        if routine_key == "train_ants":
-            # Train Ants goes straight to the Soldier Habitats. Talent/gear
+        if routine_key in {"train_ants", "building_upgrading", "snail", "peanut", "daisy"}:
+            # These go straight to their building; Commander talent/gear
+            # prep taps the top-left portrait and loops Commander Info
+            # (Building Upgrade live loop 2026-12-24). to the Soldier Habitats. Talent/gear
             # auto-switch prep taps the top-left commander portrait and strands
             # the routine in Commander Info (Gear/Gene/Cell) — never do that here.
             talent_taps=[]; gear_taps=[]

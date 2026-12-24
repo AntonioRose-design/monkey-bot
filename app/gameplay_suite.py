@@ -1374,6 +1374,8 @@ def execute_snail(executor, instance, options, adb_path, adb_serial, stop_event,
     if claim is not None and not diamond_guard(_text(inspection)):
         inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, claim, taps, stop_event)
         completed.append("claim_reward")
+    if not completed:
+        raise RuntimeError("Snail menu exposed no configured care control or free reward; nothing was tapped.")
     return {
         "executor": "windows_adb_snail_foster_organ",
         "verified": True,
