@@ -818,11 +818,19 @@ class AutoHarvester:
         # produces an empty frame (common on stylized/low-contrast game labels).
         rapid_words = None
         try:
-            from .screen_inspector import rapidocr_words
-            rapid_words = rapidocr_words(image)
+            from .ocr_second_pass import rapidocr_words_compat, second_pass_rapidocr
+            rapid_words = rapidocr_words_compat(image)
+            if not rapid_words:
+                # P1 second pass: empty/failure must not suppress fallback.
+                # ROI upscale+contrast RapidOCR retry first; if still empty,
+                # fall through to Tesseract --psm 11 below.
+                retry = second_pass_rapidocr(image)
+                if retry:
+                    rapid_words = retry
         except Exception as exc:
             log.debug("RapidOCR failed; using Tesseract fallback: %s", str(exc)[:180])
-        if rapid_words is not None:
+            rapid_words = None
+        if rapid_words:
             grouped_rapid: dict[int, list[dict[str, Any]]] = {}
             for word in rapid_words:
                 grouped_rapid.setdefault(int(word["top"]) // 14, []).append(word)
@@ -840,10 +848,28 @@ class AutoHarvester:
                 seen.add(key)
                 detections.append({"label":label,"left":left,"top":top,
                     "width":right-left,"height":bottom-top,"confidence":round(confidence,1)})
+            # Bounded fuzzy candidates for near-miss labels: >=78 confidence,
+            # small edit distance, unique best, >=2 exact neighbour anchors
+            # nearby, never spend/blocked (see ocr_second_pass). Raw OCR text
+            # stays in rapid_words/full_text regardless.
+            from .ocr_second_pass import fuzzy_label_candidate
+            _exact_neighbours = [
+                w for w in rapid_words if canonical_button_label(w["text"])
+            ]
+            def _fuzzy_label(word):
+                if canonical_button_label(word["text"]):
+                    return None
+                hit = fuzzy_label_candidate(
+                    word["text"], set(CLICKABLE_LABELS.values()), word=word,
+                    image_size=image.size, confidence=word.get("confidence"),
+                    neighbour_anchors=[w for w in _exact_neighbours if w is not word],
+                    min_neighbours=2,
+                )
+                return hit["label"] if hit else None
             for group in grouped_rapid.values():
                 group.sort(key=lambda x:x["left"])
                 for word in group:
-                    add_rapid(canonical_button_label(word["text"]),[word])
+                    add_rapid(canonical_button_label(word["text"]) or _fuzzy_label(word),[word])
                 add_rapid(canonical_button_label(" ".join(x["text"] for x in group)),group)
             full_text=" ".join(x["text"] for x in rapid_words)
             return result(detections,full_text,"available",rapid_words)

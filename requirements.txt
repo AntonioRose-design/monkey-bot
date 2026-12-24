@@ -1,8 +1,29 @@
+# MonkeyBot runtime declarations. User installs do NOT float on these
+# ranges: install_windows.ps1 / install_linux.sh install the pinned
+# requirements-runtime.lock with --no-deps, constrained by
+# requirements.lock + constraints.txt. Bump a version here only together
+# with regenerating both locks (see docs/INSTALL.md).
 fastapi>=0.115,<1.0
 uvicorn[standard]>=0.30,<1.0
 Pillow>=10.0,<12.0
 psutil>=5.9,<8
 keyring>=25,<26
+# Single OpenCV build: headless only (provides the cv2 module).
+# rapidocr-onnxruntime declares a transitive opencv-python (GUI build);
+# the pinned --no-deps runtime lock deliberately omits it and
+# constraints.txt pins it to this same version for any non-lock install,
+# so the two builds can never drift apart (was headless 4.14 + GUI 5.1).
+# Do NOT blind-adopt OpenCV 5.x: test routine vision against it first.
 opencv-python-headless>=4.9,<5
 numpy>=1.26,<3
-rapidocr-onnxruntime>=1.3.24
+# Explicit pin (was transitive-only via RapidOCR). Bump deliberately
+# with the locks; 1.32.0 is the locked, current version.
+onnxruntime==1.32.0
+# RapidOCR migration is STAGED, not done: app/screen_inspector.py still
+# imports rapidocr_onnxruntime, so the compatible package stays pinned
+# exactly. The successor is rapidocr==3.10.1 (Apache-2.0, headless
+# OpenCV, no onnxruntime by default); adopt it only in the same change
+# that lands the code adapter (from rapidocr import RapidOCR) and
+# re-tests OCR models. Declaring rapidocr 3.10.1 before that adapter
+# exists would silently disable RapidOCR at runtime.
+rapidocr-onnxruntime==1.4.4
