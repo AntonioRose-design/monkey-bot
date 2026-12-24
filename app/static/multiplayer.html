@@ -31,17 +31,38 @@ main{max-width:1700px;margin:0 auto;padding:24px}.hero{display:grid;grid-templat
 .panel{overflow:hidden}.panel-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:15px 17px;border-bottom:1px solid rgba(148,163,184,.13)}.panel-head h3{font-size:14px;margin:0}.panel-head p{font-size:10px;color:var(--muted);margin:3px 0 0}.toolbar{padding:13px 16px;display:grid;grid-template-columns:minmax(190px,1fr) 190px 190px auto auto auto;gap:8px;border-bottom:1px solid rgba(148,163,184,.1)}.list{display:grid;gap:9px;padding:13px 16px}.instance{display:grid;grid-template-columns:minmax(180px,1fr) 150px auto;align-items:center;gap:15px;border:1px solid rgba(148,163,184,.13);border-radius:12px;background:rgba(9,12,22,.65);padding:12px 14px;min-width:0}.name{display:flex;align-items:center;gap:10px;min-width:0}.state{width:9px;height:9px;flex:none;border-radius:50%;background:#64748b}.state.running{background:var(--cyan);box-shadow:0 0 14px rgba(6,182,212,.7)}.name b{display:block;font-size:12px;overflow-wrap:anywhere}.name small{display:block;color:var(--muted);font-size:9px}.meta{font-size:10px;color:var(--muted)}.meta b{color:#dbeafe}.actions{display:flex;justify-content:flex-end;gap:6px;flex-wrap:wrap}.actions button{font-size:10px;padding:7px 9px}.fleet-controls{padding:12px 16px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;border-bottom:1px solid rgba(148,163,184,.1)}.fleet-controls button{font-size:10px;padding:8px 10px}.auto-manage{display:inline-flex;align-items:center;gap:7px;margin-left:auto;color:#c4b5fd;font-size:10px;font-weight:850}.auto-manage input{accent-color:var(--cyan);width:15px;height:15px}.sources-panel{margin-top:15px}.source-list{display:grid;gap:8px;padding:12px 16px}.source-row{display:grid;grid-template-columns:minmax(180px,1fr) minmax(130px,.7fr) minmax(180px,1fr);gap:12px;padding:10px 12px;background:rgba(9,12,22,.65);border:1px solid rgba(148,163,184,.13);border-radius:10px;font-size:10px;min-width:0}.source-row b{color:#dbeafe}.source-row small{color:var(--muted)}.empty{padding:35px 15px;text-align:center;color:var(--muted);font-size:12px}.notice{margin:12px 0 0;padding:10px 12px;border:1px solid rgba(6,182,212,.25);border-radius:10px;background:rgba(6,182,212,.07);color:#bae6fd;font-size:11px}.notice.error{border-color:rgba(251,113,133,.3);background:rgba(251,113,133,.08);color:#fecdd3}.footer{padding:12px 2px;color:#64748b;font-size:9px;text-align:right}
 @media(max-width:1000px){.hero{grid-template-columns:1fr}.toolbar{grid-template-columns:1fr 1fr 1fr}.instance{grid-template-columns:1fr auto}.meta{grid-column:1}.actions{grid-column:1/-1;justify-content:flex-start}.source-row{grid-template-columns:1fr 1fr}}
 @media(max-width:650px){.top{height:auto;min-height:68px;padding:12px 14px;align-items:flex-start}.top-actions .connection{display:none}.brand h1{font-size:15px}.top-actions button{padding:8px;font-size:10px}main{padding:13px}.hero-main{padding:19px}.hero-side{padding:15px}.kpis{gap:6px}.kpi{padding:9px}.kpi b{font-size:20px}.toolbar{grid-template-columns:1fr 1fr}.toolbar input{grid-column:1/-1}.instance{grid-template-columns:1fr}.meta{grid-column:auto}.actions{grid-column:auto}.auto-manage{margin-left:0}.source-row{grid-template-columns:1fr;gap:4px}}
-#quickActionsModal{position:fixed;inset:0;z-index:10000;display:none;place-items:start center;padding:9vh 14px;background:rgba(2,5,10,.8);backdrop-filter:blur(13px)}
+/* Quick Actions — Violet runtime · guests & ADB identity (never generic navy/gold). */
+.quick-actions-trigger{display:inline-flex;align-items:center;gap:7px;border:1px solid rgba(139,92,246,.4)!important;background:linear-gradient(135deg,color-mix(in srgb,#8b5cf6 18%,transparent),transparent 70%)!important;color:#f1eaff!important}
+#quickActionsModal{position:fixed;inset:0;z-index:20000;display:none;place-items:start center;padding:8vh 16px 24px;background:rgba(2,5,10,.76);backdrop-filter:blur(12px) saturate(1.15)}
 #quickActionsModal.is-open{display:grid}
-.quick-actions-panel{width:min(720px,100%);max-height:84vh;overflow:auto;border:1px solid rgba(245,197,66,.35);border-radius:18px;background:linear-gradient(150deg,#0f131c,#090b10);color:#f8fafc;box-shadow:0 30px 90px #000b}
-.quick-actions-header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 18px;border-bottom:1px solid rgba(148,163,184,.16)}
-.quick-actions-header strong{color:#f5c542;font:800 13px Inter,sans-serif;letter-spacing:.09em;text-transform:uppercase}
-.quick-actions-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;padding:14px}
-.quick-actions-grid button{display:grid;gap:4px;text-align:left;min-height:58px;background:#151b26;color:#f8fafc;border:1px solid rgba(245,197,66,.2)}
-.quick-actions-grid button:hover{border-color:#06b6d4}
-.quick-actions-grid small{color:#94a3b8;font:10px Inter,sans-serif}
-@media(max-width:600px){.quick-actions-grid{grid-template-columns:1fr}}
-
+.quick-actions-panel{width:min(720px,100%);max-height:84vh;overflow:auto;border:1px solid #8b5cf6;border-radius:22px;background:radial-gradient(560px 260px at 12% -10%,rgba(139,92,246,.32),transparent 62%),linear-gradient(165deg,#221343,#180d2e 58%,#0d0618);color:#f1eaff;box-shadow:0 32px 90px rgba(0,0,0,.62),0 0 30px color-mix(in srgb,#8b5cf6 40%,transparent);animation:qaRise .22s cubic-bezier(.22,.61,.21,1)}
+@keyframes qaRise{from{opacity:0;transform:translateY(14px) scale(.985)}}
+.quick-actions-header{display:flex;align-items:center;gap:14px;padding:17px 19px 13px;border-bottom:1px solid rgba(139,92,246,.4)}
+.quick-actions-header .qa-mark{width:44px;height:44px;flex:none;display:grid;place-items:center;border:1px solid #8b5cf6;border-radius:999px;background:rgba(0,0,0,.35);color:#c4b5fd;font-size:20px}
+.quick-actions-header>div{flex:1;min-width:0}
+.quick-actions-header small{display:block;color:#c4b5fd;font-size:9px;font-weight:900;letter-spacing:.2em;text-transform:uppercase}
+.quick-actions-header b,.quick-actions-header strong{display:block;font-size:20px;line-height:1.15;color:#f1eaff;letter-spacing:.01em;text-transform:none}
+.quick-actions-header p{margin:2px 0 0;color:#b3a3d9;font-size:12px}
+.quick-actions-search{display:flex;align-items:center;gap:10px;padding:12px 19px;border-bottom:1px solid rgba(139,92,246,.4);color:#c4b5fd}
+.quick-actions-search input{flex:1;min-width:0;border:0!important;outline:0!important;background:transparent!important;box-shadow:none!important;min-height:0!important;padding:2px 0!important;color:#f1eaff;font-size:15px;font-family:inherit}
+.quick-actions-search input::placeholder{color:#b3a3d9}
+.quick-actions-panel kbd{padding:3px 7px;border:1px solid rgba(139,92,246,.4);border-bottom-width:2px;border-radius:5px;color:#b3a3d9;font:700 9px ui-monospace,monospace}
+.quick-actions-section{display:flex;align-items:center;gap:9px;padding:14px 19px 4px;color:#c4b5fd;font-size:9px;font-weight:900;letter-spacing:.2em;text-transform:uppercase}
+.quick-actions-section::after{content:"";flex:1;height:1px;background:linear-gradient(90deg,rgba(139,92,246,.4),transparent)}
+.quick-actions-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;padding:8px 14px 6px}
+.quick-actions-grid button{display:flex;align-items:center;gap:11px;min-height:62px;padding:10px 12px;text-align:left;border:1px solid rgba(139,92,246,.4);border-radius:22px;background:rgba(34,19,67,.72);color:#f1eaff;cursor:pointer;transition:.16s ease}
+.quick-actions-grid button:hover,.quick-actions-grid button.is-active{border-color:#8b5cf6;background:linear-gradient(90deg,color-mix(in srgb,#8b5cf6 22%,transparent),transparent 80%);transform:translateX(3px)}
+.quick-actions-grid button[hidden]{display:none}
+.qa-icon{width:37px;height:37px;flex:none;display:grid;place-items:center;border:1px solid rgba(139,92,246,.4);border-radius:999px;background:rgba(0,0,0,.35);color:#c4b5fd;font-size:16px}
+.qa-copy{flex:1;min-width:0}
+.quick-actions-grid button b{font-size:13px}
+.quick-actions-grid button small{display:block;margin-top:2px;color:#b3a3d9;font-size:11px}
+.quick-actions-status{min-height:24px;padding:4px 19px 6px;color:#b3a3d9;font-size:11.5px}
+.quick-actions-empty{padding:22px;text-align:center;color:#b3a3d9}
+.quick-actions-foot{display:flex;flex-wrap:wrap;gap:8px 16px;padding:11px 19px 15px;border-top:1px solid rgba(139,92,246,.4);color:#b3a3d9;font-size:10.5px}
+.quick-actions-foot span{display:inline-flex;align-items:center;gap:5px}
+@media(max-width:680px){#quickActionsModal{place-items:end center;padding:0}.quick-actions-grid{grid-template-columns:1fr}.quick-actions-panel{max-height:92dvh;border-radius:22px 22px 0 0;border-bottom:0}.quick-actions-search input{font-size:16px}}
+@media(prefers-reduced-motion:reduce){.quick-actions-panel{animation:none}.quick-actions-grid button{transition:none}}
 .runtime-control-strip{display:flex;align-items:center;gap:7px;flex-wrap:wrap;padding:9px 24px;background:rgba(8,10,18,.94);border-bottom:1px solid rgba(6,182,212,.2)}
 .runtime-control-strip .runtime-kicker{margin-right:4px;color:#9aa4bd;font-size:9px;font-weight:900;letter-spacing:.15em}
 .runtime-control-strip button{font-size:10px;padding:8px 11px}
@@ -124,20 +145,24 @@ details.sources-panel summary::-webkit-details-marker{display:none}
  <button type="button" id="selfHealing">Self-Healing</button>
 </nav>
 <div id="quickActionsModal" aria-hidden="true"><section class="quick-actions-panel" role="dialog" aria-modal="true" aria-label="Quick actions" data-testid="quick-actions-dialog">
- <div class="quick-actions-header"><strong>Ant Legion Universe · Quick actions</strong><button id="closeQuickActions" type="button">Close ×</button></div>
+ <div class="quick-actions-header"><span class="qa-mark" aria-hidden="true">▣</span><div><small>Violet runtime · guests & ADB</small><b>Monkey MultiPlayer Quick Actions</b><p>Grouped instance commands · local command deck</p></div><button type="button" id="closeQuickActions" aria-label="Close Quick Actions">Close ×</button></div>
+ <div class="quick-actions-search"><span aria-hidden="true">⌕</span><input type="search" id="quickActionsSearch" placeholder="Search guests, emulator, universes…" aria-label="Search Quick Actions" autocomplete="off"/><kbd>ESC</kbd></div>
+ <div class="quick-actions-section">Engine commands</div>
  <div class="quick-actions-grid">
-  <button type="button" data-quick-action="start-all-farms"><b>Start All Farms</b><small>Start eligible managed guest and farm queues</small></button>
-  <button type="button" data-quick-action="stop-all-farms"><b>Stop All Farms</b><small>Stop managed guest/farm queues safely</small></button>
-  <button type="button" data-quick-action="open-multiplayer"><b>Open Monkey MultiPlayer</b><small>Already open — refresh this command deck</small></button>
-  <button type="button" data-quick-action="auto-setup-emulator"><b>1-Click Auto-Setup Monkey Emulator</b><small>Verified QEMU + Android setup</small></button>
-  <button type="button" data-quick-action="scan-pc-emulators"><b>Scan PC Emulators</b><small>Discover local LDPlayer and ADB hosts</small></button>
-  <button type="button" data-quick-action="sync-ant-legion-apk"><b>Sync Ant Legion APK</b><small>Extract and sync from local ADB source</small></button>
-  <button type="button" data-quick-action="open-whats-new"><b>Open What's New</b><small>Open MonkeyBot release notes</small></button>
-  <button type="button" data-quick-action="switch-accountmaster"><b>Switch Universe · AccountMaster</b><small>Open the Universe portal</small></button>
-  <button type="button" data-quick-action="switch-ant-meta"><b>Switch Universe · Ant META</b><small>Open the Ant META portal</small></button>
-  <button type="button" data-quick-action="switch-monkeybot"><b>Switch Universe · MonkeyBot</b><small>Open MonkeyBot Desktop</small></button>
-  <button type="button" data-quick-action="switch-monkey-emulator"><b>Switch Universe · Monkey Emulator</b><small>Open the emulator manager</small></button>
- </div><div id="quickActionsStatus" class="notice" role="status">Local commands are ready.</div>
+  <button type="button" data-quick-action="start-all-farms"><span class="qa-icon" aria-hidden="true">▶</span><span class="qa-copy"><b>Start All Farms</b><small>Start eligible managed guest and farm queues</small></span></button>
+  <button type="button" data-quick-action="stop-all-farms"><span class="qa-icon" aria-hidden="true">■</span><span class="qa-copy"><b>Stop All Farms</b><small>Stop managed guest/farm queues safely</small></span></button>
+  <button type="button" data-quick-action="open-multiplayer"><span class="qa-icon" aria-hidden="true">▦</span><span class="qa-copy"><b>Open Monkey MultiPlayer</b><small>Already open — refresh this command deck</small></span></button>
+  <button type="button" data-quick-action="auto-setup-emulator"><span class="qa-icon" aria-hidden="true">⬢</span><span class="qa-copy"><b>1-Click Auto-Setup Monkey Emulator</b><small>Verified QEMU + Android setup</small></span></button>
+  <button type="button" data-quick-action="scan-pc-emulators"><span class="qa-icon" aria-hidden="true">◎</span><span class="qa-copy"><b>Scan PC Emulators</b><small>Discover local LDPlayer and ADB hosts</small></span></button>
+  <button type="button" data-quick-action="sync-ant-legion-apk"><span class="qa-icon" aria-hidden="true">⇅</span><span class="qa-copy"><b>Sync Ant Legion APK</b><small>Extract and sync from local ADB source</small></span></button>
+  <button type="button" data-quick-action="open-whats-new"><span class="qa-icon" aria-hidden="true">✦</span><span class="qa-copy"><b>Open What's New</b><small>Open MonkeyBot release notes</small></span></button>
+  </div><div class="quick-actions-section">Universe Portal</div><div class="quick-actions-grid"><button type="button" data-quick-action="switch-accountmaster"><span class="qa-icon" aria-hidden="true">⬡</span><span class="qa-copy"><b>Switch Universe · AccountMaster</b><small>Open the Universe portal</small></span></button>
+  <button type="button" data-quick-action="switch-ant-meta"><span class="qa-icon" aria-hidden="true">♛</span><span class="qa-copy"><b>Switch Universe · Ant META</b><small>Open the Ant META portal</small></span></button>
+  <button type="button" data-quick-action="switch-monkeybot"><span class="qa-icon" aria-hidden="true">●</span><span class="qa-copy"><b>Switch Universe · MonkeyBot</b><small>Open MonkeyBot Desktop</small></span></button>
+  <button type="button" data-quick-action="switch-monkey-emulator"><span class="qa-icon" aria-hidden="true">▣</span><span class="qa-copy"><b>Switch Universe · Monkey Emulator</b><small>Open the emulator manager</small></span></button>
+ </div><div id="quickActionsStatus" class="quick-actions-status" role="status">Local commands are ready.</div>
+ <div class="quick-actions-empty" id="quickActionsEmpty" hidden>No command matches that search. Try “farm”, “emulator” or a universe name.</div>
+ <footer class="quick-actions-foot"><span><kbd>↑</kbd><kbd>↓</kbd> Move</span><span><kbd>↵</kbd> Run</span><span><kbd>Ctrl</kbd>+<kbd>K</kbd> Open</span><span><kbd>ESC</kbd> Close</span></footer>
 </section></div>
 <div id="setupLive" class="setup-live" aria-hidden="true" data-state="queued"><section class="setup-live-card" role="dialog" aria-modal="true" aria-labelledby="setupLiveTitle"><header class="setup-live-head"><div><small>LIVE HOST PROVISIONING · QEMU / ANDROID / ANT LEGION</small><h2 id="setupLiveTitle">Preparing MonkeyEmu-01</h2></div><button type="button" id="setupLiveClose" aria-label="Hide progress">×</button></header><div class="setup-live-body"><div class="setup-live-summary"><span id="setupLiveStage">Connecting to local setup worker…</span><b id="setupLivePercent">0%</b></div><div class="setup-live-track"><i id="setupLiveBar"></i></div><div class="setup-steps"><div class="setup-step" data-step="1"><b>1 / 4 · QEMU</b>Host tools and WHPX</div><div class="setup-step" data-step="2"><b>2 / 4 · Android-x86</b>Official Android disk image</div><div class="setup-step" data-step="3"><b>3 / 4 · Ant Legion</b>Extract, transfer, verify</div><div class="setup-step" data-step="4"><b>4 / 4 · Boot window</b>MonkeyEmu-01 · 540×960</div></div><div id="setupLiveConsole" class="setup-console" role="log" aria-live="polite">Waiting for provisioning logs…</div><div id="setupLiveError" class="setup-error" role="alert"></div></div><footer class="setup-live-foot"><button type="button" id="setupLiveDone" hidden>Close</button></footer></section></div>
 <div id="glassDialog" class="glass-dialog-overlay" aria-hidden="true">
@@ -615,7 +640,29 @@ $('refresh').addEventListener('click',()=>{if(token)action('Refreshing fleet',re
   try{await navigator.clipboard.writeText(JSON.stringify({version:6,failed_steps:lastRepairBundle},null,2));say('AI Repair Bundle copied to clipboard.')}
   catch(error){say('Clipboard unavailable: '+error.message,true)}
  });
- const showQuickActions=()=>{$('quickActionsModal').classList.add('is-open');$('quickActionsModal').setAttribute('aria-hidden','false')};
+ 
+/* Quick Actions search + keyboard (grouped commands, universe identity). */
+function qaVisibleActions(){return Array.from(document.querySelectorAll('#quickActionsModal .quick-actions-grid button:not([hidden])'))}
+function qaSetActive(index){const items=qaVisibleActions();if(!items.length)return;const next=((index%items.length)+items.length)%items.length;items.forEach((item,i)=>item.classList.toggle('is-active',i===next));items[next].scrollIntoView({block:'nearest'})}
+function qaFilterActions(){const input=document.getElementById('quickActionsSearch');const query=(input?.value||'').trim().toLowerCase();let shown=0;
+ document.querySelectorAll('#quickActionsModal .quick-actions-grid button').forEach(item=>{const match=!query||item.textContent.toLowerCase().includes(query);item.hidden=!match;if(match)shown++});
+ document.querySelectorAll('#quickActionsModal .quick-actions-grid').forEach(grid=>{grid.hidden=!grid.querySelector('button:not([hidden])')});
+ document.querySelectorAll('#quickActionsModal .quick-actions-section').forEach(section=>{const grid=section.nextElementSibling;section.hidden=Boolean(grid&&grid.hidden)});
+ const empty=document.getElementById('quickActionsEmpty');if(empty)empty.hidden=shown>0;qaSetActive(0)}
+function qaResetActions(){const input=document.getElementById('quickActionsSearch');if(input){input.value='';qaFilterActions();input.focus()}}
+document.getElementById('quickActionsSearch')?.addEventListener('input',qaFilterActions);
+document.getElementById('quickActionsModal')?.addEventListener('keydown',event=>{
+ const items=qaVisibleActions();if(!items.length)return;
+ const current=items.findIndex(item=>item.classList.contains('is-active'));
+ if(event.key==='ArrowDown'||event.key==='ArrowUp'){event.preventDefault();qaSetActive(current+(event.key==='ArrowDown'?1:-1))}
+ else if(event.key==='Home'){event.preventDefault();qaSetActive(0)}
+ else if(event.key==='End'){event.preventDefault();qaSetActive(items.length-1)}
+ else if(event.key==='PageDown'){event.preventDefault();qaSetActive(Math.min(items.length-1,current+5))}
+ else if(event.key==='PageUp'){event.preventDefault();qaSetActive(Math.max(0,current-5))}
+ else if(event.key==='Enter'&&document.activeElement?.id==='quickActionsSearch'){event.preventDefault();items[current<0?0:current]?.click()}
+});
+
+const showQuickActions=()=>{$('quickActionsModal').classList.add('is-open');$('quickActionsModal').setAttribute('aria-hidden','false');qaResetActions()};
  const hideQuickActions=()=>{$('quickActionsModal').classList.remove('is-open');$('quickActionsModal').setAttribute('aria-hidden','true')};
  $('quickActions').addEventListener('click',showQuickActions);
  $('closeQuickActions').addEventListener('click',hideQuickActions);

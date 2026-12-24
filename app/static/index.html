@@ -448,31 +448,38 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
 .monkeyemu-advanced-options>summary small{color:var(--muted);font-size:9px;font-weight:600;margin-left:auto}
 .monkeyemu-advanced-options[open]>.monkeyemu-input-grid{padding:0 12px 10px;margin:0}
 .monkeyemu-input-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:12px 0}.monkeyemu-input-grid label{display:grid;gap:5px;color:#b8c5d8;font-size:10px;font-weight:800}.monkeyemu-input-grid input{width:100%;min-width:0;box-sizing:border-box;padding:8px 9px;border:1px solid #39475c;border-radius:7px;background:#080d15;color:#eef4ff;font:11px ui-monospace,monospace}.monkeyemu-input-grid input[type=file]{font:10px ui-sans-serif,system-ui}.monkeyemu-input-grid input:focus{outline:1px solid #f5c542;border-color:#f5c542}@media(max-width:700px){.monkeyemu-input-grid{grid-template-columns:1fr}.monkeyemu-setup-actions button{flex:1 1 100%}}
-/* Quick Actions — shared Obsidian / Solar Gold command surface. */
-.quick-actions-trigger{display:inline-flex;align-items:center;gap:7px;border:1px solid rgba(245,197,66,.52)!important;background:linear-gradient(135deg,rgba(245,197,66,.15),rgba(6,182,212,.06))!important;color:#ffe59a!important}
-#quickActionsModal{position:fixed;inset:0;z-index:20000;display:none;place-items:start center;padding:10vh 16px 24px;background:rgba(2,5,10,.78);backdrop-filter:blur(13px)}
+/* Quick Actions — Amber fleet engine identity (never generic navy/gold). */
+.quick-actions-trigger{display:inline-flex;align-items:center;gap:7px;border:1px solid rgba(245,158,11,.35)!important;background:linear-gradient(135deg,color-mix(in srgb,#f59e0b 18%,transparent),transparent 70%)!important;color:#fbf3e2!important}
+#quickActionsModal{position:fixed;inset:0;z-index:20000;display:none;place-items:start center;padding:8vh 16px 24px;background:rgba(2,5,10,.76);backdrop-filter:blur(12px) saturate(1.15)}
 #quickActionsModal.is-open{display:grid}
-.quick-actions-panel{width:min(760px,100%);max-height:82vh;overflow:auto;border:1px solid rgba(245,197,66,.34);border-radius:18px;background:linear-gradient(150deg,#0f131c,#090b10);color:#f8fafc;box-shadow:0 32px 100px #000b}
-.quick-actions-header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:17px 20px;border-bottom:1px solid rgba(148,163,184,.16)}
-.quick-actions-header b{font:800 13px/1.4 'Plus Jakarta Sans',Inter,sans-serif;color:#f5c542;letter-spacing:.08em;text-transform:uppercase}
-.quick-actions-header small{display:block;color:#94a3b8;font:11px/1.4 Inter,sans-serif;text-transform:none;letter-spacing:0}
-.quick-actions-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;padding:15px}
-.remote-relay-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
-#remoteRelayModal .whats-new-dialog{width:min(720px,calc(100vw - 36px));min-width:0;overflow-x:hidden}
-.remote-relay-body{padding:14px 18px 4px;min-width:0}
-.remote-relay-grid label,.remote-relay-grid>div{min-width:0}
-.remote-relay-token-row{display:flex;gap:6px;margin-top:5px;min-width:0}
-.remote-relay-token-row input{flex:1 1 auto;min-width:0;width:auto}
-.remote-relay-token-row button{flex:0 0 auto}
-#remoteRelayBundle{width:100%;box-sizing:border-box;margin-top:6px;background:#080d15;border:1px solid #39475c;border-radius:8px;color:#eef4ff;font:10px/1.5 ui-monospace,monospace;padding:9px}
-@media(max-width:600px){.remote-relay-grid{grid-template-columns:minmax(0,1fr)}.remote-relay-body{padding:12px 12px 2px}}
-.quick-actions-grid button{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;min-height:64px;padding:11px 13px;text-align:left;border:1px solid rgba(148,163,184,.17);border-radius:11px;background:linear-gradient(135deg,#151b26,#0f131c);color:#f8fafc}
-.quick-actions-grid button:hover{border-color:rgba(245,197,66,.6);background:linear-gradient(135deg,rgba(245,197,66,.11),rgba(6,182,212,.06))}
-.quick-actions-grid button b{font:750 12px/1.4 'Plus Jakarta Sans',Inter,sans-serif}
-.quick-actions-grid button small{margin-top:3px;color:#94a3b8;font:10px/1.45 Inter,sans-serif}
-.quick-actions-status{min-height:35px;padding:0 17px 15px;color:#a5b4c6;font:11px/1.5 Inter,sans-serif}
-.quick-actions-section{padding:0 15px 7px;color:#f5c542;font:800 9px Inter,sans-serif;letter-spacing:.14em;text-transform:uppercase}
-@media(max-width:680px){#quickActionsModal{padding:4vh 9px}.quick-actions-grid{grid-template-columns:1fr}.quick-actions-panel{max-height:90vh}}
+.quick-actions-panel{width:min(720px,100%);max-height:84vh;overflow:auto;border:1px solid #f59e0b;border-radius:14px;background:radial-gradient(560px 240px at 88% -8%,rgba(245,158,11,.22),transparent 60%),linear-gradient(165deg,#2a2317,#1f1a12 58%,#14100a);color:#fbf3e2;box-shadow:0 32px 90px rgba(0,0,0,.62),0 0 30px color-mix(in srgb,#f59e0b 40%,transparent);animation:qaRise .22s cubic-bezier(.22,.61,.21,1)}
+@keyframes qaRise{from{opacity:0;transform:translateY(14px) scale(.985)}}
+.quick-actions-header{display:flex;align-items:center;gap:14px;padding:17px 19px 13px;border-bottom:1px solid rgba(245,158,11,.35)}
+.quick-actions-header .qa-mark{width:44px;height:44px;flex:none;display:grid;place-items:center;border:1px solid #f59e0b;border-radius:10px;background:rgba(0,0,0,.35);color:#fbbf24;font-size:20px}
+.quick-actions-header>div{flex:1;min-width:0}
+.quick-actions-header small{display:block;color:#fbbf24;font-size:9px;font-weight:900;letter-spacing:.2em;text-transform:uppercase}
+.quick-actions-header b,.quick-actions-header strong{display:block;font-size:20px;line-height:1.15;color:#fbf3e2;letter-spacing:.01em;text-transform:none}
+.quick-actions-header p{margin:2px 0 0;color:#c4b294;font-size:12px}
+.quick-actions-search{display:flex;align-items:center;gap:10px;padding:12px 19px;border-bottom:1px solid rgba(245,158,11,.35);color:#fbbf24}
+.quick-actions-search input{flex:1;min-width:0;border:0!important;outline:0!important;background:transparent!important;box-shadow:none!important;min-height:0!important;padding:2px 0!important;color:#fbf3e2;font-size:15px;font-family:inherit}
+.quick-actions-search input::placeholder{color:#c4b294}
+.quick-actions-panel kbd{padding:3px 7px;border:1px solid rgba(245,158,11,.35);border-bottom-width:2px;border-radius:5px;color:#c4b294;font:700 9px ui-monospace,monospace}
+.quick-actions-section{display:flex;align-items:center;gap:9px;padding:14px 19px 4px;color:#fbbf24;font-size:9px;font-weight:900;letter-spacing:.2em;text-transform:uppercase}
+.quick-actions-section::after{content:"";flex:1;height:1px;background:linear-gradient(90deg,rgba(245,158,11,.35),transparent)}
+.quick-actions-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;padding:8px 14px 6px}
+.quick-actions-grid button{display:flex;align-items:center;gap:11px;min-height:62px;padding:10px 12px;text-align:left;border:1px solid rgba(245,158,11,.35);border-radius:14px;background:rgba(42,35,23,.72);color:#fbf3e2;cursor:pointer;transition:.16s ease}
+.quick-actions-grid button:hover,.quick-actions-grid button.is-active{border-color:#f59e0b;background:linear-gradient(90deg,color-mix(in srgb,#f59e0b 22%,transparent),transparent 80%);transform:translateX(3px)}
+.quick-actions-grid button[hidden]{display:none}
+.qa-icon{width:37px;height:37px;flex:none;display:grid;place-items:center;border:1px solid rgba(245,158,11,.35);border-radius:10px;background:rgba(0,0,0,.35);color:#fbbf24;font-size:16px}
+.qa-copy{flex:1;min-width:0}
+.quick-actions-grid button b{font-size:13px}
+.quick-actions-grid button small{display:block;margin-top:2px;color:#c4b294;font-size:11px}
+.quick-actions-status{min-height:24px;padding:4px 19px 6px;color:#c4b294;font-size:11.5px}
+.quick-actions-empty{padding:22px;text-align:center;color:#c4b294}
+.quick-actions-foot{display:flex;flex-wrap:wrap;gap:8px 16px;padding:11px 19px 15px;border-top:1px solid rgba(245,158,11,.35);color:#c4b294;font-size:10.5px}
+.quick-actions-foot span{display:inline-flex;align-items:center;gap:5px}
+@media(max-width:680px){#quickActionsModal{place-items:end center;padding:0}.quick-actions-grid{grid-template-columns:1fr}.quick-actions-panel{max-height:92dvh;border-radius:22px 22px 0 0;border-bottom:0}.quick-actions-search input{font-size:16px}}
+@media(prefers-reduced-motion:reduce){.quick-actions-panel{animation:none}.quick-actions-grid button{transition:none}}
 .universe-orbitbar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 18px;background:linear-gradient(100deg,rgba(9,11,16,.98),rgba(15,19,28,.96));border-bottom:1px solid rgba(245,197,66,.24);box-shadow:0 8px 28px rgba(0,0,0,.22)}
 .universe-orbitnav{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .universe-orbitnav a{display:inline-flex;align-items:center;gap:6px;padding:7px 11px;border:1px solid rgba(148,163,184,.14);border-radius:999px;background:rgba(15,19,28,.88);color:#cbd5e1;text-decoration:none;font:700 10px Inter,sans-serif;letter-spacing:.04em}
@@ -639,25 +646,29 @@ body.simple-mode .routine-card{padding:10px 12px}
  <div class="universe-status-pills"><span class="connected">Connected · localhost:8000</span><span>44+ Routines</span><span>36 Buildings</span><span id="visionPill">Vision</span></div>
 </nav>
 <div id="quickActionsModal" aria-hidden="true"><section class="quick-actions-panel" role="dialog" aria-modal="true" aria-label="Quick actions" data-testid="quick-actions-dialog">
- <div class="quick-actions-header"><div><b>Ant Legion Universe · Quick actions</b><small>Local-first commands · verified MonkeyBot session</small></div><button type="button" id="closeQuickActions" aria-label="Close Quick Actions">Close ×</button></div>
+ <div class="quick-actions-header"><span class="qa-mark" aria-hidden="true">●</span><div><small>Amber fleet engine</small><b>MonkeyBot Quick Actions</b><p>Grouped local commands · verified MonkeyBot session</p></div><button type="button" id="closeQuickActions" aria-label="Close Quick Actions">Close ×</button></div>
+ <div class="quick-actions-search"><span aria-hidden="true">⌕</span><input type="search" id="quickActionsSearch" placeholder="Search farms, emulator, universes…" aria-label="Search Quick Actions" autocomplete="off"/><kbd>ESC</kbd></div>
+ <div class="quick-actions-section">Engine commands</div>
  <div class="quick-actions-grid">
-  <button type="button" data-quick-action="start-all-farms"><b>Start All Farms</b><small>Start eligible online managed farm queues</small></button>
-  <button type="button" data-quick-action="stop-all-farms"><b>Stop All Farms</b><small>Cancel managed farm queues and revoke task leases</small></button>
-  <button type="button" data-quick-action="open-multiplayer"><b>Open Monkey MultiPlayer</b><small>Launch the native local multi-instance deck</small></button>
-  <button type="button" data-quick-action="auto-setup-emulator"><b>1-Click Auto-Setup Monkey Emulator</b><small>Run verified QEMU + Android + Ant Legion setup</small></button>
-  <button type="button" data-quick-action="scan-pc-emulators"><b>Scan PC Emulators</b><small>Discover local LDPlayer, BlueStacks, MEmu and ADB hosts</small></button>
-  <button type="button" data-quick-action="sync-ant-legion-apk"><b>Sync Ant Legion APK</b><small>Extract from an authorized local ADB source</small></button>
-  <button type="button" data-companion-toggle aria-pressed="false"><b>Companion Pet: Off</b><small>Floating pet is off by default so it never covers the recorder or confidence panels</small></button>
-  <button type="button" data-quick-action="open-whats-new"><b>Open What's New</b><small>Review shipped desktop updates</small></button>
+  <button type="button" data-quick-action="start-all-farms"><span class="qa-icon" aria-hidden="true">▶</span><span class="qa-copy"><b>Start All Farms</b><small>Start eligible online managed farm queues</small></span></button>
+  <button type="button" data-quick-action="stop-all-farms"><span class="qa-icon" aria-hidden="true">■</span><span class="qa-copy"><b>Stop All Farms</b><small>Cancel managed farm queues and revoke task leases</small></span></button>
+  <button type="button" data-quick-action="open-multiplayer"><span class="qa-icon" aria-hidden="true">▦</span><span class="qa-copy"><b>Open Monkey MultiPlayer</b><small>Launch the native local multi-instance deck</small></span></button>
+  <button type="button" data-quick-action="auto-setup-emulator"><span class="qa-icon" aria-hidden="true">⬢</span><span class="qa-copy"><b>1-Click Auto-Setup Monkey Emulator</b><small>Run verified QEMU + Android + Ant Legion setup</small></span></button>
+  <button type="button" data-quick-action="scan-pc-emulators"><span class="qa-icon" aria-hidden="true">◎</span><span class="qa-copy"><b>Scan PC Emulators</b><small>Discover local LDPlayer, BlueStacks, MEmu and ADB hosts</small></span></button>
+  <button type="button" data-quick-action="sync-ant-legion-apk"><span class="qa-icon" aria-hidden="true">⇅</span><span class="qa-copy"><b>Sync Ant Legion APK</b><small>Extract from an authorized local ADB source</small></span></button>
+  <button type="button" data-companion-toggle aria-pressed="false"><span class="qa-icon" aria-hidden="true">✦</span><span class="qa-copy"><b>Companion Pet: Off</b><small>Floating pet is off by default so it never covers the recorder or confidence panels</small></span></button>
+  <button type="button" data-quick-action="open-whats-new"><span class="qa-icon" aria-hidden="true">✦</span><span class="qa-copy"><b>Open What's New</b><small>Review shipped desktop updates</small></span></button>
  </div>
- <div class="quick-actions-section">Switch Universe</div>
+ <div class="quick-actions-section">Universe Portal</div>
  <div class="quick-actions-grid">
-  <button type="button" data-quick-action="switch-accountmaster"><b>Switch Universe · AccountMaster</b><small>Registry and intelligence workspace</small></button>
-  <button type="button" data-quick-action="switch-ant-meta"><b>Switch Universe · Ant META</b><small>Learning, comics and arcade</small></button>
-  <button type="button" data-quick-action="switch-monkeybot"><b>Switch Universe · MonkeyBot</b><small>Local execution engine and <span class="vision-label">Vision</span></small></button>
-  <button type="button" data-quick-action="switch-monkey-emulator"><b>Switch Universe · Monkey Emulator</b><small>QEMU guests and ADB runtime</small></button>
+  <button type="button" data-quick-action="switch-accountmaster"><span class="qa-icon" aria-hidden="true">⬡</span><span class="qa-copy"><b>Switch Universe · AccountMaster</b><small>Registry and intelligence workspace</small></span></button>
+  <button type="button" data-quick-action="switch-ant-meta"><span class="qa-icon" aria-hidden="true">♛</span><span class="qa-copy"><b>Switch Universe · Ant META</b><small>Learning, comics and arcade</small></span></button>
+  <button type="button" data-quick-action="switch-monkeybot"><span class="qa-icon" aria-hidden="true">●</span><span class="qa-copy"><b>Switch Universe · MonkeyBot</b><small>Local execution engine and <span class="vision-label">Vision</span></small></span></button>
+  <button type="button" data-quick-action="switch-monkey-emulator"><span class="qa-icon" aria-hidden="true">▣</span><span class="qa-copy"><b>Switch Universe · Monkey Emulator</b><small>QEMU guests and ADB runtime</small></span></button>
  </div>
  <div id="quickActionsStatus" class="quick-actions-status" role="status">Ready. Quick Actions never starts or stops third-party emulator processes.</div>
+ <div class="quick-actions-empty" id="quickActionsEmpty" hidden>No command matches that search. Try “farm”, “emulator” or a universe name.</div>
+ <footer class="quick-actions-foot"><span><kbd>↑</kbd><kbd>↓</kbd> Move</span><span><kbd>↵</kbd> Run</span><span><kbd>Ctrl</kbd>+<kbd>K</kbd> Open</span><span><kbd>ESC</kbd> Close</span></footer>
 </section></div>
 <section id="loginGate" class="login-gate login-card" aria-labelledby="loginTitle">
  <div class="login-mark"><div class="brandmark">M</div><div><strong>MONKEYBOT BETA</strong><small>Solar Banana Gold • Deep Obsidian</small></div></div>
@@ -1164,9 +1175,31 @@ async function refreshMembershipBadge(){
   if(stateBox){stateBox.dataset.state='offline';stateBox.textContent='Membership status is offline: the local engine could not be reached, so your license state is unknown — this does not mean your license is invalid. Shield protection and beta access are unaffected.'}
  }
 }
+
+/* Quick Actions search + keyboard (grouped commands, universe identity). */
+function qaVisibleActions(){return Array.from(document.querySelectorAll('#quickActionsModal .quick-actions-grid button:not([hidden])'))}
+function qaSetActive(index){const items=qaVisibleActions();if(!items.length)return;const next=((index%items.length)+items.length)%items.length;items.forEach((item,i)=>item.classList.toggle('is-active',i===next));items[next].scrollIntoView({block:'nearest'})}
+function qaFilterActions(){const input=document.getElementById('quickActionsSearch');const query=(input?.value||'').trim().toLowerCase();let shown=0;
+ document.querySelectorAll('#quickActionsModal .quick-actions-grid button').forEach(item=>{const match=!query||item.textContent.toLowerCase().includes(query);item.hidden=!match;if(match)shown++});
+ document.querySelectorAll('#quickActionsModal .quick-actions-grid').forEach(grid=>{grid.hidden=!grid.querySelector('button:not([hidden])')});
+ document.querySelectorAll('#quickActionsModal .quick-actions-section').forEach(section=>{const grid=section.nextElementSibling;section.hidden=Boolean(grid&&grid.hidden)});
+ const empty=document.getElementById('quickActionsEmpty');if(empty)empty.hidden=shown>0;qaSetActive(0)}
+function qaResetActions(){const input=document.getElementById('quickActionsSearch');if(input){input.value='';qaFilterActions();input.focus()}}
+document.getElementById('quickActionsSearch')?.addEventListener('input',qaFilterActions);
+document.getElementById('quickActionsModal')?.addEventListener('keydown',event=>{
+ const items=qaVisibleActions();if(!items.length)return;
+ const current=items.findIndex(item=>item.classList.contains('is-active'));
+ if(event.key==='ArrowDown'||event.key==='ArrowUp'){event.preventDefault();qaSetActive(current+(event.key==='ArrowDown'?1:-1))}
+ else if(event.key==='Home'){event.preventDefault();qaSetActive(0)}
+ else if(event.key==='End'){event.preventDefault();qaSetActive(items.length-1)}
+ else if(event.key==='PageDown'){event.preventDefault();qaSetActive(Math.min(items.length-1,current+5))}
+ else if(event.key==='PageUp'){event.preventDefault();qaSetActive(Math.max(0,current-5))}
+ else if(event.key==='Enter'&&document.activeElement?.id==='quickActionsSearch'){event.preventDefault();items[current<0?0:current]?.click()}
+});
+
 function openQuickActions(){
  const modal=byId('quickActionsModal');modal.classList.add('is-open');modal.setAttribute('aria-hidden','false');
- byId('closeQuickActions').focus();
+ qaResetActions();
 }
 function closeQuickActions(){
  const modal=byId('quickActionsModal');modal.classList.remove('is-open');modal.setAttribute('aria-hidden','true');
