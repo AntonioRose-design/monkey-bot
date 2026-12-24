@@ -67,6 +67,27 @@ class MonkeyEmulatorProbeTests(unittest.TestCase):
         self.assertEqual(result["ant_legion_version"]["version_code"], 123)
         self.assertEqual(result["ant_legion_update_settings"]["auto_update_enabled"], True)
 
+    def test_idle_engine_bridge_is_ready_without_claiming_emulator_verified(self):
+        # Regression: browser_bridge_ready used to equal runtime_verified, so
+        # an online engine with no guest running read as "NOT VERIFIED" in
+        # AccountMaster. Bridge readiness and emulator verification are
+        # separate facts.
+        status_json = {"runtime_verified": False, "guest_boot_verified": False,
+                       "instance_controls_enabled": True, "instances": [
+                           {"id": "nest-01", "name": "Nest 01", "running": False,
+                            "boot_verified": False, "game_foreground_verified": False,
+                            "runtime_verified": False}]}
+        completed = subprocess.CompletedProcess([], 0, __import__("json").dumps(status_json), "")
+        def which(name):
+            return {"monkey-emu": "/opt/monkey-emu", "qemu-system-x86_64": "/usr/bin/qemu-system-x86_64", "qemu-img": "/usr/bin/qemu-img", "adb": "/usr/bin/adb"}.get(name)
+        with patch("app.emulator_scanner.WINDOWS_ONLY", False), patch("app.emulator_scanner.shutil.which", side_effect=which), patch("app.emulator_scanner.run_hidden", return_value=completed):
+            result = probe_monkey_emulator()
+        self.assertTrue(result["engine_online"])
+        self.assertTrue(result["browser_bridge_ready"])
+        self.assertEqual(result["browser_bridge_transport"], "Authenticated MonkeyBot Local Agent HTTP API")
+        self.assertFalse(result["runtime_verified"])
+        self.assertEqual(result["emulator_state"], "idle")
+
     def test_create_endpoint_validates_and_dispatches_to_local_cli(self):
         status = {"cli_path": "/opt/monkey-emu", "installation_detected": True,
                   "qemu_available": True, "qemu_img_available": True,

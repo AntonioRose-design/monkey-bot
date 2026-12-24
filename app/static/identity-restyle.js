@@ -73,8 +73,25 @@
       /* Top page / telemetry: gauge numerals, piston bars, honest chips. */
       "html." + t.scope + " .kpi,html." + t.scope + " .tp-kpi{background:#171208;border:1px solid " + t.line + ";border-radius:10px;box-shadow:inset 0 2px 6px rgba(0,0,0,.55)}",
       "html." + t.scope + " .kpi strong,html." + t.scope + " .tp-kpi-n,html." + t.scope + " .tp-big{color:" + t.accent + ";font-weight:900}",
-      "html." + t.scope + " .tp-bar{background:linear-gradient(90deg,#b45309," + t.accentHi + ")}",
-      "html." + t.scope + " .tp-track{background:#171208;box-shadow:inset 0 1px 4px rgba(0,0,0,.7)}",
+      /* Track is the dark groove; the FILL (i) carries the tone. Painting
+         the track amber made every bar look full regardless of %. */
+      "html." + t.scope + " .tp-bar{background:#171208;box-shadow:inset 0 1px 4px rgba(0,0,0,.7)}",
+      "html." + t.scope + " .tp-bar i{background:" + t.bad + "}",
+      "html." + t.scope + " .tp-bar i.tp-mid{background:linear-gradient(90deg,#b45309," + t.accentHi + ")}",
+      "html." + t.scope + " .tp-bar i.tp-good{background:" + t.good + "}",
+      /* Donut is SVG: stroke, not background. */
+      "html." + t.scope + " .tp-track{stroke:#2a2317}",
+      "html." + t.scope + " .tp-arc-good{stroke:" + t.good + "}html." + t.scope + " .tp-arc-mid{stroke:" + t.accent + "}html." + t.scope + " .tp-arc-low{stroke:" + t.bad + "}html." + t.scope + " .tp-arc-none{stroke:#2a2317}",
+      "html." + t.scope + " .tp-routine{border-bottom-color:rgba(212,169,78,.16)}",
+      "html." + t.scope + " .tp-kpi.tp-warn{border-color:rgba(245,158,11,.55);background:#241a08}",
+      /* Front-door surfaces the recolor missed: hard-coded cyan/navy in
+         the inline sheet survived and washed the identity out. */
+      "html." + t.scope + " .runtime-control-strip{background:linear-gradient(180deg,#211a10,#171208);border-bottom:1px solid " + t.line + "}",
+      "html." + t.scope + " .runtime-control-strip .runtime-kicker{color:" + t.muted + "}",
+      "html." + t.scope + " .runtime-control-strip .runtime-primary{border-color:rgba(245,158,11,.55);background:linear-gradient(110deg,rgba(245,158,11,.22),rgba(249,115,22,.14));color:" + t.text + "}",
+      "html." + t.scope + " .simple-kpi{background:#171208;border-color:" + t.line + "}",
+      "html." + t.scope + " #telemetryPanel>summary{color:" + t.text + "}",
+      "html." + t.scope + " .status-pill{border-color:" + t.line + ";background:#171208;color:" + t.text + "}",
       "html." + t.scope + " .tp-chip{border:1px solid " + t.line + ";background:" + t.surface2 + ";color:" + t.text + ";text-transform:uppercase;font-weight:850}",
       "html." + t.scope + " .tp-chip-ok{color:" + t.good + "}html." + t.scope + " .tp-chip-warn{color:" + t.accent + "}html." + t.scope + " .tp-chip-fail{color:" + t.bad + "}",
       "html." + t.scope + " .telemetry-panel{border-color:" + t.line + "}",

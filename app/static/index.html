@@ -6,7 +6,6 @@
 <meta name="theme-color" content="#07090e">
 <link rel="icon" type="image/png" href="/favicon.png">
 <title>MonkeyBot Desktop</title>
-<script src="/static/identity-restyle.js"></script>
 <style>
 /* Unified Universe design tokens and readable desktop typography. */
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap');
@@ -32,12 +31,12 @@ label{color:var(--muted)}
 .muted{color:var(--muted)}
 .gold{color:var(--gold)}
 .upper{font-size:9px;letter-spacing:.15em;text-transform:uppercase;font-weight:900;color:var(--gold)}
-.topbar{height:62px;padding:0 18px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #252d3a;background:rgba(10,13,19,.94);position:sticky;top:0;z-index:20;backdrop-filter:blur(14px)}
+.topbar{min-height:62px;padding:0 18px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #252d3a;background:rgba(10,13,19,.94);position:sticky;top:0;z-index:20;backdrop-filter:blur(14px)}
 .brand{display:flex;align-items:center;gap:11px;min-width:0}
 .brandmark{width:34px;height:34px;border:1px solid rgba(245,197,66,.5);background:linear-gradient(145deg,rgba(245,197,66,.18),rgba(245,197,66,.03));color:var(--gold);border-radius:10px;display:grid;place-items:center;font-size:18px;box-shadow:0 0 28px rgba(245,197,66,.08)}
 .brand h1{font-size:17px;line-height:1;margin:0;letter-spacing:.015em}
 .brand p{margin:4px 0 0;font-size:9px;color:var(--muted);letter-spacing:.11em;text-transform:uppercase}
-.top-actions{display:flex;align-items:center;gap:8px}
+.top-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end;min-width:0}
 .status-pill{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);border-radius:30px;padding:6px 10px;color:var(--muted);font-size:10px;font-weight:800}
 .status-dot{height:7px;width:7px;border-radius:50%;background:var(--gold);box-shadow:0 0 12px rgba(245,197,66,.7)}
 main{padding:13px;max-width:2100px;margin:0 auto}
@@ -543,12 +542,19 @@ body.simple-mode .routine-card{padding:10px 12px}
 .onboard-step h3{margin:4px 0;font-size:13px}
 .onboard-step p{color:var(--muted);font-size:11px;margin:4px 0 8px}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
-/* Top page (Antonio-approved preview): command deck stays on top, then
-   compact KPI cards + donut + per-routine bars + health chips. The full
-   table/health list/diagnostics live in collapsed Details below so raw
-   telemetry never takes over the front door. */
+/* Top page (Antonio-approved preview) is the EXPANDED view: compact KPI
+   cards + donut + per-routine bars + health chips, full table in nested
+   Details. It ships COLLAPSED to a one-line summary chip (#170 rule,
+   regressed by #180): expanded above the deck it pushed Fleet/Matrix/
+   Vision below the fold, which is not what the preview showed -- the
+   preview was a standalone page with the command deck strip on top.
+   Summary line stays visible so proof/health are never hidden. */
 #telemetryPanel{margin:0 0 10px}
-#telemetryPanel .panel-body{padding-top:11px}
+#telemetryPanel>summary{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:9px 12px;cursor:pointer;list-style:none;font-size:11px;font-weight:900;color:var(--text)}
+#telemetryPanel>summary::-webkit-details-marker{display:none}
+#telemetryPanel>summary:focus-visible{outline:2px solid var(--gold);outline-offset:-2px}
+#telemetryPanel .telemetry-toggle{margin-left:auto}
+#telemetryPanel .panel-body{border-top:1px solid rgba(150,163,184,.12);padding-top:11px}
 #telemetryTitle{font-size:15px;margin:2px 0 4px}
 #telemetryPanel h3{font-size:12px;margin:10px 0 2px}
 .tp-head{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
@@ -600,6 +606,10 @@ body.simple-mode .routine-card{padding:10px 12px}
 @media(max-width:640px){.tp-routine{grid-template-columns:1fr 64px}.tp-bar{grid-column:1/-1;order:3}.tp-donut{width:96px;height:96px}}
 @media(prefers-reduced-motion:reduce){#telemetryPanel *{transition:none!important;animation:none!important}}
 </style>
+<!-- Identity last in head: its injected sheet must follow the inline
+     sheet above or equal-specificity rules lose, and <title> must be
+     parsed before it runs. Still before <body>: no flash. -->
+<script src="/static/identity-restyle.js"></script>
 </head>
 <body>
 <div class="login-hero-media" aria-hidden="true"><img src="/static/login-hero.png?v=99" alt="" style="width:100%;height:100%;object-fit:contain;background:#07090e;image-rendering:auto;filter:none;"></div>
@@ -714,11 +724,11 @@ body.simple-mode .routine-card{padding:10px 12px}
   </div>
  </div>
 </section>
-<section id="telemetryPanel" class="panel" aria-label="Routine results and first-run health">
+<details id="telemetryPanel" class="panel" aria-label="Routine results and first-run health">
+ <summary><span>📊 Routine results &amp; health</span><span class="telemetry-summary-text" id="telemetrySummary">Checking…</span><span class="telemetry-toggle">Show results ▾</span></summary>
  <div class="panel-body">
   <div class="tp-head"><div><span class="upper">Proof, not promises</span>
-  <h2 id="telemetryTitle">Routine results &amp; first-run health</h2></div>
-  <span class="telemetry-summary-text" id="telemetrySummary">Checking…</span></div>
+  <h2 id="telemetryTitle">Routine results &amp; first-run health</h2></div></div>
   <div id="telemetryTopPage"><p class="tp-muted">Loading routine results…</p></div>
   <details id="telemetryDetails">
    <summary>Details — what went wrong, durations, diagnostics <span class="telemetry-toggle">Details ▾</span></summary>
@@ -738,7 +748,7 @@ body.simple-mode .routine-card{padding:10px 12px}
    <p class="small">MonkeyBot writes no log files. If something breaks, download diagnostics and share that file — tokens, keys and passwords are scrubbed before export.</p>
   </details>
  </div>
-</section>
+</details>
  <div class="deck">
   <section class="column left">
    <article class="panel">

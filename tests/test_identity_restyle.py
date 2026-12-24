@@ -135,11 +135,26 @@ class IdentityRestyleTests(unittest.TestCase):
         for page in (self.index, self.multi):
             self.assertEqual(page.count(tag), 1)
             self.assertLess(page.index(tag), page.index("</head>"))
-            # After </title>, so the title fallback is actually parsed;
-            # before the page <style>, so there is no flash of old theme
-            # (html.<scope> specificity beats the page :root/body rules).
-            self.assertLess(page.index("</title>"), page.index(tag))
-            self.assertLess(page.index(tag), page.index("<style>"))
+            # Last in head, after the inline sheet: the injected sheet is
+            # appended where the script runs, so running before <style>
+            # made equal-specificity identity rules lose to the page CSS,
+            # and <title> was not parsed yet for surface detection.
+            self.assertGreater(page.index(tag), page.index("</style>"))
+            self.assertGreater(page.index(tag), page.index("</title>"))
+
+    def test_bar_track_is_groove_fill_carries_tone(self):
+        css = self.out["mb"].lower()
+        # Regression: track painted amber = every bar looked full.
+        self.assertIn(".tp-bar{background:#171208", css)
+        self.assertIn(".tp-bar i.tp-good{background:#84cc16}", css)
+        self.assertIn(".tp-bar i.tp-mid{background:linear-gradient", css)
+        # Donut is SVG: identity must set stroke, not background.
+        self.assertIn(".tp-track{stroke:#2a2317}", css)
+        self.assertIn(".tp-arc-good{stroke:#84cc16}", css)
+        # Front-door hard-coded cyan/navy surfaces are remapped.
+        self.assertIn(".runtime-control-strip{", css)
+        self.assertIn(".runtime-primary{", css)
+        self.assertIn(".simple-kpi{", css)
 
     def test_pet_off_and_shield_never_gated_untouched(self):
         self.assertIn("Companion Pet: Off", self.index)

@@ -294,10 +294,12 @@ console.log('EARLY:' + p.telemetryRowsHtml([{routine_key:'base_rewards',
 
     def test_panel_wired_in_index(self):
         html = INDEX.read_text(encoding="utf-8")
-        # Approved top page: compact KPI/donut/bars/chips summary, with
-        # the full table + health list in Details collapsed by default
+        # Approved top page is the expanded view; it ships collapsed to a
+        # one-line summary chip so it never buries the deck (#170 rule).
+        # Full table + health list in nested Details, also collapsed
         # (see tests/test_top_page_telemetry.py for the full contract).
-        self.assertIn('<section id="telemetryPanel" class="panel"', html)
+        self.assertIn('<details id="telemetryPanel" class="panel"', html)
+        self.assertNotIn('<details id="telemetryPanel" class="panel" open', html)
         self.assertIn('<details id="telemetryDetails">', html)
         self.assertNotIn('<details id="telemetryDetails" open', html)
         self.assertIn('id="telemetryTopPage"', html)
