@@ -532,7 +532,7 @@ body.universe-embed{padding-top:0!important}
 /* Simple Mode + onboarding (product front door) */
 #simpleModePanel{display:none;margin:0 0 14px}
 body.simple-mode #simpleModePanel{display:block}
-body.simple-mode #buildHash,body.simple-mode #createLinuxShortcut,body.simple-mode #monkeyEmulatorDrawer,body.simple-mode #fleetCommandDrawer,body.simple-mode #farmLedgerDrawer,body.simple-mode .adb-connect-card,body.simple-mode .event-intelligence-card,body.simple-mode .intent-command-bar,body.simple-mode .intent-plan-preview,body.simple-mode .matrix-order-tools,body.simple-mode .routine-options,body.simple-mode .cooldown,body.simple-mode .drag-handle,body.simple-mode [data-record-routine],body.simple-mode [data-order-top],body.simple-mode [data-order-up],body.simple-mode [data-order-down],body.simple-mode .column.right>article:not(:first-child),body.simple-mode #visualRecorderControls,body.simple-mode .brain-meta-card,body.simple-mode .harvest-row,body.simple-mode .explore-status,body.simple-mode #cloneSettingsSelected{display:none!important}
+body.simple-mode #buildHash,body.simple-mode #createLinuxShortcut,body.simple-mode .runtime-control-strip,body.simple-mode #monkeyEmulatorDrawer,body.simple-mode #fleetCommandDrawer,body.simple-mode #farmLedgerDrawer,body.simple-mode .adb-connect-card,body.simple-mode .event-intelligence-card,body.simple-mode .intent-command-bar,body.simple-mode .intent-plan-preview,body.simple-mode .matrix-order-tools,body.simple-mode .routine-options,body.simple-mode .cooldown,body.simple-mode .drag-handle,body.simple-mode [data-record-routine],body.simple-mode [data-order-top],body.simple-mode [data-order-up],body.simple-mode [data-order-down],body.simple-mode .column.right>article:not(:first-child),body.simple-mode #visualRecorderControls,body.simple-mode .brain-meta-card,body.simple-mode .harvest-row,body.simple-mode .explore-status,body.simple-mode #cloneSettingsSelected{display:none!important}
 body.simple-mode .routine-card{padding:10px 12px}
 .simple-hero{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
 .simple-hero h2{margin:2px 0;font-size:22px}
@@ -616,7 +616,6 @@ body.simple-mode .routine-card{padding:10px 12px}
 @media(prefers-reduced-motion:reduce){#telemetryPanel *{transition:none!important;animation:none!important}}
 </style>
 <link rel="stylesheet" href="/static/mobile.css">
-<link rel="stylesheet" href="/static/t-hero.css">
 <!-- Identity last in head: its injected sheet must follow the inline
      sheet above or equal-specificity rules lose, and <title> must be
      parsed before it runs. Still before <body>: no flash. -->
@@ -637,6 +636,13 @@ body.simple-mode .routine-card{padding:10px 12px}
  </div>
  <div class="universe-status-pills"><span class="connected">Connected · localhost:8000</span><span>44+ Routines</span><span>36 Buildings</span><span id="visionPill">Vision</span></div>
 </nav>
+<section class="runtime-control-strip" aria-label="Ghost Runtime and host recovery controls">
+ <span class="runtime-kicker">Runtime command deck</span>
+ <button type="button" class="runtime-primary" id="ghostRuntimeButton">Ghost Runtime · 1-Click Auto-Setup</button>
+ <button type="button" id="launchNestButton">Launch Nest · MultiPlayer</button>
+ <button type="button" id="remoteRelayButton">Remote Relay</button>
+ <button type="button" id="selfHealingButton">Self-Healing</button>
+</section>
 <div id="quickActionsModal" aria-hidden="true"><section class="quick-actions-panel" role="dialog" aria-modal="true" aria-label="Quick actions" data-testid="quick-actions-dialog">
  <div class="quick-actions-header"><div><b>Ant Legion Universe · Quick actions</b><small>Local-first commands · verified MonkeyBot session</small></div><button type="button" id="closeQuickActions" aria-label="Close Quick Actions">Close ×</button></div>
  <div class="quick-actions-grid">
@@ -699,47 +705,7 @@ body.simple-mode .routine-card{padding:10px 12px}
  </section>
 </div>
 <main id="appShell" class="hidden">
-<section class="t-hero" aria-label="MonkeyBot runtime command deck">
- <div class="runtime-control-strip">
-  <span class="runtime-kicker">Runtime command deck</span>
-  <h2>Proof,<br>Not Promises.</h2>
-  <p>Launch a nest. Run the routines. Proof over promises.</p>
-  <div class="t-actions">
-   <button type="button" class="runtime-primary" id="ghostRuntimeButton">⚡ 1-Click Auto-Setup</button>
-   <button type="button" id="launchNestButton">Launch Nest · MultiPlayer</button>
-  </div>
-  <div class="t-secondary">
-   <button type="button" id="remoteRelayButton">Remote Relay</button>
-   <button type="button" id="selfHealingButton">Self-Healing</button>
-  </div>
- </div>
-</section>
 
-<details id="telemetryPanel" class="panel" open aria-label="Routine results and first-run health">
- <summary><span>📊 Routine results &amp; health</span><span class="telemetry-summary-text" id="telemetrySummary">Checking…</span><span class="telemetry-toggle" id="telemetryToggle">Hide results ▴</span></summary>
- <div class="panel-body">
-  <div class="tp-head"><div><span class="upper">Proof, not promises</span>
-  <h2 id="telemetryTitle">Routine results &amp; first-run health</h2></div></div>
-  <div id="telemetryTopPage"><p class="tp-muted">Loading routine results…</p></div>
-  <details id="telemetryDetails">
-   <summary>Details — what went wrong, durations, diagnostics <span class="telemetry-toggle">Details ▾</span></summary>
-   <p class="small">Measured from real runs on this PC: success rate, top failure codes, popups survived, and durations. Shield protection is never gated — it runs for everyone.</p>
-   <h3>First-run health</h3>
-   <ul id="firstRunHealthList"><li class="small">Health check has not run yet.</li></ul>
-   <div class="telemetry-scroll"><table class="telemetry-table">
-    <caption>Per-routine telemetry (success 7 days; failure codes and popups 30 days)</caption>
-    <thead><tr><th scope="col">Routine</th><th scope="col">Success</th><th scope="col">What went wrong</th><th scope="col">Popups</th><th scope="col">Duration</th><th scope="col">Last run</th></tr></thead>
-    <tbody id="telemetryRows"><tr><td colspan="6" class="small">Loading routine results…</td></tr></tbody>
-   </table></div>
-   <div class="telemetry-actions">
-    <button type="button" id="telemetryRefresh">Refresh results &amp; health</button>
-    <button type="button" class="primary" id="exportDiagnostics">Download diagnostics (secrets scrubbed)</button>
-    <span class="small" id="telemetryStatus" role="status" aria-live="polite"></span>
-   </div>
-   <p class="small">MonkeyBot writes no log files. If something breaks, download diagnostics and share that file — tokens, keys and passwords are scrubbed before export.</p>
-  </details>
- </div>
-</details>
 <section id="simpleModePanel" class="panel" aria-label="Simple Mode">
  <div class="panel-body">
   <div class="simple-hero"><div><span class="upper">MonkeyBot Simple Mode</span><h2 id="simpleHeadline">Ready when you are</h2><p class="small" id="simpleSubhead">Pick a nest, pick a preset, press Start. Diamond spending stays blocked.</p></div></div>
@@ -768,6 +734,31 @@ body.simple-mode .routine-card{padding:10px 12px}
   </div>
  </div>
 </section>
+<details id="telemetryPanel" class="panel" aria-label="Routine results and first-run health">
+ <summary><span>📊 Routine results &amp; health</span><span class="telemetry-summary-text" id="telemetrySummary">Checking…</span><span class="telemetry-toggle">Show results ▾</span></summary>
+ <div class="panel-body">
+  <div class="tp-head"><div><span class="upper">Proof, not promises</span>
+  <h2 id="telemetryTitle">Routine results &amp; first-run health</h2></div></div>
+  <div id="telemetryTopPage"><p class="tp-muted">Loading routine results…</p></div>
+  <details id="telemetryDetails">
+   <summary>Details — what went wrong, durations, diagnostics <span class="telemetry-toggle">Details ▾</span></summary>
+   <p class="small">Measured from real runs on this PC: success rate, top failure codes, popups survived, and durations. Shield protection is never gated — it runs for everyone.</p>
+   <h3>First-run health</h3>
+   <ul id="firstRunHealthList"><li class="small">Health check has not run yet.</li></ul>
+   <div class="telemetry-scroll"><table class="telemetry-table">
+    <caption>Per-routine telemetry (success 7 days; failure codes and popups 30 days)</caption>
+    <thead><tr><th scope="col">Routine</th><th scope="col">Success</th><th scope="col">What went wrong</th><th scope="col">Popups</th><th scope="col">Duration</th><th scope="col">Last run</th></tr></thead>
+    <tbody id="telemetryRows"><tr><td colspan="6" class="small">Loading routine results…</td></tr></tbody>
+   </table></div>
+   <div class="telemetry-actions">
+    <button type="button" id="telemetryRefresh">Refresh results &amp; health</button>
+    <button type="button" class="primary" id="exportDiagnostics">Download diagnostics (secrets scrubbed)</button>
+    <span class="small" id="telemetryStatus" role="status" aria-live="polite"></span>
+   </div>
+   <p class="small">MonkeyBot writes no log files. If something breaks, download diagnostics and share that file — tokens, keys and passwords are scrubbed before export.</p>
+  </details>
+ </div>
+</details>
  <div class="deck">
   <section class="column left">
    <article class="panel">
@@ -2199,7 +2190,8 @@ const optionLabels={
  regular_events_enabled:'Enable Regular Events tab',
  holiday_events_enabled:'Enable Holiday Events tab',
  upcoming_events_enabled:'Sweep Upcoming Events tab when red dot appears',
- collect_free_checkins_only:'Collect free daily check-ins only • LOCKED'
+ collect_free_checkins_only:'Collect free daily check-ins only • LOCKED',
+ claim_system_mail:'Claim System mail rewards',claim_alliance_mail:'Claim Alliance mail rewards',claim_battle_reports:'Claim Battle Report mail',claim_gold_only:'Gold Claim buttons only • LOCKED',return_to_nest:'Return to nest when done'
 };
 function optionControl(routine,key,value){
  if(routine.routine_key==='snail'&&['claim_available_only','avoid_premium_purchases'].includes(key))return '';

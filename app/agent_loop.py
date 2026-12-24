@@ -193,7 +193,12 @@ def rank_candidates(
             continue
         back = bool(BACK_RE.fullmatch(label.strip()))
         claim = bool(CLAIM_RE.search(evidence))
-        badge = item.get("source") in {"notification_badge", "spatial_landmark"}
+        # Red dots mark *something* nearby, not a claim button: tapping the
+        # badge corner looped Base Rewards through battle reports (bundle
+        # 2026-12-24). Badges are evidence, never tap targets.
+        if item.get("source") == "notification_badge":
+            continue
+        badge = item.get("source") == "spatial_landmark"
         matches = [signal for signal in targets if signal in evidence.casefold()]
         if back:
             continue
@@ -235,9 +240,7 @@ def run_ooda(
     evidence = str(observation.get("text") or "").casefold()
 
     def is_claimable(candidate: dict[str, Any]) -> bool:
-        return bool(CLAIM_RE.search(str(candidate.get("label") or ""))
-                    or candidate.get("source") in {
-                        "notification_badge", "spatial_landmark"})
+        return bool(CLAIM_RE.search(str(candidate.get("label") or "")))
 
     def goal_complete(current: dict[str, Any]) -> bool:
         state_now = classify_screen(current)
@@ -374,6 +377,7 @@ def run_ooda(
         else:
             observation = after  # refresh even when the frame did not change
 
-    final_state = classify_screen(observation)
-    success = goal_complete(observation)
-    return OODAResult(success, "step_limit_reached", limit, actions, observation)
+    # Exhausting the step budget is a failure even if we happen to be
+    # back on the nest: Base Rewards looped 12 badge taps and reported
+    # SUCCESS step_limit_reached in the 2026-12-24 bundle.
+    return OODAResult(False, "step_limit_reached", limit, actions, observation)
