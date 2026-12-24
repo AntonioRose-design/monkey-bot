@@ -905,6 +905,12 @@ class CharacterSwitcher:
         try:
             inspection = self._open_manage_characters(adb_path, adb_serial)
             chosen = None
+            active_identity = None
+            # Identity proof BEFORE any tap (live 2026-12-24 13:42: same
+            # character clicked repeatedly, game refreshed/relaunched).
+            # Scan until both target and the active-check identity are
+            # proven, or the sentinel ends the list. No tap, no emulator
+            # close, on unproven identity.
             for _ in range(160):
                 parsed = parse_character_cards(
                     self._ocr_data_from_inspection(inspection),
@@ -917,16 +923,28 @@ class CharacterSwitcher:
                     and card["character_name"] == target_name
                 ]
                 if len(matches) > 1:
-                    raise RuntimeError("Character switch stopped: the exact State and Character Name matched more than one card.")
-                if matches:
+                    raise RuntimeError("[character_identity_ambiguous] Character switch stopped: the exact State and Character Name matched more than one card.")
+                if matches and chosen is None:
                     chosen = matches[0]
+                for card in parsed["cards"]:
+                    if card.get("is_active"):
+                        identity = (card["game_state"], card["character_name"])
+                        if active_identity is not None and active_identity != identity:
+                            raise RuntimeError("[character_identity_ambiguous] More than one active character identity was proven; no tap issued.")
+                        active_identity = identity
+                if chosen is not None and active_identity is not None:
                     break
                 if parsed["has_new_character"]:
                     break
                 inspection = self._scroll_down(adb_path, adb_serial, inspection)
             if chosen is None:
-                raise RuntimeError("Character switch stopped: the exact (State, Character Name) card was not found.")
-            if chosen["is_active"]:
+                raise RuntimeError("[character_target_not_found] Character switch stopped: the exact (State, Character Name) card was not found.")
+            if active_identity is None:
+                raise RuntimeError(
+                    "[character_identity_unproven] Active character identity "
+                    "could not be proven from the roster active check; "
+                    "aborting without tapping any card or closing the emulator.")
+            if active_identity == (target_state, target_name) or chosen["is_active"]:
                 hud = self._return_to_hud(adb_path, adb_serial)
                 hud = self._wait_for_hud(instance_id, adb_path, adb_serial)
                 if not self._looks_like_hud(hud):
@@ -936,9 +954,27 @@ class CharacterSwitcher:
                         "proof": {"active_check": True, "hud_verified": True,
                                   "identity": [target_state, target_name]}}
 
-            # Capture again immediately before tapping: OCR must still show one
-            # exact state/name pair, and the tappable line must be the name itself.
-            fresh = self._capture(instance_id, adb_path, adb_serial)
+            # Identity proven and different from target. The identity scan
+            # may have scrolled past the target: reopen the roster and
+            # re-find it, then fresh-verify immediately before tapping.
+            inspection = self._open_manage_characters(adb_path, adb_serial)
+            fresh = None
+            for _ in range(160):
+                parsed = parse_character_cards(
+                    self._ocr_data_from_inspection(inspection),
+                    inspection["image"].width, inspection["image"].height,
+                    inspection["image"],
+                )
+                if any(card["game_state"] == target_state
+                       and card["character_name"] == target_name
+                       for card in parsed["cards"]):
+                    fresh = inspection
+                    break
+                if parsed["has_new_character"]:
+                    break
+                inspection = self._scroll_down(adb_path, adb_serial, inspection)
+            if fresh is None:
+                raise RuntimeError("[character_target_not_found] Target card was not re-found after identity proof; no tap issued.")
             fresh_parsed = parse_character_cards(
                 self._ocr_data_from_inspection(fresh), fresh["image"].width,
                 fresh["image"].height, fresh["image"],
@@ -949,7 +985,9 @@ class CharacterSwitcher:
                 and card["character_name"] == target_name
             ]
             if len(fresh_matches) != 1:
-                raise RuntimeError("Character switch stopped: fresh OCR did not uniquely re-verify the target card.")
+                raise RuntimeError("[character_identity_unproven] Character switch stopped: fresh OCR did not uniquely re-verify the target card.")
+            if fresh_matches[0].get("is_active"):
+                raise RuntimeError("[character_same_character_loop_guard] Target is already active on fresh OCR; refusing to tap the same character.")
             name_line = fresh_matches[0]["_name_region"]
             inspection = self._tap_line(adb_path, adb_serial, fresh, name_line, "Character card")
             dialog_text = inspection["text"]
@@ -992,6 +1030,8 @@ class CharacterSwitcher:
                 "game_state": target_state, "character_name": target_name,
                 "proof": {"active_check": True, "hud_verified": True,
                           "dialog_name_verified": True,
+                          "identity_before": list(active_identity),
+                          "identity_after": [target_state, target_name],
                           "identity": [target_state, target_name]},
             }
         finally:

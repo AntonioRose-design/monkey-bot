@@ -139,3 +139,15 @@ class MacroReplayGateTests(unittest.TestCase):
                                 destination_proven=True, spend=10)
         self.assertEqual(dirty["clean_streak"], 0)
         self.assertFalse(dirty["promoted"])
+
+
+class SwitchIdentityGuardTests(unittest.TestCase):
+    def test_identity_codes_present_in_switch_path(self):
+        import inspect
+        from app.character_switcher import CharacterSwitcher
+        source = inspect.getsource(CharacterSwitcher.switch_to)
+        for code in ("character_identity_unproven",
+                     "character_same_character_loop_guard",
+                     "identity_before", "identity_after"):
+            self.assertIn(code, source)
+        self.assertNotIn("quit", source.casefold())
