@@ -100,9 +100,15 @@ def normalize_engine_result(result: Any, image_size, source: str = "rapidocr") -
         return []
     rows: list[tuple[Any, Any, Any]] = []
     # RapidOCR 3.x: RapidOCROutput with .boxes / .txts / .scores.
-    boxes = getattr(result, "boxes", None)
-    txts = getattr(result, "txts", None)
-    if boxes is not None and txts is not None:
+    # An empty detection sets all three to None (verified against
+    # rapidocr 3.10.1 on a blank frame) -- that is [] words, not an
+    # iterable payload.
+    if hasattr(result, "boxes") and hasattr(result, "txts"):
+        raw_boxes = getattr(result, "boxes")
+        raw_txts = getattr(result, "txts")
+        # boxes is a numpy array when non-empty: no truthiness checks.
+        boxes = [] if raw_boxes is None else list(raw_boxes)
+        txts = [] if raw_txts is None else list(raw_txts)
         scores = getattr(result, "scores", None) or [None] * len(txts)
         rows = list(zip(boxes, txts, list(scores) + [None] * max(0, len(txts) - len(scores))))
     elif isinstance(result, dict) and ("txts" in result or "texts" in result):

@@ -44,7 +44,8 @@ Rules that keep the gates meaningful (detail in `docs/CI_GATES.md`):
   file, delete its line in the same PR. `E9` is never baselined.
 - **Dependencies:** edit `requirements*.txt`, then regenerate the lock and
   commit both:
-  `uv pip compile requirements-dev.txt --python-version 3.11 --universal --output-file requirements.lock`
+  `uv pip compile requirements-dev.txt --python-version 3.11 --universal --constraint constraints.txt --output-file requirements.lock`
+  (then regenerate `requirements-runtime.lock` per its header)
 - **Version strings** come from `app/version.py` only. Do not hardcode a
   version anywhere else (see `docs/RELEASING.md`).
 - Safety/shield features are never gated behind a license or payment state.

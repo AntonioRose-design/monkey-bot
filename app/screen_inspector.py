@@ -1,25 +1,20 @@
-"""Fast OCR adapter with a process-wide, thread-safe RapidOCR singleton."""
+"""Fast OCR adapter.
+
+The RapidOCR engine lives in app/ocr_second_pass.py (rapidocr 3.x
+first, legacy rapidocr_onnxruntime only as an if-present fallback);
+this module delegates to it so there is exactly one engine singleton
+and no direct legacy-package import left.
+"""
 from __future__ import annotations
 import threading
 import re
-from typing import Any
 from PIL import Image
-import numpy as np
-
-_lock = threading.RLock()
-_engine = None
-_engine_error = None
 
 def _get_rapid_ocr():
-    global _engine, _engine_error
-    with _lock:
-        if _engine is None and _engine_error is None:
-            try:
-                from rapidocr_onnxruntime import RapidOCR
-                _engine = RapidOCR()
-            except ImportError as exc:
-                _engine_error = exc
-        return _engine
+    """Back-compat shim: the shared engine, or None when unavailable."""
+    from .ocr_second_pass import _get_engine
+    engine, _source = _get_engine()
+    return engine
 
 def normalize_rapidocr_result(result, image_size):
     """Convert RapidOCR polygon tuples into the stable MonkeyBot OCR word schema."""
@@ -52,20 +47,20 @@ def warm_rapidocr() -> None:
     click does not pay model-load latency. Best-effort, idempotent."""
     def _load():
         try:
-            engine = _get_rapid_ocr()
-            if engine is not None:
-                engine(np.zeros((64, 64, 3), dtype=np.uint8))
+            from .ocr_second_pass import rapidocr_words_compat
+            rapidocr_words_compat(Image.new("RGB", (64, 64)))
         except Exception:
             pass
     threading.Thread(target=_load, name="monkey-ocr-warm", daemon=True).start()
 
 def rapidocr_words(image: Image.Image):
-    engine=_get_rapid_ocr()
-    if engine is None:
-        return None
-    array=np.asarray(image.convert("RGB"))
-    result,_=engine(array)
-    return normalize_rapidocr_result(result,image.size)
+    """OCR words via the ocr_second_pass compat adapter.
+
+    None = no engine available; [] = engine ran, found nothing. Word
+    dicts carry the stable schema plus raw_text/confidence_known/source.
+    """
+    from .ocr_second_pass import rapidocr_words_compat
+    return rapidocr_words_compat(image)
 
 _NEST_HUD_BOTTOM_LABELS = {"queen", "quests", "quest", "bag", "mail", "alliance"}
 

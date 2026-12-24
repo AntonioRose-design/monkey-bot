@@ -9,21 +9,21 @@ Pillow>=10.0,<12.0
 psutil>=5.9,<8
 keyring>=25,<26
 # Single OpenCV build: headless only (provides the cv2 module).
-# rapidocr-onnxruntime declares a transitive opencv-python (GUI build);
-# the pinned --no-deps runtime lock deliberately omits it and
-# constraints.txt pins it to this same version for any non-lock install,
-# so the two builds can never drift apart (was headless 4.14 + GUI 5.1).
-# Do NOT blind-adopt OpenCV 5.x: test routine vision against it first.
+# rapidocr 3.x also declares opencv-python-headless, so no GUI build is
+# pulled transitively any more (the old rapidocr-onnxruntime did, and it
+# floated to GUI 5.1 next to headless 4.14). constraints.txt still pins
+# the GUI build to this same version as a guard for any other resolver
+# path. Do NOT blind-adopt OpenCV 5.x: test routine vision first.
 opencv-python-headless>=4.9,<5
 numpy>=1.26,<3
-# Explicit pin (was transitive-only via RapidOCR). Bump deliberately
-# with the locks; 1.32.0 is the locked, current version.
+# Explicit pin: rapidocr 3.x does not declare onnxruntime (it is the
+# default engine backend, selected at runtime), so without this line a
+# fresh install would have no inference engine. Bump deliberately with
+# the locks; 1.32.0 is the locked, current version.
 onnxruntime==1.32.0
-# RapidOCR migration is STAGED, not done: app/screen_inspector.py still
-# imports rapidocr_onnxruntime, so the compatible package stays pinned
-# exactly. The successor is rapidocr==3.10.1 (Apache-2.0, headless
-# OpenCV, no onnxruntime by default); adopt it only in the same change
-# that lands the code adapter (from rapidocr import RapidOCR) and
-# re-tests OCR models. Declaring rapidocr 3.10.1 before that adapter
-# exists would silently disable RapidOCR at runtime.
-rapidocr-onnxruntime==1.4.4
+# RapidOCR 3.x (Apache-2.0), pinned exactly. app/ocr_second_pass.py is
+# the adapter (from rapidocr import RapidOCR; boxes/txts/scores) and
+# app/screen_inspector.py delegates to it; the legacy
+# rapidocr-onnxruntime 1.4.4 package is no longer installed (the
+# adapter only falls back to it if it happens to be present).
+rapidocr==3.10.1

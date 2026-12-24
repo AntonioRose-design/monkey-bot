@@ -29,9 +29,11 @@ uv pip compile requirements-dev.txt --python-version 3.11 --universal \
 Commit the regenerated lock with the requirements change. Review version
 bumps in the lock diff like code — that diff is the point.
 
-Known wart captured by the lock: `rapidocr-onnxruntime` pulls
-`opencv-python` 5.x alongside the pinned `opencv-python-headless` 4.x.
-Pre-existing; resolve when OCR dependencies are next touched.
+Resolved wart: `rapidocr-onnxruntime` used to pull `opencv-python`
+5.x alongside the pinned `opencv-python-headless` 4.x. The package
+swap to `rapidocr==3.10.1` (which declares the headless build itself)
+removed the GUI build from the closure; `constraints.txt` keeps it
+pinned to the headless version as a guard.
 
 ## Lint (Ruff)
 
