@@ -156,6 +156,10 @@ class RegistryTests(unittest.TestCase):
                         response = static_client.get(path)
                         self.assertEqual(response.status_code, 200)
                         self.assertIn("charset=utf-8", response.headers["content-type"].lower())
+                        # Revalidate after a pull: never pair fresh HTML
+                        # with stale cached identity/telemetry JS.
+                        self.assertEqual(
+                            response.headers.get("cache-control"), "no-cache")
                         self.assertIn("•", response.text)
                         self.assertNotIn("Â·", response.text)
 
