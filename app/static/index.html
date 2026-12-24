@@ -2,8 +2,17 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#07090e">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="MonkeyBot">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="format-detection" content="telephone=no">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/svg+xml" href="/static/monkeybot-icon.svg">
+<link rel="apple-touch-icon" href="/favicon.png">
+<script defer src="/static/pwa.js"></script>
 <link rel="icon" type="image/png" href="/favicon.png">
 <title>MonkeyBot Desktop</title>
 <style>
@@ -606,6 +615,7 @@ body.simple-mode .routine-card{padding:10px 12px}
 @media(max-width:640px){.tp-routine{grid-template-columns:1fr 64px}.tp-bar{grid-column:1/-1;order:3}.tp-donut{width:96px;height:96px}}
 @media(prefers-reduced-motion:reduce){#telemetryPanel *{transition:none!important;animation:none!important}}
 </style>
+<link rel="stylesheet" href="/static/mobile.css">
 <!-- Identity last in head: its injected sheet must follow the inline
      sheet above or equal-specificity rules lose, and <title> must be
      parsed before it runs. Still before <body>: no flash. -->
