@@ -128,6 +128,7 @@ class MonkeyBotBrowserTests(unittest.TestCase):
           fleetControls: getComputedStyle(document.querySelector('.fleet-controls')).display,
           toolbar: getComputedStyle(document.querySelector('.toolbar')).display
         })""")
+        # Violet runtime identity (approved redesign 2026-12-24).
         self.assertEqual(css["backgroundToken"], "#0d0618")
         self.assertEqual(css["panelToken"], "#0f131c")
         self.assertEqual(css["backgroundColor"], "rgb(13, 6, 24)")
