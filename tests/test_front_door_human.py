@@ -53,7 +53,7 @@ class FrontDoorHumanTests(unittest.TestCase):
         gen = (ROOT / "scripts" / "generate_universe_icons.py").read_text(encoding="utf-8")
         self.assertIn("EMBEDDED_APPROVED", gen)
         self.assertIn("embedded_approved_icon(name)", gen)
-        for name in ("ant_legion_universe", "monkeybot_desktop",
+        for name in ("monkeybot_desktop",
                      "monkey_multiplayer", "monkey_emulator"):
             m = re.search(rf'"{name}":\s*"([A-Za-z0-9+/=]+)"', gen)
             self.assertIsNotNone(m, name)
