@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Free Playwright screenshot-diff gate for MonkeyBot (no paid service).
 
-Serves app/static locally, screenshots the dashboard + MultiPlayer pages at
+Serves app/ locally (pages at /static/*.html, as the real server mounts them), screenshots the dashboard + MultiPlayer pages at
 desktop and phone sizes with animations frozen and external network blocked,
 then pixel-diffs against committed baselines in tests/visual-baselines/.
 
@@ -27,8 +27,8 @@ ROOT = Path(__file__).resolve().parents[1]
 BASELINES = ROOT / "tests" / "visual-baselines"
 ARTIFACTS = ROOT / "visual-artifacts"
 PAGES = [
-    ("monkeybot-dashboard", "app/static", "/index.html"),
-    ("monkeybot-multiplayer", "app/static", "/multiplayer.html"),
+    ("monkeybot-dashboard", "app", "/static/index.html"),
+    ("monkeybot-multiplayer", "app", "/static/multiplayer.html"),
 ]
 VIEWPORTS = [("desktop", 1280, 800), ("mobile", 390, 844)]
 MAX_DIFF_RATIO = 0.01
@@ -40,9 +40,11 @@ FREEZE_CSS = (
 
 
 def serve(directory: Path) -> tuple[http.server.ThreadingHTTPServer, int]:
-    handler = functools.partial(
-        http.server.SimpleHTTPRequestHandler, directory=str(directory)
-    )
+    class QuietHandler(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, *args):  # keep CI logs readable
+            pass
+
+    handler = functools.partial(QuietHandler, directory=str(directory))
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, server.server_address[1]
