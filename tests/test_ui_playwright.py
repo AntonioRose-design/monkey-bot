@@ -128,9 +128,9 @@ class MonkeyBotBrowserTests(unittest.TestCase):
           fleetControls: getComputedStyle(document.querySelector('.fleet-controls')).display,
           toolbar: getComputedStyle(document.querySelector('.toolbar')).display
         })""")
-        self.assertEqual(css["backgroundToken"], "#090b10")
+        self.assertEqual(css["backgroundToken"], "#0d0618")
         self.assertEqual(css["panelToken"], "#0f131c")
-        self.assertEqual(css["backgroundColor"], "rgb(9, 11, 16)")
+        self.assertEqual(css["backgroundColor"], "rgb(13, 6, 24)")
         self.assertIn("radial-gradient", css["backgroundImage"])
         self.assertIn("Inter", css["font"])
         self.assertEqual(css["kpis"], "grid")
