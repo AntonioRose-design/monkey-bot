@@ -1001,13 +1001,15 @@ def _run_native_manager_window(url: str = DEFAULT_MANAGER_URL, icon_variant: str
             except Exception:
                 return
         window.events.shown += apply_native_icon
-        webview.start(gui="edgechromium", debug=False)
+        from app.webview_storage import start_webview
+        start_webview(webview, "multiplayer", gui="edgechromium", debug=False)
         return 0
 
     try:
         from PyQt6.QtCore import QUrl
         from PyQt6.QtGui import QIcon
         from PyQt6.QtWidgets import QApplication, QMainWindow
+        from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile
         from PyQt6.QtWebEngineWidgets import QWebEngineView
     except ImportError as exc:
         raise RuntimeError("Install PyQt6-WebEngine with ./install_linux.sh to open the native MultiPlayer window.") from exc
@@ -1020,7 +1022,8 @@ def _run_native_manager_window(url: str = DEFAULT_MANAGER_URL, icon_variant: str
     if icon.is_file():
         app.setWindowIcon(QIcon(str(icon)))
         window.setWindowIcon(QIcon(str(icon)))
-    view = QWebEngineView(window)
+    from app.webview_storage import persistent_qt_view
+    view = persistent_qt_view(QWebEngineView, QWebEnginePage, QWebEngineProfile, 'multiplayer', window)
     view.setUrl(QUrl(url))
     window.setCentralWidget(view)
     # QMainWindow's normal platform flags retain native minimize/maximize/close.

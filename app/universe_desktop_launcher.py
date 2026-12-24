@@ -132,7 +132,8 @@ def _run_windows() -> int:
         threading.Thread(target=progress_worker, name="universe-startup", daemon=True).start()
     window.events.shown += on_shown
     try:
-        webview.start(gui='edgechromium', debug=False, http_server=False)
+        from .webview_storage import start_webview
+        start_webview(webview, 'universe', gui='edgechromium', debug=False, http_server=False)
     finally:
         _shutdown_engine()
     return 0
@@ -142,6 +143,7 @@ def _run_linux() -> int:
     try:
         from PyQt6.QtCore import QTimer, QUrl
         from PyQt6.QtWidgets import QApplication, QMainWindow
+        from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile
         from PyQt6.QtWebEngineWidgets import QWebEngineView
     except ImportError as exc:
         raise RuntimeError("Install PyQt6-WebEngine with ./install_linux.sh.") from exc
@@ -152,7 +154,8 @@ def _run_linux() -> int:
     if ICON_PNG.is_file():
         from PyQt6.QtGui import QIcon
         window.setWindowIcon(QIcon(str(ICON_PNG)))
-    view = QWebEngineView(window)
+    from .webview_storage import persistent_qt_view
+    view = persistent_qt_view(QWebEngineView, QWebEnginePage, QWebEngineProfile, 'universe', window)
     view.setHtml(SPLASH_HTML)
     window.setCentralWidget(view)
     window.show()

@@ -698,7 +698,8 @@ def run_desktop() -> int:
                     threading.Thread(target=_post_show_maintenance, name="monkeybot-desktop-maintenance", daemon=True).start()
                     _start_background_auto_update(root, window, "windows")
                 window.events.shown += _on_window_shown
-                webview.start(debug=False)
+                from app.webview_storage import start_webview
+                start_webview(webview, 'monkeybot', debug=False)
             except Exception:
                 logging.exception("pywebview failed; falling back to Edge/Chrome app mode.")
                 _launch_browser_fallback(app_url, root)
