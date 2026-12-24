@@ -14,7 +14,7 @@
   base_rewards:'Base Rewards',collect_resources:'Collect Resources',
   daily_quest:'Daily Quest',quest_rewards:'Quest Rewards',
   scan_characters:'Scan Characters',gather_resources:'Gather Resources',
-  train_ants:'Train Ants',shield:'Shield',alliance_tasks:'Alliance Tasks',
+  train_ants:'Train Ants',deep_tally_scan:'Deep Tally Scan',shield:'Shield',alliance_tasks:'Alliance Tasks',
   event_center_sweep:'Event Center Sweep'};
  const FAILURE_LABELS={unknown:'No clear reason recorded',
   routine_reported_failure:'Routine reported a failure',
@@ -140,6 +140,137 @@
     (c.action?' <em>'+esc(c.action)+'</em>':'')+'</li>';
   }).join('');
  }
+
+ /* --- Top page (approved preview): compact KPI cards, pure-SVG donut,
+    per-routine mini bars best-first, health chips. Presentation only:
+    same /api/telemetry/routines + /api/health/first-run payloads, and
+    the full table/health list/diagnostics stay in collapsed Details.
+    No raw snake_case keys/codes anywhere in this default view. --- */
+ function routineWindow(r){
+  const w=(r&&r.windows&&r.windows['7d'])||{};
+  const runs=Number(r&&r.runs_7d!==undefined?r.runs_7d:w.runs)||0;
+  const rate=(r&&r.success_rate_7d!==undefined?r.success_rate_7d:w.success_rate);
+  let successes=(w.successes!==undefined&&w.successes!==null)?Number(w.successes):null;
+  if(successes===null||!Number.isFinite(successes)){
+   successes=(runs&&rate!==null&&rate!==undefined&&Number.isFinite(Number(rate)))
+    ?Math.round(Number(rate)*runs):0;
+  }
+  return {runs:runs,successes:Math.max(0,Math.min(runs,successes)),
+   rate:(rate===null||rate===undefined||!Number.isFinite(Number(rate)))
+    ?null:Number(rate)};
+ }
+ function topPageStats(routines,health){
+  const rows=Array.isArray(routines)?routines:[];
+  let runs=0,successes=0;
+  rows.forEach(function(r){const w=routineWindow(r);runs+=w.runs;successes+=w.successes});
+  const checks=(health&&Array.isArray(health.checks))?health.checks:[];
+  const warns=checks.filter(function(c){return c.status==='warn'}).length;
+  const fails=checks.filter(function(c){return c.status==='fail'}).length;
+  return {routinesTracked:rows.length,runs7d:runs,successes7d:successes,
+   successPct:runs?Math.round(successes/runs*100):null,
+   healthWarnings:warns+fails,healthProblems:fails,checks:checks};
+ }
+ function fmtInt(n){return Number(n||0).toLocaleString('en-US')}
+ function kpiHtml(stats){
+  const warnCheck=stats.checks.find(function(c){return c.status!=='ok'});
+  const warnLabel=stats.healthWarnings
+   ?'Health '+(stats.healthProblems?'problem':'warning')+
+    (stats.healthWarnings===1&&warnCheck?' · '+chipLabel(warnCheck).split(' ')[0].toLowerCase():'s')
+   :'Health warnings';
+  const card=function(value,label,cls){
+   return '<div class="tp-kpi'+(cls?' '+cls:'')+'"><div class="tp-kpi-n">'+
+    esc(value)+'</div><div class="tp-kpi-l">'+esc(label)+'</div></div>';
+  };
+  return '<div class="tp-kpis">'+
+   card(fmtInt(stats.routinesTracked),'Routines tracked')+
+   card(fmtInt(stats.runs7d),'Runs · last 7 days')+
+   card(fmtInt(stats.successes7d),'Successful runs')+
+   card(stats.healthWarnings?stats.healthWarnings+' ⚠':'0',warnLabel,
+    stats.healthWarnings?'tp-warn':'')+'</div>';
+ }
+ function donutHtml(stats){
+  const pct=stats.successPct===null?0:stats.successPct;
+  const tone=!stats.runs7d?'tp-arc-none':pct>=80?'tp-arc-good':pct>0?'tp-arc-mid':'tp-arc-low';
+  const big=stats.successPct===null?'—':pct+'%';
+  const note=!stats.runs7d?'No runs recorded yet — run a preset once and proof appears here.'
+   :(stats.runs7d<50?'Too early to judge most routines — small sample.'
+    :'Measured from real runs on this PC.');
+  return '<div class="tp-donutwrap">'+
+   '<svg class="tp-donut" viewBox="0 0 100 100" role="img" aria-label="'+
+   esc(stats.successPct===null?'No success rate yet':pct+' percent success')+'">'+
+   '<circle class="tp-track" cx="50" cy="50" r="42" pathLength="100"/>'+
+   '<circle class="tp-arc '+tone+'" cx="50" cy="50" r="42" pathLength="100" '+
+   'stroke-dasharray="'+pct+' '+(100-pct)+'"/></svg>'+
+   '<div><div class="tp-big">'+esc(big)+'</div><div class="tp-muted">success · 7 days<br>'+
+   esc(fmtInt(stats.successes7d))+' of '+esc(fmtInt(stats.runs7d))+' runs finished<br><br>'+
+   esc(note)+'</div></div></div>';
+ }
+ function routineBarsHtml(routines){
+  const rows=(Array.isArray(routines)?routines:[]).map(function(r){
+   const w=routineWindow(r);
+   return {label:humanizeRoutine(r.routine_key),runs:w.runs,rate:w.rate};
+  }).sort(function(a,b){
+   const ra=a.rate===null?-1:a.rate,rb=b.rate===null?-1:b.rate;
+   return rb-ra||b.runs-a.runs||a.label.localeCompare(b.label);
+  });
+  if(!rows.length)return '<p class="tp-muted">No routine runs recorded yet.</p>';
+  return rows.map(function(r){
+   const pct=r.rate===null?null:Math.round(r.rate*100);
+   const width=pct===null||!r.runs?0:Math.max(pct,2);
+   const tone=pct===null?'':pct>=80?'tp-good':pct>0?'tp-mid':'tp-low';
+   return '<div class="tp-routine"><div>'+esc(r.label)+'</div>'+
+    '<div class="tp-bar" role="img" aria-label="'+esc(r.label)+' '+
+    esc(pct===null?'needs first runs':pct+' percent')+'"><i class="'+tone+
+    '" style="width:'+width+'%"></i></div>'+
+    '<div class="tp-pct">'+esc(pct===null?'—':pct+'%')+'<small>'+
+    esc(fmtInt(r.runs))+(r.runs===1?' run':' runs')+'</small></div></div>';
+  }).join('');
+ }
+ function chipLabel(check){
+  const detail=String((check&&check.detail)||'');
+  if(check.id==='database')return 'Database';
+  if(check.id==='adb')return 'ADB';
+  if(check.id==='ocr')return check.status==='ok'?'OCR ready':'OCR';
+  if(check.id==='emulator'){
+   const m=detail.match(/(\d+)\s+of\s+(\d+)/);
+   return m?'Emulator '+m[1]+'/'+m[2]:'Emulator';
+  }
+  if(check.id==='ram'){
+   const nums=detail.match(/[\d,]+(?=\s*MB)/g)||[];
+   if(nums.length>=2)return 'Memory '+fmtInt(nums[0].replaceAll(',',''))+
+    ' / '+fmtInt(nums[1].replaceAll(',',''))+' MB';
+   if(nums.length===1)return 'Memory '+fmtInt(nums[0].replaceAll(',',''))+' MB';
+   return 'Memory';
+  }
+  return titleCase(check.id||check.label||'Check');
+ }
+ function healthChipsHtml(health){
+  const checks=(health&&Array.isArray(health.checks))?health.checks:[];
+  if(!checks.length)return '<span class="tp-chip">Health check has not run yet</span>';
+  const icon={ok:'✓',warn:'⚠',fail:'⛔'};
+  return checks.map(function(c){
+   const title=[c.detail,c.action].filter(Boolean).join(' ');
+   return '<span class="tp-chip tp-chip-'+esc(c.status||'warn')+'" title="'+
+    esc(title)+'">'+esc(icon[c.status]||'•')+' '+esc(chipLabel(c))+'</span>';
+  }).join('');
+ }
+ function healthGuidanceHtml(health){
+  const checks=(health&&Array.isArray(health.checks))?health.checks:[];
+  const bad=checks.filter(function(c){return c.status!=='ok'&&c.action});
+  if(!bad.length)return '';
+  return '<p class="tp-note">⚠ '+bad.map(function(c){
+   return esc(c.action)}).join(' ')+
+   ' Shield protection is never gated.</p>';
+ }
+ function topPageHtml(routines,health){
+  const stats=topPageStats(routines,health);
+  return kpiHtml(stats)+'<div class="tp-grid">'+
+   '<section class="tp-card"><div class="tp-eyebrow">Proof, not promises</div>'+
+   donutHtml(stats)+'<div class="tp-health">'+healthChipsHtml(health)+'</div>'+
+   healthGuidanceHtml(health)+'</section>'+
+   '<section class="tp-card"><div class="tp-eyebrow">Per-routine results · 7 days</div>'+
+   routineBarsHtml(routines)+'</section></div>';
+ }
  function errorHtml(message){
   return '<tr><td colspan="6" class="small" role="alert">Could not load '+
    'telemetry: '+esc(message||'unknown error')+
@@ -175,6 +306,14 @@
     summary.textContent=results[0].status==='fulfilled'||results[1].status==='fulfilled'
      ?summaryText(routines,results[1].status==='fulfilled'?results[1].value:null)
      :'Could not load — open Details to retry';
+   }
+   const topPage=byId('telemetryTopPage');
+   if(topPage){
+    const routines=results[0].status==='fulfilled'
+     ?(Array.isArray(results[0].value)?results[0].value:(results[0].value.routines||[])):[];
+    topPage.innerHTML=(results[0].status==='fulfilled'||results[1].status==='fulfilled')
+     ?topPageHtml(routines,results[1].status==='fulfilled'?results[1].value:null)
+     :'<p class="tp-muted" role="alert">Could not load results — your routines are unaffected. Open Details to retry.</p>';
    }
    if(status)status.textContent='Updated '+new Date().toLocaleTimeString();
   }finally{busy=false}
@@ -222,7 +361,10 @@
   humanizeRoutine:humanizeRoutine,humanizeFailure:humanizeFailure,
   humanizeOutcome:humanizeOutcome,summaryText:summaryText,
   telemetryRowsHtml:telemetryRowsHtml,healthRowsHtml:healthRowsHtml,
-  errorHtml:errorHtml,refresh:refresh,exportDiagnostics:exportDiagnostics};
+  errorHtml:errorHtml,topPageStats:topPageStats,kpiHtml:kpiHtml,
+  donutHtml:donutHtml,routineBarsHtml:routineBarsHtml,chipLabel:chipLabel,
+  healthChipsHtml:healthChipsHtml,healthGuidanceHtml:healthGuidanceHtml,
+  topPageHtml:topPageHtml,refresh:refresh,exportDiagnostics:exportDiagnostics};
  if(typeof window!=='undefined')window.__monkeybotTelemetryPanel=api;
  if(typeof module!=='undefined'&&module.exports)module.exports=api;
 })();

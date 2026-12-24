@@ -342,7 +342,7 @@ def auto_provision_all(*, finalize: bool = False, progress_callback=None) -> dic
     instances = runtime.list_instances()
     instance = next((item for item in instances if item.get("name") == "MonkeyEmu-01"), None)
     if instance is None:
-        instance = runtime.create("MonkeyEmu-01", 5555, 5901, "auto")
+        instance = runtime.create("MonkeyEmu-01", None, 5901, "auto")
     instance_id = str(instance.get("id") or "")
     if not instance_id:
         raise RuntimeError("Could not create or locate MonkeyEmu-01.")

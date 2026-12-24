@@ -68,13 +68,17 @@ class MonkeyEmulatorProbeTests(unittest.TestCase):
         self.assertEqual(result["ant_legion_update_settings"]["auto_update_enabled"], True)
 
     def test_create_endpoint_validates_and_dispatches_to_local_cli(self):
-        status = {"cli_path": "/opt/monkey-emu", "installation_detected": True}
-        completed = subprocess.CompletedProcess([], 0, '{"id":"nest-01","name":"Nest 01"}', "")
-        with patch("app.main.probe_monkey_emulator", return_value=status), patch("app.main.run_hidden", return_value=completed) as run:
+        status = {"cli_path": "/opt/monkey-emu", "installation_detected": True,
+                  "qemu_available": True, "qemu_img_available": True,
+                  "base_image_verified": True, "instances": []}
+        completed = subprocess.CompletedProcess([], 0, '{"id":"nest-01","name":"Nest 01","adb_port":16555}', "")
+        with patch("app.main.probe_monkey_emulator", return_value=status), patch("app.main.run_hidden", return_value=completed) as run, patch("app.main._fleet_reserved_ports", return_value=set()), patch("app.main._port_listening", return_value=False):
             response = monkey_emulator_create({"name": "Nest 01", "adb_port": 5555, "display": "gtk", "vnc_port": 5901})
         self.assertTrue(response["success"])
         self.assertEqual(response["result"]["id"], "nest-01")
-        self.assertEqual(run.call_args.args[0], ["/opt/monkey-emu", "create", "Nest 01", "--adb-port", "5555", "--display", "gtk", "--vnc-port", "5901"])
+        # Legacy 5555 request is remapped out of the LDPlayer range.
+        self.assertEqual(response["adb_port"], 16555)
+        self.assertEqual(run.call_args.args[0], ["/opt/monkey-emu", "create", "Nest 01", "--adb-port", "16555", "--display", "gtk", "--vnc-port", "5901"])
 
     def test_start_endpoint_passes_boot_timeout_and_returns_readiness(self):
         status = {"cli_path": "/opt/monkey-emu"}

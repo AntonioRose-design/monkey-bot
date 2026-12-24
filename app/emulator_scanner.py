@@ -1101,7 +1101,13 @@ def probe_monkey_emulator() -> dict[str, Any]:
                     # The authenticated local-agent API serving this probe is the browser bridge.
                     "browser_bridge_ready": runtime_verified,
                     "browser_bridge_transport": "Authenticated MonkeyBot Local Agent HTTP API" if runtime_verified else None,
-                    "instances": instances, "base_image_verified": bool(engine.get("base_image_verified")),
+                    "instances": instances,
+                    "counts": {"total": len(instances),
+                               "running": len(running_instances),
+                               "stopped": len(instances) - len(running_instances),
+                               "boot_verified": sum(1 for row in instances if row.get("running") and row.get("boot_verified")),
+                               "active": len(verified_instances)},
+                    "base_image_verified": bool(engine.get("base_image_verified")),
                     "ant_legion_installed": bool(engine.get("ant_legion_installed") or any(row.get("ant_legion_installed") for row in instances)),
                     "ant_legion_version": engine.get("ant_legion_version") if isinstance(engine.get("ant_legion_version"), dict) else {},
                     "ant_legion_update_settings": engine.get("ant_legion_update_settings") if isinstance(engine.get("ant_legion_update_settings"), dict) else {},
@@ -1151,6 +1157,8 @@ def probe_monkey_emulator() -> dict[str, Any]:
         "runtime_status": "Ghost Runtime (QEMU + WHPX/KVM)" if available else "Not detected",
         "runtime_verified": False, "instance_controls_enabled": False,
         "browser_bridge_ready": False, "instances": [],
+        "counts": {"total": 0, "running": 0, "stopped": 0, "boot_verified": 0, "active": 0},
+        "base_image_verified": False,
         "message": "The bundled Monkey Emulator engine is ready. Install QEMU and provide a verified Android base image to enable host controls; guest/game verification remains fail-closed."
     }
 

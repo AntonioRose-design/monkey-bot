@@ -21,8 +21,9 @@ class VersionSingleSourceTests(unittest.TestCase):
     def test_ui_reads_version_not_hardcoded(self):
         self.assertIn('id="visionPill"', INDEX)
         self.assertIn("build.vision_label", INDEX)
-        self.assertIn("id=\"visionTag\"", MULTI)
-        self.assertIn("api/desktop/build", MULTI)
+        # MultiPlayer carries no version stamp user-facing (Antonio, 2026-12-24).
+        self.assertNotIn('id="visionTag"', MULTI)
+        self.assertNotIn("Vision", MULTI)
         # Commit hash is tooltip detail, never the headline.
         self.assertNotIn("'COMMIT '+", INDEX)
         self.assertIn("byId('buildHash').title='Build '", INDEX)
@@ -32,7 +33,9 @@ class MultiPlayerCalmTests(unittest.TestCase):
     def test_no_repeated_shouting_status(self):
         self.assertNotIn("READ-ONLY HOST", MULTI)
         self.assertNotIn("BOT IDLE", MULTI)
-        self.assertIn("View only", MULTI)
+        # Every launchable instance gets Start/Open; "View only" is gone.
+        self.assertNotIn("View only", MULTI)
+        self.assertIn("Start / Open", MULTI)
         self.assertIn('class="chip', MULTI)
 
     def test_ids_are_tooltip_only(self):
@@ -52,6 +55,22 @@ class RelayAndLanguageTests(unittest.TestCase):
         self.assertIn("works fully without it", INDEX)
         self.assertIn("Remote Relay setup:", MULTI)
         self.assertNotIn("'Incomplete'", MULTI)
+
+    def test_relay_one_button_and_modal_not_clipped(self):
+        # One-button flow: generate everything, paste relay address, Connect.
+        for marker in ("generateRemoteSetup", "copyRemoteBundle",
+                       "disconnectRemoteRelay", "/api/remote/provision",
+                       "/api/remote/connect", "No hosted relay exists yet",
+                       "pollRemoteRelayStatus"):
+            self.assertIn(marker, INDEX)
+        self.assertIn('id="saveTestRemoteRelay">Connect</button>', INDEX)
+        # Clipping regression: dialog bounded to viewport, body padded,
+        # grid tracks cannot force min-content overflow.
+        self.assertIn("width:min(720px,calc(100vw - 36px))", INDEX)
+        self.assertIn(".remote-relay-body{padding:14px 18px", INDEX)
+        self.assertIn("grid-template-columns:minmax(0,1fr) minmax(0,1fr)", INDEX)
+        # MultiPlayer "Connected now" is the outbound agent, not relay-side hosts.
+        self.assertIn("['Connected now',!!status.agent_connected]", MULTI)
 
     def test_plain_language_disk_and_no_beardai(self):
         self.assertIn("Import / Fetch Android Disk Image", INDEX)
