@@ -20,10 +20,14 @@ def _nest_ready(machine, text, regions):
         if y < .88: continue
         label=re.sub(r"[^a-z]","",str(region.get("label") or "").casefold())
         if label in {"queen","quests","quest","alliance","mail","bag"}: bottom.add(label)
-    # Nest HUD itself shows Commander/Power, so vetoing them made Mail
-    # return unverifiable (bundle 2026-12-24). Bottom anchors decide;
-    # only true overlay surfaces veto.
-    return len(bottom)>=2 and not re.search(r"resource and speed|gift center|system\s+alliance\s+reports",text,re.I)
+    # Nest HUD shows Commander *with* Power, so vetoing both made Mail
+    # return unverifiable (bundle 2026-12-24). A bare Commander header
+    # is the Commander profile overlay and still vetoes, as do the
+    # profile-only tabs and other true overlay surfaces.
+    if len(bottom)<2: return False
+    if re.search(r"resource and speed|gift center|system\s+alliance\s+reports",text,re.I): return False
+    if re.search(r"commander",text,re.I) and not re.search(r"power",text,re.I): return False
+    return not re.search(r"\b(gear|gene|cell|talent)\b",text,re.I)
 
 def gold_claims(machine, max_claims=12):
     from ..template_matcher import button_is_gold_active
