@@ -3144,6 +3144,20 @@ class DirectADBExecutor:
         if stop_event is not None and stop_event.is_set():
             raise RuntimeError("Direct execution stopped by operator.")
         region_label = str(region.get("label") or "")
+        # destination_proof tap filter: badges and Train Now / diamond-
+        # instant buttons are never tap targets; the commander-avatar
+        # corner is refused when normalized coordinates are known,
+        # except for routines that deliberately open Commander Info.
+        # Shield targets always pass -- shielding is never gated.
+        from .destination_proof import filter_tap_targets as _filter_taps
+        _allow_commander = any(
+            token in routine_label.casefold()
+            for token in ("commander", "talent", "profile", "gear"))
+        if not _filter_taps([region], allow_commander=_allow_commander):
+            raise RuntimeError(
+                f"destination_proof refused tap target {region_label!r} "
+                f"for {routine_label}: badge / Train Now / commander "
+                "corner is never a tap target; no action was tapped.")
         verified_owned_shield_use = (
             routine_label == "Shield"
             and region_label.strip().casefold() == "use"
@@ -3682,6 +3696,23 @@ class DirectADBExecutor:
         from .vision_verifier import classify_screen_state
         return classify_screen_state(inspection)
 
+    def _teach_advisory_query(self, label: str, ocr_labels=None) -> dict:
+        """Advisory Teach Mode query for the navigation path.
+
+        Never tap authority: candidates only hint where a control was
+        taught; callers must corroborate on the current frame (OCR /
+        template) before any tap and verify the transition after.
+        Spend-like labels are filtered inside the consumer.
+        """
+        try:
+            from .ui_brain import brain
+
+            return brain.teach_anchors(
+                str(label or ""), ocr_labels=list(ocr_labels or []))
+        except Exception:
+            return {"label": str(label or ""), "candidates": [],
+                    "advisory_only": True, "tap_authority": False}
+
     def navigate_to_screen(
         self, instance_id: str, routine_label: str, adb_path: str, adb_serial: str,
         destination: str, taps: list[dict], stop_event: threading.Event | None = None,
@@ -3743,9 +3774,24 @@ class DirectADBExecutor:
                         f"found {len(candidates)} verified candidates."
                     )
             if region is None:
+                hint = ""
+                ocr_labels = [str(r.get("label") or r.get("text") or "")
+                              for r in inspection.get("regions") or []
+                              if isinstance(r, dict)]
+                for label in labels:
+                    advisory = self._teach_advisory_query(label, ocr_labels)
+                    candidates = advisory.get("candidates") or []
+                    if candidates and not advisory.get("tap_authority"):
+                        cand = candidates[0]
+                        hint = (f" Teach advisory (no tap authority): "
+                                f"{cand.get('label')!r} was taught at "
+                                f"x_pct={cand.get('x_pct')}, "
+                                f"y_pct={cand.get('y_pct')}; corroborate it "
+                                "on the current frame before any tap.")
+                        break
                 raise RuntimeError(
                     f"Could not visually locate a safe navigation control for {state} -> {target}; "
-                    "no blind coordinate tap was attempted."
+                    "no blind coordinate tap was attempted." + hint
                 )
             before = inspection.get("fingerprint")
             inspection = self._tap_verified_region(
@@ -8130,6 +8176,7 @@ class DirectADBExecutor:
         result = run_ooda(
             goal_for(routine_key), observe=observe, act=act, scroll=scroll, back=back,
             stop_requested=lambda: bool(stop_event is not None and stop_event.is_set()),
+            teach_query=self._teach_advisory_query,
         )
         if result.success:
             record_execution_log(
@@ -8147,6 +8194,8 @@ class DirectADBExecutor:
             "verified": bool(result.success),
             "success": bool(result.success),
             "reason": result.reason,
+            "destination_proof": result.destination_proof,
+            "teach_advisory": result.teach_advisory,
             "steps": result.steps,
             "tap_count": len(taps),
             "taps": taps,

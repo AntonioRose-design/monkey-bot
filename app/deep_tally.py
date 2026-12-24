@@ -295,14 +295,23 @@ class DeepTallyStateMachine:
         self.sleep(0.35)
         speed = self._observe()
         speed_text = self._text(speed)
-        if not self._tally(speed) or not re.search(r"speed|generic|building|research|training|heal", speed_text, re.I):
+        from .destination_proof import prove_deep_scan_speed
+
+        speed_proof = prove_deep_scan_speed(speed)
+        if not self._tally(speed) or not speed_proof["proven"]:
             # One fresh capture: OCR often drops the tab row on the first
-            # frame after the tap (bundle 2026-12-24). Still fail closed.
+            # frame after the tap (bundle 2026-12-24). Still fail closed:
+            # the word "Speed" as a title alone proves nothing -- the
+            # gold/selected Speed tab or >=2 parsed speed rows must show.
             self.sleep(0.45)
             speed = self._observe()
             speed_text = self._text(speed)
-        if not self._tally(speed) or not re.search(r"speed|generic|building|research|training|heal", speed_text, re.I):
-            raise RuntimeError("Speed ↑ tab transition was not verified; scan stopped without guessing.")
+            speed_proof = prove_deep_scan_speed(speed)
+        if not self._tally(speed) or not speed_proof["proven"]:
+            raise RuntimeError(
+                "Speed ↑ tab transition was not verified "
+                f"(destination_proof:{speed_proof['code']}); "
+                "scan stopped without guessing.")
 
         # Close tally, verify we are back on Bag (or already on the nest),
         # then close Bag; Entrance guard before every top-right tap.
@@ -321,4 +330,8 @@ class DeepTallyStateMachine:
         if not self._nest_hud(returned):
             raise RuntimeError("Deep Tally Scan could not verify return to nest_hud after closing Tally and Bag.")
         return {"verified": True, "returned_to_nest": True,
+                "destination_proof": {"routine": "deep_scan", "success": True,
+                                      "status": "SUCCESS",
+                                      "code": speed_proof["code"],
+                                      "deep_scan": speed_proof},
                 **parse_deep_tally(resource_text, speed_text)}
