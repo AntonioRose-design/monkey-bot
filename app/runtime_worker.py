@@ -487,6 +487,32 @@ def shield_timer_seconds(screen_text: str) -> int | None:
     return None
 
 
+def already_done_noop_result(routine_key: str, scene: str, options: dict) -> dict | None:
+    """Verified no-op for claim-available-only routines with nothing to claim.
+
+    Collect Resources is catalogued claim_available_only: on a verified
+    nest HUD with no Free/Claim control, the work is already done (or
+    nothing has accumulated), so succeed with zero taps instead of
+    failing, retrying, and cooling down as if the routine broke.  Any
+    other scene/routine/option keeps the fail-closed path.
+    """
+    if routine_key != "collect_resources":
+        return None
+    if (options or {}).get("claim_available_only") is not True:
+        return None
+    if str(scene or "") not in {"nest_overview", "left_drawer_open"}:
+        return None
+    return {
+        "executor": "windows_adb",
+        "verified": True,
+        "success": True,
+        "already_done": True,
+        "reason": "already_done_no_claimable",
+        "tap_count": 0,
+        "taps": [],
+    }
+
+
 def routine_action_plan(routine_key: str, options: dict, screen_text: str = "") -> list[tuple[str, ...]] | None:
     # Stateful navigation routines use their dedicated OCR-first executors below.
     if routine_key in {"arena", "daily_quest", "beast_den"}:
@@ -4332,7 +4358,12 @@ class DirectADBExecutor:
         )
         return {
             "executor": "windows_adb_daily_quest",
-            "verified": True,
+            # Success requires the verified nest return; a stranded
+            # quest menu is reported, not counted as a clean pass.
+            "verified": bool(returned_to_nest),
+            "success": bool(returned_to_nest),
+            "reason": (None if returned_to_nest else
+                       "daily_quest_return_to_nest_unverified"),
             "already_done": already_done,
             "returned_to_nest": returned_to_nest,
             "visited_tasks": visited,
@@ -6154,14 +6185,29 @@ class DirectADBExecutor:
                         instance_id, routine, adb_path, adb_serial,
                         inspection, tab_region, taps, stop_event,
                     )
+        # Exit the Event Center cleanly: ending stranded in this menu
+        # makes the next Daily Farm routine's preflight traceback
+        # (and possibly fail) instead of running.
+        for _ in range(3):
+            if _is_nest_hud_scene(_inspection_scene(inspection)):
+                break
+            inspection = self._tap_back_once(
+                instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event,
+            ) or inspection
+        if not _is_nest_hud_scene(_inspection_scene(inspection)):
+            raise RuntimeError(
+                "Event Center sweep finished, but the return to the main "
+                "nest HUD was not verified.")
         record_execution_log(
             instance_id, routine, "SUCCESS",
             f"Rotating Event Center pass: {len(inspected_tabs)} tab(s), "
-            f"{len(visited_events)} event module(s), {claims} red-dot claim(s).",
+            f"{len(visited_events)} event module(s), {claims} red-dot claim(s). "
+            "Returned to the nest HUD.",
         )
         return {
             "executor": "windows_adb_event_center_rotating_suite",
             "verified": True,
+            "returned_to_nest": True,
             "tabs_inspected": inspected_tabs,
             "events_visited": visited_events,
             "event_results": results,
@@ -6726,6 +6772,10 @@ class DirectADBExecutor:
                 instance_id, CATALOG.get(routine_key, CATALOG["talents"])[0], "WARN",
                 f"Talent auto-switch skipped; continuing {routine_key} routine without changing presets: {message[:300]}",
             )
+            # Prep taps the commander portrait; a failure inside
+            # Commander Info must not strand the routine there (gear
+            # prep already exits; talent prep did not).
+            self._exit_commander_info(instance_id, adb_path, adb_serial, stop_event)
             return []
 
     def _prepare_task_commander_gear(
@@ -6772,8 +6822,14 @@ class DirectADBExecutor:
                 self._tap_verified_region(instance_id, "Commander Info", adb_path, adb_serial,
                                           inspection, back, [], stop_event)
             else:
-                image = inspection["image"]
-                self._tap(adb_path, adb_serial, round(image.width*0.045), round(image.height*0.03))
+                # No located Back control: Android Back keyevent, never
+                # a blind fixed-coordinate tap.
+                from .adb_transport import run_adb_command
+                serial = (str(adb_serial).strip()
+                          if isinstance(adb_serial, str)
+                          else f"127.0.0.1:{int(adb_serial)}")
+                run_adb_command(adb_path, serial,
+                                ["shell", "input", "keyevent", "4"], timeout=8)
         except Exception:
             pass
 
@@ -7991,6 +8047,22 @@ class DirectADBExecutor:
             )
 
         def back(current, candidate):
+            if str(candidate.get("label") or "") == "Android Back":
+                # Stranded sub-menu with no OCR Back/Close: keyevent
+                # recovery (same as popup interrupter / traceback),
+                # never a guessed coordinate tap.
+                from .adb_transport import run_adb_command
+                serial = (str(adb_serial).strip()
+                          if isinstance(adb_serial, str)
+                          else f"127.0.0.1:{int(adb_serial)}")
+                outcome = run_adb_command(
+                    adb_path, serial,
+                    ["shell", "input", "keyevent", "4"], timeout=8)
+                if getattr(outcome, "returncode", 1):
+                    raise RuntimeError("Android Back keyevent failed.")
+                taps.append({"label": "Android Back", "ooda_recovery": True})
+                return self._capture_inspection(
+                    instance_id, adb_path, adb_serial)
             return self._tap_verified_region(
                 instance_id, routine_label, adb_path, adb_serial,
                 current, candidate, taps, stop_event,
@@ -8488,6 +8560,15 @@ class DirectADBExecutor:
             # differs from the known path. Stop instead of tapping a guessed UI.
             region = self._best_region(inspection, step_candidates)
             if region is None:
+                if step_index == 0 and not taps:
+                    noop = already_done_noop_result(
+                        routine_key, _inspection_scene(inspection), options)
+                    if noop is not None:
+                        record_execution_log(
+                            instance_id, CATALOG[routine_key][0], "SUCCESS",
+                            "Nothing claimable on the verified nest HUD; "
+                            "already done / verified no-op, zero taps.")
+                        return noop
                 raise RuntimeError(
                     f"Could not verify step {step_index + 1}/{len(plan)} ({' / '.join(step_candidates)}) "
                     "with live OCR/template confidence."

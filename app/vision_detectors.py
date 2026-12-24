@@ -585,7 +585,19 @@ def detect_close_x(image: Image.Image) -> list[dict[str, Any]]:
                     offsets = (-radius, -radius // 2, 0, radius // 2, radius)
                     diag_a = sum(pixels[cx + off, cy + off] >= 185 for off in offsets)
                     diag_b = sum(pixels[cx + off, cy - off] >= 185 for off in offsets)
-                    if diag_a >= 4 and diag_b >= 4:
+                    if diag_a < 4 or diag_b < 4:
+                        continue
+                    # Contrast: a real bright X sits on a darker/coloured
+                    # button, so the cardinal points between the strokes
+                    # are materially darker than the glyph.  Without this,
+                    # any bright panel/sky matched everywhere (12 false
+                    # cues on a white frame) and traceback tapped cues[0],
+                    # an arbitrary panel point.
+                    cardinal = (
+                        pixels[cx - radius, cy], pixels[cx + radius, cy],
+                        pixels[cx, cy - radius], pixels[cx, cy + radius],
+                    )
+                    if sum(value <= 205 for value in cardinal) >= 3:
                         match_radius = radius
                         break
                 if match_radius is None:
