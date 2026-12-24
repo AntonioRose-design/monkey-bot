@@ -1,0 +1,52 @@
+name: Visual diff (Playwright, free)
+
+# Screenshot-diff gate: no paid service. Public repo = free Actions minutes.
+# Path-filtered so it only runs when UI surfaces change.
+on:
+  pull_request:
+    paths:
+      - 'app/static/**'
+      - 'scripts/visual_diff.py'
+      - 'tests/visual-baselines/**'
+      - '.github/workflows/visual-diff.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'app/static/**'
+      - 'scripts/visual_diff.py'
+      - 'tests/visual-baselines/**'
+      - '.github/workflows/visual-diff.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: visual-diff-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  visual-diff:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install Playwright + Pillow (free, pinned ranges match requirements-dev.txt)
+        run: pip install 'playwright>=1.66,<2.0' 'Pillow>=10,<13'
+      - name: Install Chromium
+        run: python -m playwright install --with-deps chromium
+      - name: Screenshot-diff dashboard + MultiPlayer (desktop + mobile)
+        run: python scripts/visual_diff.py
+      - name: Upload screenshots / diffs / bootstrap baselines
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-diff-monkey-bot
+          path: |
+            visual-artifacts/
+            tests/visual-baselines/
+          if-no-files-found: ignore
+          retention-days: 7
