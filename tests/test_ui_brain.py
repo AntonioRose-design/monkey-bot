@@ -177,7 +177,9 @@ class UIBrainTests(unittest.TestCase):
         self.assertTrue(self.graph.recalibrate_transition(
             "nest_hud", "daily_quest", "Quests", .72, .18,
         ))
-        edges = self.graph.graph()["edges"]
+        edges = [e for e in self.graph.graph()["edges"]
+                 if e["from_node"] == "nest_hud" and e["to_node"] == "daily_quest"]
+        # Seeded planning edge promoted in place, never duplicated.
         self.assertEqual(len(edges), 1)
         self.assertEqual(edges[0]["normalized_x"], .72)
         self.assertEqual(edges[0]["normalized_y"], .18)
