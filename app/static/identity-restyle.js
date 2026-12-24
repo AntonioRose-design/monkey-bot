@@ -26,8 +26,20 @@
     }
   };
 
-  function identityFor(pathname, title) {
-    var hay = String(pathname || "") + " " + String(title || "");
+  function identityFor(pathname, title, search) {
+    /* Live MultiPlayer is served at /?view=multiplayer (app/main.py), so the
+       pathname alone is "/" — the query is the identity. The title is only a
+       fallback: this script runs in <head>, before <title> is parsed when it
+       precedes it, so doc.title can still be empty here. */
+    var path = String(pathname || "");
+    var query = String(search || "");
+    var split = path.indexOf("?");
+    if (split >= 0) {
+      query = path.slice(split) + (query ? "&" + query.replace(/^\?/, "") : "");
+      path = path.slice(0, split);
+    }
+    if (/[?&]view=multiplayer(?:&|$)/i.test(query)) return "emulator";
+    var hay = path + " " + String(title || "");
     return /multiplayer|monkey\s*emulator/i.test(hay) ? "emulator" : "monkeybot";
   }
 
@@ -107,6 +119,9 @@
       "html." + t.scope + " button:hover{border-color:" + t.accent + "}",
       "html." + t.scope + " button.primary{background:linear-gradient(120deg,#6d28d9," + t.accent + ");border-color:" + t.accent + ";color:#fff;box-shadow:0 8px 26px rgba(139,92,246,.45)}",
       "html." + t.scope + " button.cyan{background:rgba(139,92,246,.16);border-color:rgba(139,92,246,.55);color:" + t.accentHi + "}",
+      /* Create Instance (.btn-big, page CSS) must outrank the generic button
+         rule above or it loses its violet gradient to surface2. */
+      "html." + t.scope + " button.btn-big{background:linear-gradient(135deg,#a78bfa," + t.accent + " 55%,#6d28d9);border-color:transparent;color:#fff;box-shadow:0 10px 28px rgba(139,92,246,.55),inset 0 1px 0 rgba(255,255,255,.35)}",
       "html." + t.scope + " input,html." + t.scope + " select{background:#120826;border-color:" + t.line + ";border-radius:999px}",
       "html." + t.scope + " input:focus,html." + t.scope + " select:focus{border-color:" + t.accent + ";box-shadow:0 0 0 3px rgba(34,211,238,.22)}",
       "html." + t.scope + " .chip{border-color:rgba(139,92,246,.55);color:" + t.accentHi + ";font-family:ui-monospace,'SF Mono',Consolas,monospace}",
@@ -134,8 +149,11 @@
     return (identity === "emulator" ? emulatorCss(t) : monkeyBotCss(t)) + "\n" + REDUCED;
   }
 
-  function apply(doc, pathname) {
-    var identity = identityFor(pathname, doc && doc.title);
+  function apply(doc, location) {
+    var loc = location || {};
+    var identity = typeof loc === "string"
+      ? identityFor(loc, doc && doc.title)
+      : identityFor(loc.pathname, doc && doc.title, loc.search);
     var root = doc.documentElement;
     root.classList.add(TOKENS[identity].scope);
     var style = doc.createElement("style");
@@ -148,7 +166,7 @@
   }
 
   if (typeof document !== "undefined" && typeof window !== "undefined") {
-    apply(document, window.location && window.location.pathname);
+    apply(document, window.location);
   }
   if (typeof module !== "undefined" && module.exports) {
     module.exports = { TOKENS: TOKENS, identityFor: identityFor, cssFor: cssFor, apply: apply };
