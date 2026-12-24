@@ -318,7 +318,7 @@ console.log('EARLY:' + p.telemetryRowsHtml([{routine_key:'base_rewards',
 class ReadmeTests(unittest.TestCase):
     def test_top_is_simple_mode_first_and_honest(self):
         readme = README.read_text(encoding="utf-8")
-        top = readme[:readme.index("## MonkeyBot Desktop")]
+        top = readme[:readme.index("## Install")]
         self.assertIn("Simple Mode", top)
         self.assertLess(top.index("Simple Mode"),
                         top.index("## Honest status"))
