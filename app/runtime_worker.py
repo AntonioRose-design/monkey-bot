@@ -4061,6 +4061,17 @@ class DirectADBExecutor:
         stop_event: threading.Event | None = None,
     ) -> dict:
         inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
+        # Direct nameplate: Snail/Peanut/Daisy sit on the nest; the drawer
+        # opener often is not OCR-visible, so routines did nothing at all
+        # (live 2026-12-24). Tap the exact OCR building label when seen
+        # outside the Commander avatar zone; transition-verified.
+        aliases0 = BUILDING_NAME_ALIASES.get(building, (building,))
+        direct = self._best_region(inspection, tuple(aliases0))
+        if direct is not None and not self._in_commander_avatar_zone(inspection, direct):
+            return self._tap_verified_region(
+                instance_id, routine_label, adb_path, adb_serial,
+                inspection, direct, taps, stop_event,
+            )
         inspection = self._open_building_drawer(
             instance_id, routine_label, adb_path, adb_serial,
             inspection, taps, stop_event,
@@ -4546,6 +4557,40 @@ class DirectADBExecutor:
             ):
                 raise RuntimeError("HARD BLOCK: monetization screen detected during navigation.")
             region = self._best_region(inspection, (label,))
+            if region is None and label in {"Alliance", "Mail", "Bag", "Quests"}:
+                # Bottom-nav interpolation: OCR drops one nav label while
+                # neighbours read cleanly (Alliance, bundle 2026-12-24).
+                # Order Queen·Quests·Bag·Mail·Alliance·More; require two
+                # bottom anchors and derive x from their spacing. The tap
+                # is still transition-verified by _tap_verified_region.
+                img = inspection.get("image")
+                anchors = {}
+                for r in inspection.get("regions", []) or []:
+                    lab = str(r.get("label") or "")
+                    try:
+                        cx = (float(r["left"]) + float(r["width"]) / 2) / img.width
+                        cy = (float(r["top"]) + float(r["height"]) / 2) / img.height
+                    except (KeyError, TypeError, ValueError, AttributeError):
+                        continue
+                    if lab in {"Queen", "Quests", "Bag", "Mail", "Alliance", "More"} and cy >= 0.85:
+                        anchors.setdefault(lab, (cx, cy))
+                order = ["Queen", "Quests", "Bag", "Mail", "Alliance", "More"]
+                if img is not None and len(anchors) >= 2 and label not in anchors:
+                    idx = order.index(label)
+                    known = [(order.index(k), v[0]) for k, v in anchors.items()]
+                    known.sort()
+                    # linear fit x vs nav index
+                    n = len(known); mx = sum(k for k, _ in known) / n; my = sum(v for _, v in known) / n
+                    denom = sum((k - mx) ** 2 for k, _ in known)
+                    if denom:
+                        slope = sum((k - mx) * (v - my) for k, v in known) / denom
+                        cx = my + slope * (idx - mx)
+                        cy = sum(v[1] for v in anchors.values()) / len(anchors)
+                        if 0.05 < cx < 0.95 and 0.05 < slope < 0.30:
+                            region = {"label": label, "left": cx * img.width - 40,
+                                      "top": cy * img.height - 40, "width": 80, "height": 80,
+                                      "confidence": 90, "template_score": 1.0,
+                                      "match_method": "bottom_nav_interpolation"}
             if region is None:
                 if require_each:
                     raise RuntimeError(f"{routine}: OCR did not verify navigation control '{label}'.")
@@ -8362,8 +8407,10 @@ class DirectADBExecutor:
             return self._execute_deep_tally_scan(instance_id, adb_path, adb_serial, stop_event)
         if routine_key in {"base_rewards", "quest_rewards", "rank_rewards", "alliance_tasks"}:
             return self._execute_ooda_goal(instance_id, routine_key, adb_path, adb_serial, stop_event)
-        if routine_key == "train_ants":
-            # Train Ants goes straight to the Soldier Habitats. Talent/gear
+        if routine_key in {"train_ants", "building_upgrading", "snail", "peanut", "daisy"}:
+            # These go straight to their building; Commander talent/gear
+            # prep taps the top-left portrait and loops Commander Info
+            # (Building Upgrade live loop 2026-12-24). to the Soldier Habitats. Talent/gear
             # auto-switch prep taps the top-left commander portrait and strands
             # the routine in Commander Info (Gear/Gene/Cell) — never do that here.
             talent_taps=[]; gear_taps=[]

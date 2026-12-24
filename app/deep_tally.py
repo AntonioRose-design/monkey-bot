@@ -296,6 +296,12 @@ class DeepTallyStateMachine:
         speed = self._observe()
         speed_text = self._text(speed)
         if not self._tally(speed) or not re.search(r"speed|generic|building|research|training|heal", speed_text, re.I):
+            # One fresh capture: OCR often drops the tab row on the first
+            # frame after the tap (bundle 2026-12-24). Still fail closed.
+            self.sleep(0.45)
+            speed = self._observe()
+            speed_text = self._text(speed)
+        if not self._tally(speed) or not re.search(r"speed|generic|building|research|training|heal", speed_text, re.I):
             raise RuntimeError("Speed ↑ tab transition was not verified; scan stopped without guessing.")
 
         # Close tally, verify we are back on Bag (or already on the nest),

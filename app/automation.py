@@ -84,7 +84,7 @@ CATALOG={
 "auto_shield_defense":("Auto Shield & Defense","Daily & Base",{"auto_shield":False,"below_minutes":30,"inventory_shields_only":True,"block_diamond_purchases":True}),
 "scan_characters":("Scan Characters","Account & Fleet",{"scan_all_characters":True}),
 "daily_login_rewards":("Daily Login Rewards","Daily & Base",{"claim_available_only":True,"claim_login_gift":True,"claim_growth_free_rewards":True,"claim_login_box":True}),
-"base_rewards":("Base Rewards","Daily & Base",{"claim_available_only":True}),
+"base_rewards":("Base Rewards","Daily & Base",{"claim_available_only":True,"claim_system_mail":True,"claim_alliance_mail":True,"claim_battle_reports":False,"claim_gold_only":True,"return_to_nest":True}),
 "quest_rewards":("Quest Rewards","Daily & Base",{"claim_available_only":True}),
 "alliance_tasks":("Alliance Tasks","Daily & Base",{"respect_daily_cap":True}),
 "building_upgrading":("Building Upgrading","Daily & Base",{"building_priority":list(BUILDING_UPGRADE_TARGETS),"auto_follow_queen_prerequisites":True,"require_resource_precheck":True,"block_diamond_instant_upgrade":True,"upgrade_building_honor_level":False}),
