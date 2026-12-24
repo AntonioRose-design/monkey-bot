@@ -321,6 +321,50 @@ class ManagedRuntimeTests(unittest.TestCase):
             self.assertEqual(saved["adb_port"], 16555)
             self.assertFalse(saved["running"])
 
+    def test_start_whpx_early_exit_retries_tcg_and_boots(self):
+        # `-accel help` lists WHPX when compiled in, even if the WHPX
+        # Windows feature is off; QEMU then exits immediately. Start must
+        # retry TCG once instead of declaring MultiPlayer broken.
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            self.make_instance(root)
+
+            class Proc:
+                def __init__(self, pid):
+                    self.pid = pid
+                    self.returncode = None
+                def poll(self):
+                    return None
+
+            boots = [
+                {"id": "nest-01", "serial": "127.0.0.1:16555",
+                 "boot_verified": False, "reason": "qemu_exited_early",
+                 "qemu_exited_early": True, "exit_code": 1},
+                {"id": "nest-01", "serial": "127.0.0.1:16555",
+                 "boot_verified": True, "reason": "ready"},
+            ]
+            accels = []
+            def fake_args(item, accel_override=None):
+                accels.append(accel_override)
+                return ["qemu-system-x86_64", "-accel", accel_override]
+            with patch.object(runtime, "runtime_root", return_value=root), \
+                 patch.object(runtime, "_port_listening", return_value=False), \
+                 patch.object(runtime, "launch_args", side_effect=fake_args), \
+                 patch.object(runtime, "_popen_hidden",
+                              side_effect=[Proc(111), Proc(222)]) as popen, \
+                 patch.object(runtime, "wait_for_boot", side_effect=boots), \
+                 patch.object(runtime, "_apply_instance_android_settings"), \
+                 patch.object(runtime, "launch_ant_legion",
+                              return_value={"launched": True, "verified": True}), \
+                 patch.object(runtime, "host_accelerator", return_value=("whpx", True)):
+                result = runtime.start("nest-01", boot_timeout=30)
+            self.assertEqual(accels, ["whpx", "tcg"])
+            self.assertEqual(popen.call_count, 2)
+            self.assertTrue(result["boot_verified"])
+            self.assertEqual(result["accelerator"], "tcg")
+            self.assertTrue(result["accelerator_fallback"])
+            self.assertEqual(result["pid"], 222)
+
 
 if __name__ == "__main__":
     unittest.main()

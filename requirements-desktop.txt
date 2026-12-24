@@ -1,5 +1,13 @@
--r requirements-dev.txt
+# Desktop runtime for a user PC: runtime + native-window/OCR wrappers.
+# Deliberately NOT requirements-dev.txt: playwright/mypy/ruff/coverage
+# are CI/contributor tools and must not land on a user machine.
+-r requirements.txt
 # Optional desktop chrome. pywebview supplies a native window; Edge/Chrome app mode is the fallback.
 pywebview>=5.4,<6
-# Optional OCR wrapper. Install the Tesseract OCR Windows executable separately and set TESSERACT_CMD if needed.
+# Optional OCR wrapper. The Tesseract OCR executable is separate:
+# install_windows.ps1 optionally installs it via winget
+# (UB-Mannheim.TesseractOCR, non-fatal) and install_linux.sh via apt;
+# set TESSERACT_CMD if it lives somewhere non-standard. Without the
+# executable, Tesseract-backed OCR degrades gracefully (RapidOCR is
+# the primary engine) instead of failing the install.
 pytesseract>=0.3.13,<1

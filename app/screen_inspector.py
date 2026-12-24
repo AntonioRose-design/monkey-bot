@@ -47,6 +47,18 @@ def normalize_rapidocr_result(result, image_size):
             continue
     return sorted(normalized,key=lambda item:(item["top"]//14,item["left"]))
 
+def warm_rapidocr() -> None:
+    """Load the RapidOCR model in the background so the first routine
+    click does not pay model-load latency. Best-effort, idempotent."""
+    def _load():
+        try:
+            engine = _get_rapid_ocr()
+            if engine is not None:
+                engine(np.zeros((64, 64, 3), dtype=np.uint8))
+        except Exception:
+            pass
+    threading.Thread(target=_load, name="monkey-ocr-warm", daemon=True).start()
+
 def rapidocr_words(image: Image.Image):
     engine=_get_rapid_ocr()
     if engine is None:

@@ -13,6 +13,12 @@ def hidden_subprocess_kwargs(kwargs: dict[str, Any]) -> dict[str, Any]:
     if os.name != "nt":
         return options
 
+    explicit = options.get("startupinfo")
+    if explicit is not None and int(getattr(explicit, "wShowWindow", 0) or 0) != int(
+        getattr(subprocess, "SW_HIDE", 0)
+    ):
+        # Visible GUI launch: honor it fully, no hidden-console flags.
+        return options
     options["creationflags"] = (
         int(options.get("creationflags", 0) or 0)
         | int(getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -22,12 +28,44 @@ def hidden_subprocess_kwargs(kwargs: dict[str, Any]) -> dict[str, Any]:
     if startupinfo is None:
         factory = getattr(subprocess, "STARTUPINFO", None)
         startupinfo = factory() if factory else SimpleNamespace(dwFlags=0, wShowWindow=0)
+        startupinfo.dwFlags = int(getattr(startupinfo, "dwFlags", 0)) | int(
+            getattr(subprocess, "STARTF_USESHOWWINDOW", 1)
+        )
+        startupinfo.wShowWindow = int(getattr(subprocess, "SW_HIDE", 0))
+    # An explicitly supplied startupinfo (visible GUI launches) is honored
+    # as-is: the global Popen hook must not re-hide an emulator window.
+    options["startupinfo"] = startupinfo
+    return options
+
+
+def visible_subprocess_kwargs(kwargs: dict[str, Any]) -> dict[str, Any]:
+    """Kwargs for GUI-spawning launches (LDPlayer/QEMU windows must show).
+
+    No CREATE_NO_WINDOW and SW_SHOWNORMAL, so the emulator window the
+    operator asked for actually appears instead of starting hidden.
+    """
+    options = dict(kwargs)
+    if os.name != "nt":
+        return options
+    options.pop("creationflags", None)
+    factory = getattr(subprocess, "STARTUPINFO", None)
+    startupinfo = factory() if factory else SimpleNamespace(dwFlags=0, wShowWindow=1)
     startupinfo.dwFlags = int(getattr(startupinfo, "dwFlags", 0)) | int(
         getattr(subprocess, "STARTF_USESHOWWINDOW", 1)
     )
-    startupinfo.wShowWindow = int(getattr(subprocess, "SW_HIDE", 0))
+    startupinfo.wShowWindow = int(getattr(subprocess, "SW_SHOWNORMAL", 1))
     options["startupinfo"] = startupinfo
     return options
+
+
+def popen_visible(*popenargs: Any, **kwargs: Any) -> subprocess.Popen:
+    """Start a GUI process with its window visible on Windows."""
+    return subprocess.Popen(*popenargs, **visible_subprocess_kwargs(kwargs))
+
+
+def run_visible(*popenargs: Any, **kwargs: Any) -> subprocess.CompletedProcess:
+    """Run a GUI-spawning console command without hiding its child window."""
+    return subprocess.run(*popenargs, **visible_subprocess_kwargs(kwargs))
 
 
 def run_hidden(*popenargs: Any, **kwargs: Any) -> subprocess.CompletedProcess:

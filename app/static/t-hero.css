@@ -82,3 +82,32 @@ html.universe-monkeybot .tp-donutbox{position:relative;flex:0 0 auto}
 html.universe-monkeybot .tp-donut-center{position:absolute;inset:0;display:grid;place-items:center;
  font-size:36px;font-weight:900;text-shadow:0 2px 14px rgba(0,0,0,.7)}
 @media(max-width:768px){html.universe-monkeybot .tp-donut-center{font-size:28px}}
+/* Mobile zoom fix 2026-12-24: show whole key art, compact scale */
+@media(max-width:768px){
+ html.universe-monkeybot .topbar{padding:6px 10px}
+ html.universe-monkeybot .brand h1{font-size:16px;letter-spacing:.02em}
+ html.universe-monkeybot .top-actions button{min-height:36px;padding:7px 10px;font-size:11px;border-radius:10px}
+ html.universe-monkeybot main{padding:0 10px 20px}
+ html.universe-monkeybot .t-hero{min-height:0;background-size:100% auto;background-position:top center;background-repeat:no-repeat;border-radius:0 0 18px 18px}
+ html.universe-monkeybot .t-hero::after{background:linear-gradient(0deg,#05070a 62%,transparent 78%)}
+ html.universe-monkeybot .t-hero .runtime-control-strip{padding:58vw 16px 16px}
+ html.universe-monkeybot .t-hero .runtime-kicker{font-size:10px;letter-spacing:.3em;margin-bottom:6px}
+ html.universe-monkeybot .t-hero h2{font-size:30px;margin-bottom:8px}
+ html.universe-monkeybot .t-hero p{font-size:14px;margin-bottom:14px}
+ html.universe-monkeybot .t-hero button{min-height:44px;padding:10px 14px;font-size:14px}
+ html.universe-monkeybot .t-hero .t-secondary button{min-height:40px;font-size:12px}
+ html.universe-monkeybot #telemetryPanel{margin:-10px 0 12px;border-radius:18px}
+ html.universe-monkeybot .tp-kpi{padding:12px}
+ html.universe-monkeybot .tp-kpi-n{font-size:24px}
+}
+@media(max-width:360px){
+ html.universe-monkeybot .t-hero h2{font-size:26px}
+ html.universe-monkeybot .brand h1{font-size:14px}
+}
+@media(max-width:768px){
+ html.universe-monkeybot .brand h1{white-space:nowrap}
+ html.universe-monkeybot #activateMembershipButton,html.universe-monkeybot #createLinuxShortcut,html.universe-monkeybot #membershipBadge,html.universe-monkeybot #buildStatus{display:none!important}
+ html.universe-monkeybot .top-actions{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;max-width:100%}
+ html.universe-monkeybot .top-actions button{flex:0 0 auto}
+}
+@media(max-width:768px){html.universe-monkeybot .top-actions{flex-wrap:wrap;overflow:visible}}
