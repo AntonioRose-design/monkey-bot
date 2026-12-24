@@ -21,10 +21,35 @@ const out = {
   desktop: m.identityFor('/', 'MonkeyBot Desktop'),
   multiplayerPath: m.identityFor('/multiplayer', ''),
   multiplayerTitle: m.identityFor('/', 'Monkey MultiPlayer · Instance Command'),
+  // The real live entry: app/main.py serves multiplayer.html at
+  // /?view=multiplayer, and <head> script runs before <title> is parsed
+  // if it precedes it, so title can be ''. This regressed to amber live.
+  liveQuery: m.identityFor('/', '', '?view=multiplayer'),
+  liveQueryInPath: m.identityFor('/?view=multiplayer', ''),
+  desktopQuery: m.identityFor('/', '', '?view=desktop'),
   mb: m.cssFor('monkeybot'),
   emu: m.cssFor('emulator'),
   tokens: m.TOKENS,
 };
+// Render assertion: apply() the way the browser boots it on the live URL,
+// with an unparsed (empty) title, and capture scope class + injected CSS.
+function fakeDoc() {
+  const classes = [];
+  const head = { children: [], appendChild(el) { this.children.push(el); } };
+  return {
+    title: '', head, classes,
+    documentElement: { classList: { add(c) { classes.push(c); } } },
+    createElement() { return {}; },
+    querySelector() { return null; },
+  };
+}
+const liveDoc = fakeDoc();
+out.liveApply = m.apply(liveDoc, { pathname: '/', search: '?view=multiplayer' });
+out.liveScope = liveDoc.classes;
+out.liveCss = liveDoc.head.children[0].textContent;
+const deskDoc = fakeDoc();
+out.desktopApply = m.apply(deskDoc, { pathname: '/', search: '' });
+out.desktopScope = deskDoc.classes;
 console.log(JSON.stringify(out));
 """
     proc = subprocess.run(
@@ -46,6 +71,24 @@ class IdentityRestyleTests(unittest.TestCase):
         self.assertEqual(self.out["desktop"], "monkeybot")
         self.assertEqual(self.out["multiplayerPath"], "emulator")
         self.assertEqual(self.out["multiplayerTitle"], "emulator")
+        self.assertEqual(self.out["liveQuery"], "emulator")
+        self.assertEqual(self.out["liveQueryInPath"], "emulator")
+        self.assertEqual(self.out["desktopQuery"], "monkeybot")
+
+    def test_live_multiplayer_render_is_violet_not_amber(self):
+        # Regression: live was brown/amber body + orange primary buttons
+        # with only the .mp-card tiles violet, because MonkeyBot identity
+        # was applied to /?view=multiplayer.
+        self.assertEqual(self.out["liveApply"], "emulator")
+        self.assertEqual(self.out["liveScope"], ["universe-monkey-emulator"])
+        css = self.out["liveCss"].lower()
+        self.assertIn("--bg:#0d0618", css)
+        self.assertIn("button.primary{background:linear-gradient(120deg,#6d28d9,#8b5cf6)", css)
+        self.assertIn("button.btn-big{background:linear-gradient(135deg,#a78bfa,#8b5cf6", css)
+        for amber in ("#14100a", "#f59e0b", "#f97316"):
+            self.assertNotIn(amber, css)
+        self.assertEqual(self.out["desktopApply"], "monkeybot")
+        self.assertEqual(self.out["desktopScope"], ["universe-monkeybot"])
 
     def test_monkeybot_is_amber_fleet_engine(self):
         css = self.out["mb"].lower()
@@ -83,6 +126,8 @@ class IdentityRestyleTests(unittest.TestCase):
     def test_emulator_borrows_no_other_universe(self):
         css = self.out["emu"].lower()
         self.assertNotIn("#f59e0b", css)   # MonkeyBot amber
+        self.assertNotIn("#f97316", css)   # MonkeyBot flame/orange primary
+        self.assertNotIn("#14100a", css)   # MonkeyBot warm-charcoal bg
         self.assertNotIn("#2ee66b", css)   # Ant META emerald
 
     def test_wiring_exactly_once_in_head_of_each_page(self):
@@ -90,6 +135,11 @@ class IdentityRestyleTests(unittest.TestCase):
         for page in (self.index, self.multi):
             self.assertEqual(page.count(tag), 1)
             self.assertLess(page.index(tag), page.index("</head>"))
+            # After </title>, so the title fallback is actually parsed;
+            # before the page <style>, so there is no flash of old theme
+            # (html.<scope> specificity beats the page :root/body rules).
+            self.assertLess(page.index("</title>"), page.index(tag))
+            self.assertLess(page.index(tag), page.index("<style>"))
 
     def test_pet_off_and_shield_never_gated_untouched(self):
         self.assertIn("Companion Pet: Off", self.index)
