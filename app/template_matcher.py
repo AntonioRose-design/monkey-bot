@@ -12,7 +12,13 @@ TEMPLATE_DIR = Path(__file__).resolve().parent.parent / "assets" / "templates"
 
 # Process-wide cache for immutable OpenCV template pyramids. The file mtime
 # invalidates the entry when a verified crop is refreshed during a run.
-_TEMPLATE_PYRAMID_CACHE: dict[tuple[str, int, tuple[float, ...]], tuple[np.ndarray, ...]] = {}
+# Bounded LRU: the previous clear-on-insert held exactly one pyramid, so
+# alternating templates (ladybug vs scene anchors) re-read the PNG and
+# rebuilt all 32 scales on every call.
+from collections import OrderedDict as _OrderedDict
+
+_TEMPLATE_PYRAMID_CACHE: _OrderedDict[tuple[str, int, tuple[float, ...]], tuple[np.ndarray, ...]] = _OrderedDict()
+_TEMPLATE_PYRAMID_CACHE_MAX = 32
 _TEMPLATE_CACHE_LOCK = __import__("threading").RLock()
 
 
@@ -24,6 +30,7 @@ def _cached_template_pyramid(path: Path, scales: Sequence[float]) -> tuple[np.nd
         with _TEMPLATE_CACHE_LOCK:
             cached = _TEMPLATE_PYRAMID_CACHE.get(key)
             if cached is not None:
+                _TEMPLATE_PYRAMID_CACHE.move_to_end(key)
                 return cached
             template = cv2.imread(str(path), cv2.IMREAD_COLOR)
             if template is None or template.size == 0:
@@ -37,8 +44,14 @@ def _cached_template_pyramid(path: Path, scales: Sequence[float]) -> tuple[np.nd
                 for scale in scale_key
                 if round(gray.shape[1] * scale) >= 12 and round(gray.shape[0] * scale) >= 12
             )
-            _TEMPLATE_PYRAMID_CACHE.clear()
+            # Drop stale-mtime entries for this path, keep other templates.
+            for stale in [k for k in _TEMPLATE_PYRAMID_CACHE
+                          if k[0] == key[0] and k[1] != key[1]]:
+                del _TEMPLATE_PYRAMID_CACHE[stale]
             _TEMPLATE_PYRAMID_CACHE[key] = pyramid
+            _TEMPLATE_PYRAMID_CACHE.move_to_end(key)
+            while len(_TEMPLATE_PYRAMID_CACHE) > _TEMPLATE_PYRAMID_CACHE_MAX:
+                _TEMPLATE_PYRAMID_CACHE.popitem(last=False)
             return pyramid
     except (OSError, ValueError, TypeError):
         return None

@@ -112,3 +112,24 @@ No vision PR merges if a golden decision regresses.
 
 Each PR is gated by the golden harness plus the full suite; stacks are
 deleted only after their callers migrate and golden screens prove parity.
+
+## Vision step cost profile (2026-12-23)
+
+Measured locally (synthetic 900x1600 frame, 220x70 region) against the
+20-45s/step live reports: OCR/capture are not the dominant term once
+#175's caches hit. Template scoring was: `inspect_live_frame` scores
+every OCR region against up to 20 harvested templates, and each
+`multi_scale_pyramid_match` re-opened the template file and ran
+pure-Python per-pixel CLAHE on it plus on the identical candidate crop
+at 7 scales (~90ms per CLAHE on a button crop; ~16.6s for one region x
+20 templates on the measurement VM, score unchanged after the fix).
+Fixes, all score-preserving: numpy CLAHE byte-identical to the Python
+reference (kept as fallback/test oracle), template edge signatures
+cached by (path, mtime, size), candidate signatures cached by exact
+crop-pixel hash, exact-integer correlation, and the OpenCV template
+pyramid cache changed from clear-on-insert (held one pyramid, thrashed
+on alternating templates) to a bounded LRU. Same benchmark after:
+~51ms warm / ~164ms cold for one region x 20 templates. Remaining
+known costs: full-frame RapidOCR on changed frames, ADB capture, and
+fixed settle sleeps in routines; scene-threshold calibration still
+waits on predicted-vs-verified telemetry (PR 3), no thresholds changed.
