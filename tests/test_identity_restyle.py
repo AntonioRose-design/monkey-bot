@@ -1,4 +1,4 @@
-"""Per-universe identity restyle: MonkeyBot amber fleet engine, Monkey
+"""Per-universe identity restyle: MonkeyBot navy/gold T hero, Monkey
 Emulator violet/cyan runtime. Execution-path tests: the module is run in
 Node the way the pages load it, and the injected CSS is asserted."""
 import json
@@ -21,10 +21,35 @@ const out = {
   desktop: m.identityFor('/', 'MonkeyBot Desktop'),
   multiplayerPath: m.identityFor('/multiplayer', ''),
   multiplayerTitle: m.identityFor('/', 'Monkey MultiPlayer · Instance Command'),
+  // The real live entry: app/main.py serves multiplayer.html at
+  // /?view=multiplayer, and <head> script runs before <title> is parsed
+  // if it precedes it, so title can be ''. This regressed to amber live.
+  liveQuery: m.identityFor('/', '', '?view=multiplayer'),
+  liveQueryInPath: m.identityFor('/?view=multiplayer', ''),
+  desktopQuery: m.identityFor('/', '', '?view=desktop'),
   mb: m.cssFor('monkeybot'),
   emu: m.cssFor('emulator'),
   tokens: m.TOKENS,
 };
+// Render assertion: apply() the way the browser boots it on the live URL,
+// with an unparsed (empty) title, and capture scope class + injected CSS.
+function fakeDoc() {
+  const classes = [];
+  const head = { children: [], appendChild(el) { this.children.push(el); } };
+  return {
+    title: '', head, classes,
+    documentElement: { classList: { add(c) { classes.push(c); } } },
+    createElement() { return {}; },
+    querySelector() { return null; },
+  };
+}
+const liveDoc = fakeDoc();
+out.liveApply = m.apply(liveDoc, { pathname: '/', search: '?view=multiplayer' });
+out.liveScope = liveDoc.classes;
+out.liveCss = liveDoc.head.children[0].textContent;
+const deskDoc = fakeDoc();
+out.desktopApply = m.apply(deskDoc, { pathname: '/', search: '' });
+out.desktopScope = deskDoc.classes;
 console.log(JSON.stringify(out));
 """
     proc = subprocess.run(
@@ -46,14 +71,32 @@ class IdentityRestyleTests(unittest.TestCase):
         self.assertEqual(self.out["desktop"], "monkeybot")
         self.assertEqual(self.out["multiplayerPath"], "emulator")
         self.assertEqual(self.out["multiplayerTitle"], "emulator")
+        self.assertEqual(self.out["liveQuery"], "emulator")
+        self.assertEqual(self.out["liveQueryInPath"], "emulator")
+        self.assertEqual(self.out["desktopQuery"], "monkeybot")
 
-    def test_monkeybot_is_amber_fleet_engine(self):
+    def test_live_multiplayer_render_is_violet_not_amber(self):
+        # Regression: live was brown/amber body + orange primary buttons
+        # with only the .mp-card tiles violet, because MonkeyBot identity
+        # was applied to /?view=multiplayer.
+        self.assertEqual(self.out["liveApply"], "emulator")
+        self.assertEqual(self.out["liveScope"], ["universe-monkey-emulator"])
+        css = self.out["liveCss"].lower()
+        self.assertIn("--bg:#0d0618", css)
+        self.assertIn("button.primary{background:linear-gradient(120deg,#6d28d9,#8b5cf6)", css)
+        self.assertIn("button.btn-big{background:linear-gradient(135deg,#a78bfa,#8b5cf6", css)
+        for amber in ("#14100a", "#f59e0b", "#ffb02e"):
+            self.assertNotIn(amber, css)
+        self.assertEqual(self.out["desktopApply"], "monkeybot")
+        self.assertEqual(self.out["desktopScope"], ["universe-monkeybot"])
+
+    def test_monkeybot_is_navy_gold_t_hero(self):
         css = self.out["mb"].lower()
-        for token in ("#14100a", "#1f1a12", "#f59e0b", "#f97316", "#d4a94e"):
+        for token in ("#05070a", "#0e1320", "#ffb02e", "#ff7a18", "#ffc95c"):
             self.assertIn(token, css)
         # Riveted plates + industrial type + chunky pressable buttons.
         self.assertIn("text-transform:uppercase", css)
-        self.assertIn("box-shadow:0 4px 0 #7c4a03", css)
+        self.assertIn("box-shadow:0 4px 0 #8a4a03", css)
         # Top page / telemetry and relay/self-healing dialog surfaces.
         for sel in (".tp-card", ".tp-bar", ".tp-chip", ".glass-dialog-panel",
                     ".remote-relay-grid", ".routine-card"):
@@ -82,7 +125,9 @@ class IdentityRestyleTests(unittest.TestCase):
 
     def test_emulator_borrows_no_other_universe(self):
         css = self.out["emu"].lower()
-        self.assertNotIn("#f59e0b", css)   # MonkeyBot amber
+        self.assertNotIn("#ffb02e", css)   # MonkeyBot gold
+        self.assertNotIn("#f97316", css)   # MonkeyBot flame/orange primary
+        self.assertNotIn("#05070a", css)   # MonkeyBot navy bg
         self.assertNotIn("#2ee66b", css)   # Ant META emerald
 
     def test_wiring_exactly_once_in_head_of_each_page(self):
@@ -90,6 +135,26 @@ class IdentityRestyleTests(unittest.TestCase):
         for page in (self.index, self.multi):
             self.assertEqual(page.count(tag), 1)
             self.assertLess(page.index(tag), page.index("</head>"))
+            # Last in head, after the inline sheet: the injected sheet is
+            # appended where the script runs, so running before <style>
+            # made equal-specificity identity rules lose to the page CSS,
+            # and <title> was not parsed yet for surface detection.
+            self.assertGreater(page.index(tag), page.index("</style>"))
+            self.assertGreater(page.index(tag), page.index("</title>"))
+
+    def test_bar_track_is_groove_fill_carries_tone(self):
+        css = self.out["mb"].lower()
+        # Regression: track painted amber = every bar looked full.
+        self.assertIn(".tp-bar{background:#0a0e16", css)
+        self.assertIn(".tp-bar i.tp-good{background:#2ee6a8}", css)
+        self.assertIn(".tp-bar i.tp-mid{background:linear-gradient", css)
+        # Donut is SVG: identity must set stroke, not background.
+        self.assertIn(".tp-track{stroke:#121a2c}", css)
+        self.assertIn(".tp-arc-good{stroke:#2ee6a8}", css)
+        # Front-door hard-coded cyan/navy surfaces are remapped.
+        self.assertIn(".runtime-control-strip{", css)
+        self.assertIn(".runtime-primary{", css)
+        self.assertIn(".simple-kpi{", css)
 
     def test_pet_off_and_shield_never_gated_untouched(self):
         self.assertIn("Companion Pet: Off", self.index)

@@ -172,12 +172,16 @@ class LinuxDesktopReadinessTests(unittest.TestCase):
         self.assertIn("monkeybot_desktop", installer)
         self.assertIn('test -s "$ICON_ROOT/$name.png"', installer)
         self.assertIn('install -m 0644 "$ICON_ROOT/$name.png"', installer)
-        self.assertIn("Icon=$ICON_ROOT/$icon.png", installer)
+        # Icon is a hicolor theme name installed by the loop above, not
+        # an absolute path into the checkout.
+        self.assertIn("Icon=$icon", installer)
+        self.assertNotIn("Icon=$ICON_ROOT", installer)
         self.assertIn("gtk-update-icon-cache", installer)
         self.assertIn("update-desktop-database", installer)
-        self.assertIn("update-desktop-database", installer)
-        self.assertIn('ICON="monkeybot"', desktop)
-        self.assertIn("Icon=$ICON", desktop)
+        # The standalone shortcut script installs its theme icon too;
+        # Icon=monkeybot only resolves because of that install.
+        self.assertIn('"$ICON_THEME/256x256/apps/monkeybot.png"', desktop)
+        self.assertIn("Icon=monkeybot", desktop)
         self.assertIn("StartupWMClass=MonkeyBot Desktop", desktop)
 
 

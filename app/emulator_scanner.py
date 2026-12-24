@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-from .process_utils import popen_hidden, run_hidden
+from .process_utils import popen_visible, run_hidden, run_visible
 
 WINDOWS_ONLY = os.name == "nt"
 LINUX_HOST = sys.platform.startswith("linux")
@@ -1098,9 +1098,20 @@ def probe_monkey_emulator() -> dict[str, Any]:
                     "runtime_status": "Ant Legion Runtime Verified" if runtime_verified else ("Android Guest Boot Verified" if boot_verified else "Ghost Runtime (QEMU + WHPX/KVM)"),
                     "runtime_verified": runtime_verified,
                     "instance_controls_enabled": bool(engine.get("instance_controls_enabled") and available),
-                    # The authenticated local-agent API serving this probe is the browser bridge.
-                    "browser_bridge_ready": runtime_verified,
-                    "browser_bridge_transport": "Authenticated MonkeyBot Local Agent HTTP API" if runtime_verified else None,
+                    # The bridge is the authenticated local-agent API answering
+                    # this probe. It is ready whenever the engine answered,
+                    # even with no guest running; emulator/game verification
+                    # is reported separately and must not read as "bridge
+                    # not verified" on an idle-but-online engine.
+                    "engine_online": True,
+                    "emulator_state": (
+                        "verified" if runtime_verified
+                        else "boot_verified" if boot_verified
+                        else "running" if running_instances
+                        else "idle"
+                    ),
+                    "browser_bridge_ready": True,
+                    "browser_bridge_transport": "Authenticated MonkeyBot Local Agent HTTP API",
                     "instances": instances,
                     "counts": {"total": len(instances),
                                "running": len(running_instances),
@@ -1156,6 +1167,7 @@ def probe_monkey_emulator() -> dict[str, Any]:
         "ant_legion_foreground_verified": False,
         "runtime_status": "Ghost Runtime (QEMU + WHPX/KVM)" if available else "Not detected",
         "runtime_verified": False, "instance_controls_enabled": False,
+        "engine_online": False, "emulator_state": "unknown",
         "browser_bridge_ready": False, "instances": [],
         "counts": {"total": 0, "running": 0, "stopped": 0, "boot_verified": 0, "active": 0},
         "base_image_verified": False,
@@ -1342,7 +1354,9 @@ def launch_ldplayer_instance(console_path: str, index: int) -> None:
         raise ValueError("The selected executable is not an LDPlayer console.")
     if not console.is_file():
         raise FileNotFoundError("The discovered LDPlayer console executable is no longer available.")
-    popen_hidden(
+    # Visible: ldconsole spawns the LDPlayer GUI; hidden startup flags
+    # can leave that window hidden so the slot "never opens".
+    popen_visible(
         [str(console), "launch", "--index", str(int(index))],
         cwd=str(console.parent), shell=False, close_fds=True,
     )
@@ -1534,10 +1548,11 @@ def resolve_tcp_adb_serial(
 
 
 def _native_command(
-    argv: list[str], label: str, timeout: int = 30
+    argv: list[str], label: str, timeout: int = 30, visible: bool = False
 ) -> subprocess.CompletedProcess:
+    runner = run_visible if visible else run_hidden
     try:
-        result = run_hidden(
+        result = runner(
             argv, capture_output=True, text=True, encoding="utf-8",
             errors="replace", timeout=timeout, check=False,
         )
@@ -1571,7 +1586,7 @@ def launch_emulator_instance(
             raise ValueError("The selected executable is not an LDPlayer console.")
         _native_command(
             [str(launcher), "launch", "--index", str(int(emulator_index))],
-            "LDPlayer launch", timeout=60,
+            "LDPlayer launch", timeout=60, visible=True,
         )
         return
 
@@ -1581,7 +1596,7 @@ def launch_emulator_instance(
             raise ValueError("BlueStacks instance identity is missing from its discovery record.")
         # HD-Player is a GUI process; Popen uses the same CREATE_NO_WINDOW +
         # STARTF_USESHOWWINDOW/SW_HIDE helper to keep it from flashing a console.
-        popen_hidden(
+        popen_visible(
             [str(launcher), "--instance", instance_id],
             cwd=str(launcher.parent), shell=False, close_fds=True,
         )
@@ -1592,7 +1607,7 @@ def launch_emulator_instance(
             raise ValueError("MEmu instance index is missing.")
         _native_command(
             [str(launcher), "start", "-i", str(int(emulator_index))],
-            "MEmu start", timeout=120,
+            "MEmu start", timeout=120, visible=True,
         )
         return
 
@@ -1601,7 +1616,7 @@ def launch_emulator_instance(
             raise ValueError("Nox instance index is missing.")
         _native_command(
             [str(launcher), "launch", f"-index:{int(emulator_index)}"],
-            "Nox launch", timeout=60,
+            "Nox launch", timeout=60, visible=True,
         )
         return
 

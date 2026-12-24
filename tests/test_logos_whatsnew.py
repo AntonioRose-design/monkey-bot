@@ -50,7 +50,13 @@ console.log(JSON.stringify(out));
         cls.out = json.loads(result.stdout)
 
     def test_entry_counts_per_universe(self) -> None:
-        self.assertEqual(self.out["counts"], {"monkeybot": 5, "monkey-emulator": 3})
+        # Counts grow as merged PRs auto-generate entries
+        # (scripts/generate_whats_new.py); both universes stay populated
+        # and capped, never a mixed dump.
+        self.assertEqual(set(self.out["counts"]), {"monkeybot", "monkey-emulator"})
+        for count in self.out["counts"].values():
+            self.assertGreaterEqual(count, 3)
+            self.assertLessEqual(count, 14)
 
     def test_module_data_matches_whats_new_json(self) -> None:
         on_disk = json.loads((STATIC / "whats-new.json").read_text(encoding="utf-8"))
@@ -69,11 +75,24 @@ console.log(JSON.stringify(out));
 
     def test_badges_and_honest_coming(self) -> None:
         html = self.out["monkeybotHtml"] + self.out["emulatorHtml"]
-        for badge in ("New", "Fixed", "Improved", "Coming"):
+        for badge in ("New", "Fixed", "Improved"):
             self.assertIn(f">{badge}<", html)
         # Every Coming entry is labelled not-live, never dressed as shipped.
+        # Merged work must not stay "Coming": auto-generated entries render
+        # their merged-not-live-proven status instead.
         self.assertEqual(html.count("Not live yet"), html.count(">Coming<"))
-        self.assertGreater(html.count(">Coming<"), 0)
+        merged = sum(
+            1
+            for entries in self.out["whatsNew"].values()
+            for entry in entries
+            if entry.get("status") == "merged-not-live-proven"
+        )
+        self.assertGreater(merged, 0)
+        self.assertEqual(html.count("not live-proven yet"), merged)
+        for entries in self.out["whatsNew"].values():
+            for entry in entries:
+                if entry.get("pr") is not None:
+                    self.assertNotEqual(entry["badge"], "Coming", entry)
 
     def test_universes_never_mixed(self) -> None:
         self.assertIn("Self-Healing is now automatic", self.out["monkeybotHtml"])

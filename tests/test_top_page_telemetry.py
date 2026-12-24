@@ -1,11 +1,14 @@
 """Execution-path tests for the approved MonkeyBot top page.
 
-The preview Antonio approved (2026-12-24): command deck on top, compact
-KPI cards, pure-SVG donut, per-routine mini bars best-first, health
-chips, details collapsed by default, human labels (no snake_case in the
-default view), companion pet off. The panel module is executed in Node
-the way the browser loads it; index.html structure is parsed, not just
-grep-matched, so collapsed-by-default and expandable Details are real.
+The preview Antonio approved (2026-12-24) was a standalone page: command
+deck strip on top, then compact KPI cards, pure-SVG donut, per-routine
+mini bars best-first, health chips, details collapsed, human labels.
+Live regression (2026-12-24 screenshots): #180 inserted that whole page
+expanded above the real deck, burying Fleet/Matrix/Vision. Contract now:
+one-line summary chip by default (proof/health visible), approved top
+page on expand, nested Details for the full table. The panel module is
+executed in Node the way the browser loads it; index.html structure is
+parsed, not just grep-matched, so collapsed-by-default is real.
 """
 import re
 import shutil
@@ -114,6 +117,24 @@ class TopPageRenderTests(unittest.TestCase):
         # Payloads without windows.successes still count successes.
         self.assertIn("RATE_ONLY:2", self.out)
 
+    def test_routine_bars_capped_at_preview_eight(self):
+        # Live can track far more than the preview's 8 routines; bars cap
+        # at 8 with an overflow note (full table stays in Details).
+        script = """
+const p = require(process.argv[1]);
+const rows = Array.from({length: 12}, (_, i) => ({
+  routine_key: 'routine_' + i, runs_7d: 1, success_rate_7d: i / 12,
+  windows: {'7d': {runs: 1, successes: 0, success_rate: i / 12}}}));
+console.log(p.routineBarsHtml(rows));
+"""
+        result = subprocess.run(
+            ["node", "-e", script, str(PANEL_JS)],
+            capture_output=True, text=True, encoding="utf-8",
+            timeout=30, cwd=str(ROOT))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.count('class="tp-routine"'), 8)
+        self.assertIn("+ 4 more routines in Details below.", result.stdout)
+
 
 class _Structure(HTMLParser):
     """Record element order + details/summary nesting for index.html."""
@@ -154,14 +175,20 @@ class TopPageStructureTests(unittest.TestCase):
         return next(i for i, (_, k) in enumerate(self.doc.order)
                     if k == key)
 
-    def test_deck_on_top_then_top_page_then_deck_grid(self):
-        # Runtime command deck first, Simple Mode, top page, then the
-        # full deck grid -- controls are never pushed below results.
+    def test_controls_on_top_telemetry_open_then_deck_grid(self):
+        # T hero (runtime deck) first, KPI/donut top page open like the
+        # Antonio-approved preview, Simple Mode, then the deck grid.
+        # Nested Details (raw table/codes) stays collapsed.
         self.assertLess(self._pos("runtime-control-strip"),
-                        self._pos("simpleModePanel"))
-        self.assertLess(self._pos("simpleModePanel"),
                         self._pos("telemetryPanel"))
-        self.assertLess(self._pos("telemetryPanel"), self._pos("deck"))
+        self.assertLess(self._pos("telemetryPanel"),
+                        self._pos("simpleModePanel"))
+        self.assertLess(self._pos("simpleModePanel"), self._pos("deck"))
+        panel = self.doc.details["telemetryPanel"]
+        self.assertTrue(panel["open"])  # preview KPI/donut visible
+        self.assertTrue(panel["summary"])  # expandable by the user
+        # One-line proof/health summary is in the always-visible chip.
+        self.assertIn("telemetrySummary", panel["children"])
 
     def test_details_collapsed_by_default_and_expandable(self):
         details = self.doc.details["telemetryDetails"]
@@ -173,8 +200,10 @@ class TopPageStructureTests(unittest.TestCase):
             self.assertIn(child, details["children"])
         self.assertIn("Details — what went wrong, durations, diagnostics",
                       self.html)
-        # The top-page summary itself is NOT inside the collapsed part.
+        # Top page expands with the panel, not with nested Details.
         self.assertNotIn("telemetryTopPage", details["children"])
+        self.assertIn("telemetryTopPage",
+                      self.doc.details["telemetryPanel"]["children"])
         self.assertIn('id="telemetryTopPage"', self.html)
 
     def test_responsive_and_reduced_motion(self):

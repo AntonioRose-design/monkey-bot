@@ -512,7 +512,7 @@ p{margin:8px 0 23px;color:#8993a4;font-size:10px;letter-spacing:.2em;text-transf
 
 def _show_update_toast(window) -> None:
     """Show a small in-app update notice without interrupting the active session."""
-    script = """(()=>{let n=document.getElementById('monkeybot-update-toast');if(!n){n=document.createElement('div');n.id='monkeybot-update-toast';n.textContent='Update installed — Reload UI';Object.assign(n.style,{position:'fixed',right:'18px',top:'18px',zIndex:'2147483647',padding:'11px 16px',border:'1px solid rgba(250,204,21,.5)',borderRadius:'10px',background:'rgba(12,16,23,.96)',color:'#fde68a',font:'700 12px Segoe UI,system-ui',boxShadow:'0 12px 35px #0009',cursor:'pointer'});n.title='Click to reload the updated interface';n.onclick=()=>location.reload();document.body.appendChild(n)}setTimeout(()=>n&&n.remove(),12000)})()"""
+    script = """(()=>{let n=document.getElementById('monkeybot-update-toast');if(!n){n=document.createElement('div');n.id='monkeybot-update-toast';n.textContent='Update installed — Reload UI';Object.assign(n.style,{position:'fixed',right:'18px',top:'18px',zIndex:'2147483647',padding:'11px 16px',border:'1px solid rgba(250,204,21,.5)',borderRadius:'10px',background:'rgba(12,16,23,.96)',color:'#fde68a',font:'700 12px Segoe UI,system-ui',boxShadow:'0 12px 35px #0009',cursor:'pointer'});n.title='Click to reload the updated interface';n.onclick=()=>window.monkeybotHardReload?window.monkeybotHardReload():location.reload();document.body.appendChild(n)}setTimeout(()=>n&&n.remove(),12000)})()"""
     try:
         window.evaluate_js(script)
     except Exception:

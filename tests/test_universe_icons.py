@@ -68,10 +68,16 @@ class UniverseIconAssetTests(unittest.TestCase):
     def test_linux_desktop_entries_use_distinct_icon_pngs(self):
         script = (ROOT / "install_linux.sh").read_text(encoding="utf-8")
         self.assertIn('ICON_ROOT="$ROOT/assets/icons"', script)
-        self.assertIn("for name in ant_legion_universe monkeybot_desktop monkey_multiplayer monkey_emulator; do", script)
+        # Three Linux desktop entries; monkey_emulator is the legacy
+        # duplicate entry the installer removes, not an entry it writes.
+        self.assertIn("for name in ant_legion_universe monkeybot_desktop monkey_multiplayer; do", script)
         self.assertIn('test -s "$ICON_ROOT/$name.png"', script)
-        self.assertIn('install -m 0644 "$ICON_ROOT/$name.png"', script)
-        self.assertIn("Icon=$ICON_ROOT/$icon.png", script)
+        self.assertIn('install -m 0644 "$ICON_ROOT/$name.png" "$ICON_THEME/512x512/apps/$name.png"', script)
+        # Icon is a hicolor theme name (installed above), not an absolute
+        # path, so entries keep working if the checkout moves.
+        self.assertIn("Icon=$icon", script)
+        self.assertNotIn("Icon=$ICON_ROOT", script)
+        self.assertIn('rm -f "$APP_DIR/monkey-emulator.desktop"', script)
         self.assertIn("gtk-update-icon-cache", script)
         self.assertIn("update-desktop-database", script)
 

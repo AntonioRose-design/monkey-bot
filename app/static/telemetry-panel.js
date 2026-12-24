@@ -196,11 +196,12 @@
    :(stats.runs7d<50?'Too early to judge most routines — small sample.'
     :'Measured from real runs on this PC.');
   return '<div class="tp-donutwrap">'+
-   '<svg class="tp-donut" viewBox="0 0 100 100" role="img" aria-label="'+
+   '<div class="tp-donutbox"><svg class="tp-donut" viewBox="0 0 100 100" role="img" aria-label="'+
    esc(stats.successPct===null?'No success rate yet':pct+' percent success')+'">'+
    '<circle class="tp-track" cx="50" cy="50" r="42" pathLength="100"/>'+
    '<circle class="tp-arc '+tone+'" cx="50" cy="50" r="42" pathLength="100" '+
    'stroke-dasharray="'+pct+' '+(100-pct)+'"/></svg>'+
+   '<div class="tp-donut-center">'+esc(big)+'</div></div>'+
    '<div><div class="tp-big">'+esc(big)+'</div><div class="tp-muted">success · 7 days<br>'+
    esc(fmtInt(stats.successes7d))+' of '+esc(fmtInt(stats.runs7d))+' runs finished<br><br>'+
    esc(note)+'</div></div></div>';
@@ -214,7 +215,11 @@
    return rb-ra||b.runs-a.runs||a.label.localeCompare(b.label);
   });
   if(!rows.length)return '<p class="tp-muted">No routine runs recorded yet.</p>';
-  return rows.map(function(r){
+  /* Preview showed 8 routines; live can track far more. Cap the bars so
+     expanding results never becomes a page of its own -- the full table
+     in Details below still lists every routine. */
+  const shown=rows.slice(0,8),hidden=rows.length-shown.length;
+  return shown.map(function(r){
    const pct=r.rate===null?null:Math.round(r.rate*100);
    const width=pct===null||!r.runs?0:Math.max(pct,2);
    const tone=pct===null?'':pct>=80?'tp-good':pct>0?'tp-mid':'tp-low';
@@ -224,7 +229,8 @@
     '" style="width:'+width+'%"></i></div>'+
     '<div class="tp-pct">'+esc(pct===null?'—':pct+'%')+'<small>'+
     esc(fmtInt(r.runs))+(r.runs===1?' run':' runs')+'</small></div></div>';
-  }).join('');
+  }).join('')+(hidden?'<p class="tp-muted">+ '+hidden+' more routine'+
+   (hidden===1?'':'s')+' in Details below.</p>':'');
  }
  function chipLabel(check){
   const detail=String((check&&check.detail)||'');
@@ -280,7 +286,14 @@
  async function refresh(){
   const body=byId('telemetryRows'),status=byId('telemetryStatus'),
         healthList=byId('firstRunHealthList'),summary=byId('telemetrySummary');
-  if(busy||!body||!B().token||typeof B().api!=='function')return;
+  if(busy||!body||typeof B().api!=='function')return;
+  if(!B().token){
+   // Never leave the chip on "Checking…" forever: without a session the
+   // results cannot load, and that is a sign-in state, not a loading one.
+   if(summary)summary.textContent='Sign in to load routine results';
+   if(status)status.textContent='Waiting for sign-in';
+   return;
+  }
   busy=true;
   if(status)status.textContent='Checking…';
   try{
@@ -341,6 +354,12 @@
   const refreshBtn=byId('telemetryRefresh');
   if(refreshBtn&&!refreshBtn.dataset.bound){
    refreshBtn.dataset.bound='1';refreshBtn.addEventListener('click',refresh);
+  }
+  const panel=byId('telemetryPanel'),toggle=byId('telemetryToggle');
+  if(panel&&toggle&&!panel.dataset.toggleBound){
+   panel.dataset.toggleBound='1';
+   const sync=function(){toggle.textContent=panel.open?'Hide results \u25b4':'Show results \u25be'};
+   panel.addEventListener('toggle',sync);sync();
   }
   const exportBtn=byId('exportDiagnostics');
   if(exportBtn&&!exportBtn.dataset.bound){

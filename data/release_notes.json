@@ -1,204 +1,633 @@
 {
-  "version": 2,
+  "auto_entries": [
+    {
+      "badge": "Improved",
+      "body": "Merged 2026-12-24. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-24",
+      "pr": 203,
+      "sha": "e1ce4a3",
+      "status": "merged-not-live-proven",
+      "title": "Routine startup speed: wake worker on Run Now, reuse startup frame, single ADB resolve, warm OCR",
+      "universe": "monkeybot"
+    },
+    {
+      "badge": "Improved",
+      "body": "Merged 2026-12-24. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-24",
+      "pr": 202,
+      "sha": "767210c",
+      "status": "merged-not-live-proven",
+      "title": "Hard reload cache-bust: F5/Ctrl+R/Ctrl+F5 + Refresh on all views incl MultiPlayer",
+      "universe": "monkey-emulator"
+    },
+    {
+      "badge": "Fixed",
+      "body": "Merged 2026-12-24. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-24",
+      "pr": 201,
+      "sha": "776aaec",
+      "status": "merged-not-live-proven",
+      "title": "Fix LDPlayer launch deadlock + MultiPlayer QEMU fallback",
+      "universe": "monkey-emulator"
+    },
+    {
+      "badge": "Fixed",
+      "body": "Merged 2026-12-24. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-24",
+      "pr": 200,
+      "sha": "4f1caa6",
+      "status": "merged-not-live-proven",
+      "title": "Fix mobile zoom scale: whole hero art, compact topbar/type",
+      "universe": "monkeybot"
+    },
+    {
+      "badge": "Improved",
+      "body": "Merged 2026-12-24. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-24",
+      "pr": 199,
+      "sha": "490eb76",
+      "status": "merged-not-live-proven",
+      "title": "T hero responsive front door: restored photoreal art, KPI/donut open, fits any device",
+      "universe": "monkeybot"
+    },
+    {
+      "badge": "New",
+      "body": "Merged 2026-12-24. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-24",
+      "pr": 197,
+      "sha": "de2ff25",
+      "status": "merged-not-live-proven",
+      "title": "What's New auto-updates from merged PRs (merged-not-live-proven)",
+      "universe": "monkeybot"
+    },
+    {
+      "badge": "New",
+      "body": "Merged 2026-12-24. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-24",
+      "pr": 194,
+      "sha": "e2e7607",
+      "status": "merged-not-live-proven",
+      "title": "Mobile/PWA all platforms: manifest, network-first SW, install meta, safe-area layer",
+      "universe": "monkeybot"
+    },
+    {
+      "badge": "New",
+      "body": "Merged 2026-12-24. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-24",
+      "pr": 192,
+      "sha": "e3e63e5",
+      "status": "merged-not-live-proven",
+      "title": "Linux: tarball/.deb/AppImage packaging + installer/desktop-entry fixes",
+      "universe": "monkeybot"
+    },
+    {
+      "badge": "Improved",
+      "body": "Merged 2026-12-24. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-24",
+      "pr": 191,
+      "sha": "963cf6f",
+      "status": "merged-not-live-proven",
+      "title": "Top page collapsed chip + engine bridge honest states, no-clip top bar",
+      "universe": "monkeybot"
+    },
+    {
+      "badge": "Fixed",
+      "body": "Merged 2026-12-24. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-24",
+      "pr": 190,
+      "sha": "d34b6c0",
+      "status": "merged-not-live-proven",
+      "title": "Fix MultiPlayer identity detection on /?view=multiplayer",
+      "universe": "monkey-emulator"
+    },
+    {
+      "badge": "Improved",
+      "body": "Merged 2026-12-24. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-24",
+      "pr": 188,
+      "sha": "46aa37e",
+      "status": "merged-not-live-proven",
+      "title": "Identity restyle: MonkeyBot amber fleet engine, Emulator violet runtime",
+      "universe": "monkeybot"
+    },
+    {
+      "badge": "New",
+      "body": "Live-verified by Antonio on 2026-12-24: Basic $10/month (27 routines), Elite $25/month (44 routines), Legendary VIP $34.99/month (50 routines). Checkout is still Coming soon and nothing is charged yet; the routine counts are catalog tiers, not live-proven routines.",
+      "curated": true,
+      "date": "2026-12-24",
+      "pr": 187,
+      "proof": "Antonio verified the pricing display live on 2026-12-24 (screenshot): Basic $10, Elite $25, Legendary VIP $34.99, with 27/44/50 routine tiers. Pricing display only.",
+      "sha": "7dd81ef",
+      "status": "live-proven",
+      "title": "Membership pricing: Basic $10 / Elite $25 / VIP $34.99, fair routine tiers",
+      "universe": "monkeybot"
+    },
+    {
+      "badge": "Improved",
+      "body": "Merged 2026-12-24. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-24",
+      "pr": 185,
+      "sha": "3ffcbe8",
+      "status": "merged-not-live-proven",
+      "title": "YOLO HUD: letterbox loader, synthetic dataset pipeline, YOLO26n shadow model docs",
+      "universe": "monkeybot"
+    },
+    {
+      "badge": "Improved",
+      "body": "Merged 2026-12-24. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-24",
+      "pr": 184,
+      "sha": "50d2b98",
+      "status": "merged-not-live-proven",
+      "title": "MultiPlayer: Start/Open every instance + violet redesign",
+      "universe": "monkey-emulator"
+    },
+    {
+      "badge": "New",
+      "body": "Merged 2026-12-24. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-24",
+      "pr": 182,
+      "sha": "40d8c0e",
+      "status": "merged-not-live-proven",
+      "title": "Approved realistic logos + per-universe What's New",
+      "universe": "monkeybot"
+    },
+    {
+      "badge": "New",
+      "body": "Merged 2026-12-24. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-24",
+      "pr": 181,
+      "sha": "4c31df8",
+      "status": "merged-not-live-proven",
+      "title": "Self-healing: automatic bounded ADB recovery + unified audit",
+      "universe": "monkeybot"
+    },
+    {
+      "badge": "Improved",
+      "body": "Merged 2026-12-24. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-24",
+      "pr": 180,
+      "sha": "37e9a39",
+      "status": "merged-not-live-proven",
+      "title": "Top page: KPI cards, success donut, routine bars, health chips",
+      "universe": "monkeybot"
+    },
+    {
+      "badge": "New",
+      "body": "Merged 2026-12-24. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-24",
+      "pr": 179,
+      "sha": "f2032eb",
+      "status": "merged-not-live-proven",
+      "title": "Remote Relay: one-button connect, generated setup, enrollment fix, modal clipping",
+      "universe": "monkeybot"
+    },
+    {
+      "badge": "Improved",
+      "body": "Merged 2026-12-24. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-24",
+      "pr": 178,
+      "sha": "a198c23",
+      "status": "merged-not-live-proven",
+      "title": "Vision speed: vectorize CLAHE, cache template/candidate edge signatures",
+      "universe": "monkeybot"
+    },
+    {
+      "badge": "Fixed",
+      "body": "Merged 2026-12-24. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-24",
+      "pr": 177,
+      "sha": "4ef5309",
+      "status": "merged-not-live-proven",
+      "title": "Daily Farm audit: stranded-menu recovery, already-done no-ops, close-X contrast",
+      "universe": "monkeybot"
+    },
+    {
+      "badge": "New",
+      "body": "Merged 2026-12-21. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-21",
+      "pr": 176,
+      "sha": "9643eb6",
+      "status": "merged-not-live-proven",
+      "title": "Train Ants: skip commander prep, habitat panel training, level-agnostic",
+      "universe": "monkeybot"
+    },
+    {
+      "badge": "Improved",
+      "body": "Merged 2026-12-21. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-21",
+      "pr": 175,
+      "sha": "77bc88e",
+      "status": "merged-not-live-proven",
+      "title": "Speed track: batch spatial seeding, cache captures/OCR, poll instead of fixed sleeps",
+      "universe": "monkeybot"
+    },
+    {
+      "badge": "Fixed",
+      "body": "Merged 2026-12-21. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-21",
+      "pr": 174,
+      "sha": "c0154f5",
+      "status": "merged-not-live-proven",
+      "title": "Fix Daily Login Gift Center arrival, ladybug tap mapping, close-X bounds",
+      "universe": "monkeybot"
+    },
+    {
+      "badge": "Fixed",
+      "body": "Merged 2026-12-21. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-21",
+      "pr": 173,
+      "sha": "f179f77",
+      "status": "merged-not-live-proven",
+      "title": "Resolve Daily Quest ambiguous screen via declared expected screen",
+      "universe": "monkeybot"
+    },
+    {
+      "badge": "Fixed",
+      "body": "Merged 2026-12-21. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-21",
+      "pr": 171,
+      "sha": "4c6d608",
+      "status": "merged-not-live-proven",
+      "title": "Fix Deep Scan Bag tap: OCR-locate Bag, reject nest false-positive, guard Entrance",
+      "universe": "monkeybot"
+    },
+    {
+      "badge": "Improved",
+      "body": "Merged 2026-12-21. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-21",
+      "pr": 170,
+      "sha": "f4b2a23",
+      "status": "merged-not-live-proven",
+      "title": "Collapse telemetry/health to a summary chip, humanize labels",
+      "universe": "monkeybot"
+    },
+    {
+      "badge": "Improved",
+      "body": "Merged 2026-12-21. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-21",
+      "pr": 169,
+      "sha": "28a890d",
+      "status": "merged-not-live-proven",
+      "title": "Turn companion pet off by default, opt-in toggle only",
+      "universe": "monkeybot"
+    },
+    {
+      "badge": "New",
+      "body": "Merged 2026-12-21. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-21",
+      "pr": 168,
+      "sha": "6cc1ef9",
+      "status": "merged-not-live-proven",
+      "title": "Telemetry panel, first-run health and redacted diagnostics export",
+      "universe": "monkeybot"
+    },
+    {
+      "badge": "New",
+      "body": "Merged 2026-12-21. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-21",
+      "pr": 167,
+      "sha": "4c3db2c",
+      "status": "merged-not-live-proven",
+      "title": "Add security/contributing/releasing docs, Dependabot, coverage floor 52",
+      "universe": "monkeybot"
+    },
+    {
+      "badge": "Fixed",
+      "body": "Merged 2026-12-21. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-21",
+      "pr": 166,
+      "sha": "c4839fc",
+      "status": "merged-not-live-proven",
+      "title": "Fail Discord sign-in closed and fix swallowed NameError paths",
+      "universe": "monkeybot"
+    },
+    {
+      "badge": "New",
+      "body": "Merged 2026-12-21. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-21",
+      "pr": 165,
+      "sha": "d191ab1",
+      "status": "merged-not-live-proven",
+      "title": "Add Windows installer and prompted auto-update check",
+      "universe": "monkeybot"
+    },
+    {
+      "badge": "Improved",
+      "body": "Merged 2026-12-21. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-21",
+      "pr": 164,
+      "sha": "46ceb8f",
+      "status": "merged-not-live-proven",
+      "title": "Wire runtime capture into Perception facade with gated YOLO close",
+      "universe": "monkeybot"
+    },
+    {
+      "badge": "Fixed",
+      "body": "Merged 2026-12-21. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-21",
+      "pr": 163,
+      "sha": "13f77a9",
+      "status": "merged-not-live-proven",
+      "title": "Fix MultiPlayer stuck CONNECTING and pet edge clipping",
+      "universe": "monkey-emulator"
+    },
+    {
+      "badge": "Fixed",
+      "body": "Merged 2026-12-21. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-21",
+      "pr": 162,
+      "sha": "40cb32c",
+      "status": "merged-not-live-proven",
+      "title": "Treat already-done dailies as verified no-op success",
+      "universe": "monkeybot"
+    },
+    {
+      "badge": "Improved",
+      "body": "Merged 2026-12-21. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-21",
+      "pr": 161,
+      "sha": "d996f86",
+      "status": "merged-not-live-proven",
+      "title": "Universe polish rebased on main",
+      "universe": "monkeybot"
+    },
+    {
+      "badge": "Improved",
+      "body": "Merged 2026-12-21. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-21",
+      "pr": 160,
+      "sha": "b5d0392",
+      "status": "merged-not-live-proven",
+      "title": "Membership alignment: flyer tiers, shield never gated, honest readiness",
+      "universe": "monkeybot"
+    },
+    {
+      "badge": "Improved",
+      "body": "Merged 2026-12-21. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-21",
+      "pr": 159,
+      "sha": "33a20dc",
+      "status": "merged-not-live-proven",
+      "title": "Pet polish v2: bottom-right home, larger, idle life, drag and poke",
+      "universe": "monkeybot"
+    },
+    {
+      "badge": "Fixed",
+      "body": "Merged 2026-12-21. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-21",
+      "pr": 158,
+      "sha": "d50479b",
+      "status": "merged-not-live-proven",
+      "title": "Fix Simple Mode never executing",
+      "universe": "monkeybot"
+    },
+    {
+      "badge": "Improved",
+      "body": "Merged 2026-12-21. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-21",
+      "pr": 156,
+      "sha": "0d54f7c",
+      "status": "merged-not-live-proven",
+      "title": "Redesign pet companion with vector art and live expressions",
+      "universe": "monkeybot"
+    },
+    {
+      "badge": "New",
+      "body": "Merged 2026-12-21. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-21",
+      "pr": 155,
+      "sha": "5955775",
+      "status": "merged-not-live-proven",
+      "title": "Add Simple Mode front door with onboarding checklist",
+      "universe": "monkeybot"
+    },
+    {
+      "badge": "New",
+      "body": "Merged 2026-12-21. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-21",
+      "pr": 154,
+      "sha": "0783f25",
+      "status": "merged-not-live-proven",
+      "title": "Add unified Perception facade with calibrated confidence and golden-screen harness",
+      "universe": "monkeybot"
+    },
+    {
+      "badge": "Improved",
+      "body": "Merged 2026-12-21. Merged code is not live proof yet - it counts as live only after a real run on a real setup confirms it.",
+      "date": "2026-12-21",
+      "pr": 153,
+      "sha": "7d64acb",
+      "status": "merged-not-live-proven",
+      "title": "Make Dev Verified badge measured with provisional and revoked states",
+      "universe": "monkeybot"
+    }
+  ],
+  "auto_generated": {
+    "latest_pr": 203,
+    "source": "merged PR squash subjects on main (scripts/generate_whats_new.py)",
+    "status_rule": "merged-not-live-proven unless a curated entry carries live-proven status with proof; merged never auto-upgrades"
+  },
   "cards": [
     {
       "category": "SHIPPED · DEC 19, 2026",
-      "title": "RapidOCR + OpenCV Multi-Scale Template Engine",
-      "description": "Single-pass RapidOCR inspection is paired with OpenCV multi-scale template matching and HSV button/badge verification. Daily Login's fast path uses bounded visual evidence instead of repeated full Vision 3/4 graph polling.",
       "date": "Dec 19, 2026",
-      "status": "shipped"
+      "description": "Single-pass RapidOCR inspection is paired with OpenCV multi-scale template matching and HSV button/badge verification. Daily Login's fast path uses bounded visual evidence instead of repeated full Vision 3/4 graph polling.",
+      "status": "shipped",
+      "title": "RapidOCR + OpenCV Multi-Scale Template Engine"
     },
     {
       "category": "SHIPPED · DEC 19, 2026",
-      "title": "Fast Daily Login Rewards & Sub-Claim Checkboxes",
-      "description": "Daily Login Rewards has a direct ADB/RapidOCR execution path, separate Login Gift, Growth Weekly Pass / Ant Growth Supply and Login Box controls, free-claim gold/red-badge checks, paid-control blocking, and verified return-to-nest recovery.",
       "date": "Dec 19, 2026",
-      "status": "shipped"
+      "description": "Daily Login Rewards has a direct ADB/RapidOCR execution path, separate Login Gift, Growth Weekly Pass / Ant Growth Supply and Login Box controls, free-claim gold/red-badge checks, paid-control blocking, and verified return-to-nest recovery.",
+      "status": "shipped",
+      "title": "Fast Daily Login Rewards & Sub-Claim Checkboxes"
     },
     {
       "category": "SHIPPED · DEC 18, 2026",
-      "title": "Deep Resource & Speed ↑ Tally Ledger",
+      "date": "Dec 18, 2026",
       "description": "Deep Tally Scan opens Resource and Speed ↑ Tally, navigates the ledger, scans visible resource and speed totals, and persists the verified results without relying on a shallow HUD-only estimate.",
-      "date": "Dec 18, 2026",
-      "status": "shipped"
+      "status": "shipped",
+      "title": "Deep Resource & Speed ↑ Tally Ledger"
     },
     {
       "category": "SHIPPED · DEC 18, 2026",
-      "title": "Active Emulator Auto-Sort",
-      "description": "The fleet sidebar can pin the selected/running/ADB-connected emulators above stopped instances, with a persistent toggle and stable original order inside each status tier.",
       "date": "Dec 18, 2026",
-      "status": "shipped"
+      "description": "The fleet sidebar can pin the selected/running/ADB-connected emulators above stopped instances, with a persistent toggle and stable original order inside each status tier.",
+      "status": "shipped",
+      "title": "Active Emulator Auto-Sort"
     },
     {
       "category": "SHIPPED · DEC 16–17, 2026",
-      "title": "Interactive Remote Relay Control Panel",
-      "description": "The local Remote Relay panel configures the outbound WSS URL and host identity, generates a 256-bit host token, authenticates the operator, enrolls the host through the relay's authenticated registration endpoint, tests both operator and host handshakes, and starts the reconnecting heartbeat agent. A reachable relay and operator credentials remain required.",
       "date": "Dec 16–17, 2026",
-      "status": "shipped"
+      "description": "The local Remote Relay panel configures the outbound WSS URL and host identity, generates a 256-bit host token, authenticates the operator, enrolls the host through the relay's authenticated registration endpoint, tests both operator and host handshakes, and starts the reconnecting heartbeat agent. A reachable relay and operator credentials remain required.",
+      "status": "shipped",
+      "title": "Interactive Remote Relay Control Panel"
     },
     {
       "category": "FOUR-UNIVERSE ORBITAL PORTAL",
-      "title": "Four-Universe Orbital Portal — One installable home for all four worlds",
       "description": "The installable Ant Legion Universe portal brings AccountMaster, Ant META, MonkeyBot Desktop and Monkey Emulator into one connected home. Shared navigation, Commander identity, What's New history, offline app-shell support and local execution-engine health make the four universes feel like one operating picture. Ghost Runtime, bounded CoW fleet controls, per-nest VPN safeguards, outbound relay and tiered recovery code have also landed; a public relay endpoint, host enrollment and real-host acceptance remain separate operator setup steps.",
-      "status": "shipped"
+      "status": "shipped",
+      "title": "Four-Universe Orbital Portal — One installable home for all four worlds"
     },
     {
       "category": "VISION INTELLIGENCE 7.0 · DEC 18",
-      "title": "Vision Intelligence 7.0 — Tactical AI, Threat Guard & Safe Event Mapper",
+      "date": "Dec 18, 2026",
       "description": "Four modular engines add a fail-closed multimodal VLM fallback after two unsuccessful live OCR/template checks, resource-bottleneck and march prioritization, per-frame incoming-threat response, and persistent free-event path mapping. VLM candidates require confidence ≥ 0.80, safe classification and no nearby purchase/currency hazards; selectors are cached only after a verified post-tap transition. Peace Shields remain inventory-only and require manual activation; paid event controls and premium-spend actions remain blocked.",
-      "date": "Dec 18, 2026"
+      "title": "Vision Intelligence 7.0 — Tactical AI, Threat Guard & Safe Event Mapper"
     },
     {
       "category": "SHIPPED · DEC 16",
-      "title": "AUTO_INSTALL=0 — Isolated Android-x86 9.0-r2 Installation",
+      "date": "Dec 16",
       "description": "Emulator PR #20 and the combined Ghost Runtime PR #25 are merged. The verified Android-x86 9.0-r2 kernel/initrd launch the unattended installer against one managed 16 GiB QCOW2 as the only writable disk; the ISO remains a read-only CD-ROM and no host disk is exposed. An installed marker is withheld until Android boot and authenticated ADB pass. The implementation is shipped; the first destructive install and live Android/ADB/game foreground acceptance must still be performed on a disposable operator host.",
-      "date": "Dec 16"
+      "title": "AUTO_INSTALL=0 — Isolated Android-x86 9.0-r2 Installation"
     },
     {
       "category": "SHIPPED · DEC 16 / 17",
-      "title": "Remote Fleet PWA, Per-Nest WireGuard & Ghost Runtime",
+      "date": "Dec 16",
       "description": "AccountMaster PR #145 (Remote Fleet Command PWA), MonkeyBot PR #105 (outbound WSS relay agent, per-nest WireGuard namespace controls and approval-gated self-healing) and Emulator PR #25 (Ghost Runtime QMP framebuffer/checkpoints, linked QCOW2 overlays and opt-in host governor) are merged. The code is shipped, but no public relay endpoint or production VPN mesh is provisioned by these PRs; configure a reachable HTTPS/WSS relay, operator/host credentials and WireGuard peer settings before remote use.",
-      "date": "Dec 16"
+      "title": "Remote Fleet PWA, Per-Nest WireGuard & Ghost Runtime"
     },
     {
       "category": "SHIPPED · DEC 16 / 17",
-      "title": "Android Boot & Remote Relay Smoke Verifiers",
+      "date": "Dec 16",
       "description": "Merged verification tools cover the managed Android guest (boot completion, ADB authorization and com.global.antgame) and remote relay HTTPS/session authentication. The relay verifier never prints session tokens and does not claim a host is online. The scripts are shipped; their real-host acceptance runs remain operator checks.",
-      "date": "Dec 16"
+      "title": "Android Boot & Remote Relay Smoke Verifiers"
     },
     {
       "category": "FLEET SCALE & QUEUE",
-      "title": "No Fixed Fleet Queue Ceiling — Host-Bounded Active Slots",
+      "date": "Dec 16",
       "description": "MonkeyBot removes fixed product limits on requested rotation concurrency and selected LDPlayer queue size. Large selections are checked in bounded SQLite batches, while live CPU and available-memory admission still determine how many guest workers may run at once. Hardware, process memory, database size and I/O remain finite.",
-      "date": "Dec 16"
+      "title": "No Fixed Fleet Queue Ceiling — Host-Bounded Active Slots"
     },
     {
       "category": "NATIVE MULTIPLAYER CONTROL DECK",
-      "title": "Monkey MultiPlayer — Dedicated Native Desktop Window",
+      "date": "Dec 16",
       "description": "Monkey MultiPlayer opens in its own decorated OS window with the Obsidian glass deck, Cyber Violet and Neon Cyan styling, distinct native icon, first-load ADB/emulator discovery, Start All Farms, Stop All, Eco Mode at 15 FPS, Auto-Arrange Windows, Auto-Sync Ant Legion and Auto-Manage Nests.",
-      "date": "Dec 16"
+      "title": "Monkey MultiPlayer — Dedicated Native Desktop Window"
     },
     {
       "category": "SHIPPED · DEC 16",
-      "title": "One-Click Monkey Emulator Setup & Live Progress",
+      "date": "Dec 16",
       "description": "Auto-Setup verifies the official Android-x86 9.0-r2 ISO, extracts kernel/initrd and targets the managed 16 GiB base-android-antlegion.qcow2 using AUTO_INSTALL=0. Installer QEMU exposes that single writable disk plus the read-only ISO only; live stage progress is forwarded to the UI. Auto-snapshots and a shared-base rollback copy protect updates. The installer implementation is merged; the first-install Android boot and ADB/game foreground smoke remains a manual operator acceptance test.",
-      "date": "Dec 16"
+      "title": "One-Click Monkey Emulator Setup & Live Progress"
     },
     {
       "category": "SHIPPED · DEC 17",
-      "title": "Cross-Platform Host Heartbeat & Android Runtime Watchdog",
-      "description": "The Host Heartbeat Agent reports CPU/RAM, uptime, QEMU/LDPlayer process counts and ADB health on Windows, macOS and Linux. Tokens are enrolled through the authenticated local API and stored in the operating-system credential vault; a user-level Scheduled Task, LaunchAgent or systemd service can keep the monitor alive. Android runtime telemetry verifies boot completion, Ant Legion package/version, process/foreground state and doze-whitelist status. MonkeyBot can start the watchdog over ADB without copying bearer credentials into the guest. The cross-platform heartbeat and Android runtime watchdog implementation is included in the merged MonkeyBot fleet automation work; enrollment and a real device check-in must be verified on each operator host."
+      "description": "The Host Heartbeat Agent reports CPU/RAM, uptime, QEMU/LDPlayer process counts and ADB health on Windows, macOS and Linux. Tokens are enrolled through the authenticated local API and stored in the operating-system credential vault; a user-level Scheduled Task, LaunchAgent or systemd service can keep the monitor alive. Android runtime telemetry verifies boot completion, Ant Legion package/version, process/foreground state and doze-whitelist status. MonkeyBot can start the watchdog over ADB without copying bearer credentials into the guest. The cross-platform heartbeat and Android runtime watchdog implementation is included in the merged MonkeyBot fleet automation work; enrollment and a real device check-in must be verified on each operator host.",
+      "title": "Cross-Platform Host Heartbeat & Android Runtime Watchdog"
     },
     {
       "category": "ZERO-TOUCH DESKTOP AUTHENTICATION",
-      "title": "Local MonkeyBot Sessions — Automatic Guest Unlock",
-      "description": "MonkeyBot Desktop and Monkey MultiPlayer now establish a local guest session during startup when local Guest Mode is enabled. The session is verified by the local API and cached by the desktop/browser session; AccountMaster can bootstrap its own loopback guest session after localhost health succeeds. No session token needs to be copied between Universes. Browser Local Network Access permissions remain controlled by the browser."
+      "description": "MonkeyBot Desktop and Monkey MultiPlayer now establish a local guest session during startup when local Guest Mode is enabled. The session is verified by the local API and cached by the desktop/browser session; AccountMaster can bootstrap its own loopback guest session after localhost health succeeds. No session token needs to be copied between Universes. Browser Local Network Access permissions remain controlled by the browser.",
+      "title": "Local MonkeyBot Sessions — Automatic Guest Unlock"
     },
     {
       "category": "JUNGLE VISION RELAY",
-      "title": "Jungle Vision Relay — Vision Intelligence 7.0 · Live Vision X-Ray",
+      "date": "Dec 16",
       "description": "Jungle Vision Relay now presents Vision Intelligence 7.0 Live Vision X-Ray as the current visual intelligence identity. Self-correcting navigation, verified HUD/landmark/template recovery, settled drawer retries, safe Traceback to Nest and annotated incident reports remain guarded by screen-state evidence and Resource Guardian policy.",
-      "date": "Dec 16"
+      "title": "Jungle Vision Relay — Vision Intelligence 7.0 · Live Vision X-Ray"
     },
     {
       "category": "ROTATING EVENT CENTER & LINUX PARITY",
-      "title": "Five New Rotating Events + Linux Desktop Launcher",
-      "description": "Regular Events adds Alliance Flag Capture (Sign Up only during verified Sign-up phase), Personal Activity and Improve Specialized Ant milestone claims, plus Ant Quiz with exact verified answer-bank matching. Holiday Events adds Rare Hatchery free pulls and red-dot milestone claims only; Diamond and cash purchases remain blocked. Linux hosts can create the MonkeyBot Desktop .desktop launcher with the bundled Solar Banana icon."
+      "description": "Regular Events adds Alliance Flag Capture (Sign Up only during verified Sign-up phase), Personal Activity and Improve Specialized Ant milestone claims, plus Ant Quiz with exact verified answer-bank matching. Holiday Events adds Rare Hatchery free pulls and red-dot milestone claims only; Diamond and cash purchases remain blocked. Linux hosts can create the MonkeyBot Desktop .desktop launcher with the bundled Solar Banana icon.",
+      "title": "Five New Rotating Events + Linux Desktop Launcher"
     },
     {
       "category": "SCREEN INTELLIGENCE & SAFETY",
-      "title": "Vision Intelligence 4.0 — Semantic Scenes, Safe Taps & Vision X-Ray",
-      "description": "A multi-signal semantic scene classifier combines OCR, structural screen zones and perceptual signatures to predict each tap's expected destination. CLAHE-normalized multi-scale edge pyramids match harvested templates across 0.75x–1.35x size changes. Tap targets use a 20% safe interior and 30px currency buffer; per-template Template / OCR / Landmark Anchor success rates improve future matching. Autonomous Popup Interception may dismiss only verified Close X / Cancel / Back controls under Resource Guardian approval, otherwise Traceback to Nest is attempted. Jungle Vision Relay adds a live Vision X-Ray overlay: emerald safe targets, solar-gold spatial landmarks and crimson blocked currency zones."
+      "description": "A multi-signal semantic scene classifier combines OCR, structural screen zones and perceptual signatures to predict each tap's expected destination. CLAHE-normalized multi-scale edge pyramids match harvested templates across 0.75x–1.35x size changes. Tap targets use a 20% safe interior and 30px currency buffer; per-template Template / OCR / Landmark Anchor success rates improve future matching. Autonomous Popup Interception may dismiss only verified Close X / Cancel / Back controls under Resource Guardian approval, otherwise Traceback to Nest is attempted. Jungle Vision Relay adds a live Vision X-Ray overlay: emerald safe targets, solar-gold spatial landmarks and crimson blocked currency zones.",
+      "title": "Vision Intelligence 4.0 — Semantic Scenes, Safe Taps & Vision X-Ray"
     },
     {
       "category": "SCREEN INTELLIGENCE & TACTICAL AWARENESS",
-      "title": "Vision Intelligence 3.0 — Self-Healing Spatial Memory & Temporal Radar",
-      "description": "Teach Mode and Vision 3.0 share resolution-matched spatial landmarks across the fleet and Brain Pack. A three-frame visual buffer distinguishes transitions from freeze/deadlock, verifies post-tap state changes, and allows one guarded retry only for safe navigation controls. Tactical Radar surfaces incoming threats to Resource Guardian and Fleet Command; board, pin and progress parsers expose dHash signatures and badge states in Jungle Vision Relay."
+      "description": "Teach Mode and Vision 3.0 share resolution-matched spatial landmarks across the fleet and Brain Pack. A three-frame visual buffer distinguishes transitions from freeze/deadlock, verifies post-tap state changes, and allows one guarded retry only for safe navigation controls. Tactical Radar surfaces incoming threats to Resource Guardian and Fleet Command; board, pin and progress parsers expose dHash signatures and badge states in Jungle Vision Relay.",
+      "title": "Vision Intelligence 3.0 — Self-Healing Spatial Memory & Temporal Radar"
     },
     {
       "category": "COMMANDER INTELLIGENCE",
-      "title": "Commander Intent — Goal-Based Execution Planner",
-      "description": "Choose Manual Priority Queue or one of seven commander goals. MonkeyBot previews enabled routines, cooldowns, prerequisites and Resource Guardian reserve checks, then applies a conflict-free sequential plan with exclusive per-emulator screen access."
+      "description": "Choose Manual Priority Queue or one of seven commander goals. MonkeyBot previews enabled routines, cooldowns, prerequisites and Resource Guardian reserve checks, then applies a conflict-free sequential plan with exclusive per-emulator screen access.",
+      "title": "Commander Intent — Goal-Based Execution Planner"
     },
     {
       "category": "ADAPTIVE EVENT STRATEGY",
-      "title": "Event Intelligence — Reset-Aware Objective Tracking",
-      "description": "Regular & Holiday Event objectives are tracked as Completed, In Progress, Available / Incomplete, Locked, Disabled in Matrix or Blocked by Resource Guardian. Observed reset countdowns boost feasible incomplete objectives when less than four hours remain; an unknown timer is never guessed. Live status appears in the Matrix and What's New."
+      "description": "Regular & Holiday Event objectives are tracked as Completed, In Progress, Available / Incomplete, Locked, Disabled in Matrix or Blocked by Resource Guardian. Observed reset countdowns boost feasible incomplete objectives when less than four hours remain; an unknown timer is never guessed. Live status appears in the Matrix and What's New.",
+      "title": "Event Intelligence — Reset-Aware Objective Tracking"
     },
     {
       "category": "MULTI-NEST ORCHESTRATION",
-      "title": "Nest Fleet Command — Live Health & Emergency Controls",
-      "description": "A collapsible fleet table shows each active nest's status, current task, health and last successful action, with individual Pause / Resume and Global Emergency Pause. Per-emulator input locks isolate screen access; recoverable navigation failures trigger slot-local Traceback to Nest, with app relaunch limited to explicit app/ADB-loss signals."
+      "description": "A collapsible fleet table shows each active nest's status, current task, health and last successful action, with individual Pause / Resume and Global Emergency Pause. Per-emulator input locks isolate screen access; recoverable navigation failures trigger slot-local Traceback to Nest, with app relaunch limited to explicit app/ADB-loss signals.",
+      "title": "Nest Fleet Command — Live Health & Emergency Controls"
     },
     {
       "category": "BUILDING INTELLIGENCE",
-      "title": "36-Building Interactive Priority Grid",
-      "description": "Organize the complete 36-building upgrade queue by category, including standalone Odyssey alongside the Evolution Cave (Legacy) building. Choose priorities and apply prerequisite and resource checks before upgrades are attempted."
+      "description": "Organize the complete 36-building upgrade queue by category, including standalone Odyssey alongside the Evolution Cave (Legacy) building. Choose priorities and apply prerequisite and resource checks before upgrades are attempted.",
+      "title": "36-Building Interactive Priority Grid"
     },
     {
       "category": "ROTATING EVENT CENTER",
-      "title": "Regular & Holiday Event Center Suite",
-      "description": "The Regular and Holiday Event Center tabs expose seven individually selectable Matrix checkboxes for Specialized Ant Operation, Bug Flipper, Food Tussle, Strike First, Dream Manor, Lucky Gold Egg + Pass and Aggression. Each checkbox independently enables or skips its event handler; free-attempt checks, visual matching, red-dot rewards and zero-paid-spend protections remain in place."
+      "description": "The Regular and Holiday Event Center tabs expose seven individually selectable Matrix checkboxes for Specialized Ant Operation, Bug Flipper, Food Tussle, Strike First, Dream Manor, Lucky Gold Egg + Pass and Aggression. Each checkbox independently enables or skips its event handler; free-attempt checks, visual matching, red-dot rewards and zero-paid-spend protections remain in place.",
+      "title": "Regular & Holiday Event Center Suite"
     },
     {
       "category": "COLONY LOGISTICS",
-      "title": "Bazaar Supply Caravan & Commander Gear Auto-Switcher",
-      "description": "Dedicated Bazaar — Resource Transport Caravan card with exact Main Nest target, optional X,Y coordinates, four resource reserve floors, OCR-read Transport Cap and Tax %, idle-march preflight and a hard zero-Diamond transport lock. Commander gear sets switch for Builder, Researcher, Trainer and Combat tasks."
+      "description": "Dedicated Bazaar — Resource Transport Caravan card with exact Main Nest target, optional X,Y coordinates, four resource reserve floors, OCR-read Transport Cap and Tax %, idle-march preflight and a hard zero-Diamond transport lock. Commander gear sets switch for Builder, Researcher, Trainer and Combat tasks.",
+      "title": "Bazaar Supply Caravan & Commander Gear Auto-Switcher"
     },
     {
       "category": "TROOP TRAINING",
-      "title": "Four Barracks • T1–T14",
-      "description": "Configure Melee, Ranged, Haste and Mover barracks independently and train across the supported troop tiers."
+      "description": "Configure Melee, Ranged, Haste and Mover barracks independently and train across the supported troop tiers.",
+      "title": "Four Barracks • T1–T14"
     },
     {
       "category": "MULTI-NEST CONTROL",
-      "title": "Manage Char. Multi-Nest Switcher",
-      "description": "Discover nests through More → Settings → Manage Char., display the character roster in order and switch characters under one running emulator login."
+      "description": "Discover nests through More → Settings → Manage Char., display the character roster in order and switch characters under one running emulator login.",
+      "title": "Manage Char. Multi-Nest Switcher"
     },
     {
       "category": "SCREEN INTELLIGENCE & SAFETY",
-      "title": "Smart UI Brain & Zero-Diamond Protection",
-      "description": "Use learned screen states, verified navigation and Traceback to Nest recovery, with inventory-first Peace Shield handling and guarded actions that prevent Diamond and paid-purchase spending."
+      "description": "Use learned screen states, verified navigation and Traceback to Nest recovery, with inventory-first Peace Shield handling and guarded actions that prevent Diamond and paid-purchase spending.",
+      "title": "Smart UI Brain & Zero-Diamond Protection"
     },
     {
       "category": "BEAST DEN",
-      "title": "Beast Den — Pets, Quests, Assist Records & Free Contain",
-      "description": "New selectable Matrix routine for blue-badge owned Pet feeding with Pet Food balance checks, idle Beast quest dispatch, Assist Exploration Record / Claim All, and red-dot-only free Contain pulls. Optional Society Simulation merge-board automation remains off by default and requires verified Energy above 20."
+      "description": "New selectable Matrix routine for blue-badge owned Pet feeding with Pet Food balance checks, idle Beast quest dispatch, Assist Exploration Record / Claim All, and red-dot-only free Contain pulls. Optional Society Simulation merge-board automation remains off by default and requires verified Energy above 20.",
+      "title": "Beast Den — Pets, Quests, Assist Records & Free Contain"
     },
     {
       "category": "MATRIX TESTING",
-      "title": "Run Now ▶ Single-Routine Testing",
-      "description": "Every Matrix routine has its own Run Now control beside the priority arrows. Test only that routine on the selected LDPlayer slot, with step-by-step output in Streaming Bot Logs. Includes dedicated Beast Den and Regular & Holiday Event Center tests."
+      "description": "Every Matrix routine has its own Run Now control beside the priority arrows. Test only that routine on the selected LDPlayer slot, with step-by-step output in Streaming Bot Logs. Includes dedicated Beast Den and Regular & Holiday Event Center tests.",
+      "title": "Run Now ▶ Single-Routine Testing"
     },
     {
       "category": "LIVE CALIBRATION",
-      "title": "Per-Instance Live Routine Status Pills",
-      "description": "Each routine header shows its latest slot-specific result, including Completed, On Cooldown and Needs Teach states. Results and diagnostics persist in SQLite per LDPlayer instance."
+      "description": "Each routine header shows its latest slot-specific result, including Completed, On Cooldown and Needs Teach states. Results and diagnostics persist in SQLite per LDPlayer instance.",
+      "title": "Per-Instance Live Routine Status Pills"
     },
     {
       "category": "RESEARCH LAB",
-      "title": "Dual Research Queue Support",
-      "description": "Configure Max Research Queues to 1 or 2 per nest. The second slot is only used when it is unlocked and its separate Research action is visibly idle; premium speedups remain disabled."
+      "description": "Configure Max Research Queues to 1 or 2 per nest. The second slot is only used when it is unlocked and its separate Research action is visibly idle; premium speedups remain disabled.",
+      "title": "Dual Research Queue Support"
     },
     {
       "category": "SCOUT POST",
-      "title": "Pheromone Purple & Blue Event Pin Sweep",
-      "description": "Choose whether to sweep Purple & Blue Event Pins, complete Combat, Tent & Flag encounters and respect the stamina reserve floor. Diamond spending remains locked off."
+      "description": "Choose whether to sweep Purple & Blue Event Pins, complete Combat, Tent & Flag encounters and respect the stamina reserve floor. Diamond spending remains locked off.",
+      "title": "Pheromone Purple & Blue Event Pin Sweep"
     },
     {
       "category": "BUILDING INTELLIGENCE",
-      "title": "Standalone Odyssey Building",
-      "description": "Odyssey is treated as its own nest building and has a separate upgrade-priority entry. Evolution Cave — Legacy remains grouped with the Evolution Cave building."
+      "description": "Odyssey is treated as its own nest building and has a separate upgrade-priority entry. Evolution Cave — Legacy remains grouped with the Evolution Cave building.",
+      "title": "Standalone Odyssey Building"
     },
     {
       "category": "SCREEN INTELLIGENCE & SAFETY",
-      "title": "Vision Intelligence 2.0",
-      "description": "Combines OCR confidence, harvested button templates, proportional HUD evidence and screen-state graph nodes into a fail-closed recognition pipeline. Loading screens, system dialogs and interrupted navigation block blind taps; every selected or skipped target records its recognition breakdown, with deterministic screenshot-state replay regression coverage."
+      "description": "Combines OCR confidence, harvested button templates, proportional HUD evidence and screen-state graph nodes into a fail-closed recognition pipeline. Loading screens, system dialogs and interrupted navigation block blind taps; every selected or skipped target records its recognition breakdown, with deterministic screenshot-state replay regression coverage.",
+      "title": "Vision Intelligence 2.0"
     },
     {
       "category": "RESOURCE & SPENDING SAFETY",
-      "title": "Centralized Resource Guardian",
-      "description": "A single pre-action policy gate audits every verified routine tap. Diamonds and Buy & Use stay hard-blocked; stamina/AP allowances, reserve floors, Food/Leaf/Water/Fungus estimates, inventory-only Peace Shields, free/item speedups and per-run Bag Resource Box limits are enforced and summarized in Script Rules & Sleep."
+      "description": "A single pre-action policy gate audits every verified routine tap. Diamonds and Buy & Use stay hard-blocked; stamina/AP allowances, reserve floors, Food/Leaf/Water/Fungus estimates, inventory-only Peace Shields, free/item speedups and per-run Bag Resource Box limits are enforced and summarized in Script Rules & Sleep.",
+      "title": "Centralized Resource Guardian"
     }
-  ]
+  ],
+  "version": 2
 }

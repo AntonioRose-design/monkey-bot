@@ -3,7 +3,7 @@
    style, super super modern. This module is the ONLY place the MonkeyBot /
    Monkey Emulator identities are applied, so it can land without touching
    the top-page, Remote Relay, or logos work in flight.
-     MonkeyBot       amber/gold fleet engine — riveted plates, industrial type
+     MonkeyBot       photoreal T hero — navy/gold command deck
      Monkey Emulator violet/cyan runtime    — device frames, scanlines, mono
    Neither borrows AccountMaster ice-cyan or Ant META emerald. Presentation
    only: no routine, spend, membership, pet, or shield behavior changes.
@@ -14,9 +14,9 @@
   var TOKENS = {
     monkeybot: {
       scope: "universe-monkeybot",
-      bg: "#14100a", surface: "#1f1a12", surface2: "#2a2317", line: "#453a26",
-      accent: "#f59e0b", accentHi: "#f97316", brass: "#d4a94e",
-      text: "#fbf3e2", muted: "#c4b294", good: "#84cc16", bad: "#ef4444"
+      bg: "#05070a", surface: "#0e1320", surface2: "#121a2c", line: "#26324d",
+      accent: "#ffb02e", accentHi: "#ff7a18", brass: "#ffc95c",
+      text: "#ffffff", muted: "#a9b2c2", good: "#2ee6a8", bad: "#ff6b7a"
     },
     emulator: {
       scope: "universe-monkey-emulator",
@@ -26,53 +26,82 @@
     }
   };
 
-  function identityFor(pathname, title) {
-    var hay = String(pathname || "") + " " + String(title || "");
+  function identityFor(pathname, title, search) {
+    /* Live MultiPlayer is served at /?view=multiplayer (app/main.py), so the
+       pathname alone is "/" — the query is the identity. The title is only a
+       fallback: this script runs in <head>, before <title> is parsed when it
+       precedes it, so doc.title can still be empty here. */
+    var path = String(pathname || "");
+    var query = String(search || "");
+    var split = path.indexOf("?");
+    if (split >= 0) {
+      query = path.slice(split) + (query ? "&" + query.replace(/^\?/, "") : "");
+      path = path.slice(0, split);
+    }
+    if (/[?&]view=multiplayer(?:&|$)/i.test(query)) return "emulator";
+    var hay = path + " " + String(title || "");
     return /multiplayer|monkey\s*emulator/i.test(hay) ? "emulator" : "monkeybot";
   }
 
   function monkeyBotCss(t) {
     return [
-      /* Remap the page variables: warm charcoal + engine amber, cyan evicted. */
+      /* Remap the page variables: preview navy + solar gold, brown evicted. */
       "html." + t.scope + "{--bg:" + t.bg + ";--panel:" + t.surface + ";--panel2:" + t.surface +
-        ";--panel3:" + t.surface2 + ";--line:rgba(212,169,78,.28);--text:" + t.text +
-        ";--muted:" + t.muted + ";--dim:#9a8560;--gold:" + t.accent + ";--gold2:#b45309" +
-        ";--goldwash:rgba(245,158,11,.12);--cyan:" + t.brass + ";--orange:" + t.accentHi +
-        ";--red:" + t.bad + ";--shadow:inset 0 1px 0 rgba(251,243,226,.09),inset 0 -2px 0 rgba(0,0,0,.55),0 10px 24px rgba(0,0,0,.4)}",
-      "html." + t.scope + " body{background:radial-gradient(ellipse at 45% -20%,rgba(245,158,11,.12),transparent 46%)," + t.bg + "}",
-      /* Machine fascia top bar with rivet row. */
-      "html." + t.scope + " .topbar{background:linear-gradient(180deg,#2a2317,#1a150d);border-bottom:2px solid " + t.line + ";box-shadow:inset 0 1px 0 rgba(251,243,226,.1),0 6px 18px rgba(0,0,0,.45)}",
+        ";--panel3:" + t.surface2 + ";--line:rgba(255,201,92,.28);--text:" + t.text +
+        ";--muted:" + t.muted + ";--dim:#6d7889;--gold:" + t.accent + ";--gold2:#ff7a18" +
+        ";--goldwash:rgba(255,176,46,.12);--cyan:" + t.brass + ";--orange:" + t.accentHi +
+        ";--red:" + t.bad + ";--shadow:inset 0 1px 0 rgba(255,255,255,.09),inset 0 -2px 0 rgba(0,0,0,.55),0 10px 24px rgba(0,0,0,.4)}",
+      "html." + t.scope + " body{background:radial-gradient(ellipse at 45% -20%,rgba(255,176,46,.12),transparent 46%)," + t.bg + "}",
+      /* Command deck top bar. */
+      "html." + t.scope + " .topbar{background:linear-gradient(180deg,#121a2c,#0a0e16);border-bottom:2px solid " + t.line + ";box-shadow:inset 0 1px 0 rgba(255,255,255,.1),0 6px 18px rgba(0,0,0,.45)}",
       "html." + t.scope + " .brand h1{text-transform:uppercase;font-weight:900;letter-spacing:.03em}",
-      "html." + t.scope + " .brandmark{border-color:rgba(245,158,11,.65);background:linear-gradient(145deg,rgba(245,158,11,.28),rgba(180,83,9,.12));color:" + t.accent + ";border-radius:10px;box-shadow:inset 0 1px 0 rgba(251,243,226,.25),0 0 22px rgba(245,158,11,.22)}",
-      "html." + t.scope + " .status-dot{background:" + t.accentHi + ";box-shadow:0 0 12px rgba(249,115,22,.85)}",
-      /* Riveted plates, not glass. */
-      "html." + t.scope + " .panel,html." + t.scope + " .routine-card,html." + t.scope + " .fleet-card,html." + t.scope + " .tp-card{background:linear-gradient(170deg," + t.surface2 + "," + t.surface + " 55%);border:1px solid " + t.line + ";border-radius:12px;box-shadow:inset 0 1px 0 rgba(251,243,226,.09),inset 0 -2px 0 rgba(0,0,0,.55),0 10px 24px rgba(0,0,0,.4)}",
-      "html." + t.scope + " .panel-head{border-bottom:1px solid rgba(212,169,78,.22)}",
+      "html." + t.scope + " .brandmark{border-color:rgba(255,176,46,.65);background:linear-gradient(145deg,rgba(255,176,46,.28),rgba(180,83,9,.12));color:" + t.accent + ";border-radius:10px;box-shadow:inset 0 1px 0 rgba(255,255,255,.25),0 0 22px rgba(255,176,46,.22)}",
+      "html." + t.scope + " .status-dot{background:" + t.accentHi + ";box-shadow:0 0 12px rgba(255,122,24,.85)}",
+      /* Glass command plates. */
+      "html." + t.scope + " .panel,html." + t.scope + " .routine-card,html." + t.scope + " .fleet-card,html." + t.scope + " .tp-card{background:linear-gradient(170deg," + t.surface2 + "," + t.surface + " 55%);border:1px solid " + t.line + ";border-radius:12px;box-shadow:inset 0 1px 0 rgba(255,255,255,.09),inset 0 -2px 0 rgba(0,0,0,.55),0 10px 24px rgba(0,0,0,.4)}",
+      "html." + t.scope + " .panel-head{border-bottom:1px solid rgba(255,201,92,.22)}",
       "html." + t.scope + " .panel-head h2,html." + t.scope + " .tp-head,html." + t.scope + " .upper{text-transform:uppercase;font-weight:900;letter-spacing:.05em}",
       "html." + t.scope + " .upper{color:" + t.accent + "}",
-      /* Chunky pressable buttons with a hard bottom edge. */
-      "html." + t.scope + " button{border-radius:10px;background:" + t.surface2 + ";border-color:" + t.line + ";box-shadow:0 3px 0 rgba(0,0,0,.6),inset 0 1px 0 rgba(251,243,226,.12);text-transform:uppercase;letter-spacing:.02em}",
-      "html." + t.scope + " button:hover{border-color:rgba(245,158,11,.65)}",
+      /* Pressable gold buttons. */
+      "html." + t.scope + " button{border-radius:10px;background:" + t.surface2 + ";border-color:" + t.line + ";box-shadow:0 3px 0 rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.12);text-transform:uppercase;letter-spacing:.02em}",
+      "html." + t.scope + " button:hover{border-color:rgba(255,176,46,.65)}",
       "html." + t.scope + " button:active{transform:translateY(2px);box-shadow:0 1px 0 rgba(0,0,0,.6)}",
-      "html." + t.scope + " button.primary{background:linear-gradient(180deg," + t.accentHi + "," + t.accent + ");border-color:#b45309;color:#241300;box-shadow:0 4px 0 #7c4a03}",
-      "html." + t.scope + " input,html." + t.scope + " select{background:#171208;border-color:" + t.line + ";border-radius:9px}",
-      "html." + t.scope + " input:focus,html." + t.scope + " select:focus{border-color:" + t.accent + ";box-shadow:0 0 0 2px rgba(245,158,11,.25)}",
+      "html." + t.scope + " button.primary{background:linear-gradient(180deg," + t.accentHi + "," + t.accent + ");border-color:#ff7a18;color:#1c1000;box-shadow:0 4px 0 #8a4a03}",
+      "html." + t.scope + " input,html." + t.scope + " select{background:#0a0e16;border-color:" + t.line + ";border-radius:9px}",
+      "html." + t.scope + " input:focus,html." + t.scope + " select:focus{border-color:" + t.accent + ";box-shadow:0 0 0 2px rgba(255,176,46,.25)}",
       "html." + t.scope + " input[type=checkbox]{accent-color:" + t.accent + "}",
-      /* Top page / telemetry: gauge numerals, piston bars, honest chips. */
-      "html." + t.scope + " .kpi,html." + t.scope + " .tp-kpi{background:#171208;border:1px solid " + t.line + ";border-radius:10px;box-shadow:inset 0 2px 6px rgba(0,0,0,.55)}",
+      /* Top page / telemetry: KPI numerals, gold bars, honest chips. */
+      "html." + t.scope + " .kpi,html." + t.scope + " .tp-kpi{background:#0a0e16;border:1px solid " + t.line + ";border-radius:10px;box-shadow:inset 0 2px 6px rgba(0,0,0,.55)}",
       "html." + t.scope + " .kpi strong,html." + t.scope + " .tp-kpi-n,html." + t.scope + " .tp-big{color:" + t.accent + ";font-weight:900}",
-      "html." + t.scope + " .tp-bar{background:linear-gradient(90deg,#b45309," + t.accentHi + ")}",
-      "html." + t.scope + " .tp-track{background:#171208;box-shadow:inset 0 1px 4px rgba(0,0,0,.7)}",
+      /* Track is the dark groove; the FILL (i) carries the tone. Painting
+         the track amber made every bar look full regardless of %. */
+      "html." + t.scope + " .tp-bar{background:#0a0e16;box-shadow:inset 0 1px 4px rgba(0,0,0,.7)}",
+      "html." + t.scope + " .tp-bar i{background:" + t.bad + "}",
+      "html." + t.scope + " .tp-bar i.tp-mid{background:linear-gradient(90deg,#ff7a18," + t.accentHi + ")}",
+      "html." + t.scope + " .tp-bar i.tp-good{background:" + t.good + "}",
+      /* Donut is SVG: stroke, not background. */
+      "html." + t.scope + " .tp-track{stroke:#121a2c}",
+      "html." + t.scope + " .tp-arc-good{stroke:" + t.good + "}html." + t.scope + " .tp-arc-mid{stroke:" + t.accent + "}html." + t.scope + " .tp-arc-low{stroke:" + t.bad + "}html." + t.scope + " .tp-arc-none{stroke:#121a2c}",
+      "html." + t.scope + " .tp-routine{border-bottom-color:rgba(255,201,92,.16)}",
+      "html." + t.scope + " .tp-kpi.tp-warn{border-color:rgba(255,176,46,.55);background:#1d1607}",
+      /* Front-door surfaces the recolor missed: hard-coded cyan/navy in
+         the inline sheet survived and washed the identity out. */
+      "html." + t.scope + " .runtime-control-strip{background:linear-gradient(180deg,#0e1320,#0a0e16);border-bottom:1px solid " + t.line + "}",
+      "html." + t.scope + " .runtime-control-strip .runtime-kicker{color:" + t.muted + "}",
+      "html." + t.scope + " .runtime-control-strip .runtime-primary{border-color:rgba(255,176,46,.55);background:linear-gradient(110deg,rgba(255,176,46,.22),rgba(255,122,24,.14));color:" + t.text + "}",
+      "html." + t.scope + " .simple-kpi{background:#0a0e16;border-color:" + t.line + "}",
+      "html." + t.scope + " #telemetryPanel>summary{color:" + t.text + "}",
+      "html." + t.scope + " .status-pill{border-color:" + t.line + ";background:#0a0e16;color:" + t.text + "}",
       "html." + t.scope + " .tp-chip{border:1px solid " + t.line + ";background:" + t.surface2 + ";color:" + t.text + ";text-transform:uppercase;font-weight:850}",
       "html." + t.scope + " .tp-chip-ok{color:" + t.good + "}html." + t.scope + " .tp-chip-warn{color:" + t.accent + "}html." + t.scope + " .tp-chip-fail{color:" + t.bad + "}",
       "html." + t.scope + " .telemetry-panel{border-color:" + t.line + "}",
-      /* Relay / self-healing / membership dialogs: riveted plate dialogs. */
-      "html." + t.scope + " .glass-dialog-panel,html." + t.scope + " .brain-modal,html." + t.scope + " .membership-modal,html." + t.scope + " .whats-new-dialog{background:linear-gradient(165deg," + t.surface2 + "," + t.surface + ");border:1px solid rgba(245,158,11,.45);border-radius:14px;box-shadow:inset 0 1px 0 rgba(251,243,226,.14),inset 0 -3px 0 rgba(0,0,0,.6),0 32px 90px rgba(0,0,0,.7)}",
+      /* Relay / self-healing / membership dialogs: glass dialogs. */
+      "html." + t.scope + " .glass-dialog-panel,html." + t.scope + " .brain-modal,html." + t.scope + " .membership-modal,html." + t.scope + " .whats-new-dialog{background:linear-gradient(165deg," + t.surface2 + "," + t.surface + ");border:1px solid rgba(255,176,46,.45);border-radius:14px;box-shadow:inset 0 1px 0 rgba(255,255,255,.14),inset 0 -3px 0 rgba(0,0,0,.6),0 32px 90px rgba(0,0,0,.7)}",
       "html." + t.scope + " .glass-dialog-head small{color:" + t.accent + ";text-transform:uppercase;letter-spacing:.14em}",
-      "html." + t.scope + " .glass-dialog-actions .glass-primary{background:linear-gradient(180deg," + t.accentHi + "," + t.accent + ");border-color:#b45309;color:#241300;box-shadow:0 4px 0 #7c4a03}",
+      "html." + t.scope + " .glass-dialog-actions .glass-primary{background:linear-gradient(180deg," + t.accentHi + "," + t.accent + ");border-color:#ff7a18;color:#1c1000;box-shadow:0 4px 0 #8a4a03}",
       "html." + t.scope + " .remote-relay-grid{border-color:" + t.line + "}",
       "html." + t.scope + " .tag{background:" + t.surface2 + ";border-color:" + t.line + ";color:" + t.text + "}",
-      "html." + t.scope + " .tag.goldtag{color:" + t.accent + ";border-color:rgba(245,158,11,.5)}",
+      "html." + t.scope + " .tag.goldtag{color:" + t.accent + ";border-color:rgba(255,176,46,.5)}",
       "html." + t.scope + " :focus-visible{outline:2px solid " + t.accentHi + ";outline-offset:2px}"
     ].join("\n");
   }
@@ -107,6 +136,9 @@
       "html." + t.scope + " button:hover{border-color:" + t.accent + "}",
       "html." + t.scope + " button.primary{background:linear-gradient(120deg,#6d28d9," + t.accent + ");border-color:" + t.accent + ";color:#fff;box-shadow:0 8px 26px rgba(139,92,246,.45)}",
       "html." + t.scope + " button.cyan{background:rgba(139,92,246,.16);border-color:rgba(139,92,246,.55);color:" + t.accentHi + "}",
+      /* Create Instance (.btn-big, page CSS) must outrank the generic button
+         rule above or it loses its violet gradient to surface2. */
+      "html." + t.scope + " button.btn-big{background:linear-gradient(135deg,#a78bfa," + t.accent + " 55%,#6d28d9);border-color:transparent;color:#fff;box-shadow:0 10px 28px rgba(139,92,246,.55),inset 0 1px 0 rgba(255,255,255,.35)}",
       "html." + t.scope + " input,html." + t.scope + " select{background:#120826;border-color:" + t.line + ";border-radius:999px}",
       "html." + t.scope + " input:focus,html." + t.scope + " select:focus{border-color:" + t.accent + ";box-shadow:0 0 0 3px rgba(34,211,238,.22)}",
       "html." + t.scope + " .chip{border-color:rgba(139,92,246,.55);color:" + t.accentHi + ";font-family:ui-monospace,'SF Mono',Consolas,monospace}",
@@ -134,8 +166,11 @@
     return (identity === "emulator" ? emulatorCss(t) : monkeyBotCss(t)) + "\n" + REDUCED;
   }
 
-  function apply(doc, pathname) {
-    var identity = identityFor(pathname, doc && doc.title);
+  function apply(doc, location) {
+    var loc = location || {};
+    var identity = typeof loc === "string"
+      ? identityFor(loc, doc && doc.title)
+      : identityFor(loc.pathname, doc && doc.title, loc.search);
     var root = doc.documentElement;
     root.classList.add(TOKENS[identity].scope);
     var style = doc.createElement("style");
@@ -148,7 +183,7 @@
   }
 
   if (typeof document !== "undefined" && typeof window !== "undefined") {
-    apply(document, window.location && window.location.pathname);
+    apply(document, window.location);
   }
   if (typeof module !== "undefined" && module.exports) {
     module.exports = { TOKENS: TOKENS, identityFor: identityFor, cssFor: cssFor, apply: apply };
