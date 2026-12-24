@@ -226,7 +226,8 @@ def annotate_fusion(regions: list[dict[str, Any]]) -> int:
         fused = fuse_evidence(group)
         item["fused_confidence"] = fused["confidence"]
         item["evidence_kinds"] = fused["kinds"]
-        item["tap_target"] = fused["tap_target"]
+        # A badge overlapping a real control is still never the target.
+        item["tap_target"] = fused["tap_target"] and not is_badge_region(item)
         if fused["agreement"]:
             fused_count += 1
     return fused_count
