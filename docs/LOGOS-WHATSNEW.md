@@ -10,13 +10,16 @@ orbit bar. No legacy branding, no internal version stamps in the UI.
 - `app/static/logos-whatsnew.js` — the three approved 256px logos as
   inline WebP data URIs, installed into the desktop header, login mark,
   favicon, universe orbit bar, and the MultiPlayer header/favicon.
-- `app/static/whats-new.json` — What's New entries for `monkeybot` (5)
-  and `monkey-emulator` (3) only. The module embeds the same data so it
-  works offline; a test pins the two copies together. Append new entries
-  at the top of the right array: `date`, `badge`
-  (`New|Fixed|Improved|Coming`), `title`, `body`. Human copy only — no
-  PR numbers or SHAs. `Coming` means not live yet and renders with a
-  "Not live yet" note.
+- `app/static/whats-new.json` — What's New entries for `monkeybot` and
+  `monkey-emulator` only. The module embeds the same data so it works
+  offline; a test pins the two copies together. Entries are
+  auto-generated from merged PRs by `scripts/generate_whats_new.py`
+  (see `docs/WHATS-NEW-AUTOUPDATE.md`); curated human entries
+  (`"curated": true`, optional `"pr": NNN`) win over generated copy.
+  Human copy only in visible fields — no PR numbers or SHAs. `Coming`
+  means not merged yet and renders with a "Not live yet" note; merged
+  entries render "Merged · not live-proven yet" until a human promotes
+  them with proof.
 - What's New surface: a per-universe tabbed panel at the top of the
   existing What's New modal on the desktop page, and its own dialog on
   the MultiPlayer page (Quick actions → Open What's New), defaulting to
