@@ -2,8 +2,17 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#0d0618">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="MultiPlayer">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="format-detection" content="telephone=no">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/svg+xml" href="/static/monkeybot-icon.svg">
+<link rel="apple-touch-icon" href="/favicon.png">
+<script defer src="/static/pwa.js"></script>
 <title>Monkey MultiPlayer · Instance Command</title>
 <script src="/static/identity-restyle.js"></script>
 <style>
@@ -98,6 +107,7 @@ details.sources-panel summary::-webkit-details-marker{display:none}
 @media(max-width:760px){.hero-create{flex-wrap:wrap}.hero-create .acts{margin-left:0;width:100%}.hero-create img.mp-logo{width:72px;height:72px}}
 @media(prefers-reduced-motion:reduce){.mp-card{transition:none}.mp-card:hover{transform:none}}
 </style>
+<link rel="stylesheet" href="/static/mobile.css">
 </head>
 <body>
 <header class="top">
