@@ -21,8 +21,9 @@ class VersionSingleSourceTests(unittest.TestCase):
     def test_ui_reads_version_not_hardcoded(self):
         self.assertIn('id="visionPill"', INDEX)
         self.assertIn("build.vision_label", INDEX)
-        self.assertIn("id=\"visionTag\"", MULTI)
-        self.assertIn("api/desktop/build", MULTI)
+        # MultiPlayer carries no version stamp user-facing (Antonio, 2026-12-24).
+        self.assertNotIn('id="visionTag"', MULTI)
+        self.assertNotIn("Vision", MULTI)
         # Commit hash is tooltip detail, never the headline.
         self.assertNotIn("'COMMIT '+", INDEX)
         self.assertIn("byId('buildHash').title='Build '", INDEX)
@@ -32,7 +33,9 @@ class MultiPlayerCalmTests(unittest.TestCase):
     def test_no_repeated_shouting_status(self):
         self.assertNotIn("READ-ONLY HOST", MULTI)
         self.assertNotIn("BOT IDLE", MULTI)
-        self.assertIn("View only", MULTI)
+        # Every launchable instance gets Start/Open; "View only" is gone.
+        self.assertNotIn("View only", MULTI)
+        self.assertIn("Start / Open", MULTI)
         self.assertIn('class="chip', MULTI)
 
     def test_ids_are_tooltip_only(self):
