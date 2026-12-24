@@ -526,6 +526,12 @@ async def require_api_token(request: Request, call_next):
     }
     if request.url.path in public_auth_paths:
         protected = False
+    # Host enrollment authenticates with the relay operator session inside
+    # the route itself; the MonkeyBot bearer middleware must not block it,
+    # or Save & Test / Connect can never enroll against a relay running
+    # this same app (the operator session is not a MonkeyBot session).
+    if request.method == 'POST' and request.url.path == '/api/remote/hosts':
+        protected = False
     if protected:
         configured_token = os.getenv('MONKEY_BOT_API_TOKEN', '')
         supplied = request.headers.get('authorization', '')

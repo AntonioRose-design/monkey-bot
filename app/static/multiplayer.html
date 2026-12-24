@@ -343,7 +343,7 @@ document.querySelectorAll('[data-layout]').forEach(button=>button.addEventListen
  $('remoteRelay').addEventListener('click',async()=>{
   try{
    const status=await raw('api/remote/status',{method:'GET'});
-   const steps=[['Relay address set',!!status.relay_url_configured],['This desktop has an identity',!!(status.host_id_configured&&status.host_token_configured)],['Operator sign-in ready',!!status.operator_login_configured],['Connected now',Number(status.connected_hosts||0)>0]];
+   const steps=[['Relay address set',!!status.relay_url_configured],['This desktop has an identity',!!(status.host_id_configured&&status.host_token_configured)],['Operator sign-in ready',!!status.operator_login_configured],['Connected now',!!status.agent_connected]];
    const done=steps.filter(s=>s[1]).length;
    const message=(done===steps.length?'Remote Relay is ready.':'Remote Relay setup: '+done+' of '+steps.length+' steps done. MonkeyBot works fully without it — finish these only for remote access.')+'\n\n'+steps.map(s=>(s[1]?'✓ ':'○ ')+s[0]).join('\n')+'\n\nOpen MonkeyBot Desktop → Remote Relay to finish setup.';
    await showGlassDialog({title:'Remote Relay Status',message,input:false,confirmLabel:'Close',showCancel:false});

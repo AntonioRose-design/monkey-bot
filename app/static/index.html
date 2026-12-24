@@ -447,8 +447,15 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
 .quick-actions-header b{font:800 13px/1.4 'Plus Jakarta Sans',Inter,sans-serif;color:#f5c542;letter-spacing:.08em;text-transform:uppercase}
 .quick-actions-header small{display:block;color:#94a3b8;font:11px/1.4 Inter,sans-serif;text-transform:none;letter-spacing:0}
 .quick-actions-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;padding:15px}
-.remote-relay-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-@media(max-width:600px){.remote-relay-grid{grid-template-columns:1fr}}
+.remote-relay-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+#remoteRelayModal .whats-new-dialog{width:min(720px,calc(100vw - 36px));min-width:0;overflow-x:hidden}
+.remote-relay-body{padding:14px 18px 4px;min-width:0}
+.remote-relay-grid label,.remote-relay-grid>div{min-width:0}
+.remote-relay-token-row{display:flex;gap:6px;margin-top:5px;min-width:0}
+.remote-relay-token-row input{flex:1 1 auto;min-width:0;width:auto}
+.remote-relay-token-row button{flex:0 0 auto}
+#remoteRelayBundle{width:100%;box-sizing:border-box;margin-top:6px;background:#080d15;border:1px solid #39475c;border-radius:8px;color:#eef4ff;font:10px/1.5 ui-monospace,monospace;padding:9px}
+@media(max-width:600px){.remote-relay-grid{grid-template-columns:minmax(0,1fr)}.remote-relay-body{padding:12px 12px 2px}}
 .quick-actions-grid button{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;min-height:64px;padding:11px 13px;text-align:left;border:1px solid rgba(148,163,184,.17);border-radius:11px;background:linear-gradient(135deg,#151b26,#0f131c);color:#f8fafc}
 .quick-actions-grid button:hover{border-color:rgba(245,197,66,.6);background:linear-gradient(135deg,rgba(245,197,66,.11),rgba(6,182,212,.06))}
 .quick-actions-grid button b{font:750 12px/1.4 'Plus Jakarta Sans',Inter,sans-serif}
@@ -918,24 +925,38 @@ body.simple-mode .routine-card{padding:10px 12px}
 </div>
 
 <div id="remoteRelayModal" class="whats-new-overlay hidden" aria-hidden="true">
- <section class="whats-new-dialog" role="dialog" aria-modal="true" aria-labelledby="remoteRelayTitle" style="max-width:720px">
+ <section class="whats-new-dialog" role="dialog" aria-modal="true" aria-labelledby="remoteRelayTitle">
   <header class="whats-new-head"><div><small>MONKEYBOT DESKTOP • SECURE OUTBOUND CONNECTION</small><h2 id="remoteRelayTitle">Remote Relay Control Panel</h2><p>Optional: reach this desktop from elsewhere. Most people never need this. Secrets are never shown back in the browser.</p></div><button type="button" class="ghost" id="closeRemoteRelay" aria-label="Close Remote Relay">✕</button></header>
-  <div id="remoteRelayChecklist" aria-live="polite" style="margin:0 0 14px"><p class="small">Checking setup…</p></div>
-  <details id="remoteRelayAdvanced"><summary class="small" style="cursor:pointer;margin-bottom:10px">Relay settings</summary>
+  <div class="remote-relay-body">
+  <div id="remoteRelayChecklist" aria-live="polite" style="margin:0 0 12px"><p class="small">Checking setup…</p></div>
+  <p class="small" id="remoteRelayIntro" style="margin:0 0 12px">No hosted relay exists yet, so Connect needs one thing from you: the address of a relay you deployed. Everything else — host identity, tokens, passcode — is generated for you. MonkeyBot works fully without remote access.</p>
+  <div id="remoteRelayGenerateRow" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px">
+   <button type="button" class="primary" id="generateRemoteSetup">Generate my setup</button>
+   <span class="small">One click creates every credential and a copy-paste block for your relay.</span>
+  </div>
+  <div id="remoteRelayBundleWrap" class="hidden" style="margin-bottom:12px">
+   <label class="small" for="remoteRelayBundle">Relay settings — paste into your relay deployment, then redeploy/restart it. Shown once.</label>
+   <textarea id="remoteRelayBundle" readonly rows="7" spellcheck="false"></textarea>
+   <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px">
+    <button type="button" class="ghost" id="copyRemoteBundle">Copy relay settings</button>
+    <span class="small" id="remoteRelayPasscodeOnce"></span>
+   </div>
+  </div>
+  <label class="small" style="display:block;margin-bottom:12px">Relay address (the one manual input · HTTPS/WSS)<input id="remoteRelayUrl" type="url" placeholder="https://relay.example.com" style="width:100%;margin-top:5px"></label>
+  <details id="remoteRelayAdvanced"><summary class="small" style="cursor:pointer;margin-bottom:10px">Advanced — identity &amp; operator sign-in (auto-generated; leave blank to reuse saved)</summary>
   <div class="remote-relay-grid">
-   <label class="small" style="grid-column:1/-1"><input id="remoteRelayEnabled" type="checkbox" checked> Enable outbound relay agent</label>
-   <label class="small" style="grid-column:1/-1">Relay URL (HTTPS/WSS · Tailscale/LAN/tunnel)<input id="remoteRelayUrl" type="url" placeholder="https://relay.example.com or wss://relay.example.com" style="width:100%;margin-top:5px"></label>
-   <label class="small">Host ID<input id="remoteRelayHostId" type="text" value="monkeybot-desktop" maxlength="64" style="width:100%;margin-top:5px"></label>
-   <div><label class="small" for="remoteRelayHostToken">Host token</label><div style="display:flex;gap:6px;margin-top:5px"><input id="remoteRelayHostToken" type="password" autocomplete="new-password" style="width:100%"><button id="generateRemoteHostToken" type="button" class="ghost">Generate Token</button></div></div>
-   <label class="small" style="grid-column:1/-1">Operator Login Token (issued by the relay)<input id="remoteRelayOperatorLogin" type="password" autocomplete="off" style="width:100%;margin-top:5px"></label>
-   <label class="small" style="grid-column:1/-1">Operator passcode (6–12 digits)<input id="remoteRelayPasscode" type="password" inputmode="numeric" maxlength="12" autocomplete="new-password" style="width:100%;margin-top:5px"></label>
+   <label class="small">Host ID<input id="remoteRelayHostId" type="text" maxlength="64" placeholder="Auto-generated" style="width:100%;margin-top:5px"></label>
+   <div><label class="small" for="remoteRelayHostToken">Host token</label><div class="remote-relay-token-row"><input id="remoteRelayHostToken" type="password" autocomplete="new-password" placeholder="Saved — leave blank to reuse"><button id="generateRemoteHostToken" type="button" class="ghost">Generate</button><button id="copyRemoteHostToken" type="button" class="ghost">Copy</button></div></div>
+   <label class="small" style="grid-column:1/-1">Operator login token<input id="remoteRelayOperatorLogin" type="password" autocomplete="off" placeholder="Saved — leave blank to reuse" style="width:100%;margin-top:5px"></label>
+   <label class="small" style="grid-column:1/-1">Operator passcode (6–12 digits · only needed for first connect / re-enroll)<input id="remoteRelayPasscode" type="password" inputmode="numeric" maxlength="12" autocomplete="new-password" style="width:100%;margin-top:5px"></label>
+   <div style="grid-column:1/-1"><button type="button" class="ghost" id="regenerateRemoteSetup">Regenerate setup (rotates every credential)</button></div>
   </div>
   </details>
   <p class="small" id="remoteRelayConfigStatus" aria-live="polite" style="margin:14px 0">Load relay settings…</p>
-  <footer class="whats-new-foot"><span id="remoteRelayConnectionState">Not connected</span><div style="display:flex;gap:8px"><button type="button" class="ghost" id="closeRemoteRelayFooter">Cancel</button><button type="button" class="primary" id="saveTestRemoteRelay">Save &amp; Test Connection</button></div></footer>
+  </div>
+  <footer class="whats-new-foot"><span id="remoteRelayConnectionState">Not connected</span><div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="ghost hidden" id="disconnectRemoteRelay">Disconnect</button><button type="button" class="ghost" id="closeRemoteRelayFooter">Close</button><button type="button" class="primary" id="saveTestRemoteRelay">Connect</button></div></footer>
  </section>
 </div>
-
 <script>
 if(new URLSearchParams(window.location.search).get('embed')==='universe')document.body.classList.add('universe-embed');
 const requestedView = new URLSearchParams(window.location.search).get("view");
@@ -1005,7 +1026,7 @@ async function api(path,options){
  if(config.body!==undefined&&!headers['Content-Type'])headers['Content-Type']='application/json';
  const response=await fetch(apiUrl(path),Object.assign({},config,{headers:headers}));
  const data=await response.json().catch(function(){return {}});
- if(!response.ok)throw new Error(data.detail||('Request failed ('+response.status+')'));
+ if(!response.ok)throw new Error(data.detail||data.error||('Request failed ('+response.status+')'));
  return data;
 }
 
@@ -3113,21 +3134,42 @@ byId('quickActionsModal').addEventListener('click',function(event){const button=
 document.addEventListener('keydown',function(event){if((event.ctrlKey||event.metaKey)&&String(event.key).toLowerCase()==='k'){event.preventDefault();openQuickActions()}if(event.key==='Escape'&&byId('quickActionsModal').classList.contains('is-open'))closeQuickActions()});
 byId('ghostRuntimeButton').addEventListener('click',()=>runQuickAction('auto-setup-emulator'));
 byId('launchNestButton').addEventListener('click',()=>runQuickAction('open-multiplayer'));
+let remoteRelayPoll=null;
+let remoteRelayConfig=null;
 async function openRemoteRelayPanel(){
  const modal=byId('remoteRelayModal');modal.classList.remove('hidden');modal.setAttribute('aria-hidden','false');
  byId('remoteRelayConfigStatus').textContent='Loading local relay configuration…';
  try{
   const config=await api('/api/remote/config');
-  byId('remoteRelayEnabled').checked=!!config.enabled;
+  remoteRelayConfig=config;
   byId('remoteRelayUrl').value=config.relay_url||'';
-  byId('remoteRelayHostId').value=config.host_id||'monkeybot-desktop';
+  byId('remoteRelayHostId').value=config.host_id||'';
+  byId('remoteRelayHostId').placeholder=config.suggested_host_id?('Auto-generated · '+config.suggested_host_id):'Auto-generated';
   byId('remoteRelayHostToken').value='';byId('remoteRelayHostToken').type='password';byId('remoteRelayOperatorLogin').value='';byId('remoteRelayPasscode').value='';
-  byId('remoteRelayConfigStatus').textContent='Re-enter secrets only to change them.';
+  byId('remoteRelayGenerateRow').style.display=config.provisioned?'none':'flex';
+  byId('remoteRelayConfigStatus').textContent=config.provisioned
+   ?(config.enrolled?'Setup saved. Press Connect — no secrets to re-enter.':'Setup generated. Deploy the relay settings, paste the relay address, enter the passcode once, then Connect.')
+   :'Press Generate my setup, deploy the copied relay settings, paste the relay address, then Connect.';
   const status=await api('/api/remote/status');
   renderRemoteRelayChecklist(config,status);
-  byId('remoteRelayConnectionState').textContent=status.agent_connected?'Connected':'Not connected';
+  updateRemoteRelayConnectionState(status);
  }catch(error){byId('remoteRelayConfigStatus').textContent=error.message||'Could not load local configuration.'}
+ if(remoteRelayPoll)clearInterval(remoteRelayPoll);
+ remoteRelayPoll=setInterval(pollRemoteRelayStatus,2500);
  byId('closeRemoteRelay').focus();
+}
+async function pollRemoteRelayStatus(){
+ if(byId('remoteRelayModal').classList.contains('hidden'))return;
+ try{
+  const status=await api('/api/remote/status');
+  if(remoteRelayConfig)renderRemoteRelayChecklist(remoteRelayConfig,status);
+  updateRemoteRelayConnectionState(status);
+ }catch(error){}
+}
+function updateRemoteRelayConnectionState(status){
+ byId('remoteRelayConnectionState').textContent=status.agent_connected?'Connected':(status.enabled?'Connecting…':'Not connected');
+ byId('remoteRelayConnectionState').title=(!status.agent_connected&&status.agent_error)?('Last connection error: '+status.agent_error):'';
+ byId('disconnectRemoteRelay').classList.toggle('hidden',!(status.enabled||status.agent_connected));
 }
 function renderRemoteRelayChecklist(config,status){
  const steps=[
@@ -3138,33 +3180,98 @@ function renderRemoteRelayChecklist(config,status){
  ];
  const done=steps.filter(s=>s[1]).length;
  byId('remoteRelayChecklist').innerHTML='<p class="small"><b>'+(done===steps.length?'Remote Relay is ready.':'Remote Relay setup: '+done+' of '+steps.length+' steps done.')+'</b>'+(done<steps.length?' Finish the steps below only if you want remote access — MonkeyBot works fully without it.':'')+'</p><ul class="small" style="margin:8px 0 0;padding-left:18px">'+steps.map(s=>'<li>'+(s[1]?'✓ ':'○ ')+s[0]+'</li>').join('')+'</ul>';
- const adv=byId('remoteRelayAdvanced');if(adv)adv.open=done<steps.length;
+ const adv=byId('remoteRelayAdvanced');if(adv&&config&&config.provisioned&&!config.enrolled)adv.open=true;
 }
-function closeRemoteRelayPanel(){byId('remoteRelayModal').classList.add('hidden');byId('remoteRelayModal').setAttribute('aria-hidden','true')}
+function closeRemoteRelayPanel(){
+ byId('remoteRelayModal').classList.add('hidden');byId('remoteRelayModal').setAttribute('aria-hidden','true');
+ if(remoteRelayPoll){clearInterval(remoteRelayPoll);remoteRelayPoll=null}
+ // Generated secrets are shown once; never leave them sitting in the DOM.
+ byId('remoteRelayBundle').value='';byId('remoteRelayBundleWrap').classList.add('hidden');
+ byId('remoteRelayPasscodeOnce').textContent='';
+ byId('remoteRelayHostToken').value='';byId('remoteRelayHostToken').type='password';
+ byId('remoteRelayOperatorLogin').value='';byId('remoteRelayPasscode').value='';
+}
+async function generateRemoteSetup(regenerate){
+ const button=byId(regenerate?'regenerateRemoteSetup':'generateRemoteSetup');
+ button.disabled=true;
+ byId('remoteRelayConfigStatus').textContent='Generating setup…';
+ try{
+  const result=await api('/api/remote/provision',{method:'POST',body:JSON.stringify({relay_url:byId('remoteRelayUrl').value.trim(),host_id:byId('remoteRelayHostId').value.trim(),regenerate:!!regenerate})});
+  byId('remoteRelayHostId').value=result.host_id||'';
+  byId('remoteRelayBundle').value=result.relay_env||'';
+  byId('remoteRelayBundleWrap').classList.remove('hidden');
+  byId('remoteRelayPasscodeOnce').textContent='Your Remote Fleet passcode (save it now, shown once): '+(result.operator_passcode||'');
+  byId('remoteRelayPasscode').value=result.operator_passcode||'';
+  byId('remoteRelayGenerateRow').style.display='none';
+  remoteRelayConfig=await api('/api/remote/config');
+  const status=await api('/api/remote/status');
+  renderRemoteRelayChecklist(remoteRelayConfig,status);updateRemoteRelayConnectionState(status);
+  byId('remoteRelayConfigStatus').textContent='Setup generated and saved on this desktop. Copy the relay settings into your relay deployment and redeploy it, paste the relay address above, then press Connect.';
+  toast('Remote Relay setup generated. Copy the relay settings before closing — they are shown once.');
+ }catch(error){byId('remoteRelayConfigStatus').textContent=error.message||'Could not generate setup.'}
+ finally{button.disabled=false}
+}
+async function copyRemoteText(text,label){
+ try{await navigator.clipboard.writeText(text);toast(label+' copied.')}
+ catch(error){toast('Copy failed — select the text and copy it manually.')}
+}
 byId('remoteRelayButton').addEventListener('click',openRemoteRelayPanel);
 byId('closeRemoteRelay').addEventListener('click',closeRemoteRelayPanel);
 byId('closeRemoteRelayFooter').addEventListener('click',closeRemoteRelayPanel);
 byId('remoteRelayModal').addEventListener('click',function(event){if(event.target===byId('remoteRelayModal'))closeRemoteRelayPanel()});
+byId('generateRemoteSetup').addEventListener('click',function(){generateRemoteSetup(false)});
+byId('regenerateRemoteSetup').addEventListener('click',async function(){
+ if(await confirmAction('Regenerating rotates the host token, operator token, passcode and session secret. The relay will reject this desktop until you deploy the new relay settings. Continue?','Regenerate setup'))generateRemoteSetup(true);
+});
+byId('copyRemoteBundle').addEventListener('click',function(){copyRemoteText(byId('remoteRelayBundle').value,'Relay settings')});
+byId('copyRemoteHostToken').addEventListener('click',function(){
+ const value=byId('remoteRelayHostToken').value;
+ if(!value){toast('No new host token to copy — the saved token is never shown back. Generate one to replace it.');return}
+ copyRemoteText(value,'Host token');
+});
 byId('generateRemoteHostToken').addEventListener('click',function(){
  const bytes=new Uint8Array(32);crypto.getRandomValues(bytes);
  byId('remoteRelayHostToken').value=Array.from(bytes).map(value=>value.toString(16).padStart(2,'0')).join('');
  byId('remoteRelayHostToken').type='text';
 });
-byId('saveTestRemoteRelay').addEventListener('click',async function(){
- const button=byId('saveTestRemoteRelay');button.disabled=true;button.textContent='Testing…';
- byId('remoteRelayConfigStatus').textContent='Testing the connection…';
+byId('disconnectRemoteRelay').addEventListener('click',async function(){
+ const button=byId('disconnectRemoteRelay');button.disabled=true;
  try{
-  const result=await api('/api/remote/config',{method:'POST',body:JSON.stringify({
-   enabled:byId('remoteRelayEnabled').checked,relay_url:byId('remoteRelayUrl').value.trim(),
+  const result=await api('/api/remote/disconnect',{method:'POST',body:'{}'});
+  updateRemoteRelayConnectionState(result.status||{});
+  byId('remoteRelayConfigStatus').textContent='Disconnected. Setup is kept — press Connect to reconnect.';
+  remoteRelayConfig=await api('/api/remote/config');
+  renderRemoteRelayChecklist(remoteRelayConfig,result.status||{});
+ }catch(error){byId('remoteRelayConfigStatus').textContent=error.message||'Disconnect failed.'}
+ finally{button.disabled=false}
+});
+byId('saveTestRemoteRelay').addEventListener('click',async function(){
+ const button=byId('saveTestRemoteRelay');button.disabled=true;button.textContent='Connecting…';
+ byId('remoteRelayConfigStatus').textContent='Testing the relay connection…';
+ try{
+  const result=await api('/api/remote/connect',{method:'POST',body:JSON.stringify({
+   relay_url:byId('remoteRelayUrl').value.trim(),
    host_id:byId('remoteRelayHostId').value.trim(),host_token:byId('remoteRelayHostToken').value,
    operator_login:byId('remoteRelayOperatorLogin').value,operator_passcode:byId('remoteRelayPasscode').value
   })});
-  byId('remoteRelayConfigStatus').textContent='Saved and connection test passed.';renderRemoteRelayChecklist({relay_url:byId('remoteRelayUrl').value,host_token_configured:true,operator_login_configured:true},{agent_connected:true});
-  byId('remoteRelayConnectionState').textContent='Connection test passed · heartbeat agent reconnecting';
+  if(result.host_id)byId('remoteRelayHostId').value=result.host_id;
   byId('remoteRelayHostToken').value='';byId('remoteRelayHostToken').type='password';byId('remoteRelayOperatorLogin').value='';byId('remoteRelayPasscode').value='';
-  toast('Remote Relay settings saved and handshake verified.');
- }catch(error){byId('remoteRelayConfigStatus').textContent=error.message||'Remote Relay test failed.';byId('remoteRelayConnectionState').textContent='Not connected';}
- finally{button.disabled=false;button.textContent='Save & Test Connection'}
+  remoteRelayConfig=await api('/api/remote/config');
+  byId('remoteRelayGenerateRow').style.display='none';
+  byId('remoteRelayConfigStatus').textContent='Handshake verified. Waiting for the outbound agent to connect…';
+  toast('Remote Relay handshake verified.');
+  for(let attempt=0;attempt<10;attempt++){
+   const status=await api('/api/remote/status');
+   renderRemoteRelayChecklist(remoteRelayConfig,status);updateRemoteRelayConnectionState(status);
+   if(status.agent_connected){byId('remoteRelayConfigStatus').textContent='Connected. This desktop is reachable through the relay — sign in to Remote Fleet Command with your operator token and passcode.';break}
+   if(attempt===9)byId('remoteRelayConfigStatus').textContent='Handshake verified; agent is still reconnecting'+(status.agent_error?(' ('+status.agent_error+')'):'')+'. The checklist updates automatically.';
+   await new Promise(resolve=>setTimeout(resolve,1500));
+  }
+ }catch(error){
+  byId('remoteRelayConfigStatus').textContent=error.message||'Remote Relay connect failed.';
+  if(/passcode|enroll|Generate setup/i.test(error.message||''))byId('remoteRelayAdvanced').open=true;
+ }
+ finally{button.disabled=false;button.textContent='Connect'}
 });
 byId('selfHealingButton').addEventListener('click',async()=>{
  try{
