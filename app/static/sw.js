@@ -3,9 +3,9 @@
    is network-first and /api is never intercepted or cached: a stale control
    surface must never be served as if it were live. Only static assets use
    stale-while-revalidate, and the cached page is an offline fallback only. */
-const CACHE_NAME = 'monkeybot-shell-v1';
+const CACHE_NAME = 'monkeybot-shell-v2';
 const CACHE_PREFIX = 'monkeybot-shell-';
-const APP_SHELL = ['/', '/manifest.webmanifest', '/static/mobile.css', '/static/pwa.js', '/static/monkeybot-icon.svg'];
+const APP_SHELL = ['/', '/manifest.webmanifest', '/static/mobile.css', '/static/t-hero.css', '/static/pwa.js', '/static/monkeybot-icon.svg'];
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(APP_SHELL)).then(() => self.skipWaiting()));
 });

@@ -1,4 +1,4 @@
-"""Per-universe identity restyle: MonkeyBot amber fleet engine, Monkey
+"""Per-universe identity restyle: MonkeyBot navy/gold T hero, Monkey
 Emulator violet/cyan runtime. Execution-path tests: the module is run in
 Node the way the pages load it, and the injected CSS is asserted."""
 import json
@@ -85,18 +85,18 @@ class IdentityRestyleTests(unittest.TestCase):
         self.assertIn("--bg:#0d0618", css)
         self.assertIn("button.primary{background:linear-gradient(120deg,#6d28d9,#8b5cf6)", css)
         self.assertIn("button.btn-big{background:linear-gradient(135deg,#a78bfa,#8b5cf6", css)
-        for amber in ("#14100a", "#f59e0b", "#f97316"):
+        for amber in ("#14100a", "#f59e0b", "#ffb02e"):
             self.assertNotIn(amber, css)
         self.assertEqual(self.out["desktopApply"], "monkeybot")
         self.assertEqual(self.out["desktopScope"], ["universe-monkeybot"])
 
-    def test_monkeybot_is_amber_fleet_engine(self):
+    def test_monkeybot_is_navy_gold_t_hero(self):
         css = self.out["mb"].lower()
-        for token in ("#14100a", "#1f1a12", "#f59e0b", "#f97316", "#d4a94e"):
+        for token in ("#05070a", "#0e1320", "#ffb02e", "#ff7a18", "#ffc95c"):
             self.assertIn(token, css)
         # Riveted plates + industrial type + chunky pressable buttons.
         self.assertIn("text-transform:uppercase", css)
-        self.assertIn("box-shadow:0 4px 0 #7c4a03", css)
+        self.assertIn("box-shadow:0 4px 0 #8a4a03", css)
         # Top page / telemetry and relay/self-healing dialog surfaces.
         for sel in (".tp-card", ".tp-bar", ".tp-chip", ".glass-dialog-panel",
                     ".remote-relay-grid", ".routine-card"):
@@ -125,9 +125,9 @@ class IdentityRestyleTests(unittest.TestCase):
 
     def test_emulator_borrows_no_other_universe(self):
         css = self.out["emu"].lower()
-        self.assertNotIn("#f59e0b", css)   # MonkeyBot amber
+        self.assertNotIn("#ffb02e", css)   # MonkeyBot gold
         self.assertNotIn("#f97316", css)   # MonkeyBot flame/orange primary
-        self.assertNotIn("#14100a", css)   # MonkeyBot warm-charcoal bg
+        self.assertNotIn("#05070a", css)   # MonkeyBot navy bg
         self.assertNotIn("#2ee66b", css)   # Ant META emerald
 
     def test_wiring_exactly_once_in_head_of_each_page(self):
@@ -145,12 +145,12 @@ class IdentityRestyleTests(unittest.TestCase):
     def test_bar_track_is_groove_fill_carries_tone(self):
         css = self.out["mb"].lower()
         # Regression: track painted amber = every bar looked full.
-        self.assertIn(".tp-bar{background:#171208", css)
-        self.assertIn(".tp-bar i.tp-good{background:#84cc16}", css)
+        self.assertIn(".tp-bar{background:#0a0e16", css)
+        self.assertIn(".tp-bar i.tp-good{background:#2ee6a8}", css)
         self.assertIn(".tp-bar i.tp-mid{background:linear-gradient", css)
         # Donut is SVG: identity must set stroke, not background.
-        self.assertIn(".tp-track{stroke:#2a2317}", css)
-        self.assertIn(".tp-arc-good{stroke:#84cc16}", css)
+        self.assertIn(".tp-track{stroke:#121a2c}", css)
+        self.assertIn(".tp-arc-good{stroke:#2ee6a8}", css)
         # Front-door hard-coded cyan/navy surfaces are remapped.
         self.assertIn(".runtime-control-strip{", css)
         self.assertIn(".runtime-primary{", css)
