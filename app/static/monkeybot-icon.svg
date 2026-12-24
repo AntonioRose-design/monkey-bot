@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="MonkeyBot emblem">
+  <rect x="14" y="14" width="484" height="484" rx="112" fill="#0a0d14" stroke="#facc15" stroke-width="10"/>
+  <circle cx="138" cy="266" r="66" fill="#e5ab1c"/>
+  <circle cx="374" cy="266" r="66" fill="#e5ab1c"/>
+  <circle cx="138" cy="266" r="36" fill="#1e232b"/>
+  <circle cx="374" cy="266" r="36" fill="#1e232b"/>
+  <ellipse cx="256" cy="292" rx="148" ry="153" fill="#e5ab1c"/>
+  <ellipse cx="256" cy="292" rx="128" ry="133" fill="#12171f"/>
+  <ellipse cx="256" cy="300" rx="98" ry="106" fill="#facc15"/>
+  <ellipse cx="256" cy="309" rx="72" ry="80" fill="#ffe79d"/>
+  <ellipse cx="219" cy="283" rx="18" ry="26" fill="#12171f"/>
+  <ellipse cx="293" cy="283" rx="18" ry="26" fill="#12171f"/>
+  <circle cx="225" cy="274" r="6" fill="#fffbeb"/>
+  <circle cx="299" cy="274" r="6" fill="#fffbeb"/>
+  <ellipse cx="256" cy="348" rx="54" ry="38" fill="#facc15"/>
+  <ellipse cx="256" cy="338" rx="28" ry="15" fill="#12171f"/>
+  <path d="M222 362 Q256 388 290 362" fill="none" stroke="#12171f" stroke-width="8" stroke-linecap="round"/>
+</svg>
