@@ -1,0 +1,50 @@
+# STAGED WORKFLOW -- not active until Antonio pastes it into
+# .github/workflows/whats-new-autoupdate.yml (the GitHub connector cannot
+# write workflow files). See docs/WHATS-NEW-AUTOUPDATE.md.
+#
+# On every push to main (i.e. every merged PR), regenerate What's New from
+# merged PR squash subjects and commit the data files if they changed.
+# Generated entries are status merged-not-live-proven, never live-proven.
+# The bot commit uses GITHUB_TOKEN, which does not retrigger workflows,
+# so this cannot loop.
+name: What's New auto-update
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: whats-new-autoupdate
+  cancel-in-progress: false
+
+jobs:
+  regenerate:
+    name: Regenerate What's New from merged PRs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out main with history for the generator
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 80
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Regenerate What's New
+        run: python scripts/generate_whats_new.py --limit 60
+      - name: Commit if changed
+        run: |
+          if git diff --quiet -- app/static/whats-new.json app/static/logos-whatsnew.js data/release_notes.json; then
+            echo "What's New already up to date."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add app/static/whats-new.json app/static/logos-whatsnew.js data/release_notes.json
+          git commit -m "What's New: auto-update from merged PRs [skip whats-new]"
+          git push
