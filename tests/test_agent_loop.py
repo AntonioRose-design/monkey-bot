@@ -39,7 +39,9 @@ class AgentLoopTests(unittest.TestCase):
         frames = [
             {"text": "Mail", "fingerprint": "a", "regions": [region("Claim", 10, 10)]},
             {"text": "Mail", "fingerprint": "b", "regions": [region("X", 100, 10)]},
-            {"text": "Nest", "fingerprint": "c", "regions": []},
+            {"text": "Nest Quests Mail Alliance Bag", "fingerprint": "c",
+             "scene": "nest_overview", "screen_state": "nest_hud",
+             "regions": []},
         ]
         index = {"value": 0}
         def observe():

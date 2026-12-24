@@ -25,6 +25,9 @@ class GoalSpec:
     target_signals: tuple[str, ...]
     success_criteria: tuple[str, ...]
     max_steps: int = MAX_STEPS
+    # Text that proves THIS goal's surface was actually checked.  Any
+    # sub-menu (e.g. Commander Info) must not count as already-done.
+    surface_signals: tuple[str, ...] = ()
 
 
 @dataclass
@@ -41,26 +44,31 @@ GOALS: dict[str, GoalSpec] = {
         "Collect only free daily login rewards and return to the nest.",
         ("login gift", "login box", "daily", "gift center", "ladybug", "claim", "free"),
         ("login box", "claim", "nest_hud"),
+        surface_signals=("gift center", "login gift", "login box"),
     ),
     "base_rewards": GoalSpec(
         "Collect safe free mailbox rewards and return to the nest.",
         ("mail", "inbox", "claim", "collect", "free", "receive"),
         ("mail", "claim", "nest_hud"),
+        surface_signals=("mail", "inbox"),
     ),
     "quest_rewards": GoalSpec(
         "Collect safe free quest rewards and return to the nest.",
         ("quests", "quest", "claim", "collect", "free", "milestone"),
         ("quest", "claim", "nest_hud"),
+        surface_signals=("quest", "milestone"),
     ),
     "rank_rewards": GoalSpec(
         "Collect safe free ranking/event rewards and return to the nest.",
         ("events", "rank", "ranking", "reward", "claim", "collect", "free"),
         ("rank", "claim", "nest_hud"),
+        surface_signals=("rank", "ranking"),
     ),
     "alliance_tasks": GoalSpec(
         "Collect safe free alliance help/rewards and return to the nest.",
         ("alliance", "help", "claim", "collect", "free", "gift"),
         ("alliance", "help", "nest_hud"),
+        surface_signals=("alliance", "gift level"),
     ),
 }
 
@@ -108,7 +116,10 @@ def classify_screen(observation: dict[str, Any]) -> str:
         return "popup_modal"
     if any(x in text for x in ("mail", "quest", "alliance", "gift", "ranking", "login")):
         return "sub_menu"
-    return "nest_hud"
+    # Never default an unrecognized screen to nest_hud: a stranded
+    # Commander Info / promo menu then looked like home, so the loop
+    # neither recovered nor entered the goal surface.
+    return "unknown"
 
 
 def _center(item: dict[str, Any]) -> tuple[int, int] | None:
@@ -218,7 +229,15 @@ def run_ooda(
     scroll_used = False
     progress = False
     checked_goal_surface = False
+    nonclaim_submenu_taps = 0
+    tried_nonclaim_labels: set[str] = set()
+    android_backs = 0
     evidence = str(observation.get("text") or "").casefold()
+
+    def is_claimable(candidate: dict[str, Any]) -> bool:
+        return bool(CLAIM_RE.search(str(candidate.get("label") or ""))
+                    or candidate.get("source") in {
+                        "notification_badge", "spatial_landmark"})
 
     def goal_complete(current: dict[str, Any]) -> bool:
         state_now = classify_screen(current)
@@ -241,24 +260,49 @@ def run_ooda(
             return OODAResult(False, "paid_or_purchase_modal_blocked", step, actions, observation)
 
         if state == "sub_menu":
-            checked_goal_surface = True
+            # Only this goal's own surface counts as checked.  A stranded
+            # neighbouring menu (Commander Info, a promo, ...) previously
+            # set this flag, so backing out claimed already-done without
+            # ever looking at the goal surface.
+            surface = goal.surface_signals or tuple(
+                signal for signal in goal.target_signals
+                if signal.casefold() not in {
+                    "claim", "collect", "free", "help", "receive", "daily"})
+            normalized_text = re.sub(r"\s+", " ", text)
+            if any(signal.casefold() in normalized_text for signal in surface):
+                checked_goal_surface = True
         candidates = rank_candidates(
             observation, goal, tried,
             allow_back=(state == "sub_menu"),
         )
+        if state == "unknown":
+            candidates = []  # fail closed: recover, never tap unknown UI
+        if state == "sub_menu":
+            # Signal-only labels (tab/header names) are navigation, not
+            # progress: never tap the same one twice, and cap them.  Each
+            # tap is a full verified-tap vision cycle and can strand the
+            # routine in a neighbouring menu.
+            candidates = [
+                c for c in candidates
+                if is_claimable(c)
+                or (nonclaim_submenu_taps < 2
+                    and re.sub(r"\s+", " ", str(c.get("label") or "")
+                               .casefold()).strip()
+                    not in tried_nonclaim_labels)
+            ]
         # Already-done is success, not a transient failure: dailies claimed
         # manually leave nothing claimable. Once the goal surface has been
         # checked and we are back on the nest HUD with no claim candidate,
         # finish as a verified no-op instead of re-entering the menu or
         # retrying for hours. Claim candidates still take priority above.
         if state == "nest_hud" and checked_goal_surface:
-            claimable = [c for c in candidates
-                         if CLAIM_RE.search(str(c.get("label") or ""))]
-            if not claimable:
+            if not any(is_claimable(c) for c in candidates):
                 return OODAResult(True, "already_done_no_claimable",
                                   step, actions, observation)
-        # On the nest HUD, badge/landmark candidates can open an unlabeled menu.
-        if not candidates and state == "sub_menu" and not scroll_used:
+        # In a sub-menu with nothing claimable visible, scroll once to
+        # look below the fold BEFORE tapping signal-only labels.
+        if (state == "sub_menu" and not scroll_used
+                and not any(is_claimable(c) for c in candidates)):
             moved = scroll(observation)
             scroll_used = True
             if moved is not None and moved.get("fingerprint") != observation.get("fingerprint"):
@@ -266,7 +310,7 @@ def run_ooda(
                 progress = True
                 continue
         if not candidates:
-            if state == "sub_menu":
+            if state in {"sub_menu", "unknown"}:
                 backs = [
                     item for item in _candidate_pool(observation)
                     if BACK_RE.fullmatch(str(item.get("label") or "").strip())
@@ -282,10 +326,30 @@ def run_ooda(
                     if after is not None:
                         observation = after
                         continue
+                elif android_backs < 2:
+                    # Stranded with no OCR Back/Close: Android Back is the
+                    # established recovery (popup interrupter, traceback);
+                    # it taps no guessed coordinate.  The caller maps the
+                    # synthetic label to the keyevent and re-captures, so
+                    # the next cycle decides from fresh evidence (enter
+                    # the goal from nest, or already-done if checked).
+                    android_backs += 1
+                    after = back(observation, {"label": "Android Back",
+                                                "source": "android_back"})
+                    actions.append({"action": "back", "label": "Android Back",
+                                    "verified": after is not None})
+                    if isinstance(after, dict):
+                        observation = after
+                        continue
             success = goal_complete(observation)
             return OODAResult(success, "goal_progress_verified" if success else "no_safe_untried_action", step, actions, observation)
 
         chosen = candidates[0]
+        if state == "sub_menu" and not is_claimable(chosen):
+            nonclaim_submenu_taps += 1
+            tried_nonclaim_labels.add(
+                re.sub(r"\s+", " ", str(chosen.get("label") or "")
+                       .casefold()).strip())
         point = chosen["_point"]
         tried.add(point)
         before_fingerprint = observation.get("fingerprint")
