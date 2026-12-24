@@ -14,7 +14,11 @@ if [[ "${EUID}" -eq 0 ]]; then SUDO=(); else SUDO=(sudo); fi
 
 echo "[Ant Legion Universe] Installing Linux system dependencies…"
 "${SUDO[@]}" apt-get update
-"${SUDO[@]}" apt-get install -y tesseract-ocr adb psmisc python3 python3-venv python3-tk hicolor-icon-theme desktop-file-utils
+"${SUDO[@]}" apt-get install -y adb psmisc python3 python3-venv python3-tk hicolor-icon-theme desktop-file-utils
+# Tesseract is optional (RapidOCR is primary): never fail the install
+# over it; the app detects the executable and degrades gracefully.
+"${SUDO[@]}" apt-get install -y tesseract-ocr || \
+  echo "[Ant Legion Universe] WARNING: tesseract-ocr not installed; Tesseract OCR paths will report unavailable (RapidOCR still works)." >&2
 
 python3 - <<'PY'
 import sys
@@ -29,9 +33,20 @@ PY
 echo "[Ant Legion Universe] Creating/updating the Python virtual environment…"
 python3 -m venv .venv
 .venv/bin/python -m pip install --upgrade pip wheel
-# Runtime dependencies only. The dev toolchain (ruff/mypy/playwright/
-# coverage) is for CI/contributors and must not land on a user machine.
-.venv/bin/python -m pip install -r requirements.txt \
+# Pinned runtime dependencies only. The dev toolchain
+# (ruff/mypy/playwright/coverage) is for CI/contributors and must not
+# land on a user machine. requirements-runtime.lock is the complete
+# exact-version closure; --no-deps stops rapidocr-onnxruntime's
+# transitive GUI opencv-python build from landing next to the single
+# pinned opencv-python-headless build, and requirements.lock +
+# constraints.txt keep user and CI versions from drifting. The
+# declarations below are listed too so a lock/declaration mismatch
+# fails loudly instead of silently installing the wrong set.
+# Remove the GUI OpenCV build from older installs first (it shares
+# cv2 files with the headless build); absent is fine.
+.venv/bin/python -m pip uninstall -y opencv-python >/dev/null 2>&1 || true
+.venv/bin/python -m pip install --no-deps -r requirements-runtime.lock \
+  -r requirements.txt -c requirements.lock -c constraints.txt \
   "pytesseract>=0.3.13,<1" "PyQt6-WebEngine>=6.7,<7"
 
 echo "[Ant Legion Universe] Generating the universe desktop icons…"

@@ -32,6 +32,60 @@ just run `install_windows.ps1` inside the clone — same setup.
 update prompt (below). Your `data\` folder, `.env`, and `.venv` are
 preserved across updates.
 
+## Pinned dependencies (what the installer actually installs)
+
+User installs are pinned, never floating. `install_windows.ps1` and
+`install_linux.sh` install `requirements-runtime.lock` — the complete
+exact-version runtime closure of `requirements-desktop.txt` (plus the
+Linux PyQt6-WebEngine stack) — with `pip install --no-deps`, constrained
+by `requirements.lock` and `constraints.txt`. Consequences, all
+deliberate:
+
+- **No dev tools on a user PC.** playwright/mypy/ruff/coverage/httpx
+  live only in `requirements-dev.txt` / the CI lock
+  (`requirements.lock`, compiled from the dev file). The desktop file
+  no longer includes the dev file.
+- **One OpenCV build.** Only `opencv-python-headless` (4.14.0.94) is
+  installed; it provides the `cv2` module. `rapidocr-onnxruntime`
+  declares the GUI `opencv-python` build transitively, which used to
+  float to 5.1.0.95 next to headless 4.14 — two builds overwriting the
+  same package. The runtime lock omits the GUI build and `--no-deps`
+  stops pip pulling it back; `constraints.txt` pins it to the headless
+  version for any resolving install path. The installers also uninstall
+  a leftover GUI build from older installs before installing. OpenCV
+  5.x is **not** adopted blind: routine vision must be tested against
+  it first. (Known cosmetic consequence: `pip check` reports
+  `rapidocr-onnxruntime requires opencv-python, which is not
+  installed` — that is this deliberate omission; `import cv2` is
+  served by the headless build.)
+- **Explicit `onnxruntime==1.32.0`** in `requirements.txt` (was
+  transitive-only via RapidOCR, so it could drift unnoticed).
+- **RapidOCR migration is staged, not done.** The code still imports
+  `rapidocr_onnxruntime`, so `rapidocr-onnxruntime==1.4.4` stays pinned
+  exactly. The successor package is `rapidocr==3.10.1` (Apache-2.0,
+  headless OpenCV); it is adopted only in the same change that lands
+  the code adapter and re-tests the OCR models — declaring it earlier
+  would silently disable RapidOCR at runtime.
+- **Tesseract is optional and non-fatal.** `pytesseract` is only a
+  wrapper. On Windows the installer checks for `tesseract.exe`
+  (`TESSERACT_CMD`, PATH, standard Program Files locations) and, if
+  missing, tries `winget install --id UB-Mannheim.TesseractOCR -e`
+  (`MONKEYBOT_SKIP_TESSERACT=1` opts out); on Linux it
+  tries the `tesseract-ocr` apt package. Failure only warns: RapidOCR
+  is the primary engine and Tesseract-backed paths report unavailable
+  until the executable exists.
+- **YOLO/Ultralytics is training-only, AGPL-3.0, shadow/eval only**
+  (`requirements-optional.txt`, never installed by the installer; see
+  `docs/HUD_YOLO.md`). No YOLO model is shipped in the installer or
+  release payload, and detection must not depend on one until the
+  licensing call for closed paid use is made.
+
+Regenerating the locks after a declaration bump: the exact commands
+are in the headers of `requirements.lock` and
+`requirements-runtime.lock`; delete any `opencv-python` entry the
+resolver re-adds, and keep the two locks' shared versions identical
+(the runtime compile is constrained by `requirements.lock`).
+
 ## Windows — installer .exe (for handing to other people)
 
 [`installer/MonkeyBot.iss`](../installer/MonkeyBot.iss) is an Inno
