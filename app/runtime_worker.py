@@ -9661,6 +9661,35 @@ class DirectRuntimeManager:
             self._consecutive_errors.pop(instance_id, None)
             self._slot_pause_counts.pop(instance_id, None)
 
+    def slot_state(self, instance_id: str) -> dict:
+        """Honest dispatch state for UI: paused/quarantined/worker."""
+        try:
+            paused = self._slot_pause_remaining(instance_id)
+        except Exception:
+            paused = 0.0
+        try:
+            quarantined = self._slot_quarantined(instance_id)
+        except Exception:
+            quarantined = False
+        worker_alive = False
+        try:
+            with self._lock:
+                worker = (getattr(self, "_workers", {}) or {}).get(
+                    str(instance_id))
+            worker_alive = bool(worker and worker[1].is_alive())
+        except Exception:
+            pass
+        if quarantined:
+            code = "slot_quarantined"
+        elif paused > 0:
+            code = "slot_paused"
+        elif not worker_alive:
+            code = "direct_runtime_unavailable"
+        else:
+            code = None
+        return {"paused_seconds": int(paused), "quarantined": quarantined,
+                "worker_alive": worker_alive, "waiting_code": code}
+
     def _slot_quarantined(self, instance_id: str) -> bool:
         """True while a deadline-expired execution thread is still alive.
 
@@ -9838,6 +9867,28 @@ class DirectRuntimeManager:
                 current=self._workers.get(instance_id)
                 if current and current[1] is threading.current_thread():
                     self._workers.pop(instance_id,None)
+            # Chain queued manual tests: Arena Run Now queued behind an
+            # Alliance test stranded when this run-once worker exited
+            # (2026-12-24 13:26, logs still Alliance). Dispatch the next
+            # queued Matrix test FIFO instead of leaving it workerless.
+            try:
+                with connect() as db:
+                    nxt=db.execute(
+                        """SELECT id,routine_key FROM automation_tasks
+                           WHERE instance_id=? AND status='queued'
+                             AND payload_json LIKE '%matrix_run_now%'
+                           ORDER BY created_at LIMIT 1""",
+                        (instance_id,)).fetchone()
+                if nxt:
+                    record_execution_log(
+                        instance_id, "Matrix Run Now", "INFO",
+                        f"[queued_behind_running_routine] Dispatching "
+                        f"queued manual test {nxt['routine_key']} next "
+                        "on this slot.")
+                    self.run_once(instance_id, nxt["id"])
+            except Exception as chain_error:
+                log.debug("Run Now chain dispatch skipped for %s: %s",
+                          instance_id, chain_error)
 
     def stop(self, instance_id: str, timeout: float = 25.0) -> bool:
         with self._lock:
