@@ -13,6 +13,7 @@
 <link rel="icon" type="image/svg+xml" href="/static/monkeybot-icon.svg">
 <link rel="apple-touch-icon" href="/favicon.png">
 <script defer src="/static/pwa.js"></script>
+<script defer src="/static/hard-reload.js"></script>
 <title>Monkey MultiPlayer · Instance Command</title>
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap');
@@ -113,7 +114,7 @@ details.sources-panel summary::-webkit-details-marker{display:none}
 <body>
 <header class="top">
  <div class="brand"><div class="mark"><img id="brandLogo" alt="Monkey Emulator logo"></div><div><small>ANT LEGION · LOCAL COMMAND</small><h1>Monkey MultiPlayer</h1><p>Instance manager / native desktop control</p></div></div>
- <div class="top-actions"><button class="cyan" id="quickActions" type="button">⌘ Quick actions</button><span class="connection"><i class="dot" id="dot"></i><span id="connection">CONNECTING</span></span><button class="cyan" type="button" data-companion-toggle aria-pressed="false" title="Show the companion pet (it floats over the bottom-right panels)">Companion Pet: Off</button><button class="cyan" id="refresh">Refresh</button></div>
+ <div class="top-actions"><button class="cyan" id="quickActions" type="button">⌘ Quick actions</button><span class="connection"><i class="dot" id="dot"></i><span id="connection">CONNECTING</span></span><button class="cyan" type="button" data-companion-toggle aria-pressed="false" title="Show the companion pet (it floats over the bottom-right panels)">Companion Pet: Off</button><button class="cyan" type="button" id="refresh" data-hard-reload title="Hard reload — clears cached UI and loads the latest build (F5 / Ctrl+R)">Refresh</button></div>
 </header>
 <nav class="runtime-control-strip" aria-label="Ghost Runtime, relay and recovery">
  <span class="runtime-kicker">Ghost Runtime / Fleet Services</span>

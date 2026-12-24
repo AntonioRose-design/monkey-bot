@@ -49,6 +49,21 @@ def _popen_hidden(*args, **kwargs):
     return subprocess.Popen(*args, **kwargs)
 
 
+def _popen_visible(*args, **kwargs):
+    """Start QEMU with its SDL/GTK window visible on Windows.
+
+    CREATE_NO_WINDOW/SW_HIDE on a GUI guest can leave the emulator
+    window hidden, so the nest looks like it never opened.
+    """
+    if os.name == "nt":
+        kwargs.pop("creationflags", None)
+        startupinfo = subprocess.STARTUPINFO()
+        startupinfo.dwFlags |= getattr(subprocess, "STARTF_USESHOWWINDOW", 1)
+        startupinfo.wShowWindow = getattr(subprocess, "SW_SHOWNORMAL", 1)
+        kwargs["startupinfo"] = startupinfo
+    return subprocess.Popen(*args, **kwargs)
+
+
 from engine.guest_image import GuestImage
 
 PACKAGE = "com.global.antgame"
@@ -351,8 +366,8 @@ def _display_mode(instance: dict) -> str:
     return mode
 
 
-def launch_args(instance: dict) -> list[str]:
-    accel, _accelerated = host_accelerator()
+def launch_args(instance: dict, accel_override: str | None = None) -> list[str]:
+    accel = accel_override or host_accelerator()[0]
     qemu = qemu_binary()
     if shutil.which(qemu) is None and not Path(qemu).is_file():
         raise FileNotFoundError("qemu-system-x86_64 not found")
@@ -677,21 +692,43 @@ def start(instance_id: str, boot_timeout: int | None = None, launch_game: bool =
     item["suspended_by_governor"] = False
     _write_record(item)
     log_path = Path(item["disk"]).with_suffix(".qemu.log")
-    try:
-        with log_path.open("ab") as log:
-            proc = _popen_hidden(launch_args(item), stdin=subprocess.DEVNULL, stdout=log,
-                                    stderr=subprocess.STDOUT, start_new_session=(os.name != "nt"))
-    except BaseException:
-        item["qmp_port"] = None
+    # `-accel help` only proves WHPX was compiled in, not that the WHPX
+    # Windows feature/hypervisor is enabled (enabling it can also break
+    # LDPlayer's own VT). If QEMU exits immediately on the preferred
+    # accelerator, retry once on TCG software emulation instead of
+    # declaring MultiPlayer broken.
+    preferred_accel = host_accelerator()[0]
+    attempts = [preferred_accel] if preferred_accel == "tcg" else [preferred_accel, "tcg"]
+    proc = None
+    boot = {}
+    accel_used = preferred_accel
+    for attempt_index, accel in enumerate(attempts):
+        accel_used = accel
+        args = launch_args(item, accel_override=accel)
+        visible = any(
+            args[i] == "-display" and i + 1 < len(args) and args[i + 1] in ("sdl", "gtk")
+            for i in range(len(args))
+        )
+        popen = _popen_visible if visible else _popen_hidden
+        try:
+            with log_path.open("ab") as log:
+                proc = popen(args, stdin=subprocess.DEVNULL, stdout=log,
+                             stderr=subprocess.STDOUT, start_new_session=(os.name != "nt"))
+        except BaseException:
+            item["qmp_port"] = None
+            _write_record(item)
+            raise
+        pidfile.write_text(str(proc.pid), encoding="ascii")
+        item.update(running=True, pid=proc.pid, boot_verified=False,
+                    game_foreground_verified=False, runtime_verified=False,
+                    started_at=int(time.time()), boot_reason="waiting")
         _write_record(item)
-        raise
-    pidfile.write_text(str(proc.pid), encoding="ascii")
-    item.update(running=True, pid=proc.pid, boot_verified=False,
-                game_foreground_verified=False, runtime_verified=False,
-                started_at=int(time.time()), boot_reason="waiting")
-    _write_record(item)
-    boot = wait_for_boot(instance_id, timeout=boot_timeout, proc=proc)
-    result = {"id": instance_id, "pid": proc.pid, "accelerator": host_accelerator()[0],
+        boot = wait_for_boot(instance_id, timeout=boot_timeout, proc=proc)
+        if not boot.get("qemu_exited_early") or attempt_index == len(attempts) - 1:
+            break
+        pidfile.unlink(missing_ok=True)
+    result = {"id": instance_id, "pid": proc.pid, "accelerator": accel_used,
+              "accelerator_fallback": accel_used != preferred_accel,
               "already_running": False, "adb_port": int(item["adb_port"]), **boot}
     if boot.get("qemu_exited_early"):
         pidfile.unlink(missing_ok=True)
