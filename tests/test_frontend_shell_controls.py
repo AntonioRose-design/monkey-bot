@@ -20,7 +20,7 @@ class DesktopShellControlTests(unittest.TestCase):
         multiplayer = (ROOT / "app/static/multiplayer.html").read_text(encoding="utf-8")
         for button_id in ("ghostRuntimeButton", "launchNestButton", "remoteRelayButton", "selfHealingButton"):
             self.assertIn('id="' + button_id + '"', desktop)
-        for button_id in ("ghostSetup", "launchNest", "remoteRelay", "selfHealing"):
+        for button_id in ("autoSetup", "launchNest", "remoteRelay", "selfHealing"):
             self.assertIn('id="' + button_id + '"', multiplayer)
 
 

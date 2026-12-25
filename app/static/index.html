@@ -49,8 +49,8 @@ label{color:var(--muted)}
 .top-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end;min-width:0}
 .status-pill{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);border-radius:30px;padding:6px 10px;color:var(--muted);font-size:10px;font-weight:800}
 .status-dot{height:7px;width:7px;border-radius:50%;background:var(--gold);box-shadow:0 0 12px rgba(245,197,66,.7)}
-main{padding:13px;max-width:2100px;margin:0 auto}
-.deck{display:grid;grid-template-columns:minmax(260px,310px) minmax(490px,1fr) minmax(330px,410px);gap:12px;align-items:start}
+main{padding:13px;width:100%;max-width:none;margin:0 auto}
+.deck{display:grid;grid-template-columns:minmax(280px,.9fr) minmax(520px,1.6fr) minmax(340px,1.1fr);gap:12px;align-items:start;width:100%}
 .column{min-width:0;display:grid;gap:12px}
 .panel{background:linear-gradient(165deg,rgba(22,28,39,.98),rgba(12,16,23,.98));border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);overflow:hidden;min-width:0}
 .panel-head{padding:12px 13px 10px;border-bottom:1px solid rgba(150,163,184,.12);display:flex;align-items:center;justify-content:space-between;gap:10px}
@@ -655,7 +655,7 @@ body.simple-mode .routine-card{padding:10px 12px}
   <a href="https://accountmaster.pages.dev/" target="_blank" rel="noopener noreferrer"><i class="orbit-dot"></i>3 · AccountMaster</a>
   <a href="https://accountmaster.pages.dev/ant-meta/index.html" target="_blank" rel="noopener noreferrer"><i class="orbit-dot"></i>4 · Ant META</a>
  </div>
- <div class="universe-status-pills"><span id="orbitConnection">Local engine · checking…</span><span>50 routines in catalog</span><span id="visionPill">Vision</span></div>
+ <div class="universe-status-pills"><span id="orbitConnection">Local engine · checking…</span><span>50 runnable routines · 49 Matrix profiles + Deep Tally</span><span id="visionPill">Vision</span></div>
 </nav>
 <div id="quickActionsModal" aria-hidden="true"><section class="quick-actions-panel" role="dialog" aria-modal="true" aria-label="Quick actions" data-testid="quick-actions-dialog">
  <div class="quick-actions-header"><span class="qa-mark" aria-hidden="true">●</span><div><small>Amber fleet engine</small><b>MonkeyBot Quick Actions</b><p>Grouped local commands · verified MonkeyBot session</p></div><button type="button" id="closeQuickActions" aria-label="Close Quick Actions">Close ×</button></div>
@@ -665,7 +665,6 @@ body.simple-mode .routine-card{padding:10px 12px}
   <button type="button" data-quick-action="start-all-farms"><span class="qa-icon" aria-hidden="true">▶</span><span class="qa-copy"><b>Start All Farms</b><small>Start eligible online managed farm queues</small></span></button>
   <button type="button" data-quick-action="stop-all-farms"><span class="qa-icon" aria-hidden="true">■</span><span class="qa-copy"><b>Stop All Farms</b><small>Cancel managed farm queues and revoke task leases</small></span></button>
   <button type="button" data-quick-action="open-multiplayer"><span class="qa-icon" aria-hidden="true">▦</span><span class="qa-copy"><b>Open Monkey MultiPlayer</b><small>Launch the native local multi-instance deck</small></span></button>
-  <button type="button" data-quick-action="auto-setup-emulator"><span class="qa-icon" aria-hidden="true">⬢</span><span class="qa-copy"><b>1-Click Auto-Setup Monkey MultiPlayer</b><small>Run verified QEMU + Android + Ant Legion setup</small></span></button>
   <button type="button" data-quick-action="scan-pc-emulators"><span class="qa-icon" aria-hidden="true">◎</span><span class="qa-copy"><b>Scan PC Emulators</b><small>Discover local LDPlayer, BlueStacks, MEmu and ADB hosts</small></span></button>
   <button type="button" data-quick-action="sync-ant-legion-apk"><span class="qa-icon" aria-hidden="true">⇅</span><span class="qa-copy"><b>Sync Ant Legion APK</b><small>Extract from an authorized local ADB source</small></span></button>
   
@@ -769,7 +768,7 @@ body.simple-mode .routine-card{padding:10px 12px}
   <div class="simple-hero"><div><span class="upper">MonkeyBot Simple Mode</span><h2 id="simpleHeadline">Ready when you are</h2><p class="small" id="simpleSubhead">Pick a nest, pick a preset, press Start. Diamond spending stays blocked.</p></div></div>
   <div class="simple-kpis">
    <div class="simple-kpi"><small>Emulators running</small><strong id="simpleRunning">—</strong></div>
-   <div class="simple-kpi"><small>Bot active</small><strong id="simpleBotActive">—</strong></div>
+   <div class="simple-kpi"><small>Bots on</small><strong id="simpleBotActive">—</strong></div>
    <div class="simple-kpi"><small>Routines on</small><strong id="simpleRoutinesOn">—</strong></div>
    <div class="simple-kpi"><small>Success rate (7d)</small><strong id="simpleSuccess">—</strong></div>
    <div class="simple-kpi"><small>Selected nest</small><strong id="simpleNest" style="font-size:14px">None yet</strong></div>
@@ -796,7 +795,7 @@ body.simple-mode .routine-card{padding:10px 12px}
   <section class="column left">
    <article class="panel">
     <div class="panel-head"><div><span class="upper">01 • Fleet Control</span><h2>Universal Emulator Fleet</h2><p id="fleetPlatformList">Waydroid • Genymotion • Android Studio AVD • Ghost Runtime • USB / TCP ADB</p></div><div class="panel-tools"><button id="scanAllCharacters" type="button">Scan All Characters</button><button id="scanFleet">Scan Host</button></div></div>
-    <div class="kpis"><div class="kpi"><small>Named slots</small><strong id="fleetTotal">—</strong></div><div class="kpi"><small>Running</small><strong id="fleetRunning">—</strong></div><div class="kpi"><small>Bot active</small><strong id="fleetBots">—</strong></div></div>
+    <div class="kpis"><div class="kpi"><small>Named slots</small><strong id="fleetTotal">—</strong></div><div class="kpi"><small>Running</small><strong id="fleetRunning">—</strong></div><div class="kpi"><small>Bots on</small><strong id="fleetBots">—</strong></div></div>
     <div class="panel-body">
      <div class="selected-bar"><span class="small">Select emulator instances; the LDPlayer queue admits active slots using live host resources</span><span class="tag goldtag">HOST-AWARE CAPACITY</span></div>
      <div class="rotation-controls">
@@ -871,7 +870,7 @@ body.simple-mode .routine-card{padding:10px 12px}
 
   <section class="column center">
    <article class="panel">
-    <div class="panel-head"><div><span class="upper">02 • MonkeyBot Matrix</span><h2>Script Rules & Automation Profile</h2><p id="profileSubtitle">Select a running fleet slot and linked nest account.</p></div><div class="panel-tools"><span class="tag goldtag" id="routineCount">50 ROUTINES IN CATALOG</span><button type="button" id="cloneSettingsSelected">Clone Settings to Selected Nests</button></div></div>
+    <div class="panel-head"><div><span class="upper">02 • MonkeyBot Matrix</span><h2>Script Rules & Automation Profile</h2><p id="profileSubtitle">Select a running fleet slot and linked nest account.</p></div><div class="panel-tools"><span class="tag goldtag" id="routineCount">49 MATRIX PROFILES · 50 RUNNABLE</span><button type="button" id="cloneSettingsSelected">Clone Settings to Selected Nests</button></div></div>
     <div class="panel-body">
      <div class="selected-bar"><strong id="selectedSlotLabel">No slot selected</strong><span class="tag" id="selectedSlotState">STANDBY</span></div>
      <div class="nest-row"><select id="nestSelect"><option value="">Select a nest account</option></select><button class="primary" id="linkNest">Link Nest</button></div>
@@ -898,7 +897,7 @@ body.simple-mode .routine-card{padding:10px 12px}
         <div class="event-intelligence-list" id="eventIntelligenceSummary"><div class="small">Active event objectives and reset countdowns will appear after a live Event Center scan.</div></div>
        </section>
       <div class="matrix-order-tools"><span>Priority order • drag ⋮⋮ or use row controls</span><div><input type="search" id="routineSearch" class="routine-search" placeholder="Filter / Search Routines..." aria-label="Filter or search routines"><button type="button" id="sortEnabledTop">Sort Enabled to Top</button><button type="button" id="saveGlobalOrder">Save as Global Default</button></div></div>
-      <div id="routineList" class="routine-list"><div class="empty">Select any fleet slot to load its 44 routine profiles.</div></div>
+      <div id="routineList" class="routine-list"><div class="empty">Select any fleet slot to load its 49 Matrix routine profiles.</div></div>
      </div>
      <div id="rulesPane" class="hidden" style="margin-top:9px">
       <div class="matrix-order-tools"><span>Global rules apply to profiles without local overrides.</span><div><button type="button" id="saveGlobalRules">Save Rules as Global Defaults</button></div></div>
@@ -1789,13 +1788,30 @@ async function emergencyPauseFleet(){
 }
 async function refreshFleet(){
  const result=await Promise.all([api('/api/instances'),api('/api/accounts'),api('/api/assignments'),api('/api/characters')]);
- instances=result[0].filter(function(item){return String(item.name||'').trim()&&!String(item.provider||'').toLowerCase().includes('(retired)')&&!String(item.name).toLowerCase().includes('ldplayer-')&&!!item.discovery_key});
+ const canonical=result[0].filter(function(item){return String(item.name||'').trim()&&!String(item.provider||'').toLowerCase().includes('(retired)')&&!String(item.name).toLowerCase().includes('ldplayer-')});
+ // One fleet, one count: duplicate rows for the same engine+ADB port are
+ // the same nest seen twice. Keep the strongest row (running, then bot on)
+ // and remap its characters onto the kept row so no surface shows 6 vs 0.
+ const keptByPort={},remapInstanceId={};instances=[];
+ canonical.forEach(function(item){
+  const port=Number(item.adb_port)||0;
+  const key=port?String(item.emulator_engine||item.provider||'ADB').toLowerCase()+'|'+port:'';
+  if(!key){instances.push(item);return}
+  const score=(isRunning(item)?2:0)+(item.bot_enabled?1:0);
+  const kept=keptByPort[key];
+  if(!kept){keptByPort[key]={item:item,score:score};instances.push(item);return}
+  if(score>kept.score){remapInstanceId[kept.item.id]=item.id;instances[instances.indexOf(kept.item)]=item;keptByPort[key]={item:item,score:score}}
+  else remapInstanceId[item.id]=kept.item.id;
+ });
  accounts=result[1].filter(function(item){return item.status!=='archived'});
  assignments=result[2];
  characterRosterByInstance={};
+ const fleetIds=new Set(instances.map(function(item){return item.id}));
  (result[3].characters||[]).forEach(function(character){
-  if(!characterRosterByInstance[character.instance_id])characterRosterByInstance[character.instance_id]=[];
-  characterRosterByInstance[character.instance_id].push(character);
+  const owner=remapInstanceId[character.instance_id]||character.instance_id;
+  if(!fleetIds.has(owner))return;
+  if(!characterRosterByInstance[owner])characterRosterByInstance[owner]=[];
+  if(!characterRosterByInstance[owner].some(function(c){return c.id===character.id}))characterRosterByInstance[owner].push(character);
  });
  if(selectedCharacterId&&!((characterRosterByInstance[selectedInstanceId]||[]).some(function(character){return character.id===selectedCharacterId})))selectedCharacterId=null;
  if(!selectedInstanceId||!instances.some(function(item){return item.id===selectedInstanceId})){
@@ -1806,7 +1822,7 @@ async function refreshFleet(){
  byId('fleetTotal').textContent=instances.length;
  byId('fleetRunning').textContent=instances.filter(isRunning).length;
  byId('fleetBots').textContent=instances.filter(function(item){return item.bot_enabled}).length;
- byId('routineCount').textContent='50 ROUTINES IN CATALOG';
+ byId('routineCount').textContent='49 MATRIX PROFILES · 50 RUNNABLE';
 }
 function formatDuration(seconds){
  if(seconds===null||seconds===undefined||!Number.isFinite(Number(seconds)))return '—';
@@ -1925,7 +1941,7 @@ function renderNestControls(){
   if(key!==profileKey)loadProfile().catch(function(e){profileKey='';toast('Profile: '+e.message)});
  }else{
   profileKey='';profile=null;
-  byId('routineList').innerHTML='<div class="empty">Select a fleet slot to load its 43 routine profiles.</div>';
+  byId('routineList').innerHTML='<div class="empty">Select a fleet slot to load its 49 Matrix routine profiles.</div>';
   byId('executionRules').innerHTML='<div class="empty">Select a fleet slot to load its Script Rules & Sleep settings.</div>';
  }
 }

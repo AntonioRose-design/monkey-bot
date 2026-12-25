@@ -328,7 +328,7 @@ def list_instances() -> list[dict]:
             item.update(running=running, pid=pid if running else None)
             item.setdefault("group", "Mains")
             item.setdefault("eco_mode", False)
-            item.setdefault("eco_fps", 30)
+            item.setdefault("eco_fps", 15)
             item.setdefault("mute_android_system", True)
             snapshots = meta.parent / ".snapshots"
             item["snapshot_count"] = sum(1 for p in snapshots.glob("*.qcow2")) if snapshots.is_dir() else 0
@@ -505,7 +505,7 @@ def _apply_instance_android_settings(item: dict) -> None:
     if not item.get("running") or not item.get("boot_verified"):
         return
     serial = _adb_serial(item)
-    fps = int(item.get("eco_fps", 30)) if item.get("eco_mode") else 60
+    fps = int(item.get("eco_fps", 15)) if item.get("eco_mode") else 60
     for setting in ("peak_refresh_rate", "min_refresh_rate"):
         _adb(serial, "shell", "settings", "put", "system", setting, str(fps), timeout=8)
     volume_settings = ("volume_music", "volume_system", "volume_ring", "volume_notification", "volume_alarm")
@@ -1844,7 +1844,7 @@ def update_instance_settings(instance_id: str, *, eco_mode=None, eco_fps=None,
     if applied:
         _apply_instance_android_settings(item)
     return {"success": True, "id": instance_id, "settings": {
-        "eco_mode": bool(item.get("eco_mode")), "eco_fps": int(item.get("eco_fps", 30)),
+        "eco_mode": bool(item.get("eco_mode")), "eco_fps": int(item.get("eco_fps", 15)),
         "mute_android_system": bool(item.get("mute_android_system", True)),
         "remember_window": bool(item.get("remember_window", True)),
         "window_geometry": item.get("window_geometry"), "display_mode": item.get("display_mode", "auto")

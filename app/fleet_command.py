@@ -148,7 +148,9 @@ def fleet_status() -> dict[str, Any]:
             """SELECT id,name,provider,emulator_engine,adb_port,endpoint,status,emulator_state,bot_enabled,
                       last_seen_at,runtime_seen_at,adb_status,adb_message
                FROM android_instances
-               WHERE provider IS NULL OR provider NOT LIKE '%(retired)'
+               WHERE (provider IS NULL OR provider NOT LIKE '%(retired)')
+                 AND TRIM(name) <> ''
+                 AND LOWER(name) NOT LIKE '%ldplayer-%'
                ORDER BY name"""
         ).fetchall()
         fleet = []
@@ -278,7 +280,25 @@ def fleet_status() -> dict[str, Any]:
                 "adb_message": row["adb_message"],
                 "network_healthy": network_fresh,
             })
+    # Same canonical fleet as the desktop list: duplicate rows for one
+    # engine+ADB port are one nest; keep running/bot-on row so Fleet
+    # Command and Fleet Control can never disagree (46 vs 45).
+    deduped, kept_by_port = [], {}
+    for item in fleet:
+        port = item.get("adb_port") or 0
+        key = (str(item.get("emulator_engine") or item.get("provider") or "ADB").casefold(), port) if port else None
+        if key is None:
+            deduped.append(item); continue
+        score = (2 if item["status"] == "Running" else 0) + (1 if item["bot_enabled"] else 0)
+        kept = kept_by_port.get(key)
+        if kept is None:
+            kept_by_port[key] = (item, score); deduped.append(item)
+        elif score > kept[1]:
+            deduped[deduped.index(kept[0])] = item; kept_by_port[key] = (item, score)
+    fleet = deduped
     counts = {
+        "total": len(fleet),
+        "bot_on": sum(item["bot_enabled"] for item in fleet),
         "running": sum(item["status"] == "Running" for item in fleet),
         "queued": sum(item["status"] == "Queued" for item in fleet),
         "paused": sum(item["status"] == "Paused" for item in fleet),

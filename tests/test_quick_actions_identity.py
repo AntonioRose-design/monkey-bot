@@ -11,7 +11,7 @@ MULTIPLAYER = (ROOT / "app/static/multiplayer.html").read_text(encoding="utf-8")
 
 ACTIONS = [
     "start-all-farms", "stop-all-farms", "open-multiplayer",
-    "auto-setup-emulator", "scan-pc-emulators", "sync-ant-legion-apk",
+    "scan-pc-emulators", "sync-ant-legion-apk",
     "open-whats-new", "switch-accountmaster", "switch-ant-meta",
     "switch-monkeybot", "switch-multiplayer",
 ]
@@ -40,6 +40,9 @@ class QuickActionsIdentityTests(unittest.TestCase):
                 self.assertIn(key, page)
             for action in ACTIONS:
                 self.assertIn(f'data-quick-action="{action}"', page)
+            # Auto-Setup has exactly one entry per page (the hero button);
+            # the Quick Actions duplicate was deleted 2026-12-25.
+            self.assertNotIn('data-quick-action="auto-setup-emulator"', page)
 
     def test_no_generic_navy_palette_paint(self):
         for page in (INDEX, MULTIPLAYER):
