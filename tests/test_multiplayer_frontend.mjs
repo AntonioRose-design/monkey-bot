@@ -109,3 +109,41 @@ test("page wires launch, delete refusal, and create preflight to the backend con
   assert.match(html, /#0d0618/);
   assert.match(html, /data:image\/webp;base64,/);
 });
+
+test("canonical host fleet: 13 LDPlayer9 + 4 phantoms + duplicate running = 13", () => {
+  const isRunning = html.match(/function mpIsRunning[\s\S]*?\n \}/);
+  const canonical = html.match(/function canonicalHost[\s\S]*?\n \}\n/);
+  assert.ok(isRunning && canonical, "canonicalHost must exist");
+  const { canonicalHost } = runInNewContext(
+    `${isRunning[0]}\n${canonical[0]}\n({ canonicalHost })`);
+  const ld = Array.from({ length: 13 }, (_, i) => ({
+    id: `ld-${i}`, name: `[LD9] Nest ${i}`, provider: "LDPlayer",
+    emulator_engine: "LDPlayer", emulator_index: i,
+    discovery_key: `ldplayer9-${i}`,
+    ldconsole_path: "C:\\\\LDPlayer\\\\LDPlayer9\\\\ldconsole.exe",
+    emulator_state: i === 0 ? "running" : "stopped",
+    status: i === 0 ? "online" : "offline",
+    endpoint: i === 0 ? "127.0.0.1:5555" : null,
+    adb_port: i === 0 ? 5555 : null, bot_enabled: false,
+  }));
+  const phantoms = [
+    { id: "nox-0", name: "[Nox]nox", provider: "Nox", emulator_engine: "Nox",
+      emulator_index: 0, discovery_key: "nox:nox" },
+    { id: "nox-1", name: "[Nox]Nox_1", provider: "Nox", emulator_engine: "Nox",
+      emulator_index: 1, discovery_key: "nox:Nox_1" },
+    { id: "adb-0", name: "[ADB] SM G973N", provider: "ADB",
+      emulator_engine: "ADB", discovery_key: "adb:127.0.0.1:5555",
+      endpoint: "127.0.0.1:5555", adb_port: 5555, emulator_state: "running" },
+    { id: "adb-1", name: "[ADB] V2218A", provider: "ADB",
+      emulator_engine: "ADB", discovery_key: "adb:emulator-5554",
+      endpoint: "emulator-5554", adb_port: 5555, emulator_state: "running" },
+  ];
+  const dup = { ...ld[0], id: "ld-dup",
+    discovery_key: "ldplayer:c:\\\\ldplayer\\\\ldplayer9\\\\ldconsole.exe:0" };
+  const fleet = canonicalHost([...ld, ...phantoms, dup], new Set());
+  assert.equal(fleet.length, 13);
+  assert.ok(fleet.every((row) => row.provider === "LDPlayer"));
+  const linked = canonicalHost(
+    [...ld, { ...phantoms[0], explicitly_linked: true }], new Set());
+  assert.equal(linked.length, 14);
+});
