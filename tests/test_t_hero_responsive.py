@@ -38,8 +38,9 @@ class THeroResponsiveTests(unittest.TestCase):
             self.assertIn(bp, self.css)
         self.assertIn("background", self.css)
         self.assertIn("center/contain", self.css)  # whole scene, no zoom crop
-        self.assertIn("backdrop-filter:blur", self.css)  # no black voids
-        self.assertIn("width:100vw", self.css)  # full-bleed hero
+        self.assertIn("aspect-ratio:16/9", self.css)  # box = art ratio, no crop
+        self.assertNotIn("/cover", self.css)  # cover was the zoom crop
+        self.assertIn("width:min(100vw,1920px,156dvh)", self.css)
         self.assertIn("clamp(40px,6vw,66px)", self.css)  # fluid headline
         self.assertIn("min-height:48px", self.css)  # touch targets
         self.assertIn("86dvh", self.css)  # mobile viewport fit
