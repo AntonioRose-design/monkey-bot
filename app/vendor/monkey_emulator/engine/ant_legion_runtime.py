@@ -307,7 +307,10 @@ def _find(instance_id: str) -> dict:
         data = json.loads(meta.read_text(encoding="utf-8"))
         if data.get("id") == instance_id:
             pidfile = meta.parent / "qemu.pid"
-            pid = int(pidfile.read_text()) if pidfile.exists() else None
+            try:
+                pid = int(pidfile.read_text().strip()) if pidfile.exists() else None
+            except (OSError, ValueError):
+                pid = None  # corrupt pidfile: not running, stop() cleans it
             running = False
             if pid:
                 try:
@@ -345,7 +348,10 @@ def list_instances() -> list[dict]:
             item["disk_exists"] = True
             item.setdefault("profile", dict(LEAN_PROFILE))
             pidfile = meta.parent / "qemu.pid"
-            pid = int(pidfile.read_text()) if pidfile.exists() else None
+            try:
+                pid = int(pidfile.read_text().strip()) if pidfile.exists() else None
+            except (OSError, ValueError):
+                pid = None  # corrupt pidfile: not running, stop() cleans it
             running = False
             if pid:
                 try:
