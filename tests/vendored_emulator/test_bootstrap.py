@@ -176,19 +176,6 @@ class BootstrapTests(unittest.TestCase):
                 "boot_verified": True,
                 "adb_port": 5555,
             }
-            local_package = {
-                "source_serial": "127.0.0.1:5555",
-                "apk_paths": ["/licensed-source/base.apk", "/licensed-source/split_config.arm64_v8a.apk"],
-                "obb_paths": ["/licensed-source/main.obb"],
-                "version_code": 12345,
-                "version_name": "test-source-version",
-            }
-            installed = {
-                "installed": True,
-                "package": runtime.PACKAGE,
-                "version_code": 12345,
-                "version_name": "test-source-version",
-            }
             game = {
                 "launched": True,
                 "verified": True,
