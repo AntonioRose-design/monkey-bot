@@ -135,7 +135,7 @@ details.sources-panel summary::-webkit-details-marker{display:none}
 <body>
 <header class="top">
  <div class="brand"><div class="mark"><img id="brandLogo" alt="Monkey Emulator logo"></div><div><small>ANT LEGION · LOCAL COMMAND</small><h1>Monkey MultiPlayer</h1><p>Instance manager / native desktop control</p></div></div>
- <div class="top-actions"><button class="cyan" id="quickActions" type="button">⌘ Quick actions</button><span class="connection"><i class="dot" id="dot"></i><span id="connection">CONNECTING</span></span><button class="cyan" type="button" data-companion-toggle aria-pressed="false" title="Show the companion pet (it floats over the bottom-right panels)">Companion Pet: Off</button><button class="cyan" type="button" id="refresh" data-hard-reload title="Hard reload — clears cached UI and loads the latest build (F5 / Ctrl+R)">Refresh</button></div>
+ <div class="top-actions"><button class="cyan" id="quickActions" type="button">⌘ Quick actions</button><span class="connection"><i class="dot" id="dot"></i><span id="connection">CONNECTING</span></span><button class="cyan" type="button" id="refresh" data-hard-reload title="Hard reload — clears cached UI and loads the latest build (F5 / Ctrl+R)">Refresh</button></div>
 </header>
 <nav class="runtime-control-strip" aria-label="Ghost Runtime, relay and recovery">
  <span class="runtime-kicker">Ghost Runtime / Fleet Services</span>
@@ -826,7 +826,6 @@ const showQuickActions=()=>{$('quickActionsModal').classList.add('is-open');$('q
  boot();
 })();
 </script>
-<script src="/static/companion.js" defer></script>
 <script src="/static/logos-whatsnew.js" defer></script>
 </body>
 </html>
