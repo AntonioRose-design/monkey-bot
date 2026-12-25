@@ -27,41 +27,37 @@ orbit bar. No legacy branding, no internal version stamps in the UI.
 - The companion pet stays off by default and shield protection is never
   gated; this change touches neither.
 
-## Installer / shortcut icons (binary — Antonio's PowerShell step)
+## Installer / shortcut icons (automatic on pull + launch)
 
-The Windows `.ico` files are binary and cannot ride the text-only push
-path. `scripts/generate_universe_icons.py` now prefers approved source
-PNGs in `assets\icons\approved\` and falls back to the drawn icons when
-they are absent, so a clean checkout still builds. The generated outputs
-are `assets\icons\monkeybot_desktop.ico` (desktop shortcut + installer),
-`monkey_multiplayer.ico`, `monkey_emulator.ico`, and
-`ant_legion_universe.ico`. `installer\MonkeyBot.iss` deliberately has no
-`SetupIconFile` line, because the `.ico` only exists after generation
-and a clean checkout must still compile.
+No hand-drop step anymore. All four approved realistic logos are
+embedded as 256px WebP text in `scripts/generate_universe_icons.py`
+(`EMBEDDED_APPROVED`, including `ant_legion_universe` — the wide
+banner crest `universe-icon-512.png` squished into a square `.ico`
+was the old/wrong Universe desktop icon Antonio reported 5-6 times
+on 2026-12-24). Optional higher-resolution PNGs in
+`assets\icons\approved\` (e.g. `assets\icons\approved\monkeybot.png`)
+still win when present; the drawn icons are only a last-resort
+fallback if the embedded art is ever removed.
 
-Exact step, from the repo root on Antonio's PC, with the approved logo
-package extracted (adjust `$pkg` to where it actually is):
+Regeneration happens on every launch of any of the three apps
+(Ant Legion Universe, MonkeyBot Desktop, Monkey MultiPlayer) and in
+`install_windows.ps1` / `scripts\build_installer.ps1`. It writes
+multi-size `.ico` files (16/24/32/48/64/128/256) under both the
+underscore names (`ant_legion_universe.ico`, `monkeybot_desktop.ico`,
+`monkey_multiplayer.ico`, `monkey_emulator.ico`) and the hyphen
+aliases the standalone desktop-icons package uses
+(`ant-legion-universe.ico`, `monkeybot-desktop.ico`,
+`monkey-multiplayer.ico`), so no shortcut keeps stale art.
 
-```powershell
-$pkg = "$env:USERPROFILE\Downloads\ant-legion-logos-whatsnew"
-New-Item -ItemType Directory -Force assets\icons\approved | Out-Null
-Copy-Item "$pkg\logos\monkeybot\icon-1024.png"          assets\icons\approved\monkeybot.png
-Copy-Item "$pkg\logos\monkey-emulator\icon-1024.png"    assets\icons\approved\monkey-emulator.png
-Copy-Item "$pkg\logos\ant-legion-universe\icon-1024.png" assets\icons\approved\ant-legion-universe.png
-.\.venv\Scripts\python.exe scripts\generate_universe_icons.py
-powershell -ExecutionPolicy Bypass -File .\scripts\build_installer.ps1
-```
+After regenerating, `scripts/create_desktop_shortcut.ps1` repairs
+all three shortcuts on the Desktop and in the Start Menu
+`Ant Legion Universe` folder, repoints existing copies in the other
+Start Menu / Public Desktop / taskbar-pin locations, verifies each
+save by reading `IconLocation` back, then busts the Explorer icon
+cache (`SHChangeNotify` + `ie4uinit.exe -show`).
 
-Then, to keep the approved art in the repo for every future build:
-
-```powershell
-git add assets/icons/approved assets/icons/*.ico assets/icons/*.png
-git commit -m "Approved realistic universe icons"
-git push
-```
-
-Verify: the MonkeyBot Desktop shortcut and the built
-`dist\MonkeyBot-Setup-<version>.exe` show the crowned monkey-bot, and
-the MultiPlayer shortcut shows the emulator portal mark. Until this step
-runs, shortcuts/installer keep the previous drawn icons — the in-app
-logos and favicon are already the approved art either way.
+Antonio's pull moment: pull, then launch any one of the three apps
+once. All three desktop icons should switch to the realistic logos.
+If one still looks old, right-click the Desktop and choose Refresh,
+or sign out and back in once — that is Explorer's cache, not the
+icon file. Not live-proven until Antonio sees his actual desktop.

@@ -137,6 +137,8 @@ class LogosWhatsNewWiringTests(unittest.TestCase):
         self.assertIn("approved_icon(name) or embedded_approved_icon(name) or fallback()", generator)
         docs = (ROOT / "docs" / "LOGOS-WHATSNEW.md").read_text(encoding="utf-8")
         self.assertIn(r"assets\icons\approved\monkeybot.png", docs)
+        self.assertIn("EMBEDDED_APPROVED", docs)
+        self.assertIn("create_desktop_shortcut.ps1", docs)
         self.assertIn("generate_universe_icons.py", docs)
         self.assertIn("build_installer.ps1", docs)
 

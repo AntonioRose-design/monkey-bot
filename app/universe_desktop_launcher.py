@@ -93,41 +93,51 @@ def _shutdown_engine() -> None:
 
 
 def _repair_desktop_shortcuts() -> None:
-    """Point the Desktop shortcuts at THIS checkout's venv + launcher.
+    """Regenerate approved icons, then repair all three shortcuts.
 
     A shortcut created from an older/stale clone keeps launching that
     clone's code forever: pulling the canonical clone then changes
     nothing the user sees (outdated desktop apps, Remember me still
     broken after the fix merged). Repairing on every launch makes the
     shortcut follow whichever checkout was most recently run from.
+
+    Icons first, shortcuts second: the old repair never set
+    IconLocation and never touched Monkey MultiPlayer, so Ant Legion
+    Universe / Monkey MultiPlayer kept the old cartoon art and
+    Explorer cached it (Antonio, 2026-12-24, reported 5-6 times).
+    scripts/create_desktop_shortcut.ps1 now repairs all three apps on
+    Desktop + Start Menu + existing taskbar pins, verifies each save
+    by reading it back, and busts the Explorer icon cache.
     Best-effort: never blocks startup.
     """
     if os.name != "nt":
         return
     pythonw = ROOT / ".venv" / "Scripts" / "pythonw.exe"
-    if not pythonw.is_file():
+    script = ROOT / "scripts" / "create_desktop_shortcut.ps1"
+    if not pythonw.is_file() or not script.is_file():
         return
-    script = (
-        "$shell = New-Object -ComObject WScript.Shell; "
-        "$desktop = [Environment]::GetFolderPath('Desktop'); "
-        "foreach ($spec in @(@('Ant Legion Universe','-m app.universe_desktop_launcher'),"
-        "@('MonkeyBot Desktop','-m app.desktop_launcher'))) { "
-        "$lnk = $shell.CreateShortcut((Join-Path $desktop ($spec[0] + '.lnk'))); "
-        f"$lnk.TargetPath = '{pythonw}'; $lnk.Arguments = $spec[1]; "
-        f"$lnk.WorkingDirectory = '{ROOT}'; $lnk.Save() }}"
-    )
     try:
-        subprocess.run(
+        from .desktop_icon import ensure_desktop_icons
+        ensure_desktop_icons(ROOT)
+    except Exception:
+        logging.exception("Desktop icon regeneration failed.")
+    try:
+        result = subprocess.run(
             ["powershell.exe", "-NoProfile", "-NonInteractive",
              "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden",
-             "-Command", script],
-            cwd=str(ROOT), capture_output=True, text=True, timeout=15,
+             "-File", str(script), "-PythonwPath", str(pythonw)],
+            cwd=str(ROOT), capture_output=True, text=True, timeout=30,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
-        logging.info("Desktop shortcuts repaired to launch from %s", ROOT)
+        if result.returncode != 0:
+            logging.warning(
+                "Desktop shortcut repair returned %s: %s",
+                result.returncode, (result.stderr or result.stdout or "")[:500],
+            )
+            return
+        logging.info("Desktop shortcuts + icons repaired from %s", ROOT)
     except Exception:
         logging.exception("Desktop shortcut repair failed.")
-
 
 def _run_windows() -> int:
     try:
