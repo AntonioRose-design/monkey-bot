@@ -5,7 +5,8 @@ from pathlib import Path
 from engine.iso_candidate import verify_iso
 
 DISK_NAME = "base-android-antlegion.qcow2"
-INSTALL_BYTES = 16 * 1024**3
+# Lean base disk: 8 GiB sparse QCOW2 (keep in sync with LEAN_PROFILE).
+INSTALL_BYTES = 8 * 1024**3
 MARKER = ".installed"
 PENDING = ".installing"
 
@@ -173,7 +174,7 @@ def build_installer_command(qemu, iso, disk, kernel, initrd, serial_log, qmp_por
         raise ValueError("Invalid QEMU accelerator or QMP port.")
     return [
         qemu, "-nodefaults", "-no-user-config", "-no-reboot", "-machine", "q35", "-accel", accelerator,
-        "-m", "2048", "-smp", "2", "-kernel", str(kernel), "-initrd", str(initrd),
+        "-m", "1536", "-smp", "2", "-kernel", str(kernel), "-initrd", str(initrd),
         "-append", "root=/dev/ram0 androidboot.selinux=permissive quiet INSTALL=1 AUTO_INSTALL=0 DEBUG= console=ttyS0,115200n8",
         "-device", "ich9-ahci,id=installer_ahci",
         "-drive", f"file={disk},format=qcow2,if=none,id=managed_disk,cache=none",
@@ -315,8 +316,8 @@ def install_android_x86(*, qemu, qemu_img, base_dir, iso, progress=None, timeout
 
     report("extract_kernel", 12, "Extracting boot kernel and initrd.img from the verified Android-x86 ISO.")
     kernel, initrd = extract_boot_files(iso, base_dir / "android-x86-9.0-r2-boot")
-    report("format_disk", 28, "Formatting a new 16 GiB managed QCOW2 virtual disk.")
-    created = run_hidden([qemu_img, "create", "-f", "qcow2", str(disk), "16G"],
+    report("format_disk", 28, "Formatting a new 8 GiB managed QCOW2 virtual disk.")
+    created = run_hidden([qemu_img, "create", "-f", "qcow2", str(disk), f"{INSTALL_BYTES // 1024**3}G"],
                          capture_output=True, text=True, timeout=120, check=False)
     if created.returncode:
         disk.unlink(missing_ok=True)

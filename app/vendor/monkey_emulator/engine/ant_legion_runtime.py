@@ -72,7 +72,11 @@ PACKAGE = "com.global.antgame"
 MANAGED_ADB_PORT_START = 16555
 AUTO_SETUP_NEXT_STEP = "Run Auto-Setup first, then create the nest again."
 WIDTH, HEIGHT, DPI = 540, 960, 160
-MEMORY_MB, VCPUS = 1024, 1
+# Lean guest profile (single source of truth): at most 1.5 GiB RAM, 2 vCPUs,
+# 30 FPS cap, 8 GiB sparse base disk. Eco mode may go lower, never higher.
+MEMORY_MB, VCPUS, TARGET_FPS, BASE_DISK_GIB = 1536, 2, 30, 8
+LEAN_PROFILE = {"memory_mb": MEMORY_MB, "vcpus": VCPUS,
+                "target_fps": TARGET_FPS, "base_disk_gib": BASE_DISK_GIB}
 
 
 def runtime_root() -> Path:
@@ -180,7 +184,7 @@ def create(name: str, adb_port: int | None = None, vnc_port: int | None = None,
             "adb_port": adb_port, "vnc_port": vnc_port,
             "display_mode": display_mode or "auto", "group": "Mains", "created_at": int(time.time()),
             "boot_verified": False, "game_foreground_verified": False,
-            "runtime_verified": False,
+            "runtime_verified": False, "profile": dict(LEAN_PROFILE),
         }
         _write_record(record)
         return record
@@ -218,7 +222,7 @@ def clone(instance_id: str, name: str, adb_port: int | None = None,
             "display_mode": display_mode or source.get("display_mode", "auto"),
             "group": source.get("group", "Mains"), "created_at": int(time.time()), "parent": source["id"],
             "boot_verified": False, "game_foreground_verified": False,
-            "runtime_verified": False,
+            "runtime_verified": False, "profile": dict(LEAN_PROFILE),
         }
         _write_record(record)
         return record
@@ -311,11 +315,30 @@ def _find(instance_id: str) -> dict:
     raise KeyError("Unknown Ant Legion instance")
 
 
+def missing_disk_count() -> int:
+    """Records whose overlay disk is gone: not nests, never counted."""
+    count = 0
+    for meta in (runtime_root() / "instances").glob("*/instance.json"):
+        try:
+            item = json.loads(meta.read_text(encoding="utf-8"))
+            if not Path(str(item.get("disk") or "")).is_file():
+                count += 1
+        except (OSError, ValueError, TypeError):
+            count += 1
+    return count
+
+
 def list_instances() -> list[dict]:
     result = []
     for meta in (runtime_root() / "instances").glob("*/instance.json"):
         try:
             item = json.loads(meta.read_text(encoding="utf-8"))
+            # Count truth is disk-derived: a record without its overlay
+            # QCOW2 on disk is not a nest and must not inflate any total.
+            if not Path(str(item.get("disk") or "")).is_file():
+                continue
+            item["disk_exists"] = True
+            item.setdefault("profile", dict(LEAN_PROFILE))
             pidfile = meta.parent / "qemu.pid"
             pid = int(pidfile.read_text()) if pidfile.exists() else None
             running = False
@@ -505,7 +528,7 @@ def _apply_instance_android_settings(item: dict) -> None:
     if not item.get("running") or not item.get("boot_verified"):
         return
     serial = _adb_serial(item)
-    fps = int(item.get("eco_fps", 15)) if item.get("eco_mode") else 60
+    fps = min(TARGET_FPS, int(item.get("eco_fps", 15))) if item.get("eco_mode") else TARGET_FPS
     for setting in ("peak_refresh_rate", "min_refresh_rate"):
         _adb(serial, "shell", "settings", "put", "system", setting, str(fps), timeout=8)
     volume_settings = ("volume_music", "volume_system", "volume_ring", "volume_notification", "volume_alarm")
@@ -778,8 +801,13 @@ def stop(instance_id: str) -> dict:
     item = _find(instance_id)
     pidfile = Path(item["disk"]).parent / "qemu.pid"
     if not pidfile.exists():
-        return {"id": instance_id, "stopped": True}
-    pid = int(pidfile.read_text())
+        return {"id": instance_id, "stopped": True, "already_stopped": True}
+    try:
+        pid = int(pidfile.read_text().strip())
+    except (OSError, ValueError):
+        pidfile.unlink(missing_ok=True)
+        return {"id": instance_id, "stopped": True, "already_stopped": True,
+                "reason": "stale_pidfile_removed"}
     try:
         os.kill(pid, 15)
         for _ in range(50):
@@ -1819,8 +1847,8 @@ def update_instance_settings(instance_id: str, *, eco_mode=None, eco_fps=None,
         item["eco_mode"] = eco_mode
     if eco_fps is not None:
         fps = int(eco_fps)
-        if not 10 <= fps <= 50:
-            raise ValueError("Eco FPS must be between 10 and 50.")
+        if not 10 <= fps <= TARGET_FPS:
+            raise ValueError(f"Eco FPS must be between 10 and {TARGET_FPS}.")
         item["eco_fps"] = fps
     if mute_android_system is not None:
         if type(mute_android_system) is not bool:
@@ -1916,7 +1944,8 @@ def instance_manager_status() -> dict:
                        "stopped": sum(not x.get("running") for x in rows),
                        "boot_verified": sum(bool(x.get("running") and x.get("boot_verified")) for x in rows),
                        "active": sum(bool(x.get("running") and x.get("runtime_verified")
-                                          and x.get("game_foreground_verified")) for x in rows)}}
+                                          and x.get("game_foreground_verified")) for x in rows),
+                       "missing_disk": missing_disk_count()}}
 
 def status() -> dict:
     qemu = shutil.which(qemu_binary()) or (qemu_binary() if Path(qemu_binary()).is_file() else None)
@@ -1975,9 +2004,14 @@ def status() -> dict:
     return {
         "product": "Monkey Emulator / Ant Legion", "package": PACKAGE,
         "resolution": [WIDTH, HEIGHT], "density_dpi": DPI, "memory_mb": MEMORY_MB,
-        "vcpus": VCPUS, "qemu": qemu, "qemu_img": qimg, "adb": adb,
+        "vcpus": VCPUS, "target_fps": TARGET_FPS, "profile": dict(LEAN_PROFILE),
+        "counts": {"total": len(instances),
+                   "running": sum(bool(x.get("running")) for x in instances),
+                   "stopped": sum(not x.get("running") for x in instances),
+                   "missing_disk": missing_disk_count()}, "qemu": qemu, "qemu_img": qimg, "adb": adb,
         "base_image_verified": base_ok, "base_image": str(base) if base else None,
         "base_image_error": reason, "accelerator": host_accelerator()[0],
+        "accelerator_hardware": host_accelerator()[1],
         "display_modes": ["gtk", "sdl", "vnc", "none"], "instances": instances,
         "guest_boot_verified": any(x.get("running") and x.get("boot_verified") for x in instances),
         "ant_legion_installed": ant_legion_installed,

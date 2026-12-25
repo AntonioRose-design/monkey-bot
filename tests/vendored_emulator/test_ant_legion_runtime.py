@@ -10,7 +10,7 @@ from engine import ant_legion_runtime as r
 class AntLegionRuntimeTests(unittest.TestCase):
     def test_ant_legion_fixed_profile(self):
         self.assertEqual((r.PACKAGE, r.WIDTH, r.HEIGHT, r.DPI, r.MEMORY_MB, r.VCPUS),
-                         ("com.global.antgame", 540, 960, 160, 1024, 1))
+                         ("com.global.antgame", 540, 960, 160, 1536, 2))
 
     def test_host_accelerator_falls_back_to_tcg(self):
         # The runtime intentionally uses os.name/sys.platform for its host
@@ -487,7 +487,7 @@ class AntLegionRuntimeTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Stop the instance"):
                 r.snapshot_instance("nest-01")
 
-    def test_instance_eco_fps_is_bounded_to_ten_through_fifty(self):
+    def test_instance_eco_fps_is_bounded_to_ten_through_thirty(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(r, "runtime_root", return_value=Path(folder)):
             root = Path(folder) / "instances" / "nest-01"
             root.mkdir(parents=True)
@@ -497,7 +497,7 @@ class AntLegionRuntimeTests(unittest.TestCase):
                 "id": "nest-01", "name": "Main Nest", "disk": str(disk),
                 "adb_port": 5555, "created_at": 1,
             }), encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "between 10 and 50"):
+            with self.assertRaisesRegex(ValueError, "between 10 and 30"):
                 r.update_instance_settings("nest-01", eco_fps=9)
             result = r.update_instance_settings(
                 "nest-01", eco_mode=True, eco_fps=25, mute_android_system=True,

@@ -1457,6 +1457,24 @@ def _instance_response(row):
     return item
 
 
+def _disk_backed_rows(rows) -> list:
+    """Count truth is disk-derived: an LDPlayer row whose vms/leidian<N>
+    folder is gone (deleted in LDPlayer) is stale DB history, not a nest.
+    Filtering at read time fixes the total without waiting for a rescan."""
+    kept = []
+    for row in rows:
+        item = dict(row)
+        if (item.get('emulator_engine') == 'LDPlayer'
+                and item.get('console_path')
+                and item.get('emulator_index') is not None):
+            vm_dir = (Path(item['console_path']).parent / 'vms'
+                      / f"leidian{int(item['emulator_index'])}")
+            if not vm_dir.is_dir():
+                continue
+        kept.append(row)
+    return kept
+
+
 def _fleet_counts(instances: list[dict]) -> dict[str, int]:
     """Honest KPI counts computed from the exact rows being returned."""
     return {
@@ -2684,7 +2702,7 @@ def list_instances():
             FROM android_instances
             WHERE provider IS NULL OR provider NOT LIKE '%(retired)'
             ORDER BY provider,name,created_at''').fetchall()
-    return [_instance_response(row) for row in rows]
+    return [_instance_response(row) for row in _disk_backed_rows(rows)]
 
 
 def _character_response(row):
@@ -2720,7 +2738,7 @@ def get_api_state():
         current = latest_by_instance.get(character["instance_id"])
         if not current or str(character.get("scanned_at") or "") > str(current):
             latest_by_instance[character["instance_id"]] = character.get("scanned_at")
-    instances = [_instance_response(row) for row in instance_rows]
+    instances = [_instance_response(row) for row in _disk_backed_rows(instance_rows)]
     return {
         "instances": instances,
         "counts": _fleet_counts(instances),

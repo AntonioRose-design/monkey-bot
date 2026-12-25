@@ -306,11 +306,16 @@ def auto_provision_all(*, finalize: bool = False, progress_callback=None) -> dic
                 }
                 report("resume_install", 18, "A prior isolated installation is awaiting live boot verification; resuming without rewriting the disk.")
             else:
+                # Present but unmarked (e.g. imported disk): never claim
+                # installed. Boot verification below is the only proof, and
+                # no .installed marker is written without a verified ISO
+                # digest binding it to the unattended install flow.
                 image = {
                     "path": str(BASE_IMAGE), "sha256": sha256(BASE_IMAGE),
-                    "verified": True, "existing": True, "already_installed": True,
+                    "verified": False, "existing": True, "already_installed": False,
+                    "base_state": "present_unverified",
                 }
-                report("base_present", 18, "A managed/imported Android base image already exists; validating it without reinstalling.")
+                report("base_present", 18, "An Android base image exists without an .installed marker; boot-verifying it before trusting it.")
     else:
         report("iso_download", 12, "Downloading and SHA-256 verifying the Android-x86 9.0-r2 ISO.")
         iso = download_official_android_x86_iso()
