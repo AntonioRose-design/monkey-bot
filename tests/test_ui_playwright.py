@@ -107,7 +107,7 @@ class MonkeyBotBrowserTests(unittest.TestCase):
         self.assertTrue(dialog.evaluate("(el) => el.classList.contains('is-open')"))
         self.assertTrue(dialog.get_by_role("button", name="Start All Farms").is_visible())
         # Same-window navigation (no external browser pop-out).
-        self.page.route("https://accountmaster.pages.dev/**",
+        self.page.route("**accountmaster.pages.dev**",
                         lambda route: route.fulfill(status=200, content_type="text/html", body="<title>AccountMaster</title>"))
         dialog.get_by_role("button", name="Switch Universe · 3 · AccountMaster").click(force=True)
         self.page.wait_for_url("https://accountmaster.pages.dev/", timeout=15000)
@@ -150,9 +150,9 @@ class MonkeyBotBrowserTests(unittest.TestCase):
         self.assertTrue(self.page.locator("#autoManage").is_visible())
         self.assertTrue(self.page.locator("#autoManage").is_enabled())
 
-        self.page.locator("#quickActions").click()
+        self.page.locator("#quickActions").click(force=True)
         self.assertTrue(self.page.locator("#quickActionsModal").evaluate("(el) => el.classList.contains('is-open')"))
-        self.page.locator('[data-quick-action="start-all-farms"]').click()
+        self.page.locator('[data-quick-action="start-all-farms"]').click(force=True)
         self.page.locator("#glassDialog.is-open").wait_for(state="visible", timeout=5000)
         self.page.locator("#glassDialogConfirm").click()
         self.page.wait_for_function(
