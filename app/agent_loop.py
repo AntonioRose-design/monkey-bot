@@ -76,11 +76,15 @@ GOALS: dict[str, GoalSpec] = {
     ),
     "alliance_tasks": GoalSpec(
         "Collect safe free alliance help/rewards and return to the nest.",
+        # Exact help/gift phrases rank above the bare Alliance tile, but
+        # the bare tile/surface must stay: dropping it meant the Alliance
+        # hub was never entered or checked, so destination proof could
+        # not fail closed with its named code (CI, 2026-12-24).
         ("alliance help", "help all", "alliance gift", "help", "claim",
-         "collect", "free", "gift"),
+         "collect", "free", "gift", "alliance"),
         ("alliance", "help", "nest_hud"),
         surface_signals=("alliance help", "help all", "gift level",
-                         "alliance gift"),
+                         "alliance gift", "alliance"),
         routine_key="alliance_tasks",
     ),
 }
@@ -517,7 +521,14 @@ def run_ooda(
             actions.append({"action": "tap", "point": point, "verified": False})
             continue
         changed = after.get("fingerprint") != before_fingerprint
-        if not changed:
+        if changed:
+            # Progress was made: the same control may legitimately claim
+            # again at (nearly) the same spot, e.g. the next mail reward.
+            # The OCR-jitter tried exclusion guards no-progress retries,
+            # not proven-progress repeats; keeping it here stopped the
+            # loop after one claim and broke step-limit failure semantics.
+            tried.discard(point)
+        else:
             no_progress_labels.add(re.sub(
                 r"\s+", " ", str(chosen.get("label") or "").casefold()).strip())
         actions.append({

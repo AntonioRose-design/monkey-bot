@@ -402,10 +402,12 @@ def strict_shield_timer_seconds(screen_text):
                 return (int(clock.group(1)) * 3600 + int(clock.group(2)) * 60
                         + int(clock.group(3)))
             return int(clock.group(1)) * 60 + int(clock.group(2))  # mm:ss
+        days = re.search(r"\b(\d+)\s*d(?:ays?)?\b", line, re.I)
         hours = re.search(r"\b(\d+)\s*h(?:ours?)?\b", line, re.I)
         minutes = re.search(r"\b(\d+)\s*m(?:in(?:ute)?s?)?\b", line, re.I)
-        if hours or minutes:
-            return (int(hours.group(1)) * 3600 if hours else 0) + \
+        if days or hours or minutes:
+            return (int(days.group(1)) * 86400 if days else 0) + \
+                (int(hours.group(1)) * 3600 if hours else 0) + \
                 (int(minutes.group(1)) * 60 if minutes else 0)
     return None
 

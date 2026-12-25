@@ -5,12 +5,26 @@ from .flyer_common import tap_label, frame_text, exit_nest
 def run(machine, options=None):
     options=options or {}; threshold=max(1,int(options.get("below_minutes",30)))
     text,regions=frame_text(machine)
-    timer=None
+    # Same-line shield timer in full: "Shield 1h 20m" is 80 minutes, not
+    # 20 -- reading only the minutes part re-applied a shield from
+    # inventory while one was already above threshold.
+    remaining=None
     for line in text.splitlines() or [text]:
-        if re.search(r"shield|peace protection",line,re.I):
-            timer=re.search(r"(\d+)\s*(?:min|minutes?)",line,re.I)
-            if timer: break
-    remaining=int(timer.group(1)) if timer else options.get("remaining_shield_minutes")
+        if not re.search(r"shield|peace protection",line,re.I): continue
+        clock=re.search(r"\b(\d{1,3}):(\d{2})(?::(\d{2}))?\b",line)
+        if clock:
+            seconds=(int(clock.group(1))*3600+int(clock.group(2))*60
+                     +int(clock.group(3))) if clock.group(3) else \
+                    int(clock.group(1))*60+int(clock.group(2))
+            remaining=(seconds+59)//60; break
+        days=re.search(r"\b(\d+)\s*d(?:ays?)?\b",line,re.I)
+        hours=re.search(r"\b(\d+)\s*h(?:ours?)?\b",line,re.I)
+        minutes=re.search(r"\b(\d+)\s*m(?:in(?:ute)?s?)?\b",line,re.I)
+        if days or hours or minutes:
+            remaining=((int(days.group(1))*1440 if days else 0)
+                       +(int(hours.group(1))*60 if hours else 0)
+                       +(int(minutes.group(1)) if minutes else 0)); break
+    if remaining is None: remaining=options.get("remaining_shield_minutes")
     if remaining is not None and int(remaining)>=threshold:
         return {"success":True,"shield_applied":False,"reason":"existing shield above threshold","remaining_minutes":int(remaining)}
     if remaining is None and re.search(r"peace\s+shield|shield\s+remaining",text,re.I):

@@ -151,3 +151,48 @@ class SwitchIdentityGuardTests(unittest.TestCase):
                      "identity_before", "identity_after"):
             self.assertIn(code, source)
         self.assertNotIn("quit", source.casefold())
+
+
+class CiRegressionTests(unittest.TestCase):
+    def test_alliance_bare_tile_and_surface_kept_exact_phrases_first(self):
+        goal = goal_for("alliance_tasks")
+        self.assertIn("alliance", goal.target_signals)
+        self.assertIn("alliance", goal.surface_signals)
+        self.assertLess(goal.target_signals.index("alliance help"),
+                        goal.target_signals.index("alliance"))
+
+    def test_shield_timer_days_and_flyer_hours(self):
+        self.assertEqual(strict_shield_timer_seconds("Shield 3d"), 3 * 86400)
+        self.assertEqual(
+            strict_shield_timer_seconds("Peace Shield 1d 2h 5m"),
+            86400 + 7200 + 300)
+        from app.routines import auto_shield
+
+        class ShieldMachine:
+            def _frame(self):
+                pass
+
+            def inspect_callback(self):
+                return [{"label": "Peace Shield 1h 20m"}]
+
+        result = auto_shield.run(ShieldMachine(), {"below_minutes": 30})
+        self.assertTrue(result["success"])
+        self.assertFalse(result["shield_applied"])
+        self.assertEqual(result["remaining_minutes"], 80)
+
+    def test_progress_claim_repeat_reaches_step_limit_failure(self):
+        # Each tap changes the fingerprint (progress), so the jitter
+        # tried-exclusion must not stop the loop after one claim; the
+        # bounded loop still ends as a named step-limit failure.
+        frames = [
+            obs("Mail System Mail Claim",
+                [{"label": "Claim", "left": 300 + i, "top": 100,
+                  "width": 80, "height": 40}], str(i))
+            for i in range(20)]
+        it = iter(frames)
+        result = run_ooda(
+            goal_for("base_rewards"), observe=lambda: next(it),
+            act=lambda _b, _c: next(it), scroll=lambda _f: None,
+            back=lambda _b, _c: next(it))
+        self.assertFalse(result.success)
+        self.assertEqual(result.reason, "step_limit_reached")
