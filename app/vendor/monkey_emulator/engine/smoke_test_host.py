@@ -220,7 +220,7 @@ def _verify_ant_legion_launch(preferred_instance_id: str) -> dict:
     return {
         "verified": False,
         "reason": "Ant Legion was not found in the booted base image or any existing instance overlay.",
-        "next_step": "Install com.global.antgame through Auto-Setup from an authorized local ADB source, then rerun the smoke test.",
+        "next_step": "Install com.global.antgame from the official Google Play Store inside the guest (manual sign-in), then rerun the smoke test.",
         "diagnostics": diagnostics[:12],
     }
 

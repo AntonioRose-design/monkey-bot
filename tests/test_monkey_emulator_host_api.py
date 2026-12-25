@@ -136,18 +136,14 @@ class MonkeyEmulatorHostApiTests(unittest.TestCase):
         run.assert_called_once_with("check-update", timeout=120)
 
     def test_extract_local_apk_endpoint_defaults_to_install_shared_base(self):
-        expected = {"version_code": 11, "version_name": "1.1", "apk_paths": ["/cache/base.apk"]}
-        with patch("app.main._monkey_emulator_action", return_value={"success": True, "result": expected}) as run:
-            response = self.client.post("/api/monkey-emulator/extract-local-apk", json={"serial": "127.0.0.1:5555"})
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["result"]["version_code"], 11)
-        run.assert_called_once_with("extract-apk", "--serial", "127.0.0.1:5555", "--install", timeout=7200)
+        response = self.client.post("/api/monkey-emulator/extract-local-apk", json={})
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["detail"]["code"], "official_store_only")
 
     def test_extract_local_apk_can_cache_without_updating_shared_base(self):
-        with patch("app.main._monkey_emulator_action", return_value={"success": True}) as run:
-            response = self.client.post("/api/monkey-emulator/extract-local-apk", json={"install": False})
-        self.assertEqual(response.status_code, 200)
-        run.assert_called_once_with("extract-apk", timeout=7200)
+        response = self.client.post("/api/monkey-emulator/extract-local-apk", json={})
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["detail"]["code"], "official_store_only")
 
     def test_sync_game_update_persists_opt_in_toggle_and_source_configuration(self):
         with patch("app.main._monkey_emulator_action", return_value={"success": True, "result": {"auto_update_enabled": True}}) as run:
