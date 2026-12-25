@@ -50,6 +50,7 @@ from .character_switcher import CharacterSwitcher, character_key
 from .commander_intent import router as commander_intent_router
 from .event_intelligence import router as event_intelligence_router
 from .fleet_command import router as fleet_command_router
+from .scan_delivery import router as scan_delivery_router
 from .remote_gateway import (
     router as remote_gateway_router, configured_remote_agent, set_active_remote_agent, stop_configured_agent,
 )
@@ -389,6 +390,7 @@ app.include_router(beta_auth_router)
 app.include_router(commander_intent_router)
 app.include_router(event_intelligence_router)
 app.include_router(fleet_command_router)
+app.include_router(scan_delivery_router)
 app.include_router(remote_gateway_router)
 app.include_router(universe_vpn_router)
 for _optional_router in (
@@ -569,6 +571,14 @@ async def require_api_token(request: Request, call_next):
     # this same app (the operator session is not a MonkeyBot session).
     if request.method == 'POST' and request.url.path == '/api/remote/hosts':
         protected = False
+    # Desktop scan-all delivery: loopback only. The route saves the bundle
+    # locally and forwards with the enrolled relay host credential, which
+    # AccountMaster verifies server-side; an expired desktop session must
+    # not silently break the scan press (Beard 2026-12-25).
+    if request.method == 'POST' and request.url.path == '/api/scan-report':
+        client_host = str(getattr(getattr(request, 'client', None), 'host', '') or '')
+        if client_host in {'127.0.0.1', '::1', 'localhost'}:
+            protected = False
     if protected:
         configured_token = os.getenv('MONKEY_BOT_API_TOKEN', '')
         supplied = request.headers.get('authorization', '')
