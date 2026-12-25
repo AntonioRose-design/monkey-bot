@@ -1788,7 +1788,7 @@ async function emergencyPauseFleet(){
 }
 async function refreshFleet(){
  const result=await Promise.all([api('/api/instances'),api('/api/accounts'),api('/api/assignments'),api('/api/characters')]);
- const canonical=result[0].filter(function(item){return String(item.name||'').trim()&&!String(item.provider||'').toLowerCase().includes('(retired)')&&!String(item.name).toLowerCase().includes('ldplayer-')&&!!item.discovery_key});
+ const canonical=result[0].filter(function(item){return String(item.name||'').trim()&&!String(item.provider||'').toLowerCase().includes('(retired)')&&!String(item.name).toLowerCase().includes('ldplayer-')});
  // One fleet, one count: duplicate rows for the same engine+ADB port are
  // the same nest seen twice. Keep the strongest row (running, then bot on)
  // and remap its characters onto the kept row so no surface shows 6 vs 0.

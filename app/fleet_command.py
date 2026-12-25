@@ -149,7 +149,7 @@ def fleet_status() -> dict[str, Any]:
                       last_seen_at,runtime_seen_at,adb_status,adb_message
                FROM android_instances
                WHERE (provider IS NULL OR provider NOT LIKE '%(retired)')
-                 AND discovery_key IS NOT NULL AND TRIM(name) <> ''
+                 AND TRIM(name) <> ''
                  AND LOWER(name) NOT LIKE '%ldplayer-%'
                ORDER BY name"""
         ).fetchall()

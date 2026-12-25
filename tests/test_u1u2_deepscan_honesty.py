@@ -120,7 +120,7 @@ class ParityContradictionTests(unittest.TestCase):
 
     def test_fleet_one_canonical_count(self):
         fleet = (ROOT / "app/fleet_command.py").read_text(encoding="utf-8")
-        self.assertIn("discovery_key IS NOT NULL", fleet)
+        self.assertIn("TRIM(name)", fleet)
         self.assertIn('"total": len(fleet)', fleet)
         self.assertIn('"bot_on":', fleet)
         self.assertIn("remapInstanceId", INDEX)
