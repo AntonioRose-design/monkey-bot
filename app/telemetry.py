@@ -177,6 +177,18 @@ _FAILURE_CODE_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
                                  r"scheduler_item_isolated")),
     ("popup_blocked", (r"popup interrupter parked", r"popup.*parked",
                        r"no exact safe dismissal control")),
+    # Alliance Tech donation codes (Daily Quest Go landed on the Alliance
+    # hub and counted "visited" without donating, 2026-12-24 13:14).
+    # Bracketed codes in the error win over generic ocr_miss/safety.
+    ("alliance_tech_destination_unverified",
+     (r"alliance_tech_destination_unverified",)),
+    ("alliance_tech_entry_not_found", (r"alliance_tech_entry_not_found",)),
+    ("alliance_tech_donate_not_found", (r"alliance_tech_donate_not_found",)),
+    ("alliance_tech_donation_unverified",
+     (r"alliance_tech_donation_unverified",)),
+    ("alliance_tech_diamond_blocked", (r"alliance_tech_diamond_blocked",)),
+    ("alliance_tech_insufficient_resources",
+     (r"alliance_tech_insufficient_resources",)),
     # Daily Login / Gift Center navigation codes (were "unknown").
     ("gift_center_not_reached", (r"gift_center_not_reached",
                                  r"did not reach.*gift center")),

@@ -28,7 +28,9 @@ def run(machine, options=None):
     if remaining is not None and int(remaining)>=threshold:
         return {"success":True,"shield_applied":False,"reason":"existing shield above threshold","remaining_minutes":int(remaining)}
     if remaining is None and re.search(r"peace\s+shield|shield\s+remaining",text,re.I):
-        return {"success":False,"shield_applied":False,"reason":"Peace Shield is visible but its remaining timer could not be read; no action taken."}
+        return {"success":False,"shield_applied":False,"failure_code":"shield_timer_unreadable","reason":"[shield_timer_unreadable] Peace Shield is visible but its remaining timer could not be read (scene unknown/0.0 is not proof); no action taken. Shielding is never gated -- retry on a proven frame."}
+    # OCR-only Bag entry, fail closed (#222): no blind/coordinate
+    # bottom-nav fallback for shield, shielding itself never gated.
     if tap_label(machine,("Bag",),y_range=(.82,1.0),min_conf=45) is None:
         raise RuntimeError("[shield_entry_not_found] No OCR-confirmed Bag bottom-nav control; no blind tap issued. Shielding remains ungated on retry.")
     if tap_label(machine,("War",),min_conf=45) is None: raise RuntimeError("Bag War tab was not found.")

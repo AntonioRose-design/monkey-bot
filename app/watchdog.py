@@ -114,6 +114,34 @@ class EmulatorWatchdog:
         return row is not None
 
     @staticmethod
+    def _recent_progress(instance_id: str, within_seconds: float = 45.0) -> bool:
+        """True when the routine logged progress recently.
+
+        Bundle 2026-12-24: watchdog relaunched the game under a live
+        Alliance Hub routine (static menu, dHash unchanged) and the
+        generation supersede killed the run. A static screen with
+        recent execution-log progress is a working routine on a menu,
+        not a freeze.
+        """
+        try:
+            with connect() as db:
+                row = db.execute(
+                    """SELECT MAX(timestamp) AS latest FROM execution_logs
+                       WHERE instance_id=?""",
+                    (instance_id,),
+                ).fetchone()
+            latest = row["latest"] if row else None
+            if not latest:
+                return False
+            parsed = datetime.fromisoformat(str(latest).replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            age = (datetime.now(timezone.utc) - parsed).total_seconds()
+            return 0 <= age <= within_seconds
+        except Exception:
+            return False
+
+    @staticmethod
     def _instance(instance_id: str) -> dict[str, Any] | None:
         with connect() as db:
             row = db.execute(
@@ -317,7 +345,11 @@ class EmulatorWatchdog:
                         elif unchanged_since is None:
                             unchanged_since = now
                         elif now - unchanged_since >= self.frozen_seconds:
-                            reason = f"Frozen screen detected: dHash unchanged for {now-unchanged_since:.0f}s during active execution."
+                            if self._recent_progress(instance_id):
+                                # Static menu + live progress != freeze.
+                                unchanged_since = now
+                            else:
+                                reason = f"Frozen screen detected: dHash unchanged for {now-unchanged_since:.0f}s during active execution."
                 if reason:
                     if not self._allow_restart(instance_id):
                         if not recovery_limit_reported:
@@ -340,10 +372,25 @@ class EmulatorWatchdog:
                         except Exception:
                             pass
                         recovered = False
+                        if "ADB disconnect" in reason:
+                            # Reconnect first: a dropped ADB socket is not
+                            # a crashed game. Relaunch only if reconnect
+                            # + re-probe still fails.
+                            try:
+                                run_hidden([adb_path, "connect", adb_serial],
+                                           capture_output=True, text=True,
+                                           timeout=8, check=False)
+                                reprobe = self._probe(instance, adb_path, adb_serial)
+                                if reprobe.get("adb_connected"):
+                                    recovered = True
+                                    reason += " ADB reconnect restored the session; no relaunch needed."
+                            except Exception:
+                                pass
                         try:
-                            recovered = self._recover(
-                                instance, reason, adb_serial, adb_path, console_path, index,
-                            )
+                            if not recovered:
+                                recovered = self._recover(
+                                    instance, reason, adb_serial, adb_path,
+                                    console_path, index)
                         except Exception as exc:
                             reason += " Recovery error: " + str(exc)[:260]
                         self._record_event(

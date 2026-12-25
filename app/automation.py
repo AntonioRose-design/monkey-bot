@@ -1091,7 +1091,7 @@ def put_instance_routines(instance_id: str,payload: RoutineUpdate):
 @router.get("/api/instances/{instance_id}/routine-status")
 def get_instance_routine_status(instance_id: str):
     with connect() as db:
-        instance=db.execute("SELECT id FROM android_instances WHERE id=?",(instance_id,)).fetchone()
+        instance=db.execute("SELECT id,bot_enabled FROM android_instances WHERE id=?",(instance_id,)).fetchone()
         if not instance:
             raise HTTPException(404,"Android emulator instance not found")
         rows=db.execute("""SELECT routine_key,status,message,started_at,finished_at,
@@ -1110,10 +1110,78 @@ def get_instance_routine_status(instance_id: str):
     if active:
         try: active_payload=json.loads(active["payload_json"] or "{}")
         except (ValueError,TypeError): active_payload={}
+        manual=active_payload.get("source")=="matrix_run_now"
+        if active["status"] in {"claimed","running"}:
+            live_status="running"
+            live_message=("Live task "+str(active["status"])+" • "+
+                str(active_payload.get("step") or active_payload.get("progress") or "Execution in progress"))
+            waiting_code=None
+        elif not instance["bot_enabled"] and not manual:
+            # Queued + BOT OFF is a named wait, not progress.
+            live_status="queued"
+            waiting_code="bot_off"
+            live_message=("[bot_off] Queued but NOT running: BOT is OFF. "
+                "Start Bot or wait for rotation admission.")
+        elif not instance["bot_enabled"] and manual:
+            live_status="queued"
+            waiting_code="manual_test_waiting_dispatch"
+            live_message=("Queued manual test; BOT is OFF but this explicit "
+                "test dispatches on the direct runtime without Start Bot.")
+        else:
+            live_status="queued"
+            waiting_code="queued_waiting_dispatch"
+            live_message="Queued; waiting for the slot worker to dispatch it."
         statuses.setdefault(active["routine_key"],{}).update({
-            "status":"running" if active["status"] in {"claimed","running"} else "queued",
-            "message":"Live task "+str(active["status"])+" • "+
-                str(active_payload.get("step") or active_payload.get("progress") or "Execution in progress")})
+            "status":live_status,"message":live_message,
+            "waiting_code":waiting_code,"bot_enabled":bool(instance["bot_enabled"])})
+    # Every queued routine gets its own honest waiting state -- a queued
+    # Arena Run Now behind a running Alliance task must say so by name,
+    # not sit generic while logs still show Alliance (2026-12-24 13:26).
+    _blocker = next((r for r in active_rows
+                     if r["status"] in {"claimed","running"}), None)
+    _slot = {}
+    try:
+        from .runtime_worker import direct_runtime_manager
+        _slot = direct_runtime_manager.slot_state(instance_id)
+    except Exception:
+        _slot = {}
+    for row in active_rows:
+        if row["status"] != "queued":
+            continue
+        try:
+            _payload = json.loads(row["payload_json"] or "{}")
+        except (ValueError,TypeError):
+            _payload = {}
+        _manual = _payload.get("source") == "matrix_run_now"
+        if _slot.get("waiting_code") in {"slot_paused","slot_quarantined"}:
+            _code = _slot["waiting_code"]
+            _msg = (f"[{_code}] Queued but NOT running: slot is "
+                    + ("paused after repeated errors, auto-resumes in "
+                       f"{_slot.get('paused_seconds',0)//60} min."
+                       if _code == "slot_paused" else
+                       "quarantined until the deadline-expired execution "
+                       "thread exits."))
+        elif _blocker is not None and _blocker["id"] != row["id"]:
+            _code = "queued_behind_running_routine"
+            _msg = (f"[queued_behind_running_routine] Queued but NOT "
+                    f"running yet: {_blocker['routine_key']} is "
+                    f"{_blocker['status']} on this slot; this dispatches "
+                    "next" + (" (manual Run Now, ahead of ordinary work)."
+                               if _manual else "."))
+        elif not instance["bot_enabled"] and not _manual:
+            _code = "bot_off"
+            _msg = ("[bot_off] Queued but NOT running: BOT is OFF. "
+                    "Start Bot or wait for rotation admission.")
+        elif not _slot.get("worker_alive", True):
+            _code = "direct_runtime_unavailable"
+            _msg = ("[direct_runtime_unavailable] Queued but NOT running: "
+                    "no direct runtime worker is active for this slot.")
+        else:
+            _code = "queued_waiting_dispatch"
+            _msg = "Queued; waiting for the slot worker to dispatch it."
+        statuses.setdefault(row["routine_key"],{}).update({
+            "status":"queued","message":_msg,"waiting_code":_code,
+            "bot_enabled":bool(instance["bot_enabled"])})
     return {"instance_id":instance_id,"statuses":statuses,
         "active_routine_key":active["routine_key"] if active else None,
         "active_routine_step":(active_payload.get("step") or active_payload.get("progress") or
@@ -1172,11 +1240,13 @@ def run_routine_now(routine_key: str, payload: RunNowInput):
                 (nest_id,routine_key,json.dumps(defaults,separators=(",",":")),ts))
         else:
             defaults=on_demand_routines[routine_key][1]
-        active_test=db.execute("""SELECT id FROM automation_tasks
+        # Manual tests queue FIFO behind each other (tier-0): Arena Run
+        # Now behind a running Alliance test queues with a named
+        # waiting code instead of a silent 409 while logs show Alliance.
+        active_test=db.execute("""SELECT id,routine_key,status FROM automation_tasks
             WHERE instance_id=? AND status IN ('queued','claimed','running')
-              AND payload_json LIKE '%matrix_run_now%' LIMIT 1""",(instance_id,)).fetchone()
-        if active_test:
-            raise HTTPException(409,"A single-routine test is already queued or running on this LDPlayer slot.")
+              AND payload_json LIKE '%matrix_run_now%'
+            ORDER BY created_at LIMIT 1""",(instance_id,)).fetchone()
         task_id=str(uuid4())
         task_payload={"source":"matrix_run_now","routine_key":routine_key,"dispatch":"single_routine_only"}
         db.execute("""INSERT INTO automation_tasks
@@ -1208,14 +1278,31 @@ def run_routine_now(routine_key: str, payload: RunNowInput):
                 (failure,stamp(),stamp(),instance_id,routine_key))
         record_execution_log(instance_id,display_name,"ERROR","Run Now could not start: "+failure)
         raise HTTPException(503,"Run Now could not start: "+failure)
+    started=runtime.get("mode")=="windows_adb" and not runtime.get("queued")
+    waiting_runtime=not runtime.get("active")
     return {
         "task_id":task_id,"instance_id":instance_id,"nest_id":nest_id,
         "routine_key":routine_key,"routine_label":display_name,
-        "status":"queued" if runtime.get("queued") else ("running" if runtime.get("active") else "queued"),
+        "status":"running" if started else "queued",
+        "execution_started":bool(started),
+        "failure_code":("direct_runtime_unavailable" if waiting_runtime
+                        else None if started
+                        else "queued_behind_running_routine" if active_test
+                        else "queued_waiting_dispatch"),
         "runtime_mode":runtime.get("mode"),
         "message":("Single-routine test started on the selected LDPlayer slot."
-            if runtime.get("mode")=="windows_adb" and not runtime.get("queued")
-            else "Single-routine test queued for the selected slot's active or compatible runtime."),
+            if started
+            else "[direct_runtime_unavailable] Single-routine test is queued "
+                 "but NOT running: no direct desktop runtime is active for "
+                 "this slot, so it waits for a compatible runtime agent."
+            if waiting_runtime
+            else "[queued_behind_running_routine] Single-routine test "
+                 "queued but NOT running yet: another manual test is "
+                 "ahead of it on this slot; it dispatches next, ahead "
+                 "of ordinary queued work."
+            if active_test and not started
+            else "Single-routine test queued for the selected slot's active "
+                 "worker; it dispatches next, ahead of ordinary queued work."),
     }
 
 

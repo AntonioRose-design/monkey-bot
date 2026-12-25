@@ -59,6 +59,33 @@ class RotationScheduler:
         self._cycle = 0
         self._started_at: str | None = None
         self._last_error: str | None = None
+        self._zero_budget_logged = False
+
+    @staticmethod
+    def _waiting_message(capacity_plan: dict[str, Any]) -> str:
+        """Honest queued-not-running message with a named code."""
+        if int(capacity_plan.get("effective_concurrency") or 0) > 0:
+            return "Waiting for a free rotation slot."
+        code = str(capacity_plan.get("failure_code") or "host_budget_zero")
+        detail = str(capacity_plan.get("message") or capacity_plan.get("error")
+                     or "Host budget is 0; no slot can be admitted yet.")
+        return (f"[{code}] Queued but NOT running: {detail} "
+                "BOT stays OFF until a slot is admitted; admission is "
+                "re-checked automatically and starts when host RAM frees.")
+
+    def _admission(self) -> dict[str, Any]:
+        plan = dict(self._capacity_plan or {})
+        effective = int(plan.get("effective_concurrency") or 0)
+        admitted = effective > 0
+        return {
+            "admitted": admitted,
+            "effective_concurrency": effective,
+            "requested_concurrency": self._requested_max_slots,
+            "failure_code": None if admitted else str(
+                plan.get("failure_code") or "host_budget_zero"),
+            "message": "" if admitted else self._waiting_message(plan),
+            "limited_by": list(plan.get("limited_by") or []),
+        }
 
     def start(self, instance_ids: list[str], max_concurrent_slots: int = 3) -> dict:
         unique = list(dict.fromkeys(str(value) for value in instance_ids if str(value).strip()))
@@ -74,6 +101,7 @@ class RotationScheduler:
                 "effective_concurrency": 0,
                 "limited_by": ["telemetry"],
                 "admitted": False,
+                "failure_code": "host_telemetry_unavailable",
                 "error": str(exc),
             }
         if os.name != "nt" or os.getenv("MONKEY_BOT_DESKTOP", "").strip() != "1":
@@ -92,7 +120,11 @@ class RotationScheduler:
                     "state": "queued",
                     "queue_position": index + 1,
                     "running_slot": None,
-                    "message": "Waiting for a free rotation slot.",
+                    "message": self._waiting_message(capacity_plan),
+                    "failure_code": (None if int(capacity_plan.get(
+                        "effective_concurrency") or 0) > 0 else str(
+                        capacity_plan.get("failure_code")
+                        or "host_budget_zero")),
                     "cooldown_seconds": None,
                     "started_at": None,
                     "finished_at": None,
@@ -106,14 +138,19 @@ class RotationScheduler:
             self._cycle = 0
             self._started_at = datetime.now(timezone.utc).isoformat()
             self._last_error = None
+            self._zero_budget_logged = self._max_slots == 0
             self._stop_event = threading.Event()
             self._pause_event = threading.Event()
             self._thread = threading.Thread(target=self._run, name="monkeybot-rotation", daemon=True)
             self._thread.start()
-        record_execution_log(None, "Rotation Scheduler", "SUCCESS",
-                             f"Queued {len(unique)} LDPlayer slot(s); requested concurrency {self._requested_max_slots}, "
-                             f"initial host-admitted concurrency {self._max_slots}."
-                             + (f" {capacity_plan['message']}" if capacity_plan.get("message") else ""))
+        record_execution_log(
+            None, "Rotation Scheduler",
+            "SUCCESS" if self._max_slots > 0 else "WARN",
+            f"Queued {len(unique)} LDPlayer slot(s); requested concurrency {self._requested_max_slots}, "
+            f"initial host-admitted concurrency {self._max_slots}."
+            + ("" if self._max_slots > 0 else
+               f" NOT running yet: {self._waiting_message(capacity_plan)}")
+            + (f" {capacity_plan['message']}" if capacity_plan.get("message") else ""))
         return self.status()
 
     def _validate_slots(self, instance_ids: list[str]) -> None:
@@ -189,12 +226,16 @@ class RotationScheduler:
             self._paused_slots.discard(key)
             slot = self._slots[key]
             slot["state"] = "queued"
-            slot["message"] = "Individual Resume requested; waiting for a free rotation slot."
+            slot["message"] = ("Individual Resume requested; "
+                               + self._waiting_message(self._capacity_plan))
             slot["running_slot"] = None
             self._slot_wakeup.set()
+        # BOT turns ON only when the slot is admitted and running
+        # (_run_slot sets bot_enabled=1 after launch + Network Guard).
+        # A resumed-but-queued slot is BOT OFF / QUEUED, never BOT ON.
         with connect() as db:
             db.execute(
-                "UPDATE android_instances SET bot_enabled=1,updated_at=? WHERE id=?",
+                "UPDATE android_instances SET bot_enabled=0,updated_at=? WHERE id=?",
                 (datetime.now(timezone.utc).isoformat(), key),
             )
         record_execution_log(key, "Nest Fleet Command", "INFO",
@@ -222,9 +263,27 @@ class RotationScheduler:
     def status(self) -> dict:
         with self._lock:
             alive = bool(self._thread and self._thread.is_alive())
-            selected = [dict(self._slots.get(instance_id, {})) for instance_id in self._instance_ids]
+            admission = self._admission()
+            selected = []
+            for instance_id in self._instance_ids:
+                slot = dict(self._slots.get(instance_id, {}))
+                if alive and slot.get("state") == "queued":
+                    # A queued slot's reason is the current admission
+                    # state, never a stale generic "waiting".
+                    slot["failure_code"] = admission["failure_code"]
+                    if admission["message"]:
+                        slot["message"] = admission["message"]
+                selected.append(slot)
             return {
                 "active": alive,
+                # "active" means the queue thread lives; it does NOT mean
+                # any slot is running. running/queued counts + admission
+                # say which. Budget 0 => queued, NOT running, named code.
+                "running": bool(alive and self._active),
+                "queued_count": sum(
+                    1 for slot in selected if slot.get("state") == "queued"),
+                "admission": admission,
+                "failure_code": admission["failure_code"] if alive else None,
                 "paused": bool(self._pause_event.is_set()),
                 "paused_instances": sorted(self._paused_slots),
                 "max_concurrent_slots": self._max_slots,
@@ -246,6 +305,8 @@ class RotationScheduler:
                 return
             item["state"] = state
             item["message"] = message[:500]
+            if state != "queued":
+                item["failure_code"] = None
             item["running_slot"] = running_slot
             item["cooldown_seconds"] = cooldown_seconds
             if state == "running" and not item.get("started_at"):
@@ -263,6 +324,7 @@ class RotationScheduler:
                 "effective_concurrency": 0,
                 "limited_by": ["telemetry_or_configuration"],
                 "admitted": False,
+                "failure_code": "host_telemetry_unavailable",
                 "error": str(exc),
             }
         with self._lock:
@@ -270,6 +332,19 @@ class RotationScheduler:
             self._max_slots = int(plan.get("effective_concurrency") or 0)
             if plan.get("error"):
                 self._last_error = str(plan["error"])[:500]
+            zero = self._max_slots == 0
+            log_transition = zero != self._zero_budget_logged
+            self._zero_budget_logged = zero
+            waiting = self._waiting_message(plan)
+        if log_transition and zero:
+            record_execution_log(
+                None, "Rotation Scheduler", "WARN",
+                f"Rotation queued but NOT running: {waiting}")
+        elif log_transition and not zero:
+            record_execution_log(
+                None, "Rotation Scheduler", "SUCCESS",
+                "Host budget recovered; queued rotation slot(s) are now "
+                f"admitted (concurrency {self._max_slots}).")
 
     def _run(self) -> None:
         try:

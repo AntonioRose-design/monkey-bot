@@ -44,7 +44,8 @@ def run(machine, options=None):
             machine.wait_for_change(before, timeout=3.0, description="reward popup dismissal")
     if not visited:
         raise RuntimeError(
-            "[mail_no_tab_visited] Mail destination proven but no "
+            "[mail_no_tab_visited] [mail_tabs_unverified] Mail destination "
+            "proven but no "
             f"configured tab could be opened; observed [{_observed(regions)}].")
     if options.get("return_to_nest", True) and not exit_nest(machine):
         text, regions = frame_text(machine)
