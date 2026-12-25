@@ -210,8 +210,8 @@ class UnattendedInstallSafetyTests(unittest.TestCase):
                 patch("engine.ant_legion_runtime.verify_base", side_effect=verify_base_after_sidecar),
                 patch("engine.ant_legion_runtime.list_instances", return_value=[running_instance]),
                 patch("engine.ant_legion_runtime._find", return_value=running_instance),
-                patch("engine.ant_legion_runtime.extract_local_apk",
-                      side_effect=FileNotFoundError("no local Ant Legion APK source")),
+                patch("engine.ant_legion_runtime.official_store_status",
+                      return_value={"ant_legion_installed": False, "play_store_installed": True, "manual_sign_in_required": True, "next_step": "Sign in to Google Play and install Ant Legion."}),
                 patch("engine.ant_legion_runtime.status", return_value={"runtime_verified": False}),
             ):
                 result = bootstrap.auto_provision_all()
@@ -244,8 +244,8 @@ class UnattendedInstallSafetyTests(unittest.TestCase):
                      "id": "guest-01", "name": "MonkeyEmu-01", "running": True,
                      "boot_verified": True, "adb_port": 5555,
                  }), \
-                 patch("engine.ant_legion_runtime.extract_local_apk",
-                       side_effect=FileNotFoundError("no local Ant Legion APK source")), \
+                 patch("engine.ant_legion_runtime.official_store_status",
+                       return_value={"ant_legion_installed": False, "play_store_installed": True, "manual_sign_in_required": True, "next_step": "Sign in to Google Play and install Ant Legion."}), \
                  patch("engine.ant_legion_runtime.status", return_value={"runtime_verified": False}):
                 result = bootstrap.auto_provision_all()
             self.assertEqual(result["stage"], "android_base_ready")

@@ -163,3 +163,128 @@ class DiskTruthCountTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _iso_record(name: bytes, extent: int, size: int, is_dir: bool = False) -> bytes:
+    record = bytearray(33 + len(name) + (0 if len(name) % 2 else 1))
+    record[0] = len(record)
+    record[2:6] = extent.to_bytes(4, "little")
+    record[6:10] = extent.to_bytes(4, "big")
+    record[10:14] = size.to_bytes(4, "little")
+    record[14:18] = size.to_bytes(4, "big")
+    record[25] = 0x02 if is_dir else 0
+    record[32] = len(name)
+    record[33:33 + len(name)] = name
+    return bytes(record)
+
+
+def _make_iso(path: Path) -> None:
+    kernel, initrd = b"K" * 5000, b"I" * 7000
+    root = b"".join([
+        _iso_record(b"\x00", 20, 2048, True),
+        _iso_record(b"\x01", 20, 2048, True),
+        _iso_record(b"KERNEL.;1", 21, len(kernel)),
+        _iso_record(b"INITRD.IMG;1", 22, len(initrd)),
+    ]).ljust(2048, b"\x00")
+    pvd = bytearray(2048)
+    pvd[0] = 1
+    pvd[1:6] = b"CD001"
+    pvd[156:190] = _iso_record(b"\x00", 20, 2048, True).ljust(34, b"\x00")[:34]
+    image = bytearray(23 * 2048)
+    image[16 * 2048:17 * 2048] = pvd
+    image[20 * 2048:21 * 2048] = root
+    image[21 * 2048:21 * 2048 + len(kernel)] = kernel
+    image[22 * 2048:22 * 2048 + len(initrd)] = initrd
+    path.write_bytes(bytes(image))
+
+
+class InstallerBlockerTests(unittest.TestCase):
+    def test_pure_python_iso9660_extract_no_7z(self):
+        with tempfile.TemporaryDirectory() as folder:
+            iso = Path(folder) / "android.iso"
+            _make_iso(iso)
+            with patch.object(unattended_install.shutil, "which", return_value=None):
+                kernel, initrd = unattended_install.extract_boot_files(
+                    iso, Path(folder) / "boot")
+            self.assertEqual(kernel.read_bytes(), b"K" * 5000)
+            self.assertEqual(initrd.read_bytes(), b"I" * 7000)
+
+    def test_empty_pending_disk_is_not_resumable_and_quarantined(self):
+        with tempfile.TemporaryDirectory() as folder:
+            disk = Path(folder) / unattended_install.DISK_NAME
+            header = bytearray(197120)
+            header[:4] = b"QFI\xfb"
+            header[24:32] = (8 * 1024**3).to_bytes(8, "big")
+            disk.write_bytes(bytes(header))
+            Path(str(disk) + ".installing").write_text(json.dumps({
+                "schema": 1, "disk": unattended_install.DISK_NAME,
+                "iso_sha256": "a" * 64}), encoding="utf-8")
+            self.assertFalse(unattended_install.pending_disk_is_resumable(disk))
+            moved = unattended_install.quarantine_incomplete_disk(disk)
+            self.assertFalse(disk.exists())
+            self.assertTrue(moved and all(Path(m).exists() for m in moved))
+            # A genuinely installed-size pending disk does resume.
+            disk.write_bytes(bytes(header[:32]))
+            with disk.open("r+b") as stream:
+                stream.truncate(300 * 1024**2)
+            Path(str(disk) + ".installing").write_text(json.dumps({
+                "schema": 1, "disk": unattended_install.DISK_NAME,
+                "iso_sha256": "a" * 64}), encoding="utf-8")
+            self.assertTrue(unattended_install.pending_disk_is_resumable(disk))
+
+    def test_whpx_compiled_but_unusable_falls_back_to_tcg(self):
+        with patch.object(unattended_install, "select_accelerator", return_value="whpx"), \
+             patch.object(unattended_install, "probe_accelerator",
+                          return_value=(False, "WHPX feature not enabled")):
+            accel, reason = unattended_install.select_accelerator_with_fallback("qemu")
+        self.assertEqual(accel, "tcg")
+        self.assertIn("WHPX", reason)
+
+    def test_early_qemu_death_retries_once_on_tcg(self):
+        calls = []
+
+        def fake_once(**kwargs):
+            calls.append(kwargs.get("accelerator_override"))
+            if len(calls) == 1:
+                raise unattended_install.InstallerEarlyExit(
+                    "died", accelerator="whpx", stderr_tail="whpx error")
+            return {"installed": True, "accelerator": "tcg"}
+
+        with patch.object(unattended_install, "_install_android_x86_once",
+                          side_effect=fake_once):
+            result = unattended_install.install_android_x86(
+                qemu="qemu", qemu_img="qemu-img", base_dir="/tmp/x", iso="/tmp/x.iso")
+        self.assertEqual(calls, [None, "tcg"])
+        self.assertTrue(result["accelerator_fallback"])
+
+    def test_official_store_status_honest_manual_sign_in(self):
+        play = type("R", (), {"returncode": 0,
+                              "stdout": "package:/data/app/vending/base.apk",
+                              "stderr": ""})()
+        with patch.object(runtime, "_adb", return_value=play), \
+             patch.object(runtime, "_package_installed", return_value=False):
+            status = runtime.official_store_status("127.0.0.1:16555")
+        self.assertTrue(status["play_store_installed"])
+        self.assertFalse(status["ant_legion_installed"])
+        self.assertTrue(status["manual_sign_in_required"])
+        self.assertIn("com.global.antgame", status["store_url"])
+        with self.assertRaisesRegex(RuntimeError, "official Google Play"):
+            runtime.extract_local_apk()
+
+    def test_manager_surfaces_real_stage_and_error_not_unknown_100(self):
+        from app import monkey_emulator_manager as manager
+        events = []
+
+        def fake_cli(command, *args, timeout=0, progress_callback=None):
+            progress_callback("extract_kernel", 12, "Extracting kernel")
+            return {"runtime_verified": False, "message": "ISO extract failed: no kernel"}
+
+        with patch.object(manager, "install_qemu", return_value={"installed": True}), \
+             patch.object(manager, "run_cli", side_effect=fake_cli), \
+             patch.object(manager, "probe_monkey_emulator", return_value={}):
+            result = manager.auto_provision_all(
+                progress_callback=lambda s, p, m: events.append((s, p, m)))
+        self.assertEqual(result["stage"], "extract_kernel")
+        self.assertFalse(result["success"])
+        self.assertIn("ISO extract failed", result["error"])
+        self.assertLess(events[-1][1], 100)

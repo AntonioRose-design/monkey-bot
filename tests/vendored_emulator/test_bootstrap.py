@@ -149,14 +149,16 @@ class BootstrapTests(unittest.TestCase):
                  patch.object(runtime, "list_instances", return_value=[instance]), \
                  patch.object(runtime, "_find", side_effect=[instance, {**instance, "running": True, "boot_verified": True}]), \
                  patch.object(runtime, "start", return_value={"boot_verified": True}) as start, \
-                 patch.object(runtime, "extract_local_apk", side_effect=FileNotFoundError("no source")), \
+                 patch.object(runtime, "official_store_status", return_value={"ant_legion_installed": False, "play_store_installed": True, "manual_sign_in_required": True, "next_step": "Sign in to Google Play and install Ant Legion."}), \
                  patch.object(runtime, "status", return_value={"runtime_verified": False}):
                 result = bootstrap.auto_provision_all()
             self.assertEqual(result["stage"], "android_base_ready")
+            self.assertTrue(result["requires_official_store"])
+            self.assertTrue(result["manual_sign_in_required"])
             self.assertTrue(install.called)
             self.assertTrue(start.called)
             self.assertTrue(unattended_install.marker_is_valid(image))
-    def test_bootstrap_installs_and_foreground_verifies_locally_sourced_ant_legion(self):
+    def test_bootstrap_foreground_verifies_official_store_ant_legion(self):
         from engine import ant_legion_runtime as runtime, unattended_install
 
         with tempfile.TemporaryDirectory() as folder:
@@ -203,8 +205,7 @@ class BootstrapTests(unittest.TestCase):
                  patch.object(runtime, "verify_base"), \
                  patch.object(runtime, "list_instances", return_value=[guest]), \
                  patch.object(runtime, "_find", return_value=guest), \
-                 patch.object(runtime, "extract_local_apk", return_value=local_package), \
-                 patch.object(runtime, "_install_multiple", return_value=installed) as install, \
+                 patch.object(runtime, "official_store_status", return_value={"ant_legion_installed": True, "play_store_installed": True, "manual_sign_in_required": False, "next_step": "installed"}), \
                  patch.object(runtime, "launch_ant_legion", return_value=game) as launch, \
                  patch.object(runtime, "status", return_value={
                      "runtime_verified": True,
@@ -214,16 +215,10 @@ class BootstrapTests(unittest.TestCase):
                 result = bootstrap.auto_provision_all()
 
             download.assert_not_called()
-            install.assert_called_once_with(
-                "127.0.0.1:5555",
-                local_package["apk_paths"],
-                local_package["obb_paths"],
-            )
             launch.assert_called_once_with("emu-01", timeout=90)
             self.assertEqual(result["stage"], "ready")
             self.assertTrue(result["runtime_verified"])
-            self.assertEqual(result["source_serial"], local_package["source_serial"])
-            self.assertEqual(result["install"], installed)
+            self.assertTrue(result["official_store"]["ant_legion_installed"])
             self.assertEqual(result["game"], game)
 
     def test_wrong_digest_rejects_import(self):

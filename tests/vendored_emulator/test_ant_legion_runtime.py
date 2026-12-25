@@ -164,34 +164,14 @@ class AntLegionRuntimeTests(unittest.TestCase):
         self.assertEqual(parsed["version_name"], "7.8.9")
 
     def test_extract_local_apk_pulls_base_and_split_apks_and_records_metadata(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            base = root / "base.apk"
-            split = root / "split_config.x86_64.apk"
-            def adb(*args, **kwargs):
-                if args[:3] == ("devices", "-l"):
-                    return type("R", (), {"returncode": 0, "stdout": "List of devices attached\n127.0.0.1:5555 device model:LDPlayer\n", "stderr": ""})()
-                if args[0:3] == ("-s", "127.0.0.1:5555", "shell") and args[3:6] == ("pm", "path", r.PACKAGE):
-                    return type("R", (), {"returncode": 0, "stdout": "package:/data/app/pkg/base.apk\npackage:/data/app/pkg/split_config.x86_64.apk\n", "stderr": ""})()
-                if args[0:3] == ("-s", "127.0.0.1:5555", "shell"):
-                    return type("R", (), {"returncode": 0, "stdout": "versionCode=77 minSdk=23\nversionName=3.2.1", "stderr": ""})()
-                if args[0:2] == ("-s", "127.0.0.1:5555") and args[2] == "pull":
-                    target = Path(args[4])
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_bytes(b"apk-content")
-                    return type("R", (), {"returncode": 0, "stdout": "1 file pulled", "stderr": ""})()
-                raise AssertionError(args)
-            with patch.object(r, "runtime_root", return_value=root), patch.object(r, "_host_adb", side_effect=adb):
-                result = r.extract_local_apk()
-            self.assertEqual(result["version_code"], 77)
-            self.assertEqual(result["version_name"], "3.2.1")
-            self.assertEqual(len(result["apk_paths"]), 2)
-            self.assertTrue((root / "cache" / "antlegion" / "77-3.2.1" / "manifest.json").is_file())
+        # Official-store-only: local APK pull/transfer is disabled.
+        with self.assertRaisesRegex(RuntimeError, "official Google Play Store"):
+            r.extract_local_apk()
 
     def test_extract_local_apk_respects_selected_serial(self):
-        with patch.object(r, "list_local_adb_targets", return_value=[]):
-            with self.assertRaisesRegex(ValueError, "not connected"):
-                r.extract_local_apk("127.0.0.1:5555")
+        # Official-store-only: local APK pull/transfer is disabled.
+        with self.assertRaisesRegex(RuntimeError, "official Google Play Store"):
+            r.extract_local_apk()
 
     def test_prepare_xapk_rejects_unsafe_archive_paths(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -361,27 +341,9 @@ class AntLegionRuntimeTests(unittest.TestCase):
 
 
     def test_extract_records_last_source_without_pinning_future_auto_update_scans(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            local_apk = root / "base.apk"
-            local_apk.write_bytes(b"apk-data")
-            target = {"serial": "127.0.0.1:5555", "provider": "LDPlayer",
-                      "version_code": 77, "version_name": "3.2.1",
-                      "apk_paths": ["/data/app/pkg/base.apk"]}
-            def adb(*args, **kwargs):
-                if args[:3] == ("-s", "127.0.0.1:5555", "pull"):
-                    Path(args[4]).write_bytes(b"apk-data")
-                    return type("R", (), {"returncode": 0, "stdout": "pulled", "stderr": ""})()
-                raise AssertionError(args)
-            with patch.object(r, "runtime_root", return_value=root), \
-                 patch.object(r, "list_local_adb_targets", return_value=[{"serial": target["serial"], "provider": "LDPlayer", "details": ""}]), \
-                 patch.object(r, "package_version", return_value=target), \
-                 patch.object(r, "_host_adb", side_effect=adb):
-                result = r.extract_local_apk()
-            settings = json.loads((root / "cache" / "antlegion" / "update-settings.json").read_text())
-        self.assertEqual(result["source_serial"], "127.0.0.1:5555")
-        self.assertEqual(settings["last_extracted_source_serial"], "127.0.0.1:5555")
-        self.assertIsNone(settings.get("source_serial"))
+        # Official-store-only: local APK pull/transfer is disabled.
+        with self.assertRaisesRegex(RuntimeError, "official Google Play Store"):
+            r.extract_local_apk()
 
     def test_vision_signal_never_bypasses_newer_version_comparison(self):
         settings = {"auto_update_enabled": True}

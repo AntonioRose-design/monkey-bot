@@ -1,6 +1,6 @@
 """Storage-isolated Android-x86 9.0-r2 unattended installer."""
 from __future__ import annotations
-import hashlib, json, os, platform, re, shutil, socket, subprocess, sys, time
+import hashlib, json, os, platform, re, shutil, socket, struct, subprocess, sys, time
 from pathlib import Path
 from engine.iso_candidate import verify_iso
 
@@ -9,6 +9,19 @@ DISK_NAME = "base-android-antlegion.qcow2"
 INSTALL_BYTES = 8 * 1024**3
 MARKER = ".installed"
 PENDING = ".installing"
+# A finished Android-x86 install allocates far more than this; an empty
+# freshly-created QCOW2 is ~197120 bytes. Anything smaller with a pending
+# marker is a dead installer attempt, never a resumable install.
+MIN_RESUMABLE_DISK_BYTES = 256 * 1024**2
+
+
+class InstallerEarlyExit(RuntimeError):
+    """QEMU died before the installer wrote anything; safe to retry on TCG."""
+
+    def __init__(self, message, *, accelerator, stderr_tail=""):
+        super().__init__(message)
+        self.accelerator = accelerator
+        self.stderr_tail = stderr_tail
 
 
 def _hidden():
@@ -102,6 +115,44 @@ def pending_iso_digest(disk):
     return ""
 
 
+def qcow2_virtual_size(disk):
+    """Virtual size from the QCOW2 header (big-endian u64 at offset 24)."""
+    try:
+        with Path(disk).open("rb") as stream:
+            header = stream.read(32)
+    except OSError:
+        return 0
+    if len(header) < 32 or header[:4] != b"QFI\xfb":
+        return 0
+    return struct.unpack(">Q", header[24:32])[0]
+
+
+def pending_disk_is_resumable(disk):
+    """True only when a pending disk plausibly contains a finished install."""
+    disk = Path(disk)
+    try:
+        return (disk.is_file() and not disk.is_symlink()
+                and disk.stat().st_size >= MIN_RESUMABLE_DISK_BYTES
+                and qcow2_virtual_size(disk) >= INSTALL_BYTES
+                and bool(pending_iso_digest(disk)))
+    except OSError:
+        return False
+
+
+def quarantine_incomplete_disk(disk):
+    """Move a dead pending disk aside (never delete); return backup paths."""
+    disk = Path(disk)
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    moved = []
+    for suffix in ("", PENDING, ".sha256"):
+        source = Path(str(disk) + suffix)
+        if source.exists():
+            target = Path(str(disk) + f".incomplete-{stamp}" + suffix)
+            os.replace(source, target)
+            moved.append(str(target))
+    return moved
+
+
 def write_installed_marker(disk, iso_digest, *, verified_boot=False):
     disk = Path(disk)
     validate_managed_disk(disk.parent, disk)
@@ -122,22 +173,75 @@ def write_installed_marker(disk, iso_digest, *, verified_boot=False):
     return record
 
 
+def _iso9660_entries(stream, extent, size):
+    """Yield (name, extent, size, is_dir) from one ISO9660 directory extent."""
+    stream.seek(extent * 2048)
+    data = stream.read(size)
+    offset = 0
+    while offset < len(data):
+        record_len = data[offset]
+        if record_len == 0:  # padding to the next 2048-byte sector
+            offset = (offset // 2048 + 1) * 2048
+            continue
+        record = data[offset:offset + record_len]
+        if len(record) < 34:
+            break
+        file_extent = struct.unpack("<I", record[2:6])[0]
+        file_size = struct.unpack("<I", record[10:14])[0]
+        is_dir = bool(record[25] & 0x02)
+        name_len = record[32]
+        raw_name = record[33:33 + name_len]
+        if raw_name not in (b"\x00", b"\x01"):
+            name = raw_name.decode("ascii", errors="replace")
+            name = re.sub(r";\d+$", "", name).rstrip(".").upper()
+            yield name, file_extent, file_size, is_dir
+        offset += record_len
+
+
 def extract_boot_files(iso, destination):
+    """Extract kernel + initrd.img with a pure-Python ISO9660 reader.
+
+    No 7-Zip/xorriso/PATH dependency: the verified Android-x86 ISO is parsed
+    directly (primary volume descriptor -> root directory -> file extents).
+    """
     iso = Path(iso).resolve(strict=True)
     destination = Path(destination).resolve()
     destination.mkdir(parents=True, exist_ok=True)
-    extractor = next((shutil.which(x) for x in ("7zz", "7z", "7za") if shutil.which(x)), None)
-    if extractor:
-        run_hidden([extractor, "e", "-y", f"-o{destination}", str(iso), "kernel", "initrd.img"],
-                   capture_output=True, text=True, timeout=180, check=True)
-    else:
-        xorriso = shutil.which("xorriso")
-        if not xorriso:
-            raise FileNotFoundError("Install 7-Zip (Windows), p7zip or xorriso (Linux) to extract the verified ISO.")
-        run_hidden([xorriso, "-osirrox", "on", "-indev", str(iso),
-                    "-extract", "/kernel", str(destination / "kernel"),
-                    "-extract", "/initrd.img", str(destination / "initrd.img")],
-                   capture_output=True, text=True, timeout=180, check=True)
+    wanted = {"KERNEL": "kernel", "INITRD.IMG": "initrd.img"}
+    found = {}
+    with iso.open("rb") as stream:
+        stream.seek(16 * 2048)
+        pvd = stream.read(2048)
+        if len(pvd) < 190 or pvd[0] != 1 or pvd[1:6] != b"CD001":
+            raise RuntimeError("Installer ISO has no ISO9660 primary volume descriptor.")
+        root = pvd[156:190]
+        root_extent = struct.unpack("<I", root[2:6])[0]
+        root_size = struct.unpack("<I", root[10:14])[0]
+        queue = [(root_extent, root_size, 0)]
+        while queue and len(found) < len(wanted):
+            extent, size, depth = queue.pop(0)
+            for name, file_extent, file_size, is_dir in _iso9660_entries(stream, extent, size):
+                if is_dir and depth < 2:
+                    queue.append((file_extent, file_size, depth + 1))
+                elif name in wanted and name not in found:
+                    found[name] = (file_extent, file_size)
+        missing = [wanted[name] for name in wanted if name not in found]
+        if missing:
+            raise RuntimeError(
+                "Verified ISO is missing boot file(s): " + ", ".join(missing))
+        for name, output_name in wanted.items():
+            extent, size = found[name]
+            if size < 1024:
+                raise RuntimeError(f"ISO boot file {output_name} is unexpectedly small.")
+            stream.seek(extent * 2048)
+            remaining = size
+            with (destination / output_name).open("wb") as output:
+                while remaining:
+                    chunk = stream.read(min(1024 * 1024, remaining))
+                    if not chunk:
+                        raise RuntimeError(f"ISO boot file {output_name} is truncated.")
+                    output.write(chunk)
+                    remaining -= len(chunk)
     kernel, initrd = destination / "kernel", destination / "initrd.img"
     if not kernel.is_file() or not initrd.is_file() or min(kernel.stat().st_size, initrd.stat().st_size) < 1024:
         raise RuntimeError("The verified ISO did not contain a usable kernel and initrd.img at its root.")
@@ -155,6 +259,45 @@ def select_accelerator(qemu):
     elif sys.platform.startswith("linux") and Path("/dev/kvm").exists() and os.access("/dev/kvm", os.R_OK | os.W_OK):
         return "kvm"
     return "tcg"
+
+
+def probe_accelerator(qemu, accelerator, timeout=4):
+    """Actually launch QEMU paused; `-accel help` only proves compile-time
+    support (WHPX feature may be off). Returns (ok, stderr_tail)."""
+    if accelerator == "tcg":
+        return True, ""
+    try:
+        proc = popen_hidden(
+            [qemu, "-nodefaults", "-no-user-config", "-machine", "q35",
+             "-accel", accelerator, "-m", "64", "-S", "-display", "none",
+             "-monitor", "none", "-serial", "none"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+    except OSError as exc:
+        return False, str(exc)
+    try:
+        _out, err = proc.communicate(timeout=timeout)
+        return False, (err or "").strip()[-500:] or f"QEMU exited {proc.returncode}"
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        try:
+            proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+        return True, ""
+
+
+def select_accelerator_with_fallback(qemu):
+    """Preferred accelerator verified by a real launch, else TCG + reason."""
+    preferred = select_accelerator(qemu)
+    if preferred == "tcg":
+        return "tcg", ""
+    ok, detail = probe_accelerator(qemu, preferred)
+    if ok:
+        return preferred, ""
+    return "tcg", (f"{preferred.upper()} is compiled into QEMU but not usable "
+                   f"on this PC ({detail}); falling back to TCG software "
+                   "emulation, which is slower but works.")
 
 
 def build_installer_command(qemu, iso, disk, kernel, initrd, serial_log, qmp_port, accelerator):
@@ -295,7 +438,7 @@ def _close_qemu(process, qmp):
                 pass
 
 
-def install_android_x86(*, qemu, qemu_img, base_dir, iso, progress=None, timeout=1800):
+def _install_android_x86_once(*, qemu, qemu_img, base_dir, iso, progress=None, timeout=1800, accelerator_override=None):
     """Create and install only the managed disk; marker is deferred until ADB boot passes."""
     from engine.iso_candidate import verify_iso
     base_dir = Path(base_dir).resolve()
@@ -312,7 +455,16 @@ def install_android_x86(*, qemu, qemu_img, base_dir, iso, progress=None, timeout
         return {"installed": True, "already_installed": True, "path": str(disk),
                 "sha256": sha256(disk), "iso_sha256": iso_digest}
     if disk.exists():
-        raise RuntimeError("The managed base QCOW2 exists without a valid .installed marker. It will not be overwritten; inspect or remove the incomplete image before retrying.")
+        if pending_disk_is_resumable(disk):
+            raise RuntimeError("A completed Android install is awaiting live boot verification; run Auto-Setup to boot-verify it instead of reinstalling.")
+        if pending_iso_digest(disk):
+            moved = quarantine_incomplete_disk(disk)
+            report("resume_rejected", 10,
+                   "The previous installer attempt left an empty/incomplete disk; "
+                   "it was moved aside (not deleted) and installation restarts clean. "
+                   + ("Backup: " + ", ".join(moved) if moved else ""))
+        else:
+            raise RuntimeError("The managed base QCOW2 exists without a valid .installed marker. It will not be overwritten; inspect or remove the incomplete image before retrying.")
 
     report("extract_kernel", 12, "Extracting boot kernel and initrd.img from the verified Android-x86 ISO.")
     kernel, initrd = extract_boot_files(iso, base_dir / "android-x86-9.0-r2-boot")
@@ -329,15 +481,38 @@ def install_android_x86(*, qemu, qemu_img, base_dir, iso, progress=None, timeout
 
     port, log = _qmp_port(), base_dir / "android-x86-installer.serial.log"
     log.unlink(missing_ok=True)
-    accelerator = select_accelerator(qemu)
+    stderr_log = base_dir / "android-x86-installer.stderr.log"
+    stderr_log.unlink(missing_ok=True)
+    if accelerator_override:
+        accelerator, fallback_reason = accelerator_override, ""
+    else:
+        accelerator, fallback_reason = select_accelerator_with_fallback(qemu)
+        if fallback_reason:
+            report("accelerator_fallback", 40, fallback_reason)
     command = build_installer_command(qemu, iso, disk, kernel, initrd, log, port, accelerator)
     report("write_system", 48, "Installing Android-x86 with AUTO_INSTALL=0 targeting QEMU disk index 0; only the isolated managed QCOW2 is writable.")
     proc, qmp, completed, confirmed = None, None, False, False
     serial_output = log.open("wb", buffering=0)
+    stderr_output = stderr_log.open("wb", buffering=0)
     try:
         proc = popen_hidden(command, stdin=subprocess.PIPE, stdout=serial_output,
-                            stderr=subprocess.DEVNULL, close_fds=os.name != "nt")
-        qmp = _qmp_connect(port, proc)
+                            stderr=stderr_output, close_fds=os.name != "nt")
+        try:
+            qmp = _qmp_connect(port, proc)
+        except RuntimeError as exc:
+            if proc.poll() is not None:
+                stderr_tail = ""
+                try:
+                    stderr_tail = stderr_log.read_text(
+                        encoding="utf-8", errors="replace").strip()[-1500:]
+                except OSError:
+                    pass
+                raise InstallerEarlyExit(
+                    f"QEMU exited immediately (accelerator={accelerator}, "
+                    f"exit={proc.returncode}) before the installer monitor "
+                    f"was ready. QEMU stderr: {stderr_tail or '(empty)'}",
+                    accelerator=accelerator, stderr_tail=stderr_tail) from exc
+            raise
         sock, reader, execute, events = qmp
         deadline = time.monotonic() + max(60, int(timeout))
         while time.monotonic() < deadline and proc.poll() is None:
@@ -376,7 +551,20 @@ def install_android_x86(*, qemu, qemu_img, base_dir, iso, progress=None, timeout
                 tail = log.read_text(encoding="utf-8", errors="replace")[-4000:]
             except OSError:
                 tail = "(no serial output)"
-            raise RuntimeError("Installer completion was not verified. No .installed marker was written. Serial log: " + str(log) + ". Last output: " + tail)
+            try:
+                stderr_tail = stderr_log.read_text(encoding="utf-8", errors="replace").strip()[-1500:]
+            except OSError:
+                stderr_tail = ""
+            serial_bytes = log.stat().st_size if log.exists() else 0
+            detail = (f"Installer completion was not verified (accelerator={accelerator}, "
+                      f"QEMU exit={proc.poll()}, serial_bytes={serial_bytes}). "
+                      "No .installed marker was written. "
+                      + (f"QEMU stderr: {stderr_tail} " if stderr_tail else "")
+                      + "Serial log: " + str(log) + ". Last output: " + tail)
+            if not confirmed and proc.poll() is not None and serial_bytes == 0:
+                raise InstallerEarlyExit(detail, accelerator=accelerator,
+                                         stderr_tail=stderr_tail)
+            raise RuntimeError(detail)
         report("finalize_disk", 88, "Finalizing Android-x86 filesystem and closing the isolated installer VM.")
     finally:
         _close_qemu(proc, qmp)
@@ -386,6 +574,7 @@ def install_android_x86(*, qemu, qemu_img, base_dir, iso, progress=None, timeout
             except OSError:
                 pass
         serial_output.close()
+        stderr_output.close()
 
     checked = run_hidden([qemu_img, "check", str(disk)], capture_output=True,
                          text=True, timeout=900, check=False)
@@ -396,5 +585,28 @@ def install_android_x86(*, qemu, qemu_img, base_dir, iso, progress=None, timeout
     digest = write_disk_sha256_sidecar(disk)
     return {"installed": True, "already_installed": False, "path": str(disk),
             "sha256": digest, "iso_sha256": iso_digest, "accelerator": accelerator,
-            "serial_log": str(log), "qemu_command": command,
+            "serial_log": str(log), "stderr_log": str(stderr_log),
+            "accelerator_fallback_reason": fallback_reason, "qemu_command": command,
             "marker_pending_boot_verification": True}
+
+
+def install_android_x86(*, qemu, qemu_img, base_dir, iso, progress=None, timeout=1800):
+    """Install with one TCG retry when QEMU dies before writing anything."""
+    try:
+        return _install_android_x86_once(
+            qemu=qemu, qemu_img=qemu_img, base_dir=base_dir, iso=iso,
+            progress=progress, timeout=timeout)
+    except InstallerEarlyExit as exc:
+        if exc.accelerator == "tcg":
+            raise
+        if callable(progress):
+            progress("accelerator_fallback", 40,
+                     f"QEMU died immediately on {exc.accelerator.upper()} "
+                     f"({exc.stderr_tail or 'no stderr'}); retrying the "
+                     "installer once on TCG software emulation.")
+        result = _install_android_x86_once(
+            qemu=qemu, qemu_img=qemu_img, base_dir=base_dir, iso=iso,
+            progress=progress, timeout=timeout, accelerator_override="tcg")
+        result["accelerator_fallback"] = True
+        result["accelerator_fallback_reason"] = str(exc)
+        return result
