@@ -242,9 +242,9 @@ class EmulatorScannerParserTests(unittest.TestCase):
             ):
                 rows, _scanned = scan_host_emulators_with_status()
 
-        self.assertEqual([row["discovery_key"] for row in rows], ["ldplayer9-3", "adb:127.0.0.1:5579"])
+        # Canonical fleet: generic ADB excluded by default, even unmatched.
+        self.assertEqual([row["discovery_key"] for row in rows], ["ldplayer9-3"])
         self.assertEqual(rows[0]["name"], "[LD9] Main Nest")
-        self.assertEqual(rows[1]["name"], "[ADB] Other Phone")
         self.assertNotIn("SM G973N", [row["name"] for row in rows])
         self.assertNotIn("V2218A", [row["name"] for row in rows])
 
@@ -302,12 +302,11 @@ class EmulatorScannerParserTests(unittest.TestCase):
 
         self.assertEqual(
             [row["discovery_key"] for row in rows],
-            ["ldplayer9-0", "ldplayer14-5", "adb:127.0.0.1:5599"],
+            ["ldplayer9-0", "ldplayer14-5"],
         )
-        self.assertEqual([row["name"] for row in rows[:2]], ["[LD9] Main Nest", "[LD14] Farm Nest"])
-        self.assertEqual(rows[2]["name"], "[ADB] Independent Device")
+        self.assertEqual([row["name"] for row in rows], ["[LD9] Main Nest", "[LD14] Farm Nest"])
 
-    def test_unmanaged_adb_devices_are_normalized_and_deduplicated_by_serial(self):
+    def test_unmanaged_adb_devices_are_normalized_and_deduplicated_by_serial_when_explicitly_included(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             adb1 = root / "adb-one" / "adb.exe"
@@ -330,7 +329,10 @@ class EmulatorScannerParserTests(unittest.TestCase):
                  patch("app.emulator_scanner._run", return_value=(
                      "List of devices attached\nemulator-5556 device model:Android_Test\n"
                  )):
-                rows, _scanned = scan_host_emulators_with_status()
+                default_rows, _ = scan_host_emulators_with_status()
+                rows, _scanned = scan_host_emulators_with_status(
+                    include_external=True)
+        self.assertEqual(default_rows, [])
 
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["provider"], "ADB")

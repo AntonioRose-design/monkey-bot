@@ -91,10 +91,13 @@ class EmulatorDiscoveryApiTests(unittest.TestCase):
             "app.main.scan_host_emulators_with_status",
             return_value=(adb_aliases, set()),
         ):
-            seeded = self.client.post("/api/instances/discover")
+            seeded = self.client.post(
+                "/api/instances/discover?include_external=true")
         self.assertEqual(seeded.status_code, 200)
-        self.assertEqual(seeded.json()["discovered"], 2)
-        self.assertEqual(len(self.client.get("/api/instances").json()), 2)
+        self.assertEqual(seeded.json()["discovered"], 1)  # aliases dedupe to one transport
+        self.assertEqual(len(self.client.get("/api/instances").json()), 0)
+        self.assertEqual(len(self.client.get(
+            "/api/instances?include_external=true").json()), 1)
         with patch("app.main.WINDOWS_ONLY", True), patch(
             "app.main.scan_host_emulators_with_status",
             return_value=([managed], {str(console.resolve()).casefold()}),
@@ -230,11 +233,16 @@ class EmulatorDiscoveryApiTests(unittest.TestCase):
             "app.main.scan_host_emulators_with_status",
             return_value=(records, {str(Path(row["console_path"]).resolve()).casefold() for row in records}),
         ):
-            discovered = self.client.post("/api/instances/discover")
+            discovered = self.client.post(
+                "/api/instances/discover?include_external=true")
         self.assertEqual(discovered.status_code, 200, discovered.text)
         self.assertEqual(discovered.json()["discovered"], 3)
-
-        instances = self.client.get("/api/instances").json()
+        # Default fleet excludes the external Nox row.
+        self.assertEqual(
+            {row["provider"] for row in self.client.get("/api/instances").json()},
+            {"BlueStacks", "MEmu"})
+        instances = self.client.get(
+            "/api/instances?include_external=true").json()
         self.assertEqual({row["provider"] for row in instances}, {"BlueStacks", "MEmu", "Nox"})
         for record in records:
             row = next(item for item in instances if item["discovery_key"] == record["discovery_key"])

@@ -19,9 +19,9 @@ Flyer (published by Antonio, 2026-12-20):
 
 | Tier | Price | Flyer promises |
 |---|---|---|
-| Basic | $10/mo | 27 core routines: auto farming, core dailies, auto train/heal, shield (never gated) |
-| Elite | $25/mo | Everything in Basic + 17 growth/event/alliance routines (44 total) |
-| Legendary VIP | $34.99/mo | Everything in Elite + deep scanning, rally battle support (all 50 routines) + priority support/early access |
+| Basic | $10/mo | 28 core routines: auto farming, core dailies, auto train/heal, shield (never gated), character scan/switch |
+| Elite | $25/mo | Everything in Basic + 17 growth/event/alliance routines (45 total) |
+| Legendary VIP | $34.99/mo | Everything in Elite + deep scanning, rally battle support (all 51 routines) + priority support/early access |
 
 Founding offer: reserve a founding tier for $5 off the first month.
 The old first-time $15 / $25 off offers were dropped 2026-12-24 (they
@@ -30,8 +30,10 @@ is about $25/mo.
 
 ## Reality check (2026-12-20)
 
-- **Routines:** 49 in the catalog (`app/automation.py` `CATALOG`) plus the
-  on-demand Deep Tally Scan = **50 runnable routines**, not 50+.
+- **Routines:** 50 in the catalog (`app/automation.py` `CATALOG`, incl.
+  Switch Characters) plus the on-demand Deep Tally Scan = **51 runnable
+  routines**. "50+" is now literally true as a count, not as a
+  proven-routines claim.
 - **Reliability:** only Scan Characters and Daily Login carry a Dev
   Verified badge, both **provisional** (declared, not measured). Measured
   verification requires ≥98% success over ≥50 completed runs in a rolling
@@ -59,7 +61,7 @@ is about $25/mo.
 2. **39 of 49 routines were unmapped** in `ROUTINE_ENTITLEMENTS`, so the
    entitlement check silently allowed them for everyone. Fixed: every
    catalog routine plus Deep Tally is mapped in `ROUTINE_TIERS`
-   (Basic 27 / Elite 44 cumulative / VIP 50), pinned by a test against
+   (Basic 28 / Elite 45 cumulative / VIP 51), pinned by a test against
    the catalog source. In enforced mode an unmapped routine fails closed.
 3. **Shield was paywalled to Elite.** An expired or missing license could
    block `shield` / `auto_shield_defense` — a nest under attack with a
@@ -112,13 +114,12 @@ is about $25/mo.
     (`membership_interest` table) and the UI says so — there is no server
     to send it to, so it cannot guarantee a founding slot until Antonio
     collects interest through a real channel (e.g. Discord) as well.
-11. **Routine-count discrepancy (flagged, not hidden).** Standard 45
-    mapped routines makes "45+" numerically reachable only if "premium" is
-    dropped or earned; VIP "50+" is literally false at 50 runnable
-    routines. Options: ship ≥1 more routine (51), count something else
-    honestly, or correct the flyer to "50 routines". The UI keeps flyer
-    copy but pairs it with the real counts; Antonio should decide which
-    side changes before checkout opens.
+11. **Routine-count discrepancy (flagged, not hidden).** Switch
+    Characters (2026-12-25) took the catalog to 50 + Deep Tally = 51
+    runnable, so VIP "50+" is now literally true as a count. It is not
+    a proven-routines claim: only 2 routines carry a provisional Dev
+    Verified badge and none is measured-verified yet, so "premium"
+    still has to be earned before checkout opens.
 12. **Beta auth has no tier concept** (`app/beta_auth.py`: full access for
     admitted accounts). Discord sign-in no longer fails open: with no
     `DISCORD_ALLOWED_USER_IDS`/`DISCORD_OWNER_USER_ID` configured, the first

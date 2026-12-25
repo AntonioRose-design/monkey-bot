@@ -83,6 +83,7 @@ CATALOG={
 "daily_quests":("Daily Quests","Daily & Base",{"claim_gold_only":True,"claim_milestone_chests":True}),
 "auto_shield_defense":("Auto Shield & Defense","Daily & Base",{"auto_shield":False,"below_minutes":30,"inventory_shields_only":True,"block_diamond_purchases":True}),
 "scan_characters":("Scan Characters","Account & Fleet",{"scan_all_characters":True}),
+"switch_characters":("Switch Characters","Account & Fleet",{"switch_to_next_character":True,"target_game_state":"","target_character_name":"","require_identity_proof":True,"scroll_misclick_guard":True,"never_close_or_relaunch_emulator":True}),
 "daily_login_rewards":("Daily Login Rewards","Daily & Base",{"claim_available_only":True,"claim_login_gift":True,"claim_growth_free_rewards":True,"claim_login_box":True}),
 "base_rewards":("Base Rewards","Daily & Base",{"claim_available_only":True,"claim_system_mail":True,"claim_alliance_mail":True,"claim_battle_reports":False,"claim_gold_only":True,"return_to_nest":True}),
 "quest_rewards":("Quest Rewards","Daily & Base",{"claim_available_only":True}),
@@ -727,7 +728,11 @@ def safe_options(key,supplied):
         raise HTTPException(422,"Hatch Special Ants must remain free-only and block diamond spending.")
     if key=="heal_wounded" and not all(merged[x] for x in ("healing_pool_only","block_diamond_spend","help_alliance_after_heal")):
         raise HTTPException(422,"Heal Wounded must use the Healing Pool, alliance Help, and block diamond spending.")
+    if key=="switch_characters":
+        if bool(merged["target_game_state"]) != bool(merged["target_character_name"]):
+            raise HTTPException(422,"Switch Characters target needs both target_game_state and target_character_name, or neither (next different character).")
     locked_options={
+        "switch_characters":("require_identity_proof","scroll_misclick_guard","never_close_or_relaunch_emulator"),
         "shield":("inventory_shields_only","skip_if_outbound_combat_or_scout"),
         "adventure":("avoid_diamond_spend",),
         "hatch_special_ants":("free_hatchery_only","block_diamond_spend","skip_animation"),

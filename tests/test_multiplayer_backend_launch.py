@@ -105,7 +105,10 @@ class MultiPlayerBackendApiTests(unittest.TestCase):
         self.seed("emu-1", provider="MonkeyEmu", emulator_engine="MonkeyEmu",
                   emulator_index=None, discovery_key="monkeyemu:nest-01",
                   adb_port=16555, emulator_state="running", status="online")
-        response = self.client.get("/api/instances")
+        # Default fleet excludes generic ADB; explicit opt-in shows it.
+        default_ids = {row["id"] for row in self.client.get("/api/instances").json()}
+        self.assertEqual(default_ids, {"ld-1", "emu-1"})
+        response = self.client.get("/api/instances?include_external=true")
         self.assertEqual(response.status_code, 200)
         rows = {row["id"]: row for row in response.json()}
         self.assertTrue(rows["ld-1"]["can_launch"])
@@ -121,7 +124,7 @@ class MultiPlayerBackendApiTests(unittest.TestCase):
         self.assertFalse(rows["emu-1"]["can_delete"])
 
         state = self.client.get("/api/state")
-        self.assertEqual(state.json()["counts"]["total"], 3)
+        self.assertEqual(state.json()["counts"]["total"], 2)
         self.assertEqual(state.json()["counts"]["running"], 1)
         self.assertEqual(state.json()["counts"]["launchable"], 2)
 

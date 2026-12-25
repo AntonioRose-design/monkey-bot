@@ -81,10 +81,10 @@ class MembershipTests(unittest.TestCase):
         catalog_block = source[source.index("CATALOG={"):
                                source.index("\n}\n\n# Every catalog")]
         catalog_keys = set(re.findall(r'^"([a-z0-9_]+)":\(', catalog_block, re.M))
-        self.assertEqual(len(catalog_keys), 49)
+        self.assertEqual(len(catalog_keys), 50)
         self.assertEqual(set(ROUTINE_TIERS), catalog_keys | {"deep_tally_scan"})
         self.assertEqual(routine_counts_by_tier(),
-                         {"STANDARD": 27, "ELITE": 44, "LEGENDARY_VIP": 50})
+                         {"STANDARD": 28, "ELITE": 45, "LEGENDARY_VIP": 51})
 
     def test_safety_floor_is_never_paywalled(self):
         self.assertIn("auto_shield_defense", TIERS["STANDARD"]["entitlements"])
@@ -180,14 +180,14 @@ class MembershipTests(unittest.TestCase):
         catalog = membership_catalog()
         self.assertTrue(catalog["coming_soon"])
         self.assertFalse(catalog["charging_enabled"])
-        self.assertEqual(catalog["runnable_routine_count"], 50)
-        self.assertIn("27", catalog["routine_count_discrepancy"])
+        self.assertEqual(catalog["runnable_routine_count"], 51)
+        self.assertIn("28", catalog["routine_count_discrepancy"])
         self.assertEqual(catalog["dev_verified"]["measured_verified"], [])
         self.assertEqual(catalog["dev_verified"]["provisional"],
                          ["scan_characters", "daily_login_rewards"])
         self.assertEqual(
             [catalog["tiers"][t]["routine_count"]
-             for t in ("STANDARD", "ELITE", "LEGENDARY_VIP")], [27, 44, 50])
+             for t in ("STANDARD", "ELITE", "LEGENDARY_VIP")], [28, 45, 51])
 
     def test_reserve_interest_is_local_and_idempotent(self):
         db = sqlite3.connect(":memory:")
