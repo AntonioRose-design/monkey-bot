@@ -3001,6 +3001,63 @@ def launch_instance(instance_id: str, background_tasks: BackgroundTasks):
                     f'Already running in {provider} — Ant Legion is being brought forward.'),
     }
 
+def _character_rotation_response(instance_id: str, character_count: int,
+                                 rotation_state: dict, *, already: bool = False) -> dict:
+    """Honest rotation start response: queued is not running.
+
+    A rotation thread can be alive while host admission is budget 0, in
+    which case no slot runs and BOT stays OFF. Say so, with the named
+    code, instead of claiming execution started (2026-12-24 live stall:
+    "rotation started for 6 characters", Daily Quest queued, BOT OFF).
+    """
+    slots = rotation_state.get("slots") or []
+    slot = next((item for item in slots
+                 if str(item.get("instance_id")) == str(instance_id)), None)
+    admission = rotation_state.get("admission") or {}
+    capacity = rotation_state.get("capacity") or {}
+    effective = admission.get("effective_concurrency")
+    if effective is None:
+        effective = capacity.get("effective_concurrency")
+    slot_state = str((slot or {}).get("state") or "")
+    running = slot_state == "running" or (
+        slot is None and effective is None)  # legacy/mocked state: unknown
+    if running:
+        return {
+            "instance_id": instance_id,
+            "character_rotation": True,
+            "character_count": character_count,
+            "queued_count": 0,
+            "execution_started": True,
+            "status": "running",
+            "failure_code": None,
+            "bot_enabled": True,
+            "message": (
+                "This LDPlayer slot is already participating in the ordered "
+                "character rotation." if already else
+                f"Ordered top-to-bottom character rotation started for "
+                f"{character_count} selected character(s)."),
+        }
+    code = str(admission.get("failure_code")
+               or (slot or {}).get("failure_code")
+               or capacity.get("failure_code")
+               or "rotation_queued")
+    detail = str(admission.get("message") or (slot or {}).get("message")
+                 or capacity.get("message") or "Waiting for a free rotation slot.")
+    return {
+        "instance_id": instance_id,
+        "character_rotation": True,
+        "character_count": character_count,
+        "queued_count": character_count,
+        "execution_started": False,
+        "status": "queued_waiting_host" if code != "rotation_queued" else "queued",
+        "failure_code": code,
+        "bot_enabled": False,
+        "message": (
+            f"Ordered character rotation QUEUED for {character_count} "
+            f"selected character(s) but NOT running yet. {detail}"),
+    }
+
+
 @app.post('/api/instances/{instance_id}/start-bot')
 def start_instance_bot(instance_id: str):
     """Start ordered character rotation when a saved roster exists; otherwise use the legacy profile."""
@@ -3040,31 +3097,22 @@ def start_instance_bot(instance_id: str):
                 if item.get("instance_id")
             }
             if instance_id in existing_ids:
-                return {
-                    "instance_id": instance_id,
-                    "character_rotation": True,
-                    "character_count": len(selected_characters),
-                    "queued_count": 0,
-                    "execution_started": True,
-                    "status": "running",
-                    "message": "This LDPlayer slot is already participating in the ordered character rotation.",
-                }
+                return _character_rotation_response(
+                    instance_id, len(selected_characters), rotation_state,
+                    already=True)
             raise HTTPException(409, "A rotation queue is already active. Stop or reuse that queue before starting another.")
         try:
-            rotation_scheduler.start([instance_id], max_concurrent_slots=1)
+            rotation_state = rotation_scheduler.start(
+                [instance_id], max_concurrent_slots=1)
         except (RuntimeError, ValueError) as exc:
             raise HTTPException(409, f"Character rotation could not start: {str(exc)[:240]}") from exc
-        record_execution_log(instance_id, "Character Rotation", "SUCCESS",
-            f"Launch & Run started ordered rotation for {len(selected_characters)} selected characters.")
-        return {
-            "instance_id": instance_id,
-            "character_rotation": True,
-            "character_count": len(selected_characters),
-            "queued_count": 0,
-            "execution_started": True,
-            "status": "running",
-            "message": f"Ordered top-to-bottom character rotation started for {len(selected_characters)} selected character(s).",
-        }
+        response = _character_rotation_response(
+            instance_id, len(selected_characters), rotation_state)
+        record_execution_log(
+            instance_id, "Character Rotation",
+            "SUCCESS" if response["execution_started"] else "WARN",
+            response["message"])
+        return response
 
     current = datetime.now(timezone.utc)
     ts = current.isoformat()
@@ -3164,11 +3212,14 @@ def start_instance_bot(instance_id: str):
             'nest_id': profile_nest_id, 'nest_label': nest_label,
             'profile_scope': 'nest' if assignment else 'instance',
             'queued_count': len(queued), 'queued_routines': queued,
-            'status': 'running' if execution_started else ('queued' if queued else 'idle'),
+            'status': 'running' if execution_started else ('queued_waiting_runtime' if queued else 'idle'),
+            'failure_code': None if execution_started or not queued else 'direct_runtime_unavailable',
             'bot_enabled': True, 'execution_started': execution_started,
             'execution_mode': runtime.get("mode"),
             'message': ('Direct local ADB execution is active for this ' + engine + ' guest.' if execution_started else
-                        'Routines are queued for a compatible runtime agent.')}
+                        '[direct_runtime_unavailable] Routines are queued but NOT running: '
+                        'the direct desktop runtime did not start, so they wait for a '
+                        'compatible runtime agent.')}
 
 @app.post('/api/monkey-emulator/instance/{instance_id}/start-bot')
 def monkey_emulator_start_instance_bot(instance_id: str):

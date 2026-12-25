@@ -189,12 +189,38 @@ def fleet_status() -> dict[str, Any]:
                 status = "Idle"
             elif worker_running:
                 status = "Running"
+            elif rotation_state == "queued":
+                # In the rotation queue but not admitted/running yet.
+                # This is not Paused and not Running: BOT is OFF until
+                # admission, with the waiting reason named below.
+                status = "Queued"
             elif rotation_state == "paused" or not row["bot_enabled"]:
                 status = "Paused"
             elif rotation_state == "cooldown" or (task and task["status"] == "queued" and available_at and available_at > current):
                 status = "Cooldown"
             else:
                 status = "Idle"
+            admission = rotation.get("admission") or {}
+            waiting_code = None
+            waiting_reason = None
+            if rotation_state == "queued":
+                waiting_code = str(
+                    (rotation_slot or {}).get("failure_code")
+                    or admission.get("failure_code") or "rotation_queued")
+                waiting_reason = str(
+                    (rotation_slot or {}).get("message")
+                    or admission.get("message")
+                    or "Waiting for a free rotation slot.")[:400]
+            elif task and task["status"] == "queued" and not row["bot_enabled"]:
+                waiting_code = "bot_off"
+                waiting_reason = (
+                    "[bot_off] Routine is queued but BOT is OFF; it will "
+                    "not run until Start Bot or rotation admission.")
+            bot_state = (
+                "BOT ON" if row["bot_enabled"] and worker_running else
+                "BOT QUEUED" if rotation_state == "queued" else
+                "BOT ON — WAITING" if row["bot_enabled"] else
+                "BOT PAUSED" if rotation_state == "paused" else "BOT OFF")
 
             vision = vision_v3.status(instance_id) if vision_v3 is not None else {}
             tactical = vision.get("tactical") or {}
@@ -227,6 +253,11 @@ def fleet_status() -> dict[str, Any]:
                 "emulator_status": row["status"],
                 "emulator_state": row["emulator_state"],
                 "bot_enabled": bool(row["bot_enabled"]),
+                "bot_state": bot_state,
+                "rotation_state": rotation_state or None,
+                "queue_position": (rotation_slot or {}).get("queue_position"),
+                "waiting_code": waiting_code,
+                "waiting_reason": waiting_reason,
                 "status": status,
                 "current_task": task_label,
                 "task_status": task["status"] if task else None,
@@ -249,13 +280,28 @@ def fleet_status() -> dict[str, Any]:
             })
     counts = {
         "running": sum(item["status"] == "Running" for item in fleet),
+        "queued": sum(item["status"] == "Queued" for item in fleet),
         "paused": sum(item["status"] == "Paused" for item in fleet),
         "idle": sum(item["status"] == "Idle" for item in fleet),
         "cooldown": sum(item["status"] == "Cooldown" for item in fleet),
         "attention": sum(item["health"] == "Attention" for item in fleet),
         "recovered": sum(item["health"] == "Recovered" for item in fleet),
     }
-    return {"instances": fleet, "counts": counts, "global_paused": not any(item["bot_enabled"] for item in fleet)}
+    return {
+        "instances": fleet,
+        "counts": counts,
+        # A live rotation queue waiting on host admission is not a
+        # global pause, even though every queued slot is BOT OFF.
+        "global_paused": not rotation.get("active") and not any(
+            item["bot_enabled"] for item in fleet),
+        "rotation": {
+            "active": bool(rotation.get("active")),
+            "running": bool(rotation.get("running")),
+            "queued_count": rotation.get("queued_count"),
+            "admission": rotation.get("admission"),
+            "failure_code": rotation.get("failure_code"),
+        },
+    }
 
 
 @router.get("/api/fleet/status")

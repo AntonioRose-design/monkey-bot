@@ -165,8 +165,11 @@ class RoutineMatrixUpgradeTests(unittest.TestCase):
 
     def test_run_now_queues_only_selected_routine_and_persists_execution_result(self):
         instance_id = self.create_online_ldplayer()
+        # Active runtime with a queued task: a second manual Run Now queues
+        # FIFO behind the first (queued_behind_running_routine) instead of
+        # being rejected with the old pinned 409.
         with patch("app.runtime_worker.run_direct_routine_once", return_value={
-            "instance_id": instance_id, "active": False, "mode": "agent_queue", "queued": True,
+            "instance_id": instance_id, "active": True, "mode": "agent_queue", "queued": True,
         }) as runner:
             response = self.client.post(
                 "/api/routines/daisy/run-now",
@@ -176,22 +179,45 @@ class RoutineMatrixUpgradeTests(unittest.TestCase):
             body = response.json()
             self.assertEqual(body["routine_key"], "daisy")
             self.assertEqual(body["status"], "queued")
+            self.assertFalse(body["execution_started"])
+            self.assertEqual(body["failure_code"], "queued_waiting_dispatch")
             self.assertEqual(body["runtime_mode"], "agent_queue")
-            runner.assert_called_once_with(instance_id, body["task_id"])
 
-            duplicate = self.client.post(
+            queued_second = self.client.post(
                 "/api/routines/beast_den/run-now",
                 json={"instance_id": instance_id},
             )
-            self.assertEqual(duplicate.status_code, 409, duplicate.text)
+            self.assertEqual(queued_second.status_code, 200, queued_second.text)
+            second_body = queued_second.json()
+            self.assertEqual(second_body["routine_key"], "beast_den")
+            self.assertEqual(second_body["status"], "queued")
+            self.assertFalse(second_body["execution_started"])
+            self.assertEqual(
+                second_body["failure_code"], "queued_behind_running_routine")
+            self.assertIn(
+                "[queued_behind_running_routine]", second_body["message"])
+            self.assertNotEqual(second_body["task_id"], body["task_id"])
+            self.assertEqual(
+                [call.args for call in runner.call_args_list],
+                [(instance_id, body["task_id"]),
+                 (instance_id, second_body["task_id"])],
+            )
 
         with connect() as db:
             tasks = db.execute("""SELECT id,routine_key,status,payload_json
-                FROM automation_tasks WHERE instance_id=?""", (instance_id,)).fetchall()
-            self.assertEqual(len(tasks), 1)
-            self.assertEqual(tasks[0]["routine_key"], "daisy")
-            self.assertEqual(tasks[0]["status"], "queued")
-            self.assertEqual(json.loads(tasks[0]["payload_json"])["source"], "matrix_run_now")
+                FROM automation_tasks WHERE instance_id=?
+                ORDER BY created_at, rowid""", (instance_id,)).fetchall()
+            self.assertEqual(len(tasks), 2)
+            self.assertEqual(
+                [task["routine_key"] for task in tasks], ["daisy", "beast_den"])
+            self.assertEqual(
+                [task["id"] for task in tasks],
+                [body["task_id"], second_body["task_id"]])
+            self.assertEqual(
+                [task["status"] for task in tasks], ["queued", "queued"])
+            for task in tasks:
+                self.assertEqual(
+                    json.loads(task["payload_json"])["source"], "matrix_run_now")
 
         # A manual test is allowed to claim its one task even when the ordinary
         # routine toggle and Start Bot are off; live network checks still apply.

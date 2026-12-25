@@ -79,12 +79,14 @@ GOALS: dict[str, GoalSpec] = {
         # Exact help/gift phrases rank above the bare Alliance tile, but
         # the bare tile/surface must stay: dropping it meant the Alliance
         # hub was never entered or checked, so destination proof could
-        # not fail closed with its named code (CI, 2026-12-24).
-        ("alliance help", "help all", "alliance gift", "help", "claim",
-         "collect", "free", "gift", "alliance"),
+        # not fail closed with its named code (CI, 2026-12-24). Alliance
+        # Tech / territory stay as donate-path signals (#221), ranked
+        # below exact help/gift so help is never shadowed by the tile.
+        ("alliance help", "help all", "alliance gift", "alliance tech",
+         "help", "claim", "collect", "free", "gift", "alliance"),
         ("alliance", "help", "nest_hud"),
         surface_signals=("alliance help", "help all", "gift level",
-                         "alliance gift", "alliance"),
+                         "alliance gift", "territory", "alliance"),
         routine_key="alliance_tasks",
     ),
 }

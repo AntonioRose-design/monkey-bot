@@ -34,7 +34,7 @@ PHASE_MAX_DEFERRAL_SECONDS = 12 * 60 * 60
 
 # Aging: a queued task older than this outranks fresh routine work
 # (manual Run-Now and the pre-sleep sweep still go first).
-TASK_AGING_THRESHOLD_SECONDS = 30 * 60
+TASK_AGING_THRESHOLD_SECONDS = 10 * 60  # bundle 2026-12-24: Train Ants queued, never executed behind fresh work
 
 # Repeated claim failures for the same task park it as poison.
 POISON_CLAIM_FAILURE_LIMIT = 3

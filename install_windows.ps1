@@ -35,6 +35,23 @@ if (-not (Test-Path $pythonw)) { throw 'Python 3.11+ with pythonw.exe is require
     -c (Join-Path $root 'constraints.txt')
 if ($LASTEXITCODE -ne 0) { throw 'Could not install desktop dependencies.' }
 
+# Verify cv2 actually exposes the APIs routines call (bundle
+# 2026-12-24: AttributeError connectedComponentsWithStats mid-routine
+# from a broken/shadowed OpenCV install). Repair once by force-
+# reinstalling the pinned headless build; if still broken, warn --
+# vision detectors degrade to the Pillow fallback, never crash.
+& $python -m app.opencv_health
+if ($LASTEXITCODE -ne 0) {
+    Write-Warning 'OpenCV verification failed; repairing opencv-python-headless...'
+    & $python -m pip install --disable-pip-version-check --force-reinstall --no-deps `
+        -r (Join-Path $root 'requirements-runtime.lock') `
+        -c (Join-Path $root 'requirements.lock')
+    & $python -m app.opencv_health
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning 'OpenCV still not usable; MonkeyBot will run OCR/Pillow-only until opencv-python-headless is repaired.'
+    }
+}
+
 # Tesseract OCR executable (optional, non-fatal): pytesseract is only
 # a wrapper. RapidOCR is the primary engine; without tesseract.exe the
 # Tesseract-backed paths degrade gracefully, so a winget failure here

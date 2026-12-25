@@ -1324,6 +1324,12 @@ def teach_anchor_candidates(label: str, screen_dhash: str | None = None,
 
 
 def _failure_dataset() -> FailureDataset:
+    # Same root the executor auto-labeler writes to: the env override when
+    # set, otherwise beside the database (brain.db_path).
+    import os
+    override = os.getenv("MONKEY_BOT_FAILURE_DATASET_DIR", "").strip()
+    if override:
+        return FailureDataset(Path(override).expanduser())
     return FailureDataset(brain.db_path.parent / "failure_dataset")
 
 
@@ -1343,10 +1349,12 @@ class FailureLabelRequest(BaseModel):
 
 @router.post("/failure-labels")
 def create_failure_label(payload: FailureLabelRequest):
-    """Label a failure screenshot for golden regression (audit P3).
+    """Optional manual correction/verification of an auto-labeled failure.
 
-    With instance_id, captures the live frame; without, stores the label
-    alone. Spend-like controls can only be labeled do_not_tap.
+    Labeling itself is automatic on every routine failure; this endpoint
+    exists only so a human can verify a golden case or name the correct
+    control. With instance_id, captures the live frame; without, stores
+    the label alone. Spend-like controls can only be labeled do_not_tap.
     """
     screenshot = None
     if payload.instance_id:
@@ -1366,10 +1374,13 @@ def create_failure_label(payload: FailureLabelRequest):
 
 @router.get("/failure-labels")
 def list_failure_labels():
+    """Auto-labeled failures (every routine failure) + manual corrections."""
     dataset = _failure_dataset()
     labels = dataset.list_labels()
-    return {"labels": labels, "count": len(labels),
-            "golden_case_count": len(dataset.golden_cases())}
+    return {"labels": labels, **dataset.counts(),
+            "automatic": True,
+            "note": "Routine failures are labeled automatically; manual "
+                    "labels are optional corrections only."}
 
 
 @router.get("/failure-labels/export")

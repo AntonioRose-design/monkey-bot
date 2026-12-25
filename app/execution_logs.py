@@ -43,6 +43,19 @@ def _ensure_loaded_locked() -> None:
         return
     _ring.clear()
     with connect() as db:
+        # Telemetry must never fail a routine on a fresh/uninitialized DB
+        # (e.g. donation success logged before initialize_database ran).
+        db.execute(
+            """CREATE TABLE IF NOT EXISTS execution_logs (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 timestamp TEXT NOT NULL,
+                 instance_id TEXT,
+                 instance_name TEXT,
+                 routine TEXT NOT NULL,
+                 level TEXT NOT NULL CHECK(level IN ('INFO','SUCCESS','WARN','ERROR')),
+                 message TEXT NOT NULL
+               )"""
+        )
         rows = db.execute(
             """SELECT id,timestamp,instance_id,instance_name,routine,level,message
                FROM execution_logs ORDER BY id DESC LIMIT ?""",
@@ -69,7 +82,10 @@ def record_execution_log(
         _ensure_loaded_locked()
         with connect() as db:
             if instance_id and not instance_name:
-                row = db.execute("SELECT name FROM android_instances WHERE id=?", (instance_id,)).fetchone()
+                try:
+                    row = db.execute("SELECT name FROM android_instances WHERE id=?", (instance_id,)).fetchone()
+                except Exception:
+                    row = None  # uninitialized DB: name lookup is optional
                 instance_name = row["name"] if row else None
             cursor = db.execute(
                 """INSERT INTO execution_logs
