@@ -217,6 +217,17 @@ def classify_popup(inspection: dict) -> str:
         modal and (any(m in text for m in _OFFER_MARKERS) or _PRICE_RE.search(text))
     ):
         return OFFER
+    if scene == "left_drawer_open" and (
+        any(m in text for m in _OFFER_MARKERS) or _PRICE_RE.search(text)
+    ) and "gift center" not in text and "login gift" not in text:
+        # Beard of Oz Daily Quest run (2026-12-25): the offer surface was
+        # classified left_drawer_open, so the interrupter never fired and
+        # the routine treated drawer OCR as its destination.  A drawer
+        # carrying offer copy/prices is a monetization overlay for
+        # dismissal purposes (visual X / Android Back only, never a
+        # labeled purchase button).  A plain navigation drawer (Manage
+        # Char. / Settings) and the Gift Center drawer are not offers.
+        return OFFER
     if any(m in text for m in _REWARD_MARKERS) and (
         modal or "congratulations" in text or "claimed successfully" in text
         or "tap to continue" in text

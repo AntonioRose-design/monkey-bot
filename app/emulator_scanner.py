@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .process_utils import popen_visible, run_hidden, run_visible
+from .fleet_canonical import canonical_fleet
 
 WINDOWS_ONLY = os.name == "nt"
 LINUX_HOST = sys.platform.startswith("linux")
@@ -1248,12 +1249,26 @@ def _monkey_emulator_discovery_record() -> dict[str, Any] | None:
         "browser_bridge_ready": bool(status.get("browser_bridge_ready")),
     }
 
-def scan_host_emulators_with_status() -> tuple[list[dict[str, Any]], set[str]]:
-    """Discover LDPlayer, BlueStacks 5, MEmu, Nox, plus otherwise-unmanaged ADB devices."""
+def scan_host_emulators_with_status(
+    include_external: bool = False,
+    linked_discovery_keys: set[str] | None = None,
+) -> tuple[list[dict[str, Any]], set[str]]:
+    """Discover the canonical fleet: LDPlayer + Monkey-managed guests.
+
+    Manager-inventoried BlueStacks/MEmu slots are included; external Nox
+    VMs and generic ADB transports are excluded by default (they are
+    phantoms/aliases on the canonical PC, e.g. [Nox]nox, SM G973N, V2218A)
+    unless ``include_external`` is set or their discovery key is explicitly
+    linked.  Scanned manager paths are still returned so callers can prune
+    stale Nox/ADB rows.
+    """
+    linked_keys = {str(k) for k in (linked_discovery_keys or set())}
     if LINUX_HOST and not WINDOWS_ONLY:
         linux_rows, scanned = _scan_linux_emulators_with_status()
         linux_rows.extend(_monkey_emulator_discovery_records())
-        return linux_rows, scanned
+        return canonical_fleet(
+            linux_rows, include_external=include_external,
+            linked_keys=linked_keys), scanned
     if not WINDOWS_ONLY:
         return [], set()
 
@@ -1337,15 +1352,17 @@ def scan_host_emulators_with_status() -> tuple[list[dict[str, Any]], set[str]]:
             })
             discovered.append(record)
 
-    unique: dict[str, dict[str, Any]] = {}
-    for record in discovered:
-        unique[record["discovery_key"]] = record
-    return list(unique.values()), scanned_console_paths | provider_scanned
+    # Canonical fleet only by default; this also dedupes duplicate-running
+    # aliases of one slot.  Nox/generic-ADB rows survive only when the
+    # caller explicitly opted in or the row is explicitly linked.
+    return canonical_fleet(
+        discovered, include_external=include_external,
+        linked_keys=linked_keys), scanned_console_paths | provider_scanned
 
 
-def scan_host_emulators() -> list[dict[str, Any]]:
+def scan_host_emulators(include_external: bool = False) -> list[dict[str, Any]]:
     """Backward-compatible scanner entry point returning validated device rows only."""
-    return scan_host_emulators_with_status()[0]
+    return scan_host_emulators_with_status(include_external=include_external)[0]
 
 def launch_ldplayer_instance(console_path: str, index: int) -> None:
     """Launch an existing LDPlayer slot without reading or changing its config."""

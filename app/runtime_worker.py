@@ -397,6 +397,11 @@ def classify_failure(error: str) -> str:
     # when the popup was an offer surface.  Never 24h-suppress for it.
     if "popup interrupter parked" in text:
         return "transient"
+    # Daily Quest overlay that could not be safely dismissed: no purchase
+    # control was tapped, so retrying after backoff is safe (not a 24h
+    # safety suppression for naming the monetization surface).
+    if "daily_quest_overlay_blocked" in text:
+        return "transient"
     # A wait timeout tapped nothing extra; even if the last scene named
     # in the message is a monetization overlay, retrying is safe.
     if "wait-for-condition timed out" in text:
@@ -520,7 +525,7 @@ def already_done_noop_result(routine_key: str, scene: str, options: dict) -> dic
 
 def routine_action_plan(routine_key: str, options: dict, screen_text: str = "") -> list[tuple[str, ...]] | None:
     # Stateful navigation routines use their dedicated OCR-first executors below.
-    if routine_key in {"arena", "daily_quest", "beast_den"}:
+    if routine_key in {"arena", "daily_quest", "beast_den", "switch_characters"}:
         return None
     if routine_key == "daily_login_rewards":
         # Daily Login must use the dedicated Ladybug → Gift Center state machine.
@@ -4474,23 +4479,165 @@ class DirectADBExecutor:
             raise RuntimeError("No OCR-confirmed Back / Close X was visible; refusing an unverified return action.")
         return after
 
-    def _daily_quest_page_visible(self, inspection: dict) -> bool:
-        if (
-            self._has_label(inspection, ("Daily Quest",))
-            or re.search(r"daily\s+quest", str(inspection.get("text") or ""), re.IGNORECASE)
-        ):
-            return True
-        image = inspection["image"]
+    # Scenes that can carry "Daily Quest" OCR behind/inside them but are
+    # never the Daily Quest page itself (Beard of Oz run, 2026-12-25:
+    # monetization overlay / left drawer exited as a clean no-op pass).
+    _DAILY_QUEST_BLOCKED_SCENES = frozenset({
+        "monetization_overlay", "modal_dialog", "popup_dialog",
+        "popup", "modal_open", "left_drawer_open", "system_dialog",
+        "reconnect_or_loading", "commander_info", "gift_center",
+    })
+
+    def _daily_quest_observed(self, inspection: dict) -> str:
+        labels = [str(item.get("label") or "")
+                  for item in inspection.get("regions", [])
+                  if isinstance(item, dict) and item.get("label")]
+        return (f"scene={_inspection_scene(inspection)}; OCR: "
+                + ", ".join(labels[:12]))
+
+    def _daily_quest_page_proof(self, inspection: dict) -> dict:
+        """Destination proof for the Daily Quest page.
+
+        "Daily Quest" text alone proves nothing: it appears on the Quest
+        tab list, behind monetization overlays, and in the left drawer.
+        Proof needs a non-blocked scene plus page structure -- a same-row
+        task+Go pair, a milestone Claim pair, or the header together with
+        a task row / activity points / completed row.
+        """
+        scene = _inspection_scene(inspection)
+        parked = bool((inspection.get("popup_interrupter") or {}).get("parked"))
+        text = str(inspection.get("text") or "")
         regions = inspection.get("regions", [])
-        if any(
-            daily_quest_go_region(image.width, image.height, regions, item) is not None
+        image = inspection.get("image")
+        header = bool(
+            self._has_label(inspection, ("Daily Quest",))
+            or re.search(r"daily\s+quest", text, re.IGNORECASE))
+        go_row = milestone = False
+        if image is not None:
+            go_row = any(
+                daily_quest_go_region(image.width, image.height, regions, item)
+                is not None
+                for item in daily_quest_tasks_to_run({}))
+            milestone = any(
+                milestone_claim_region(image.width, image.height, regions, points)
+                is not None
+                for points in DAILY_QUEST_MILESTONES)
+        label_text = " ".join(
+            str(item.get("label") or "") for item in regions
+            if isinstance(item, dict)).casefold()
+        haystack = f"{text.casefold()} {label_text}"
+        task_row = any(
+            alias.casefold() in haystack
             for item in daily_quest_tasks_to_run({})
-        ):
-            return True
-        return any(
-            milestone_claim_region(image.width, image.height, regions, threshold) is not None
-            for threshold in DAILY_QUEST_MILESTONES
-        )
+            for alias in (item.get("aliases") or (item["label"],)))
+        points = bool(re.search(r"\b\d{1,3}\s*/\s*150\b", text)
+                      or "activity points" in haystack)
+        completed = "completed" in haystack
+        evidences = [name for name, present in (
+            ("header", header), ("go_row", go_row),
+            ("milestone_claim", milestone), ("task_row", task_row),
+            ("activity_points", points), ("completed_row", completed),
+        ) if present]
+        blocked = scene in self._DAILY_QUEST_BLOCKED_SCENES or parked
+        proven = bool(not blocked and (
+            go_row or milestone
+            or (header and (task_row or points or completed))))
+        return {"proven": proven, "scene": scene, "blocked": blocked,
+                "parked": parked, "evidences": evidences,
+                "completed_evidence": bool(
+                    completed and (task_row or re.search(
+                        r"\b150\s*/\s*150\b", text)))}
+
+    def _daily_quest_page_visible(self, inspection: dict) -> bool:
+        return bool(self._daily_quest_page_proof(inspection)["proven"])
+
+    def _daily_quest_android_back(
+        self, instance_id: str, adb_path: str, adb_serial: str,
+        inspection: dict, taps: list[dict],
+    ) -> dict:
+        """One Android Back keyevent -- the only drawer/offer dismissal
+        besides a visual top-right X.  Never a labeled purchase button."""
+        from .adb_transport import run_adb_command
+        serial = (str(adb_serial).strip() if isinstance(adb_serial, str)
+                  else f"127.0.0.1:{int(adb_serial)}")
+        result = run_adb_command(
+            adb_path, serial, ["shell", "input", "keyevent", "4"], timeout=8)
+        if getattr(result, "returncode", 1):
+            raise RuntimeError(
+                "[daily_quest_overlay_blocked] Android Back keyevent "
+                "failed while clearing a Daily Quest blocker; no purchase "
+                "control was tapped.")
+        taps.append({"label": "Android Back", "daily_quest_blocker": True})
+        self._invalidate_perception(instance_id)
+        return self._capture_inspection(instance_id, adb_path, adb_serial)
+
+    def _clear_daily_quest_blocker(
+        self,
+        instance_id: str,
+        adb_path: str,
+        adb_serial: str,
+        inspection: dict,
+        taps: list[dict],
+        stop_event: threading.Event | None = None,
+    ) -> dict:
+        """Dismiss an overlay/drawer blocking Daily Quest, safely.
+
+        Offer/monetization surfaces go through the global popup
+        interrupter (visual top-right X or Android Back only, never a
+        purchase/confirm control).  A plain left drawer or an unclassified
+        spend surface gets Android Back only.  Anything that cannot be
+        cleared is a named [daily_quest_overlay_blocked] transient
+        failure -- never a no-op success.
+        """
+        from .popup_interrupter import NONE, PopupBlockedError, classify_popup
+        routine_label = CATALOG["daily_quest"][0]
+        for _attempt in range(3):
+            if stop_event is not None and stop_event.is_set():
+                raise RuntimeError("Daily Quest execution stopped by operator.")
+            if self._daily_quest_page_proof(inspection)["proven"]:
+                return inspection
+            scene = _inspection_scene(inspection)
+            parked = bool(
+                (inspection.get("popup_interrupter") or {}).get("parked"))
+            popup_class = classify_popup(inspection)
+            if popup_class != NONE or parked:
+                try:
+                    inspection = self._intercept_v4_popup(
+                        instance_id, routine_label, adb_path, adb_serial,
+                        inspection, expected_scene="daily_quest", taps=taps)
+                except PopupBlockedError as exc:
+                    raise RuntimeError(
+                        "[daily_quest_overlay_blocked] Popup interrupter "
+                        f"parked a {exc.popup_class} popup blocking Daily "
+                        f"Quest (expected a visual close X or Android Back "
+                        f"to clear it; observed "
+                        f"{self._daily_quest_observed(inspection)}). "
+                        "No purchase control was tapped; retry later."
+                    ) from exc
+                continue
+            if scene == "left_drawer_open" or (
+                    scene in {"nest_overview", "unknown", "quest_menu",
+                              "daily_quest"}
+                    and has_diamond_purchase_prompt(
+                        str(inspection.get("text") or ""))):
+                # Spend surface on an entry scene.  A legitimate Go
+                # destination (shop/alliance/building) may carry price
+                # text; it is left to the caller's shop/destination
+                # proof, never backed out of here.
+                inspection = self._daily_quest_android_back(
+                    instance_id, adb_path, adb_serial, inspection, taps)
+                continue
+            return inspection
+        if (classify_popup(inspection) != NONE
+                or _inspection_scene(inspection)
+                in self._DAILY_QUEST_BLOCKED_SCENES):
+            raise RuntimeError(
+                "[daily_quest_overlay_blocked] Daily Quest blocker did "
+                "not clear after safe dismissal attempts (expected the "
+                "Daily Quest page or nest HUD; observed "
+                f"{self._daily_quest_observed(inspection)}). "
+                "No purchase control was tapped; retry later.")
+        return inspection
 
     def _ensure_daily_quest_page(
         self,
@@ -4502,27 +4649,55 @@ class DirectADBExecutor:
         stop_event: threading.Event | None = None,
     ) -> dict:
         routine_label = CATALOG["daily_quest"][0]
+        for _attempt in range(2):
+            inspection = self._clear_daily_quest_blocker(
+                instance_id, adb_path, adb_serial, inspection, taps, stop_event)
+            if self._daily_quest_page_visible(inspection):
+                return inspection
+            # Already on the Quest menu (e.g. Back from a Go destination):
+            # the Daily Quest tab alone is not the page, tap it directly.
+            daily_region = self._best_region(inspection, ("Daily Quest",))
+            if daily_region is not None and _inspection_scene(
+                    inspection) != "nest_overview":
+                inspection = self._tap_verified_region(
+                    instance_id, routine_label, adb_path, adb_serial,
+                    inspection, daily_region, taps, stop_event,
+                    expected_screen_state="daily_quest",
+                )
+                inspection = self._clear_daily_quest_blocker(
+                    instance_id, adb_path, adb_serial, inspection,
+                    taps, stop_event)
+                proof = self._daily_quest_page_proof(inspection)
+                if not proof["proven"]:
+                    raise RuntimeError(
+                        "[daily_quest_destination_unverified] Daily Quest "
+                        "tab was tapped but the Daily Quest page was not "
+                        "proven (expected Daily Quest header plus task/Go, "
+                        "milestone, or activity-points evidence; observed "
+                        f"{self._daily_quest_observed(inspection)}; "
+                        f"evidences={proof['evidences']}).")
+                return inspection
+            quest_region = self._best_region(inspection, ("Quests", "Quest"))
+            if quest_region is None:
+                raise RuntimeError(
+                    "[daily_quest_entry_not_found] Quests HUD control was "
+                    "not OCR-confirmed after clearing blockers (expected "
+                    "Quests on the nest HUD or the Daily Quest tab; "
+                    f"observed {self._daily_quest_observed(inspection)}). "
+                    "No tap was issued.")
+            inspection = self._tap_verified_region(
+                instance_id, routine_label, adb_path, adb_serial,
+                inspection, quest_region, taps, stop_event,
+                expected_screen_state="nest_hud",
+            )
+        inspection = self._clear_daily_quest_blocker(
+            instance_id, adb_path, adb_serial, inspection, taps, stop_event)
         if self._daily_quest_page_visible(inspection):
             return inspection
-        quest_region = self._best_region(inspection, ("Quests", "Quest"))
-        if quest_region is None:
-            raise RuntimeError("Quests HUD control was not OCR-confirmed.")
-        inspection = self._tap_verified_region(
-            instance_id, routine_label, adb_path, adb_serial,
-            inspection, quest_region, taps, stop_event,
-            expected_screen_state="nest_hud",
-        )
-        daily_region = self._best_region(inspection, ("Daily Quest",))
-        if daily_region is None:
-            raise RuntimeError("Quest opened, but the Daily Quest tab was not OCR-confirmed.")
-        inspection = self._tap_verified_region(
-            instance_id, routine_label, adb_path, adb_serial,
-            inspection, daily_region, taps, stop_event,
-            expected_screen_state="daily_quest",
-        )
-        if not self._daily_quest_page_visible(inspection):
-            raise RuntimeError("Daily Quest navigation completed without a verifiable Daily Quest screen.")
-        return inspection
+        raise RuntimeError(
+            "[daily_quest_destination_unverified] Quest menu opened but "
+            "the Daily Quest page was not proven (expected Daily Quest "
+            f"tab/page; observed {self._daily_quest_observed(inspection)}).")
 
     def _claim_daily_milestones(
         self,
@@ -4559,16 +4734,24 @@ class DirectADBExecutor:
             page_visible = self._daily_quest_page_visible(inspection)
             if not page_visible:
                 close_region = self._best_region(inspection, ("Back", "Close X"))
-                if close_region is None:
-                    raise RuntimeError(
-                        f"Claimed {points}-point chest, but no OCR-confirmed return control or Daily Quest page was visible."
+                if close_region is not None:
+                    inspection = self._tap_verified_region(
+                        instance_id, routine_label, adb_path, adb_serial,
+                        inspection, close_region, taps, stop_event,
                     )
-                inspection = self._tap_verified_region(
-                    instance_id, routine_label, adb_path, adb_serial,
-                    inspection, close_region, taps, stop_event,
-                )
                 if not self._daily_quest_page_visible(inspection):
-                    raise RuntimeError("Daily Quest page could not be re-confirmed after closing the milestone reward.")
+                    # Reward modal without an OCR Back/Close X: safe
+                    # popup dismissal only (exact close / Android Back).
+                    inspection = self._clear_daily_quest_blocker(
+                        instance_id, adb_path, adb_serial, inspection,
+                        taps, stop_event)
+                if not self._daily_quest_page_visible(inspection):
+                    raise RuntimeError(
+                        "[daily_quest_destination_unverified] Claimed "
+                        f"{points}-point chest, but the Daily Quest page "
+                        "could not be re-proven after closing the milestone "
+                        f"reward (observed "
+                        f"{self._daily_quest_observed(inspection)}).")
         return inspection
 
     def _claim_free_token_shop_items(
@@ -4805,34 +4988,56 @@ class DirectADBExecutor:
         adb_path: str,
         adb_serial: str,
     ) -> dict:
+        """Daily Quest with destination + outcome proof (2026-12-25).
+
+        Beard of Oz run exited in <45s from a monetization overlay / left
+        drawer with no destination and no action, yet reported a clean
+        pass: overlay OCR contains "Daily Quest", no Go rows were found,
+        every task was skipped, and "already done" plus drawer-as-nest
+        made it a false success.  Contract now: blockers are dismissed
+        only via visual X / Android Back (never purchase), the Daily
+        Quest page must be proven, each Go tap must land somewhere that
+        is not the Daily Quest page / a blocked surface, and success
+        needs outcome evidence (visited / claimed / donated / verified
+        completed page) plus a strict nest-overview return.  Anything
+        less is a named [daily_quest_*] failure that execute()
+        auto-labels -- never a no-op success.
+        """
         instance_id = str(instance["id"])
         routine_label = CATALOG["daily_quest"][0]
         taps: list[dict] = []
         visited: list[str] = []
+        go_destinations: list[dict] = []
         skipped: list[str] = []
         claimed_milestones: list[int] = []
         shop_items_claimed = 0
         alliance_tech_donations = 0
         alliance_tech_already_done = False
+        scroll_exhausted = False
         pending = list(daily_quest_tasks_to_run(options))
         inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
-        if (
-            not _is_nest_hud_scene(_inspection_scene(inspection))
-            and has_diamond_purchase_prompt(str(inspection.get("text") or ""))
-        ):
-            raise RuntimeError("HARD BLOCK: Diamond spend prompt detected before Daily Quest navigation.")
         inspection = self._ensure_daily_quest_page(
             instance_id, adb_path, adb_serial, inspection, taps, stop_event,
         )
+        destination_proof = self._daily_quest_page_proof(inspection)
+        last_page_proof = destination_proof
 
         for _page in range(DAILY_QUEST_MAX_SCROLLS + 1):
             if stop_event is not None and stop_event.is_set():
                 raise RuntimeError("Daily Quest execution stopped by operator.")
+            # Re-prove the page every pass: a scroll/claim/return that
+            # landed on an overlay or drawer is cleared or named-fails
+            # here instead of being processed as the quest list.
+            inspection = self._ensure_daily_quest_page(
+                instance_id, adb_path, adb_serial, inspection, taps, stop_event,
+            )
+            last_page_proof = self._daily_quest_page_proof(inspection)
             if options.get("claim_milestone_chests", True) is True:
                 inspection = self._claim_daily_milestones(
                     instance_id, adb_path, adb_serial, inspection,
                     taps, claimed_milestones, stop_event,
                 )
+                last_page_proof = self._daily_quest_page_proof(inspection)
             found_on_page = False
             for quest_task in list(pending):
                 if stop_event is not None and stop_event.is_set():
@@ -4843,24 +5048,51 @@ class DirectADBExecutor:
                 )
                 if region is None:
                     continue
-                # Buy Box is never on the enabled task catalog. Diamond prompts
-                # are checked again immediately before the Go tap.
-                if (
-                    not _is_nest_hud_scene(_inspection_scene(inspection))
-                    and has_diamond_purchase_prompt(str(inspection.get("text") or ""))
-                ):
-                    raise RuntimeError("HARD BLOCK: Diamond spend prompt detected; no Go control was tapped.")
+                if not self._daily_quest_page_visible(inspection):
+                    inspection = self._ensure_daily_quest_page(
+                        instance_id, adb_path, adb_serial, inspection,
+                        taps, stop_event)
+                    region = daily_quest_go_region(
+                        inspection["image"].width, inspection["image"].height,
+                        inspection.get("regions", []), quest_task,
+                    )
+                    if region is None:
+                        continue
+                # Buy Box is never on the enabled task catalog.  A spend
+                # surface on the proven page is cleared safely or named;
+                # the Go control is never tapped through it.
+                if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+                    inspection = self._clear_daily_quest_blocker(
+                        instance_id, adb_path, adb_serial, inspection,
+                        taps, stop_event)
+                    if not self._daily_quest_page_visible(inspection):
+                        raise RuntimeError(
+                            "[daily_quest_overlay_blocked] Spend surface "
+                            "covered the Daily Quest page and safe dismissal "
+                            "did not restore it (observed "
+                            f"{self._daily_quest_observed(inspection)}). "
+                            "No Go or purchase control was tapped.")
                 inspection = self._tap_verified_region(
                     instance_id, routine_label, adb_path, adb_serial,
                     inspection, region, taps, stop_event,
                     expected_screen_state="daily_quest",
                 )
                 found_on_page = True
-                if (
-                    not _is_nest_hud_scene(_inspection_scene(inspection))
-                    and has_diamond_purchase_prompt(str(inspection.get("text") or ""))
-                ):
-                    raise RuntimeError("HARD BLOCK: Go opened a Diamond spend prompt; automation stopped safely.")
+                # Go destination proof: an overlay destination is
+                # dismissed (visual X / Back only); landing back on the
+                # Daily Quest page means the Go tap produced no
+                # destination and no action -- not a visited task.
+                inspection = self._clear_daily_quest_blocker(
+                    instance_id, adb_path, adb_serial, inspection,
+                    taps, stop_event)
+                go_scene = _inspection_scene(inspection)
+                if go_scene in self._DAILY_QUEST_BLOCKED_SCENES:
+                    raise RuntimeError(
+                        "[daily_quest_go_destination_unverified] Daily "
+                        f"Quest Go for {quest_task['label']} landed on a "
+                        "blocked surface (expected a task destination; "
+                        f"observed {self._daily_quest_observed(inspection)}). "
+                        "The task was not counted as visited.")
                 claimed_shop = 0
                 if quest_task.get("shop"):
                     inspection, claimed_shop = self._claim_free_token_shop_items(
@@ -4883,6 +5115,20 @@ class DirectADBExecutor:
                     alliance_tech_already_done = bool(
                         alliance_tech_already_done
                         or donation["already_done"])
+                elif self._daily_quest_page_visible(inspection) and not (
+                        quest_task.get("shop") and claimed_shop):
+                    raise RuntimeError(
+                        "[daily_quest_go_destination_unverified] Daily "
+                        f"Quest Go for {quest_task['label']} produced no "
+                        "destination: the proven Daily Quest page is still "
+                        "showing after the tap and any safe overlay "
+                        "dismissal (expected a task destination scene; "
+                        f"observed {self._daily_quest_observed(inspection)}). "
+                        "The task was not counted as visited.")
+                go_destinations.append({
+                    "task": quest_task["key"], "scene": go_scene,
+                    "observed": self._daily_quest_observed(inspection),
+                })
                 # Other Go jumps remain navigation-only. Quiz answers,
                 # combat confirmations and other task completions remain untouched.
                 inspection = self._return_via_ocr(
@@ -4892,11 +5138,13 @@ class DirectADBExecutor:
                 inspection = self._ensure_daily_quest_page(
                     instance_id, adb_path, adb_serial, inspection, taps, stop_event,
                 )
+                last_page_proof = self._daily_quest_page_proof(inspection)
                 pending.remove(quest_task)
                 visited.append(quest_task["key"])
                 record_execution_log(
                     instance_id, routine_label, "SUCCESS",
-                    f"Visited Daily Quest Go target: {quest_task['label']}."
+                    f"Visited Daily Quest Go target: {quest_task['label']} "
+                    f"(destination scene={go_scene})."
                     + (f" Claimed {claimed_shop} free/token shop item(s)." if quest_task.get("shop") else "")
                     + (f" Alliance Tech donations verified: {alliance_tech_donations}."
                        if quest_task.get("key") == "donate_alliance_tech" else ""),
@@ -4907,6 +5155,7 @@ class DirectADBExecutor:
                         instance_id, adb_path, adb_serial, inspection,
                         taps, claimed_milestones, stop_event,
                     )
+                    last_page_proof = self._daily_quest_page_proof(inspection)
                 break
             if found_on_page:
                 # Process all visible targets before scrolling, preserving the
@@ -4916,51 +5165,90 @@ class DirectADBExecutor:
                 instance_id, adb_path, adb_serial, inspection,
                 taps, claimed_milestones, stop_event,
             )
+            last_page_proof = self._daily_quest_page_proof(inspection)
             scrolled = self._safe_swipe_page(
                 instance_id, routine_label, adb_path, adb_serial,
                 inspection, stop_event,
             )
             if scrolled is None:
+                scroll_exhausted = True
                 break
             inspection = scrolled
+        else:
+            scroll_exhausted = True
 
         for quest_task in pending:
             skipped.append(quest_task["key"])
+        outcome_evidence = (
+            [f"visited:{key}" for key in visited]
+            + [f"milestone:{points}" for points in claimed_milestones]
+            + ([f"shop_items:{shop_items_claimed}"] if shop_items_claimed else [])
+            + ([f"alliance_tech_donations:{alliance_tech_donations}"]
+               if alliance_tech_donations else [])
+            + (["alliance_tech_already_done"]
+               if alliance_tech_already_done else []))
+        # Verified already-done needs completed evidence on the proven
+        # page after the list was exhausted -- not merely "nothing was
+        # found", which is exactly how the overlay no-op passed.
+        already_done = bool(
+            not outcome_evidence and scroll_exhausted
+            and last_page_proof.get("completed_evidence"))
+        if already_done:
+            outcome_evidence = ["completed_page_verified"]
         # Exit the quest menu cleanly: leaving the bot in a submenu makes
         # the next routine's preflight traceback (and fail) instead of run.
-        # Nothing-to-claim (dailies done manually) is a verified no-op.
-        returned_to_nest = _is_nest_hud_scene(_inspection_scene(inspection))
-        if not returned_to_nest:
+        # Strict nest return: the left drawer is not the nest HUD.
+        returned_to_nest = _inspection_scene(inspection) == "nest_overview"
+        for _exit_attempt in range(3):
+            if returned_to_nest:
+                break
             try:
-                inspection = self._return_via_ocr(
-                    instance_id, routine_label, adb_path, adb_serial,
-                    inspection, taps, stop_event,
-                )
-                returned_to_nest = _is_nest_hud_scene(
-                    _inspection_scene(inspection))
+                if _inspection_scene(inspection) in (
+                        self._DAILY_QUEST_BLOCKED_SCENES):
+                    inspection = self._clear_daily_quest_blocker(
+                        instance_id, adb_path, adb_serial, inspection,
+                        taps, stop_event)
+                else:
+                    inspection = self._return_via_ocr(
+                        instance_id, routine_label, adb_path, adb_serial,
+                        inspection, taps, stop_event,
+                    )
             except RuntimeError:
-                returned_to_nest = False
-        already_done = not visited and not claimed_milestones and not shop_items_claimed
+                break
+            returned_to_nest = _inspection_scene(inspection) == "nest_overview"
+        if not outcome_evidence:
+            raise RuntimeError(
+                "[daily_quest_outcome_unverified] Daily Quest destination "
+                "was proven but no outcome was: no Go target visited, no "
+                "milestone/shop claim, and no completed-page evidence "
+                f"after scrolling (skipped={skipped}; destination "
+                f"evidences={destination_proof['evidences']}; observed "
+                f"{self._daily_quest_observed(inspection)}). "
+                "This is not counted as already done.")
         record_execution_log(
             instance_id, routine_label, "SUCCESS",
             f"Daily Quest pass finished: {len(visited)} Go target(s), "
             f"{len(claimed_milestones)} milestone chest(s), "
             f"{shop_items_claimed} free/token shop item(s), "
             f"{len(skipped)} enabled task(s) not visible or not safely actionable."
-            + (" Already done / nothing claimable; verified no-op."
+            + (" Already done; completed page verified."
                if already_done else "")
             + f" Returned to nest HUD: {returned_to_nest}.",
         )
         return {
             "executor": "windows_adb_daily_quest",
-            # Success requires the verified nest return; a stranded
-            # quest menu is reported, not counted as a clean pass.
-            "verified": bool(returned_to_nest),
-            "success": bool(returned_to_nest),
+            # Success requires destination proof, outcome evidence, and
+            # the strict nest return; a stranded quest menu or drawer is
+            # reported, not counted as a clean pass.
+            "verified": bool(returned_to_nest and destination_proof["proven"]),
+            "success": bool(returned_to_nest and destination_proof["proven"]),
             "reason": (None if returned_to_nest else
                        "daily_quest_return_to_nest_unverified"),
             "already_done": already_done,
             "returned_to_nest": returned_to_nest,
+            "destination_proof": destination_proof,
+            "go_destinations": go_destinations,
+            "outcome_evidence": outcome_evidence,
             "visited_tasks": visited,
             "skipped_tasks": skipped,
             "milestones_claimed": claimed_milestones,
@@ -8680,6 +8968,123 @@ class DirectADBExecutor:
             "scanned_at": scanned_at, "returned_to_nest": True, "diamond_spend": 0,
         }
 
+    def _execute_switch_characters(
+        self, instance_id: str, adb_path: str, adb_serial: str,
+        options: dict, stop_event: threading.Event | None = None,
+    ) -> dict:
+        """Switch Characters routine: identity proof or named failure.
+
+        Uses the existing CharacterSwitcher (Manage Char. roster, exact
+        (State, Character Name) card, scroll/misclick guard, dialog name
+        verification, active-check double verification).  Success
+        requires a proven *different* character active afterwards:
+        already-active and same-identity results are named failures,
+        never no-op successes.  The emulator is never closed or
+        relaunched; every failure path leaves it running on the HUD.
+        """
+        if stop_event is not None and stop_event.is_set():
+            return {"success": False, "executor": "character_switcher",
+                    "reason": "Stopped by operator."}
+        options = dict(options or {})
+        target_state = str(options.get("target_game_state") or "").strip()
+        target_name = str(options.get("target_character_name") or "").strip()
+        if bool(target_state) != bool(target_name):
+            raise RuntimeError(
+                "[switch_characters_target_incomplete] Switch Characters "
+                "target needs both State and Character Name, or neither "
+                "(next different character). No tap was issued.")
+        factory = getattr(self, "_switcher_factory", None)
+        if factory is not None:
+            switcher = factory()
+        else:
+            from .character_switcher import CharacterSwitcher
+            switcher = CharacterSwitcher()
+        identity_before = None
+        if not target_state:
+            # Next different character: prove the roster and the active
+            # identity first, then switch to the next card in roster
+            # order (wrapping).  One character, or no proven active
+            # check, is a named failure with no card tap.
+            roster = switcher.scan_all(instance_id, adb_path, str(adb_serial))
+            cards = [
+                card for card in roster
+                if str(card.get("game_state") or "").strip()
+                and str(card.get("character_name") or "").strip()]
+            active = [card for card in cards if card.get("is_active")]
+            if len(active) != 1:
+                raise RuntimeError(
+                    "[switch_characters_identity_unproven] Switch "
+                    "Characters could not prove exactly one active "
+                    f"character from the roster (found {len(active)}); "
+                    "no card was tapped and the emulator was not closed.")
+            identity_before = [str(active[0]["game_state"]).strip(),
+                               str(active[0]["character_name"]).strip()]
+            different = [
+                card for card in cards
+                if [str(card["game_state"]).strip(),
+                    str(card["character_name"]).strip()] != identity_before]
+            if not different:
+                raise RuntimeError(
+                    "[switch_characters_no_different_character] Switch "
+                    "Characters found only the active character "
+                    f"{identity_before[1]} ({identity_before[0]}) on the "
+                    "roster; there is no different character to switch "
+                    "to. No card was tapped and the emulator was not closed.")
+            ordered = sorted(
+                cards, key=lambda card: int(card.get("sort_order") or 0))
+            active_index = ordered.index(active[0])
+            for offset in range(1, len(ordered) + 1):
+                candidate = ordered[(active_index + offset) % len(ordered)]
+                identity = [str(candidate["game_state"]).strip(),
+                            str(candidate["character_name"]).strip()]
+                if identity != identity_before:
+                    target_state, target_name = identity
+                    break
+        if stop_event is not None and stop_event.is_set():
+            return {"success": False, "executor": "character_switcher",
+                    "reason": "Stopped by operator before character switch."}
+        result = switcher.switch_to(
+            instance_id, adb_path, str(adb_serial), target_state, target_name)
+        proof = dict(result.get("proof") or {})
+        identity_before = (
+            [str(value) for value in proof["identity_before"]]
+            if proof.get("identity_before") else identity_before)
+        identity_after = (
+            [str(value) for value in proof["identity_after"]]
+            if proof.get("identity_after")
+            else [str(result.get("game_state") or target_state),
+                  str(result.get("character_name") or target_name)])
+        if result.get("already_active") or not result.get("switched"):
+            raise RuntimeError(
+                "[switch_characters_target_already_active] Switch "
+                f"Characters target {target_name} ({target_state}) is "
+                "already the active character; refusing to count a "
+                "same-character no-op as success. The emulator was not "
+                "closed or relaunched.")
+        if (not result.get("verified") or not identity_before
+                or identity_before == identity_after
+                or identity_after != [target_state, target_name]):
+            raise RuntimeError(
+                "[switch_characters_identity_unproven] Switch Characters "
+                "did not prove a different active character afterwards "
+                f"(before={identity_before}, after={identity_after}, "
+                f"target={[target_state, target_name]}). This is not "
+                "counted as success; the emulator was not closed.")
+        record_execution_log(
+            instance_id, "Switch Characters", "SUCCESS",
+            f"Switched character {identity_before[1]} ({identity_before[0]})"
+            f" -> {identity_after[1]} ({identity_after[0]}); active-check "
+            "and nest HUD verified, emulator left running.")
+        return {
+            "success": True, "executor": "character_switcher",
+            "verified": True, "switched": True, "already_active": False,
+            "identity_before": identity_before,
+            "identity_after": identity_after,
+            "game_state": target_state, "character_name": target_name,
+            "proof": proof, "returned_to_nest": True, "diamond_spend": 0,
+            "emulator_closed": False,
+        }
+
     def _execute_ooda_goal(self, instance_id, routine_key, adb_path, adb_serial, stop_event=None):
         """Run a declarative reward/menu goal through bounded OODA cycles."""
         from .agent_loop import goal_for, run_ooda
@@ -9074,7 +9479,8 @@ class DirectADBExecutor:
         recorded_result = self._execute_saved_visual_recording(
             task, instance, adb_path, adb_serial, stop_event,
         )
-        if recorded_result is not None and routine_key != "scan_characters":
+        if recorded_result is not None and routine_key not in {
+                "scan_characters", "switch_characters"}:
             record_execution_log(instance_id, CATALOG[routine_key][0],
                 "SUCCESS" if recorded_result.get("success") else "WARN",
                 "Saved visual recording: " + str(recorded_result.get("reason") or
@@ -9086,6 +9492,11 @@ class DirectADBExecutor:
             return recorded_result
         if routine_key == "scan_characters":
             return self._execute_scan_characters(instance_id, adb_path, adb_serial, stop_event)
+        if routine_key == "switch_characters":
+            # Dedicated CharacterSwitcher path: no saved-recording replay,
+            # no talent/gear prep, never close/relaunch the emulator.
+            return self._execute_switch_characters(
+                instance_id, adb_path, adb_serial, options, stop_event)
         if routine_key == "deep_tally_scan":
             return self._execute_deep_tally_scan(instance_id, adb_path, adb_serial, stop_event)
         if routine_key in {"base_rewards", "quest_rewards", "rank_rewards", "alliance_tasks"}:

@@ -175,6 +175,27 @@ _FAILURE_CODE_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("slot_resumed", (r"slot auto-resumed", r"slot_resumed")),
     ("scheduler_item_isolated", (r"scheduler item (?:failed and was )?isolated",
                                  r"scheduler_item_isolated")),
+    # Daily Quest overlay/destination codes (Beard of Oz run 2026-12-25:
+    # monetization overlay / left drawer, no destination, no action, yet
+    # a clean pass).  Bracketed codes win over generic safety/ocr codes.
+    ("daily_quest_overlay_blocked", (r"daily_quest_overlay_blocked",)),
+    ("daily_quest_destination_unverified",
+     (r"daily_quest_destination_unverified",)),
+    ("daily_quest_go_destination_unverified",
+     (r"daily_quest_go_destination_unverified",)),
+    ("daily_quest_entry_not_found", (r"daily_quest_entry_not_found",)),
+    ("daily_quest_outcome_unverified",
+     (r"daily_quest_outcome_unverified",)),
+    # Switch Characters routine codes: identity proof or named failure,
+    # never a same-character no-op success.
+    ("switch_characters_no_different_character",
+     (r"switch_characters_no_different_character",)),
+    ("switch_characters_target_already_active",
+     (r"switch_characters_target_already_active",)),
+    ("switch_characters_identity_unproven",
+     (r"switch_characters_identity_unproven",)),
+    ("switch_characters_target_incomplete",
+     (r"switch_characters_target_incomplete",)),
     ("popup_blocked", (r"popup interrupter parked", r"popup.*parked",
                        r"no exact safe dismissal control")),
     # Alliance Tech donation codes (Daily Quest Go landed on the Alliance
