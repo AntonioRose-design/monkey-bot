@@ -1025,7 +1025,7 @@ body.simple-mode .routine-card{padding:10px 12px}
   <header class="whats-new-head"><div><small>MONKEYBOT DESKTOP • SECURE OUTBOUND CONNECTION</small><h2 id="remoteRelayTitle">Remote Relay Control Panel</h2><p>Optional: reach this desktop from elsewhere. Most people never need this. Secrets are never shown back in the browser.</p></div><button type="button" class="ghost" id="closeRemoteRelay" aria-label="Close Remote Relay">✕</button></header>
   <div class="remote-relay-body">
   <div id="remoteRelayChecklist" aria-live="polite" style="margin:0 0 12px"><p class="small">Checking setup…</p></div>
-  <p class="small" id="remoteRelayIntro" style="margin:0 0 12px">No hosted relay exists yet, so Connect needs one thing from you: the address of a relay you deployed. Everything else — host identity, tokens, passcode — is generated for you. MonkeyBot works fully without remote access.</p>
+  <p class="small" id="remoteRelayIntro" style="margin:0 0 12px">The hosted relay is deployed. Connect uses the prefilled relay address — host identity, tokens, and passcode are generated and saved for you. MonkeyBot works fully without remote access.</p>
   <div id="remoteRelayGenerateRow" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px">
    <button type="button" class="primary" id="generateRemoteSetup">Generate my setup</button>
    <span class="small">One click creates every credential and a copy-paste block for your relay.</span>
@@ -1038,7 +1038,7 @@ body.simple-mode .routine-card{padding:10px 12px}
     <span class="small" id="remoteRelayPasscodeOnce"></span>
    </div>
   </div>
-  <label class="small" style="display:block;margin-bottom:12px">Relay address (the one manual input · HTTPS/WSS)<input id="remoteRelayUrl" type="url" placeholder="https://relay.example.com" style="width:100%;margin-top:5px"></label>
+  <label class="small" style="display:block;margin-bottom:12px">Relay address (hosted relay prefilled · HTTPS/WSS)<input id="remoteRelayUrl" type="url" placeholder="https://monkeybot-remote-relay.ant-legion-universe.workers.dev" style="width:100%;margin-top:5px"></label>
   <details id="remoteRelayAdvanced"><summary class="small" style="cursor:pointer;margin-bottom:10px">Advanced — identity &amp; operator sign-in (auto-generated; leave blank to reuse saved)</summary>
   <div class="remote-relay-grid">
    <label class="small">Host ID<input id="remoteRelayHostId" type="text" maxlength="64" placeholder="Auto-generated" style="width:100%;margin-top:5px"></label>
@@ -3298,7 +3298,7 @@ async function openRemoteRelayPanel(){
  try{
   const config=await api('/api/remote/config');
   remoteRelayConfig=config;
-  byId('remoteRelayUrl').value=config.relay_url||'';
+  byId('remoteRelayUrl').value=config.relay_url||'https://monkeybot-remote-relay.ant-legion-universe.workers.dev';
   byId('remoteRelayHostId').value=config.host_id||'';
   byId('remoteRelayHostId').placeholder=config.suggested_host_id?('Auto-generated · '+config.suggested_host_id):'Auto-generated';
   byId('remoteRelayHostToken').value='';byId('remoteRelayHostToken').type='password';byId('remoteRelayOperatorLogin').value='';byId('remoteRelayPasscode').value='';
@@ -3336,7 +3336,7 @@ function renderRemoteRelayChecklist(config,status){
  ];
  const done=steps.filter(s=>s[1]).length;
  byId('remoteRelayChecklist').innerHTML='<p class="small"><b>'+(done===steps.length?'Remote Relay is ready.':'Remote Relay setup: '+done+' of '+steps.length+' steps done.')+'</b>'+(done<steps.length?' Finish the steps below only if you want remote access — MonkeyBot works fully without it.':'')+'</p><ul class="small" style="margin:8px 0 0;padding-left:18px">'+steps.map(s=>'<li>'+(s[1]?'✓ ':'○ ')+s[0]+'</li>').join('')+'</ul>';
- const adv=byId('remoteRelayAdvanced');if(adv&&config&&config.provisioned&&!config.enrolled)adv.open=true;
+ const adv=byId('remoteRelayAdvanced');if(adv&&config&&config.provisioned&&!config.enrolled&&!(status&&status.agent_connected))adv.open=true;
 }
 function closeRemoteRelayPanel(){
  byId('remoteRelayModal').classList.add('hidden');byId('remoteRelayModal').setAttribute('aria-hidden','true');
