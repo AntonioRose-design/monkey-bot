@@ -1031,6 +1031,39 @@ def _run_native_manager_window(url: str = DEFAULT_MANAGER_URL, icon_variant: str
     return app.exec()
 
 
+def _refresh_desktop_icons_and_shortcuts() -> None:
+    """Regenerate approved icons + repair all three desktop shortcuts.
+
+    MultiPlayer previously never regenerated icons or repaired its
+    shortcut, so launching it alone left the old cartoon icon in place
+    (Antonio, 2026-12-24). Best-effort background work: never blocks
+    or breaks the MultiPlayer window.
+    """
+    if os.name != "nt":
+        return
+    root = Path(__file__).resolve().parents[1]
+    try:
+        from app.desktop_icon import ensure_desktop_icons
+        ensure_desktop_icons(root)
+    except Exception:
+        return
+    pythonw = root / ".venv" / "Scripts" / "pythonw.exe"
+    script = root / "scripts" / "create_desktop_shortcut.ps1"
+    if not pythonw.is_file() or not script.is_file():
+        return
+    try:
+        run_hidden(
+            ["powershell.exe", "-NoProfile", "-NonInteractive",
+             "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden",
+             "-File", str(script), "-PythonwPath", str(pythonw)],
+            cwd=str(root), capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=30, check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except Exception:
+        return
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="Monkey MultiPlayer")
     parser.add_argument("--instance-id", help="Open a specific Ant Legion nest in the portrait player.")
@@ -1051,6 +1084,10 @@ def main(argv=None) -> int:
         root.mainloop()
         return 0
 
+    threading.Thread(
+        target=_refresh_desktop_icons_and_shortcuts,
+        name="multiplayer-desktop-icons", daemon=True,
+    ).start()
     owned_server = _ensure_local_api()
     try:
         return _run_native_manager_window(args.url, args.icon)

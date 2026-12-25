@@ -441,7 +441,7 @@ class BetaAuthTests(unittest.TestCase):
                 self.assertEqual(verify_session_token(token)["provider"], "discord")
 
     def test_packaged_login_hero_is_served_from_the_static_asset_alias(self):
-        response = self.client.get("/static/login-hero.png?v=99")
+        response = self.client.get("/static/login-hero.png?v=100")
         self.assertEqual(response.status_code, 200, response.text)
         self.assertIn("image/png", response.headers.get("content-type", ""))
         self.assertEqual(response.content[:8], b"\x89PNG\r\n\x1a\n")

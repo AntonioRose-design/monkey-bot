@@ -159,5 +159,8 @@ class ShortcutRepairTests(unittest.TestCase):
     def test_universe_launcher_repairs_shortcuts_to_own_checkout(self):
         source = (ROOT / "app/universe_desktop_launcher.py").read_text(encoding="utf-8")
         self.assertIn("_repair_desktop_shortcuts", source)
-        self.assertIn("app.universe_desktop_launcher", source)
-        self.assertIn("WorkingDirectory", source)
+        self.assertIn("ensure_desktop_icons(ROOT)", source)
+        self.assertIn("create_desktop_shortcut.ps1", source)
+        script = (ROOT / "scripts/create_desktop_shortcut.ps1").read_text(encoding="utf-8")
+        self.assertIn("app.universe_desktop_launcher", script)
+        self.assertIn("WorkingDirectory", script)
