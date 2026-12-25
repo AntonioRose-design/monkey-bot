@@ -350,12 +350,24 @@ def _run_auto_setup_job(job_id: str, finalize: bool, api_token: str) -> None:
             finalize=finalize, progress_callback=report, api_token=api_token
         )
         completed = bool(result.get("success"))
+        stage_name = str(result.get("stage") or "complete")
+        _stage_next_steps = {
+            "android_base_ready": "Connect a local ADB source with Ant Legion (com.global.antgame) installed, then click 1-Click Auto-Setup again to transfer the game.",
+            "android_boot_not_verified": "Android did not pass ADB boot verification. Click 1-Click Auto-Setup again to retry the boot check; no installed marker was written.",
+            "game_not_verified": "Android booted but Ant Legion was not verified in the guest. Click 1-Click Auto-Setup again to retry the game install and launch check.",
+            "ready": "MonkeyEmu-01 is verified. Create or start your nest from Your instances.",
+        }
+        next_step = str(result.get("next_step") or _stage_next_steps.get(stage_name) or
+                        ("MonkeyEmu-01 is ready." if completed else
+                         "Click 1-Click Auto-Setup again to continue from stage '" + stage_name + "'."))
+        message = str(result.get("message") or
+                      ("Runtime verified. Host heartbeat enrollment result is available." if completed
+                       else next_step))
+        result = {**result, "message": message, "next_step": next_step}
         _set_auto_setup_job(
             job_id, state="completed" if completed else "needs_action",
-            stage=str(result.get("stage") or "complete"),
-            progress=100, message=str(result.get("message") or
-                ("Runtime verified. Host heartbeat enrollment result is available." if completed
-                 else "The current setup stage completed. Follow the next action shown below."))[:400],
+            stage=stage_name,
+            progress=100, message=message[:400], next_step=next_step[:400],
             result=result,
         )
     except (ValueError, FileNotFoundError, TimeoutError, RuntimeError) as exc:
