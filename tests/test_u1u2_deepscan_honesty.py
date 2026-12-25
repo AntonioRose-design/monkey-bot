@@ -75,6 +75,7 @@ class ScanAllOverlapTests(unittest.TestCase):
         self.assertIn("SCAN ALL PAGES", SCAN)
         self.assertIn("paddingBottom", SCAN)
         self.assertNotIn("z-index:9999", SCAN)
+        self.assertIn("z-index:900", SCAN)
 
 
 if __name__ == "__main__":
