@@ -11,22 +11,23 @@ from app import desktop_launcher as windows
 
 
 class LinuxDesktopReadinessTests(unittest.TestCase):
-    def test_linux_launcher_checks_for_update_without_pulling(self):
+    def test_linux_launcher_auto_pulls_clean_fast_forward_by_default(self):
         from app.update_check import UpdateStatus
 
         available = UpdateStatus(
             state="update_available", current_commit="abc123", behind=1, source="main")
-        with patch("app.update_check.check_for_update", return_value=available) as check:
+        applied = UpdateStatus(state="applied", current_commit="def456")
+        with patch("app.auto_update.check_for_update", return_value=available), \
+                patch("app.auto_update.apply_update", return_value=applied) as apply:
             commit, status = linux._auto_update_repository(Path("/tmp/monkeybot"))
-        self.assertEqual(commit, "abc123")
-        self.assertEqual(status, "Update Available")
-        check.assert_called_once_with(Path("/tmp/monkeybot"), timeout=5.0)
+        self.assertEqual(status, "Update Installed")
+        apply.assert_called_once_with(Path("/tmp/monkeybot"), confirmed=True)
 
     def test_linux_launcher_falls_back_to_cached_checkout_when_offline(self):
         from app.update_check import UpdateStatus
 
         offline = UpdateStatus(state="offline", current_commit="abc123")
-        with patch("app.update_check.check_for_update", return_value=offline):
+        with patch("app.auto_update.check_for_update", return_value=offline):
             commit, status = linux._auto_update_repository(Path("/tmp/monkeybot"))
         self.assertEqual(commit, "abc123")
         self.assertEqual(status, "Offline \u2022 Cached")
@@ -110,9 +111,10 @@ class LinuxDesktopReadinessTests(unittest.TestCase):
         self.assertIn("use app.linux_desktop_launcher on Linux", launcher)
         self.assertNotIn("from .linux_desktop_launcher import run_desktop", launcher)
         linux_launcher = (Path(__file__).resolve().parents[1] / "app" / "linux_desktop_launcher.py").read_text(encoding="utf-8")
-        # Startup checks only; applying an update is the prompted,
-        # fast-forward-only path in app/update_check.py.
-        self.assertIn("from .update_check import check_for_update", linux_launcher)
+        # Auto-update by default (2026-12-25) via the shared
+        # fast-forward-only path; dirty/diverged still block.
+        self.assertIn("from .auto_update import", linux_launcher)
+        self.assertIn("run_auto_update", linux_launcher)
         self.assertNotIn('"pull"', linux_launcher)
 
     def test_local_api_cors_allows_loopback_aliases_and_supported_hosted_origins(self):
@@ -158,8 +160,8 @@ class LinuxDesktopReadinessTests(unittest.TestCase):
         self.assertNotIn('import webview', launcher.lower())
         self.assertNotIn('xdg-open', launcher)
         self.assertNotIn('file://', launcher)
-        self.assertIn('_launch_qt_window(BASE_URL)', launcher)
-        self.assertLess(launcher.index('_wait_for_api(timeout=STARTUP_TIMEOUT_SECONDS, server=server)'), launcher.index('_launch_qt_window(BASE_URL)'))
+        self.assertIn('_launch_qt_window(f"{BASE_URL}/?v={commit}")', launcher)
+        self.assertLess(launcher.index('_wait_for_api(timeout=STARTUP_TIMEOUT_SECONDS, server=server)'), launcher.index('_launch_qt_window(f"{BASE_URL}/?v={commit}")'))
         script = (Path(__file__).resolve().parents[1] / "scripts" / "launch_monkeybot_linux.sh").read_text(encoding="utf-8")
         self.assertIn("-m app.linux_desktop_launcher", script)
 

@@ -6,7 +6,7 @@
    A hard reload (F5 / Ctrl+R / Refresh, see hard-reload.js) navigates with
    ?_mb_reload=<stamp>: that request and any reload/no-cache request bypass
    the shell cache entirely and go to the network. */
-const CACHE_NAME = 'monkeybot-shell-v3';
+const CACHE_NAME = 'monkeybot-shell-v4';
 const CACHE_PREFIX = 'monkeybot-shell-';
 const APP_SHELL = ['/', '/manifest.webmanifest', '/static/mobile.css', '/static/t-hero.css', '/static/pwa.js', '/static/hard-reload.js', '/static/monkeybot-icon.svg'];
 self.addEventListener('install', event => {
