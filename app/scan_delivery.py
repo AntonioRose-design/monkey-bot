@@ -58,9 +58,12 @@ def save_bundle(bundle: dict[str, Any]) -> Path:
     directory.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%d-%H%M%S")
     path = directory / f"scan-monkeybot-multiplayer-{stamp}.json"
-    payload = json.dumps(bundle, indent=2)
-    path.write_text(payload, encoding="utf-8")
-    if not path.is_file() or path.stat().st_size != len(payload.encode("utf-8")):
+    # write_bytes, not write_text: Windows text mode translates LF to CRLF,
+    # which made the landed size differ and falsely failed verification
+    # live on Beard's PC (2026-12-25) even though the bundle had saved.
+    payload = json.dumps(bundle, indent=2).encode("utf-8")
+    path.write_bytes(payload)
+    if not path.is_file() or path.stat().st_size != len(payload):
         raise OSError(f"scan bundle did not land at {path}")
     return path
 
