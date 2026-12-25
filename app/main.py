@@ -50,6 +50,7 @@ from .character_switcher import CharacterSwitcher, character_key
 from .commander_intent import router as commander_intent_router
 from .event_intelligence import router as event_intelligence_router
 from .fleet_command import router as fleet_command_router
+from .scan_delivery import router as scan_delivery_router
 from .remote_gateway import (
     router as remote_gateway_router, configured_remote_agent, set_active_remote_agent, stop_configured_agent,
 )
@@ -389,6 +390,7 @@ app.include_router(beta_auth_router)
 app.include_router(commander_intent_router)
 app.include_router(event_intelligence_router)
 app.include_router(fleet_command_router)
+app.include_router(scan_delivery_router)
 app.include_router(remote_gateway_router)
 app.include_router(universe_vpn_router)
 for _optional_router in (

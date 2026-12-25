@@ -1,8 +1,11 @@
 /* Scan all pages (Beard 2026-12-25): one press crawls MonkeyBot +
-   MultiPlayer desktop pages, one bundle, progress shown. Report is
-   auto-sent to the AccountMaster scan endpoint when a Supabase admin
-   session is present in this browser; otherwise the bundle downloads
-   as an honest fallback (never a fake "sent"). Secrets scrubbed. */
+   MultiPlayer desktop pages, one bundle, progress shown. Delivery goes
+   through the local MonkeyBot backend (/api/scan-report): it saves the
+   bundle into Downloads, verifies the file landed, and forwards it to
+   AccountMaster with this PC's enrolled relay host credential, which
+   AccountMaster verifies server-side before posting to Discord. The
+   desktop webview has no admin session and ignores blob downloads, so
+   client-side delivery is deleted, not layered over. Secrets scrubbed. */
 (function () {
   'use strict';
   var ROUTES = [
@@ -23,7 +26,7 @@
     return v;
   }
   function metrics(doc, win) {
-    var overlaps = [], clipped = [], images = [];
+    var overlaps = [], clipped = [], images = [], overlapTotal = 0, clippedTotal = 0;
     var els = Array.prototype.slice.call(doc.querySelectorAll('button,a,input,select,[role="button"]'))
       .filter(function (e) { var r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; }).slice(0, 400);
     for (var i = 0; i < els.length; i++) for (var j = i + 1; j < els.length; j++) {
@@ -31,13 +34,15 @@
       var ox = Math.min(a.right, b.right) - Math.max(a.left, b.left);
       var oy = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
       if (ox > 4 && oy > 4 && !els[i].contains(els[j]) && !els[j].contains(els[i]))
-        overlaps.push({ a: els[i].tagName, b: els[j].tagName });
-      if (overlaps.length >= 20) break;
+        overlapTotal++;
+        if (overlaps.length < 20) overlaps.push({ a: els[i].tagName, b: els[j].tagName });
     }
     Array.prototype.forEach.call(doc.querySelectorAll('*'), function (e) {
-      if (clipped.length >= 20 || e.children.length) return;
-      if (e.scrollHeight > e.clientHeight + 4 && e.clientHeight > 0 && (e.textContent || '').trim())
-        clipped.push({ text: (e.textContent || '').trim().slice(0, 40) });
+      if (e.children.length) return;
+      if (e.scrollHeight > e.clientHeight + 4 && e.clientHeight > 0 && (e.textContent || '').trim()) {
+        clippedTotal++;
+        if (clipped.length < 20) clipped.push({ text: (e.textContent || '').trim().slice(0, 40) });
+      }
     });
     Array.prototype.forEach.call(doc.images || [], function (img) {
       var r = img.getBoundingClientRect();
@@ -49,7 +54,7 @@
       heading: ((doc.querySelector('h1,h2') || {}).textContent || '').trim().slice(0, 120),
       viewport: [win.innerWidth, win.innerHeight],
       hOverflow: Math.max(0, doc.documentElement.scrollWidth - win.innerWidth),
-      overlaps: overlaps, clipped: clipped, images: images,
+      overlaps: overlaps, overlapTotal: overlapTotal, clipped: clipped, clippedTotal: clippedTotal, images: images,
       iconCount: doc.querySelectorAll('svg,img').length,
       text: scrub((doc.body ? doc.body.innerText : '').slice(0, 4000)) };
   }
@@ -73,39 +78,33 @@
       document.body.appendChild(frame);
     });
   }
-  function supabaseToken() {
-    try {
-      for (var i = 0; i < localStorage.length; i++) {
-        var k = localStorage.key(i);
-        if (/^sb-.*-auth-token$/.test(k)) {
-          var v = JSON.parse(localStorage.getItem(k) || '{}');
-          return v.access_token || (v.currentSession && v.currentSession.access_token) || '';
-        }
-      }
-    } catch (e) { /* no session */ }
-    return '';
-  }
   async function deliver(bundle, status) {
-    var token = supabaseToken();
-    if (token) {
-      try {
-        var r = await fetch('https://accountmaster.pages.dev/api/scan-report', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token },
-          body: JSON.stringify(bundle)
-        });
-        if (r.ok) { status('Scan sent automatically. Muse gets the report.'); return 'auto-sent'; }
-        status('Auto-send not set up yet (one Cloudflare secret) — bundle downloaded as fallback.');
-      } catch (e) { status('Auto-send unreachable — bundle downloaded as fallback.'); }
-    } else {
-      status('No admin session here for auto-send — bundle downloaded. AccountMaster Scan all pages sends automatically once its secret is set.');
+    var r, result;
+    try {
+      r = await fetch('/api/scan-report', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(bundle)
+      });
+      result = await r.json().catch(function () { return {}; });
+    } catch (e) {
+      status('Scan delivery failed: local MonkeyBot backend unreachable (' + e.message + '). Nothing was saved or sent.');
+      return 'failed';
     }
-    var blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
-    var a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = 'scan-monkeybot-multiplayer-' + Date.now() + '.json';
-    a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); }, 4000);
-    return 'downloaded';
+    if (!r.ok || !result.savedFile) {
+      status('Scan delivery failed: ' + (result.detail || ('HTTP ' + r.status)) + '. Nothing was sent.');
+      return 'failed';
+    }
+    if (result.delivered && result.delivered.length) {
+      var pct = result.scores && typeof result.scores.overall === 'number'
+        ? ' Scan health ' + result.scores.overall + '%.' : '';
+      status('Scan sent to Discord (' + result.delivered.join(', ') + ').' + pct +
+        ' Bundle saved to Downloads as ' + result.savedFile + '.');
+      return 'auto-sent';
+    }
+    status('Bundle saved to Downloads as ' + result.savedFile +
+      ', but Discord delivery failed: ' + (result.error || 'unknown error') + '.');
+    return 'saved-not-sent';
   }
   function mount() {
     if (document.getElementById('scanAllPagesButton')) return;
@@ -128,8 +127,8 @@
         }
         var summary = { pages: pages.length, screenshots: 0, overlaps: 0, clipped: 0, blurryImages: 0, brokenImages: 0, hOverflowPages: 0 };
         pages.forEach(function (p) { var m = p.metrics || {};
-          summary.overlaps += (m.overlaps || []).length;
-          summary.clipped += (m.clipped || []).length;
+          summary.overlaps += m.overlapTotal != null ? m.overlapTotal : (m.overlaps || []).length;
+          summary.clipped += m.clippedTotal != null ? m.clippedTotal : (m.clipped || []).length;
           summary.hOverflowPages += m.hOverflow > 0 ? 1 : 0;
           (m.images || []).forEach(function (im) { summary.blurryImages += im.blurry ? 1 : 0; summary.brokenImages += im.broken ? 1 : 0; });
         });
