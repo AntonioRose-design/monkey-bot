@@ -145,7 +145,7 @@ details.sources-panel summary::-webkit-details-marker{display:none}
   <a href="https://accountmaster.pages.dev/" target="_blank" rel="noopener noreferrer"><i class="orbit-dot"></i>3 · AccountMaster</a>
   <a href="https://accountmaster.pages.dev/ant-meta/index.html" target="_blank" rel="noopener noreferrer"><i class="orbit-dot"></i>4 · Ant META</a>
  </div>
- <div class="universe-status-pills"><span>50 runnable routines · 49 Matrix profiles + Deep Tally</span><span>Eco Mode · 15 FPS</span></div>
+ <div class="universe-status-pills"><span>51 runnable routines · 50 Matrix profiles + Deep Tally</span><span>Eco Mode · 15 FPS</span></div>
 </nav>
 <nav class="runtime-control-strip" aria-label="Ghost Runtime, relay and recovery">
  <span class="runtime-kicker">Ghost Runtime / Fleet Services</span>
@@ -427,6 +427,34 @@ details.sources-panel summary::-webkit-details-marker{display:none}
   return html;
  }
  /* MP-RENDER-END */
+ function canonicalHost(rows,qemuIds){
+  // Canonical fleet: LDPlayer + managed only. External Nox/generic ADB
+  // phantoms/aliases ([Nox]nox, [Nox]Nox_1, SM G973N, V2218A) excluded
+  // unless explicitly linked; duplicate-running aliases collapse to one.
+  const kept=[],byKey={};
+  for(const item of (Array.isArray(rows)?rows:[])){
+   const engine=String(item.emulator_engine||item.provider||'').toLowerCase().replace(/\s*\(retired\)$/,'');
+   if(qemuIds&&qemuIds.has(String(item.id)))continue;
+   if(engine==='monkeyemu'||String(item.provider||'').toLowerCase().includes('(retired)'))continue;
+   const canonicalEngine=['ldplayer','bluestacks','memu','waydroid','genymotion','avd'].includes(engine);
+   if(!canonicalEngine&&!item.explicitly_linked&&item.discovery_key)continue;
+   const keys=[];
+   if(item.discovery_key)keys.push('d|'+String(item.discovery_key).toLowerCase());
+   const consolePath=String(item.ldconsole_path||item.launcher_path||'').toLowerCase();
+   if(engine&&item.emulator_index!=null&&consolePath)keys.push('s|'+engine+'|'+consolePath+'|'+item.emulator_index);
+   if(engine&&item.emulator_index!=null&&item.name)keys.push('n|'+engine+'|'+item.emulator_index+'|'+String(item.name).trim().toLowerCase());
+   const ep=String(item.endpoint||'').toLowerCase();let port=Number(item.adb_port)||0;
+   const emu=ep.match(/^emulator-(\d+)$/);if(emu)port=Number(emu[1])+1;
+   if(ep&&port)keys.push('t|'+port);
+   else if(port&&engine&&!item.discovery_key&&!(consolePath&&item.emulator_index!=null))keys.push('p|'+engine+'|'+port);
+   const score=(mpIsRunning(item,'external')?2:0)+(item.bot_enabled?1:0);
+   const existing=keys.map(k=>byKey[k]).find(Boolean);
+   if(!existing){const entry={item,score};keys.forEach(k=>byKey[k]=entry);kept.push(item);continue}
+   if(score>existing.score){kept[kept.indexOf(existing.item)]=item;existing.item=item;existing.score=score}
+   keys.forEach(k=>byKey[k]=existing);
+  }
+  return kept;
+ }
  function renderHostSources(){
   const rows=hostInstances||[];
   $('sourceCount').textContent=rows.length+' SOURCE'+(rows.length===1?'':'S');
@@ -489,7 +517,7 @@ details.sources-panel summary::-webkit-details-marker{display:none}
    if(instancesError&&hostRows===null)throw instancesError;
    instances=data.instances||[];groups=data.groups||groups;
    const qemuIds=new Set(instances.map(item=>String(item.id)));
-   hostInstances=(Array.isArray(hostRows)?hostRows:hostInstances).filter(item=>!qemuIds.has(String(item.id))&&!String(item.provider||'').toLowerCase().includes('(retired)')&&String(item.provider||item.emulator_engine||'').toLowerCase()!=='monkeyemu');
+   hostInstances=canonicalHost(Array.isArray(hostRows)?hostRows:hostInstances,qemuIds);
    const updater=status.ant_legion_update_settings||{};
    if(document.activeElement!==$('autoManage'))$('autoManage').checked=localStorage.getItem('monkey-multiplayer-auto-manage-nests')==='true'||Boolean(updater.auto_update_enabled);
    $('dot').style.background=instancesError?'var(--gold)':'var(--cyan)';
@@ -505,7 +533,7 @@ details.sources-panel summary::-webkit-details-marker{display:none}
  async function discoverHost(){
   const result=await raw('api/instances/discover',{method:'POST',body:'{}',timeoutMs:45000});
   const rows=await raw('api/instances',{timeoutMs:10000});
-  hostInstances=Array.isArray(rows)?rows:[];
+  hostInstances=canonicalHost(rows,new Set(instances.map(item=>String(item.id))));
   renderHostSources();
   return {discovered:Number(result.discovered)||0,running:Number(result.running)||0,stopped:Number(result.stopped)||0};
  }

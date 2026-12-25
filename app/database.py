@@ -38,7 +38,8 @@ CREATE TABLE IF NOT EXISTS android_instances (
  last_seen_at TEXT, heartbeat_token_hash TEXT, runtime_seen_at TEXT,
  discovery_key TEXT, emulator_engine TEXT, emulator_index INTEGER,
  adb_port INTEGER, emulator_state TEXT, console_path TEXT, characters_scanned_at TEXT,
- bot_enabled INTEGER NOT NULL DEFAULT 0 CHECK(bot_enabled IN (0,1))
+ bot_enabled INTEGER NOT NULL DEFAULT 0 CHECK(bot_enabled IN (0,1)),
+ explicitly_linked INTEGER NOT NULL DEFAULT 0 CHECK(explicitly_linked IN (0,1))
 );
 CREATE TABLE IF NOT EXISTS instance_characters (
  id TEXT PRIMARY KEY,
@@ -379,6 +380,7 @@ def initialize_database(db_path: str | Path | None = None) -> None:
             ('adb_status', 'TEXT'),
             ('adb_message', 'TEXT'),
             ('bot_enabled', 'INTEGER NOT NULL DEFAULT 0'),
+            ('explicitly_linked', 'INTEGER NOT NULL DEFAULT 0'),
         ):
             if column not in columns:
                 connection.execute(f'ALTER TABLE android_instances ADD COLUMN {column} {sql_type}')
