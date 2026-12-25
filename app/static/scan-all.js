@@ -1,4 +1,4 @@
-/* Scan all pages (Antonio 2026-12-25): one press crawls MonkeyBot +
+/* Scan all pages (Beard 2026-12-25): one press crawls MonkeyBot +
    MultiPlayer desktop pages, one bundle, progress shown. Report is
    auto-sent to the AccountMaster scan endpoint when a Supabase admin
    session is present in this browser; otherwise the bundle downloads
