@@ -185,7 +185,7 @@ class TopPageStructureTests(unittest.TestCase):
                         self._pos("simpleModePanel"))
         self.assertLess(self._pos("simpleModePanel"), self._pos("deck"))
         panel = self.doc.details["telemetryPanel"]
-        self.assertTrue(panel["open"])  # preview KPI/donut visible
+        self.assertFalse(panel["open"])  # Antonio 2026-12-24: no % wall front door
         self.assertTrue(panel["summary"])  # expandable by the user
         # One-line proof/health summary is in the always-visible chip.
         self.assertIn("telemetrySummary", panel["children"])
@@ -211,11 +211,14 @@ class TopPageStructureTests(unittest.TestCase):
         self.assertIn("@media(max-width:640px){.tp-routine", self.html)
         self.assertIn("prefers-reduced-motion:reduce", self.html)
 
-    def test_pet_off_by_default_and_no_pet_dom_in_index(self):
-        self.assertIn("Companion Pet: Off", self.html)
+    def test_pet_removed_entirely_no_pet_dom_in_index(self):
+        # Antonio 2026-12-21: pet default-off incl. existing installs, or
+        # remove completely. It is removed: no toggle, no script, no DOM.
+        self.assertNotIn("Companion Pet", self.html)
+        self.assertNotIn("data-companion-toggle", self.html)
+        self.assertNotIn("companion.js", self.html)
         self.assertNotIn("universe-companion", self.html)
-        companion = COMPANION_JS.read_text(encoding="utf-8")
-        self.assertIn("DEFAULT OFF", companion)
+        self.assertFalse(COMPANION_JS.exists())
 
     def test_endpoints_preserved_exactly(self):
         js = PANEL_JS.read_text(encoding="utf-8")

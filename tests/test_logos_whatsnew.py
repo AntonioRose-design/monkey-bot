@@ -88,7 +88,7 @@ console.log(JSON.stringify(out));
             if entry.get("status") == "merged-not-live-proven"
         )
         self.assertGreater(merged, 0)
-        self.assertEqual(html.count("not live-proven yet"), merged)
+        self.assertEqual(html.count("not proven on a real setup yet"), merged)
         for entries in self.out["whatsNew"].values():
             for entry in entries:
                 if entry.get("pr") is not None:
@@ -122,9 +122,9 @@ class LogosWhatsNewWiringTests(unittest.TestCase):
                 1, page,
             )
 
-    def test_pet_off_and_shield_ungated_copy_untouched(self) -> None:
+    def test_pet_removed_and_shield_ungated_copy_untouched(self) -> None:
         html = (STATIC / "index.html").read_text(encoding="utf-8")
-        self.assertIn("Companion Pet: Off", html)
+        self.assertNotIn("Companion Pet", html)
         self.assertIn("Shield protection is never gated", html)
         module = MODULE.read_text(encoding="utf-8")
         self.assertNotIn("companion", module.lower())
@@ -134,7 +134,7 @@ class LogosWhatsNewWiringTests(unittest.TestCase):
         generator = (ROOT / "scripts" / "generate_universe_icons.py").read_text(
             encoding="utf-8")
         self.assertIn('APPROVED = OUT / "approved"', generator)
-        self.assertIn("approved_icon(name) or fallback()", generator)
+        self.assertIn("approved_icon(name) or embedded_approved_icon(name) or fallback()", generator)
         docs = (ROOT / "docs" / "LOGOS-WHATSNEW.md").read_text(encoding="utf-8")
         self.assertIn(r"assets\icons\approved\monkeybot.png", docs)
         self.assertIn("generate_universe_icons.py", docs)
