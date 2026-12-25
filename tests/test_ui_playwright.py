@@ -106,7 +106,7 @@ class MonkeyBotBrowserTests(unittest.TestCase):
         dialog = self.page.locator("#quickActionsModal")
         self.assertTrue(dialog.evaluate("(el) => el.classList.contains('is-open')"))
         self.assertTrue(dialog.get_by_role("button", name="Start All Farms").is_visible())
-        dialog.get_by_role("button", name="Switch Universe · AccountMaster").click()
+        dialog.get_by_role("button", name="Switch Universe · 3 · AccountMaster").click()
         opened = self.page.evaluate("window.__openedUniverseUrls")
         self.assertEqual(opened[-1], "https://accountmaster.pages.dev/")
 
