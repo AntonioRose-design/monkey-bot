@@ -13,7 +13,7 @@ ACTIONS = [
     "start-all-farms", "stop-all-farms", "open-multiplayer",
     "auto-setup-emulator", "scan-pc-emulators", "sync-ant-legion-apk",
     "open-whats-new", "switch-accountmaster", "switch-ant-meta",
-    "switch-monkeybot", "switch-monkey-emulator",
+    "switch-monkeybot", "switch-multiplayer",
 ]
 
 

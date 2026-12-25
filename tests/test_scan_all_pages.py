@@ -9,7 +9,7 @@ def test_both_desktop_pages_load_scan_all():
     for page in ("index.html", "multiplayer.html"):
         html = (ROOT / "app/static" / page).read_text(encoding="utf-8")
         assert html.count('/static/scan-all.js') == 1, page
-        assert "Scan all pages" in JS
+        assert "SCAN ALL PAGES" in JS
 
 
 def test_scan_crawls_both_universes_one_bundle():

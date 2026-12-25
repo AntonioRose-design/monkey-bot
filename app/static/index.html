@@ -245,7 +245,7 @@ main{padding:13px;max-width:2100px;margin:0 auto}
 .switch{display:flex;align-items:center;gap:7px;font-size:10px;color:#f1e4a0;font-weight:800;white-space:nowrap}
 .gallery-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;max-height:280px;overflow:auto}
 .gallery-item{border:1px solid #293344;border-radius:8px;overflow:hidden;background:#0a0e15;min-width:0}
-.gallery-item img{display:block;width:100%;height:95px;object-fit:cover;background:#020408}
+.gallery-item img{display:block;width:100%;height:95px;object-fit:contain;background:#020408}
 .gallery-item div{padding:6px}
 .gallery-item strong{display:block;font-size:9px;color:var(--gold);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .gallery-item small{display:block;font-size:8px;color:var(--muted)}
@@ -650,12 +650,12 @@ body.simple-mode .routine-card{padding:10px 12px}
 </header>
 <nav class="universe-orbitbar" aria-label="Four Universe navigation">
  <div class="universe-orbitnav">
-  <a href="https://accountmaster.pages.dev/" target="_blank" rel="noopener noreferrer"><i class="orbit-dot"></i>AccountMaster</a>
-  <a href="https://accountmaster.pages.dev/ant-meta/index.html" target="_blank" rel="noopener noreferrer"><i class="orbit-dot"></i>Ant META</a>
-  <a href="http://localhost:8000/" aria-current="page"><i class="orbit-dot"></i>MonkeyBot</a>
-  <a href="http://localhost:8000/?view=multiplayer"><i class="orbit-dot"></i>Monkey Emulator</a>
+  <a href="http://localhost:8000/" aria-current="page"><i class="orbit-dot"></i>1 · MonkeyBot</a>
+  <a href="http://localhost:8000/?view=multiplayer"><i class="orbit-dot"></i>2 · Monkey MultiPlayer</a>
+  <a href="https://accountmaster.pages.dev/" target="_blank" rel="noopener noreferrer"><i class="orbit-dot"></i>3 · AccountMaster</a>
+  <a href="https://accountmaster.pages.dev/ant-meta/index.html" target="_blank" rel="noopener noreferrer"><i class="orbit-dot"></i>4 · Ant META</a>
  </div>
- <div class="universe-status-pills"><span class="connected">Connected · localhost:8000</span><span>44+ Routines</span><span>36 Buildings</span><span id="visionPill">Vision</span></div>
+ <div class="universe-status-pills"><span id="orbitConnection">Local engine · checking…</span><span>50 routines in catalog</span><span id="visionPill">Vision</span></div>
 </nav>
 <div id="quickActionsModal" aria-hidden="true"><section class="quick-actions-panel" role="dialog" aria-modal="true" aria-label="Quick actions" data-testid="quick-actions-dialog">
  <div class="quick-actions-header"><span class="qa-mark" aria-hidden="true">●</span><div><small>Amber fleet engine</small><b>MonkeyBot Quick Actions</b><p>Grouped local commands · verified MonkeyBot session</p></div><button type="button" id="closeQuickActions" aria-label="Close Quick Actions">Close ×</button></div>
@@ -665,7 +665,7 @@ body.simple-mode .routine-card{padding:10px 12px}
   <button type="button" data-quick-action="start-all-farms"><span class="qa-icon" aria-hidden="true">▶</span><span class="qa-copy"><b>Start All Farms</b><small>Start eligible online managed farm queues</small></span></button>
   <button type="button" data-quick-action="stop-all-farms"><span class="qa-icon" aria-hidden="true">■</span><span class="qa-copy"><b>Stop All Farms</b><small>Cancel managed farm queues and revoke task leases</small></span></button>
   <button type="button" data-quick-action="open-multiplayer"><span class="qa-icon" aria-hidden="true">▦</span><span class="qa-copy"><b>Open Monkey MultiPlayer</b><small>Launch the native local multi-instance deck</small></span></button>
-  <button type="button" data-quick-action="auto-setup-emulator"><span class="qa-icon" aria-hidden="true">⬢</span><span class="qa-copy"><b>1-Click Auto-Setup Monkey Emulator</b><small>Run verified QEMU + Android + Ant Legion setup</small></span></button>
+  <button type="button" data-quick-action="auto-setup-emulator"><span class="qa-icon" aria-hidden="true">⬢</span><span class="qa-copy"><b>1-Click Auto-Setup Monkey MultiPlayer</b><small>Run verified QEMU + Android + Ant Legion setup</small></span></button>
   <button type="button" data-quick-action="scan-pc-emulators"><span class="qa-icon" aria-hidden="true">◎</span><span class="qa-copy"><b>Scan PC Emulators</b><small>Discover local LDPlayer, BlueStacks, MEmu and ADB hosts</small></span></button>
   <button type="button" data-quick-action="sync-ant-legion-apk"><span class="qa-icon" aria-hidden="true">⇅</span><span class="qa-copy"><b>Sync Ant Legion APK</b><small>Extract from an authorized local ADB source</small></span></button>
   
@@ -673,10 +673,10 @@ body.simple-mode .routine-card{padding:10px 12px}
  </div>
  <div class="quick-actions-section">Universe Portal</div>
  <div class="quick-actions-grid">
-  <button type="button" data-quick-action="switch-accountmaster"><span class="qa-icon" aria-hidden="true">⬡</span><span class="qa-copy"><b>Switch Universe · AccountMaster</b><small>Registry and intelligence workspace</small></span></button>
-  <button type="button" data-quick-action="switch-ant-meta"><span class="qa-icon" aria-hidden="true">♛</span><span class="qa-copy"><b>Switch Universe · Ant META</b><small>Learning, comics and arcade</small></span></button>
-  <button type="button" data-quick-action="switch-monkeybot"><span class="qa-icon" aria-hidden="true">●</span><span class="qa-copy"><b>Switch Universe · MonkeyBot</b><small>Local execution engine and <span class="vision-label">Vision</span></small></span></button>
-  <button type="button" data-quick-action="switch-monkey-emulator"><span class="qa-icon" aria-hidden="true">▣</span><span class="qa-copy"><b>Switch Universe · Monkey Emulator</b><small>QEMU guests and ADB runtime</small></span></button>
+  <button type="button" data-quick-action="switch-monkeybot"><span class="qa-icon" aria-hidden="true">●</span><span class="qa-copy"><b>Switch Universe · 1 · MonkeyBot</b><small>Local execution engine and <span class="vision-label">Vision</span></small></span></button>
+  <button type="button" data-quick-action="switch-multiplayer"><span class="qa-icon" aria-hidden="true">▣</span><span class="qa-copy"><b>Switch Universe · 2 · Monkey MultiPlayer</b><small>QEMU guests and ADB runtime</small></span></button>
+  <button type="button" data-quick-action="switch-accountmaster"><span class="qa-icon" aria-hidden="true">⬡</span><span class="qa-copy"><b>Switch Universe · 3 · AccountMaster</b><small>Registry and intelligence workspace</small></span></button>
+  <button type="button" data-quick-action="switch-ant-meta"><span class="qa-icon" aria-hidden="true">♛</span><span class="qa-copy"><b>Switch Universe · 4 · Ant META</b><small>Learning, comics and arcade</small></span></button>
  </div>
  <div id="quickActionsStatus" class="quick-actions-status" role="status">Ready. Quick Actions never starts or stops third-party emulator processes.</div>
  <div class="quick-actions-empty" id="quickActionsEmpty" hidden>No command matches that search. Try “farm”, “emulator” or a universe name.</div>
@@ -808,7 +808,7 @@ body.simple-mode .routine-card{padding:10px 12px}
      <div id="rotationSummary" class="rotation-summary">Rotation queue is idle. Select one or more LDPlayer instances above.</div>
      <div class="adb-quick-connect adb-connect-card"><label for="adbConnectEndpoint">Connect Android over Wi-Fi / TCP ADB</label><div class="adb-quick-row"><input id="adbConnectEndpoint" type="text" list="adbEndpointSuggestions" inputmode="url" autocomplete="off" spellcheck="false" placeholder="192.168.1.42:5555" aria-label="ADB device IP and port"><datalist id="adbEndpointSuggestions"><option value="emulator-5554"><option value="127.0.0.1:5555"></datalist><button type="button" class="primary" id="connectAdbDevice">+ Connect ADB Device</button></div><small>USB devices and connected TCP/IP devices are detected automatically. For Wi-Fi debugging, enter the device IP:port.</small></div>
 <details class="panel monkeyemu-drawer" id="monkeyEmulatorDrawer">
- <summary><span>🐒 Monkey Emulator <span class="tag goldtag">GHOST RUNTIME</span></span><span class="tag" id="monkeyEmuDiscovery">PREREQUISITES CHECK</span></summary>
+ <summary><span>🐒 Monkey MultiPlayer runtime <span class="tag goldtag">GHOST RUNTIME</span></span><span class="tag" id="monkeyEmuDiscovery">PREREQUISITES CHECK</span></summary>
  <div class="panel-body"><div class="monkeyemu-status-grid">
   <div><small>Runtime</small><strong id="monkeyEmuRuntime">Checking…</strong></div><div><small>QEMU / qemu-img</small><strong id="monkeyEmuQemu">—</strong></div>
   <div><small>ADB readiness</small><strong id="monkeyEmuAdb">—</strong></div><div><small>Android guest</small><strong id="monkeyEmuBoot">Not verified</strong></div><div><small>Ant Legion APK</small><strong id="monkeyEmuApkReady">Not verified</strong></div>
@@ -819,12 +819,12 @@ body.simple-mode .routine-card{padding:10px 12px}
  <div class="monkeyemu-actions monkeyemu-setup-actions">
    <button type="button" id="refreshMonkeyEmu">Refresh prerequisites</button>
    <button type="button" id="installMonkeyEmuQemu">1. Install QEMU (free)</button>
-   <p class="small qemu-help">QEMU is the free engine Monkey Emulator runs on. Tap Install and approve the Windows permission prompt if it appears — it can take a few minutes. Nothing here is ready until the cards above say Detected / Verified.</p>
+   <p class="small qemu-help">QEMU is the free engine Monkey MultiPlayer runs on. Tap Install and approve the Windows permission prompt if it appears — it can take a few minutes. Nothing here is ready until the cards above say Detected / Verified.</p>
    <button type="button" id="provisionMonkeyEmuBase">2. Import / Fetch Android Disk Image</button>
    <button type="button" id="installMonkeyEmuApk">3. Load Ant Legion APK/XAPK</button>
    <button type="button" id="extractLocalAntLegion">Extract From Local Emulator</button>
    <button type="button" id="checkAntLegionUpdate">Check / Update Now</button>
-   <button type="button" class="primary" id="launchMonkeyEmu">▶ Launch Monkey Emulator</button>
+   <button type="button" class="primary" id="launchMonkeyEmu">▶ Launch Monkey MultiPlayer</button>
   </div>
   <label class="monkeyemu-auto-toggle"><input type="checkbox" id="monkeyEmuAutoUpdate"> Auto-Update Game <small>Check every 15 minutes when enabled.</small></label>
   <details class="monkeyemu-advanced-options" id="monkeyEmuAdvancedOptions">
@@ -871,7 +871,7 @@ body.simple-mode .routine-card{padding:10px 12px}
 
   <section class="column center">
    <article class="panel">
-    <div class="panel-head"><div><span class="upper">02 • MonkeyBot Matrix</span><h2>Script Rules & Automation Profile</h2><p id="profileSubtitle">Select a running fleet slot and linked nest account.</p></div><div class="panel-tools"><span class="tag goldtag" id="routineCount">45 ROUTINES</span><button type="button" id="cloneSettingsSelected">Clone Settings to Selected Nests</button></div></div>
+    <div class="panel-head"><div><span class="upper">02 • MonkeyBot Matrix</span><h2>Script Rules & Automation Profile</h2><p id="profileSubtitle">Select a running fleet slot and linked nest account.</p></div><div class="panel-tools"><span class="tag goldtag" id="routineCount">50 ROUTINES IN CATALOG</span><button type="button" id="cloneSettingsSelected">Clone Settings to Selected Nests</button></div></div>
     <div class="panel-body">
      <div class="selected-bar"><strong id="selectedSlotLabel">No slot selected</strong><span class="tag" id="selectedSlotState">STANDBY</span></div>
      <div class="nest-row"><select id="nestSelect"><option value="">Select a nest account</option></select><button class="primary" id="linkNest">Link Nest</button></div>
@@ -1251,7 +1251,7 @@ async function runQuickAction(action){
   'start-all-farms':'Starting all eligible farm queues',
   'stop-all-farms':'Stopping all eligible farm queues',
   'open-multiplayer':'Opening Monkey MultiPlayer',
-  'auto-setup-emulator':'Starting Monkey Emulator Auto-Setup',
+  'auto-setup-emulator':'Starting Monkey MultiPlayer Auto-Setup',
   'scan-pc-emulators':'Scanning local PC emulators',
   'sync-ant-legion-apk':'Extracting the local Ant Legion APK'
  })[action]||'Running Quick Action';
@@ -1281,7 +1281,7 @@ async function runQuickAction(action){
   else if(action==='switch-accountmaster'){window.open('https://accountmaster.pages.dev/','_blank','noopener,noreferrer')}
   else if(action==='switch-ant-meta'){window.open('https://accountmaster.pages.dev/ant-meta/index.html','_blank','noopener,noreferrer')}
   else if(action==='switch-monkeybot'){window.open('http://localhost:8000/','_blank','noopener,noreferrer')}
-  else if(action==='switch-monkey-emulator'){window.open('http://localhost:8000/?view=multiplayer','_blank','noopener,noreferrer')}
+  else if(action==='switch-multiplayer'){window.open('http://localhost:8000/?view=multiplayer','_blank','noopener,noreferrer')}
   if(action.startsWith('switch-'))status.textContent='Opened the selected Universe destination.';
   else status.textContent=status.textContent||label+' completed.';
  }catch(error){status.textContent=error.message||label+' failed.';toast(status.textContent)}
@@ -1373,7 +1373,7 @@ function currentInstance(){return instances.find(function(item){return String(it
 function currentAssignment(){return assignments.find(function(item){return item.instance_id===selectedInstanceId})||null}
 function assignedAccount(){const assignment=currentAssignment();return assignment?accounts.find(function(item){return item.id===assignment.account_id})||null:null}
 function selectedNestKey(){const account=assignedAccount();return account?(account.account_reference||account.id):''}
-function setConnection(value){byId('connectionState').textContent=value;byId('connectionState').previousElementSibling.style.background=value==='LOCAL API ONLINE'?'#f5c542':'#fb923c'}
+function setConnection(value){byId('connectionState').textContent=value;const orbit=byId('orbitConnection');if(orbit){orbit.textContent=value==='LOCAL API ONLINE'?'Local engine · online':'Local engine · '+String(value).toLowerCase();orbit.classList.toggle('connected',value==='LOCAL API ONLINE')}byId('connectionState').previousElementSibling.style.background=value==='LOCAL API ONLINE'?'#f5c542':'#fb923c'}
 
 function showApp(){document.body.classList.remove('login-mode');byId('loginGate').classList.add('hidden');byId('appShell').classList.remove('hidden');setConnection('LOCAL API ONLINE')}
 function setAuthStatus(message,isError){byId('authStatus').textContent=message||'';byId('authStatus').classList.toggle('error',!!isError)}
@@ -1599,7 +1599,7 @@ async function refreshMonkeyEmulator(){
  }catch(error){
   byId('monkeyEmuDiscovery').textContent='STATUS UNAVAILABLE';
   runtime.textContent='Probe unavailable';
-  byId('monkeyEmuMessage').textContent=error.message||'Could not inspect Monkey Emulator prerequisites.';
+  byId('monkeyEmuMessage').textContent=error.message||'Could not inspect Monkey MultiPlayer prerequisites.';
  }
 }
 async function runMonkeyEmuAction(buttonId,label,action){
@@ -1671,7 +1671,7 @@ async function setAntLegionAutoUpdate(){
 }
 
 async function launchMonkeyEmu(){
- return runMonkeyEmuAction('launchMonkeyEmu','Launching Monkey Emulator',()=>api('/api/monkey-emulator/launch',{method:'POST',body:JSON.stringify({name:'MonkeyEmu-01',adb_port:5555,vnc_port:5901,display:'auto',boot_timeout:300})}));
+ return runMonkeyEmuAction('launchMonkeyEmu','Launching Monkey MultiPlayer',()=>api('/api/monkey-emulator/launch',{method:'POST',body:JSON.stringify({name:'MonkeyEmu-01',adb_port:5555,vnc_port:5901,display:'auto',boot_timeout:300})}));
 }
 async function refreshAll(){await refreshDesktopBuild();await refreshMonkeyEmulator();await refreshFleet();await refreshFleetCommand();await refreshEventIntelligence();await refreshCommanderPlan();await refreshGallery();await refreshScreen();await refreshLogs();await refreshFarmLedger();await refreshFarmPresets()}
 async function refreshFleetCommand(){
@@ -1806,7 +1806,7 @@ async function refreshFleet(){
  byId('fleetTotal').textContent=instances.length;
  byId('fleetRunning').textContent=instances.filter(isRunning).length;
  byId('fleetBots').textContent=instances.filter(function(item){return item.bot_enabled}).length;
- byId('routineCount').textContent='45 ROUTINES';
+ byId('routineCount').textContent='50 ROUTINES IN CATALOG';
 }
 function formatDuration(seconds){
  if(seconds===null||seconds===undefined||!Number.isFinite(Number(seconds)))return '—';
@@ -3289,6 +3289,7 @@ byId('quickActionsModal').addEventListener('click',function(event){if(event.targ
 byId('quickActionsModal').addEventListener('click',function(event){const button=event.target.closest('[data-quick-action]');if(!button)return;const action=button.dataset.quickAction;if(action==='open-whats-new'){runQuickAction(action);return}if(action.startsWith('switch-')){runQuickAction(action);return}runQuickAction(action)});
 document.addEventListener('keydown',function(event){if((event.ctrlKey||event.metaKey)&&String(event.key).toLowerCase()==='k'){event.preventDefault();openQuickActions()}if(event.key==='Escape'&&byId('quickActionsModal').classList.contains('is-open'))closeQuickActions()});
 byId('ghostRuntimeButton').addEventListener('click',()=>runQuickAction('auto-setup-emulator'));
+byId('refreshMonkeyEmu').addEventListener('click',async()=>{const b=byId('refreshMonkeyEmu');b.disabled=true;b.textContent='Refreshing prerequisites…';try{await refreshMonkeyEmulator();toast('Prerequisites refreshed.')}catch(e){byId('monkeyEmuMessage').textContent=e.message||String(e);toast('Prerequisite refresh failed: '+(e.message||e))}finally{b.disabled=false;b.textContent='Refresh prerequisites'}});
 byId('launchNestButton').addEventListener('click',()=>runQuickAction('open-multiplayer'));
 let remoteRelayPoll=null;
 let remoteRelayConfig=null;

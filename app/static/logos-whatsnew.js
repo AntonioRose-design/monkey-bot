@@ -13,7 +13,7 @@
   var WHATS_NEW = {"monkey-emulator": [{"badge": "Improved", "body": "Pressing Refresh now loads the newest version instead of an old saved copy. Included in this build. It counts as proven only after it works on a real setup.", "curated": true, "date": "2026-12-24", "pr": 202, "sha": "767210c", "status": "merged-not-live-proven", "title": "Refresh actually refreshes"}, {"badge": "Fixed", "body": "Fixed a freeze when starting emulators, with a backup way to launch. Included in this build. It counts as proven only after it works on a real setup.", "curated": true, "date": "2026-12-24", "pr": 201, "sha": "776aaec", "status": "merged-not-live-proven", "title": "Emulator launch fix"}, {"badge": "Fixed", "body": "Fixed MultiPlayer sometimes showing the wrong colours and name. Included in this build. It counts as proven only after it works on a real setup.", "curated": true, "date": "2026-12-24", "pr": 190, "sha": "d34b6c0", "status": "merged-not-live-proven", "title": "MultiPlayer opens the right world"}, {"badge": "Improved", "body": "MonkeyBot is amber, Monkey Emulator is violet \u2014 each world has its own colour. Included in this build. It counts as proven only after it works on a real setup.", "curated": true, "date": "2026-12-24", "pr": 188, "sha": "46aa37e", "status": "merged-not-live-proven", "title": "New look for each world"}, {"badge": "Improved", "body": "MultiPlayer can start or open all your instances together, in its new violet look. Included in this build. It counts as proven only after it works on a real setup.", "curated": true, "date": "2026-12-24", "pr": 184, "sha": "50d2b98", "status": "merged-not-live-proven", "title": "Start every emulator at once"}, {"badge": "Improved", "body": "Dropped emulator connections reconnect themselves through MonkeyBot's new Self-Healing \u2014 no manual serial typing, no global restarts.", "curated": true, "date": "2026-12-24", "pr": 181, "status": "merged-not-live-proven", "title": "Automatic ADB recovery"}, {"badge": "Improved", "body": "Emulator readiness, memory headroom warnings, and connection status now surface in MonkeyBot's health chips, so a starved host is obvious before routines queue.", "curated": true, "date": "2026-12-24", "title": "Fleet health at a glance"}, {"badge": "Fixed", "body": "Fleet paints before discovery finishes, every request has a timeout, and a degraded state with Retry replaces the endless CONNECTING screen.", "curated": true, "date": "2026-12-21", "pr": 163, "sha": "13f77a9", "status": "merged-not-live-proven", "title": "MultiPlayer actually connects"}], "monkeybot": [{"badge": "Improved", "body": "MonkeyBot wakes up ready, so pressing Run Now gets going sooner. Included in this build. It counts as proven only after it works on a real setup.", "curated": true, "date": "2026-12-24", "pr": 203, "sha": "e1ce4a3", "status": "merged-not-live-proven", "title": "Routines start faster"}, {"badge": "Fixed", "body": "The front page now shows the whole picture on phones instead of a zoomed-in crop. Included in this build. It counts as proven only after it works on a real setup.", "curated": true, "date": "2026-12-24", "pr": 200, "sha": "4f1caa6", "status": "merged-not-live-proven", "title": "Phone view fits your screen"}, {"badge": "Improved", "body": "A fresh command deck with your routine results right under the artwork. Included in this build. It counts as proven only after it works on a real setup.", "curated": true, "date": "2026-12-24", "pr": 199, "sha": "490eb76", "status": "merged-not-live-proven", "title": "New front page"}, {"badge": "New", "body": "New updates appear here automatically \u2014 in plain language, newest first. Included in this build. It counts as proven only after it works on a real setup.", "curated": true, "date": "2026-12-24", "pr": 197, "sha": "de2ff25", "status": "merged-not-live-proven", "title": "What's New keeps itself updated"}, {"badge": "New", "body": "Install MonkeyBot like an app and it fits your screen on every device. Included in this build. It counts as proven only after it works on a real setup.", "curated": true, "date": "2026-12-24", "pr": 194, "sha": "e2e7607", "status": "merged-not-live-proven", "title": "Works on phone, tablet and desktop"}, {"badge": "New", "body": "MonkeyBot can now be installed on Linux computers too. Included in this build. It counts as proven only after it works on a real setup.", "curated": true, "date": "2026-12-24", "pr": 192, "sha": "e3e63e5", "status": "merged-not-live-proven", "title": "Linux version"}, {"badge": "Improved", "body": "The top of the page is tidier and nothing gets clipped off the edge. Included in this build. It counts as proven only after it works on a real setup.", "curated": true, "date": "2026-12-24", "pr": 191, "sha": "963cf6f", "status": "merged-not-live-proven", "title": "Cleaner top bar"}, {"badge": "Improved", "body": "MonkeyBot is amber, Monkey Emulator is violet \u2014 each world has its own colour. Included in this build. It counts as proven only after it works on a real setup.", "curated": true, "date": "2026-12-24", "pr": 188, "sha": "46aa37e", "status": "merged-not-live-proven", "title": "New look for each world"}, {"badge": "New", "body": "Live-verified by Antonio on 2026-12-24: Basic $10/month (27 routines), Elite $25/month (44 routines), Legendary VIP $34.99/month (50 routines). Checkout is still Coming soon and nothing is charged yet; the routine counts are catalog tiers, not live-proven routines.", "curated": true, "date": "2026-12-24", "pr": 187, "proof": "Antonio verified the pricing display live on 2026-12-24 (screenshot): Basic $10, Elite $25, Legendary VIP $34.99, with 27/44/50 routine tiers. Pricing display only.", "sha": "7dd81ef", "status": "live-proven", "title": "Membership pricing: Basic $10 / Elite $25 / VIP $34.99, fair routine tiers"}, {"badge": "New", "body": "MonkeyBot watches its emulators and reconnects dropped ADB on its own \u2014 bounded, backoff-protected, never a global restart. Every heal is recorded in the Self-Healing panel.", "curated": true, "date": "2026-12-24", "pr": 181, "sha": "4c31df8", "status": "merged-not-live-proven", "title": "Self-Healing is now automatic"}, {"badge": "Improved", "body": "Command deck on top, KPI cards, a success donut, per-routine bars, and health chips. Merged \u2014 not live-proven until it runs on a real setup.", "curated": true, "date": "2026-12-24", "pr": 180, "sha": "37e9a39", "status": "merged-not-live-proven", "title": "New top page with honest numbers"}, {"badge": "New", "body": "Generate my setup creates everything for you; paste one settings block into your relay, connect, and after that it's a single Connect button. Merged \u2014 not live-proven until a real relay connection confirms it.", "curated": true, "date": "2026-12-24", "pr": 179, "sha": "f2032eb", "status": "merged-not-live-proven", "title": "One-button Remote Relay"}, {"badge": "Fixed", "body": "Already-done dailies now count as done instead of looping, unknown screens recover safely instead of tapping blind, and Event Sweep ends back on your nest.", "curated": true, "date": "2026-12-24", "pr": 177, "sha": "4ef5309", "status": "merged-not-live-proven", "title": "Daily Farm stops stranding you"}, {"badge": "Fixed", "body": "No more commander-profile detour. Configured tier, quantity slider, green Train only \u2014 Train Now and diamond spends stay blocked, always.", "curated": true, "date": "2026-12-21", "pr": 176, "sha": "9643eb6", "status": "merged-not-live-proven", "title": "Train Ants goes to the habitats"}]};
   var UNIVERSES = {
     "monkeybot": { label: "MonkeyBot", logo: "monkeybot", accent: "#f5c542" },
-    "monkey-emulator": { label: "Monkey Emulator", logo: "monkeyEmulator", accent: "#22d3ee" }
+    "monkey-emulator": { label: "Monkey MultiPlayer", logo: "monkeyEmulator", accent: "#22d3ee" }
   };
   function escapeHtml(value) {
     return String(value == null ? "" : value)
@@ -53,14 +53,14 @@
       + tabs + '</div><div class="wn-body">' + renderWhatsNewHtml(active) + "</div>";
   }
   var CSS = [
-    ".brandmark img,.mark img{width:100%;height:100%;object-fit:cover;border-radius:inherit;display:block}",
+    ".brandmark img,.mark img{width:100%;height:100%;object-fit:contain;border-radius:inherit;display:block}",
     ".wn-panel{margin:14px 0;padding:14px;border:1px solid rgba(245,197,66,.35);border-radius:14px;background:rgba(10,13,20,.55)}",
     ".wn-tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}",
     ".wn-tab{cursor:pointer;border-radius:999px;padding:7px 14px;font-weight:800;background:transparent;color:inherit;border:1px solid rgba(148,163,184,.45)}",
     ".wn-tab.active[data-wn-universe='monkeybot']{background:#f5c542;color:#171106;border-color:#f5c542}",
     ".wn-tab.active[data-wn-universe='monkey-emulator']{background:linear-gradient(90deg,#7c3aed,#06b6d4);color:#fff;border-color:transparent}",
     ".wn-head{display:flex;gap:12px;align-items:center;margin-bottom:12px}",
-    ".wn-logo{width:52px;height:52px;border-radius:14px;object-fit:cover}",
+    ".wn-logo{width:52px;height:52px;border-radius:14px;object-fit:contain}",
     ".wn-head h3{margin:0;font-size:16px}.wn-head p{margin:3px 0 0;opacity:.75;font-size:12px}",
     ".wn-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px}",
     ".wn-card{border:1px solid rgba(148,163,184,.28);border-radius:12px;padding:12px}",
@@ -114,7 +114,7 @@
       fillMark(el, LOGOS.monkeybot, "MonkeyBot logo");
     });
     document.querySelectorAll(".mark").forEach(function (el) {
-      fillMark(el, LOGOS.monkeyEmulator, "Monkey Emulator logo");
+      fillMark(el, LOGOS.monkeyEmulator, "Monkey MultiPlayer logo");
     });
     var nav = document.querySelector(".universe-orbitnav");
     if (nav && !nav.querySelector(".wn-master-mark")) {
@@ -123,16 +123,16 @@
       master.src = LOGOS.antLegionUniverse;
       master.alt = "Ant Legion Universe";
       master.title = "Ant Legion Universe";
-      master.style.cssText = "width:26px;height:26px;border-radius:8px;object-fit:cover;vertical-align:middle";
+      master.style.cssText = "width:26px;height:26px;border-radius:8px;object-fit:contain;vertical-align:middle";
       nav.insertBefore(master, nav.firstChild);
       nav.querySelectorAll("a").forEach(function (link) {
         var text = link.textContent.trim();
-        var src = text === "MonkeyBot" ? LOGOS.monkeybot
-          : text === "Monkey Emulator" ? LOGOS.monkeyEmulator : null;
+        var src = text === "1 · MonkeyBot" ? LOGOS.monkeybot
+          : text === "2 · Monkey MultiPlayer" ? LOGOS.monkeyEmulator : null;
         if (!src) return;
         var img = document.createElement("img");
         img.src = src; img.alt = "";
-        img.style.cssText = "width:18px;height:18px;border-radius:5px;object-fit:cover;vertical-align:-4px;margin-right:6px";
+        img.style.cssText = "width:18px;height:18px;border-radius:5px;object-fit:contain;vertical-align:-4px;margin-right:6px";
         link.insertBefore(img, link.firstChild);
       });
     }
@@ -153,7 +153,7 @@
       overlay.className = "wn-overlay";
       overlay.hidden = true;
       overlay.innerHTML = '<section class="wn-dialog" role="dialog" aria-modal="true" '
-        + 'aria-label="Monkey Emulator What\'s New">'
+        + 'aria-label="Monkey MultiPlayer What\'s New">'
         + '<button type="button" class="wn-close">Close ×</button>'
         + '<div class="wn-panel">' + panelHtml("monkey-emulator") + "</div></section>";
       document.body.appendChild(overlay);
