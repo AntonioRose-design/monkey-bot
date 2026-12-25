@@ -114,6 +114,10 @@ class MonkeyBotBrowserTests(unittest.TestCase):
 
     def test_multiplayer_quick_actions_css_and_local_nest_autodiscovery(self):
         self.page.goto(self.base_url + "/multiplayer.html")
+        # Startup account-select prompt is modal: dismiss it like a user
+        # who wants the deck without starting anything.
+        self.page.locator("#accountSelect.is-open").wait_for(state="visible", timeout=15000)
+        self.page.locator("#acctSkip").click()
         self.page.locator("#connection").wait_for(state="visible", timeout=15000)
         self.page.locator('#list article[data-instance-source="host"]').filter(
             has_text="[LD14] 3 Farm Beard"
