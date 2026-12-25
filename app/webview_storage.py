@@ -14,6 +14,7 @@ web app and still dies with the window).
 """
 from __future__ import annotations
 
+import logging
 import os
 import re
 from pathlib import Path
@@ -50,6 +51,12 @@ def start_webview(webview: Any, app_name: str, **kwargs: Any) -> Any:
     """Start pywebview with persistent storage (Remember me survives)."""
     kwargs["private_mode"] = False
     kwargs["storage_path"] = str(webview_storage_path(app_name))
+    # Diagnosable in the shell log: if Remember me ever breaks again, the
+    # log proves which profile/private-mode the running shell actually used
+    # (stale shortcut vs. real persistence bug).
+    logging.getLogger(__name__).info(
+        "webview start app=%s private_mode=False storage_path=%s",
+        app_name, kwargs["storage_path"])
     return webview.start(**kwargs)
 
 

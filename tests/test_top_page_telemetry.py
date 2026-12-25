@@ -185,7 +185,7 @@ class TopPageStructureTests(unittest.TestCase):
                         self._pos("simpleModePanel"))
         self.assertLess(self._pos("simpleModePanel"), self._pos("deck"))
         panel = self.doc.details["telemetryPanel"]
-        self.assertTrue(panel["open"])  # preview KPI/donut visible
+        self.assertFalse(panel["open"])  # Antonio 2026-12-24: no % wall front door
         self.assertTrue(panel["summary"])  # expandable by the user
         # One-line proof/health summary is in the always-visible chip.
         self.assertIn("telemetrySummary", panel["children"])

@@ -285,7 +285,8 @@ console.log('EARLY:' + p.telemetryRowsHtml([{routine_key:'base_rewards',
         self.assertIn('data-health-status="warn"', out)
         self.assertIn("Close heavy apps.", out)
         self.assertIn("Health check has not run yet", out)
-        self.assertIn("1 routine tracked · 0% success (7d, 2 runs)"
+        self.assertIn("1 routine tracked · 2 runs this week"
+                      " · tap Show results for the numbers"
                       " · ⚠️ 1 health warning", out)
         self.assertIn("Base Rewards", out)
         self.assertIn("0% so far", out)
@@ -294,12 +295,12 @@ console.log('EARLY:' + p.telemetryRowsHtml([{routine_key:'base_rewards',
 
     def test_panel_wired_in_index(self):
         html = INDEX.read_text(encoding="utf-8")
-        # Approved T preview: KPI/donut top page ships open under the
-        # hero; the raw table stays in nested collapsed Details.
+        # Antonio 2026-12-24: telemetry collapsed by default under the
+        # hero (no raw % wall as front door); tap Show results to expand.
         # Full table + health list in nested Details, also collapsed
         # (see tests/test_top_page_telemetry.py for the full contract).
         self.assertIn('<details id="telemetryPanel" class="panel"', html)
-        self.assertIn('<details id="telemetryPanel" class="panel" open', html)
+        self.assertNotIn('<details id="telemetryPanel" class="panel" open', html)
         self.assertIn('<details id="telemetryDetails">', html)
         self.assertNotIn('<details id="telemetryDetails" open', html)
         self.assertIn('id="telemetryTopPage"', html)

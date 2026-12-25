@@ -21,7 +21,7 @@ Honesty rules (Antonio, 2026-12-24):
   unmarked generated entries are regenerated from history each run.
 * Visible copy carries no PR numbers or SHAs (docs/LOGOS-WHATSNEW.md);
   ``pr``/``sha``/``status`` are metadata, and the UI renders the status as
-  a plain "Merged - not live-proven yet" note.
+  a plain "Included in this build - not proven on a real setup yet" note.
 
 Outputs (all three kept in parity, test-pinned):
 
@@ -133,8 +133,8 @@ def parse_commit(sha: str, date: str, subject: str) -> dict | None:
     return {
         "badge": categorize(subject),
         "body": (
-            f"Merged {date}. Merged code is not live proof yet - it counts "
-            "as live only after a real run on a real setup confirms it."
+            "Included in this build. It counts as proven only after "
+            "it works on a real setup."
         ),
         "date": date,
         "pr": pr,

@@ -70,7 +70,7 @@
   const parts=[];
   if(!rows.length||!runs)parts.push('No runs recorded yet');
   else parts.push(rows.length+(rows.length===1?' routine':' routines')+' tracked · '+
-   Math.round(weighted/runs*100)+'% success (7d, '+runs+' runs)');
+   runs+(runs===1?' run':' runs')+' this week · tap Show results for the numbers');
   const checks=(health&&Array.isArray(health.checks))?health.checks:[];
   const fails=checks.filter(function(c){return c.status==='fail'}).length;
   const warns=checks.filter(function(c){return c.status==='warn'}).length;
