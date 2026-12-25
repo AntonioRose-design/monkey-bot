@@ -3992,19 +3992,59 @@ class DirectADBExecutor:
         image = inspection["image"]
         if building_drawer_visible(image.width, image.height, inspection.get("regions", [])):
             return inspection
-        opener = self._best_region(inspection, ("Building", "Build", "Construction", "Queue"))
-        if opener is not None and self._in_commander_avatar_zone(inspection, opener):
-            opener = None
+        def _opener(frame):
+            found = self._best_region(frame, (
+                "Building", "Buildings", "Build", "Construction",
+                "Construction Queue", "Building Queue", "Queue"))
+            if found is not None and self._in_commander_avatar_zone(frame, found):
+                return None
+            return found
+        opener = _opener(inspection)
+        if opener is None:
+            # Drawer opener missing on the HUD (Snail/Peanut/Daisy/Building,
+            # 2026-12-24): one fresh recapture, then the OCR More drawer,
+            # then look again. Never a blind coordinate, never avatar zone.
+            inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
+            image = inspection["image"]
+            if building_drawer_visible(image.width, image.height, inspection.get("regions", [])):
+                return inspection
+            opener = _opener(inspection)
+        if opener is None:
+            more = self._best_region(inspection, ("More",))
+            if more is not None and not self._in_commander_avatar_zone(inspection, more):
+                inspection = self._tap_verified_region(
+                    instance_id, routine_label, adb_path, adb_serial,
+                    inspection, more, taps, stop_event)
+                if re.search(r"Commander\s+Info", str(inspection.get("text") or ""), re.I):
+                    raise RuntimeError(
+                        "[building_drawer_wrong_destination_commander_info] "
+                        f"{routine_label}: More landed on Commander Info; stopped.")
+                image = inspection["image"]
+                if building_drawer_visible(image.width, image.height, inspection.get("regions", [])):
+                    return inspection
+                opener = _opener(inspection)
         if opener is None:
             opener = building_go_region(image.width, image.height, inspection.get("regions", []), "Queen")
         if opener is None:
-            raise RuntimeError("No OCR-confirmed Building / Construction / Queue drawer opener was visible.")
+            observed = ", ".join(str(r.get("label") or "") for r in
+                                 (inspection.get("regions") or [])[:10]
+                                 if isinstance(r, dict) and r.get("label"))
+            raise RuntimeError(
+                "[building_drawer_opener_not_found] No OCR-confirmed "
+                "Building / Construction / Queue drawer opener was visible "
+                f"after recapture + More; observed [{observed}]. No blind tap.")
         after = self._tap_verified_region(
             instance_id, routine_label, adb_path, adb_serial,
             inspection, opener, taps, stop_event,
         )
+        if re.search(r"Commander\s+Info", str(after.get("text") or ""), re.I):
+            raise RuntimeError(
+                "[building_drawer_wrong_destination_commander_info] "
+                f"{routine_label}: drawer opener landed on Commander Info; stopped.")
         if not building_drawer_visible(after["image"].width, after["image"].height, after.get("regions", [])):
-            raise RuntimeError("Building drawer did not expose an OCR-confirmed building name and Go row.")
+            raise RuntimeError(
+                "[building_drawer_destination_unverified] Building drawer "
+                "did not expose an OCR-confirmed building name and Go row.")
         return after
 
     def _search_world_map_target(
@@ -4114,10 +4154,16 @@ class DirectADBExecutor:
         aliases0 = BUILDING_NAME_ALIASES.get(building, (building,))
         direct = self._best_region(inspection, tuple(aliases0))
         if direct is not None and not self._in_commander_avatar_zone(inspection, direct):
-            return self._tap_verified_region(
+            after_direct = self._tap_verified_region(
                 instance_id, routine_label, adb_path, adb_serial,
                 inspection, direct, taps, stop_event,
             )
+            if re.search(r"Commander\s+Info", str(after_direct.get("text") or ""), re.I):
+                raise RuntimeError(
+                    "[building_wrong_destination_commander_info] "
+                    f"{routine_label}: {building} nameplate tap landed on "
+                    "Commander Info; stopped without further taps.")
+            return after_direct
         inspection = self._open_building_drawer(
             instance_id, routine_label, adb_path, adb_serial,
             inspection, taps, stop_event,
@@ -4135,12 +4181,17 @@ class DirectADBExecutor:
                 break
         if region is None:
             raise RuntimeError(
-                f"No exact building alias for '{building}' plus same-row Go pair was verified."
+                "[building_drawer_target_not_found] No exact building alias "
+                f"for '{building}' plus same-row Go pair was verified."
             )
         after=self._tap_verified_region(
             instance_id,routine_label,adb_path,adb_serial,
             inspection,region,taps,stop_event,
         )
+        if re.search(r"Commander\s+Info", str(after.get("text") or ""), re.I):
+            raise RuntimeError(
+                "[building_wrong_destination_commander_info] "
+                f"{routine_label}: {building} Go tap landed on Commander Info.")
         if matched_name and matched_name!=building:
             record_execution_log(
                 instance_id,routine_label,"INFO",
@@ -6336,9 +6387,10 @@ class DirectADBExecutor:
         routine_label = CATALOG["arena"][0]
         taps: list[dict] = []
         attempts: dict[str, int] = {}
+        skipped_modes: list[str] = []
         inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
         if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
-            raise RuntimeError("HARD BLOCK: Diamond spend prompt detected before Arena navigation.")
+            raise RuntimeError("[arena_diamond_blocked] HARD BLOCK: Diamond spend prompt detected before Arena navigation.")
         inspection = self._ensure_arena_view(
             instance_id, adb_path, adb_serial, inspection, taps, stop_event,
         )
@@ -6354,6 +6406,7 @@ class DirectADBExecutor:
             )
             mode_region = self._best_region(inspection, (mode,))
             if mode_region is None:
+                skipped_modes.append(mode)
                 record_execution_log(
                     instance_id, routine_label, "WARN",
                     f"Skipped {mode}: exact mode label was not OCR-confirmed on the Arena mode list.",
@@ -6424,6 +6477,10 @@ class DirectADBExecutor:
         else:
             shop_claims = 0
 
+        if not attempts and not shop_claims:
+            raise RuntimeError(
+                "[arena_no_mode_proven] Arena: no mode was OCR-proven/run "
+                f"(skipped={skipped_modes}); not reported as success.")
         record_execution_log(
             instance_id, routine_label, "SUCCESS",
             "Arena pass finished: "
@@ -6434,6 +6491,8 @@ class DirectADBExecutor:
             "executor": "windows_adb_arena",
             "verified": True,
             "attempts": attempts,
+            "skipped_modes": skipped_modes,
+            "destination_proof": {"modes_run": sorted(attempts)},
             "shop_items_claimed": shop_claims,
             "tap_count": len(taps),
             "taps": taps,
@@ -7218,6 +7277,11 @@ class DirectADBExecutor:
                 )
             else:
                 raise RuntimeError(f"{building}: Upgrade screen changed but a safe OCR-confirmed return control was not visible.")
+        if not upgraded and not honor_upgraded:
+            raise RuntimeError(
+                "[building_upgrade_none_proven] Building Upgrading: no "
+                f"building upgrade was proven; skipped={skipped}. "
+                "Not reported as success.")
         return {
             "executor": "windows_adb_building_upgrade",
             "verified": True,
@@ -7320,6 +7384,10 @@ class DirectADBExecutor:
             inspection = self._tap_verified_region(
                 instance_id, routine, adb_path, adb_serial, inspection, claim, taps, stop_event,
             )
+        if not watered_back and not taps:
+            raise RuntimeError(
+                "[peanut_no_action_proven] Peanut menu exposed no Water Back, "
+                "Free Water/Harvest, or Free Claim outcome; not a success.")
         return {"executor":"windows_adb_peanut_care","verified":True,
                 "water_back_count":watered_back,"tap_count":len(taps),"taps":taps,"diamond_spend":0}
 
