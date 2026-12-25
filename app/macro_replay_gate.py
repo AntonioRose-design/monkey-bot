@@ -1,81 +1,79 @@
-"""Deterministic macro replay + 3-clean-replay proof gate.
+"""Deterministic macro + 3-clean-replay gate (Macro Automation Studio pattern).
 
-Pattern stolen from paid Macro Automation Studio-style tools, without
-the spend and without blind coordinates: a routine is a deterministic
-macro of verified steps (each step: OCR/template target, destination
-proof, outcome evidence, spend guard). A routine counts PROVEN only
-after 3 consecutive clean replays on live frames -- merged code, green
-CI, or one lucky run is not proof (Antonio's bar: at least 5 routines
-working live). Any failure resets the streak and auto-labels.
+A routine's successful run may be recorded as a deterministic macro
+(ordered OCR-label steps with normalized coordinates and expected
+evidence). The macro is NOT trusted for replay until the same macro
+hash completes 3 consecutive clean replays: destination proven, zero
+spend, no failure. Any dirty run resets the streak. Spend controls
+(diamond/gem/buy/instant/Train Now/cash) can never enter a macro.
 """
 from __future__ import annotations
 
-REQUIRED_CLEAN_REPLAYS = 3
+import hashlib
+import json
+import re
+from typing import Any
+
+CLEAN_REPLAYS_REQUIRED = 3
+_SPEND_RE = re.compile(
+    r"(\$|\b(?:buy|purchase|top\s?up|recharge|diamond|gem|premium|paid|"
+    r"cash|instant|train now|heal now|speed up now)\b)", re.I)
 
 
-def validate_macro(steps) -> dict:
-    """A macro step must carry target + proof + guard; no blind taps."""
-    problems = []
-    for index, step in enumerate(steps or []):
-        if not isinstance(step, dict):
-            problems.append(f"step {index}: not a mapping")
-            continue
-        if not str(step.get("target") or "").strip():
-            problems.append(f"step {index}: missing OCR/template target")
-        if not step.get("destination_proof"):
-            problems.append(f"step {index}: missing destination proof")
-        if step.get("blind_coordinate"):
-            problems.append(f"step {index}: blind coordinate forbidden")
-        if step.get("spend") and not step.get("spend_guard"):
-            problems.append(f"step {index}: spend step without guard")
-    return {"valid": not problems and bool(steps), "problems": problems}
+def validate_macro(routine: str, steps: list[dict[str, Any]]) -> dict[str, Any]:
+    """Validate a deterministic macro; returns hash or named rejection."""
+    if not steps:
+        return {"valid": False, "code": "macro_empty", "routine": routine}
+    normalized = []
+    for index, step in enumerate(steps):
+        label = str(step.get("label") or "").strip()
+        if not label or _SPEND_RE.search(label):
+            return {"valid": False, "code": "macro_spend_or_unlabeled_step",
+                    "routine": routine, "step": index, "label": label}
+        try:
+            x, y = float(step["x_pct"]), float(step["y_pct"])
+        except (KeyError, TypeError, ValueError):
+            return {"valid": False, "code": "macro_step_missing_coordinates",
+                    "routine": routine, "step": index}
+        if not (0.0 <= x <= 1.0 and 0.0 <= y <= 1.0):
+            return {"valid": False, "code": "macro_step_out_of_bounds",
+                    "routine": routine, "step": index}
+        if not str(step.get("expected") or "").strip():
+            return {"valid": False, "code": "macro_step_missing_expected_evidence",
+                    "routine": routine, "step": index}
+        normalized.append({"label": label, "x_pct": round(x, 4),
+                           "y_pct": round(y, 4),
+                           "expected": str(step["expected"])})
+    digest = hashlib.sha256(json.dumps(
+        {"routine": routine, "steps": normalized},
+        sort_keys=True).encode()).hexdigest()[:16]
+    return {"valid": True, "code": "macro_valid", "routine": routine,
+            "macro_hash": digest, "steps": normalized}
 
 
 class ReplayGate:
-    """Per-routine clean-replay streak; 3 consecutive = proven."""
+    """Per-routine 3-clean-replay promotion gate."""
 
-    def __init__(self, required: int = REQUIRED_CLEAN_REPLAYS):
+    def __init__(self, required: int = CLEAN_REPLAYS_REQUIRED):
         self.required = max(1, int(required))
-        self._streaks: dict[str, int] = {}
-        self._last: dict[str, dict] = {}
+        self._streak: dict[str, dict[str, Any]] = {}
 
-    def record(self, routine_key: str, *, success: bool,
-               failure_code: str | None = None,
-               evidence: dict | None = None) -> dict:
-        key = str(routine_key)
-        if success:
-            self._streaks[key] = self._streaks.get(key, 0) + 1
+    def record_run(self, routine: str, macro_hash: str, *, success: bool,
+                   destination_proven: bool, spend: float = 0) -> dict[str, Any]:
+        clean = bool(success and destination_proven and not spend)
+        state = self._streak.get(routine)
+        if not clean or state is None or state["macro_hash"] != macro_hash:
+            streak = 1 if clean else 0
         else:
-            self._streaks[key] = 0
-        verdict = self.verdict(key)
-        verdict["last_failure_code"] = None if success else failure_code
-        verdict["evidence"] = evidence or {}
-        self._last[key] = verdict
-        return verdict
+            streak = state["streak"] + 1
+        self._streak[routine] = {"macro_hash": macro_hash, "streak": streak}
+        return {"routine": routine, "macro_hash": macro_hash, "clean": clean,
+                "clean_streak": streak, "required": self.required,
+                "promoted": streak >= self.required,
+                "code": "macro_promoted" if streak >= self.required
+                        else "macro_replay_gate_pending"}
 
-    def verdict(self, routine_key: str) -> dict:
-        streak = self._streaks.get(str(routine_key), 0)
-        return {"routine_key": str(routine_key), "clean_streak": streak,
-                "required": self.required,
-                "proven": streak >= self.required,
-                "status": "PROVEN" if streak >= self.required else
-                          f"UNPROVEN {streak}/{self.required} clean replays"}
-
-
-def proof_criteria(routine_key: str) -> dict:
-    """What 'proven' means for one routine, in one place."""
-    return {
-        "routine_key": str(routine_key),
-        "required_clean_replays": REQUIRED_CLEAN_REPLAYS,
-        "consecutive": True,
-        "each_replay": [
-            "destination proof on entry (scene evidences, not tile alone)",
-            "exact OCR/template target, no blind coordinate",
-            "outcome evidence per action (counter/toast/limit/already-done)",
-            "spend guards pass; zero diamond beyond intended action",
-            "verified exit (nest HUD or named return proof)",
-            "failure auto-labeled with scene/expected/observed/code/OCR",
-        ],
-        "not_proof": ["merged code", "green CI", "one successful run",
-                      "screenshot of UI only"],
-    }
+    def status(self, routine: str) -> dict[str, Any]:
+        state = self._streak.get(routine) or {"macro_hash": None, "streak": 0}
+        return {"routine": routine, **state, "required": self.required,
+                "promoted": state["streak"] >= self.required}

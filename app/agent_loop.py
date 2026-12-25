@@ -42,6 +42,7 @@ class OODAResult:
     final_observation: dict[str, Any] | None = None
     destination_proof: dict[str, Any] | None = None
     teach_advisory: dict[str, Any] | None = None
+    macro_gate: dict[str, Any] | None = None
 
 
 GOALS: dict[str, GoalSpec] = {
@@ -75,11 +76,15 @@ GOALS: dict[str, GoalSpec] = {
     ),
     "alliance_tasks": GoalSpec(
         "Collect safe free alliance help/rewards and return to the nest.",
-        ("alliance", "alliance help", "alliance tech", "help all",
-         "help", "claim", "collect", "free", "gift"),
+        # Exact help/gift phrases rank above the bare Alliance tile, but
+        # the bare tile/surface must stay: dropping it meant the Alliance
+        # hub was never entered or checked, so destination proof could
+        # not fail closed with its named code (CI, 2026-12-24).
+        ("alliance help", "help all", "alliance gift", "help", "claim",
+         "collect", "free", "gift", "alliance"),
         ("alliance", "help", "nest_hud"),
-        surface_signals=("alliance", "gift level", "alliance help",
-                         "territory"),
+        surface_signals=("alliance help", "help all", "gift level",
+                         "alliance gift", "alliance"),
         routine_key="alliance_tasks",
     ),
 }
@@ -231,7 +236,9 @@ def rank_candidates(
         label = str(item.get("label") or "")
         evidence = " ".join((label, str(item.get("ocr_text") or "")))
         point = _center(item)
-        if point is None or point in tried_coords:
+        # OCR jitter: same control re-read a few px away is still tried.
+        if point is None or any(abs(point[0]-x) <= 24 and abs(point[1]-y) <= 24
+                                for x, y in tried_coords):
             continue
         if PAID_RE.search(evidence) or PAID_RE.search(text):
             # A global purchase prompt blocks actions only when it is the active
@@ -249,13 +256,14 @@ def rank_candidates(
         # 2026-12-24). Badges are evidence, never tap targets.
         if item.get("source") == "notification_badge":
             continue
-        badge = item.get("source") == "spatial_landmark"
+        # Spatial landmarks are badge-adjacent evidence, never a reason to
+        # tap by themselves (Base Rewards badge loop, 2026-12-24).
         matches = [signal for signal in targets if signal in evidence.casefold()]
         if back:
             continue
-        if not back and not (claim or badge or matches):
+        if not (claim or matches):
             continue
-        score = 20 * len(matches) + (45 if claim else 0) + (24 if badge else 0)
+        score = 20 * len(matches) + (45 if claim else 0)
         score += _teach_boost(teach_advisory, label)
         score += min(20, float(item.get("confidence") or item.get("score") or 0) / 5)
         if item.get("tap_approved") and item.get("cost_safe"):
@@ -296,6 +304,7 @@ def run_ooda(
     checked_goal_surface = False
     nonclaim_submenu_taps = 0
     tried_nonclaim_labels: set[str] = set()
+    no_progress_labels: set[str] = set()
     android_backs = 0
     entry_frame: dict[str, Any] | None = None
     outcome_frame: dict[str, Any] | None = None
@@ -342,9 +351,35 @@ def run_ooda(
                 False, f"destination_proof:{verdict['code']}", step, actions,
                 exit_frame, destination_proof=verdict,
                 teach_advisory=teach_advisory)
+        # Deterministic macro + 3-clean-replay gate: record this run's
+        # tap sequence; promotion needs 3 consecutive clean replays of
+        # the same hash, zero spend. Gate never changes success itself.
+        macro_gate = None
+        try:
+            from .macro_replay_gate import ReplayGate, validate_macro
+            width = float(exit_frame.get("width") or exit_frame.get("screen_width") or 0)
+            height = float(exit_frame.get("height") or exit_frame.get("screen_height") or 0)
+            steps = [{"label": a.get("label"), "x_pct": a["point"][0] / width,
+                      "y_pct": a["point"][1] / height, "expected": reason}
+                     for a in actions if a.get("action") == "tap" and a.get("point")
+                     and width > 0 and height > 0]
+            macro = validate_macro(goal.routine_key or "routine", steps)
+            if macro["valid"]:
+                gate = getattr(run_ooda, "_replay_gate", None)
+                if gate is None:
+                    gate = run_ooda._replay_gate = ReplayGate()
+                macro_gate = gate.record_run(
+                    goal.routine_key or "routine", macro["macro_hash"],
+                    success=True,
+                    destination_proven=verdict is None or bool(verdict.get("success")),
+                    spend=0)
+            else:
+                macro_gate = macro
+        except Exception:
+            macro_gate = None
         return OODAResult(True, reason, step, actions, exit_frame,
                           destination_proof=verdict,
-                          teach_advisory=teach_advisory)
+                          teach_advisory=teach_advisory, macro_gate=macro_gate)
 
     for step in range(limit):
         if stop_requested():
@@ -381,11 +416,12 @@ def run_ooda(
                     ocr_labels)
             except Exception:
                 teach_advisory = None
-        candidates = rank_candidates(
+        candidates = [c for c in rank_candidates(
             observation, goal, tried,
             allow_back=(state == "sub_menu"),
             teach_advisory=teach_advisory,
-        )
+        ) if re.sub(r"\s+", " ", str(c.get("label") or "").casefold()).strip()
+            not in no_progress_labels]
         if state == "unknown":
             candidates = []  # fail closed: recover, never tap unknown UI
         if state == "sub_menu":
@@ -454,8 +490,17 @@ def run_ooda(
                         continue
             if goal_complete(observation):
                 return gated_success("goal_progress_verified", step, observation)
-            return OODAResult(False, "no_safe_untried_action", step, actions,
-                              observation, teach_advisory=teach_advisory)
+            observed = ", ".join(
+                str(r.get("label") or r.get("text") or "")
+                for r in (observation.get("regions") or [])[:10]
+                if isinstance(r, dict) and (r.get("label") or r.get("text")))
+            code = (f"{goal.routine_key}_no_safe_untried_action"
+                    if goal.routine_key else "no_safe_untried_action")
+            return OODAResult(
+                False,
+                f"[{code}] expected a safe {goal.goal_description} control; "
+                f"observed scene={state} labels=[{observed}]; no blind tap issued",
+                step, actions, observation, teach_advisory=teach_advisory)
 
         chosen = candidates[0]
         if state == "sub_menu" and not is_claimable(chosen):
@@ -476,6 +521,16 @@ def run_ooda(
             actions.append({"action": "tap", "point": point, "verified": False})
             continue
         changed = after.get("fingerprint") != before_fingerprint
+        if changed:
+            # Progress was made: the same control may legitimately claim
+            # again at (nearly) the same spot, e.g. the next mail reward.
+            # The OCR-jitter tried exclusion guards no-progress retries,
+            # not proven-progress repeats; keeping it here stopped the
+            # loop after one claim and broke step-limit failure semantics.
+            tried.discard(point)
+        else:
+            no_progress_labels.add(re.sub(
+                r"\s+", " ", str(chosen.get("label") or "").casefold()).strip())
         actions.append({
             "action": "tap", "label": str(chosen.get("label") or ""),
             "point": point, "source": chosen.get("source"), "verified": bool(changed),
