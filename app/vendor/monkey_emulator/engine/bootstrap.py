@@ -257,7 +257,7 @@ def finalize_android_x86_installer_disk() -> dict:
 
 
 def auto_provision_all(*, finalize: bool = False, progress_callback=None) -> dict:
-    """Install and verify Android-x86, then provision Ant Legion from a local ADB source.
+    """Install and verify Android-x86, then verify official-store Ant Legion.
 
     The first installation is unattended and exposes only BASE_IMAGE (writable)
     plus the SHA-256-verified ISO (read-only). A .installed marker is created
@@ -279,6 +279,14 @@ def auto_provision_all(*, finalize: bool = False, progress_callback=None) -> dic
     fresh_install = False
     iso_digest = ""
 
+    if BASE_IMAGE.is_file() and unattended_install.pending_iso_digest(BASE_IMAGE) \
+            and not marker.exists() \
+            and not unattended_install.pending_disk_is_resumable(BASE_IMAGE):
+        moved = unattended_install.quarantine_incomplete_disk(BASE_IMAGE)
+        report("resume_rejected", 10,
+               "The previous installer attempt left an empty/incomplete disk "
+               "(not a finished install); it was moved aside, not deleted, "
+               "and installation restarts clean. Backup: " + ", ".join(moved))
     if BASE_IMAGE.is_file():
         if marker.exists():
             if not unattended_install.marker_is_valid(BASE_IMAGE, marker):
@@ -306,11 +314,16 @@ def auto_provision_all(*, finalize: bool = False, progress_callback=None) -> dic
                 }
                 report("resume_install", 18, "A prior isolated installation is awaiting live boot verification; resuming without rewriting the disk.")
             else:
+                # Present but unmarked (e.g. imported disk): never claim
+                # installed. Boot verification below is the only proof, and
+                # no .installed marker is written without a verified ISO
+                # digest binding it to the unattended install flow.
                 image = {
                     "path": str(BASE_IMAGE), "sha256": sha256(BASE_IMAGE),
-                    "verified": True, "existing": True, "already_installed": True,
+                    "verified": False, "existing": True, "already_installed": False,
+                    "base_state": "present_unverified",
                 }
-                report("base_present", 18, "A managed/imported Android base image already exists; validating it without reinstalling.")
+                report("base_present", 18, "An Android base image exists without an .installed marker; boot-verifying it before trusting it.")
     else:
         report("iso_download", 12, "Downloading and SHA-256 verifying the Android-x86 9.0-r2 ISO.")
         iso = download_official_android_x86_iso()
@@ -369,31 +382,28 @@ def auto_provision_all(*, finalize: bool = False, progress_callback=None) -> dic
 
     guest = runtime._find(instance_id)
     serial = f"127.0.0.1:{int(guest['adb_port'])}"
-    try:
-        package = runtime.extract_local_apk()
-    except FileNotFoundError as exc:
+    store = runtime.official_store_status(serial)
+    if not store["ant_legion_installed"]:
         readiness = runtime.status()
         return {
             "stage": "android_base_ready", "host": host, "image": image,
             "instance_id": instance_id, "readiness": readiness,
             "runtime_verified": False,
-            "requires_local_ant_legion_source": True,
-            "message": "Android-x86 is installed, marked, and boot-verified. Connect a local ADB source with com.global.antgame installed, then run Auto-Setup again to transfer the game.",
-            "source_error": str(exc),
+            "requires_official_store": True,
+            "manual_sign_in_required": True,
+            "official_store": store,
+            "message": ("Android-x86 is installed and boot-verified. "
+                        + store["next_step"]),
+            "next_step": store["next_step"],
         }
-
-    report("install_ant_legion", 98, "Installing the locally sourced Ant Legion package into the verified Android guest.")
-    installed = runtime._install_multiple(
-        serial, package["apk_paths"], package.get("obb_paths") or []
-    )
+    report("install_ant_legion", 98, "Ant Legion is installed from the official store; launching and verifying it in the guest.")
     game = runtime.launch_ant_legion(instance_id, timeout=90)
     readiness = runtime.status()
     return {
         "stage": "ready" if readiness.get("runtime_verified") else "game_not_verified",
         "host": host, "image": image, "instance_id": instance_id,
-        "source_serial": package.get("source_serial"),
-        "source_version_code": package.get("version_code"),
-        "install": installed, "game": game, "readiness": readiness,
+        "official_store": store,
+        "game": game, "readiness": readiness,
         "runtime_verified": bool(readiness.get("runtime_verified")),
     }
 

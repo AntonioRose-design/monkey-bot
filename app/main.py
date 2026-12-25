@@ -354,9 +354,9 @@ def _run_auto_setup_job(job_id: str, finalize: bool, api_token: str) -> None:
         completed = bool(result.get("success"))
         stage_name = str(result.get("stage") or "complete")
         _stage_next_steps = {
-            "android_base_ready": "Connect a local ADB source with Ant Legion (com.global.antgame) installed, then click 1-Click Auto-Setup again to transfer the game.",
+            "android_base_ready": "Open MonkeyEmu-01, sign in to Google Play yourself and install Ant Legion (com.global.antgame) from the official store, then click 1-Click Auto-Setup again to verify it. MonkeyBot does not transfer APKs.",
             "android_boot_not_verified": "Android did not pass ADB boot verification. Click 1-Click Auto-Setup again to retry the boot check; no installed marker was written.",
-            "game_not_verified": "Android booted but Ant Legion was not verified in the guest. Click 1-Click Auto-Setup again to retry the game install and launch check.",
+            "game_not_verified": "Android booted but Ant Legion was not verified in the guest. Install/update it from the official Google Play Store inside MonkeyEmu-01, then click 1-Click Auto-Setup again.",
             "ready": "MonkeyEmu-01 is verified. Create or start your nest from Your instances.",
         }
         next_step = str(result.get("next_step") or _stage_next_steps.get(stage_name) or
@@ -1459,6 +1459,26 @@ def _instance_response(row):
     return item
 
 
+def _disk_backed_rows(rows) -> list:
+    """Count truth is disk-derived: an LDPlayer row whose vms/leidian<N>
+    folder is gone (deleted in LDPlayer) is stale DB history, not a nest.
+    Filtering at read time fixes the total without waiting for a rescan."""
+    kept = []
+    for row in rows:
+        item = dict(row)
+        if (item.get('emulator_engine') == 'LDPlayer'
+                and item.get('console_path')
+                and item.get('emulator_index') is not None):
+            vms_root = Path(item['console_path']).parent / 'vms'
+            vm_dir = vms_root / f"leidian{int(item['emulator_index'])}"
+            # Only a proven deletion filters: the install's vms store
+            # exists but this nest's folder is gone from it.
+            if vms_root.is_dir() and not vm_dir.is_dir():
+                continue
+        kept.append(row)
+    return kept
+
+
 def _linked_instance_ids(db) -> set[str]:
     """Instances explicitly linked via an active account assignment."""
     try:
@@ -1469,9 +1489,15 @@ def _linked_instance_ids(db) -> set[str]:
 
 
 def _canonical_responses(rows, linked_ids, include_external=False):
-    """Default counts/cards: canonical fleet only, duplicates collapsed."""
+    """Default counts/cards: disk-backed canonical fleet only.
+
+    Both truths apply: stale LDPlayer rows whose nest folder is gone are
+    dropped first (_disk_backed_rows), then the canonical fleet collapses
+    phantoms/duplicates. Neither filter replaces the other.
+    """
     return [_instance_response(row) for row in canonical_fleet(
-        [dict(row) for row in rows], include_external=include_external,
+        [dict(row) for row in _disk_backed_rows(rows)],
+        include_external=include_external,
         linked_ids=linked_ids)]
 
 
@@ -1926,20 +1952,15 @@ def monkey_emulator_game_update():
 
 @app.post('/api/monkey-emulator/extract-local-apk')
 def monkey_emulator_extract_local_apk(payload: dict[str, Any] | None = None):
-    """Extract every installed Ant Legion split from a connected local ADB source."""
-    payload = payload or {}
-    serial = str(payload.get("serial") or "").strip()
-    if len(serial) > 160 or any(ord(char) < 32 for char in serial):
-        raise HTTPException(400, "ADB serial is invalid.")
-    install = payload.get("install", True)
-    if type(install) is not bool:
-        raise HTTPException(400, "install must be a boolean.")
-    args: list[str] = []
-    if serial:
-        args.extend(["--serial", serial])
-    if install:
-        args.append("--install")
-    return _monkey_emulator_action("extract-apk", *args, timeout=7200)
+    """Disabled: Ant Legion is official-Google-Play-only inside the guest."""
+    raise HTTPException(409, {
+        "code": "official_store_only",
+        "message": ("MonkeyBot does not pull or transfer Ant Legion APKs from "
+                    "other emulators/devices. Install it from the official "
+                    "Google Play Store inside MonkeyEmu-01 (manual sign-in), "
+                    "then run Auto-Setup again to verify."),
+        "store_url": "https://play.google.com/store/apps/details?id=com.global.antgame",
+    })
 
 
 @app.post('/api/monkey-emulator/sync-game-update')
@@ -3857,8 +3878,9 @@ def instance_health(stale_after_seconds: int = 300):
             WHERE provider IS NULL OR provider NOT LIKE '%(retired)'
             ORDER BY created_at,name''').fetchall()
         # Canonical fleet total, same as counts/cards everywhere else.
-        rows = canonical_fleet([dict(row) for row in rows],
-                               linked_ids=_linked_instance_ids(db))
+        rows = canonical_fleet(
+            [dict(row) for row in _disk_backed_rows(rows)],
+            linked_ids=_linked_instance_ids(db))
     instances = []
     for row in rows:
         item = dict(row)

@@ -67,12 +67,21 @@ def _popen_visible(*args, **kwargs):
 from engine.guest_image import GuestImage
 
 PACKAGE = "com.global.antgame"
+OFFICIAL_STORE_URL = "https://play.google.com/store/apps/details?id=" + PACKAGE
+OFFICIAL_ONLY_MESSAGE = (
+    "Ant Legion installs only from the official Google Play Store inside "
+    "the guest (manual sign-in). MonkeyBot does not pull, transfer or "
+    "sideload APKs from other emulators or devices.")
 # Managed QEMU guests must never squat on the LDPlayer/BlueStacks ADB range
 # (5555-5643 for a 45-slot fleet). New and migrated managed ports live here.
 MANAGED_ADB_PORT_START = 16555
 AUTO_SETUP_NEXT_STEP = "Run Auto-Setup first, then create the nest again."
 WIDTH, HEIGHT, DPI = 540, 960, 160
-MEMORY_MB, VCPUS = 1024, 1
+# Lean guest profile (single source of truth): at most 1.5 GiB RAM, 2 vCPUs,
+# 30 FPS cap, 8 GiB sparse base disk. Eco mode may go lower, never higher.
+MEMORY_MB, VCPUS, TARGET_FPS, BASE_DISK_GIB = 1536, 2, 30, 8
+LEAN_PROFILE = {"memory_mb": MEMORY_MB, "vcpus": VCPUS,
+                "target_fps": TARGET_FPS, "base_disk_gib": BASE_DISK_GIB}
 
 
 def runtime_root() -> Path:
@@ -180,7 +189,7 @@ def create(name: str, adb_port: int | None = None, vnc_port: int | None = None,
             "adb_port": adb_port, "vnc_port": vnc_port,
             "display_mode": display_mode or "auto", "group": "Mains", "created_at": int(time.time()),
             "boot_verified": False, "game_foreground_verified": False,
-            "runtime_verified": False,
+            "runtime_verified": False, "profile": dict(LEAN_PROFILE),
         }
         _write_record(record)
         return record
@@ -218,7 +227,7 @@ def clone(instance_id: str, name: str, adb_port: int | None = None,
             "display_mode": display_mode or source.get("display_mode", "auto"),
             "group": source.get("group", "Mains"), "created_at": int(time.time()), "parent": source["id"],
             "boot_verified": False, "game_foreground_verified": False,
-            "runtime_verified": False,
+            "runtime_verified": False, "profile": dict(LEAN_PROFILE),
         }
         _write_record(record)
         return record
@@ -298,7 +307,10 @@ def _find(instance_id: str) -> dict:
         data = json.loads(meta.read_text(encoding="utf-8"))
         if data.get("id") == instance_id:
             pidfile = meta.parent / "qemu.pid"
-            pid = int(pidfile.read_text()) if pidfile.exists() else None
+            try:
+                pid = int(pidfile.read_text().strip()) if pidfile.exists() else None
+            except (OSError, ValueError):
+                pid = None  # corrupt pidfile: not running, stop() cleans it
             running = False
             if pid:
                 try:
@@ -311,13 +323,35 @@ def _find(instance_id: str) -> dict:
     raise KeyError("Unknown Ant Legion instance")
 
 
+def missing_disk_count() -> int:
+    """Records whose overlay disk is gone: not nests, never counted."""
+    count = 0
+    for meta in (runtime_root() / "instances").glob("*/instance.json"):
+        try:
+            item = json.loads(meta.read_text(encoding="utf-8"))
+            if not Path(str(item.get("disk") or "")).is_file():
+                count += 1
+        except (OSError, ValueError, TypeError):
+            count += 1
+    return count
+
+
 def list_instances() -> list[dict]:
     result = []
     for meta in (runtime_root() / "instances").glob("*/instance.json"):
         try:
             item = json.loads(meta.read_text(encoding="utf-8"))
+            # Count truth is disk-derived: a record without its overlay
+            # QCOW2 on disk is not a nest and must not inflate any total.
+            if not Path(str(item.get("disk") or "")).is_file():
+                continue
+            item["disk_exists"] = True
+            item.setdefault("profile", dict(LEAN_PROFILE))
             pidfile = meta.parent / "qemu.pid"
-            pid = int(pidfile.read_text()) if pidfile.exists() else None
+            try:
+                pid = int(pidfile.read_text().strip()) if pidfile.exists() else None
+            except (OSError, ValueError):
+                pid = None  # corrupt pidfile: not running, stop() cleans it
             running = False
             if pid:
                 try:
@@ -505,7 +539,7 @@ def _apply_instance_android_settings(item: dict) -> None:
     if not item.get("running") or not item.get("boot_verified"):
         return
     serial = _adb_serial(item)
-    fps = int(item.get("eco_fps", 15)) if item.get("eco_mode") else 60
+    fps = min(TARGET_FPS, int(item.get("eco_fps", 15))) if item.get("eco_mode") else TARGET_FPS
     for setting in ("peak_refresh_rate", "min_refresh_rate"):
         _adb(serial, "shell", "settings", "put", "system", setting, str(fps), timeout=8)
     volume_settings = ("volume_music", "volume_system", "volume_ring", "volume_notification", "volume_alarm")
@@ -778,8 +812,13 @@ def stop(instance_id: str) -> dict:
     item = _find(instance_id)
     pidfile = Path(item["disk"]).parent / "qemu.pid"
     if not pidfile.exists():
-        return {"id": instance_id, "stopped": True}
-    pid = int(pidfile.read_text())
+        return {"id": instance_id, "stopped": True, "already_stopped": True}
+    try:
+        pid = int(pidfile.read_text().strip())
+    except (OSError, ValueError):
+        pidfile.unlink(missing_ok=True)
+        return {"id": instance_id, "stopped": True, "already_stopped": True,
+                "reason": "stale_pidfile_removed"}
     try:
         os.kill(pid, 15)
         for _ in range(50):
@@ -1154,61 +1193,33 @@ def _install_multiple(serial: str, apk_paths: list[str], obb_paths: list[str] | 
 
 
 def extract_local_apk(serial: str | None = None) -> dict:
-    targets = list_local_adb_targets()
-    if serial:
-        targets = [target for target in targets if target["serial"] == str(serial).strip()]
-        if not targets:
-            raise ValueError("The selected local ADB target is not connected in the device state.")
-    candidates = []
-    for target in targets:
-        version = package_version(target["serial"])
-        if version and version.get("apk_paths"):
-            candidates.append({**target, **version})
-    if not candidates:
-        raise FileNotFoundError(f"No connected ADB target has {PACKAGE} installed.")
-    source = max(candidates, key=lambda item: int(item["version_code"]))
-    version_name = str(source.get("version_name") or "unknown")
-    safe_name = re.sub(r"[^A-Za-z0-9._-]+", "-", version_name)[:48].strip("-") or "unknown"
-    destination = game_cache_root() / f"{int(source['version_code'])}-{safe_name}"
-    destination.mkdir(parents=True, exist_ok=True)
-    pulled = []
-    try:
-        for index, remote_path in enumerate(source["apk_paths"]):
-            remote = str(remote_path).strip()
-            if not remote.startswith("/") or ".." in PurePosixPath(remote).parts:
-                raise RuntimeError("ADB returned an unsafe package path.")
-            basename = re.sub(r"[^A-Za-z0-9._-]+", "_", PurePosixPath(remote).name) or f"split-{index}.apk"
-            if not basename.lower().endswith(".apk"):
-                basename += ".apk"
-            local = destination / (f"{index:02d}-" + basename)
-            result = _host_adb("-s", source["serial"], "pull", remote, str(local), timeout=300)
-            if result.returncode or not local.is_file() or local.stat().st_size <= 0:
-                raise RuntimeError("Could not pull Ant Legion package file " + remote + ": " + (result.stderr or result.stdout or "")[-250:])
-            pulled.append(local)
-    except BaseException:
-        for path in pulled:
-            path.unlink(missing_ok=True)
-        raise
-    metadata = {
-        "package": PACKAGE,
-        "version_code": int(source["version_code"]),
-        "version_name": source.get("version_name"),
-        "source_serial": source["serial"],
-        "source_provider": source.get("provider"),
-        "extracted_at": int(time.time()),
-        "apk_paths": [str(path.resolve()) for path in pulled],
-        "obb_paths": [],
-        "files": [{"path": str(path.resolve()), "name": path.name,
-                   "size": path.stat().st_size, "sha256": _sha256_file(path)} for path in pulled],
+    """Disabled: official-store-only policy (no local APK pull/transfer)."""
+    raise RuntimeError(OFFICIAL_ONLY_MESSAGE)
+
+
+def official_store_status(serial: str) -> dict:
+    """Honest official-store state for one booted guest; never installs."""
+    play = _adb(serial, "shell", "pm", "path", "com.android.vending")
+    play_installed = play.returncode == 0 and "package:" in (play.stdout or "")
+    game_installed = _package_installed(serial)
+    if game_installed:
+        next_step = "Ant Legion is installed; Auto-Setup will launch and verify it."
+    elif play_installed:
+        next_step = ("Open MonkeyEmu-01, sign in to Google Play yourself, "
+                     "install Ant Legion from the official store listing, "
+                     "then run Auto-Setup again to verify it.")
+    else:
+        next_step = ("This Android guest image has no Google Play Store, so "
+                     "Ant Legion cannot be installed the official way yet. "
+                     "Use an official-store-capable Android image; MonkeyBot "
+                     "will not sideload or transfer an APK instead.")
+    return {
+        "package": PACKAGE, "store_url": OFFICIAL_STORE_URL,
+        "play_store_installed": play_installed,
+        "ant_legion_installed": game_installed,
+        "manual_sign_in_required": not game_installed,
+        "official_store_only": True, "next_step": next_step,
     }
-    _write_json_atomic(destination / "manifest.json", metadata)
-    settings = game_update_settings()
-    settings["last_extracted_source_serial"] = source["serial"]
-    settings["last_extracted_version_code"] = metadata["version_code"]
-    settings["last_extracted_version_name"] = metadata["version_name"]
-    settings["last_extracted_path"] = str(destination.resolve())
-    _write_json_atomic(game_update_settings_path(), settings)
-    return metadata
 
 
 def _base_game_metadata() -> dict:
@@ -1364,7 +1375,7 @@ def check_game_update(source_serial: str | None = None) -> dict:
         "message": (
             f"Ant Legion {candidate.get('version_name') or 'version'} (code {candidate_code}) is newer than the newest installed target."
             if update_available else
-            "No newer verified Ant Legion package was found. Configure a connected local ADB source or a pinned HTTPS update manifest."
+            "No newer Ant Legion version was detected. Updates install only from the official Google Play Store inside each guest."
         ),
     }
 
@@ -1644,22 +1655,12 @@ def sync_game_update(*, auto_update_enabled=None, source_serial=None, update_url
         # The latest check report was persisted above; do not write it twice.
         return {"success": True, **report, "applied": False,
                 "vision_update_required": bool(vision_update_required)}
-    if candidate.get("source") == "remote":
-        package = _download_remote_update(_remote_update_metadata(settings))
-    else:
-        package = extract_local_apk(candidate.get("serial"))
-    applied = apply_game_update(package)
-    settings = game_update_settings()
-    settings["last_updated_at"] = int(time.time())
-    settings["last_update_result"] = {
-        "version_code": applied.get("version_code"),
-        "version_name": applied.get("version_name"),
-        "shared_base_updated": applied.get("shared_base_updated"),
-    }
-    _write_json_atomic(game_update_settings_path(), settings)
-    return {"success": True, **report, "applied": True, "update": applied,
+    # Official-store-only: report the update, never pull/download/install it.
+    return {"success": True, **report, "applied": False,
+            "official_store_only": True,
+            "message": OFFICIAL_ONLY_MESSAGE + " Update Ant Legion inside "
+                       "each guest from Google Play, then re-check.",
             "vision_update_required": bool(vision_update_required)}
-
 
 def apply_game_update(package: dict) -> dict:
     """Apply exactly one transactional Ant Legion update at a time in this host process."""
@@ -1819,8 +1820,8 @@ def update_instance_settings(instance_id: str, *, eco_mode=None, eco_fps=None,
         item["eco_mode"] = eco_mode
     if eco_fps is not None:
         fps = int(eco_fps)
-        if not 10 <= fps <= 50:
-            raise ValueError("Eco FPS must be between 10 and 50.")
+        if not 10 <= fps <= TARGET_FPS:
+            raise ValueError(f"Eco FPS must be between 10 and {TARGET_FPS}.")
         item["eco_fps"] = fps
     if mute_android_system is not None:
         if type(mute_android_system) is not bool:
@@ -1916,7 +1917,8 @@ def instance_manager_status() -> dict:
                        "stopped": sum(not x.get("running") for x in rows),
                        "boot_verified": sum(bool(x.get("running") and x.get("boot_verified")) for x in rows),
                        "active": sum(bool(x.get("running") and x.get("runtime_verified")
-                                          and x.get("game_foreground_verified")) for x in rows)}}
+                                          and x.get("game_foreground_verified")) for x in rows),
+                       "missing_disk": missing_disk_count()}}
 
 def status() -> dict:
     qemu = shutil.which(qemu_binary()) or (qemu_binary() if Path(qemu_binary()).is_file() else None)
@@ -1975,9 +1977,14 @@ def status() -> dict:
     return {
         "product": "Monkey Emulator / Ant Legion", "package": PACKAGE,
         "resolution": [WIDTH, HEIGHT], "density_dpi": DPI, "memory_mb": MEMORY_MB,
-        "vcpus": VCPUS, "qemu": qemu, "qemu_img": qimg, "adb": adb,
+        "vcpus": VCPUS, "target_fps": TARGET_FPS, "profile": dict(LEAN_PROFILE),
+        "counts": {"total": len(instances),
+                   "running": sum(bool(x.get("running")) for x in instances),
+                   "stopped": sum(not x.get("running") for x in instances),
+                   "missing_disk": missing_disk_count()}, "qemu": qemu, "qemu_img": qimg, "adb": adb,
         "base_image_verified": base_ok, "base_image": str(base) if base else None,
         "base_image_error": reason, "accelerator": host_accelerator()[0],
+        "accelerator_hardware": host_accelerator()[1],
         "display_modes": ["gtk", "sdl", "vnc", "none"], "instances": instances,
         "guest_boot_verified": any(x.get("running") and x.get("boot_verified") for x in instances),
         "ant_legion_installed": ant_legion_installed,

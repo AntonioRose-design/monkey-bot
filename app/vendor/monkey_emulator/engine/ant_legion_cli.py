@@ -351,7 +351,7 @@ def main(argv=None):
                 "Install QEMU, qemu-img and Android platform-tools (ADB).",
                 "Windows: install/enable the WHPX optional feature. Linux/ChromeOS: grant access to /dev/kvm when available; TCG remains the fallback.",
                 "Set MONKEY_EMULATOR_BASE_IMAGE to a legally obtained bootable Android x86_64 QCOW2 image and MONKEY_EMULATOR_BASE_SHA256 to its SHA-256.",
-                "Install a licensed Ant Legion APK after first guest boot; package id must be com.global.antgame.",
+                "Install Ant Legion only from the official Google Play Store inside the guest (manual sign-in); package id com.global.antgame. No APK pull/transfer/sideload.",
                 "Display: auto selects SDL on Windows, GTK on Linux desktop, and VNC/headless where configured. VNC binds to 127.0.0.1 only.",
                 "Use monkey-emu create NAME (managed ADB port is allocated at/above 16555), then monkey-emu start ID.",
                 "Start reports Boot Verified only after ADB, sys.boot_completed=1 and Android package service readiness; runtime_verified additionally requires Ant Legion foreground confirmation."

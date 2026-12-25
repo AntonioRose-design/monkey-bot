@@ -380,22 +380,31 @@ def auto_provision_all(*, finalize: bool = False, progress_callback=None,
     if type(finalize) is not bool:
         raise ValueError("finalize must be a boolean.")
 
+    last = {"stage": "starting", "progress": 0}
+
     def report(stage: str, progress: int, message: str) -> None:
+        last["stage"] = stage
+        last["progress"] = progress
         if callable(progress_callback):
             try:
                 progress_callback(stage, progress, message)
             except Exception:
                 pass
 
+    def _forward(stage: str, progress: int, message: str) -> None:
+        last["stage"] = stage
+        last["progress"] = progress
+        report(stage, progress, message)
+
     report("qemu", 8, "Checking QEMU and installing missing host tools.")
     host = install_qemu()
     report("android", 24, "QEMU is ready. Resolving the verified Android-x86 installer and provisioning the isolated guest disk.")
     result = run_cli(
         "auto-provision-all", *(["--finalize"] if finalize else []),
-        timeout=7200, progress_callback=progress_callback,
+        timeout=7200, progress_callback=_forward,
     )
     readiness = result.get("readiness") or probe_monkey_emulator()
-    stage = str(result.get("stage") or "unknown")
+    stage = str(result.get("stage") or last["stage"] or "error")
     agents = None
     android_agent = None
     instance_id = str(result.get("instance_id") or "").strip()
@@ -424,21 +433,28 @@ def auto_provision_all(*, finalize: bool = False, progress_callback=None,
                     "reason": "The verified guest did not expose an ADB port in the readiness report.",
                 }
     _next_steps = {
-        "android_base_ready": "Connect a local ADB source with Ant Legion (com.global.antgame) installed, then click 1-Click Auto-Setup again to transfer the game.",
+        "android_base_ready": "Open MonkeyEmu-01, sign in to Google Play yourself and install Ant Legion (com.global.antgame) from the official store, then click 1-Click Auto-Setup again to verify it. MonkeyBot does not transfer APKs.",
         "android_boot_not_verified": "Android did not pass ADB boot verification. Click 1-Click Auto-Setup again to retry the boot check; no installed marker was written.",
-        "game_not_verified": "Android booted but Ant Legion was not verified in the guest. Click 1-Click Auto-Setup again to retry the game install and launch check.",
+        "game_not_verified": "Android booted but Ant Legion was not verified in the guest. Install/update it from the official Google Play Store inside MonkeyEmu-01, then click 1-Click Auto-Setup again.",
         "ready": "MonkeyEmu-01 is verified. Create or start your nest from Your instances.",
     }
     next_step = str(result.get("next_step") or _next_steps.get(stage) or
                     "Click 1-Click Auto-Setup again to continue from stage '" + stage + "'.")
     message = str(result.get("message") or
                   ("Provisioning and runtime verification completed." if stage == "ready" else next_step))
-    report("complete", 100, message)
+    success = stage == "ready" and bool(result.get("runtime_verified"))
+    if success:
+        report("complete", 100, message)
+    else:
+        # Never dress a needs-action/failed stage up as 100% complete.
+        report(stage, min(int(last["progress"] or 0), 99), message)
     return {
         **result,
+        "stage": stage,
         "message": message,
         "next_step": next_step,
-        "success": stage == "ready" and bool(result.get("runtime_verified")),
+        "error": None if success else message,
+        "success": success,
         "host_setup": host,
         "readiness": readiness,
         "host_heartbeat": agents,
