@@ -180,7 +180,14 @@ class UnattendedInstallSafetyTests(unittest.TestCase):
             base = Path(folder) / "base"
             base.mkdir()
             disk = base / unattended_install.DISK_NAME
-            disk.write_bytes(b"managed-android-image" * 100000)
+            # A resumable pending install: QCOW2 header + installed-size
+            # allocation (an empty ~197120B disk is quarantined instead).
+            header = bytearray(64)
+            header[:4] = b"QFI\xfb"
+            header[24:32] = (8 * 1024**3).to_bytes(8, "big")
+            disk.write_bytes(bytes(header))
+            with disk.open("r+b") as stream:
+                stream.truncate(300 * 1024**2)
             pending = Path(str(disk) + unattended_install.PENDING)
             pending.write_text(json.dumps({
                 "schema": 1,
