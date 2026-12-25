@@ -198,7 +198,7 @@ class TopPageStructureTests(unittest.TestCase):
         for child in ("firstRunHealthList", "telemetryRows",
                       "telemetryRefresh", "exportDiagnostics"):
             self.assertIn(child, details["children"])
-        self.assertIn("Details — what went wrong, durations, diagnostics",
+        self.assertIn("Details — what went wrong and how long it took",
                       self.html)
         # Top page expands with the panel, not with nested Details.
         self.assertNotIn("telemetryTopPage", details["children"])

@@ -32,7 +32,7 @@
   }catch(e){simpleStats=null}finally{statsBusy=false}
  }
  function step(done,title,body,actionLabel,action){
-  return '<div class="onboard-step'+(done?' done':'')+'"><span class="step-state">'+(done?'✓':'○')+'</span><h3>'+esc(title)+'</h3><p>'+esc(body)+'</p>'+(done?'<span class="small">Done</span>':'<button type="button" class="primary" data-onboard="'+action+'">'+esc(actionLabel)+'</button>')+'</div>';
+  return '<div class="onboard-step'+(done?' done':'')+'"><span class="step-state">'+(done?'✓':'○')+'</span><h3>'+esc(title)+'</h3><p>'+esc(body)+'</p>'+(done?'<span class="small">Done</span>':actionLabel?'<button type="button" class="primary" data-onboard="'+action+'">'+esc(actionLabel)+'</button>':'<span class="small">Use Start below</span>')+'</div>';
  }
  function renderSimple(){try{renderSimpleInner()}catch(e){if(window.console)console.warn('Simple Mode render',e)}}
  function renderSimpleInner(){
@@ -54,7 +54,7 @@
    step(scanned>0,'2. Scan Characters',scanned?scanned+' characters discovered.':'Run Scan Characters to discover characters on the selected nest.','Scan Characters','characters')+
    step(presetChosen,'3. Pick a preset',presetChosen?'Preset applied. Change it any time below.':'Daily Farm is the safe starting point.','Use Daily Farm','preset')+
    step(on>0,'4. Routines on',on?on+' routines enabled.':'A preset turns on recommended routines for you.','Use Daily Farm','preset')+
-   step(!!(rotationStatus&&rotationStatus.active),'5. Start','Press Start and watch the live mirror. Pause or stop any time.','Start now','start');
+   step(!!(rotationStatus&&rotationStatus.active),'5. Start','Press the big Start button below and watch the live mirror. Pause or stop any time.','','');
   document.querySelectorAll('[data-simple-preset]').forEach(function(b){b.setAttribute('aria-pressed',b.dataset.simplePreset===store.get(PRESET_KEY)?'true':'false')});
   // Friendlier status language in simple mode
   document.querySelectorAll('[data-routine-status]').forEach(function(pill){

@@ -205,12 +205,30 @@ def repository_root() -> Path:
     return Path(__file__).resolve().parents[1]
 
 
+def _resolved_commit(commit_hash: str | None = None) -> str:
+    """Real build id for cache-busting; never the literal 'unknown'."""
+    value = str(commit_hash or os.environ.get("MONKEY_BOT_DESKTOP_COMMIT", "")).strip()
+    if value and value != "unknown":
+        return value[:16]
+    try:
+        import subprocess as _sp
+        result = _sp.run(["git", "rev-parse", "--short", "HEAD"],
+                         cwd=repository_root(), capture_output=True,
+                         text=True, timeout=1.5, check=False)
+        if result.returncode == 0 and result.stdout.strip():
+            return result.stdout.strip()[:16]
+    except Exception:
+        pass
+    try:
+        from .version import APP_VERSION
+        return "v" + APP_VERSION
+    except Exception:
+        return "desktop"
+
+
 def desktop_url(token: str = "", commit_hash: str | None = None) -> str:
     """Open beta sign-in with a commit-keyed URL; never disclose the API token."""
-    version = str(
-        commit_hash or os.environ.get("MONKEY_BOT_DESKTOP_COMMIT", "") or "unknown"
-    ).strip()[:16] or "unknown"
-    return f"{BASE_URL}/?v={quote(version, safe='')}"
+    return f"{BASE_URL}/?v={quote(_resolved_commit(commit_hash), safe='')}"
 
 
 def _load_dotenv_environment(root: Path) -> None:
@@ -508,7 +526,7 @@ _SPLASH_HTML = """<!doctype html><html><head><meta charset="utf-8"><meta name="v
 body{display:grid;place-items:center;background:radial-gradient(ellipse at 50% 42%,rgba(250,204,21,.13),transparent 48%),linear-gradient(145deg,#0b0e14,#07090e 68%)}
 .shell{text-align:center;padding:32px}.mark{width:78px;height:78px;margin:0 auto 20px;border:1px solid rgba(250,204,21,.55);border-radius:24px;display:grid;place-items:center;background:linear-gradient(145deg,rgba(250,204,21,.2),rgba(250,204,21,.035));box-shadow:0 0 55px rgba(250,204,21,.12);font-size:40px}
 h1{margin:0;font-size:25px;letter-spacing:.06em;font-weight:900;background:linear-gradient(100deg,#fff2b3,#facc15,#d6a51a);-webkit-background-clip:text;background-clip:text;color:transparent}
-p{margin:8px 0 23px;color:#8993a4;font-size:10px;letter-spacing:.2em;text-transform:uppercase}.track{width:156px;height:3px;margin:auto;background:#202735;border-radius:9px;overflow:hidden}.track:after{content:'';display:block;width:42%;height:100%;background:linear-gradient(90deg,#eab308,#fff0a6);border-radius:9px;animation:load 1.1s ease-in-out infinite alternate}@keyframes load{from{transform:translateX(-5%)}to{transform:translateX(145%)}}</style></head><body><div class="shell"><div class="mark">🐒</div><h1>MONKEYBOT</h1><p>Deep Obsidian • Solar Banana</p><div class="track"></div></div></body></html>"""
+p{margin:8px 0 23px;color:#8993a4;font-size:10px;letter-spacing:.2em;text-transform:uppercase}.track{width:156px;height:3px;margin:auto;background:#202735;border-radius:9px;overflow:hidden}.track:after{content:'';display:block;width:42%;height:100%;background:linear-gradient(90deg,#eab308,#fff0a6);border-radius:9px;animation:load 1.1s ease-in-out infinite alternate}@keyframes load{from{transform:translateX(-5%)}to{transform:translateX(145%)}}</style></head><body><div class="shell"><div class="mark">M</div><h1>MONKEYBOT</h1><p>Deep Obsidian • Solar Banana</p><div class="track"></div></div></body></html>"""
 
 def _show_update_toast(window) -> None:
     """Show a small in-app update notice without interrupting the active session."""
@@ -575,11 +593,11 @@ def _watch_api_and_load(window, base_url: str, commit_hash: str, timeout_seconds
             try:
                 with urllib.request.urlopen(health_url, timeout=0.35) as response:
                     if response.status in (200, 401, 403):
-                        window.load_url(f"{base_url}/?v={quote(commit_hash or 'unknown', safe='')}")
+                        window.load_url(f"{base_url}/?v={quote(_resolved_commit(commit_hash), safe='')}")
                         return
             except urllib.error.HTTPError as exc:
                 if exc.code in (401, 403):
-                    window.load_url(f"{base_url}/?v={quote(commit_hash or 'unknown', safe='')}")
+                    window.load_url(f"{base_url}/?v={quote(_resolved_commit(commit_hash), safe='')}")
                     return
                 last_error = exc
             except (OSError, urllib.error.URLError) as exc:
@@ -610,7 +628,7 @@ def run_desktop() -> int:
     )
     if os.name != "nt":
         raise RuntimeError("app.desktop_launcher is the Windows launcher; use app.linux_desktop_launcher on Linux.")
-    commit_hash = os.environ.get("MONKEY_BOT_DESKTOP_COMMIT", "unknown")
+    commit_hash = _resolved_commit()
 
     token = _configure_environment(root)
     listener: socket.socket | None = None
