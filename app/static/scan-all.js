@@ -81,9 +81,14 @@
   async function deliver(bundle, status) {
     var r, result;
     try {
+      var headers = { 'content-type': 'application/json' };
+      try {
+        var sessionToken = localStorage.getItem('monkeyBotSessionToken');
+        if (sessionToken) headers.authorization = 'Bearer ' + sessionToken;
+      } catch (e) { /* loopback route still accepts the desktop press */ }
       r = await fetch('/api/scan-report', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: headers,
         body: JSON.stringify(bundle)
       });
       result = await r.json().catch(function () { return {}; });

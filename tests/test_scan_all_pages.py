@@ -24,6 +24,7 @@ def test_delivery_honest_and_scrubbed():
     # which saves to Downloads and forwards with the relay host credential.
     # The old client-side admin-session/blob-download path is deleted.
     assert "fetch('/api/scan-report'" in JS
+    assert "monkeyBotSessionToken" in JS
     assert "Scan sent to Discord" in JS
     assert "saved to Downloads" in JS
     assert "No admin session" not in JS
