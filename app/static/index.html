@@ -737,8 +737,8 @@ body.simple-mode .routine-card{padding:10px 12px}
  </div>
 </section>
 
-<details id="telemetryPanel" class="panel" open aria-label="Routine results and first-run health">
- <summary><span>📊 Routine results &amp; health</span><span class="telemetry-summary-text" id="telemetrySummary">Checking…</span><span class="telemetry-toggle" id="telemetryToggle">Hide results ▴</span></summary>
+<details id="telemetryPanel" class="panel" aria-label="Routine results and first-run health">
+ <summary><span>📊 Routine results &amp; health</span><span class="telemetry-summary-text" id="telemetrySummary">Checking…</span><span class="telemetry-toggle" id="telemetryToggle">Show results ▾</span></summary>
  <div class="panel-body">
   <div class="tp-head"><div><span class="upper">Proof, not promises</span>
   <h2 id="telemetryTitle">Routine results &amp; first-run health</h2></div></div>
@@ -816,7 +816,8 @@ body.simple-mode .routine-card{padding:10px 12px}
  <p class="small monkeyemu-version-status" id="monkeyEmuUpdateStatus">Ant Legion update source has not been checked.</p>
  <div class="monkeyemu-actions monkeyemu-setup-actions">
    <button type="button" id="refreshMonkeyEmu">Refresh prerequisites</button>
-   <button type="button" id="installMonkeyEmuQemu">1. Install QEMU</button>
+   <button type="button" id="installMonkeyEmuQemu">1. Install QEMU (free)</button>
+   <p class="small qemu-help">QEMU is the free engine Monkey Emulator runs on. Tap Install and approve the Windows permission prompt if it appears — it can take a few minutes. Nothing here is ready until the cards above say Detected / Verified.</p>
    <button type="button" id="provisionMonkeyEmuBase">2. Import / Fetch Android Disk Image</button>
    <button type="button" id="installMonkeyEmuApk">3. Load Ant Legion APK/XAPK</button>
    <button type="button" id="extractLocalAntLegion">Extract From Local Emulator</button>
@@ -987,9 +988,10 @@ body.simple-mode .routine-card{padding:10px 12px}
 <div id="whatsNewModal" class="whats-new-overlay hidden" aria-hidden="true">
  <section class="whats-new-dialog" role="dialog" aria-modal="true" aria-labelledby="whatsNewTitle">
   <header class="whats-new-head">
-   <div><small>MONKEYBOT DESKTOP • RELEASE NOTES</small><h2 id="whatsNewTitle">What’s New</h2><p>Latest curated releases and the ten newest commits in this checkout.</p></div>
+   <div><small>MONKEYBOT DESKTOP • RELEASE NOTES</small><h2 id="whatsNewTitle">What’s New</h2><p>What changed for you, in plain language. Newest first.</p></div>
    <button type="button" class="ghost" id="closeWhatsNew" aria-label="Close What’s New">✕</button>
   </header>
+  <details class="whats-new-dev-details"><summary>Developer history (commits and full project log)</summary>
   <section class="whats-new-commit-wrap" aria-label="Latest Git commits">
    <div class="whats-new-commit-heading">LATEST 10 GIT COMMITS</div>
    <div class="whats-new-commits" id="whatsNewCommits" aria-live="polite"><p class="small">Loading commit history…</p></div>
@@ -1006,9 +1008,10 @@ body.simple-mode .routine-card{padding:10px 12px}
     <button type="button" class="history-filter" data-history-filter="day">By Day</button>
    </div>
    <label class="small" for="whatsNewHistorySearch">Search history</label>
-   <input id="whatsNewHistorySearch" type="search" placeholder="Search commits, releases, dates…" style="width:100%;margin:6px 0 12px">
+   <input id="whatsNewHistorySearch" type="search" placeholder="Search developer history…" style="width:100%;margin:6px 0 12px">
    <div id="whatsNewHistory" aria-live="polite"><p class="small">Loading full project history…</p></div>
   </section>
+  </details>
   <section class="whats-event-status" id="whatsNewEventStatus"><h3>Live Event Objective Intelligence</h3><p>Event completion and reset states load when a fleet nest is selected.</p></section>
 
   <footer class="whats-new-foot"><span>Solar Banana Gold • Deep Obsidian</span><button type="button" class="primary" id="doneWhatsNew">Done</button></footer>

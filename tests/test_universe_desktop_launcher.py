@@ -47,7 +47,7 @@ class UniverseDesktopLauncherTests(unittest.TestCase):
         self.assertIn('"monkeybot_desktop": monkeybot_icon,', generator)
         self.assertIn('"monkey_multiplayer": multiplayer_icon,', generator)
         self.assertIn('"monkey_emulator": emulator_icon,', generator)
-        self.assertIn("approved_icon(name) or fallback()", generator)
+        self.assertIn("approved_icon(name) or embedded_approved_icon(name) or fallback()", generator)
         self.assertIn('png = OUT / f"{name}.png"', generator)
         self.assertIn('ico = OUT / f"{name}.ico"', generator)
         self.assertIn('sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (256, 256)]', generator)

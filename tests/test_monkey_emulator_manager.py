@@ -168,7 +168,7 @@ class MonkeyEmulatorManagerTests(unittest.TestCase):
         self.assertEqual(result["qemu"], qemu)
         self.assertEqual(result["adb"], adb)
         self.assertEqual(run.call_count, 1)
-        self.assertEqual(run.call_args.args[0], ["winget", "install", "-e", "--id", "SoftwareFreedomConservancy.QEMU", "--accept-source-agreements", "--accept-package-agreements"])
+        self.assertEqual(run.call_args.args[0], ["winget", "install", "-e", "--id", "SoftwareFreedomConservancy.QEMU", "--accept-source-agreements", "--accept-package-agreements", "--silent", "--disable-interactivity"])
 
     def test_linux_setup_uses_requested_apt_qemu_packages(self):
         completed = type("Completed", (), {"returncode": 0, "stdout": "", "stderr": ""})()
