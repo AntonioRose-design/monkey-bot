@@ -423,10 +423,21 @@ def auto_provision_all(*, finalize: bool = False, progress_callback=None,
                     "success": False,
                     "reason": "The verified guest did not expose an ADB port in the readiness report.",
                 }
-    report("complete", 100, str(result.get("message") or
-           ("Provisioning and runtime verification completed." if stage == "ready" else "Setup stage completed; review the returned next step.")))
+    _next_steps = {
+        "android_base_ready": "Connect a local ADB source with Ant Legion (com.global.antgame) installed, then click 1-Click Auto-Setup again to transfer the game.",
+        "android_boot_not_verified": "Android did not pass ADB boot verification. Click 1-Click Auto-Setup again to retry the boot check; no installed marker was written.",
+        "game_not_verified": "Android booted but Ant Legion was not verified in the guest. Click 1-Click Auto-Setup again to retry the game install and launch check.",
+        "ready": "MonkeyEmu-01 is verified. Create or start your nest from Your instances.",
+    }
+    next_step = str(result.get("next_step") or _next_steps.get(stage) or
+                    "Click 1-Click Auto-Setup again to continue from stage '" + stage + "'.")
+    message = str(result.get("message") or
+                  ("Provisioning and runtime verification completed." if stage == "ready" else next_step))
+    report("complete", 100, message)
     return {
         **result,
+        "message": message,
+        "next_step": next_step,
         "success": stage == "ready" and bool(result.get("runtime_verified")),
         "host_setup": host,
         "readiness": readiness,
