@@ -147,3 +147,118 @@ test("canonical host fleet: 13 LDPlayer9 + 4 phantoms + duplicate running = 13",
     [...ld, { ...phantoms[0], explicitly_linked: true }], new Set());
   assert.equal(linked.length, 14);
 });
+
+// --- Account select prompt (startup, LD MultiPlayer-style) ---
+const acct = runInNewContext(
+  `${match[0]}\n({ mpAccountFleet, mpAccountRowsHtml, mpSelectedAccounts, mpStartSelectedAccounts, mpAccountName })`,
+);
+
+function fleet13PlusNoise() {
+  const named = Array.from({ length: 13 }, (_, i) => ({
+    id: `ld-${i + 1}`, name: `[LD9] Nest ${i + 1}`, provider: "LDPlayer",
+    emulator_engine: "LDPlayer", emulator_index: i + 1,
+    discovery_key: `ldplayer9-${i + 1}`,
+    ldconsole_path: "C:\\LDPlayer\\LDPlayer9\\ldconsole.exe",
+    emulator_state: i === 0 ? "running" : "stopped",
+    status: i === 0 ? "online" : "offline", bot_enabled: i === 0,
+  }));
+  const noise = [
+    { id: "base", name: "[LD9] LDPlayer", provider: "LDPlayer",
+      emulator_engine: "LDPlayer", emulator_index: 0,
+      discovery_key: "ldplayer9-0",
+      ldconsole_path: "C:\\LDPlayer\\LDPlayer9\\ldconsole.exe",
+      emulator_state: "stopped", status: "offline" },
+    { id: "nox-0", name: "[Nox]nox", provider: "Nox", emulator_engine: "Nox",
+      emulator_index: 0, discovery_key: "nox:nox" },
+    { id: "nox-1", name: "[Nox]Nox_1", provider: "Nox", emulator_engine: "Nox",
+      emulator_index: 1, discovery_key: "nox:Nox_1" },
+    { id: "adb-0", name: "[ADB] SM G973N", provider: "ADB",
+      emulator_engine: "ADB", discovery_key: "adb:127.0.0.1:5555",
+      endpoint: "127.0.0.1:5555", emulator_state: "running" },
+    { id: "adb-1", name: "[ADB] V2218A", provider: "ADB",
+      emulator_engine: "ADB", discovery_key: "adb:emulator-5554",
+      emulator_state: "running" },
+    { id: "emu-1", name: "MonkeyEmu-01", provider: "MonkeyEmu",
+      emulator_engine: "MonkeyEmu", discovery_key: "monkeyemu:nest-01",
+      emulator_state: "stopped", status: "offline" },
+    { id: "ld14", name: "[LD14] Farm", provider: "LDPlayer",
+      emulator_engine: "LDPlayer", emulator_index: 3,
+      discovery_key: "ldplayer14-3",
+      ldconsole_path: "C:\\LDPlayer\\LDPlayer14\\ldconsole.exe" },
+  ];
+  return [...noise, ...named, { ...named[2], id: "ld-dup" }];
+}
+
+test("account fleet: 13 named LDPlayer9 only, base/phantoms/MonkeyEmu excluded", () => {
+  const fleet = acct.mpAccountFleet(fleet13PlusNoise());
+  assert.equal(fleet.length, 13);
+  assert.deepEqual(
+    [...fleet.map((row) => row.discovery_key)],
+    Array.from({ length: 13 }, (_, i) => `ldplayer9-${i + 1}`));
+  assert.ok(fleet.every((row) => !/Nox|SM G973N|V2218A|MonkeyEmu|LD14/.test(row.name)));
+});
+
+test("account rows: checkbox state and running state are shown", () => {
+  const out = acct.mpAccountRowsHtml(fleet13PlusNoise(), new Set(["ld-2", "ld-3"]));
+  assert.equal((out.match(/data-account-select=/g) || []).length, 13);
+  assert.equal((out.match(/ checked>/g) || []).length, 2);
+  assert.match(out, /data-account-select="ld-2"[^>]* checked>/);
+  assert.doesNotMatch(out, /data-account-select="ld-4"[^>]* checked>/);
+  assert.match(out, /Nest 1/);
+  assert.match(out, /acct-pill on[^>]*><i class="dot"><\/i>Running/);
+  assert.match(out, />Stopped</);
+  assert.doesNotMatch(out, /SM G973N|MonkeyEmu-01|\[LD9\] LDPlayer/);
+  const empty = acct.mpAccountRowsHtml([], new Set());
+  assert.match(empty, /No named LDPlayer9 nests found yet/);
+});
+
+test("select all / none drive the selected set the page renders", () => {
+  const rows = fleet13PlusNoise();
+  const all = new Set(acct.mpAccountFleet(rows).map((row) => String(row.id)));
+  assert.equal(acct.mpSelectedAccounts(rows, all).length, 13);
+  assert.equal((acct.mpAccountRowsHtml(rows, all).match(/ checked>/g) || []).length, 13);
+  const none = new Set();
+  assert.equal(acct.mpSelectedAccounts(rows, none).length, 0);
+  assert.equal((acct.mpAccountRowsHtml(rows, none).match(/ checked>/g) || []).length, 0);
+});
+
+test("start selected launches only checked stopped nests, reports running/failed", async () => {
+  const rows = fleet13PlusNoise();
+  const launched = [];
+  const progress = [];
+  const result = await acct.mpStartSelectedAccounts(
+    rows, new Set(["ld-1", "ld-2", "ld-3", "base", "emu-1"]),
+    async (item) => {
+      launched.push(item.id);
+      if (item.id === "ld-3") throw new Error("manager not found");
+    },
+    { onProgress: (item, state) => progress.push(`${item.id}:${state}`) });
+  // ld-1 already running: never relaunched. base/MonkeyEmu not in fleet.
+  assert.deepEqual(launched, ["ld-2", "ld-3"]);
+  assert.deepEqual([...result.started.map((row) => row.id)], ["ld-2"]);
+  assert.deepEqual([...result.alreadyRunning.map((row) => row.id)], ["ld-1"]);
+  assert.equal(result.failed.length, 1);
+  assert.equal(result.failed[0].item.id, "ld-3");
+  assert.match(result.failed[0].message, /manager not found/);
+  assert.deepEqual(progress, [
+    "ld-1:running", "ld-2:starting", "ld-2:started",
+    "ld-3:starting", "ld-3:failed",
+  ]);
+  const none = await acct.mpStartSelectedAccounts(rows, new Set(), async () => {
+    throw new Error("must not launch");
+  });
+  assert.equal(none.targets.length, 0);
+});
+
+test("startup prompt is wired: open on load, Start Selected, skip, reopen", () => {
+  assert.match(html, /id="accountSelect" class="acct-select is-open"/);
+  assert.match(html, /Choose <em>accounts<\/em> to start/);
+  assert.match(html, /id="acctSelectAll">Select all</);
+  assert.match(html, /id="acctSelectNone">Select none</);
+  assert.match(html, /id="acctStart" disabled>▶ Start Selected</);
+  assert.match(html, /id="acctSkip">Open deck without starting</);
+  assert.match(html, /id="openAccountSelect"/);
+  assert.match(html, /mpStartSelectedAccounts\(hostInstances,selectedAccounts/);
+  assert.match(html, /api\/instances\/'\+encodeURIComponent\(item\.id\)\+'\/launch/);
+  assert.doesNotMatch(html, /pro-instance/);
+});
