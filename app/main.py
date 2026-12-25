@@ -1467,9 +1467,11 @@ def _disk_backed_rows(rows) -> list:
         if (item.get('emulator_engine') == 'LDPlayer'
                 and item.get('console_path')
                 and item.get('emulator_index') is not None):
-            vm_dir = (Path(item['console_path']).parent / 'vms'
-                      / f"leidian{int(item['emulator_index'])}")
-            if not vm_dir.is_dir():
+            vms_root = Path(item['console_path']).parent / 'vms'
+            vm_dir = vms_root / f"leidian{int(item['emulator_index'])}"
+            # Only a proven deletion filters: the install's vms store
+            # exists but this nest's folder is gone from it.
+            if vms_root.is_dir() and not vm_dir.is_dir():
                 continue
         kept.append(row)
     return kept
