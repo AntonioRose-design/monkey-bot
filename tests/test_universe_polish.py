@@ -26,7 +26,7 @@ class VersionSingleSourceTests(unittest.TestCase):
         self.assertNotIn("Vision", MULTI)
         # Commit hash is tooltip detail, never the headline.
         self.assertNotIn("'COMMIT '+", INDEX)
-        self.assertIn("byId('buildHash').title='Build '", INDEX)
+        self.assertIn("build.commit_hash!=='unknown'?'Build '+build.commit_hash", INDEX)
 
 
 class MultiPlayerCalmTests(unittest.TestCase):

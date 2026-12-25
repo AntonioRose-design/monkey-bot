@@ -25,7 +25,7 @@ class QuickActionsIdentityTests(unittest.TestCase):
 
     def test_multiplayer_is_violet_not_gold(self):
         self.assertIn("Monkey MultiPlayer Quick Actions", MULTIPLAYER)
-        self.assertIn("Violet runtime", MULTIPLAYER)
+        self.assertIn("Your nests and windows", MULTIPLAYER)
         panel = MULTIPLAYER.split(".quick-actions-panel{", 1)[1].split("}", 1)[0]
         self.assertIn("#8b5cf6", panel)
         self.assertNotIn("#f5c542", panel)

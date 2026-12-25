@@ -1279,7 +1279,7 @@ def desktop_build():
         'app_version': APP_VERSION,
         'vision_version': VISION_VERSION,
         'vision_label': VISION_LABEL,
-        'commit_hash': commit_hash or 'unknown',
+        'commit_hash': commit_hash or ('v' + APP_VERSION),
         'update_status': update_status,
     }
 

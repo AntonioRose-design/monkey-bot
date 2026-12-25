@@ -43,7 +43,7 @@ class HonestStatusTests(unittest.TestCase):
     def test_no_static_connected_pill(self):
         self.assertNotIn("Connected · localhost:8000", INDEX)
         self.assertIn('id="orbitConnection"', INDEX)
-        self.assertIn("Local engine · checking", INDEX)
+        self.assertIn("MonkeyBot on this PC · checking", INDEX)
 
     def test_routine_count_catalog_true(self):
         for page in (INDEX,):
@@ -58,7 +58,7 @@ class HonestStatusTests(unittest.TestCase):
 class WiredControlsTests(unittest.TestCase):
     def test_refresh_prerequisites_wired_with_feedback(self):
         self.assertIn("byId('refreshMonkeyEmu').addEventListener('click'", INDEX)
-        self.assertIn("Refreshing prerequisites", INDEX)
+        self.assertIn("Checking setup", INDEX)
 
     def test_single_create_instance_button(self):
         self.assertEqual(MULTI.count("＋ Create Instance"), 1)
@@ -103,9 +103,9 @@ class ParityContradictionTests(unittest.TestCase):
 
     def test_eco_fps_one_default_15(self):
         self.assertIn("Eco Mode (15 FPS)", MULTI)
-        self.assertIn('<option value="15" selected>15 FPS</option>', MULTI)
-        self.assertNotIn('<option value="30" selected>', MULTI)
-        self.assertNotIn('value="60"', MULTI.split('id="ecoFps"',1)[1].split('</select>',1)[0])
+        self.assertNotIn('id="ecoFps"', MULTI)
+        self.assertNotIn('id="setEcoFps"', MULTI)
+        self.assertEqual(MULTI.count('id="ecoAll"'), 1)
         runtime = (ROOT / "app/vendor/monkey_emulator/engine/ant_legion_runtime.py").read_text(encoding="utf-8")
         launcher = (ROOT / "app/multiplayer_launcher.py").read_text(encoding="utf-8")
         self.assertNotIn('setdefault("eco_fps", 30)', runtime)
@@ -130,7 +130,35 @@ class ParityContradictionTests(unittest.TestCase):
         self.assertIn("fleet.has(e[0])", simple)
 
     def test_maximized_width_no_void_caps(self):
-        self.assertIn("main{padding:13px;width:100%;max-width:none", INDEX)
+        self.assertIn("main{padding:13px 13px 110px;width:100%;max-width:none", INDEX)
         self.assertIn("main{width:100%;max-width:none", MULTI)
         self.assertNotIn("max-width:2100px", INDEX)
         self.assertNotIn("max-width:1700px", MULTI)
+
+class HumanCopyViewportTests(unittest.TestCase):
+    def test_no_localhost_jargon_or_dev_wall(self):
+        self.assertNotIn("LOCALHOST ONLY", MULTI)
+        self.assertNotIn("SESSION TOKEN", MULTI)
+        self.assertNotIn("Ghost Runtime / Fleet Services", MULTI)
+        self.assertNotIn("Copy AI Repair Bundle", MULTI)
+        self.assertIn("More nest tools", MULTI)
+        self.assertIn('<details class="more-nest-tools">', MULTI)
+        self.assertIn("RUNS ON THIS PC", MULTI)
+        self.assertNotIn("Local engine · checking", INDEX)
+        self.assertIn("min-height:calc(100dvh", INDEX)
+        self.assertIn("min-height:calc(100dvh", MULTI)
+
+class DesktopDupCartoonVersionTests(unittest.TestCase):
+    def test_one_start_and_no_cartoon_or_unknown_version(self):
+        simple = (STATIC / "simple-mode.js").read_text(encoding="utf-8")
+        self.assertNotIn("'Start now'", simple)
+        self.assertIn("body.simple-mode .rotation-controls", INDEX)
+        self.assertNotIn("🐒", INDEX)
+        launcher = (ROOT / "app/desktop_launcher.py").read_text(encoding="utf-8")
+        self.assertNotIn("🐒", launcher)
+        self.assertNotIn("v={quote(commit_hash or 'unknown'", launcher)
+        self.assertIn("_resolved_commit", launcher)
+        self.assertEqual(MULTI.count("＋ Create Instance"), 1)
+        self.assertIn("110px", MULTI)
+        self.assertNotIn('accountmaster.pages.dev/" target="_blank"', INDEX)
+        self.assertNotIn('accountmaster.pages.dev/" target="_blank"', MULTI)
