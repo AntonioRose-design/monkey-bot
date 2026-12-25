@@ -24,11 +24,14 @@ class FrontDoorHumanTests(unittest.TestCase):
         cls.logos_js = (STATIC / "logos-whatsnew.js").read_text(encoding="utf-8")
 
     def test_hero_whole_scene_no_voids(self):
-        # Sharp layer = entire 16:9 art; blurred cover behind fills edges.
+        # Hero box is exactly the art's 16:9 ratio, capped by viewport
+        # height, so contain shows the entire scene edge to edge: no
+        # zoom crop, no voids, no blurred wings (Antonio 2026-12-24).
         self.assertIn("center/contain", self.css)
-        self.assertIn("backdrop-filter:blur", self.css)
-        self.assertIn("width:100vw", self.css)
+        self.assertIn("aspect-ratio:16/9", self.css)
+        self.assertIn("width:min(100vw,1920px,156dvh)", self.css)
         self.assertIn("max-width:min(97vw,2400px)", self.css)
+        self.assertNotIn("/cover", self.css)  # cover was the zoom crop
         self.assertNotIn("center 38%/cover", self.css)  # old zoom crop
 
     def test_telemetry_collapsed_human_summary(self):
