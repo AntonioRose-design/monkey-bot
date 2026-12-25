@@ -35,18 +35,15 @@ else
 fi
 rm -f "$PAYLOAD/.env"
 
-# Icons: generate the four universe icons when Pillow is available,
-# otherwise fall back to the committed universe crest so a clean
-# checkout still packages. Never ship a desktop entry without an icon.
+# Icons: generate the four approved universe icons (embedded realistic
+# art only; the old banner-crest fallback was deleted). Never ship a
+# desktop entry without an icon.
 ICON_DIR="$PAYLOAD/assets/icons"
 mkdir -p "$ICON_DIR"
 if python3 -c 'import PIL' >/dev/null 2>&1 && [[ -f "$PAYLOAD/scripts/generate_universe_icons.py" ]]; then
   python3 "$PAYLOAD/scripts/generate_universe_icons.py" >/dev/null || true
 fi
 for name in ant_legion_universe monkeybot_desktop monkey_multiplayer; do
-  if [[ ! -s "$ICON_DIR/$name.png" && -s "$ICON_DIR/universe-icon-512.png" ]]; then
-    cp "$ICON_DIR/universe-icon-512.png" "$ICON_DIR/$name.png"
-  fi
   [[ -s "$ICON_DIR/$name.png" ]] || { echo "Missing icon: $name.png" >&2; exit 1; }
 done
 
