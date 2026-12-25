@@ -49,8 +49,10 @@ class HonestStatusTests(unittest.TestCase):
         for page in (INDEX,):
             self.assertNotIn("44+ Routines", page)
             self.assertNotIn("45 ROUTINES", page)
-        self.assertIn("50 routines in catalog", INDEX)
-        self.assertIn("50 ROUTINES IN CATALOG", INDEX)
+        self.assertIn("50 runnable routines", INDEX)
+        self.assertIn("49 MATRIX PROFILES · 50 RUNNABLE", INDEX)
+        self.assertNotIn("44 routine profiles", INDEX)
+        self.assertNotIn("43 routine profiles", INDEX)
 
 
 class WiredControlsTests(unittest.TestCase):
@@ -80,3 +82,53 @@ class ScanAllOverlapTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ParityContradictionTests(unittest.TestCase):
+    """2026-12-25 parity: one source per number, no duplicate entries."""
+
+    def test_multiplayer_visible_universe_nav_order(self):
+        nav = MULTI.split('class="universe-orbitnav"', 1)[1].split("</div>", 1)[0]
+        labels = re.findall(r"</i>([^<]+)</a>", nav)
+        self.assertEqual(labels, ["1 · MonkeyBot", "2 · Monkey MultiPlayer",
+                                  "3 · AccountMaster", "4 · Ant META"])
+        self.assertIn('aria-current="page"><i class="orbit-dot"></i>2 ·', MULTI)
+
+    def test_single_auto_setup_entry_each_page(self):
+        self.assertEqual(INDEX.count('id="ghostRuntimeButton"'), 1)
+        self.assertNotIn('data-quick-action="auto-setup-emulator"', INDEX)
+        self.assertEqual(MULTI.count('id="autoSetup"'), 1)
+        self.assertNotIn('id="ghostSetup"', MULTI)
+        self.assertNotIn('data-quick-action="auto-setup-emulator"', MULTI)
+
+    def test_eco_fps_one_default_15(self):
+        self.assertIn("Eco Mode (15 FPS)", MULTI)
+        self.assertIn('<option value="15" selected>15 FPS</option>', MULTI)
+        self.assertNotIn('<option value="30" selected>', MULTI)
+        self.assertNotIn('value="60"', MULTI.split('id="ecoFps"',1)[1].split('</select>',1)[0])
+        runtime = (ROOT / "app/vendor/monkey_emulator/engine/ant_legion_runtime.py").read_text(encoding="utf-8")
+        launcher = (ROOT / "app/multiplayer_launcher.py").read_text(encoding="utf-8")
+        self.assertNotIn('setdefault("eco_fps", 30)', runtime)
+        self.assertNotIn('eco_fps", 30', launcher)
+        self.assertNotIn("or 25", launcher)
+
+    def test_bot_on_label_and_tag_agree(self):
+        self.assertNotIn("<small>Bot active</small>", INDEX)
+        self.assertIn("<small>Bots on</small>", INDEX)
+        self.assertIn("item.bot_enabled?'BOT ON'", INDEX)
+        self.assertNotIn("'BOT QUEUED'", INDEX.split("const botTag=")[1].split(";")[0])
+
+    def test_fleet_one_canonical_count(self):
+        fleet = (ROOT / "app/fleet_command.py").read_text(encoding="utf-8")
+        self.assertIn("discovery_key IS NOT NULL", fleet)
+        self.assertIn('"total": len(fleet)', fleet)
+        self.assertIn('"bot_on":', fleet)
+        self.assertIn("remapInstanceId", INDEX)
+        simple = (STATIC / "simple-mode.js").read_text(encoding="utf-8")
+        self.assertIn("fleet.has(e[0])", simple)
+
+    def test_maximized_width_no_void_caps(self):
+        self.assertIn("main{padding:13px;width:100%;max-width:none", INDEX)
+        self.assertIn("main{width:100%;max-width:none", MULTI)
+        self.assertNotIn("max-width:2100px", INDEX)
+        self.assertNotIn("max-width:1700px", MULTI)

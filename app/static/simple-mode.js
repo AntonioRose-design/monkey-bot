@@ -8,7 +8,7 @@
  const B=function(){return window.__monkeybotBridge||{}};
  let userChoseMode=!!store.get(MODE_KEY);let defaultLatched=false;
  let simpleStats=null,statsBusy=false;
- function scannedCount(){return Object.values(B().characterRosterByInstance||{}).reduce(function(n,list){return n+((list&&list.length)||0)},0)}
+ function scannedCount(){const fleet=new Set((B().instances||[]).map(function(i){return i.id}));return Object.entries(B().characterRosterByInstance||{}).reduce(function(n,e){return n+(fleet.has(e[0])?((e[1]&&e[1].length)||0):0)},0)}
  function enabledCount(){const pr=B().profile;return pr&&pr.routines?pr.routines.filter(function(r){return r.enabled}).length:0}
  function runningCount(){return (B().instances||[]).filter(function(i){return typeof B().isRunning==='function'?B().isRunning(i):String(i.status||'').toLowerCase()==='running'}).length}
  function decideDefault(){

@@ -512,7 +512,7 @@ class MonkeyMultiPlayer:
         tk.Label(window, text="MORE SETTINGS", bg=PANEL, fg=CYAN,
                  font=("Segoe UI Semibold", 10)).pack(anchor="w", padx=22, pady=(18, 3))
         eco = tk.BooleanVar(value=bool(item.get("eco_mode", False)))
-        fps = tk.IntVar(value=int(item.get("eco_fps", 30)))
+        fps = tk.IntVar(value=int(item.get("eco_fps", 15)))
         mute = tk.BooleanVar(value=bool(item.get("mute_android_system", True)))
         remember = tk.BooleanVar(value=bool(item.get("remember_window", True)))
         ttk.Checkbutton(window, text="Eco Mode · cap Android refresh rate", variable=eco).pack(anchor="w", padx=22, pady=10)
@@ -710,9 +710,9 @@ class PortraitWindow:
         self.refreshing = False
         self.eco_on = bool(item.get("eco_mode", False))
         try:
-            self.eco_fps = max(10, min(50, int(item.get("eco_fps") or 25)))
+            self.eco_fps = max(10, min(50, int(item.get("eco_fps") or 15)))
         except (TypeError, ValueError):
-            self.eco_fps = 25
+            self.eco_fps = 15
         self.target_fps = self.eco_fps if self.eco_on else 60
         self.last_capture_ms = None
         self.screen_file = Path(tempfile.gettempdir()) / f"monkey-multiplayer-{self.instance_id}.png"
