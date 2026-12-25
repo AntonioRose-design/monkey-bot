@@ -130,7 +130,7 @@ class ParityContradictionTests(unittest.TestCase):
         self.assertIn("fleet.has(e[0])", simple)
 
     def test_maximized_width_no_void_caps(self):
-        self.assertIn("main{padding:13px;width:100%;max-width:none", INDEX)
+        self.assertIn("main{padding:13px 13px 110px;width:100%;max-width:none", INDEX)
         self.assertIn("main{width:100%;max-width:none", MULTI)
         self.assertNotIn("max-width:2100px", INDEX)
         self.assertNotIn("max-width:1700px", MULTI)
