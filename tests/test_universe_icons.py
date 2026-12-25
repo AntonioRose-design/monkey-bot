@@ -65,25 +65,25 @@ class UniverseIconAssetTests(unittest.TestCase):
                     self.assertEqual(
                         generated.convert("RGBA").tobytes(), expected.tobytes(), name
                     )
-        crest = ICON_ROOT / "universe-icon-512.png"
-        if crest.is_file():
-            with Image.open(crest) as original, Image.open(
-                ICON_ROOT / "ant_legion_universe.png"
-            ) as generated:
-                squished = (
-                    original.convert("RGBA")
-                    .resize((1024, 1024), Image.Resampling.LANCZOS)
-                    .resize((512, 512), Image.Resampling.LANCZOS)
-                )
-                self.assertNotEqual(
-                    generated.convert("RGBA").tobytes(), squished.tobytes()
-                )
+        # Clean replacement: the old banner crest file itself is deleted,
+        # not kept around as a fallback.
+        self.assertFalse((ICON_ROOT / "universe-icon-512.png").exists())
 
-    def test_product_icons_use_their_distinct_brand_generators(self):
+    def test_no_drawn_cartoon_icon_fallbacks_remain(self):
+        # Clean replacement (Antonio, 2026-12-24): embedded approved art
+        # is the only icon source; drawn/cartoon generators are deleted.
         generator = (ROOT / "scripts" / "generate_universe_icons.py").read_text(encoding="utf-8")
-        self.assertIn("from app.desktop_icon import _draw_icon", generator)
-        self.assertIn("from app.multiplayer_icon import _icon", generator)
-        self.assertNotIn("emerald = (16, 185, 129, 255)", generator)
+        self.assertNotIn("_draw_icon", generator)
+        self.assertNotIn("multiplayer_icon", generator)
+        self.assertNotIn("ImageDraw", generator)
+        for gone in (
+            "scripts/generate_monkeybot_icon.py",
+            "scripts/generate_universe_icon.py",
+            "app/multiplayer_icon.py",
+            "assets/login-hero.png",
+            "app/static/login-hero.avif",
+        ):
+            self.assertFalse((ROOT / gone).exists(), gone)
 
     def test_all_four_ico_assets_have_required_windows_sizes(self):
         required = {(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)}
