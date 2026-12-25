@@ -46,7 +46,7 @@ class THeroResponsiveTests(unittest.TestCase):
         self.assertIn("grid-template-columns:repeat(2,1fr)", self.css)
         self.assertIn("prefers-reduced-motion", self.css)
 
-    def test_kpi_collapsed_by_default_pet_off(self):
+    def test_kpi_collapsed_by_default_pet_removed(self):
         # Antonio 2026-12-24 screenshots: the 8% telemetry wall must not
         # be the front door. Collapsed chip by default, tap to expand.
         self.assertIn('<details id="telemetryPanel" class="panel" aria-label',
@@ -56,7 +56,9 @@ class THeroResponsiveTests(unittest.TestCase):
         self.assertIn("Show results", self.html)
         self.assertIn('<details id="telemetryDetails">', self.html)
         self.assertNotIn('<details id="telemetryDetails" open', self.html)
-        self.assertIn("Companion Pet: Off", self.html)
+        self.assertNotIn("Companion Pet", self.html)
+        self.assertNotIn("data-companion-toggle", self.html)
+        self.assertNotIn("companion.js", self.html)
         self.assertIn("Shield protection is never gated", self.html)
 
 
