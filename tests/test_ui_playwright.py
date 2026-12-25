@@ -106,9 +106,11 @@ class MonkeyBotBrowserTests(unittest.TestCase):
         dialog = self.page.locator("#quickActionsModal")
         self.assertTrue(dialog.evaluate("(el) => el.classList.contains('is-open')"))
         self.assertTrue(dialog.get_by_role("button", name="Start All Farms").is_visible())
+        # Same-window navigation (no external browser pop-out).
+        self.page.route("https://accountmaster.pages.dev/**",
+                        lambda route: route.fulfill(status=200, content_type="text/html", body="<title>AccountMaster</title>"))
         dialog.get_by_role("button", name="Switch Universe · 3 · AccountMaster").click()
-        opened = self.page.evaluate("window.__openedUniverseUrls")
-        self.assertEqual(opened[-1], "https://accountmaster.pages.dev/")
+        self.page.wait_for_url("https://accountmaster.pages.dev/", timeout=15000)
 
     def test_multiplayer_quick_actions_css_and_local_nest_autodiscovery(self):
         self.page.goto(self.base_url + "/multiplayer.html")
@@ -138,8 +140,13 @@ class MonkeyBotBrowserTests(unittest.TestCase):
         self.assertEqual(css["fleetControls"], "flex")
         self.assertEqual(css["toolbar"], "grid")
 
-        for selector in ("#startAll", "#stopAll", "#ecoAll", "#arrange", "#syncApk"):
+        for selector in ("#startAll", "#stopAll", "#ecoAll"):
             self.assertTrue(self.page.locator(selector).is_visible(), f"Missing visible fleet control: {selector}")
+        # Secondary tools live behind one collapsed "More nest tools".
+        self.assertFalse(self.page.locator("#arrange").is_visible())
+        self.page.locator(".more-nest-tools > summary").click()
+        for selector in ("#arrange", "#syncApk"):
+            self.assertTrue(self.page.locator(selector).is_visible(), f"Missing fleet control: {selector}")
         self.assertTrue(self.page.locator("#autoManage").is_visible())
         self.assertTrue(self.page.locator("#autoManage").is_enabled())
 
