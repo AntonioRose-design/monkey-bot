@@ -164,7 +164,10 @@ class BaseRoutineStateMachine:
             if any(term in label for term in wanted) and not any(term in label for term in blocked) and x_range[0]<=x<=x_range[1] and y_range[0]<=y<=y_range[1] and confidence>=minimum_confidence:
                 candidates.append((confidence,x,y,label))
         if not candidates:return None
-        _,x,y,label=max(candidates); return self.tap_normalized(x,y,label,ocr_text=label)
+        _,x,y,label=max(candidates); self.tap_normalized(x,y,label,ocr_text=label)
+        # Success sentinel: tap callback may return None; callers key
+        # OCR-hit vs miss off this return, never the callback value.
+        return {"label":label,"x_norm":x,"y_norm":y}
 
     def swipe_normalized(self,x1,y1,x2,y2,duration_ms=350,label="swipe"):
         self._check_deadline("swipe")

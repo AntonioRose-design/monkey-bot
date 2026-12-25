@@ -2564,6 +2564,7 @@ class DirectADBExecutor:
         self, instance_id: str, adb_path: str, adb_serial: str,
         predicate, *, timeout: float = 8.0, stop_event=None,
         fast: bool = False, description: str = "condition",
+        record_timeout: bool = True,
     ):
         from .wait_for_condition import WaitTimeoutError, wait_for_condition
         capture = (
@@ -2578,6 +2579,8 @@ class DirectADBExecutor:
                 clock=self._clock, sleep=self._sleep, description=description,
             )
         except WaitTimeoutError as exc:
+            if not record_timeout:
+                raise
             self._record_telemetry_event(
                 instance_id, "wait_timeout", step_name=description,
                 scene_after=exc.last_scene or None,
@@ -2660,14 +2663,9 @@ class DirectADBExecutor:
                 return False
             after_v4 = after.get("vision_intelligence_v4") or {}
             known_confidence = after_v4.get("confidence")
-            if destination_wait and known_confidence is not None:
-                try:
-                    if float(known_confidence) < 0.85:
-                        return False
-                except (TypeError, ValueError):
-                    return False
             # Interruption scenes settle immediately so the caller can
-            # intercept, instead of burning the fast window polling.
+            # intercept, instead of burning the fast window polling --
+            # checked before the confidence gate.
             known_scene = _inspection_scene(after)
             if known_scene not in {"unknown", ""}:
                 interruption = self.vision_intelligence_v4.verify_transition(
@@ -2675,12 +2673,20 @@ class DirectADBExecutor:
                     float(known_confidence or 0.9))
                 if interruption.get("interruption"):
                     return True
+            if destination_wait and known_confidence is not None:
+                try:
+                    if float(known_confidence) < 0.85:
+                        return False
+                except (TypeError, ValueError):
+                    return False
             text = str(after.get("text") or "").casefold()
             if any(marker in text for marker in (
                     "top-up", "top up", "purchase", "buy now", "$")):
                 return False
             changed = after.get("fingerprint") != before.get("fingerprint")
-            if not changed:
+            if not destination_wait and not require_transition:
+                return True
+            if not changed and not destination_wait:
                 return False
             if destination_wait:
                 scene = _inspection_scene(after)
@@ -2698,14 +2704,18 @@ class DirectADBExecutor:
                     expected_scene, scene, source_scene, 0.9)
                 if not transition.get("matched"):
                     return False
-                after.setdefault("vision_intelligence", {
+                # Assign (not setdefault): an unknown-scene fast frame
+                # must carry the proven scene downstream.
+                after["vision_intelligence"] = {
+                    **(after.get("vision_intelligence") or {}),
                     "screen_state": scene, "screen_confidence": 0.9,
                     "blocked": False, "ambiguous": False,
                     "overlay": {"blocked": False},
-                    "reason": "fast_post_tap_destination_proof"})
-                after.setdefault("vision_intelligence_v4", {
+                    "reason": "fast_post_tap_destination_proof"}
+                after["vision_intelligence_v4"] = {
+                    **(after.get("vision_intelligence_v4") or {}),
                     "scene": scene, "confidence": 0.9,
-                    "reason": "fast_post_tap_destination_proof"})
+                    "reason": "fast_post_tap_destination_proof"}
                 after.setdefault("vision_intelligence_v3", {
                     "temporal_state": "Settled"})
                 return True
@@ -2728,7 +2738,7 @@ class DirectADBExecutor:
             result = self._wait_for_condition(
                 instance_id, adb_path, adb_serial, settled_fast,
                 timeout=min(effective_timeout, 1.6), stop_event=stop_event,
-                fast=True,
+                fast=True, record_timeout=False,
                 description=f"post-tap fast settle after {region_label or 'tap'} "
                             f"(expected {expected_scene})",
             )
@@ -2736,9 +2746,28 @@ class DirectADBExecutor:
                 "path": "fast", "polls": result.polls,
                 "elapsed_ms": int(result.elapsed_seconds * 1000)}
             return result.inspection
-        except WaitTimeoutError:
-            pass  # escalate to full proof below; nothing was tapped
-        _remaining = max(0.5, effective_timeout - (self._now() - _wait_started))
+        except WaitTimeoutError as fast_exc:
+            # Escalate to full proof below; nothing was tapped. If the
+            # fast window consumed the whole deadline, evaluate the
+            # full predicate once on the freshest frame instead of
+            # waiting past the requested timeout.
+            _remaining = effective_timeout - (self._now() - _wait_started)
+            if _remaining <= 0:
+                last = fast_exc.last_inspection
+                if last is not None and settled(last):
+                    last["post_tap_wait"] = {
+                        "path": "full", "polls": fast_exc.polls,
+                        "elapsed_ms": int(
+                            (self._now() - _wait_started) * 1000)}
+                    return last
+                if last is not None:
+                    last["post_tap_wait"] = {
+                        "path": "timeout", "polls": fast_exc.polls,
+                        "elapsed_ms": int(
+                            (self._now() - _wait_started) * 1000)}
+                    return last
+                raise
+        _remaining = effective_timeout - (self._now() - _wait_started)
         try:
             result = self._wait_for_condition(
                 instance_id, adb_path, adb_serial, settled,
