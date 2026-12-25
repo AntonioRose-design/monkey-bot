@@ -20,7 +20,13 @@ def test_scan_crawls_both_universes_one_bundle():
 
 
 def test_delivery_honest_and_scrubbed():
-    assert "accountmaster.pages.dev/api/scan-report" in JS
-    assert "downloaded as fallback" in JS  # never fake "sent"
+    # Clean replacement 2026-12-25: delivery via the local backend route,
+    # which saves to Downloads and forwards with the relay host credential.
+    # The old client-side admin-session/blob-download path is deleted.
+    assert "fetch('/api/scan-report'" in JS
+    assert "Scan sent to Discord" in JS
+    assert "saved to Downloads" in JS
+    assert "No admin session" not in JS
+    assert "createObjectURL" not in JS and "supabaseToken" not in JS
     assert "[scrubbed]" in JS and "[jwt]" in JS
     assert "sk_live" not in JS and "SCAN_REPORT_WEBHOOK" not in JS
