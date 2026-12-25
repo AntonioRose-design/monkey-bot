@@ -49,7 +49,7 @@ label{color:var(--muted)}
 .top-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end;min-width:0}
 .status-pill{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);border-radius:30px;padding:6px 10px;color:var(--muted);font-size:10px;font-weight:800}
 .status-dot{height:7px;width:7px;border-radius:50%;background:var(--gold);box-shadow:0 0 12px rgba(245,197,66,.7)}
-main{padding:13px;width:100%;max-width:none;margin:0 auto;min-height:calc(100dvh - 110px)}
+main{padding:13px 13px 110px;width:100%;max-width:none;margin:0 auto;min-height:calc(100dvh - 110px)}
 .deck{display:grid;grid-template-columns:minmax(280px,.9fr) minmax(520px,1.6fr) minmax(340px,1.1fr);gap:12px;align-items:start;width:100%}
 .column{min-width:0;display:grid;gap:12px}
 .panel{background:linear-gradient(165deg,rgba(22,28,39,.98),rgba(12,16,23,.98));border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);overflow:hidden;min-width:0}
@@ -554,6 +554,7 @@ body.universe-embed{padding-top:0!important}
 body.simple-mode #simpleModePanel{display:block}
 body.simple-mode #buildHash,body.simple-mode #createLinuxShortcut,body.simple-mode #monkeyEmulatorDrawer,body.simple-mode #fleetCommandDrawer,body.simple-mode #farmLedgerDrawer,body.simple-mode .adb-connect-card,body.simple-mode .event-intelligence-card,body.simple-mode .intent-command-bar,body.simple-mode .intent-plan-preview,body.simple-mode .matrix-order-tools,body.simple-mode .routine-options,body.simple-mode .cooldown,body.simple-mode .drag-handle,body.simple-mode [data-record-routine],body.simple-mode [data-order-top],body.simple-mode [data-order-up],body.simple-mode [data-order-down],body.simple-mode .column.right>article:not(:first-child),body.simple-mode #visualRecorderControls,body.simple-mode .brain-meta-card,body.simple-mode .harvest-row,body.simple-mode .explore-status,body.simple-mode #cloneSettingsSelected{display:none!important}
 body.simple-mode .routine-card{padding:10px 12px}
+body.simple-mode .rotation-controls,body.simple-mode #queueSelected{display:none!important}
 .simple-hero{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
 .simple-hero h2{margin:2px 0;font-size:22px}
 .simple-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:12px 0}
@@ -645,15 +646,15 @@ body.simple-mode .routine-card{padding:10px 12px}
 <body>
 <div class="login-hero-media" aria-hidden="true"><img src="/static/login-hero.png?v=100" alt=""></div>
 <header class="topbar">
- <div class="brand"><div class="brandmark">M</div><div><h1>MonkeyBot Desktop</h1><p>Your nests, routines and proof — in one place</p></div></div>
+ <div class="brand"><div class="brandmark"><img src="/static/monkeybot-icon.svg" alt="" style="width:100%;height:100%;object-fit:contain;border-radius:9px"></div><div><h1>MonkeyBot Desktop</h1><p>Your nests, routines and proof — in one place</p></div></div>
 <div class="top-actions"><button class="quick-actions-trigger" type="button" id="quickActionsButton" data-testid="quick-actions-trigger" aria-haspopup="dialog" aria-controls="quickActionsModal">⌘ Quick actions <kbd>Ctrl K</kbd></button><span class="status-pill"><i class="status-dot"></i><span id="connectionState">LOCAL API STARTING</span></span><span class="tag goldtag" id="buildStatus">CHECKING UPDATE</span><span class="tag goldtag" id="membershipBadge" title="Membership entitlement status">MEMBERSHIP —</span><button class="ghost" type="button" id="activateMembershipButton">Activate License</button><button class="whats-new-pill" type="button" id="whatsNewButton">What’s New</button><button class="ghost" type="button" id="createLinuxShortcut">Create Linux Desktop App</button><span class="tag" id="buildHash" title="Build details">MonkeyBot</span><button class="ghost" type="button" id="uiModeToggle" aria-pressed="false" title="Switch between Simple and Advanced mode">Simple Mode</button><button class="ghost" type="button" id="refreshAll" data-hard-reload title="Hard reload — clears cached UI and loads the latest build (F5 / Ctrl+R)">Refresh</button></div>
 </header>
 <nav class="universe-orbitbar" aria-label="Four Universe navigation">
  <div class="universe-orbitnav">
   <a href="http://localhost:8000/" aria-current="page"><i class="orbit-dot"></i>1 · MonkeyBot</a>
   <a href="http://localhost:8000/?view=multiplayer"><i class="orbit-dot"></i>2 · Monkey MultiPlayer</a>
-  <a href="https://accountmaster.pages.dev/" target="_blank" rel="noopener noreferrer"><i class="orbit-dot"></i>3 · AccountMaster</a>
-  <a href="https://accountmaster.pages.dev/ant-meta/index.html" target="_blank" rel="noopener noreferrer"><i class="orbit-dot"></i>4 · Ant META</a>
+  <a href="https://accountmaster.pages.dev/"><i class="orbit-dot"></i>3 · AccountMaster</a>
+  <a href="https://accountmaster.pages.dev/ant-meta/index.html"><i class="orbit-dot"></i>4 · Ant META</a>
  </div>
  <div class="universe-status-pills"><span id="orbitConnection">MonkeyBot on this PC · checking…</span><span>50 runnable routines · 49 Matrix profiles + Deep Tally</span><span id="visionPill">Vision</span></div>
 </nav>
@@ -682,7 +683,7 @@ body.simple-mode .routine-card{padding:10px 12px}
  <footer class="quick-actions-foot"><span><kbd>↑</kbd><kbd>↓</kbd> Move</span><span><kbd>↵</kbd> Run</span><span><kbd>Ctrl</kbd>+<kbd>K</kbd> Open</span><span><kbd>ESC</kbd> Close</span></footer>
 </section></div>
 <section id="loginGate" class="login-gate login-card" aria-labelledby="loginTitle">
- <div class="login-mark"><div class="brandmark">M</div><div><strong>MONKEYBOT BETA</strong><small>Solar Banana Gold • Deep Obsidian</small></div></div>
+ <div class="login-mark"><div class="brandmark"><img src="/static/monkeybot-icon.svg" alt="" style="width:100%;height:100%;object-fit:contain;border-radius:11px"></div><div><strong>MONKEYBOT BETA</strong><small>Solar Banana Gold • Deep Obsidian</small></div></div>
  <span class="upper">Private gameplay test access</span>
  <h2 id="loginTitle">Sign in to MonkeyBot</h2>
  <p class="login-subtitle">Authenticate to open the full Ant Legion control suite. All beta features are unlocked for live testing; this is a single 48-hour session.</p>
@@ -800,14 +801,14 @@ body.simple-mode .routine-card{padding:10px 12px}
      <div class="selected-bar"><span class="small">Select emulator instances; the LDPlayer queue admits active slots using live host resources</span><span class="tag goldtag">HOST-AWARE CAPACITY</span></div>
      <div class="rotation-controls">
       <label class="slot-stepper"><span>Requested Concurrent Slots (resource-admitted by host)</span><input id="maxConcurrentSlots" type="number" min="1" step="1" value="3"></label>
-      <button class="primary" id="startRotation">Start Rotation Queue</button>
+      <button class="primary" id="startRotation">Start Rotation</button>
       <button id="pauseRotation">Pause Rotation</button>
       <button class="ghost" id="stopRotation">Stop Rotation</button>
      </div>
      <div id="rotationSummary" class="rotation-summary">Rotation queue is idle. Select one or more LDPlayer instances above.</div>
      <div class="adb-quick-connect adb-connect-card"><label for="adbConnectEndpoint">Connect a phone or emulator over Wi-Fi</label><div class="adb-quick-row"><input id="adbConnectEndpoint" type="text" list="adbEndpointSuggestions" inputmode="url" autocomplete="off" spellcheck="false" placeholder="192.168.1.42:5555" aria-label="ADB device IP and port"><datalist id="adbEndpointSuggestions"><option value="emulator-5554"><option value="127.0.0.1:5555"></datalist><button type="button" class="primary" id="connectAdbDevice">+ Connect ADB Device</button></div><small>USB devices are found automatically. For Wi-Fi, enter the address shown on the device.</small></div>
 <details class="panel monkeyemu-drawer" id="monkeyEmulatorDrawer">
- <summary><span>🐒 Monkey MultiPlayer setup <span class="tag goldtag">EXTRA NESTS</span></span><span class="tag" id="monkeyEmuDiscovery">SETUP CHECK</span></summary>
+ <summary><span>Monkey MultiPlayer setup <span class="tag goldtag">EXTRA NESTS</span></span><span class="tag" id="monkeyEmuDiscovery">SETUP CHECK</span></summary>
  <div class="panel-body"><div class="monkeyemu-status-grid">
   <div><small>Runtime</small><strong id="monkeyEmuRuntime">Checking…</strong></div><div><small>QEMU / qemu-img</small><strong id="monkeyEmuQemu">—</strong></div>
   <div><small>Connection</small><strong id="monkeyEmuAdb">—</strong></div><div><small>Android</small><strong id="monkeyEmuBoot">Not verified</strong></div><div><small>Ant Legion APK</small><strong id="monkeyEmuApkReady">Not verified</strong></div>
@@ -907,7 +908,7 @@ body.simple-mode .routine-card{padding:10px 12px}
     </div>
    </article>
    <article class="panel">
-    <div class="panel-head"><div><span class="upper">Queue Status</span><h2>Direct ADB Routine Executor</h2><p>Local Windows host input • no external Android agent.</p></div><button id="queueSelected" class="primary">Start Bot</button></div>
+    <div class="panel-head"><div><span class="upper">Queue Status</span><h2>Direct ADB Routine Executor</h2><p>Local Windows host input • no external Android agent.</p></div><button id="queueSelected" class="primary">Start Selected Nest</button></div>
     <div class="panel-body"><div id="queueNotice" class="notice warning">Routine controls are tapped only when OCR and harvested templates identify a safe visible target. Paid prompts and human-confirmation flows are never accepted.</div><div class="small" id="queueSummary">No direct execution requested.</div></div>
    </article>
   </section>
@@ -1277,8 +1278,8 @@ async function runQuickAction(action){
    status.textContent=result.message||'Local Ant Legion APK extraction/install requested.';
    await refreshMonkeyEmulator();
   }else if(action==='open-whats-new'){closeQuickActions();openWhatsNew();return}
-  else if(action==='switch-accountmaster'){window.open('https://accountmaster.pages.dev/','_blank','noopener,noreferrer')}
-  else if(action==='switch-ant-meta'){window.open('https://accountmaster.pages.dev/ant-meta/index.html','_blank','noopener,noreferrer')}
+  else if(action==='switch-accountmaster'){window.location.assign('https://accountmaster.pages.dev/')}
+  else if(action==='switch-ant-meta'){window.location.assign('https://accountmaster.pages.dev/ant-meta/index.html')}
   else if(action==='switch-monkeybot'){window.open('http://localhost:8000/','_blank','noopener,noreferrer')}
   else if(action==='switch-multiplayer'){window.open('http://localhost:8000/?view=multiplayer','_blank','noopener,noreferrer')}
   if(action.startsWith('switch-'))status.textContent='Opened the selected Universe destination.';
@@ -1559,7 +1560,7 @@ async function refreshDesktopBuild(){
   if(!response.ok)throw new Error(build.detail||'Build metadata returned '+response.status);
   window.__visionLabel=build.vision_label||'Vision';
   byId('buildHash').textContent='MonkeyBot v'+(build.app_version||'—')+' · '+window.__visionLabel;
-  byId('buildHash').title='Build '+(build.commit_hash||'unknown');
+  byId('buildHash').title=build.commit_hash&&build.commit_hash!=='unknown'?'Build '+build.commit_hash:'MonkeyBot v'+(build.app_version||'');
   const pill=byId('visionPill');if(pill)pill.textContent=window.__visionLabel;
   document.querySelectorAll('.vision-label').forEach(el=>{el.textContent=window.__visionLabel});
   byId('buildStatus').textContent=build.update_status||'Local Checkout';
