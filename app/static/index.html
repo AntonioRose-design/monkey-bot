@@ -1854,7 +1854,7 @@ function renderFleet(){
     state==='cooldown'?'COOLDOWN '+formatDuration(slot.cooldown_seconds):state.toUpperCase();
    queueBadge='<span class="rotation-badge '+(state==='queued'?'queued':state==='cooldown'?'cooldown':state==='error'?'error':'')+'" title="'+esc(slot.message||'')+'">'+esc(label)+'</span>';
   }
-  const botTag=item.bot_enabled?'BOT ON':slot&&slot.state==='paused'?'BOT PAUSED':'BOT OFF';
+  const botTag=item.bot_enabled?'BOT ON':slot&&slot.state==='queued'?'BOT QUEUED':slot&&slot.state==='paused'?'BOT PAUSED':'BOT OFF';
   const status=String(item.adb_status||'unknown');
   const note=['disabled','not_attached','unknown','waiting'].includes(status)&&item.adb_message
    ?'<div class="fleet-note">'+esc(item.adb_message)+'</div>':'';

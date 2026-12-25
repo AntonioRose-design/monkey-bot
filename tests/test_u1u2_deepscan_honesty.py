@@ -116,7 +116,9 @@ class ParityContradictionTests(unittest.TestCase):
         self.assertNotIn("<small>Bot active</small>", INDEX)
         self.assertIn("<small>Bots on</small>", INDEX)
         self.assertIn("item.bot_enabled?'BOT ON'", INDEX)
-        self.assertNotIn("'BOT QUEUED'", INDEX.split("const botTag=")[1].split(";")[0])
+        # Queued-but-not-admitted slots are BOT QUEUED (not counted in
+        # Bots on, which counts bot_enabled only) — never BOT ON + OFF.
+        self.assertIn("'BOT QUEUED'", INDEX.split("const botTag=")[1].split(";")[0])
 
     def test_fleet_one_canonical_count(self):
         fleet = (ROOT / "app/fleet_command.py").read_text(encoding="utf-8")
