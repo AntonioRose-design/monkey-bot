@@ -180,7 +180,7 @@ class LinuxDesktopReadinessTests(unittest.TestCase):
         self.assertIn("update-desktop-database", installer)
         # The standalone shortcut script installs its theme icon too;
         # Icon=monkeybot only resolves because of that install.
-        self.assertIn('"$ICON_THEME/256x256/apps/monkeybot.png"', desktop)
+        self.assertIn('"$ICON_THEME/512x512/apps/monkeybot.png"', desktop)
         self.assertIn("Icon=monkeybot", desktop)
         self.assertIn("StartupWMClass=MonkeyBot Desktop", desktop)
 
