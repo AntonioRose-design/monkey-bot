@@ -1,4 +1,4 @@
-/* Scan all pages (Antonio 2026-12-25): one press crawls MonkeyBot +
+/* Scan all pages (Beard 2026-12-25): one press crawls MonkeyBot +
    MultiPlayer desktop pages, one bundle, progress shown. Report is
    auto-sent to the AccountMaster scan endpoint when a Supabase admin
    session is present in this browser; otherwise the bundle downloads
@@ -110,9 +110,9 @@
   function mount() {
     if (document.getElementById('scanAllPagesButton')) return;
     var wrap = document.createElement('div');
-    wrap.style.cssText = 'position:fixed;right:calc(14px + env(safe-area-inset-right));bottom:calc(14px + env(safe-area-inset-bottom));z-index:9999;display:flex;flex-direction:column;gap:6px;align-items:flex-end;font:600 12px Inter,system-ui,sans-serif';
+    wrap.style.cssText = 'position:fixed;right:calc(14px + env(safe-area-inset-right));bottom:calc(14px + env(safe-area-inset-bottom));z-index:900;display:flex;flex-direction:column;gap:6px;align-items:flex-end;font:600 12px Inter,system-ui,sans-serif';
     var btn = document.createElement('button');
-    btn.id = 'scanAllPagesButton'; btn.type = 'button'; btn.textContent = 'Scan all pages';
+    btn.id = 'scanAllPagesButton'; btn.type = 'button'; btn.textContent = 'SCAN ALL PAGES';
     btn.style.cssText = 'min-height:44px;padding:10px 16px;border-radius:999px;border:1px solid rgba(245,197,66,.55);background:rgba(20,16,6,.94);color:#ffe49a;cursor:pointer;box-shadow:0 8px 24px rgba(0,0,0,.45)';
     var status = document.createElement('div');
     status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite');
@@ -142,6 +142,8 @@
     });
     wrap.appendChild(status); wrap.appendChild(btn);
     document.body.appendChild(wrap);
+    // Reserve scroll space so the fixed button never covers page controls.
+    document.body.style.paddingBottom = 'calc(84px + env(safe-area-inset-bottom))';
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount);
   else mount();

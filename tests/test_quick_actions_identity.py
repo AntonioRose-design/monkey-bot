@@ -1,6 +1,6 @@
 """Quick Actions identity: MonkeyBot amber, MultiPlayer violet, grouped.
 
-Antonio 2026-12-24: no generic navy/gold command list anywhere.
+Beard 2026-12-24: no generic navy/gold command list anywhere.
 """
 import unittest
 from pathlib import Path
@@ -13,7 +13,7 @@ ACTIONS = [
     "start-all-farms", "stop-all-farms", "open-multiplayer",
     "auto-setup-emulator", "scan-pc-emulators", "sync-ant-legion-apk",
     "open-whats-new", "switch-accountmaster", "switch-ant-meta",
-    "switch-monkeybot", "switch-monkey-emulator",
+    "switch-monkeybot", "switch-multiplayer",
 ]
 
 
@@ -48,7 +48,7 @@ class QuickActionsIdentityTests(unittest.TestCase):
                 self.assertNotIn(navy, qa_css)
 
     def test_pet_removed_entirely(self):
-        # Antonio: pet removed completely, no toggle in Quick Actions.
+        # Beard: pet removed completely, no toggle in Quick Actions.
         self.assertNotIn("Companion Pet", INDEX)
         self.assertNotIn("data-companion-toggle", INDEX)
         self.assertNotIn("companion.js", INDEX)
