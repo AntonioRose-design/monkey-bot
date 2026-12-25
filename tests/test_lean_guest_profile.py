@@ -184,17 +184,17 @@ def _make_iso(path: Path) -> None:
         _iso_record(b"\x00", 20, 2048, True),
         _iso_record(b"\x01", 20, 2048, True),
         _iso_record(b"KERNEL.;1", 21, len(kernel)),
-        _iso_record(b"INITRD.IMG;1", 22, len(initrd)),
+        _iso_record(b"INITRD.IMG;1", 24, len(initrd)),
     ]).ljust(2048, b"\x00")
     pvd = bytearray(2048)
     pvd[0] = 1
     pvd[1:6] = b"CD001"
     pvd[156:190] = _iso_record(b"\x00", 20, 2048, True).ljust(34, b"\x00")[:34]
-    image = bytearray(23 * 2048)
+    image = bytearray(28 * 2048)
     image[16 * 2048:17 * 2048] = pvd
     image[20 * 2048:21 * 2048] = root
     image[21 * 2048:21 * 2048 + len(kernel)] = kernel
-    image[22 * 2048:22 * 2048 + len(initrd)] = initrd
+    image[24 * 2048:24 * 2048 + len(initrd)] = initrd
     path.write_bytes(bytes(image))
 
 
