@@ -60,7 +60,7 @@ class RelayAndLanguageTests(unittest.TestCase):
         # One-button flow: generate everything, paste relay address, Connect.
         for marker in ("generateRemoteSetup", "copyRemoteBundle",
                        "disconnectRemoteRelay", "/api/remote/provision",
-                       "/api/remote/connect", "No hosted relay exists yet",
+                       "/api/remote/connect", "The hosted relay is deployed",
                        "pollRemoteRelayStatus"):
             self.assertIn(marker, INDEX)
         self.assertIn('id="saveTestRemoteRelay">Connect</button>', INDEX)
