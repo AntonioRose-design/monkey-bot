@@ -43,7 +43,7 @@ class HonestStatusTests(unittest.TestCase):
     def test_no_static_connected_pill(self):
         self.assertNotIn("Connected · localhost:8000", INDEX)
         self.assertIn('id="orbitConnection"', INDEX)
-        self.assertIn("Local engine · checking", INDEX)
+        self.assertIn("MonkeyBot on this PC · checking", INDEX)
 
     def test_routine_count_catalog_true(self):
         for page in (INDEX,):
@@ -58,7 +58,7 @@ class HonestStatusTests(unittest.TestCase):
 class WiredControlsTests(unittest.TestCase):
     def test_refresh_prerequisites_wired_with_feedback(self):
         self.assertIn("byId('refreshMonkeyEmu').addEventListener('click'", INDEX)
-        self.assertIn("Refreshing prerequisites", INDEX)
+        self.assertIn("Checking setup", INDEX)
 
     def test_single_create_instance_button(self):
         self.assertEqual(MULTI.count("＋ Create Instance"), 1)
@@ -134,3 +134,16 @@ class ParityContradictionTests(unittest.TestCase):
         self.assertIn("main{width:100%;max-width:none", MULTI)
         self.assertNotIn("max-width:2100px", INDEX)
         self.assertNotIn("max-width:1700px", MULTI)
+
+class HumanCopyViewportTests(unittest.TestCase):
+    def test_no_localhost_jargon_or_dev_wall(self):
+        self.assertNotIn("LOCALHOST ONLY", MULTI)
+        self.assertNotIn("SESSION TOKEN", MULTI)
+        self.assertNotIn("Ghost Runtime / Fleet Services", MULTI)
+        self.assertNotIn("Copy AI Repair Bundle", MULTI)
+        self.assertIn("More nest tools", MULTI)
+        self.assertIn('<details class="more-nest-tools">', MULTI)
+        self.assertIn("RUNS ON THIS PC", MULTI)
+        self.assertNotIn("Local engine · checking", INDEX)
+        self.assertIn("min-height:calc(100dvh", INDEX)
+        self.assertIn("min-height:calc(100dvh", MULTI)

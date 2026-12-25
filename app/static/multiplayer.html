@@ -25,13 +25,13 @@ input,select{min-width:0;background:#0d1020;border:1px solid #34324f;border-radi
 .brand{display:flex;align-items:center;gap:13px;min-width:0}.mark{width:42px;height:42px;display:grid;place-items:center;border:1px solid rgba(6,182,212,.42);border-radius:13px;color:#a5f3fc;background:linear-gradient(145deg,rgba(139,92,246,.3),rgba(6,182,212,.1));font-size:22px;box-shadow:0 0 30px rgba(6,182,212,.12)}
 .brand small{display:block;color:#9d8be8;font-size:9px;font-weight:900;letter-spacing:.2em}.brand h1{font-size:18px;margin:1px 0 0;letter-spacing:.03em}.brand p{font-size:10px;color:var(--muted);margin:1px 0 0}
 .top-actions{display:flex;align-items:center;gap:8px}.connection{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:30px;padding:7px 11px;color:var(--muted);font-size:10px;font-weight:900;letter-spacing:.08em}.dot{width:7px;height:7px;border-radius:50%;background:var(--warn);box-shadow:0 0 12px currentColor}
-main{width:100%;max-width:none;margin:0 auto;padding:24px}.hero{display:grid;grid-template-columns:1.3fr .7fr;gap:15px;margin-bottom:16px}.hero-main,.hero-side,.panel{background:linear-gradient(155deg,rgba(24,25,46,.9),rgba(12,15,27,.93));border:1px solid var(--line);border-radius:17px;box-shadow:var(--shadow);min-width:0}
+main{width:100%;max-width:none;margin:0 auto;padding:24px;min-height:calc(100dvh - 120px)}.hero{display:grid;grid-template-columns:1.3fr .7fr;gap:15px;margin-bottom:16px}.hero-main,.hero-side,.panel{background:linear-gradient(155deg,rgba(24,25,46,.9),rgba(12,15,27,.93));border:1px solid var(--line);border-radius:17px;box-shadow:var(--shadow);min-width:0}
 .hero-main{padding:24px 26px;position:relative;overflow:hidden}.hero-main:after{content:"";position:absolute;width:290px;height:290px;border-radius:50%;right:-80px;top:-150px;border:1px solid rgba(6,182,212,.2);box-shadow:0 0 0 26px rgba(139,92,246,.035),0 0 0 58px rgba(6,182,212,.025);pointer-events:none}
 .kicker{font-size:9px;color:#a5f3fc;font-weight:900;letter-spacing:.2em}.hero h2{font-size:clamp(23px,3vw,34px);line-height:1.15;margin:9px 0 9px}.hero h2 em{font-style:normal;background:linear-gradient(95deg,#c4b5fd,#67e8f9);background-clip:text;color:transparent}.hero p{color:var(--muted);max-width:700px;margin:0;font-size:12px}.hero-side{padding:18px;display:flex;flex-direction:column;justify-content:center;gap:8px}.hero-side strong{font-size:11px;color:#c4b5fd;letter-spacing:.12em}.hero-side p{font-size:11px;color:var(--muted);margin:0 0 6px}.kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;margin-bottom:15px}.kpi{background:rgba(12,15,27,.7);border:1px solid rgba(148,163,184,.14);border-radius:12px;padding:12px 15px}.kpi small{display:block;color:var(--muted);font-size:9px;letter-spacing:.12em;font-weight:900}.kpi b{display:block;font-size:25px;color:#a5f3fc;font-variant-numeric:tabular-nums}
 .panel{overflow:hidden}.panel-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:15px 17px;border-bottom:1px solid rgba(148,163,184,.13)}.panel-head h3{font-size:14px;margin:0}.panel-head p{font-size:10px;color:var(--muted);margin:3px 0 0}.toolbar{padding:13px 16px;display:grid;grid-template-columns:minmax(190px,1fr) 190px 190px auto auto auto;gap:8px;border-bottom:1px solid rgba(148,163,184,.1)}.list{display:grid;gap:9px;padding:13px 16px}.instance{display:grid;grid-template-columns:minmax(180px,1fr) 150px auto;align-items:center;gap:15px;border:1px solid rgba(148,163,184,.13);border-radius:12px;background:rgba(9,12,22,.65);padding:12px 14px;min-width:0}.name{display:flex;align-items:center;gap:10px;min-width:0}.state{width:9px;height:9px;flex:none;border-radius:50%;background:#64748b}.state.running{background:var(--cyan);box-shadow:0 0 14px rgba(6,182,212,.7)}.name b{display:block;font-size:12px;overflow-wrap:anywhere}.name small{display:block;color:var(--muted);font-size:9px}.meta{font-size:10px;color:var(--muted)}.meta b{color:#dbeafe}.actions{display:flex;justify-content:flex-end;gap:6px;flex-wrap:wrap}.actions button{font-size:10px;padding:7px 9px}.fleet-controls{padding:12px 16px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;border-bottom:1px solid rgba(148,163,184,.1)}.fleet-controls button{font-size:10px;padding:8px 10px}.auto-manage{display:inline-flex;align-items:center;gap:7px;margin-left:auto;color:#c4b5fd;font-size:10px;font-weight:850}.auto-manage input{accent-color:var(--cyan);width:15px;height:15px}.sources-panel{margin-top:15px}.source-list{display:grid;gap:8px;padding:12px 16px}.source-row{display:grid;grid-template-columns:minmax(180px,1fr) minmax(130px,.7fr) minmax(180px,1fr);gap:12px;padding:10px 12px;background:rgba(9,12,22,.65);border:1px solid rgba(148,163,184,.13);border-radius:10px;font-size:10px;min-width:0}.source-row b{color:#dbeafe}.source-row small{color:var(--muted)}.empty{padding:35px 15px;text-align:center;color:var(--muted);font-size:12px}.notice{margin:12px 0 0;padding:10px 12px;border:1px solid rgba(6,182,212,.25);border-radius:10px;background:rgba(6,182,212,.07);color:#bae6fd;font-size:11px}.notice.error{border-color:rgba(251,113,133,.3);background:rgba(251,113,133,.08);color:#fecdd3}.footer{padding:12px 2px;color:#64748b;font-size:9px;text-align:right}
 @media(max-width:1000px){.hero{grid-template-columns:1fr}.toolbar{grid-template-columns:1fr 1fr 1fr}.instance{grid-template-columns:1fr auto}.meta{grid-column:1}.actions{grid-column:1/-1;justify-content:flex-start}.source-row{grid-template-columns:1fr 1fr}}
 @media(max-width:650px){.top{height:auto;min-height:68px;padding:12px 14px;align-items:flex-start}.top-actions .connection{display:none}.brand h1{font-size:15px}.top-actions button{padding:8px;font-size:10px}main{padding:13px}.hero-main{padding:19px}.hero-side{padding:15px}.kpis{gap:6px}.kpi{padding:9px}.kpi b{font-size:20px}.toolbar{grid-template-columns:1fr 1fr}.toolbar input{grid-column:1/-1}.instance{grid-template-columns:1fr}.meta{grid-column:auto}.actions{grid-column:auto}.auto-manage{margin-left:0}.source-row{grid-template-columns:1fr;gap:4px}}
-/* Quick Actions — Violet runtime · guests & ADB identity (never generic navy/gold). */
+/* Quick Actions — Your nests and windows identity (never generic navy/gold). */
 .quick-actions-trigger{display:inline-flex;align-items:center;gap:7px;border:1px solid rgba(139,92,246,.4)!important;background:linear-gradient(135deg,color-mix(in srgb,#8b5cf6 18%,transparent),transparent 70%)!important;color:#f1eaff!important}
 #quickActionsModal{position:fixed;inset:0;z-index:20000;display:none;place-items:start center;padding:8vh 16px 24px;background:rgba(2,5,10,.76);backdrop-filter:blur(12px) saturate(1.15)}
 #quickActionsModal.is-open{display:grid}
@@ -128,6 +128,7 @@ details.sources-panel summary::-webkit-details-marker{display:none}
 @media(max-width:760px){.hero-create{flex-wrap:wrap}.hero-create .acts{margin-left:0;width:100%}.hero-create img.mp-logo{width:72px;height:72px}}
 @media(prefers-reduced-motion:reduce){.mp-card{transition:none}.mp-card:hover{transform:none}}
 .universe-orbitbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:9px 24px;border-bottom:1px solid var(--line);background:rgba(12,10,28,.92)}.universe-orbitnav{display:flex;gap:7px;flex-wrap:wrap}.universe-orbitnav a{display:inline-flex;align-items:center;gap:6px;padding:7px 11px;border:1px solid rgba(196,181,253,.22);border-radius:999px;background:rgba(24,16,48,.88);color:#ddd6fe;text-decoration:none;font:700 10px Inter,sans-serif;letter-spacing:.04em}.universe-orbitnav a[aria-current="page"]{border-color:#22d3ee;color:#a5f3fc}.orbit-dot{width:6px;height:6px;border-radius:50%;background:#8b5cf6}.universe-status-pills{display:flex;gap:7px;flex-wrap:wrap;color:var(--muted);font-size:10px;font-weight:800}.universe-status-pills span{border:1px solid var(--line);border-radius:999px;padding:6px 10px}
+.more-nest-tools{border-top:1px solid rgba(139,92,246,.18)}.more-nest-tools>summary{cursor:pointer;padding:11px 14px;color:#c4b5fd;font-weight:850;font-size:11px;list-style:none}.more-nest-tools>summary::-webkit-details-marker{display:none}
 </style>
 <link rel="stylesheet" href="/static/mobile.css">
 <!-- Identity last in head: see index.html. -->
@@ -135,7 +136,7 @@ details.sources-panel summary::-webkit-details-marker{display:none}
 </head>
 <body>
 <header class="top">
- <div class="brand"><div class="mark"><img id="brandLogo" alt="Monkey MultiPlayer logo"></div><div><small>ANT LEGION · LOCAL COMMAND</small><h1>Monkey MultiPlayer</h1><p>Instance manager / native desktop control</p></div></div>
+ <div class="brand"><div class="mark"><img id="brandLogo" alt="Monkey MultiPlayer logo"></div><div><small>ANT LEGION · YOUR NESTS</small><h1>Monkey MultiPlayer</h1><p>Run many nests side by side</p></div></div>
  <div class="top-actions"><button class="cyan" id="quickActions" type="button">⌘ Quick actions</button><span class="connection"><i class="dot" id="dot"></i><span id="connection">CONNECTING</span></span><button class="cyan" type="button" id="refresh" data-hard-reload title="Hard reload — clears cached UI and loads the latest build (F5 / Ctrl+R)">Refresh</button></div>
 </header>
 <nav class="universe-orbitbar" aria-label="Four Universe navigation">
@@ -147,28 +148,28 @@ details.sources-panel summary::-webkit-details-marker{display:none}
  </div>
  <div class="universe-status-pills"><span>50 runnable routines · 49 Matrix profiles + Deep Tally</span><span>Eco Mode · 15 FPS</span></div>
 </nav>
-<nav class="runtime-control-strip" aria-label="Ghost Runtime, relay and recovery">
- <span class="runtime-kicker">Ghost Runtime / Fleet Services</span>
+<nav class="runtime-control-strip" aria-label="Nest services">
+ <span class="runtime-kicker">Nest services</span>
  <button type="button" id="launchNest">Launch Nest</button>
  <button type="button" id="remoteRelay">Remote Relay</button>
  <button type="button" id="selfHealing">Self-Healing</button>
 </nav>
 <div id="quickActionsModal" aria-hidden="true"><section class="quick-actions-panel" role="dialog" aria-modal="true" aria-label="Quick actions" data-testid="quick-actions-dialog">
- <div class="quick-actions-header"><span class="qa-mark" aria-hidden="true">▣</span><div><small>Violet runtime · guests & ADB</small><b>Monkey MultiPlayer Quick Actions</b><p>Grouped instance commands · local command deck</p></div><button type="button" id="closeQuickActions" aria-label="Close Quick Actions">Close ×</button></div>
- <div class="quick-actions-search"><span aria-hidden="true">⌕</span><input type="search" id="quickActionsSearch" placeholder="Search guests, emulator, universes…" aria-label="Search Quick Actions" autocomplete="off"/><kbd>ESC</kbd></div>
+ <div class="quick-actions-header"><span class="qa-mark" aria-hidden="true">▣</span><div><small>Your nests and windows</small><b>Monkey MultiPlayer Quick Actions</b><p>Your everyday nest commands</p></div><button type="button" id="closeQuickActions" aria-label="Close Quick Actions">Close ×</button></div>
+ <div class="quick-actions-search"><span aria-hidden="true">⌕</span><input type="search" id="quickActionsSearch" placeholder="Search nests and universes…" aria-label="Search Quick Actions" autocomplete="off"/><kbd>ESC</kbd></div>
  <div class="quick-actions-section">Engine commands</div>
  <div class="quick-actions-grid">
-  <button type="button" data-quick-action="start-all-farms"><span class="qa-icon" aria-hidden="true">▶</span><span class="qa-copy"><b>Start All Farms</b><small>Start eligible managed guest and farm queues</small></span></button>
-  <button type="button" data-quick-action="stop-all-farms"><span class="qa-icon" aria-hidden="true">■</span><span class="qa-copy"><b>Stop All Farms</b><small>Stop managed guest/farm queues safely</small></span></button>
-  <button type="button" data-quick-action="open-multiplayer"><span class="qa-icon" aria-hidden="true">▦</span><span class="qa-copy"><b>Open Monkey MultiPlayer</b><small>Already open — refresh this command deck</small></span></button>
-  <button type="button" data-quick-action="scan-pc-emulators"><span class="qa-icon" aria-hidden="true">◎</span><span class="qa-copy"><b>Scan PC Emulators</b><small>Discover local LDPlayer and ADB hosts</small></span></button>
-  <button type="button" data-quick-action="sync-ant-legion-apk"><span class="qa-icon" aria-hidden="true">⇅</span><span class="qa-copy"><b>Sync Ant Legion APK</b><small>Extract and sync from local ADB source</small></span></button>
+  <button type="button" data-quick-action="start-all-farms"><span class="qa-icon" aria-hidden="true">▶</span><span class="qa-copy"><b>Start All Farms</b><small>Start farms that are ready to run</small></span></button>
+  <button type="button" data-quick-action="stop-all-farms"><span class="qa-icon" aria-hidden="true">■</span><span class="qa-copy"><b>Stop All Farms</b><small>Stop running farms safely</small></span></button>
+  <button type="button" data-quick-action="open-multiplayer"><span class="qa-icon" aria-hidden="true">▦</span><span class="qa-copy"><b>Open Monkey MultiPlayer</b><small>Already open — refresh this page</small></span></button>
+  <button type="button" data-quick-action="scan-pc-emulators"><span class="qa-icon" aria-hidden="true">◎</span><span class="qa-copy"><b>Scan PC Emulators</b><small>Find emulators already on this PC</small></span></button>
+  <button type="button" data-quick-action="sync-ant-legion-apk"><span class="qa-icon" aria-hidden="true">⇅</span><span class="qa-copy"><b>Sync Ant Legion APK</b><small>Copy the game from an emulator on this PC</small></span></button>
   <button type="button" data-quick-action="open-whats-new"><span class="qa-icon" aria-hidden="true">✦</span><span class="qa-copy"><b>Open What's New</b><small>Open MonkeyBot release notes</small></span></button>
   </div><div class="quick-actions-section">Universe Portal</div><div class="quick-actions-grid"><button type="button" data-quick-action="switch-monkeybot"><span class="qa-icon" aria-hidden="true">●</span><span class="qa-copy"><b>Switch Universe · 1 · MonkeyBot</b><small>Open MonkeyBot Desktop</small></span></button>
   <button type="button" data-quick-action="switch-multiplayer"><span class="qa-icon" aria-hidden="true">▣</span><span class="qa-copy"><b>Switch Universe · 2 · Monkey MultiPlayer</b><small>Open the instance manager</small></span></button>
   <button type="button" data-quick-action="switch-accountmaster"><span class="qa-icon" aria-hidden="true">⬡</span><span class="qa-copy"><b>Switch Universe · 3 · AccountMaster</b><small>Open the Universe portal</small></span></button>
   <button type="button" data-quick-action="switch-ant-meta"><span class="qa-icon" aria-hidden="true">♛</span><span class="qa-copy"><b>Switch Universe · 4 · Ant META</b><small>Open the Ant META portal</small></span></button>
- </div><div id="quickActionsStatus" class="quick-actions-status" role="status">Local commands are ready.</div>
+ </div><div id="quickActionsStatus" class="quick-actions-status" role="status">Ready when you are.</div>
  <div class="quick-actions-empty" id="quickActionsEmpty" hidden>No command matches that search. Try “farm”, “emulator” or a universe name.</div>
  <footer class="quick-actions-foot"><span><kbd>↑</kbd><kbd>↓</kbd> Move</span><span><kbd>↵</kbd> Run</span><span><kbd>Ctrl</kbd>+<kbd>K</kbd> Open</span><span><kbd>ESC</kbd> Close</span></footer>
 </section></div>
@@ -186,7 +187,7 @@ details.sources-panel summary::-webkit-details-marker{display:none}
   <div><span class="kicker">&gt; NEW DEVICE</span><h2>Start a brand-new instance</h2>
   <p>Create a Monkey-managed nest — name it and it lands under <b>Your instances</b> with Start / Open, Stop, Clone, Delete, batch and groups on its card. First time here? Run 1-Click Auto-Setup first so the Android base is ready; Create will walk you through it.</p></div>
   <div class="acts"><button class="btn-big" id="create" data-create-instance type="button">＋ Create Instance</button>
-  <button class="primary" id="autoSetup" type="button">1-Click Auto-Setup · QEMU + Android + Ant Legion</button>
+  <button class="primary" id="autoSetup" type="button">1-Click Auto-Setup · get this PC ready</button>
   <button id="newGroup" type="button">+ Add Instance Group</button></div>
  </section>
  <section class="kpis">
@@ -196,28 +197,33 @@ details.sources-panel summary::-webkit-details-marker{display:none}
  </section>
  <section class="panel">
   <div class="panel-head"><div><h3>Your instances &amp; discovered nests</h3><p>Every card starts or opens its window · search, filter, groups and batch below</p></div></div>
-  <div class="toolbar"><input id="search" placeholder="Search nests, instance IDs or ADB ports"><select id="group"><option value="All Groups">All Groups</option></select><select id="sort"><option value="name">Sort: Name</option><option value="status">Sort: Status</option><option value="group">Sort: Group</option></select><button id="extract">Extract Local Ant Legion</button><button id="universe">Open Ant Legion Universe</button></div>
+  <div class="toolbar"><input id="search" placeholder="Search your nests"><select id="group"><option value="All Groups">All Groups</option></select><select id="sort"><option value="name">Sort: Name</option><option value="status">Sort: Status</option><option value="group">Sort: Group</option></select><button id="extract">Extract Local Ant Legion</button><button id="universe">Open Ant Legion Universe</button></div>
   <div class="filter-chips" role="group" aria-label="Filter by state"><button type="button" data-state-filter="all" class="on">All <b id="chipAll">—</b></button><button type="button" data-state-filter="running">● Running <b id="chipRunning">—</b></button><button type="button" data-state-filter="stopped">Stopped <b id="chipStopped">—</b></button><button type="button" data-state-filter="ingame">In game <b id="chipInGame">—</b></button></div>
   <div class="fleet-controls">
-   <button class="cyan" id="discover">Discover &amp; Link Host Emulators</button>
+   <button class="cyan" id="discover">Find Emulators on This PC</button>
    <button class="primary" id="startAll">Start All Farms</button>
    <button class="danger" id="stopAll">Stop All</button>
    <button id="ecoAll">Eco Mode (15 FPS)</button>
+  </div>
+  <details class="more-nest-tools"><summary>More nest tools — batch, groups, arrange, checks</summary>
+  <div class="fleet-controls">
    <button id="arrange">Auto-Arrange Windows</button>
-   <button id="syncApk" class="cyan">Auto-Sync Ant Legion APK</button>
-   <button id="routineAudit" class="cyan">Run Autonomous Routine Audit</button>
-   <button id="copyRepairBundle">Copy AI Repair Bundle</button>
+   <button id="syncApk" class="cyan">Update Ant Legion From Another Emulator</button>
+   <button id="routineAudit" class="cyan">Check My Routines</button>
+   <button id="copyRepairBundle">Copy Help Report</button>
    <label class="auto-manage"><input id="autoManage" type="checkbox"> Auto-Manage Nests</label>
   </div>
   <div class="fleet-ops"><span class="selection-count" id="selectionCount">0 SELECTED</span><button id="selectAll">Select All</button><select id="selectGroup"><option value="">Select Group…</option></select><button id="batchStart" class="primary">Batch Start · 3s stagger</button><button id="batchStop" class="danger">Batch Stop</button><button id="batchClone">Batch Clone</button><button id="snapshotSelected" class="cyan">Snapshot All Selected</button><select id="ecoFps" aria-label="Eco FPS"><option value="15" selected>15 FPS</option><option value="30">30 FPS</option></select><button id="setEcoFps">Set Eco FPS</button></div><div class="fleet-layout-tools"><strong class="small">SMART MONITOR ARRANGER</strong><button data-layout="2x2">2×2</button><button data-layout="3x2">3×2</button><button data-layout="4x2">4×2</button><button data-layout="cascade">Cascade</button><span class="small">540×960 portrait windows</span></div><div class="list" id="list"><div class="empty">Connecting to the local MonkeyBot engine…</div></div>
+  <div class="fleet-layout-tools"><strong class="small">SMART MONITOR ARRANGER</strong><button data-layout="2x2">2×2</button><button data-layout="3x2">3×2</button><button data-layout="4x2">4×2</button><button data-layout="cascade">Cascade</button><span class="small">540×960 portrait windows</span></div><div class="list" id="list"><div class="empty">Connecting to the local MonkeyBot engine…</div></div>
+  </details>
  </section>
  <details class="panel sources-panel">
-  <summary>Host emulator &amp; ADB source detail <span id="sourceCount" class="connection">0 SOURCES</span></summary>
-  <div class="panel-head"><p>Endpoint detail for the discovered cards above. Start / Open on a card launches that nest; batch start/stop stays managed-only — external emulators are never batch-started or stopped here.</p></div>
-  <div class="source-list" id="sourceList"><div class="empty">Run host discovery to list local ADB sources.</div></div>
+  <summary>Emulators found on this PC <span id="sourceCount" class="connection">0 FOUND</span></summary>
+  <div class="panel-head"><p>The emulators behind the cards above. Start / Open on a card launches that nest.</p></div>
+  <div class="source-list" id="sourceList"><div class="empty">Use Find Emulators on This PC to list what is here.</div></div>
  </details>
- <div class="notice" id="notice" role="status">Checking local engine and establishing a secure desktop session…</div><button class="primary" id="retryConnect" type="button" hidden style="margin-top:10px">Retry connection</button>
- <div class="footer">LOCALHOST ONLY · SESSION TOKEN STAYS IN THIS WINDOW · NO CLOUD TUNNEL REQUIRED</div>
+ <div class="notice" id="notice" role="status">Connecting to MonkeyBot on this PC…</div><button class="primary" id="retryConnect" type="button" hidden style="margin-top:10px">Retry connection</button>
+ <div class="footer">RUNS ON THIS PC · YOUR SIGN-IN STAYS IN THIS WINDOW</div>
 </main>
 <script>
 (function(){
@@ -288,8 +294,8 @@ details.sources-panel summary::-webkit-details-marker{display:none}
   try{
    response=await fetch(base+'/'+path.replace(/^\//,''),{...fetchOptions,headers,cache:'no-store',...(controller?{signal:controller.signal}:{})});
   }catch(error){
-   if(error&&error.name==='AbortError')throw new Error('Local engine did not answer '+path+' within '+Math.round(timeoutMs/1000)+'s. It may be busy scanning emulators — retry in a moment.');
-   throw new Error('Could not reach the local MonkeyBot engine ('+(error&&error.message||error)+'). Is MonkeyBot Desktop running?');
+   if(error&&error.name==='AbortError')throw new Error('MonkeyBot did not answer '+path+' within '+Math.round(timeoutMs/1000)+'s. It may be busy scanning emulators — retry in a moment.');
+   throw new Error('Could not reach MonkeyBot on this PC ('+(error&&error.message||error)+'). Is MonkeyBot Desktop running?');
   }finally{if(timer)clearTimeout(timer)}
   const result=await response.json().catch(()=>({}));
   if(!response.ok){
@@ -303,14 +309,14 @@ details.sources-panel summary::-webkit-details-marker{display:none}
   return result;
  }
  async function connect(){
-  say('Checking local engine…');
+  say('Connecting to MonkeyBot…');
   const healthController=new AbortController();
   const healthTimer=setTimeout(()=>healthController.abort(),6000);
   let health;
   try{health=await fetch(base+'/api/health',{cache:'no-store',signal:healthController.signal})}
-  catch(error){throw new Error(error&&error.name==='AbortError'?'Local engine did not answer the health check within 6s. Is MonkeyBot Desktop running and finished starting?':'Could not reach the local MonkeyBot engine. Is MonkeyBot Desktop running?')}
+  catch(error){throw new Error(error&&error.name==='AbortError'?'MonkeyBot did not answer the health check within 6s. Is MonkeyBot Desktop running and finished starting?':'Could not reach MonkeyBot on this PC. Is MonkeyBot Desktop running?')}
   finally{clearTimeout(healthTimer)}
-  if(!health.ok&&health.status!==401&&health.status!==403)throw new Error('Local engine health check failed ('+health.status+').');
+  if(!health.ok&&health.status!==401&&health.status!==403)throw new Error('MonkeyBot check failed ('+health.status+').');
   say('Establishing a secure desktop session…');
   const stored=sessionStorage.getItem('monkeyMultiPlayerSessionToken');
   if(stored){token=stored;try{await raw('api/auth/verify',{timeoutMs:6000});return}catch(_){token='';sessionStorage.removeItem('monkeyMultiPlayerSessionToken')}}
@@ -318,7 +324,7 @@ details.sources-panel summary::-webkit-details-marker{display:none}
   if(options.guest_mode_enabled!==true)throw new Error('Local guest access is disabled. Sign in to MonkeyBot Desktop, then reopen MultiPlayer.');
   const session=await raw('api/auth/guest',{method:'POST',body:'{}',timeoutMs:6000});
   token=String(session.session_token||'');
-  if(!token)throw new Error('The local engine did not return a desktop session token.');
+  if(!token)throw new Error('MonkeyBot did not finish signing this window in.');
   sessionStorage.setItem('monkeyMultiPlayerSessionToken',token);
  }
  async function request(path,payload,method,timeoutMs){
@@ -423,7 +429,7 @@ details.sources-panel summary::-webkit-details-marker{display:none}
                   :'No external emulators discovered yet.')+'</p></div>';
   if(external.length)html+='<div class="mp-grid">'+external.map(item=>mpExternalCard(item)).join('')+'</div>';
   else if(externalTotal)html+='<div class="mp-empty"><span>No discovered nests match this filter.</span></div>';
-  else html+='<div class="mp-empty"><span>Nothing discovered yet. Open LDPlayer (or another emulator) once, then run “Discover &amp; Link Host Emulators” above.</span></div>';
+  else html+='<div class="mp-empty"><span>Nothing discovered yet. Open LDPlayer (or another emulator) once, then run “Find Emulators on This PC” above.</span></div>';
   return html;
  }
  /* MP-RENDER-END */
@@ -634,7 +640,7 @@ $('refresh').addEventListener('click',()=>{if(token)action('Refreshing fleet',re
    }
   });
  });
- $('syncApk').addEventListener('click',()=>action('Auto-Sync Ant Legion APK',async()=>{
+ $('syncApk').addEventListener('click',()=>action('Update Ant Legion From Another Emulator',async()=>{
   const extracted=await request('api/monkey-emulator/extract-local-apk',{install:true});
   const update=await request('api/monkey-emulator/sync-game-update',{apply:true,vision_check:false});
   say((extracted.message||'Local Ant Legion package extracted.')+' '+(update.message||update.update_status||'Update sync checked.'));

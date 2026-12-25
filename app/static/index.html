@@ -49,7 +49,7 @@ label{color:var(--muted)}
 .top-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end;min-width:0}
 .status-pill{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);border-radius:30px;padding:6px 10px;color:var(--muted);font-size:10px;font-weight:800}
 .status-dot{height:7px;width:7px;border-radius:50%;background:var(--gold);box-shadow:0 0 12px rgba(245,197,66,.7)}
-main{padding:13px;width:100%;max-width:none;margin:0 auto}
+main{padding:13px;width:100%;max-width:none;margin:0 auto;min-height:calc(100dvh - 110px)}
 .deck{display:grid;grid-template-columns:minmax(280px,.9fr) minmax(520px,1.6fr) minmax(340px,1.1fr);gap:12px;align-items:start;width:100%}
 .column{min-width:0;display:grid;gap:12px}
 .panel{background:linear-gradient(165deg,rgba(22,28,39,.98),rgba(12,16,23,.98));border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);overflow:hidden;min-width:0}
@@ -645,7 +645,7 @@ body.simple-mode .routine-card{padding:10px 12px}
 <body>
 <div class="login-hero-media" aria-hidden="true"><img src="/static/login-hero.png?v=100" alt=""></div>
 <header class="topbar">
- <div class="brand"><div class="brandmark">M</div><div><h1>MonkeyBot Desktop</h1><p>Local Ant Legion control deck • MONKEYBOT OPERATIONS</p></div></div>
+ <div class="brand"><div class="brandmark">M</div><div><h1>MonkeyBot Desktop</h1><p>Your nests, routines and proof — in one place</p></div></div>
 <div class="top-actions"><button class="quick-actions-trigger" type="button" id="quickActionsButton" data-testid="quick-actions-trigger" aria-haspopup="dialog" aria-controls="quickActionsModal">⌘ Quick actions <kbd>Ctrl K</kbd></button><span class="status-pill"><i class="status-dot"></i><span id="connectionState">LOCAL API STARTING</span></span><span class="tag goldtag" id="buildStatus">CHECKING UPDATE</span><span class="tag goldtag" id="membershipBadge" title="Membership entitlement status">MEMBERSHIP —</span><button class="ghost" type="button" id="activateMembershipButton">Activate License</button><button class="whats-new-pill" type="button" id="whatsNewButton">What’s New</button><button class="ghost" type="button" id="createLinuxShortcut">Create Linux Desktop App</button><span class="tag" id="buildHash" title="Build details">MonkeyBot</span><button class="ghost" type="button" id="uiModeToggle" aria-pressed="false" title="Switch between Simple and Advanced mode">Simple Mode</button><button class="ghost" type="button" id="refreshAll" data-hard-reload title="Hard reload — clears cached UI and loads the latest build (F5 / Ctrl+R)">Refresh</button></div>
 </header>
 <nav class="universe-orbitbar" aria-label="Four Universe navigation">
@@ -655,25 +655,25 @@ body.simple-mode .routine-card{padding:10px 12px}
   <a href="https://accountmaster.pages.dev/" target="_blank" rel="noopener noreferrer"><i class="orbit-dot"></i>3 · AccountMaster</a>
   <a href="https://accountmaster.pages.dev/ant-meta/index.html" target="_blank" rel="noopener noreferrer"><i class="orbit-dot"></i>4 · Ant META</a>
  </div>
- <div class="universe-status-pills"><span id="orbitConnection">Local engine · checking…</span><span>50 runnable routines · 49 Matrix profiles + Deep Tally</span><span id="visionPill">Vision</span></div>
+ <div class="universe-status-pills"><span id="orbitConnection">MonkeyBot on this PC · checking…</span><span>50 runnable routines · 49 Matrix profiles + Deep Tally</span><span id="visionPill">Vision</span></div>
 </nav>
 <div id="quickActionsModal" aria-hidden="true"><section class="quick-actions-panel" role="dialog" aria-modal="true" aria-label="Quick actions" data-testid="quick-actions-dialog">
- <div class="quick-actions-header"><span class="qa-mark" aria-hidden="true">●</span><div><small>Amber fleet engine</small><b>MonkeyBot Quick Actions</b><p>Grouped local commands · verified MonkeyBot session</p></div><button type="button" id="closeQuickActions" aria-label="Close Quick Actions">Close ×</button></div>
+ <div class="quick-actions-header"><span class="qa-mark" aria-hidden="true">●</span><div><small>Amber fleet engine</small><b>MonkeyBot Quick Actions</b><p>Your everyday MonkeyBot commands</p></div><button type="button" id="closeQuickActions" aria-label="Close Quick Actions">Close ×</button></div>
  <div class="quick-actions-search"><span aria-hidden="true">⌕</span><input type="search" id="quickActionsSearch" placeholder="Search farms, emulator, universes…" aria-label="Search Quick Actions" autocomplete="off"/><kbd>ESC</kbd></div>
  <div class="quick-actions-section">Engine commands</div>
  <div class="quick-actions-grid">
-  <button type="button" data-quick-action="start-all-farms"><span class="qa-icon" aria-hidden="true">▶</span><span class="qa-copy"><b>Start All Farms</b><small>Start eligible online managed farm queues</small></span></button>
+  <button type="button" data-quick-action="start-all-farms"><span class="qa-icon" aria-hidden="true">▶</span><span class="qa-copy"><b>Start All Farms</b><small>Start farms that are ready to run</small></span></button>
   <button type="button" data-quick-action="stop-all-farms"><span class="qa-icon" aria-hidden="true">■</span><span class="qa-copy"><b>Stop All Farms</b><small>Cancel managed farm queues and revoke task leases</small></span></button>
   <button type="button" data-quick-action="open-multiplayer"><span class="qa-icon" aria-hidden="true">▦</span><span class="qa-copy"><b>Open Monkey MultiPlayer</b><small>Launch the native local multi-instance deck</small></span></button>
-  <button type="button" data-quick-action="scan-pc-emulators"><span class="qa-icon" aria-hidden="true">◎</span><span class="qa-copy"><b>Scan PC Emulators</b><small>Discover local LDPlayer, BlueStacks, MEmu and ADB hosts</small></span></button>
-  <button type="button" data-quick-action="sync-ant-legion-apk"><span class="qa-icon" aria-hidden="true">⇅</span><span class="qa-copy"><b>Sync Ant Legion APK</b><small>Extract from an authorized local ADB source</small></span></button>
+  <button type="button" data-quick-action="scan-pc-emulators"><span class="qa-icon" aria-hidden="true">◎</span><span class="qa-copy"><b>Scan PC Emulators</b><small>Find emulators already on this PC</small></span></button>
+  <button type="button" data-quick-action="sync-ant-legion-apk"><span class="qa-icon" aria-hidden="true">⇅</span><span class="qa-copy"><b>Sync Ant Legion APK</b><small>Copy the game from an emulator on this PC</small></span></button>
   
   <button type="button" data-quick-action="open-whats-new"><span class="qa-icon" aria-hidden="true">✦</span><span class="qa-copy"><b>Open What's New</b><small>Review shipped desktop updates</small></span></button>
  </div>
  <div class="quick-actions-section">Universe Portal</div>
  <div class="quick-actions-grid">
-  <button type="button" data-quick-action="switch-monkeybot"><span class="qa-icon" aria-hidden="true">●</span><span class="qa-copy"><b>Switch Universe · 1 · MonkeyBot</b><small>Local execution engine and <span class="vision-label">Vision</span></small></span></button>
-  <button type="button" data-quick-action="switch-multiplayer"><span class="qa-icon" aria-hidden="true">▣</span><span class="qa-copy"><b>Switch Universe · 2 · Monkey MultiPlayer</b><small>QEMU guests and ADB runtime</small></span></button>
+  <button type="button" data-quick-action="switch-monkeybot"><span class="qa-icon" aria-hidden="true">●</span><span class="qa-copy"><b>Switch Universe · 1 · MonkeyBot</b><small>Routines, nests and <span class="vision-label">Vision</span></small></span></button>
+  <button type="button" data-quick-action="switch-multiplayer"><span class="qa-icon" aria-hidden="true">▣</span><span class="qa-copy"><b>Switch Universe · 2 · Monkey MultiPlayer</b><small>Your extra nests, side by side</small></span></button>
   <button type="button" data-quick-action="switch-accountmaster"><span class="qa-icon" aria-hidden="true">⬡</span><span class="qa-copy"><b>Switch Universe · 3 · AccountMaster</b><small>Registry and intelligence workspace</small></span></button>
   <button type="button" data-quick-action="switch-ant-meta"><span class="qa-icon" aria-hidden="true">♛</span><span class="qa-copy"><b>Switch Universe · 4 · Ant META</b><small>Learning, comics and arcade</small></span></button>
  </div>
@@ -722,9 +722,9 @@ body.simple-mode .routine-card{padding:10px 12px}
  </section>
 </div>
 <main id="appShell" class="hidden">
-<section class="t-hero" aria-label="MonkeyBot runtime command deck">
+<section class="t-hero" aria-label="MonkeyBot start">
  <div class="runtime-control-strip">
-  <span class="runtime-kicker">Runtime command deck</span>
+  <span class="runtime-kicker">Start here</span>
   <h2>Proof,<br>Not Promises.</h2>
   <p>Launch a nest. Run the routines. Proof over promises.</p>
   <div class="t-actions">
@@ -745,21 +745,21 @@ body.simple-mode .routine-card{padding:10px 12px}
   <h2 id="telemetryTitle">Routine results &amp; first-run health</h2></div></div>
   <div id="telemetryTopPage"><p class="tp-muted">Loading routine results…</p></div>
   <details id="telemetryDetails">
-   <summary>Details — what went wrong, durations, diagnostics <span class="telemetry-toggle">Details ▾</span></summary>
+   <summary>Details — what went wrong and how long it took <span class="telemetry-toggle">Details ▾</span></summary>
    <p class="small">Measured from real runs on this PC: success rate, top failure codes, popups survived, and durations. Shield protection is never gated — it runs for everyone.</p>
    <h3>First-run health</h3>
    <ul id="firstRunHealthList"><li class="small">Health check has not run yet.</li></ul>
    <div class="telemetry-scroll"><table class="telemetry-table">
-    <caption>Per-routine telemetry (success 7 days; failure codes and popups 30 days)</caption>
+    <caption>Each routine: success over 7 days, problems over 30 days</caption>
     <thead><tr><th scope="col">Routine</th><th scope="col">Success</th><th scope="col">What went wrong</th><th scope="col">Popups</th><th scope="col">Duration</th><th scope="col">Last run</th></tr></thead>
     <tbody id="telemetryRows"><tr><td colspan="6" class="small">Loading routine results…</td></tr></tbody>
    </table></div>
    <div class="telemetry-actions">
     <button type="button" id="telemetryRefresh">Refresh results &amp; health</button>
-    <button type="button" class="primary" id="exportDiagnostics">Download diagnostics (secrets scrubbed)</button>
+    <button type="button" class="primary" id="exportDiagnostics">Download a help report (private details removed)</button>
     <span class="small" id="telemetryStatus" role="status" aria-live="polite"></span>
    </div>
-   <p class="small">MonkeyBot writes no log files. If something breaks, download diagnostics and share that file — tokens, keys and passwords are scrubbed before export.</p>
+   <p class="small">If something breaks, download the help report and share that file — passwords and private details are removed first.</p>
   </details>
  </div>
 </details>
@@ -805,18 +805,18 @@ body.simple-mode .routine-card{padding:10px 12px}
       <button class="ghost" id="stopRotation">Stop Rotation</button>
      </div>
      <div id="rotationSummary" class="rotation-summary">Rotation queue is idle. Select one or more LDPlayer instances above.</div>
-     <div class="adb-quick-connect adb-connect-card"><label for="adbConnectEndpoint">Connect Android over Wi-Fi / TCP ADB</label><div class="adb-quick-row"><input id="adbConnectEndpoint" type="text" list="adbEndpointSuggestions" inputmode="url" autocomplete="off" spellcheck="false" placeholder="192.168.1.42:5555" aria-label="ADB device IP and port"><datalist id="adbEndpointSuggestions"><option value="emulator-5554"><option value="127.0.0.1:5555"></datalist><button type="button" class="primary" id="connectAdbDevice">+ Connect ADB Device</button></div><small>USB devices and connected TCP/IP devices are detected automatically. For Wi-Fi debugging, enter the device IP:port.</small></div>
+     <div class="adb-quick-connect adb-connect-card"><label for="adbConnectEndpoint">Connect a phone or emulator over Wi-Fi</label><div class="adb-quick-row"><input id="adbConnectEndpoint" type="text" list="adbEndpointSuggestions" inputmode="url" autocomplete="off" spellcheck="false" placeholder="192.168.1.42:5555" aria-label="ADB device IP and port"><datalist id="adbEndpointSuggestions"><option value="emulator-5554"><option value="127.0.0.1:5555"></datalist><button type="button" class="primary" id="connectAdbDevice">+ Connect ADB Device</button></div><small>USB devices are found automatically. For Wi-Fi, enter the address shown on the device.</small></div>
 <details class="panel monkeyemu-drawer" id="monkeyEmulatorDrawer">
- <summary><span>🐒 Monkey MultiPlayer runtime <span class="tag goldtag">GHOST RUNTIME</span></span><span class="tag" id="monkeyEmuDiscovery">PREREQUISITES CHECK</span></summary>
+ <summary><span>🐒 Monkey MultiPlayer setup <span class="tag goldtag">EXTRA NESTS</span></span><span class="tag" id="monkeyEmuDiscovery">SETUP CHECK</span></summary>
  <div class="panel-body"><div class="monkeyemu-status-grid">
   <div><small>Runtime</small><strong id="monkeyEmuRuntime">Checking…</strong></div><div><small>QEMU / qemu-img</small><strong id="monkeyEmuQemu">—</strong></div>
-  <div><small>ADB readiness</small><strong id="monkeyEmuAdb">—</strong></div><div><small>Android guest</small><strong id="monkeyEmuBoot">Not verified</strong></div><div><small>Ant Legion APK</small><strong id="monkeyEmuApkReady">Not verified</strong></div>
+  <div><small>Connection</small><strong id="monkeyEmuAdb">—</strong></div><div><small>Android</small><strong id="monkeyEmuBoot">Not verified</strong></div><div><small>Ant Legion APK</small><strong id="monkeyEmuApkReady">Not verified</strong></div>
   <div><small>Ant Legion version</small><strong id="monkeyEmuGameVersion">Not checked</strong></div>
- </div><p class="small" id="monkeyEmuMessage">Read-only prerequisite detection. No runtime actions are enabled.</p>
- <details class="small"><summary>Technical details (tool locations)</summary><p class="small" id="monkeyEmuPaths">Tool locations will appear after the prerequisite scan.</p></details>
+ </div><p class="small" id="monkeyEmuMessage">A quick check of what is ready. Nothing starts from here.</p>
+ <details class="small"><summary>More detail</summary><p class="small" id="monkeyEmuPaths">Details will appear after the setup check.</p></details>
  <p class="small monkeyemu-version-status" id="monkeyEmuUpdateStatus">Ant Legion update source has not been checked.</p>
  <div class="monkeyemu-actions monkeyemu-setup-actions">
-   <button type="button" id="refreshMonkeyEmu">Refresh prerequisites</button>
+   <button type="button" id="refreshMonkeyEmu">Check setup again</button>
    <button type="button" id="installMonkeyEmuQemu">1. Install QEMU (free)</button>
    <p class="small qemu-help">QEMU is the free engine Monkey MultiPlayer runs on. Tap Install and approve the Windows permission prompt if it appears — it can take a few minutes. Nothing here is ready until the cards above say Detected / Verified.</p>
    <button type="button" id="provisionMonkeyEmuBase">2. Import / Fetch Android Disk Image</button>
@@ -849,7 +849,7 @@ body.simple-mode .routine-card{padding:10px 12px}
         <div class="fleet-command-toolbar"><span class="small" id="fleetCommandSummary">Live slot health and individual controls.</span><button type="button" class="stop" id="fleetEmergencyPause">Global Emergency Pause</button></div>
         <div class="fleet-command-scroll"><table class="fleet-command-table">
          <thead><tr><th>Nest / Instance</th><th>Status</th><th>Current Task</th><th>Health</th><th>Last Successful Action</th><th>Controls</th></tr></thead>
-         <tbody id="fleetCommandRows"><tr><td colspan="6" class="small">Waiting for live fleet telemetry…</td></tr></tbody>
+         <tbody id="fleetCommandRows"><tr><td colspan="6" class="small">Waiting for nest status…</td></tr></tbody>
         </table></div>
        </div>
       </details>
@@ -1186,7 +1186,7 @@ async function refreshMembershipBadge(){
  }catch(error){
   badge.textContent='MEMBERSHIP OFFLINE';badge.title=error.message;badge.dataset.state='offline';
   const stateBox=byId('membershipState');
-  if(stateBox){stateBox.dataset.state='offline';stateBox.textContent='Membership status is offline: the local engine could not be reached, so your license state is unknown — this does not mean your license is invalid. Shield protection and beta access are unaffected.'}
+  if(stateBox){stateBox.dataset.state='offline';stateBox.textContent='Membership status is offline: MonkeyBot on this PC could not be reached, so your license state is unknown — this does not mean your license is invalid. Shield protection and beta access are unaffected.'}
  }
 }
 
@@ -1372,7 +1372,7 @@ function currentInstance(){return instances.find(function(item){return String(it
 function currentAssignment(){return assignments.find(function(item){return item.instance_id===selectedInstanceId})||null}
 function assignedAccount(){const assignment=currentAssignment();return assignment?accounts.find(function(item){return item.id===assignment.account_id})||null:null}
 function selectedNestKey(){const account=assignedAccount();return account?(account.account_reference||account.id):''}
-function setConnection(value){byId('connectionState').textContent=value;const orbit=byId('orbitConnection');if(orbit){orbit.textContent=value==='LOCAL API ONLINE'?'Local engine · online':'Local engine · '+String(value).toLowerCase();orbit.classList.toggle('connected',value==='LOCAL API ONLINE')}byId('connectionState').previousElementSibling.style.background=value==='LOCAL API ONLINE'?'#f5c542':'#fb923c'}
+function setConnection(value){byId('connectionState').textContent=value;const orbit=byId('orbitConnection');if(orbit){orbit.textContent=value==='LOCAL API ONLINE'?'MonkeyBot on this PC · ready':'MonkeyBot on this PC · '+String(value).replace('LOCAL API ','').toLowerCase();orbit.classList.toggle('connected',value==='LOCAL API ONLINE')}byId('connectionState').previousElementSibling.style.background=value==='LOCAL API ONLINE'?'#f5c542':'#fb923c'}
 
 function showApp(){document.body.classList.remove('login-mode');byId('loginGate').classList.add('hidden');byId('appShell').classList.remove('hidden');setConnection('LOCAL API ONLINE')}
 function setAuthStatus(message,isError){byId('authStatus').textContent=message||'';byId('authStatus').classList.toggle('error',!!isError)}
@@ -1677,7 +1677,7 @@ async function refreshFleetCommand(){
  if(fleetCommandBusy||!token||document.hidden)return;
  fleetCommandBusy=true;
  try{fleetCommandData=await api('/api/fleet/status');renderFleetCommand()}
- catch(error){byId('fleetCommandSummary').textContent='Fleet telemetry unavailable: '+error.message}
+ catch(error){byId('fleetCommandSummary').textContent='Nest status unavailable: '+error.message}
  finally{fleetCommandBusy=false}
 }
 function renderFleetCommand(){
@@ -3305,7 +3305,7 @@ byId('quickActionsModal').addEventListener('click',function(event){if(event.targ
 byId('quickActionsModal').addEventListener('click',function(event){const button=event.target.closest('[data-quick-action]');if(!button)return;const action=button.dataset.quickAction;if(action==='open-whats-new'){runQuickAction(action);return}if(action.startsWith('switch-')){runQuickAction(action);return}runQuickAction(action)});
 document.addEventListener('keydown',function(event){if((event.ctrlKey||event.metaKey)&&String(event.key).toLowerCase()==='k'){event.preventDefault();openQuickActions()}if(event.key==='Escape'&&byId('quickActionsModal').classList.contains('is-open'))closeQuickActions()});
 byId('ghostRuntimeButton').addEventListener('click',()=>runQuickAction('auto-setup-emulator'));
-byId('refreshMonkeyEmu').addEventListener('click',async()=>{const b=byId('refreshMonkeyEmu');b.disabled=true;b.textContent='Refreshing prerequisites…';try{await refreshMonkeyEmulator();toast('Prerequisites refreshed.')}catch(e){byId('monkeyEmuMessage').textContent=e.message||String(e);toast('Prerequisite refresh failed: '+(e.message||e))}finally{b.disabled=false;b.textContent='Refresh prerequisites'}});
+byId('refreshMonkeyEmu').addEventListener('click',async()=>{const b=byId('refreshMonkeyEmu');b.disabled=true;b.textContent='Checking setup…';try{await refreshMonkeyEmulator();toast('Prerequisites refreshed.')}catch(e){byId('monkeyEmuMessage').textContent=e.message||String(e);toast('Prerequisite refresh failed: '+(e.message||e))}finally{b.disabled=false;b.textContent='Check setup again'}});
 byId('launchNestButton').addEventListener('click',()=>runQuickAction('open-multiplayer'));
 let remoteRelayPoll=null;
 let remoteRelayConfig=null;
@@ -3644,7 +3644,7 @@ else{
   try{
    const options=await ensureAuthOptions();
    if(options.guest_mode_enabled){await continueAsGuest();return}
-   setAuthStatus('Local engine is online. Sign in with Discord or a Beta Access Key to continue.',false);
+   setAuthStatus('MonkeyBot is ready on this PC. Sign in with Discord or a Beta Access Key to continue.',false);
   }catch(error){setAuthStatus(error.message||'Local desktop authentication is unavailable.',true)}
   showLogin();
  });
