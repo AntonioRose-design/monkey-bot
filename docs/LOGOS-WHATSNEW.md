@@ -31,13 +31,11 @@ orbit bar. No legacy branding, no internal version stamps in the UI.
 
 No hand-drop step anymore. All four approved realistic logos are
 embedded as 256px WebP text in `scripts/generate_universe_icons.py`
-(`EMBEDDED_APPROVED`, including `ant_legion_universe` — the wide
-banner crest `universe-icon-512.png` squished into a square `.ico`
-was the old/wrong Universe desktop icon Antonio reported 5-6 times
-on 2026-12-24). Optional higher-resolution PNGs in
-`assets\icons\approved\` (e.g. `assets\icons\approved\monkeybot.png`)
-still win when present; the drawn icons are only a last-resort
-fallback if the embedded art is ever removed.
+(`EMBEDDED_APPROVED`, including `ant_legion_universe`). Clean
+replacement: the old wide banner crest, the drawn/cartoon icon
+generators, and the hand-dropped approved-PNG override were deleted,
+not layered underneath — embedded approved art is the only source,
+and missing art fails closed instead of drawing a substitute.
 
 Regeneration happens on every launch of any of the three apps
 (Ant Legion Universe, MonkeyBot Desktop, Monkey MultiPlayer) and in
