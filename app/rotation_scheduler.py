@@ -70,7 +70,7 @@ class RotationScheduler:
         detail = str(capacity_plan.get("message") or capacity_plan.get("error")
                      or "Host budget is 0; no slot can be admitted yet.")
         return (f"[{code}] Queued but NOT running: {detail} "
-                "Bot stays OFF until a slot is admitted; admission is "
+                "BOT stays OFF until a slot is admitted; admission is "
                 "re-checked automatically and starts when host RAM frees.")
 
     def _admission(self) -> dict[str, Any]:

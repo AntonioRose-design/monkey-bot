@@ -2652,6 +2652,29 @@ class DirectADBExecutor:
         def settled_fast(after: dict) -> bool:
             if (after.get("popup_interrupter") or {}).get("parked"):
                 return False
+            # Blocked/ambiguous frames never take the fast shortcut, and
+            # a known low scene confidence is not destination proof --
+            # same guards the full settled() path demands.
+            analysis = after.get("vision_intelligence") or {}
+            if analysis.get("blocked") or analysis.get("ambiguous"):
+                return False
+            after_v4 = after.get("vision_intelligence_v4") or {}
+            known_confidence = after_v4.get("confidence")
+            if destination_wait and known_confidence is not None:
+                try:
+                    if float(known_confidence) < 0.85:
+                        return False
+                except (TypeError, ValueError):
+                    return False
+            # Interruption scenes settle immediately so the caller can
+            # intercept, instead of burning the fast window polling.
+            known_scene = _inspection_scene(after)
+            if known_scene not in {"unknown", ""}:
+                interruption = self.vision_intelligence_v4.verify_transition(
+                    expected_scene, known_scene, source_scene,
+                    float(known_confidence or 0.9))
+                if interruption.get("interruption"):
+                    return True
             text = str(after.get("text") or "").casefold()
             if any(marker in text for marker in (
                     "top-up", "top up", "purchase", "buy now", "$")):
@@ -4633,8 +4656,13 @@ class DirectADBExecutor:
                     "proven (expected Alliance Tech title plus "
                     "Recommended/Donate/contribution evidence; observed "
                     f"{_observed(inspection)}). Donation was not attempted.")
-        # Recommended tab only when no donate control is visible yet.
-        if alliance_tech_donate_region(inspection.get("regions", [])) is None:
+        # Recommended tab only when no donate control is visible yet
+        # and the daily limit is not already reached (verified no-op:
+        # tapping Recommended on a limit-reached screen is wasted motion).
+        if alliance_tech_donate_region(inspection.get("regions", [])) is None \
+                and not alliance_tech_already_done(
+                    str(inspection.get("text") or ""),
+                    inspection.get("regions", [])):
             recommended = self._best_region(inspection, ("Recommended",))
             if recommended is not None:
                 inspection = self._tap_verified_region(

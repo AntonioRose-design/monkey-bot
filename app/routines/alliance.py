@@ -49,7 +49,7 @@ def _donate_tech(machine, options):
             "Alliance Tech title plus Recommended/Donate/contribution "
             f"evidence; observed {_observed(text, regions)}). "
             "Donation was not attempted.")
-    if alliance_tech_donate_region(regions) is None:
+    if alliance_tech_donate_region(regions) is None and not alliance_tech_already_done(text, regions):
         tap_label(machine, ("Recommended",), min_conf=45)
         machine.wait_until(
             lambda t, r: alliance_tech_screen_proof(t, r)["proven"],
