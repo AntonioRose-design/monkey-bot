@@ -103,10 +103,10 @@ class _ExecutorHarness:
         ex._best_region = lambda insp, labels: next(
             (r for r in insp["regions"] if r["label"] in labels), None)
 
-        def tap(instance_id, label, adb_path, adb_serial, inspection,
-                region, taps, **kwargs):
-            self.taps.append(label)
-            taps.append({"label": label})
+        def tap(instance_id, routine_label, adb_path, adb_serial, inspection,
+                region, taps, stop_event=None, **kwargs):
+            self.taps.append(region["label"])
+            taps.append({"label": region["label"]})
             return self.frames.pop(0) if self.frames else inspection
         ex._tap_verified_region = tap
         ex._capture_inspection = lambda *a, **k: (

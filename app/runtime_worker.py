@@ -2767,6 +2767,14 @@ class DirectADBExecutor:
                             (self._now() - _wait_started) * 1000)}
                     return last
                 raise
+        except Exception as fast_error:
+            # Fast capture unavailable/failed: escalate to full proof.
+            # If full capture fails the same way, that error surfaces.
+            log.info(
+                "Fast post-tap settle unavailable after %s (%s); "
+                "escalating to full capture.",
+                region_label or "tap", fast_error,
+            )
         _remaining = effective_timeout - (self._now() - _wait_started)
         try:
             result = self._wait_for_condition(
