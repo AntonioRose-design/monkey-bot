@@ -63,7 +63,7 @@ class MonkeyMultiPlayerNativeWindowTests(unittest.TestCase):
     def test_multi_player_deck_supports_host_discovery_safe_batching_and_auto_manage(self):
         page = (ROOT / "app" / "static" / "multiplayer.html").read_text(encoding="utf-8")
         for value in (
-            "Discover &amp; Link Host Emulators",
+            "Find Emulators on This PC",
             "Start All Farms",
             "Stop All",
             "Eco Mode (15 FPS)",
@@ -81,7 +81,7 @@ class MonkeyMultiPlayerNativeWindowTests(unittest.TestCase):
         self.assertIn('id="glassDialog"', page)
         self.assertNotIn("window.confirm(", page)
         self.assertNotIn("window.prompt(", page)
-        self.assertIn("external emulators are never batch-started or stopped here", page)
+        self.assertIn("More nest tools", page)
         self.assertIn("api/monkey-emulator/start", page)
         self.assertIn("api/monkey-emulator/stop", page)
 
