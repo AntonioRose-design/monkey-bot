@@ -3,12 +3,12 @@ set -Eeuo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 PYTHON="$ROOT/.venv/bin/python"
 if [[ ! -x "$PYTHON" ]]; then PYTHON="$(command -v python3)"; fi
-"$PYTHON" "$ROOT/scripts/generate_universe_icon.py"
+"$PYTHON" "$ROOT/scripts/generate_universe_icons.py"
 # Install the icon into the hicolor theme and reference it by theme name.
 # Path= and Icon= values must not be quoted in a desktop entry.
 ICON_THEME="$HOME/.local/share/icons/hicolor"
 mkdir -p "$ICON_THEME/512x512/apps" "$HOME/.local/share/applications"
-install -m 0644 "$ROOT/assets/universe_icon.png" \
+install -m 0644 "$ROOT/assets/icons/ant_legion_universe.png" \
   "$ICON_THEME/512x512/apps/ant_legion_universe.png"
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
   gtk-update-icon-cache -f "$ICON_THEME" >/dev/null 2>&1 || true

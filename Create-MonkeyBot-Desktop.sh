@@ -12,14 +12,14 @@ if [[ ! -f "$LAUNCHER" ]]; then
   exit 1
 fi
 chmod +x "$LAUNCHER"
-"$PYTHON" "$ROOT/scripts/generate_monkeybot_icon.py"
+"$PYTHON" "$ROOT/scripts/generate_universe_icons.py"
 # Icon=monkeybot is a theme name: it only resolves if the PNG is actually
 # installed into the hicolor theme (previously it never was, so the
 # shortcut showed a generic icon).
 ICON_THEME="$HOME/.local/share/icons/hicolor"
-mkdir -p "$ICON_THEME/256x256/apps"
-install -m 0644 "$ROOT/assets/monkeybot_icon.png" \
-  "$ICON_THEME/256x256/apps/monkeybot.png"
+mkdir -p "$ICON_THEME/512x512/apps"
+install -m 0644 "$ROOT/assets/icons/monkeybot_desktop.png" \
+  "$ICON_THEME/512x512/apps/monkeybot.png"
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
   gtk-update-icon-cache -f "$ICON_THEME" >/dev/null 2>&1 || true
 fi

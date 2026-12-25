@@ -130,13 +130,15 @@ class LogosWhatsNewWiringTests(unittest.TestCase):
         self.assertNotIn("companion", module.lower())
         self.assertNotIn("shield", module.lower())
 
-    def test_installer_icon_preference_with_fallback(self) -> None:
+    def test_installer_icons_embedded_art_only_no_fallback(self) -> None:
+        # Clean replacement: no hand-drop override, no drawn fallback.
         generator = (ROOT / "scripts" / "generate_universe_icons.py").read_text(
             encoding="utf-8")
-        self.assertIn('APPROVED = OUT / "approved"', generator)
-        self.assertIn("approved_icon(name) or embedded_approved_icon(name) or fallback()", generator)
+        self.assertNotIn('APPROVED = OUT / "approved"', generator)
+        self.assertNotIn("fallback()", generator)
+        self.assertIn("embedded_approved_icon(name) for name in EMBEDDED_APPROVED", generator)
         docs = (ROOT / "docs" / "LOGOS-WHATSNEW.md").read_text(encoding="utf-8")
-        self.assertIn(r"assets\icons\approved\monkeybot.png", docs)
+        self.assertNotIn(r"assets\icons\approved\monkeybot.png", docs)
         self.assertIn("EMBEDDED_APPROVED", docs)
         self.assertIn("create_desktop_shortcut.ps1", docs)
         self.assertIn("generate_universe_icons.py", docs)
