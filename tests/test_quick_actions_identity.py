@@ -47,9 +47,11 @@ class QuickActionsIdentityTests(unittest.TestCase):
             for navy in ("#0f131c", "#151b26", "#111723", "#090b10"):
                 self.assertNotIn(navy, qa_css)
 
-    def test_pet_stays_off_by_default(self):
-        self.assertIn("Companion Pet: Off", INDEX)
-        self.assertIn("off by default", INDEX)
+    def test_pet_removed_entirely(self):
+        # Antonio: pet removed completely, no toggle in Quick Actions.
+        self.assertNotIn("Companion Pet", INDEX)
+        self.assertNotIn("data-companion-toggle", INDEX)
+        self.assertNotIn("companion.js", INDEX)
 
 
 if __name__ == "__main__":

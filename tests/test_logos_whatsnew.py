@@ -122,9 +122,9 @@ class LogosWhatsNewWiringTests(unittest.TestCase):
                 1, page,
             )
 
-    def test_pet_off_and_shield_ungated_copy_untouched(self) -> None:
+    def test_pet_removed_and_shield_ungated_copy_untouched(self) -> None:
         html = (STATIC / "index.html").read_text(encoding="utf-8")
-        self.assertIn("Companion Pet: Off", html)
+        self.assertNotIn("Companion Pet", html)
         self.assertIn("Shield protection is never gated", html)
         module = MODULE.read_text(encoding="utf-8")
         self.assertNotIn("companion", module.lower())

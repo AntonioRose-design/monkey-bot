@@ -646,7 +646,7 @@ body.simple-mode .routine-card{padding:10px 12px}
 <div class="login-hero-media" aria-hidden="true"><img src="/static/login-hero.png?v=100" alt=""></div>
 <header class="topbar">
  <div class="brand"><div class="brandmark">M</div><div><h1>MonkeyBot Desktop</h1><p>Local Ant Legion control deck • MONKEYBOT OPERATIONS</p></div></div>
-<div class="top-actions"><button class="quick-actions-trigger" type="button" id="quickActionsButton" data-testid="quick-actions-trigger" aria-haspopup="dialog" aria-controls="quickActionsModal">⌘ Quick actions <kbd>Ctrl K</kbd></button><span class="status-pill"><i class="status-dot"></i><span id="connectionState">LOCAL API STARTING</span></span><span class="tag goldtag" id="buildStatus">CHECKING UPDATE</span><span class="tag goldtag" id="membershipBadge" title="Membership entitlement status">MEMBERSHIP —</span><button class="ghost" type="button" id="activateMembershipButton">Activate License</button><button class="whats-new-pill" type="button" id="whatsNewButton">What’s New</button><button class="ghost" type="button" id="createLinuxShortcut">Create Linux Desktop App</button><span class="tag" id="buildHash" title="Build details">MonkeyBot</span><button class="ghost" type="button" data-companion-toggle aria-pressed="false" title="Show the companion pet (it floats over the bottom-right panels)">Companion Pet: Off</button><button class="ghost" type="button" id="uiModeToggle" aria-pressed="false" title="Switch between Simple and Advanced mode">Simple Mode</button><button class="ghost" type="button" id="refreshAll" data-hard-reload title="Hard reload — clears cached UI and loads the latest build (F5 / Ctrl+R)">Refresh</button></div>
+<div class="top-actions"><button class="quick-actions-trigger" type="button" id="quickActionsButton" data-testid="quick-actions-trigger" aria-haspopup="dialog" aria-controls="quickActionsModal">⌘ Quick actions <kbd>Ctrl K</kbd></button><span class="status-pill"><i class="status-dot"></i><span id="connectionState">LOCAL API STARTING</span></span><span class="tag goldtag" id="buildStatus">CHECKING UPDATE</span><span class="tag goldtag" id="membershipBadge" title="Membership entitlement status">MEMBERSHIP —</span><button class="ghost" type="button" id="activateMembershipButton">Activate License</button><button class="whats-new-pill" type="button" id="whatsNewButton">What’s New</button><button class="ghost" type="button" id="createLinuxShortcut">Create Linux Desktop App</button><span class="tag" id="buildHash" title="Build details">MonkeyBot</span><button class="ghost" type="button" id="uiModeToggle" aria-pressed="false" title="Switch between Simple and Advanced mode">Simple Mode</button><button class="ghost" type="button" id="refreshAll" data-hard-reload title="Hard reload — clears cached UI and loads the latest build (F5 / Ctrl+R)">Refresh</button></div>
 </header>
 <nav class="universe-orbitbar" aria-label="Four Universe navigation">
  <div class="universe-orbitnav">
@@ -668,7 +668,7 @@ body.simple-mode .routine-card{padding:10px 12px}
   <button type="button" data-quick-action="auto-setup-emulator"><span class="qa-icon" aria-hidden="true">⬢</span><span class="qa-copy"><b>1-Click Auto-Setup Monkey Emulator</b><small>Run verified QEMU + Android + Ant Legion setup</small></span></button>
   <button type="button" data-quick-action="scan-pc-emulators"><span class="qa-icon" aria-hidden="true">◎</span><span class="qa-copy"><b>Scan PC Emulators</b><small>Discover local LDPlayer, BlueStacks, MEmu and ADB hosts</small></span></button>
   <button type="button" data-quick-action="sync-ant-legion-apk"><span class="qa-icon" aria-hidden="true">⇅</span><span class="qa-copy"><b>Sync Ant Legion APK</b><small>Extract from an authorized local ADB source</small></span></button>
-  <button type="button" data-companion-toggle aria-pressed="false"><span class="qa-icon" aria-hidden="true">✦</span><span class="qa-copy"><b>Companion Pet: Off</b><small>Floating pet is off by default so it never covers the recorder or confidence panels</small></span></button>
+  
   <button type="button" data-quick-action="open-whats-new"><span class="qa-icon" aria-hidden="true">✦</span><span class="qa-copy"><b>Open What's New</b><small>Review shipped desktop updates</small></span></button>
  </div>
  <div class="quick-actions-section">Universe Portal</div>
@@ -3630,7 +3630,6 @@ window.__monkeybotBridge={
 };
 }
 </script>
-<script src="/static/companion.js" defer></script>
 <script src="/static/simple-mode.js" defer></script>
 <script src="/static/telemetry-panel.js" defer></script>
 <script src="/static/logos-whatsnew.js" defer></script>

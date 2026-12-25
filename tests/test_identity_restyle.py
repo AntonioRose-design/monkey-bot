@@ -156,8 +156,8 @@ class IdentityRestyleTests(unittest.TestCase):
         self.assertIn(".runtime-primary{", css)
         self.assertIn(".simple-kpi{", css)
 
-    def test_pet_off_and_shield_never_gated_untouched(self):
-        self.assertIn("Companion Pet: Off", self.index)
+    def test_pet_removed_and_shield_never_gated_untouched(self):
+        self.assertNotIn("Companion Pet", self.index)
         self.assertIn("Shield protection is never gated", self.index)
 
     def test_no_version_stamps_added(self):
