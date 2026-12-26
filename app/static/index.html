@@ -656,7 +656,7 @@ body.simple-mode .rotation-controls,body.simple-mode #queueSelected{display:none
   <a href="https://accountmaster.pages.dev/"><i class="orbit-dot"></i>3 · AccountMaster</a>
   <a href="https://accountmaster.pages.dev/ant-meta/index.html"><i class="orbit-dot"></i>4 · Ant META</a>
  </div>
- <div class="universe-status-pills"><span id="orbitConnection">MonkeyBot on this PC · checking…</span><span>51 runnable routines · 50 Matrix profiles + Deep Tally</span><span id="visionPill">Vision</span></div>
+ <div class="universe-status-pills"><span id="orbitConnection">MonkeyBot on this PC · checking…</span><span id="routineCountPill">Routines loading…</span><span id="visionPill">Vision</span></div>
 </nav>
 <div id="quickActionsModal" aria-hidden="true"><section class="quick-actions-panel" role="dialog" aria-modal="true" aria-label="Quick actions" data-testid="quick-actions-dialog">
  <div class="quick-actions-header"><span class="qa-mark" aria-hidden="true">●</span><div><small>Amber fleet engine</small><b>MonkeyBot Quick Actions</b><p>Your everyday MonkeyBot commands</p></div><button type="button" id="closeQuickActions" aria-label="Close Quick Actions">Close ×</button></div>
@@ -871,9 +871,10 @@ body.simple-mode .rotation-controls,body.simple-mode #queueSelected{display:none
 
   <section class="column center">
    <article class="panel">
-    <div class="panel-head"><div><span class="upper">02 • MonkeyBot Matrix</span><h2>Script Rules & Automation Profile</h2><p id="profileSubtitle">Select a running fleet slot and linked nest account.</p></div><div class="panel-tools"><span class="tag goldtag" id="routineCount">50 MATRIX PROFILES · 51 RUNNABLE</span><button type="button" id="cloneSettingsSelected">Clone Settings to Selected Nests</button></div></div>
+    <div class="panel-head"><div><span class="upper">02 • MonkeyBot Matrix</span><h2>Script Rules & Automation Profile</h2><p id="profileSubtitle">Select a running fleet slot and linked nest account.</p></div><div class="panel-tools"><span class="tag goldtag" id="routineCount">MATRIX PROFILES LOADING…</span><button type="button" id="cloneSettingsSelected">Clone Settings to Selected Nests</button></div></div>
     <div class="panel-body">
      <div class="selected-bar"><strong id="selectedSlotLabel">No slot selected</strong><span class="tag" id="selectedSlotState">STANDBY</span></div>
+     <div class="notice warning" id="matrixVisionGuard" role="alert" hidden></div>
      <div class="nest-row"><select id="nestSelect"><option value="">Select a nest account</option></select><button class="primary" id="linkNest">Link Nest</button></div>
      <div class="tabs"><button class="tab active" data-center-tab="matrix">MonkeyBot Matrix</button><button class="tab" data-center-tab="rules">Script Rules & Sleep</button></div>
      <div id="matrixPane" style="margin-top:9px">
@@ -898,7 +899,7 @@ body.simple-mode .rotation-controls,body.simple-mode #queueSelected{display:none
         <div class="event-intelligence-list" id="eventIntelligenceSummary"><div class="small">Active event objectives and reset countdowns will appear after a live Event Center scan.</div></div>
        </section>
       <div class="matrix-order-tools"><span>Priority order • drag ⋮⋮ or use row controls</span><div><input type="search" id="routineSearch" class="routine-search" placeholder="Filter / Search Routines..." aria-label="Filter or search routines"><button type="button" id="sortEnabledTop">Sort Enabled to Top</button><button type="button" id="saveGlobalOrder">Save as Global Default</button></div></div>
-      <div id="routineList" class="routine-list"><div class="empty">Select any fleet slot to load its 50 Matrix routine profiles.</div></div>
+      <div id="routineList" class="routine-list"><div class="empty">Select any fleet slot to load its Matrix routine profiles.</div></div>
      </div>
      <div id="rulesPane" class="hidden" style="margin-top:9px">
       <div class="matrix-order-tools"><span>Global rules apply to profiles without local overrides.</span><div><button type="button" id="saveGlobalRules">Save Rules as Global Defaults</button></div></div>
@@ -1067,7 +1068,7 @@ let authOptions={beta_key_enabled:false,discord_enabled:false,guest_mode_enabled
 let token=localStorage.getItem('monkeyBotSessionToken')||'';
 let tokenExpiresAt=Number(localStorage.getItem('monkeyBotSessionExpiresAt')||0);
 let instances=[],accounts=[],assignments=[],selectedInstanceId='',selectedNestId='',profile=null;
-let profileKey='',profileScope='instance',centerTab='matrix',screenBusy=false,logBusy=false,galleryBusy=false,harvestActive=false,harvestBusy=false,exploreActive=false,exploreBusy=false,rotationBusy=false,autoScrollEnabled=true;
+let profileKey='',profileScope='instance',centerTab='matrix',screenBusy=false,logBusy=false,galleryBusy=false,harvestActive=false,harvestBusy=false,exploreActive=false,exploreBusy=false,exploreInstanceId='',rotationBusy=false,autoScrollEnabled=true;
 let screenTimer=null,logTimer=null,fleetTimer=null,galleryTimer=null,rotationTimer=null,ledgerTimer=null,routineStatusTimer=null,visionHudTimer=null;
 let ledgerBusy=false,farmPresetBusy=false;
 let lastGalleryRenderSignature='';
@@ -1812,7 +1813,6 @@ async function refreshFleet(){
  byId('fleetTotal').textContent=instances.filter(function(item){return item.named_ldplayer9}).length;
  byId('fleetRunning').textContent=instances.filter(isRunning).length;
  byId('fleetBots').textContent=instances.filter(function(item){return item.bot_enabled}).length;
- byId('routineCount').textContent='50 MATRIX PROFILES · 51 RUNNABLE';
 }
 function formatDuration(seconds){
  if(seconds===null||seconds===undefined||!Number.isFinite(Number(seconds)))return '—';
@@ -1931,7 +1931,7 @@ function renderNestControls(){
   if(key!==profileKey)loadProfile().catch(function(e){profileKey='';toast('Profile: '+e.message)});
  }else{
   profileKey='';profile=null;
-  byId('routineList').innerHTML='<div class="empty">Select a fleet slot to load its 50 Matrix routine profiles.</div>';
+  byId('routineList').innerHTML='<div class="empty">Select a fleet slot to load its Matrix routine profiles.</div>';
   byId('executionRules').innerHTML='<div class="empty">Select a fleet slot to load its Script Rules & Sleep settings.</div>';
  }
 }
@@ -1941,11 +1941,49 @@ function profileEndpoint(){
   : '/api/nests/'+encodeURIComponent(selectedNestId)+'/routines';
 }
 
+function visionInstance(){
+ const select=byId('screenInstance');const id=select?select.value:'';
+ return instances.find(function(item){return item.id===id})||null;
+}
+function matrixVisionMismatch(){
+ const vision=visionInstance(),matrix=currentInstance();
+ return (vision&&matrix&&vision.id!==matrix.id)?{matrix:matrix,vision:vision}:null;
+}
+function syncMatrixVisionGuard(){
+ const mismatch=matrixVisionMismatch();
+ const guard=byId('matrixVisionGuard');
+ if(guard){
+  guard.hidden=!mismatch;
+  guard.textContent=mismatch?('⚠ Matrix is editing '+mismatch.matrix.name+' ('+(isRunning(mismatch.matrix)?'RUNNING':'STOPPED')+'), but Vision is showing '+mismatch.vision.name+' LIVE. Save Matrix, Start Selected Nest and Run Now are blocked so they cannot act on the wrong slot. Select '+mismatch.vision.name+' in the fleet to edit or start it.'):'' ;
+ }
+ ['saveProfile','queueSelected'].forEach(function(id){
+  const button=byId(id);if(!button)return;
+  button.disabled=!!mismatch;
+  button.title=mismatch?('Blocked: Matrix slot '+mismatch.matrix.name+' does not match Vision slot '+mismatch.vision.name):'';
+ });
+ document.querySelectorAll('[data-run-now]').forEach(function(button){
+  if(button.dataset.liveRunning==='true')return;
+  button.disabled=!!mismatch;
+  button.title=mismatch?('Blocked: Matrix/Vision slot mismatch — select '+mismatch.vision.name+' in the fleet first'):'Run only this routine on the selected LDPlayer slot';
+ });
+ return mismatch;
+}
+function blockedByMatrixVisionMismatch(action){
+ const mismatch=syncMatrixVisionGuard();
+ if(!mismatch)return false;
+ toast(action+' blocked: Matrix is editing '+mismatch.matrix.name+' but Vision is showing '+mismatch.vision.name+' LIVE. Select '+mismatch.vision.name+' in the fleet first so nothing acts on the wrong slot.');
+ return true;
+}
 function renderScreenSelect(){
  const select=byId('screenInstance');const previous=select.value;
  const running=instances.filter(function(item){return item.emulator_engine==='LDPlayer'&&isRunning(item)});
  select.innerHTML='<option value="">'+(running.length?'Choose a running emulator':'No running emulator')+'</option>'+running.map(function(item){return '<option value="'+esc(item.id)+'">'+esc(item.name)+'</option>'}).join('');
- select.value=running.some(function(item){return item.id===previous})?previous:(running.some(function(item){return item.id===selectedInstanceId})?selectedInstanceId:(running[0]?running[0].id:''));
+ // Vision follows the Matrix/selected slot whenever that slot is running,
+ // so the two can never silently point at different live slots. Only a
+ // stopped Matrix slot leaves Vision on its running slot -- and then the
+ // mismatch guard above blocks Save/Start/Run Now with both names shown.
+ select.value=running.some(function(item){return item.id===selectedInstanceId})?selectedInstanceId:(running.some(function(item){return item.id===previous})?previous:(running[0]?running[0].id:''));
+ syncMatrixVisionGuard();
 }
 async function selectInstance(id){
  const old=selectedInstanceId;if(old!==id)selectedCharacterId=null;selectedInstanceId=id;renderFleet();renderNestControls();renderScreenSelect();
@@ -1997,7 +2035,7 @@ async function loadProfile(){
  const key=profileScope+'|'+selectedInstanceId+'|'+selectedNestId;
  if(profileKey===key)return;
  profileKey=key;
- try{profile=await api(profileEndpoint());renderRoutines();renderExecutionRules();}
+ try{profile=await api(profileEndpoint());renderRoutines();renderExecutionRules();const matrixCount=(profile.routines||[]).length;byId('routineCount').textContent=matrixCount+' MATRIX PROFILES · '+(matrixCount+1)+' RUNNABLE';const pill=byId('routineCountPill');if(pill)pill.textContent=(matrixCount+1)+' runnable routines · '+matrixCount+' Matrix profiles + Deep Tally';syncMatrixVisionGuard();}
  catch(error){profileKey='';throw error}
 }
 
@@ -2349,6 +2387,7 @@ async function refreshRoutineStatuses(){
  }catch(error){}
 }
 async function runRoutineNow(routineKey,button){
+ if(blockedByMatrixVisionMismatch('Run Now'))return;
  if(!selectedInstanceId){toast('Select an online LDPlayer slot before running a single-routine test.');return}
  const label=button?button.textContent:'Run Now ▶';
  if(button){button.disabled=true;button.textContent='Queueing…'}
@@ -2360,7 +2399,7 @@ async function runRoutineNow(routineKey,button){
   await refreshRoutineStatuses();refreshLogs();
   if(routineKey==='scan_characters'){await refreshFleet();renderRoutines();}
  }catch(error){toast('Run Now failed: '+error.message)}
- finally{if(button){button.disabled=false;button.textContent=label;button.dataset.liveRunning='false'}await refreshRoutineStatuses()}
+ finally{if(button){button.disabled=false;button.textContent=label;button.dataset.liveRunning='false'}await refreshRoutineStatuses();syncMatrixVisionGuard()}
 }
 
 function moveRoutine(key,direction){
@@ -2717,6 +2756,7 @@ async function saveGlobalRoutineOrder(){
  catch(error){toast('Global default save failed: '+error.message)}
 }
 async function saveProfile(){
+ if(blockedByMatrixVisionMismatch('Save Matrix'))return;
  if(!selectedNestId||!profile){toast('Select a fleet slot before saving routine settings.');return}
  const payload=collectProfile();
  try{profile=await api(profileEndpoint(),{method:'PUT',body:JSON.stringify(payload)});renderRoutines();renderExecutionRules();byId('profileStatus').textContent='Saved '+new Date().toLocaleTimeString();toast('Routine matrix and script rules saved for '+profile.nest_label+'.')}
@@ -2783,6 +2823,7 @@ async function stopInstance(id){
  finally{stopInstanceBusy.delete(id)}
 }
 async function queueSelected(){
+ if(blockedByMatrixVisionMismatch('Start Selected Nest'))return;
  if(!selectedInstanceId){toast('Select a fleet slot first.');return}
  if(!supportsDirectAutomation(currentInstance())){toast('Routine automation is currently supported for LDPlayer slots only.');return}
  try{const result=await api('/api/instances/'+encodeURIComponent(selectedInstanceId)+'/start-bot',{method:'POST'});byId('queueSummary').textContent=result.character_rotation?(result.execution_started?'Character rotation running for '+result.character_count+' character(s).':'Character rotation QUEUED, not running yet ['+(result.failure_code||'queued')+'] for '+result.character_count+' character(s); BOT OFF until admitted.'):result.queued_count+' routine(s) queued for '+result.instance_name+'. '+(result.execution_started?'Direct Windows ADB executor active.':'NOT running yet ['+(result.failure_code||'queued')+'].');byId('queueNotice').textContent=result.message;toast(result.message);await refreshRotationStatus();await refreshFleet()}
@@ -3174,14 +3215,26 @@ async function toggleHarvest(){
  }catch(error){byId('harvestStatus').textContent=error.message;toast(error.message)}
  finally{harvestBusy=false;await refreshGallery();await updateHarvesterStatus()}
 }
+function exploreTarget(){
+ // Auto-Explore lives in the Vision panel, so it targets the Vision slot
+ // when that slot is running -- never a stopped Matrix slot, and never
+ // silently: the button/status always name the target slot.
+ const vision=visionInstance();
+ if(vision&&supportsDirectAutomation(vision)&&isRunning(vision))return vision;
+ const selected=currentInstance();
+ return (selected&&supportsDirectAutomation(selected)&&isRunning(selected))?selected:null;
+}
 async function updateExploreStatus(){
  const button=byId('exploreMenus');
- const id=selectedInstanceId;
- const item=currentInstance();
- const supported=!!id&&supportsDirectAutomation(item)&&isRunning(item);
+ const target=exploreTarget();
+ const id=exploreActive&&exploreInstanceId?exploreInstanceId:(target?target.id:'');
+ const item=instances.find(function(row){return row.id===id})||target;
+ const supported=!!target;
+ const targetName=item?item.name:'';
  if(!supported&&!exploreActive){
   button.textContent='Auto-Explore Menus & Buildings';button.disabled=true;
-  byId('exploreStatus').textContent='Select a running LDPlayer slot. Exploration never uses guessed screen coordinates.';
+  const matrix=currentInstance();
+  byId('exploreStatus').textContent=(matrix?('Matrix slot '+matrix.name+' is '+(isRunning(matrix)?'RUNNING':'STOPPED')+' and no Vision slot is LIVE. '):'')+'Select a running LDPlayer slot in Vision to explore. Exploration never uses guessed screen coordinates.';
   return;
  }
  try{
@@ -3192,22 +3245,22 @@ async function updateExploreStatus(){
   if(exploreActive){
    // Running means Stop, enabled — never a disabled "already running".
    button.textContent='Stop Auto-Explore';button.disabled=exploreBusy;
-   byId('exploreStatus').textContent='Exploring '+(status.current_target||'Ant Legion')+' • '+progress+' • '+counts;
+   byId('exploreStatus').textContent='Exploring '+targetName+' • '+(status.current_target||'Ant Legion')+' • '+progress+' • '+counts;
   }else if(status.state==='stopping'){
    button.textContent='Stopping Auto-Explore…';button.disabled=true;
    byId('exploreStatus').textContent='Stopping… • '+progress+' • '+counts;
   }else if(status.state==='completed'){
-   button.textContent='Auto-Explore Menus & Buildings';button.disabled=exploreBusy||!supported;
+   button.textContent='Auto-Explore on '+targetName;button.disabled=exploreBusy||!supported;
    byId('exploreStatus').textContent='Completed • '+progress+' • '+(status.screens_saved||0)+' unique screens • '+(status.buttons_saved||0)+' unique buttons • '+counts;
   }else if(status.state==='stopped'){
-   button.textContent='Auto-Explore Menus & Buildings';button.disabled=exploreBusy||!supported;
+   button.textContent='Auto-Explore on '+targetName;button.disabled=exploreBusy||!supported;
    byId('exploreStatus').textContent='Stopped • '+progress+' • '+counts;
   }else if(status.state==='error'){
-   button.textContent='Auto-Explore Menus & Buildings';button.disabled=exploreBusy||!supported;
+   button.textContent='Auto-Explore on '+targetName;button.disabled=exploreBusy||!supported;
    byId('exploreStatus').textContent='Stopped safely • '+(status.last_error||'ADB exploration failed.');
   }else{
-   button.textContent='Auto-Explore Menus & Buildings';button.disabled=exploreBusy||!supported;
-   byId('exploreStatus').textContent='Ready • OCR-matched menu and building labels only; Diamond/Purchase controls are excluded.';
+   button.textContent='Auto-Explore on '+targetName;button.disabled=exploreBusy||!supported;
+   byId('exploreStatus').textContent='Ready on '+targetName+' (Vision slot) • OCR-matched menu and building labels only; Diamond/Purchase controls are excluded.';
   }
  }catch(error){
   byId('exploreStatus').textContent=error.message;
@@ -3215,23 +3268,24 @@ async function updateExploreStatus(){
 }
 async function toggleAutoExplore(){
  if(exploreBusy)return;
- const item=currentInstance();
- if(!exploreActive&&(!selectedInstanceId||!supportsDirectAutomation(item)||!isRunning(item))){
-  toast('Select a running LDPlayer emulator before Auto-Explore.');return;
+ const item=exploreTarget();
+ if(!exploreActive&&!item){
+  toast('Select a running LDPlayer emulator in Vision before Auto-Explore.');return;
  }
+ const targetId=exploreActive&&exploreInstanceId?exploreInstanceId:item.id;
  exploreBusy=true;byId('exploreMenus').disabled=true;
  try{
   if(exploreActive){
    byId('exploreMenus').textContent='Stopping Auto-Explore…';
    byId('exploreStatus').textContent='Stopping Auto-Explore… no further taps.';
-   const status=await api('/api/harvester/'+encodeURIComponent(selectedInstanceId)+'/stop-explore',{method:'POST'});
+   const status=await api('/api/harvester/'+encodeURIComponent(targetId)+'/stop-explore',{method:'POST'});
    exploreActive=!!status.active;
    toast(status.state==='stopping'?'Auto-Explore stopping…':'Auto-Explore stopped.');
   }else{
-   byId('exploreStatus').textContent='Starting OCR-guided menu and building exploration…';
-   const status=await api('/api/instances/'+encodeURIComponent(selectedInstanceId)+'/explore',{method:'POST'});
-   exploreActive=!!status.active;
-   toast(exploreActive?'Auto-Explore started.':'Auto-Explore request accepted.');
+   byId('exploreStatus').textContent='Starting OCR-guided menu and building exploration on '+item.name+'…';
+   const status=await api('/api/instances/'+encodeURIComponent(targetId)+'/explore',{method:'POST'});
+   exploreActive=!!status.active;exploreInstanceId=targetId;
+   toast(exploreActive?'Auto-Explore started on '+item.name+'.':'Auto-Explore request accepted for '+item.name+'.');
   }
  }catch(error){
   byId('exploreStatus').textContent=error.message;toast(error.message);
