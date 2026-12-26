@@ -21,7 +21,7 @@ from .process_utils import run_hidden
 from .execution_logs import record_execution_log
 from .network_guard import refresh_direct_pc_states
 from .runtime_worker import enqueue_due_tasks, start_direct_runtime, stop_direct_runtime
-from .automation import safe_execution_rules
+from .automation import canonical_routine_key, safe_execution_rules
 from .watchdog import start_watchdog, stop_watchdog
 from .character_switcher import CharacterSwitcher
 from .resource_capacity import plan_rotation_capacity
@@ -788,7 +788,12 @@ class RotationScheduler:
                              AND routine_key='switch_characters'
                              AND status='queued'""",
                         (turn_started.isoformat(), instance_id, nest_id))
-                selected_keys = [str(item["routine_key"]) for item in profiles]
+                # Legacy selections (retired daily_quests duplicate) resolve
+                # to the single canonical routine enqueue creates, deduped,
+                # so due-vs-queued proof compares the same key.
+                selected_keys = list(dict.fromkeys(
+                    canonical_routine_key(item["routine_key"])
+                    for item in profiles))
                 if "switch_characters" in selected_keys:
                     record_execution_log(instance_id, "Character Rotation", "INFO",
                         "[rotation_switch_deferred] Switch Characters is "
@@ -798,7 +803,9 @@ class RotationScheduler:
                 due_keys: list[str] = []
                 cooldown_keys: list[str] = []
                 for item in profiles:
-                    key = str(item["routine_key"])
+                    key = canonical_routine_key(item["routine_key"])
+                    if key in due_keys or key in cooldown_keys:
+                        continue
                     if key in ROTATION_ORCHESTRATOR_ONLY_ROUTINES:
                         continue
                     last = _parse_time(item["last_run_at"])
