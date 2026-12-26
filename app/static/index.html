@@ -1844,7 +1844,7 @@ async function refreshFleet(){
  byId('fleetTotal').textContent=instances.length;
  byId('fleetRunning').textContent=instances.filter(isRunning).length;
  byId('fleetBots').textContent=instances.filter(function(item){return item.bot_enabled}).length;
- byId('routineCount').textContent='49 MATRIX PROFILES · 50 RUNNABLE';
+ if(!(profile&&profile.matrix_profile_count))byId('routineCount').textContent='49 MATRIX PROFILES · 50 RUNNABLE';
 }
 function formatDuration(seconds){
  if(seconds===null||seconds===undefined||!Number.isFinite(Number(seconds)))return '—';
@@ -2029,7 +2029,7 @@ async function loadProfile(){
  const key=profileScope+'|'+selectedInstanceId+'|'+selectedNestId;
  if(profileKey===key)return;
  profileKey=key;
- try{profile=await api(profileEndpoint());renderRoutines();renderExecutionRules();}
+ try{profile=await api(profileEndpoint());if(profile.matrix_profile_count&&profile.runnable_routine_count)byId('routineCount').textContent=profile.matrix_profile_count+' MATRIX PROFILES · '+profile.runnable_routine_count+' RUNNABLE';renderRoutines();renderExecutionRules();}
  catch(error){profileKey='';throw error}
 }
 

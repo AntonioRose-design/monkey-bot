@@ -211,12 +211,23 @@ ROUTINE_TIERS = {
     "join_rally": "LEGENDARY_VIP",
 }
 
-CATALOG_ROUTINE_COUNT = 49  # app/automation.py CATALOG
 ON_DEMAND_ROUTINES = ("deep_tally_scan",)
-RUNNABLE_ROUTINE_COUNT = CATALOG_ROUTINE_COUNT + len(ON_DEMAND_ROUTINES)
+# Derived from the tier map (pinned by test to app/automation.py CATALOG
+# plus Deep Tally), so the count can never drift from the routines that
+# actually exist: 49 Matrix profiles + Deep Tally = 50 runnable.
+RUNNABLE_ROUTINE_COUNT = len(ROUTINE_TIERS)
+CATALOG_ROUTINE_COUNT = RUNNABLE_ROUTINE_COUNT - len(ON_DEMAND_ROUTINES)
+_TIER_COUNTS = {
+    tier: sum(1 for required in ROUTINE_TIERS.values()
+              if TIER_RANK[required] <= TIER_RANK[tier])
+    for tier in TIER_ORDER
+}
 ROUTINE_COUNT_DISCREPANCY = (
-    "Catalog: 49 routines + 1 on-demand (Deep Tally) = 50 runnable. "
-    "Basic maps to 27, Elite to 44, Legendary VIP to all 50. Only 2 "
+    f"Catalog: {CATALOG_ROUTINE_COUNT} routines + {len(ON_DEMAND_ROUTINES)} "
+    f"on-demand (Deep Tally) = {RUNNABLE_ROUTINE_COUNT} runnable. "
+    f"Basic maps to {_TIER_COUNTS['STANDARD']}, Elite to "
+    f"{_TIER_COUNTS['ELITE']}, Legendary VIP to all "
+    f"{_TIER_COUNTS['LEGENDARY_VIP']}. Only 2 "
     "routines carry a provisional Dev Verified badge and none is "
     "measured-verified yet, so no tier claims 'premium' or proven '50+'."
 )

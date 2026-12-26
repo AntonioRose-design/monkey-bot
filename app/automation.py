@@ -303,6 +303,26 @@ ROUTINE_ALIASES = {"daily_quests": "daily_quest"}
 def canonical_routine_key(key):
     key = str(key or "")
     return ROUTINE_ALIASES.get(key, key)
+
+
+# Single source of truth for every routine count the app shows.
+# Matrix profiles are exactly the CATALOG cards; Deep Tally is the one
+# on-demand routine outside the Matrix. 49 + 1 = 50 runnable. UI/API/
+# licensing counts derive from these, never from a second hardcoded
+# number that can drift (the 50 Matrix / 51 runnable bug).
+ON_DEMAND_ROUTINES = {"deep_tally_scan": ("Deep Tally Scan", {"deep_tally_scan": True})}
+MATRIX_PROFILE_COUNT = len(CATALOG)
+RUNNABLE_ROUTINE_COUNT = MATRIX_PROFILE_COUNT + len(ON_DEMAND_ROUTINES)
+
+
+def routine_count_summary() -> dict:
+    return {
+        "matrix_profile_count": MATRIX_PROFILE_COUNT,
+        "on_demand_routine_count": len(ON_DEMAND_ROUTINES),
+        "runnable_routine_count": RUNNABLE_ROUTINE_COUNT,
+    }
+
+
 DEFAULT_EXECUTION_RULES={
     "daily_sleep_window":{"enabled":False,"start_time":"23:00","end_time":"07:00"},
     "periodic_rest_break":{"enabled":False,"rest_minutes":15,"every_hours":4},
@@ -871,7 +891,7 @@ def profile_data(db,nest_id,account):
     except Exception:
         resource_guardian_audit={"scope_id":nest_id,"allowed":0,"denied":0,"total":0,
             "last_decision":None,"last_action":None,"last_reason":None,"last_created_at":None}
-    return {"nest_id":nest_id,"nest_label":account["label"],"routine_count":len(routines),
+    return {"nest_id":nest_id,"nest_label":account["label"],"routine_count":len(routines),**routine_count_summary(),
         "routines":routines,"routine_order":routine_order,"execution_rules":execution_rules,
         "resource_guardian_audit":resource_guardian_audit}
 
@@ -1238,8 +1258,7 @@ def get_instance_routine_status(instance_id: str):
 @router.post("/api/routines/{routine_key}/run-now")
 def run_routine_now(routine_key: str, payload: RunNowInput):
     routine_key=canonical_routine_key(routine_key)
-    on_demand_routines={"deep_tally_scan":("Deep Tally Scan",{"deep_tally_scan":True})}
-    if routine_key not in CATALOG and routine_key not in on_demand_routines:
+    if routine_key not in CATALOG and routine_key not in ON_DEMAND_ROUTINES:
         raise HTTPException(404,"Unknown routine: "+routine_key)
     current=now_dt()
     ts=current.isoformat()
@@ -1286,7 +1305,7 @@ def run_routine_now(routine_key: str, payload: RunNowInput):
                 VALUES(?,?,0,?,24,?)""",
                 (nest_id,routine_key,json.dumps(defaults,separators=(",",":")),ts))
         else:
-            defaults=on_demand_routines[routine_key][1]
+            defaults=ON_DEMAND_ROUTINES[routine_key][1]
         # Manual tests queue FIFO behind each other (tier-0): Arena Run
         # Now behind a running Alliance test queues with a named
         # waiting code instead of a silent 409 while logs show Alliance.
@@ -1309,7 +1328,7 @@ def run_routine_now(routine_key: str, payload: RunNowInput):
               started_at=NULL,finished_at=NULL,cooldown_until=NULL,updated_at=excluded.updated_at""",
             (instance_id,routine_key,nest_id,ts))
 
-    display_name=CATALOG[routine_key][0] if routine_key in CATALOG else on_demand_routines[routine_key][0]
+    display_name=CATALOG[routine_key][0] if routine_key in CATALOG else ON_DEMAND_ROUTINES[routine_key][0]
     record_execution_log(instance_id,display_name,"INFO",
         "Run Now queued a single-routine test for the selected LDPlayer slot.")
     try:

@@ -114,6 +114,25 @@ class SingleDailyQuestRegistryTests(unittest.TestCase):
         self.assertTrue(defaults["claim_gold_only"])
         self.assertTrue(defaults["claim_milestone_chests"])
         self.assertEqual(len(CATALOG), 49)
+        # Single source: Matrix = catalog cards, runnable = Matrix + Deep.
+        from app.automation import (
+            MATRIX_PROFILE_COUNT, ON_DEMAND_ROUTINES,
+            RUNNABLE_ROUTINE_COUNT, routine_count_summary,
+        )
+        from app.licensing import (
+            CATALOG_ROUTINE_COUNT,
+            RUNNABLE_ROUTINE_COUNT as LICENSING_RUNNABLE_COUNT,
+        )
+        self.assertEqual(MATRIX_PROFILE_COUNT, len(CATALOG))
+        self.assertEqual(list(ON_DEMAND_ROUTINES), ["deep_tally_scan"])
+        self.assertEqual(RUNNABLE_ROUTINE_COUNT, 50)
+        self.assertEqual(CATALOG_ROUTINE_COUNT, MATRIX_PROFILE_COUNT)
+        self.assertEqual(LICENSING_RUNNABLE_COUNT, RUNNABLE_ROUTINE_COUNT)
+        self.assertEqual(routine_count_summary(), {
+            "matrix_profile_count": 49,
+            "on_demand_routine_count": 1,
+            "runnable_routine_count": 50,
+        })
         # UI is catalog-driven: no duplicate card key, both locked
         # claim options labelled on the single card.
         self.assertNotIn("daily_quests", INDEX)
