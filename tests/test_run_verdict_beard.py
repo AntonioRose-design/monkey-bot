@@ -144,11 +144,22 @@ def test_skipped_takes_precedence_over_tap_count():
         assert v["proof_credit"] is False and v["streak_after"] == 0
 
 def test_outcome_evidence_counts_as_proof():
-    v = _verdict({"tap_count": 0, "outcome_evidence": ["claimed_gold"]})
+    # Generic routines: productive outcome evidence, never taps alone.
+    v = build_verdict(run_id="rx", routine_key="base_rewards",
+                      instance_id="oz", outcome="success", label="ok",
+                      duration_ms=1000,
+                      result={"tap_count": 0,
+                              "outcome_evidence": ["claimed_gold"]})
     assert v["verdict"] == "pass" and v["proof_credit"] is True
+    # Daily Quest table: outcome list alone is not gold/milestone proof.
+    v = _verdict({"tap_count": 0, "outcome_evidence": ["claimed_gold"]})
+    assert v["verdict"] == "fail" and v["proof_credit"] is False
 
 def test_readonly_work_with_evidence_passes():
-    v = _verdict({"tap_count": 0, "characters_scanned": 3})
+    v = build_verdict(run_id="rx", routine_key="scan_characters",
+                      instance_id="oz", outcome="success", label="ok",
+                      duration_ms=1000,
+                      result={"tap_count": 0, "characters_scanned": 3})
     assert v["verdict"] == "pass"
 
 def test_capture_truncated_fails():

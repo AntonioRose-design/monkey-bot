@@ -6734,6 +6734,10 @@ class DirectADBExecutor:
                 "routine isolation will recover the nest HUD.")
         return inspection, {
             "help_all_sent": helped,
+            # Proven help: Help All tapped once (only when pending was
+            # evidenced) and outcome evidence appeared after -- success
+            # phrase or pending verifiably cleared. Tap alone is not.
+            "help_proven": bool(helped and outcome["proven"]),
             "nothing_pending": bool(outcome["nothing_pending"]
                                     and not helped),
             "evidences": outcome["evidences"],
@@ -6749,7 +6753,10 @@ class DirectADBExecutor:
         label box the old red-dot check sampled. Badge evidence is a
         red badge or a numeric badge in the tile row; Claim All is
         the exact gold control, Delete All is never tapped.
-        Returns (hub_inspection, claims, checked).
+        Returns (hub_inspection, claims, checked, outcome_evidence).
+        A Claim All tap alone never counts: claims=1 only with outcome
+        evidence (claimed phrase, or Claim All cleared from the gift
+        panel). Tapped-but-unproven raises named, never re-taps.
         """
         gift_region = None
         for region in inspection.get("regions", []):
@@ -6759,7 +6766,7 @@ class DirectADBExecutor:
                 gift_region = region
                 break
         if gift_region is None:
-            return inspection, 0, False
+            return inspection, 0, False, []
         if options.get("claim_gift_level_red_dot_only", True):
             image = inspection.get("image")
             badge = bool(image is not None and has_red_notification_badge(
@@ -6783,7 +6790,7 @@ class DirectADBExecutor:
                         badge = True
                         break
             if not badge:
-                return inspection, 0, False
+                return inspection, 0, False, []
         inspection = self._tap_verified_region(
             instance_id, routine, adb_path, adb_serial,
             inspection, gift_region, taps, stop_event,
@@ -6793,12 +6800,37 @@ class DirectADBExecutor:
         # land on Delete All beside it. No OCR Claim All = no tap.
         claim = self._best_region(inspection, ("Claim All",))
         claims = 0
+        outcome_evidence: list[str] = []
         if claim is not None and str(
                 claim.get("label") or "").casefold() != "delete all":
             inspection = self._tap_verified_region(
                 instance_id, routine, adb_path, adb_serial,
                 inspection, claim, taps, stop_event,
                 require_transition=False)
+            for _attempt in range(2):
+                text = str(inspection.get("text") or "").casefold()
+                if any(phrase in text for phrase in (
+                        "successfully claimed", "rewards claimed",
+                        "claimed successfully", "claim successful",
+                        "congratulations")):
+                    outcome_evidence = ["gift_claimed_phrase"]
+                    break
+                labels = [str(r.get("label") or "").casefold()
+                          for r in inspection.get("regions", [])
+                          if isinstance(r, dict)]
+                if "alliance gift" in text and \
+                        "claim all" not in labels:
+                    outcome_evidence = ["claim_all_cleared"]
+                    break
+                if _attempt == 0:
+                    inspection = self._capture_inspection(
+                        instance_id, adb_path, adb_serial)
+            if not outcome_evidence:
+                raise RuntimeError(
+                    "[alliance_gift_outcome_unverified] Gift Claim All "
+                    "was tapped once but no outcome evidence appeared "
+                    "(expected claimed phrase or Claim All cleared); "
+                    "Claim All was not repeated.")
             claims = 1
         for _ in range(2):
             if alliance_hub_proof(
@@ -6815,7 +6847,7 @@ class DirectADBExecutor:
                 "[alliance_gift_exit_unverified] Gift Level was "
                 "checked but the return to the Alliance hub was not "
                 "proven; routine isolation will recover the HUD.")
-        return inspection, claims, True
+        return inspection, claims, True, outcome_evidence
 
     def _execute_alliance_hub(
         self, task: dict, instance: dict, options: dict, stop_event,
@@ -6843,14 +6875,15 @@ class DirectADBExecutor:
             taps, stop_event)
         gift_claims = 0
         gift_checked = False
+        gift_outcome_evidence: list[str] = []
         donations = 0
         donation_already_done = False
         if routine_key == "alliance_hub":
-            inspection, gift_claims, gift_checked = \
-                self._alliance_gift_claim(
+            inspection, gift_claims, gift_checked, \
+                gift_outcome_evidence = self._alliance_gift_claim(
                     instance_id, routine, adb_path, adb_serial,
                     inspection, taps, options, stop_event)
-        help_result = {"help_all_sent": False,
+        help_result = {"help_all_sent": False, "help_proven": False,
                        "nothing_pending": False, "evidences": []}
         if options.get("help_all_allies", True) or \
                 routine_key == "alliance_tasks":
@@ -6917,7 +6950,10 @@ class DirectADBExecutor:
             "success": True,
             "gift_level_claims": gift_claims,
             "gift_checked": gift_checked,
+            "gift_outcome_evidence": gift_outcome_evidence,
+            "gift_claim_attempted": bool(gift_claims),
             "help_all_sent": help_result["help_all_sent"],
+            "help_proven": help_result["help_proven"],
             "help_nothing_pending": help_result["nothing_pending"],
             "help_evidences": help_result["evidences"],
             "tech_donations": donations,

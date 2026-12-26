@@ -66,6 +66,9 @@ HUB = lambda: _frame([  # noqa: E731
 GIFT = lambda: _frame([  # noqa: E731
     _r("Alliance Gift", 350, 20), _r("Delete All", 300, 1500),
     _r("Claim All", 600, 1500)])
+GIFT_CLAIMED = lambda: _frame([  # noqa: E731
+    _r("Alliance Gift", 350, 20), _r("Delete All", 300, 1500)],
+    text="Alliance Gift Rewards claimed Delete All")
 HELP_LIST = lambda: _frame([  # noqa: E731
     _r("Alliance Help", 350, 20), _r("Speed Help", 380, 160)])
 SPEED_HELP = lambda: _frame([  # noqa: E731
@@ -198,11 +201,13 @@ class HelperProofTests(unittest.TestCase):
 class ExecutorPathTests(unittest.TestCase):
     def test_alliance_hub_gift_claim_all_and_help_once(self):
         harness = _Harness([
-            HUD(), HUB(), GIFT(), GIFT(), HUB(),
+            HUD(), HUB(), GIFT(), GIFT_CLAIMED(), HUB(),
             HELP_LIST(), SPEED_HELP(), HELP_DONE(), HUB(), HUD()])
         result = harness.run("alliance_hub")
         self.assertTrue(result["verified"])
         self.assertEqual(result["gift_level_claims"], 1)
+        self.assertTrue(result["gift_outcome_evidence"])
+        self.assertTrue(result["help_proven"])
         self.assertTrue(result["help_all_sent"])
         labels = [label for label, _ in harness.taps]
         self.assertEqual(labels.count("Help All"), 1)
