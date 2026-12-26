@@ -5610,8 +5610,15 @@ class DirectADBExecutor:
             # reported, not counted as a clean pass.
             "verified": bool(returned_to_nest and destination_proof["proven"]),
             "success": bool(returned_to_nest and destination_proof["proven"]),
+            # Stranded on the Quest screen: named label, clean stop for
+            # routine isolation -- never success, never poison later
+            # routines (Monkey proof-integrity fix, ported to the
+            # consolidated Daily Quest after PR #251 deleted the
+            # duplicate gold-claim-only routine).
             "reason": (None if returned_to_nest else
-                       "daily_quest_return_to_nest_unverified"),
+                       "daily_quest_stranded_quest_screen"),
+            "label": (None if returned_to_nest else
+                      "daily_quest_stranded_quest_screen"),
             "already_done": already_done,
             "returned_to_nest": returned_to_nest,
             "destination_proof": destination_proof,
@@ -5626,7 +5633,15 @@ class DirectADBExecutor:
             "alliance_tech_donations": alliance_tech_donations,
             "alliance_tech_already_done": alliance_tech_already_done,
             "tap_count": len(taps),
+            "action_count": len(taps),
             "taps": taps,
+            "claims": gold_claims + len(claimed_milestones)
+            + shop_items_claimed,
+            # Only claimed when the milestone scan actually ran.
+            "milestone_chests_scanned": bool(
+                options.get("claim_milestone_chests", True) is True),
+            "claim_scan_completed": bool(
+                options.get("claim_gold_only", True) is True),
         }
 
     def _ensure_arena_view(
@@ -10087,6 +10102,20 @@ class DirectADBExecutor:
                     "diamond_spend": result.get("diamond_spend"),
                     "screenshot": result.get("screenshot"),
                     "label": result.get("label"),
+                    # Proof-integrity evidence for run_verdict: without
+                    # these, skipped/zero-action successes look clean.
+                    "skipped": result.get("skipped"),
+                    "already_done": result.get("already_done"),
+                    "verified_noop": result.get("verified_noop"),
+                    "reason": result.get("reason"),
+                    "action_count": result.get("action_count"),
+                    "gold_claims": result.get("gold_claims"),
+                    "characters_scanned": result.get("characters_scanned"),
+                    "capture_truncated": result.get("capture_truncated"),
+                    "ocr_truncated": result.get("ocr_truncated"),
+                    "destination_proof": result.get("destination_proof"),
+                    "taps": result.get("taps") if isinstance(
+                        result.get("taps"), list) else None,
                 }
             self._finish_telemetry_run(context, "success", metadata=metadata)
         _unregister_deadline()

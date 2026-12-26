@@ -32,3 +32,73 @@ def test_heartbeat():
     assert hb["step"] == "roster_scroll_7" and hb["stalled"] is False
     clear_heartbeat("oz-test")
     assert heartbeat("oz-test") is None
+
+def _verdict(result, label="ok"):
+    return build_verdict(run_id="rx", routine_key="daily_quests",
+                         instance_id="oz", outcome="success", label=label,
+                         duration_ms=1000, result=result)
+
+def test_zero_action_success_is_not_proven():
+    v = _verdict({"tap_count": 0, "taps": []})
+    assert v["verdict"] == "fail" and v["label"] == "zero_action_not_proven"
+    assert v["streak_after"] == 0 and v["proven"] is False
+
+def test_skipped_success_is_not_proven():
+    v = _verdict({"skipped": "auto shield disabled", "tap_count": 0})
+    assert v["verdict"] == "fail" and v["label"] == "zero_action_not_proven"
+
+def test_verified_noop_still_passes():
+    v = _verdict({"tap_count": 0, "already_done": True,
+                  "reason": "already_done_no_claimable"})
+    assert v["verdict"] == "pass" and v["verified_noop"] is True
+
+def test_readonly_work_with_evidence_passes():
+    v = _verdict({"tap_count": 0, "characters_scanned": 3})
+    assert v["verdict"] == "pass"
+
+def test_capture_truncated_fails():
+    v = _verdict({"tap_count": 2, "capture_truncated": True})
+    assert v["verdict"] == "fail" and v["label"] == "capture_truncated"
+    assert v["streak_after"] == 0
+
+def test_scan_truncated_identity_is_capture_truncated():
+    import pytest
+    from app.character_switcher import summarize_scan_roster
+    with pytest.raises(RuntimeError, match="capture_truncated"):
+        summarize_scan_roster([{"game_state": "S123", "character_name": "LongName...",
+                                "is_active": True}])
+
+def test_daily_quest_stranded_screen_named_and_honest_evidence():
+    # Consolidated Daily Quest (PR #251 deleted the duplicate routine):
+    # stranded Quest screen gets the named label + honest evidence.
+    from unittest.mock import Mock, patch
+    from app.auto_explorer import DAILY_QUEST_TASKS
+    from app.runtime_worker import DirectADBExecutor
+    inspection = {"text": "Daily Quest Activity Points", "regions": [],
+                  "image": Mock(width=1080, height=1920)}
+    options = {t["key"]: False for t in DAILY_QUEST_TASKS}
+    options.update({"claim_milestone_chests": False,
+                    "claim_gold_only": True})
+    for returned, success, label in (
+            (False, False, "daily_quest_stranded_quest_screen"),
+            (True, True, None)):
+        executor = DirectADBExecutor.__new__(DirectADBExecutor)
+        with patch.object(executor, "_capture_inspection",
+                          return_value=inspection), \
+             patch.object(executor, "_ensure_daily_quest_page",
+                          return_value=inspection), \
+             patch.object(executor, "_daily_quest_page_proof",
+                          return_value={"proven": True, "evidences": ["x"],
+                                        "completed_evidence": False}), \
+             patch.object(executor, "_claim_daily_quest_gold_claims",
+                          return_value=(inspection, 1)), \
+             patch.object(executor, "_daily_quest_return_to_hud",
+                          return_value=(inspection, returned)), \
+             patch("app.runtime_worker.record_execution_log"):
+            result = executor._execute_daily_quest(
+                {}, {"id": 1}, options, None, "adb", "serial")
+        assert result["success"] is success
+        assert result["label"] == label and result["reason"] == label
+        assert result["milestone_chests_scanned"] is False
+        # gold-claim scan runs in-loop and once more at the end
+        assert result["claims"] == 2 and result["gold_claims"] == 2
