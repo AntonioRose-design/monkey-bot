@@ -5504,11 +5504,14 @@ class DirectADBExecutor:
                 # Process all visible targets before scrolling, preserving the
                 # current Daily Quest list position.
                 continue
-            inspection = self._claim_daily_milestones(
-                instance_id, adb_path, adb_serial, inspection,
-                taps, claimed_milestones, stop_event,
-            )
-            last_page_proof = self._daily_quest_page_proof(inspection)
+            # Locked option gates every milestone pass, including this
+            # pre-scroll one (the in-loop passes already check it).
+            if options.get("claim_milestone_chests", True) is True:
+                inspection = self._claim_daily_milestones(
+                    instance_id, adb_path, adb_serial, inspection,
+                    taps, claimed_milestones, stop_event,
+                )
+                last_page_proof = self._daily_quest_page_proof(inspection)
             # Slow <=2-row step: the generic ~4-row/450ms swipe both
             # skipped rows and, fast, did not scroll this list at all
             # (manual capture 2026-12-25).

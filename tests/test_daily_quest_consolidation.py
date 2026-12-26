@@ -89,12 +89,13 @@ def make_executor():
     return executor
 
 
-def run_daily_quest(executor):
+def run_daily_quest(executor, **overrides):
     from app.auto_explorer import DAILY_QUEST_TASKS
     options = {task["key"]: task["key"] == "help_ally"
                for task in DAILY_QUEST_TASKS}
     options.update({"claim_gold_only": True, "claim_milestone_chests": True,
                     "block_diamond_spend": True, "skip_buy_box": True})
+    options.update(overrides)
     with patch("app.runtime_worker.record_execution_log"):
         return executor._execute_daily_quest(
             {"id": "t1", "routine_key": "daily_quest"},
@@ -326,6 +327,38 @@ class CombinedDailyQuestFlowTests(unittest.TestCase):
         self.assertEqual(result["milestones_claimed"], [])
         self.assertEqual(result["gold_claims"], 0)
         self.assertNotIn("Claim", taps)
+
+
+    def test_locked_claim_options_off_never_tap_milestone_or_gold(self):
+        # Locked options gate EVERY pass, including the pre-scroll
+        # milestone pass: an unlocked 30 pt Claim sits on the page but
+        # both claim options are off, so zero Claim taps.
+        executor = make_executor()
+        page = dq_page("dq-options-off", milestone=True, gold=True,
+                       go=False, completed=True)
+        executor._capture_inspection = Mock(return_value=page)
+        executor._safe_swipe_page = Mock(return_value=None)
+        taps = []
+
+        def tap_verified(_id, _label, _adb, _serial, inspection, region_,
+                         taps_, *_a, **_k):
+            taps.append(region_["label"])
+            return frame("Queen Power Mail Alliance Quests Bag More",
+                         "nest_overview",
+                         [region("Quests", left=700, top=1750)],
+                         "nest-final")
+
+        executor._tap_verified_region = tap_verified
+        with patch("app.template_matcher.button_is_gold_active",
+                   return_value=True):
+            result = run_daily_quest(
+                executor, claim_gold_only=False,
+                claim_milestone_chests=False)
+        self.assertTrue(result["success"], result)
+        self.assertEqual(result["milestones_claimed"], [])
+        self.assertEqual(result["gold_claims"], 0)
+        self.assertNotIn("Claim", taps)
+
 
 
 if __name__ == "__main__":

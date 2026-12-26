@@ -1,6 +1,7 @@
 """Redacted diagnostics export and first-run health checks.
 
-MonkeyBot writes no log files, so the support story is this bundle: a
+MonkeyBot also writes rotating structured log files
+(app/log_files.py); the support story is still this bundle: a
 bounded, secret-redacted JSON snapshot (recent execution events, failure
 artifacts, per-routine telemetry, first-run health) that a user can copy
 or download and hand to whoever is helping them.  Redaction is applied
@@ -139,6 +140,7 @@ def build_diagnostics_bundle(
     failure_artifacts: list[dict],
     telemetry: Any = None,
     health: Any = None,
+    log_files: Any = None,
     now: datetime | None = None,
 ) -> dict:
     """Assemble the export payload; every field passes redaction."""
@@ -166,6 +168,10 @@ def build_diagnostics_bundle(
         bundle["telemetry_routines"] = redact_value(telemetry)
     if health is not None:
         bundle["first_run_health"] = redact_value(health)
+    if log_files is not None:
+        # Status (names/sizes only) + newest structured records, both
+        # re-redacted here even though log files redact before writing.
+        bundle["log_files"] = redact_value(log_files)
     return bundle
 
 

@@ -98,6 +98,16 @@ def _redirect_windowless_stdio(log_path: Path = _LOG_PATH) -> None:
     """Send any missing windowless stdio streams to the desktop log."""
     global _WINDOWLESS_STDIO_LOG
     if sys.stdout is None or sys.stderr is None:
+        try:
+            if log_path.is_file() and log_path.stat().st_size > 5 * 1024 * 1024:
+                for index in range(4, 0, -1):
+                    older = log_path.with_name(f"{log_path.name}.{index}")
+                    newer = log_path.with_name(f"{log_path.name}.{index + 1}")
+                    if older.is_file():
+                        older.replace(newer)
+                log_path.replace(log_path.with_name(f"{log_path.name}.1"))
+        except OSError:
+            pass
         _WINDOWLESS_STDIO_LOG = open(
             log_path, "a", encoding="utf-8", buffering=1
         )
@@ -645,12 +655,10 @@ def run_desktop() -> int:
     os.chdir(root)
     sys.path.insert(0, str(root))
     log_path = _LOG_PATH
-    logging.basicConfig(
-        filename=log_path,
-        level=logging.INFO,
-        format="%(asctime)s %(levelname)s %(message)s",
-        encoding="utf-8",
-    )
+    # Rotating structured JSON log (redacted before writing) instead of
+    # the old append-forever plain-text launcher log.
+    from .log_files import configure_file_logging
+    configure_file_logging(_LOG_DIR, filename=_LOG_PATH.name)
     if os.name != "nt":
         raise RuntimeError("app.desktop_launcher is the Windows launcher; use app.linux_desktop_launcher on Linux.")
     commit_hash = _resolved_commit()

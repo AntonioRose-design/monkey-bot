@@ -123,7 +123,7 @@ TIER_PROFILES = {
         "monthly_usd": 34.99,
         "flyer_features": [
             "Everything in Elite",
-            "50+ routines",
+            "All 50 routines",
             "Ultimate auto farming",
             "Advanced battle support",
             "VIP priority support",
