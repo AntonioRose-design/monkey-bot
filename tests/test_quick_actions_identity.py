@@ -12,7 +12,7 @@ MULTIPLAYER = (ROOT / "app/static/multiplayer.html").read_text(encoding="utf-8")
 ACTIONS = [
     "start-all-farms", "stop-all-farms", "open-multiplayer",
     "scan-pc-emulators", "sync-ant-legion-apk",
-    "open-whats-new", "switch-accountmaster", "switch-ant-meta",
+    "switch-accountmaster", "switch-ant-meta",
     "switch-monkeybot", "switch-multiplayer",
 ]
 
@@ -43,6 +43,14 @@ class QuickActionsIdentityTests(unittest.TestCase):
             # Auto-Setup has exactly one entry per page (the hero button);
             # the Quick Actions duplicate was deleted 2026-12-25.
             self.assertNotIn('data-quick-action="auto-setup-emulator"', page)
+        # What's New has exactly one entry per universe surface
+        # (Beard 2026-12-25): MonkeyBot's top-bar pill (no Quick Actions
+        # duplicate), MultiPlayer's single Quick Actions entry.
+        self.assertNotIn('data-quick-action="open-whats-new"', INDEX)
+        self.assertEqual(INDEX.count('id="whatsNewButton"'), 1)
+        self.assertEqual(
+            MULTIPLAYER.count('data-quick-action="open-whats-new"'), 1)
+        self.assertNotIn('id="whatsNewButton"', MULTIPLAYER)
 
     def test_no_generic_navy_palette_paint(self):
         for page in (INDEX, MULTIPLAYER):

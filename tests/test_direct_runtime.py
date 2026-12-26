@@ -124,6 +124,12 @@ class DirectRuntimeSafetyTests(unittest.TestCase):
             executor = DirectADBExecutor(harvester=object())
             with patch("app.runtime_worker._resolve_direct_adb_target", return_value=("adb", "127.0.0.1:5555")), \
                  patch.object(executor, "_brain_preflight"), \
+                 patch.object(executor, "_routine_isolation_recover",
+                              return_value={"recovered": True,
+                                            "screen": "nest_hud",
+                                            "code": "nest_hud_verified",
+                                            "actions": [],
+                                            "captures": 1}), \
                  patch.object(executor, "_prepare_task_talent_tree", return_value=[]), \
                  patch.object(executor, "_prepare_task_commander_gear", return_value=[]):
                 result = executor.execute(

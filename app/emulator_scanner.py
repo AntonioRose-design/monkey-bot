@@ -267,7 +267,23 @@ def _remember_shared_adb(path: str | Path) -> str:
 
 
 def find_monkeybot_adb() -> str | None:
-    """Resolve MonkeyBot's existing ADB, including BlueStacks' HD-Adb.exe."""
+    """Resolve the ONE canonical ADB binary for this process.
+
+    Two adb binaries (LDPlayer's bundled server v36 and a PATH
+    platform-tools v41) share server port 5037 and kill each other's
+    server on every invocation -- "adb server version doesn't match;
+    killing... device not found" mid-routine.  The first binary
+    resolved wins process-wide via MONKEY_EMULATOR_ADB, and LDPlayer's
+    bundled adb outranks PATH so the fleet and MonkeyEmu agree.
+    """
+    configured = os.environ.get("MONKEY_EMULATOR_ADB", "").strip()
+    if configured and Path(configured).is_file():
+        return _remember_shared_adb(configured)
+    if WINDOWS_ONLY:
+        for console in _find_executables(("ldconsole.exe", "dnconsole.exe")):
+            for candidate in (console.parent / "adb.exe", console.parent / "adb" / "adb.exe", console.parent.parent / "adb.exe"):
+                if candidate.is_file():
+                    return _remember_shared_adb(candidate)
     found = shutil.which("adb.exe") or shutil.which("adb")
     if found:
         return _remember_shared_adb(found)
@@ -660,39 +676,28 @@ def ldplayer_expected_adb_serials(index: int) -> tuple[str, str]:
     slot = int(index)
     if slot < 0:
         raise ValueError("LDPlayer index must be zero or greater.")
+    # Canonical form first: the TCP serial.  emulator-<even> is the
+    # same guest; returning whichever happened to be attached made
+    # serials flip between callers (5558 vs 5559) and broke device
+    # checks mid-routine.  The console form is fallback only.
     return (
-        f"emulator-{5554 + slot * 2}",
         f"127.0.0.1:{5555 + slot * 2}",
+        f"emulator-{5554 + slot * 2}",
     )
 
 
 def _matching_ldplayer_adb_serial(
     adb_records: list[dict[str, Any]], index: int, known_serial: str | None = None
 ) -> str | None:
-    """Single canonical serial for a slot from live ``adb devices`` records.
-
-    Both aliases attached -> ``emulator-<console>`` always, even when the
-    stored known_serial is the TCP alias: the TCP form dies with the ADB
-    server on a version-mismatch restart, the emulator form is
-    rediscovered by the new server (Beard of Oz, 2026-12-25).
-    """
-    from .adb_stability import choose_canonical_ldplayer_serial
-    states = {
-        str(row.get("endpoint")): str(row.get("adb_state") or "")
-        for row in adb_records
-    }
-    return choose_canonical_ldplayer_serial(states, int(index), known_serial)
-
-
-def _adb_host(adb: Path, *args: str) -> None:
-    try:
-        run_hidden(
-            [str(adb), *args],
-            capture_output=True, text=True, encoding="utf-8",
-            errors="replace", timeout=5, check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        pass
+    by_serial = {str(row.get("endpoint")): row for row in adb_records}
+    # Canonical order wins over any previously stored serial: a stored
+    # emulator-5558 must not keep resurrecting the non-canonical form.
+    candidates = list(ldplayer_expected_adb_serials(index))
+    for candidate in candidates:
+        row = by_serial.get(candidate)
+        if row and row.get("adb_state") == "device":
+            return candidate
+    return None
 
 
 def resolve_ldplayer_adb_serial(
@@ -701,92 +706,48 @@ def resolve_ldplayer_adb_serial(
     adb_path: str | None = None,
     known_serial: str | None = None,
     timeout: int = 30,
-    name: str | None = None,
 ) -> str:
-    """Resolve a running slot to its one canonical, attached ADB serial.
-
-    Resolve once and stick to it: the result is registered as the instance
-    identity (see app.adb_stability) so later commands addressed to either
-    alias drive the canonical serial. Device-not-found, device-offline and
-    ADB server version-mismatch states reconnect with bounded backoff and
-    re-resolve the same index -- never another instance. Truly unreachable
-    raises AdbStabilityError with a named ``[adb_*]`` failure code.
-    """
-    from .adb_stability import (
-        ADB_DEVICE_NOT_FOUND, ADB_DEVICE_OFFLINE, ADB_SERVER_VERSION_MISMATCH,
-        ADB_WRONG_DEVICE_GUARD, RECONNECT_BACKOFF_SECONDS, AdbStabilityError,
-        classify_adb_error, ldplayer_index_for_serial, register_identity,
-    )
-    slot = int(index)
-    if known_serial:
-        known_index = ldplayer_index_for_serial(known_serial)
-        if known_index is not None and known_index != slot:
-            raise AdbStabilityError(
-                ADB_WRONG_DEVICE_GUARD,
-                f"stored serial {known_serial!r} is LDPlayer index "
-                f"{known_index}, not index {slot}; refusing to resolve or "
-                "drive the wrong emulator.",
-            )
+    """Resolve a running slot to its real, attached serial using its bundled ADB."""
     adb = Path(adb_path) if adb_path else Path(find_adb_for_console(console_path))
     if adb.name.lower() not in {"adb.exe", "adb", "hd-adb.exe", "nox_adb.exe"} or not adb.is_file():
         raise FileNotFoundError(
             "A verified ADB executable is required for this LDPlayer installation."
         )
 
-    candidates = ldplayer_expected_adb_serials(slot)
-    tcp_candidate = candidates[1]
+    candidates = ldplayer_expected_adb_serials(index)
     deadline = time.monotonic() + max(0, min(int(timeout), 240))
-    attempt = 0
-    server_restarted = False
-    last_code = ADB_DEVICE_NOT_FOUND
+    connect_attempted = False
     while True:
         output = _run([str(adb), "devices", "-l"], timeout=5)
         records = parse_adb_devices(output, str(adb))
-        serial = _matching_ldplayer_adb_serial(records, slot, known_serial)
-        if serial:
-            register_identity(
-                str(adb), serial, index=slot,
-                console_path=str(console_path), name=name,
-            )
+        serial = _matching_ldplayer_adb_serial(records, int(index), known_serial)
+        if serial == candidates[0] or (serial and connect_attempted):
             return serial
 
-        states = {
-            str(row.get("endpoint")): str(row.get("adb_state") or "")
-            for row in records
-        }
-        if classify_adb_error(output) == ADB_SERVER_VERSION_MISMATCH:
-            last_code = ADB_SERVER_VERSION_MISMATCH
-        elif any(states.get(alias) == "offline" for alias in candidates):
-            last_code = ADB_DEVICE_OFFLINE
-        else:
-            last_code = ADB_DEVICE_NOT_FOUND
+        # A TCP ADB listener may not appear until explicitly connected. The
+        # candidate is still accepted only after it reappears as "device".
+        # Even when the emulator- form is already attached, try the TCP
+        # connect once first so every caller converges on 127.0.0.1:<port>.
+        tcp_candidate = candidates[0]
+        if not connect_attempted:
+            connect_attempted = True
+            try:
+                run_hidden(
+                    [str(adb), "connect", tcp_candidate],
+                    capture_output=True, text=True, encoding="utf-8",
+                    errors="replace", timeout=5, check=False,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+            continue
 
-        if attempt > 0 and time.monotonic() >= deadline:
-            break
-        # Reconnect only this slot's TCP alias. A version mismatch restarts
-        # the server once with this same adb binary so server and client
-        # match, then re-resolves; offline drops stale connect state first.
-        if last_code == ADB_SERVER_VERSION_MISMATCH and not server_restarted:
-            server_restarted = True
-            _adb_host(adb, "kill-server")
-            _adb_host(adb, "start-server")
-        if last_code in {ADB_DEVICE_OFFLINE, ADB_SERVER_VERSION_MISMATCH}:
-            _adb_host(adb, "disconnect", tcp_candidate)
-        _adb_host(adb, "connect", tcp_candidate)
-        attempt += 1
         if time.monotonic() >= deadline:
-            if attempt == 1:
-                continue  # one final devices check after the reconnect
             break
-        delay = RECONNECT_BACKOFF_SECONDS[
-            min(attempt - 1, len(RECONNECT_BACKOFF_SECONDS) - 1)]
-        time.sleep(min(delay, max(0.0, deadline - time.monotonic())))
+        time.sleep(1)
 
-    raise AdbStabilityError(
-        last_code,
-        f"LDPlayer index {slot} has no attached ADB device after reconnect "
-        f"attempts. Expected canonical {candidates[0]} (alias "
-        f"{tcp_candidate}); no input was sent.",
+    raise RuntimeError(
+        f"LDPlayer index {int(index)} has no attached ADB device. "
+        f"Expected one of: {', '.join(candidates)}."
     )
 
 
@@ -1590,18 +1551,7 @@ def find_adb_for_bluestacks(player_path: str) -> str:
 def resolve_tcp_adb_serial(
     adb_path: str, port: int, timeout: int = 120
 ) -> str:
-    """Connect to a configured localhost ADB port, then verify it in adb devices.
-
-    The verified serial is registered as the canonical identity so input
-    commands drive exactly this endpoint. Offline / server-version-mismatch
-    states reconnect with bounded backoff; truly unreachable raises a named
-    ``[adb_*]`` AdbStabilityError.
-    """
-    from .adb_stability import (
-        ADB_DEVICE_NOT_FOUND, ADB_DEVICE_OFFLINE, ADB_SERVER_VERSION_MISMATCH,
-        RECONNECT_BACKOFF_SECONDS, AdbStabilityError, classify_adb_error,
-        register_identity,
-    )
+    """Connect to a configured localhost ADB port, then verify it in adb devices."""
     adb = Path(adb_path)
     if adb.name.casefold() not in {"adb.exe", "adb", "hd-adb.exe", "nox_adb.exe"} or not adb.is_file():
         raise FileNotFoundError("The emulator's bundled ADB executable was not found.")
@@ -1615,15 +1565,9 @@ def resolve_tcp_adb_serial(
             errors="replace", timeout=8, check=False,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
-        raise AdbStabilityError(
-            ADB_DEVICE_NOT_FOUND,
-            f"Could not connect to emulator ADB at {serial}: {exc}",
-        ) from exc
+        raise RuntimeError(f"Could not connect to emulator ADB at {serial}: {exc}") from exc
 
     deadline = time.monotonic() + max(1, min(int(timeout), 240))
-    attempt = 0
-    server_restarted = False
-    last_code = ADB_DEVICE_NOT_FOUND
     while True:
         output = _run([str(adb), "devices", "-l"], timeout=5)
         records = parse_adb_devices(output, str(adb))
@@ -1633,32 +1577,12 @@ def resolve_tcp_adb_serial(
             None,
         )
         if match:
-            register_identity(str(adb), serial)
             return serial
-        if classify_adb_error(output) == ADB_SERVER_VERSION_MISMATCH:
-            last_code = ADB_SERVER_VERSION_MISMATCH
-        elif any(row.get("endpoint") == serial
-                 and row.get("adb_state") == "offline" for row in records):
-            last_code = ADB_DEVICE_OFFLINE
-        else:
-            last_code = ADB_DEVICE_NOT_FOUND
         if time.monotonic() >= deadline:
-            raise AdbStabilityError(
-                last_code,
-                f"Emulator ADB at {serial} did not appear as a ready device "
-                "after reconnect attempts; no input was sent.",
+            raise TimeoutError(
+                f"Emulator ADB at {serial} did not appear as a ready device."
             )
-        if last_code == ADB_SERVER_VERSION_MISMATCH and not server_restarted:
-            server_restarted = True
-            _adb_host(adb, "kill-server")
-            _adb_host(adb, "start-server")
-        if last_code in {ADB_DEVICE_OFFLINE, ADB_SERVER_VERSION_MISMATCH}:
-            _adb_host(adb, "disconnect", serial)
-        _adb_host(adb, "connect", serial)
-        delay = RECONNECT_BACKOFF_SECONDS[
-            min(attempt, len(RECONNECT_BACKOFF_SECONDS) - 1)]
-        attempt += 1
-        time.sleep(min(delay, max(0.0, deadline - time.monotonic())))
+        time.sleep(1)
 
 
 def _native_command(
@@ -1860,7 +1784,14 @@ def launch_ant_legion_for_emulator(
 
 
 def find_adb_for_console(console_path: str) -> str:
-    """Find ADB bundled with the owning LDPlayer install before considering PATH."""
+    """Find ADB bundled with the owning LDPlayer install before considering PATH.
+
+    The process-wide canonical binary (MONKEY_EMULATOR_ADB) wins when
+    already resolved: mixing binaries kills the shared ADB server.
+    """
+    configured = os.environ.get("MONKEY_EMULATOR_ADB", "").strip()
+    if configured and Path(configured).is_file():
+        return str(Path(configured).resolve())
     console = Path(console_path)
     candidates = [
         console.parent / "adb.exe",
@@ -1869,7 +1800,7 @@ def find_adb_for_console(console_path: str) -> str:
     ]
     for candidate in candidates:
         if candidate.is_file():
-            return str(candidate.resolve())
+            return _remember_shared_adb(candidate)
     path_adb = shutil.which("adb.exe") or shutil.which("adb")
     if path_adb:
         return str(Path(path_adb).resolve())
@@ -1908,47 +1839,24 @@ def capture_ldplayer_screen(
     if adb.name.lower() not in {"adb.exe", "adb"} or not adb.is_file():
         raise FileNotFoundError("A verified ADB executable is required for screen capture.")
 
-    # Stick to the registered canonical serial for this instance; reconnect
-    # with backoff on not-found/offline/version-mismatch instead of dying
-    # on the first transient (Beard of Oz, 2026-12-25).
-    from .adb_stability import (
-        ADB_SERVER_VERSION_MISMATCH, RECONNECT_BACKOFF_SECONDS, RETRYABLE_CODES,
-        canonical_serial_for, classify_adb_error,
-    )
-    serial = canonical_serial_for(str(adb), serial)
-    result = None
-    server_restarted = False
-    for attempt in range(3):
-        try:
-            result = run_hidden(
-                [str(adb), "-s", serial, "exec-out", "screencap", "-p"],
-                capture_output=True, timeout=timeout, check=False,
-            )
-        except subprocess.TimeoutExpired as exc:
-            raise TimeoutError("ADB screen capture timed out.") from exc
-        except OSError as exc:
-            raise RuntimeError("ADB could not execute the screen capture command.") from exc
-        if result.returncode == 0 and (result.stdout or b"").startswith(
-                b"\x89PNG\r\n\x1a\n"):
-            break
+    try:
+        result = run_hidden(
+            [str(adb), "-s", serial, "exec-out", "screencap", "-p"],
+            capture_output=True, timeout=timeout, check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise TimeoutError("ADB screen capture timed out.") from exc
+    except OSError as exc:
+        raise RuntimeError("ADB could not execute the screen capture command.") from exc
+
+    png_bytes = result.stdout or b""
+    if result.returncode != 0 or not png_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
         raw_error = result.stderr or b""
         detail = (
             raw_error.decode("utf-8", errors="replace")
             if isinstance(raw_error, bytes) else str(raw_error)
-        )
-        code = classify_adb_error(detail)
-        if code not in RETRYABLE_CODES or attempt == 2:
-            prefix = f"[{code}] " if code else ""
-            raise RuntimeError(
-                (prefix + detail.strip())[:300]
-                or "ADB did not return a valid PNG screen frame.")
-        from .adb_transport import reconnect_adb
-        restart = code == ADB_SERVER_VERSION_MISMATCH and not server_restarted
-        server_restarted = server_restarted or restart
-        reconnect_adb(str(adb), serial, code, restart_server=restart)
-        time.sleep(RECONNECT_BACKOFF_SECONDS[attempt])
-
-    png_bytes = result.stdout or b""
+        ).strip()
+        raise RuntimeError(detail[:300] or "ADB did not return a valid PNG screen frame.")
 
     try:
         from io import BytesIO

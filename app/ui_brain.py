@@ -43,6 +43,7 @@ NODE_ANCHORS: dict[str, tuple[str, ...]] = {
     "arena_legion_war": ("legion war", "legion", "war season", "war ranking"),
     "arena_specialized_duel": ("specialized duel", "duel", "specialized ant", "opponent"),
     "alliance_hub": ("alliance", "alliance tech", "alliance territory", "gift level", "alliance member"),
+    "alliance_member_log": ("member log", "no logs", "alliance member", "last login", "member login"),
     "alliance_shop": ("alliance shop", "alliance coin", "weekly discount", "stock", "exchange"),
     "katydid_quiz": ("katydid", "quiz", "question", "answer", "katydid quiz"),
     "event_center": ("event center", "regular events", "holiday events", "upcoming events", "event rewards"),
@@ -104,6 +105,7 @@ SEEDED_EDGES: tuple[tuple[str, str, str], ...] = (
     ("snail", "nest_hud", "Back"),
     ("beast_den", "nest_hud", "Back"),
     ("alliance_shop", "alliance_hub", "Back"),
+    ("alliance_member_log", "alliance_hub", "Back"),
 )
 SAFE_BACK_LABELS = {"close x", "close", "back", "x", "android back", "keycode back"}
 NAVIGATION_EDGE_LABELS = {
@@ -794,6 +796,14 @@ class UIBrain:
             if score:
                 candidates.append((score, node_id, hits, best_distance))
         candidates.sort(reverse=True)
+        # Member Log / No Logs (2026-12-25 22:40) is a proven known
+        # screen: bottom-nav OCR must not outvote its title into
+        # nest_hud, and "alliance member" must not call it the hub.
+        if "member log" in joined or "member login" in joined:
+            hits = [a for a in NODE_ANCHORS["alliance_member_log"]
+                    if a in joined]
+            candidates = [(max(84.0, candidates[0][0] if candidates else 0.0),
+                           "alliance_member_log", hits, 65)]
         if candidates and candidates[0][0] >= 55:
             score, node_id, hits, distance = candidates[0]
         else:
@@ -1060,6 +1070,18 @@ def traceback_to_nest(instance_id: str, max_hops: int = 5) -> dict[str, Any]:
     for hop in range(limit):
         if current == "nest_hud" and first["confidence"] >= 55:
             return {"recovered": True, "node_id": current, "hops": len(steps), "steps": steps}
+        if current in {"unknown", "unknown_popup", "nest_hud",
+                       "loading_screen", "system_dialog"}:
+            # Android Back at the nest HUD / an unclassified frame
+            # raises "Would you like to exit the game?" -- never press
+            # it there.  Park fail-closed; a human or a proven modal
+            # Cancel clears it, never OK/Back.
+            steps.append({"action": "parked_no_android_back",
+                          "from_node": current,
+                          "reason": "exit_game_guard"})
+            return {"recovered": current == "nest_hud",
+                    "node_id": current, "hops": len(steps),
+                    "steps": steps, "reason": "exit_game_guard"}
         graph = brain.graph()
         outgoing = [
             edge for edge in graph["edges"]
@@ -1074,11 +1096,22 @@ def traceback_to_nest(instance_id: str, max_hops: int = 5) -> dict[str, Any]:
                 chosen = edge
                 break
         try:
+            if chosen and str(chosen.get("tap_label", "")).casefold() in {
+                    "android back", "keycode back"} and current in {
+                    "unknown", "unknown_popup", "nest_hud",
+                    "loading_screen", "system_dialog"}:
+                chosen = None  # exit-game guard: never Back at HUD/unknown
             if chosen:
                 regions, _text, _status = _ocr_scan(image)
                 origin = current
                 _execute_edge(adb_path, serial, image, chosen, regions)
                 steps.append({"action": chosen["tap_label"], "from_node": origin, "to_node": chosen["to_node"]})
+            elif current in ("unknown", "", None) or float(first.get("confidence") or 0) < 55:
+                # Unknown frame may be the nest HUD; Back there opens
+                # the quit prompt.  Stop named, tap nothing.
+                return {"recovered": False, "node_id": current,
+                        "hops": len(steps), "steps": steps,
+                        "reason": "unknown_screen_no_back"}
             else:
                 _adb_back(adb_path, serial)
                 steps.append({"action": "Android Back", "to_node": "pending"})
@@ -1091,7 +1124,14 @@ def traceback_to_nest(instance_id: str, max_hops: int = 5) -> dict[str, Any]:
                 previous = steps[-1]
                 if previous["to_node"] == "pending":
                     previous["to_node"] = current
-                elif current in NODE_NAMES and previous.get("from_node") in NODE_NAMES:
+                elif (current in NODE_NAMES
+                        and previous.get("from_node") in NODE_NAMES
+                        and current == previous.get("to_node")):
+                    # Only a traversal that actually landed on the
+                    # edge's destination is verified.  Recording the
+                    # observed node unconditionally learned a verified
+                    # alliance_hub->alliance_hub self-loop (2026-12-25)
+                    # while alliance_hub->nest_hud stayed traversal 0.
                     brain.record_transition(
                         previous["from_node"], current, previous["action"], success=True,
                     )

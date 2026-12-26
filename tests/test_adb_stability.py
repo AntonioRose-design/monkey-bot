@@ -51,12 +51,12 @@ class CanonicalSerialTests(unittest.TestCase):
         self.assertIsNone(ldplayer_index_for_serial("127.0.0.1:5578"))
         self.assertIsNone(ldplayer_index_for_serial("serial-0"))
 
-    def test_both_aliases_attached_canonical_is_emulator_form(self):
+    def test_both_aliases_attached_canonical_is_tcp_form(self):
         states = {OZ_EMULATOR: "device", OZ_TCP: "device"}
-        # Stored TCP alias must not win: it dies with the ADB server.
+        # TCP canonical wins over the stored emulator alias.
         self.assertEqual(
-            choose_canonical_ldplayer_serial(states, OZ_INDEX, OZ_TCP),
-            OZ_EMULATOR)
+            choose_canonical_ldplayer_serial(states, OZ_INDEX, OZ_EMULATOR),
+            OZ_TCP)
         self.assertEqual(
             choose_canonical_ldplayer_serial({OZ_TCP: "device"}, OZ_INDEX),
             OZ_TCP)
@@ -104,7 +104,7 @@ class ResolveStabilityTests(unittest.TestCase):
     def tearDown(self):
         clear_registry()
 
-    def test_resolve_both_aliases_sticks_to_emulator_canonical(self):
+    def test_resolve_both_aliases_sticks_to_tcp_canonical(self):
         with tempfile.TemporaryDirectory() as folder:
             console, adb = _adb_fixture(folder)
             output = (
@@ -114,9 +114,9 @@ class ResolveStabilityTests(unittest.TestCase):
                 serial = resolve_ldplayer_adb_serial(
                     str(console), OZ_INDEX, adb_path=str(adb),
                     known_serial=OZ_TCP, timeout=0, name="Beard of Oz")
-            self.assertEqual(serial, OZ_EMULATOR)
-            self.assertEqual(canonical_serial_for(str(adb), OZ_TCP),
-                             OZ_EMULATOR)
+            self.assertEqual(serial, OZ_TCP)
+            self.assertEqual(canonical_serial_for(str(adb), OZ_EMULATOR),
+                             OZ_TCP)
 
     def test_resolve_offline_reconnects_with_backoff_then_canonical(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -131,7 +131,7 @@ class ResolveStabilityTests(unittest.TestCase):
                  patch("app.emulator_scanner.time.sleep") as sleep:
                 serial = resolve_ldplayer_adb_serial(
                     str(console), OZ_INDEX, adb_path=str(adb), timeout=30)
-            self.assertEqual(serial, OZ_EMULATOR)
+            self.assertEqual(serial, OZ_TCP)
             host_calls = [call.args[0][1:] for call in hidden.call_args_list]
             self.assertEqual(host_calls, [["disconnect", OZ_TCP],
                                           ["connect", OZ_TCP]])
@@ -216,9 +216,9 @@ class TransportReconnectTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         # Both attempts drive the canonical serial, never the dead alias.
         self.assertEqual([call.args[0] for call in run.call_args_list],
-                         [OZ_EMULATOR, OZ_EMULATOR])
+                         [OZ_TCP, OZ_TCP])
         reconnect.assert_called_once_with(
-            "adb.exe", OZ_EMULATOR, "adb_device_not_found",
+            "adb.exe", OZ_TCP, "adb_device_not_found",
             restart_server=False)
         sleep.assert_called_once_with(0.25)
 
@@ -235,7 +235,7 @@ class TransportReconnectTests(unittest.TestCase):
                 "adb.exe", OZ_EMULATOR, ["shell", "input", "keyevent", "4"])
         self.assertEqual(result.returncode, 0)
         reconnect.assert_called_once_with(
-            "adb.exe", OZ_EMULATOR, "adb_server_version_mismatch",
+            "adb.exe", OZ_TCP, "adb_server_version_mismatch",
             restart_server=True)
 
     def test_wrong_or_unproven_device_gets_zero_input(self):
@@ -275,7 +275,7 @@ class TransportReconnectTests(unittest.TestCase):
                           return_value=ok) as run:
             CharacterSwitcher._adb(
                 "adb.exe", OZ_TCP, "shell", "input", "tap", "5", "6")
-        self.assertEqual(run.call_args.args[0], OZ_EMULATOR)
+        self.assertEqual(run.call_args.args[0], OZ_TCP)
         clear_registry()
         with patch.object(adb_transport.ADBSocketClient, "run") as run:
             with self.assertRaises(AdbStabilityError):

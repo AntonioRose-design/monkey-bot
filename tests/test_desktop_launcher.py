@@ -367,7 +367,9 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         self.assertNotIn("dragRegion", html)
         self.assertIn("maximized=False", launcher)
         self.assertIn('if(selectedNestId){', html)
-        self.assertIn(r"const preferred=instances.find(function(item){return /^\[(?:LD9|LD14)\]/i.test(String(item.name||''))})", html)
+        # Selector prefers Beard of Oz and never auto-selects protected Frosty.
+        self.assertIn("function preferredSlot(){return instances.find(isOzSlot)", html)
+        self.assertIn("const preferred=preferredSlot();", html)
         self.assertIn("Routine profiles can be edited for every discovered slot.", html)
         self.assertNotIn("if(supportsAutomation&&selectedNestId)", html)
         self.assertNotIn("Select an LDPlayer slot to load its 27 routine profiles.", html)

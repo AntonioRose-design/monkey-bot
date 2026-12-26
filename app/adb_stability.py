@@ -10,13 +10,12 @@ Quest included.
 
 Rules enforced here:
 
-* One canonical serial per instance. For LDPlayer the ``emulator-<console>``
-  form is canonical whenever it is attached as ``device``: the ADB server
-  rediscovers it by itself after a restart, while a ``127.0.0.1:<port>``
-  TCP serial only exists after an explicit ``adb connect`` and disappears
-  when the server dies. The TCP alias is accepted only when it is the sole
-  attached form, and then it is the registered canonical until a re-resolve
-  proves the emulator form.
+* One canonical serial per instance: the TCP form ``127.0.0.1:<port>``
+  (the canonical form main already uses everywhere), reconnected with
+  ``adb connect`` after an ADB server restart drops it. The
+  ``emulator-<console>`` alias is accepted only when it is the sole
+  attached form, and then it is the registered canonical until a
+  re-resolve proves the TCP form.
 * Resolve once, stick to it. A successful resolve registers the identity
   (adb binary, console, instance index, optional name, canonical serial,
   both aliases). Later commands addressed to either alias are rewritten to
@@ -135,16 +134,15 @@ def choose_canonical_ldplayer_serial(
 ) -> str | None:
     """Pick the single canonical serial from {serial: adb_state}.
 
-    Both aliases attached -> the emulator form, always, even when the
-    stored/known serial is the TCP alias (that stored alias is exactly
-    what died on the 2026-12-25 server restart). Only one attached ->
-    that one. Neither attached as ``device`` -> None.
+    Both aliases attached -> the TCP form, always (main's canonical
+    serial; it is reconnectable after a server restart). Only one
+    attached -> that one. Neither attached as ``device`` -> None.
     """
     emulator_form, tcp_form = ldplayer_aliases(index)
-    if states.get(emulator_form) == "device":
-        return emulator_form
     if states.get(tcp_form) == "device":
         return tcp_form
+    if states.get(emulator_form) == "device":
+        return emulator_form
     # A localhost spelling of the same TCP alias is the same transport.
     localhost_form = f"localhost:{_LD_TCP_BASE + int(index) * 2}"
     if states.get(localhost_form) == "device":
