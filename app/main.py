@@ -3676,6 +3676,11 @@ def stop_harvester(instance_id: str):
     return harvester.stop(instance_id)
 
 
+@app.post('/api/harvester/{instance_id}/stop-explore')
+def stop_harvester_exploration(instance_id: str):
+    return harvester.stop_exploration(instance_id)
+
+
 @app.get('/api/harvester/gallery')
 def get_harvester_gallery(limit: int = 30):
     if limit < 1 or limit > 100:
