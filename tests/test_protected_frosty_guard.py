@@ -95,6 +95,10 @@ class ProtectedApiTests(unittest.TestCase):
         console = self.root / "LDPlayer9" / "ldconsole.exe"
         console.parent.mkdir(parents=True, exist_ok=True)
         console.write_text("test console", encoding="utf-8")
+        # Disk-truth fleet: a discovered LDPlayer slot must still have
+        # its vms/leidian<N> folder or it is dropped as stale.
+        (console.parent / "vms" / f"leidian{index}").mkdir(
+            parents=True, exist_ok=True)
         created = self.client.post("/api/instances", json={
             "name": name, "provider": "LDPlayer"})
         self.assertEqual(created.status_code, 201, created.text)
