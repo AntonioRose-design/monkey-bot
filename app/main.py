@@ -24,7 +24,7 @@ import re
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlite3 import IntegrityError
-from .database import connect, initialize_database
+from .database import connect, database_path, initialize_database
 from .maintenance import reconcile_stale_instances
 from .automation import router as automation_router, CATALOG, routine_order_for_profile
 from .emulator_scanner import (
@@ -117,6 +117,9 @@ except ImportError as exc:
 
 
 _STARTUP_DISCOVERY_ATTEMPTED = False
+_REDISCOVERY_LOCK = threading.Lock()
+_REDISCOVERY_LAST_ATTEMPT = 0.0
+_REDISCOVERY_RUNNING = False
 _FRAME_CAPTURE_TIMES: dict[str, float] = {}
 _FRAME_CAPTURE_LOCK = threading.Lock()
 harvester = AutoHarvester()
@@ -1618,7 +1621,7 @@ def _fleet_counts(instances: list[dict]) -> dict:
 
 
 def discover_and_register_instances(include_external=False,
-                                    linked_discovery_keys=None):
+                                    linked_discovery_keys=None, db_path=None):
     """Synchronize the canonical fleet (LDPlayer + Monkey-managed).
 
     External Nox/generic-ADB rows are excluded and pruned unless explicitly
@@ -1627,10 +1630,12 @@ def discover_and_register_instances(include_external=False,
     """
     if not (WINDOWS_ONLY or LINUX_HOST):
         return {'supported': False, 'discovered': 0, 'running': 0, 'stopped': 0, 'instances': []}
+    global _REDISCOVERY_LAST_ATTEMPT
+    _REDISCOVERY_LAST_ATTEMPT = time.monotonic()
     linked_keys = {str(k) for k in (linked_discovery_keys or set())}
     linked_ids: set[str] = set()
     try:
-        with connect() as db:
+        with connect(db_path) as db:
             linked_ids = _linked_instance_ids(db)
             linked_keys |= {str(row[0]) for row in db.execute(
                 """SELECT discovery_key FROM android_instances
@@ -1653,7 +1658,7 @@ def discover_and_register_instances(include_external=False,
         if record.get('provider') in managed_providers
     }
 
-    with connect() as db:
+    with connect(db_path) as db:
         db.execute("""UPDATE android_instances
             SET emulator_state='stopped',status='offline',updated_at=?
             WHERE discovery_key IS NOT NULL""", (checked_at,))
@@ -1911,6 +1916,57 @@ def discover_and_register_instances(include_external=False,
         'counts': counts,
         'instances': instances,
     }
+
+def _maybe_rediscover_instances() -> bool:
+    """Pick up emulators started after MonkeyBot without a manual rescan.
+
+    The fleet UI polls /api/instances every few seconds, but that route only
+    re-read the DB; discovery ran once at startup (or on manual Scan), so a
+    nest started later (e.g. Beard of Oz on its home screen) stayed
+    "not running" and the selector never saw it. Kick a throttled,
+    single-flight background rediscovery; the next poll reflects it.
+    """
+    global _REDISCOVERY_LAST_ATTEMPT, _REDISCOVERY_RUNNING
+    if not (WINDOWS_ONLY or LINUX_HOST):
+        return False
+    if os.getenv('MONKEY_BOT_AUTO_REDISCOVER', '1').strip().lower() in {'0', 'false', 'off', 'no'}:
+        return False
+    # Same headless/test isolation as the automation scheduler: when the
+    # scheduler is off, a fleet poll must not spawn a background host scan
+    # that mutates the DB under the caller (Windows CI: slow scan racing
+    # test teardown/assertions, marking rows stopped/pruning them).
+    if os.getenv('MONKEY_BOT_AUTOMATION_SCHEDULER', '1').strip().lower() in {'0', 'false', 'off', 'no'}:
+        return False
+    try:
+        interval = max(5.0, float(os.getenv('MONKEY_BOT_AUTO_REDISCOVER_SECONDS', '10')))
+    except ValueError:
+        interval = 10.0
+    with _REDISCOVERY_LOCK:
+        if _REDISCOVERY_RUNNING:
+            return False
+        if time.monotonic() - _REDISCOVERY_LAST_ATTEMPT < interval:
+            return False
+        _REDISCOVERY_RUNNING = True
+        _REDISCOVERY_LAST_ATTEMPT = time.monotonic()
+
+    # Capture the DB this poll belongs to: the background scan must never
+    # write into a different database if MONKEY_BOT_DB changes while the
+    # (slow, Windows) host scan is still running.
+    captured_db_path = database_path()
+
+    def _run():
+        global _REDISCOVERY_RUNNING
+        try:
+            discover_and_register_instances(db_path=captured_db_path)
+        except Exception:
+            logging.getLogger(__name__).exception("Background emulator rediscovery failed")
+        finally:
+            with _REDISCOVERY_LOCK:
+                _REDISCOVERY_RUNNING = False
+
+    threading.Thread(target=_run, name='monkeybot-emulator-rediscovery', daemon=True).start()
+    return True
+
 
 @app.post('/api/instances/discover')
 def discover_instances(include_external: bool = False):
@@ -2943,6 +2999,7 @@ def _enforce_protected_bot_off(db, rows) -> list[str]:
 @app.get('/api/instances')
 def list_instances(include_external: bool = False):
     """Canonical fleet by default; include_external is the explicit opt-in."""
+    _maybe_rediscover_instances()
     with connect() as db:
         rows = db.execute('''SELECT id,name,provider,region,status,endpoint,host_id,created_at,
             updated_at,last_seen_at,discovery_key,emulator_engine,emulator_index,adb_port,
