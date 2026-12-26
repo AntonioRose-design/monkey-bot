@@ -9,8 +9,8 @@ import test from "node:test";
 const html = readFileSync(new URL("../app/static/multiplayer.html", import.meta.url), "utf8");
 const match = html.match(/\/\* MP-RENDER-BEGIN[\s\S]*?\/\* MP-RENDER-END \*\//);
 assert.ok(match, "multiplayer.html must define the MP-RENDER block");
-const { mpSectionsHtml, mpExternalCard, mpManagedCard } = runInNewContext(
-  `${match[0]}\n({ mpSectionsHtml, mpExternalCard, mpManagedCard })`,
+const { mpSectionsHtml, mpExternalCard, mpManagedCard, mpInGame, mpStatusLabel, mpInGameSummary } = runInNewContext(
+  `${match[0]}\n({ mpSectionsHtml, mpExternalCard, mpManagedCard, mpInGame, mpStatusLabel, mpInGameSummary })`,
 );
 
 function antonioScreenshotShape() {
@@ -79,7 +79,7 @@ test("running launchable external gets Open; non-launchable gets honest why-not"
   assert.match(fallback, /could not find the LDPlayer manager/);
 });
 
-test("managed cards: Start/Open, Open+Stop, Clone and Delete; state_label wins", () => {
+test("managed cards: Start/Open, Open+Stop, Clone and Delete; labels need evidence", () => {
   const stopped = mpManagedCard(
     { id: "m1", name: "Mine", running: false, group: "Mains", adb_port: 5601 }, new Set());
   assert.match(stopped, /data-action="start"/);
@@ -94,8 +94,13 @@ test("managed cards: Start/Open, Open+Stop, Clone and Delete; state_label wins",
   assert.match(running, /data-action="player"/);
   assert.match(running, /▶ Open</);
   assert.match(running, /data-action="stop"/);
-  assert.match(running, />In game</);
+  // A bare "In game" label is not foreground evidence: never faked.
+  assert.match(running, />Running · game not verified</);
+  assert.doesNotMatch(running, />In game</);
   assert.match(running, /checked/);
+  const verified = mpManagedCard(
+    { id: "m3", name: "Live", running: true, game_foreground_verified: true, group: "Mains" }, new Set());
+  assert.match(verified, />In game · verified</);
 });
 
 test("page wires launch, delete refusal, and create preflight to the backend contract", () => {
@@ -205,7 +210,7 @@ test("account rows: checkbox state and running state are shown", () => {
   assert.match(out, /data-account-select="ld-2"[^>]* checked>/);
   assert.doesNotMatch(out, /data-account-select="ld-4"[^>]* checked>/);
   assert.match(out, /Nest 1/);
-  assert.match(out, /acct-pill on[^>]*><i class="dot"><\/i>Running/);
+  assert.match(out, /acct-pill on[^>]*><i class="dot"><\/i>Running · game not verified/);
   assert.match(out, />Stopped</);
   assert.doesNotMatch(out, /SM G973N|MonkeyEmu-01|\[LD9\] LDPlayer/);
   const empty = acct.mpAccountRowsHtml([], new Set());
@@ -267,4 +272,48 @@ test("offline selector: retry inside prompt, no dev jargon", () => {
   assert.match(html, /id="acctRetry"/);
   assert.match(html, /MonkeyBot is not running on this PC yet/);
   assert.doesNotMatch(html, /ENGINE ERROR|LOCAL ENGINE|health check|local MonkeyBot engine/);
+});
+
+test("in-game truth: running alone never counts, foreground proof does", () => {
+  const ozShape = { id: "ld-oz", name: "[LD9] Beard of Oz", provider: "LDPlayer",
+    emulator_engine: "LDPlayer", emulator_index: 1, discovery_key: "ldplayer9-1",
+    ldconsole_path: "C:\\LDPlayer\\LDPlayer9\\ldconsole.exe",
+    emulator_state: "running", status: "online", state_label: "Running" };
+  assert.equal(mpInGame(ozShape, "external"), false);
+  assert.equal(mpStatusLabel(ozShape, "external"), "Running · game not verified");
+  assert.equal(mpInGameSummary(1, 0),
+    "1 running — game not verified; running alone is not counted as in game");
+  // Labels and truthy strings are not evidence either.
+  assert.equal(mpInGame({ ...ozShape, state_label: "In game" }, "external"), false);
+  assert.equal(mpInGame({ ...ozShape, game_foreground_verified: "yes" }, "external"), false);
+  assert.equal(mpInGame({ ...ozShape, in_game: 1 }, "external"), false);
+  // Real foreground proof counts, and only while running.
+  assert.equal(mpInGame({ ...ozShape, game_foreground_verified: true }, "external"), true);
+  assert.equal(mpStatusLabel({ ...ozShape, game_foreground_verified: true }, "external"),
+    "In game · verified");
+  assert.equal(mpInGame({ ...ozShape, emulator_state: "stopped", status: "offline",
+    game_foreground_verified: true }, "external"), false);
+  assert.equal(mpStatusLabel({ ...ozShape, emulator_state: "stopped", status: "offline",
+    state_label: "In game", game_foreground_verified: true }, "external"), "Stopped");
+  assert.equal(mpInGameSummary(2, 1),
+    "1 nest(s) with Ant Legion verified open · 1 running, game not verified");
+  assert.equal(mpInGameSummary(0, 0), "No nests running yet — start a nest to begin");
+  assert.match(html, /VERIFIED IN GAME/);
+  assert.match(html, /id="acctInGame"/);
+  assert.match(html, /running alone does not count/);
+  assert.doesNotMatch(html, /Ant Legion not verified open yet/);
+});
+
+test("account names never break mid-word: one line, ellipsis, full title", () => {
+  assert.match(html, /\.acct-name\{[^}]*white-space:nowrap;overflow:hidden;text-overflow:ellipsis\}/);
+  assert.match(html, /\.acct-meta\{[^}]*white-space:nowrap;overflow:hidden;text-overflow:ellipsis\}/);
+  assert.doesNotMatch(html, /\.acct-(?:name|meta)\{[^}]*overflow-wrap:anywhere/);
+  assert.doesNotMatch(html, /\.mp-meta\{[^}]*overflow-wrap:anywhere/);
+  const rows = acct.mpAccountRowsHtml([{
+    id: "ld-1", name: "[LD9] TheGreatBeardOfOz", provider: "LDPlayer",
+    emulator_engine: "LDPlayer", emulator_index: 1, discovery_key: "ldplayer9-1",
+    ldconsole_path: "C:\\LDPlayer\\LDPlayer9\\ldconsole.exe",
+    emulator_state: "running", status: "online",
+  }], new Set());
+  assert.match(rows, /class="acct-name" title="\[LD9\] TheGreatBeardOfOz">TheGreatBeardOfOz<\/span>/);
 });
