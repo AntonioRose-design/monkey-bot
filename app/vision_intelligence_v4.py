@@ -41,7 +41,8 @@ SCENES = (
     "reconnect_or_loading",
     "monetization_overlay",
     # Tech audit P2: real destination scenes, no longer "same_scene".
-    "alliance", "mail", "bag", "snail", "peanut", "daisy", "commander_info",
+    "alliance", "alliance_member_log", "mail", "bag", "snail", "peanut",
+    "daisy", "commander_info",
     "building_detail",
     "unknown",
 )

@@ -253,12 +253,18 @@ test("start selected launches only checked stopped nests, reports running/failed
 test("startup prompt is wired: open on load, Start Selected, skip, reopen", () => {
   assert.match(html, /id="accountSelect" class="acct-select is-open"/);
   assert.match(html, /Choose <em>accounts<\/em> to start/);
-  assert.match(html, /id="acctSelectAll">Select all</);
-  assert.match(html, /id="acctSelectNone">Select none</);
+  assert.match(html, /id="acctSelectAll" disabled>Select all</);
+  assert.match(html, /id="acctSelectNone" disabled>Select none</);
   assert.match(html, /id="acctStart" disabled>▶ Start Selected</);
   assert.match(html, /id="acctSkip">Open deck without starting</);
   assert.match(html, /id="openAccountSelect"/);
   assert.match(html, /mpStartSelectedAccounts\(hostInstances,selectedAccounts/);
   assert.match(html, /api\/instances\/'\+encodeURIComponent\(item\.id\)\+'\/launch/);
   assert.doesNotMatch(html, /pro-instance/);
+});
+
+test("offline selector: retry inside prompt, no dev jargon", () => {
+  assert.match(html, /id="acctRetry"/);
+  assert.match(html, /MonkeyBot is not running on this PC yet/);
+  assert.doesNotMatch(html, /ENGINE ERROR|LOCAL ENGINE|health check|local MonkeyBot engine/);
 });

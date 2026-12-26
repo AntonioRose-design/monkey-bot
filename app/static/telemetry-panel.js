@@ -74,8 +74,12 @@
   const checks=(health&&Array.isArray(health.checks))?health.checks:[];
   const fails=checks.filter(function(c){return c.status==='fail'}).length;
   const warns=checks.filter(function(c){return c.status==='warn'}).length;
-  if(fails)parts.push('⛔ '+fails+' health '+(fails===1?'problem':'problems'));
-  else if(warns)parts.push('⚠️ '+warns+' health '+(warns===1?'warning':'warnings'));
+  const firstBad=checks.find(function(c){return c.status!=='ok'});
+  const badDetail=firstBad?(' — '+(firstBad.label||firstBad.id)+': '+
+   String(firstBad.detail||'').trim()+
+   (firstBad.action?' '+String(firstBad.action).trim():'')):'';
+  if(fails)parts.push('⛔ '+fails+' health '+(fails===1?'problem':'problems')+badDetail);
+  else if(warns)parts.push('⚠️ '+warns+' health '+(warns===1?'warning':'warnings')+badDetail);
   else if(checks.length)parts.push('✅ Health OK');
   return parts.join(' · ');
  }
@@ -265,7 +269,8 @@
   const bad=checks.filter(function(c){return c.status!=='ok'&&c.action});
   if(!bad.length)return '';
   return '<p class="tp-note">⚠ '+bad.map(function(c){
-   return esc(c.action)}).join(' ')+
+   return '<strong>'+esc(c.label||c.id)+':</strong> '+esc(c.detail||'')+
+    (c.action?' <em>'+esc(c.action)+'</em>':'')}).join(' ')+
    ' Shield protection is never gated.</p>';
  }
  function topPageHtml(routines,health){

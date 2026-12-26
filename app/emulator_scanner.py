@@ -267,7 +267,23 @@ def _remember_shared_adb(path: str | Path) -> str:
 
 
 def find_monkeybot_adb() -> str | None:
-    """Resolve MonkeyBot's existing ADB, including BlueStacks' HD-Adb.exe."""
+    """Resolve the ONE canonical ADB binary for this process.
+
+    Two adb binaries (LDPlayer's bundled server v36 and a PATH
+    platform-tools v41) share server port 5037 and kill each other's
+    server on every invocation -- "adb server version doesn't match;
+    killing... device not found" mid-routine.  The first binary
+    resolved wins process-wide via MONKEY_EMULATOR_ADB, and LDPlayer's
+    bundled adb outranks PATH so the fleet and MonkeyEmu agree.
+    """
+    configured = os.environ.get("MONKEY_EMULATOR_ADB", "").strip()
+    if configured and Path(configured).is_file():
+        return _remember_shared_adb(configured)
+    if WINDOWS_ONLY:
+        for console in _find_executables(("ldconsole.exe", "dnconsole.exe")):
+            for candidate in (console.parent / "adb.exe", console.parent / "adb" / "adb.exe", console.parent.parent / "adb.exe"):
+                if candidate.is_file():
+                    return _remember_shared_adb(candidate)
     found = shutil.which("adb.exe") or shutil.which("adb")
     if found:
         return _remember_shared_adb(found)
@@ -660,9 +676,13 @@ def ldplayer_expected_adb_serials(index: int) -> tuple[str, str]:
     slot = int(index)
     if slot < 0:
         raise ValueError("LDPlayer index must be zero or greater.")
+    # Canonical form first: the TCP serial.  emulator-<even> is the
+    # same guest; returning whichever happened to be attached made
+    # serials flip between callers (5558 vs 5559) and broke device
+    # checks mid-routine.  The console form is fallback only.
     return (
-        f"emulator-{5554 + slot * 2}",
         f"127.0.0.1:{5555 + slot * 2}",
+        f"emulator-{5554 + slot * 2}",
     )
 
 
@@ -670,10 +690,9 @@ def _matching_ldplayer_adb_serial(
     adb_records: list[dict[str, Any]], index: int, known_serial: str | None = None
 ) -> str | None:
     by_serial = {str(row.get("endpoint")): row for row in adb_records}
+    # Canonical order wins over any previously stored serial: a stored
+    # emulator-5558 must not keep resurrecting the non-canonical form.
     candidates = list(ldplayer_expected_adb_serials(index))
-    if known_serial in candidates:
-        candidates.remove(known_serial)
-        candidates.insert(0, known_serial)
     for candidate in candidates:
         row = by_serial.get(candidate)
         if row and row.get("adb_state") == "device":
@@ -702,12 +721,14 @@ def resolve_ldplayer_adb_serial(
         output = _run([str(adb), "devices", "-l"], timeout=5)
         records = parse_adb_devices(output, str(adb))
         serial = _matching_ldplayer_adb_serial(records, int(index), known_serial)
-        if serial:
+        if serial == candidates[0] or (serial and connect_attempted):
             return serial
 
         # A TCP ADB listener may not appear until explicitly connected. The
         # candidate is still accepted only after it reappears as "device".
-        tcp_candidate = candidates[1]
+        # Even when the emulator- form is already attached, try the TCP
+        # connect once first so every caller converges on 127.0.0.1:<port>.
+        tcp_candidate = candidates[0]
         if not connect_attempted:
             connect_attempted = True
             try:
@@ -1763,7 +1784,14 @@ def launch_ant_legion_for_emulator(
 
 
 def find_adb_for_console(console_path: str) -> str:
-    """Find ADB bundled with the owning LDPlayer install before considering PATH."""
+    """Find ADB bundled with the owning LDPlayer install before considering PATH.
+
+    The process-wide canonical binary (MONKEY_EMULATOR_ADB) wins when
+    already resolved: mixing binaries kills the shared ADB server.
+    """
+    configured = os.environ.get("MONKEY_EMULATOR_ADB", "").strip()
+    if configured and Path(configured).is_file():
+        return str(Path(configured).resolve())
     console = Path(console_path)
     candidates = [
         console.parent / "adb.exe",
@@ -1772,7 +1800,7 @@ def find_adb_for_console(console_path: str) -> str:
     ]
     for candidate in candidates:
         if candidate.is_file():
-            return str(candidate.resolve())
+            return _remember_shared_adb(candidate)
     path_adb = shutil.which("adb.exe") or shutil.which("adb")
     if path_adb:
         return str(Path(path_adb).resolve())
