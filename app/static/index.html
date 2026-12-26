@@ -927,7 +927,7 @@ body.simple-mode .rotation-controls,body.simple-mode #queueSelected{display:none
       <div><small>Temporal State</small><strong id="visionV3Temporal">Stable</strong></div>
       <div><small>Last Verified Action</small><strong id="visionV3Action">None yet</strong></div>
      </div>
-     <div class="harvest-row"><div><strong>Auto-Capture & Learn Screens</strong><small id="harvestStatus">Screens are saved only when a unique layout is detected.</small></div><div class="harvest-controls"><button type="button" id="exploreMenus">Auto-Explore Menus & Buildings</button><label class="switch"><input type="checkbox" id="harvestToggle"> ON</label></div></div>
+     <div class="harvest-row"><div><strong>Auto-Capture & Learn Screens</strong><small id="harvestStatus">Screens are saved only when a unique layout is detected.</small></div><div class="harvest-controls"><button type="button" id="exploreMenus">Auto-Explore Menus & Buildings</button><button type="button" id="harvestToggle" aria-pressed="false">Start Auto-Capture</button></div></div>
      <div class="explore-status" id="exploreStatus">Select a running LDPlayer slot to explore menu tabs and colony buildings.</div>
      <div class="brain-meta-card">
       <strong>Smart UI Brain • Navigation</strong>
@@ -1067,7 +1067,7 @@ let authOptions={beta_key_enabled:false,discord_enabled:false,guest_mode_enabled
 let token=localStorage.getItem('monkeyBotSessionToken')||'';
 let tokenExpiresAt=Number(localStorage.getItem('monkeyBotSessionExpiresAt')||0);
 let instances=[],accounts=[],assignments=[],selectedInstanceId='',selectedNestId='',profile=null;
-let profileKey='',profileScope='instance',centerTab='matrix',screenBusy=false,logBusy=false,galleryBusy=false,harvestActive=false,exploreBusy=false,rotationBusy=false,autoScrollEnabled=true;
+let profileKey='',profileScope='instance',centerTab='matrix',screenBusy=false,logBusy=false,galleryBusy=false,harvestActive=false,harvestBusy=false,exploreActive=false,exploreBusy=false,rotationBusy=false,autoScrollEnabled=true;
 let screenTimer=null,logTimer=null,fleetTimer=null,galleryTimer=null,rotationTimer=null,ledgerTimer=null,routineStatusTimer=null,visionHudTimer=null;
 let ledgerBusy=false,farmPresetBusy=false;
 let lastGalleryRenderSignature='';
@@ -2002,7 +2002,7 @@ async function reloadCharacterRoster(instanceId){
  try{
   const result=await api('/api/instances/'+encodeURIComponent(instanceId)+'/characters/scan',{method:'POST'});
   await refreshFleet();
-  toast('Saved '+result.discovered+' characters in top-to-bottom order. New Character was not opened.');
+  toast('Saved '+result.discovered+' characters. Main account: '+((result.main_account||[])[1]||'unproven')+'. Scan did not switch characters.');
  }catch(error){toast('Character scan stopped: '+error.message)}
  finally{
   const current=byId('fleetList').querySelector('[data-scan-characters="'+CSS.escape(instanceId)+'"]');
@@ -2790,10 +2790,10 @@ async function launchAndRun(id){
   byId('queueNotice').textContent=queue.message||('Queued '+queue.queued_count+' routine(s).');
   if(queue.character_rotation){
    byId('queueSummary').textContent=queue.execution_started?
-    'Ordered character rotation running • '+queue.character_count+' selected character(s) • top-to-bottom execution.':
-    'Ordered character rotation QUEUED, not running yet ['+(queue.failure_code||'queued')+'] • '+queue.character_count+' selected character(s) • BOT OFF until admitted.';
+    'Character rotation running • '+queue.character_count+' selected character(s) • main account first, switch only after all selected routines succeed.':
+    'Character rotation QUEUED, not running yet ['+(queue.failure_code||'queued')+'] • '+queue.character_count+' selected character(s) • BOT OFF until admitted.';
    await refreshRotationStatus();await refreshFleet();
-   toast(queue.execution_started?'Ant Legion is open. Ordered character rotation started for '+queue.character_count+' character(s).':'Ant Legion is open. '+(queue.message||'Rotation queued but not running yet.'));
+   toast(queue.execution_started?'Ant Legion is open. Character rotation started (main account first) for '+queue.character_count+' character(s).':'Ant Legion is open. '+(queue.message||'Rotation queued but not running yet.'));
    return;
   }
   byId('queueSummary').textContent=queue.queued_count+' due routine(s) queued. '+(queue.execution_started?'Direct Windows ADB runtime is active.':'NOT running yet ['+(queue.failure_code||'queued')+'] — waiting for a runtime.');
@@ -2803,14 +2803,16 @@ async function launchAndRun(id){
   toast('Ant Legion launched. Queue remains paused: '+error.message);
  }
 }
+const stopInstanceBusy=new Set();
 async function stopInstance(id){
+ if(stopInstanceBusy.has(id))return;
+ stopInstanceBusy.add(id);
  try{
   const result=await api('/api/instances/'+encodeURIComponent(id)+'/stop',{method:'POST'});
-  toast(result.rotation_queue_stopped
-   ?'LDPlayer stopped. The shared rotation queue was also stopped, including its other selected slots.'
-   :(result.message||'Emulator stopped.'));
+  toast(result.message||(result.emulator_closed?'Emulator stopped.':'Routines stopped; emulator left running.'));
   await refreshFleet();await refreshScreen();await refreshRotationStatus();
  }catch(error){toast('Stop failed: '+error.message)}
+ finally{stopInstanceBusy.delete(id)}
 }
 async function queueSelected(){
  if(!selectedInstanceId){toast('Select a fleet slot first.');return}
@@ -2835,7 +2837,7 @@ async function toggleRotationPause(){
  catch(error){toast(error.message)}
 }
 async function stopRotation(){
- try{rotationStatus=await api('/api/rotation/stop',{method:'POST'});await refreshRotationStatus();toast('Rotation stop requested; active slots are closing.')}
+ try{rotationStatus=await api('/api/rotation/stop',{method:'POST'});await refreshRotationStatus();toast('Rotation stop requested; routines are stopping and character-slot emulators stay running.')}
  catch(error){toast(error.message)}
 }
 
@@ -3158,77 +3160,111 @@ async function refreshLogs(){
  }catch(error){byId('logState').textContent='LOG OFFLINE'}
  finally{logBusy=false}
 }
+function harvestCountsText(status){
+ return 'Captured '+(status.frames_captured||0)+' • Unique '+(status.unique_screens||0)+' • Duplicates skipped '+(status.duplicates_skipped||0)+(status.current_scene?' • Scene: '+String(status.current_scene).replaceAll('_',' '):'');
+}
 async function updateHarvesterStatus(){
  const id=selectedInstanceId;if(document.hidden)return;
  const item=currentInstance();
  updateExploreStatus();
+ const button=byId('harvestToggle');
  if(!id||!item||!supportsDirectAutomation(item)){
-  harvestActive=false;byId('harvestToggle').checked=false;byId('harvestToggle').disabled=true;
+  harvestActive=false;button.textContent='Start Auto-Capture';button.setAttribute('aria-pressed','false');button.disabled=true;
   byId('harvestStatus').textContent='Auto-Capture & Learn is currently supported for LDPlayer slots only.';
   return;
  }
- byId('harvestToggle').disabled=false;
  try{
   const status=await api('/api/harvester/status?instance_id='+encodeURIComponent(id));
-  harvestActive=!!status.active;byId('harvestToggle').checked=harvestActive;
+  harvestActive=!!status.active;
+  // While running the same button is an enabled Stop control. The poll
+  // never disables it and never fights a Stop click already in flight.
+  button.textContent=harvestActive?'Stop Auto-Capture':(status.state==='stopping'?'Stopping Auto-Capture…':'Start Auto-Capture');
+  button.setAttribute('aria-pressed',harvestActive?'true':'false');
+  button.disabled=harvestBusy||status.state==='stopping';
   byId('harvestCounts').textContent=(status.screens_harvested||0)+' screens • '+(status.buttons_harvested||0)+' button templates';
-  byId('harvestStatus').textContent=status.state==='paused'?'Paused • waiting for a RUNNING LDPlayer emulator.':(harvestActive?'Capturing changed screens every '+status.interval_seconds+' seconds.':(status.last_error||'Screens are harvested only when the image changes.'));
+  byId('harvestStatus').textContent=status.state==='paused'?'Paused • waiting for a RUNNING LDPlayer emulator. • '+harvestCountsText(status):(harvestActive?'Running • checking every '+status.interval_seconds+' seconds. • '+harvestCountsText(status):(status.state==='stopping'?'Stopping… • '+harvestCountsText(status):(status.last_error||('Stopped • '+harvestCountsText(status)+' • Screens are saved only when a unique layout is detected.'))));
   byId('ocrState').textContent=['available','ready'].includes(String(status.ocr_status||'').toLowerCase())?'TESSERACT READY':String(status.ocr_status||'OCR CHECK').replaceAll('_',' ').toUpperCase();
  }catch(error){byId('harvestStatus').textContent=error.message}
 }
-async function toggleHarvest(enabled){
- if(!selectedInstanceId){byId('harvestToggle').checked=false;toast('Select an instance before enabling Auto-Harvest.');return}
- if(!supportsDirectAutomation(currentInstance())){byId('harvestToggle').checked=false;toast('Auto-Capture & Learn is currently supported for LDPlayer slots only.');return}
+async function toggleHarvest(){
+ if(harvestBusy)return;
+ if(!selectedInstanceId){toast('Select an instance before starting Auto-Capture.');return}
+ if(!supportsDirectAutomation(currentInstance())){toast('Auto-Capture & Learn is currently supported for LDPlayer slots only.');return}
+ const button=byId('harvestToggle');
+ harvestBusy=true;button.disabled=true;
  try{
-  if(enabled){
-   const status=await api('/api/harvester/start',{method:'POST',body:JSON.stringify({instance_id:selectedInstanceId,interval_seconds:2})});
-   harvestActive=true;byId('harvestStatus').textContent='Capturing changed screens every '+status.interval_seconds+' seconds.';toast('Auto-Capture & Learn started.');
+  if(harvestActive){
+   button.textContent='Stopping Auto-Capture…';
+   const status=await api('/api/harvester/'+encodeURIComponent(selectedInstanceId)+'/stop',{method:'POST'});
+   harvestActive=!!status.active;
+   toast(status.state==='stopping'?'Auto-Capture stopping…':'Auto-Capture & Learn stopped.');
   }else{
-   await api('/api/harvester/'+encodeURIComponent(selectedInstanceId)+'/stop',{method:'POST'});harvestActive=false;toast('Auto-Capture & Learn stopped.');
+   const status=await api('/api/harvester/start',{method:'POST',body:JSON.stringify({instance_id:selectedInstanceId,interval_seconds:2})});
+   harvestActive=!!status.active;
+   toast(harvestActive?'Auto-Capture & Learn started.':'Auto-Capture request accepted.');
   }
-  await refreshGallery();await updateHarvesterStatus();
- }catch(error){byId('harvestToggle').checked=false;harvestActive=false;byId('harvestStatus').textContent=error.message;toast(error.message)}
+ }catch(error){byId('harvestStatus').textContent=error.message;toast(error.message)}
+ finally{harvestBusy=false;await refreshGallery();await updateHarvesterStatus()}
 }
 async function updateExploreStatus(){
  const button=byId('exploreMenus');
  const id=selectedInstanceId;
  const item=currentInstance();
  const supported=!!id&&supportsDirectAutomation(item)&&isRunning(item);
- button.disabled=!supported||exploreBusy;
- if(!supported){
+ if(!supported&&!exploreActive){
+  button.textContent='Auto-Explore Menus & Buildings';button.disabled=true;
   byId('exploreStatus').textContent='Select a running LDPlayer slot. Exploration never uses guessed screen coordinates.';
   return;
  }
  try{
   const status=await api('/api/harvester/explore-status?instance_id='+encodeURIComponent(id));
+  exploreActive=!!status.active;
   const progress=(status.targets_visited||0)+'/'+(status.targets_total||41)+' visited • '+(status.targets_skipped||0)+' safely skipped';
-  if(status.active){
-   button.disabled=true;
-   byId('exploreStatus').textContent='Exploring '+(status.current_target||'Ant Legion')+' • '+progress;
+  const counts='Captured '+(status.frames_captured||0)+' • Unique '+(status.unique_screens||0)+' • Duplicates skipped '+(status.duplicates_skipped||0)+(status.current_scene?' • Scene: '+String(status.current_scene).replaceAll('_',' '):'');
+  if(exploreActive){
+   // Running means Stop, enabled — never a disabled "already running".
+   button.textContent='Stop Auto-Explore';button.disabled=exploreBusy;
+   byId('exploreStatus').textContent='Exploring '+(status.current_target||'Ant Legion')+' • '+progress+' • '+counts;
+  }else if(status.state==='stopping'){
+   button.textContent='Stopping Auto-Explore…';button.disabled=true;
+   byId('exploreStatus').textContent='Stopping… • '+progress+' • '+counts;
   }else if(status.state==='completed'){
-   button.disabled=false;
-   byId('exploreStatus').textContent='Completed • '+progress+' • '+(status.screens_saved||0)+' unique screens • '+(status.buttons_saved||0)+' unique buttons';
+   button.textContent='Auto-Explore Menus & Buildings';button.disabled=exploreBusy||!supported;
+   byId('exploreStatus').textContent='Completed • '+progress+' • '+(status.screens_saved||0)+' unique screens • '+(status.buttons_saved||0)+' unique buttons • '+counts;
+  }else if(status.state==='stopped'){
+   button.textContent='Auto-Explore Menus & Buildings';button.disabled=exploreBusy||!supported;
+   byId('exploreStatus').textContent='Stopped • '+progress+' • '+counts;
   }else if(status.state==='error'){
-   button.disabled=false;
+   button.textContent='Auto-Explore Menus & Buildings';button.disabled=exploreBusy||!supported;
    byId('exploreStatus').textContent='Stopped safely • '+(status.last_error||'ADB exploration failed.');
   }else{
+   button.textContent='Auto-Explore Menus & Buildings';button.disabled=exploreBusy||!supported;
    byId('exploreStatus').textContent='Ready • OCR-matched menu and building labels only; Diamond/Purchase controls are excluded.';
   }
  }catch(error){
   byId('exploreStatus').textContent=error.message;
  }
 }
-async function startAutoExplore(){
+async function toggleAutoExplore(){
+ if(exploreBusy)return;
  const item=currentInstance();
- if(!selectedInstanceId||!supportsDirectAutomation(item)||!isRunning(item)){
+ if(!exploreActive&&(!selectedInstanceId||!supportsDirectAutomation(item)||!isRunning(item))){
   toast('Select a running LDPlayer emulator before Auto-Explore.');return;
  }
  exploreBusy=true;byId('exploreMenus').disabled=true;
- byId('exploreStatus').textContent='Starting OCR-guided menu and building exploration…';
  try{
-  const status=await api('/api/instances/'+encodeURIComponent(selectedInstanceId)+'/explore',{method:'POST'});
-  toast(status.active?'Auto-Explore started.':'Auto-Explore request accepted.');
-  await updateExploreStatus();
+  if(exploreActive){
+   byId('exploreMenus').textContent='Stopping Auto-Explore…';
+   byId('exploreStatus').textContent='Stopping Auto-Explore… no further taps.';
+   const status=await api('/api/harvester/'+encodeURIComponent(selectedInstanceId)+'/stop-explore',{method:'POST'});
+   exploreActive=!!status.active;
+   toast(status.state==='stopping'?'Auto-Explore stopping…':'Auto-Explore stopped.');
+  }else{
+   byId('exploreStatus').textContent='Starting OCR-guided menu and building exploration…';
+   const status=await api('/api/instances/'+encodeURIComponent(selectedInstanceId)+'/explore',{method:'POST'});
+   exploreActive=!!status.active;
+   toast(exploreActive?'Auto-Explore started.':'Auto-Explore request accepted.');
+  }
  }catch(error){
   byId('exploreStatus').textContent=error.message;toast(error.message);
  }finally{
@@ -3631,8 +3667,8 @@ byId('screenFrame').addEventListener('click',function(event){
  if(!image||!image.naturalWidth){toast('Wait for a live ADB screen image before teaching.');return}
  openTeachPrompt(event,image);
 });
-byId('harvestToggle').addEventListener('change',function(event){toggleHarvest(event.target.checked)});
-byId('exploreMenus').addEventListener('click',startAutoExplore);
+byId('harvestToggle').addEventListener('click',toggleHarvest);
+byId('exploreMenus').addEventListener('click',toggleAutoExplore);
 byId('refreshGallery').addEventListener('click',refreshGallery);
 byId('cleanHarvestLibrary').addEventListener('click',cleanHarvestLibrary);
 byId('tracebackNest').addEventListener('click',function(){runBrainAction('Traceback to Nest','/api/ui-brain/traceback',{instance_id:selectedInstanceId})});

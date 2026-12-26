@@ -195,6 +195,8 @@ class SchedulerIsolationTests(unittest.TestCase):
 
 
 class RosterDegradationTests(unittest.TestCase):
+    """Beard spec: failure stops in place -- no skip, no switch, no close."""
+
     def run_roster(self, switch_results):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -208,8 +210,10 @@ class RosterDegradationTests(unittest.TestCase):
         scheduler._character_completed = {}
         scheduler._slot_paused = lambda instance_id: False
         characters = [
-            {"id": "c1", "character_name": "Alpha", "game_state": "S1"},
-            {"id": "c2", "character_name": "Bravo", "game_state": "S1"},
+            {"id": "c1", "character_name": "Alpha", "game_state": "S1 State",
+             "is_active": 1},
+            {"id": "c2", "character_name": "Bravo", "game_state": "S1 State",
+             "is_active": 0},
         ]
         row = {"console_path": "C:/LDPlayer/ldconsole.exe", "emulator_index": 0}
         switcher = unittest.mock.Mock()
@@ -220,33 +224,37 @@ class RosterDegradationTests(unittest.TestCase):
                 patch("app.rotation_scheduler.enqueue_due_tasks"), \
                 patch("app.rotation_scheduler.stop_direct_runtime",
                       return_value=True), \
+                patch("app.rotation_scheduler.start_watchdog",
+                      return_value={"active": False}), \
                 patch("app.main.harvester") as harvester:
             harvester.start.side_effect = RuntimeError("no harvester")
             result = scheduler._run_character_roster(
                 "slot-1", row, characters, "adb", "serial", 5555,
                 threading.Event(), threading.Event())
-        return result, record
+        return result, record, switcher
 
-    def test_switch_failure_skips_character_continues_roster(self):
-        result, record = self.run_roster([
-            {"verified": False, "reason": "card not found"},
-            {"verified": True},
-        ])
-        self.assertEqual(result["completed_count"], 1)
-        self.assertEqual(len(result["failed_characters"]), 1)
-        self.assertEqual(result["failed_characters"][0]["character_id"], "c1")
-        self.assertTrue(any("character_switch_failed" in str(call.args[3])
-                            for call in record.call_args_list))
+    def test_main_account_first_switch_only_after_success(self):
+        result, _record, switcher = self.run_roster([{
+            "verified": True, "switched": True, "already_active": False,
+            "proof": {"identity_before": ["S1 State", "Alpha"],
+                      "identity_after": ["S1 State", "Bravo"]}}])
+        self.assertEqual(result["completed_count"], 2)
+        self.assertEqual(result["main_account"], ["S1 State", "Alpha"])
+        # Exactly one switch: Alpha (main, no switch) -> Bravo.
+        switcher.switch_to.assert_called_once_with(
+            "slot-1", "adb", "serial", "S1 State", "Bravo")
 
-    def test_switch_exception_skips_character(self):
-        result, _record = self.run_roster([
-            RuntimeError("adb exploded"), {"verified": True}])
-        self.assertEqual(result["completed_count"], 1)
-        self.assertEqual(len(result["failed_characters"]), 1)
+    def test_switch_failure_stops_roster_without_advancing(self):
+        with self.assertRaises(RuntimeError) as caught:
+            self.run_roster([{"verified": False, "reason": "card not found"}])
+        self.assertIn("rotation_switch_identity_unproven_no_advance",
+                      str(caught.exception))
 
-    def test_all_characters_fail_aborts_with_summary(self):
-        with self.assertRaises(RuntimeError):
-            self.run_roster([{"verified": False}, {"verified": False}])
+    def test_switch_exception_stops_roster_without_advancing(self):
+        with self.assertRaises(RuntimeError) as caught:
+            self.run_roster([RuntimeError("adb exploded")])
+        self.assertIn("rotation_switch_failed_no_advance",
+                      str(caught.exception))
 
 
 class TelemetryCodeTests(unittest.TestCase):

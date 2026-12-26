@@ -8,8 +8,6 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from .vision_detectors import region_is_in_centered_modal_zone
-
 SAFE_NEST_HUD_TARGETS = (
     "Specialized Ant", "Quests", "Bag", "Mail", "Alliance", "More",
 )
@@ -526,39 +524,164 @@ def has_spend_hazard(text: str, regions: list[dict[str, Any]]) -> bool:
     return False
 
 
+# Exact nest-HUD bottom-bar anchors.  Three or more of them in the bottom
+# band prove the nest HUD is on screen, so offer/launcher copy elsewhere on
+# that frame (First Top-up, 1st Top-up Rebate, pass icons -- all OCR-
+# canonicalized to "Spend Block") is a HUD banner, not a purchase dialog.
+_HUD_BOTTOM_ANCHORS = frozenset({
+    "specializedant", "quests", "bag", "mail", "alliance", "more",
+})
+# Exact purchase-action controls.  "Top-up" is deliberately absent: on the
+# nest HUD it is a launcher/banner label, never proof of an open dialog.
+_PURCHASE_ACTION_LABELS = frozenset({
+    "buy", "buynow", "purchase", "confirm", "subscribe", "checkout",
+    "recharge",
+})
+# Exact offer titles (a lone "Pass"/"Shop"/"War" tab word is not an offer).
+_OFFER_TITLE_LABELS = frozenset({
+    "premiumpass", "firsttopup", "1sttopup", "1sttopuprebate",
+    "timedtopup", "topuprebate", "svipprivilegecard", "30daysvipcard",
+    "90daysvipcard", "permanentsvipcard", "exclusivevippack",
+    "growthweeklypass", "antgrowthsupply", "genepass", "geneweeklypass",
+    "cellweeklypass", "supplymonthlycard", "goldenmonthlypass",
+    "silverweeklypass",
+})
+_DIALOG_DISMISS_LABELS = frozenset({"cancel", "close", "closex"})
+
+
+def _region_center(region: dict[str, Any]) -> tuple[float, float] | None:
+    width = int(region.get("width", 0) or 0)
+    height = int(region.get("height", 0) or 0)
+    if width <= 0 or height <= 0:
+        return None
+    return (
+        int(region.get("left", 0) or 0) + width / 2,
+        int(region.get("top", 0) or 0) + height / 2,
+    )
+
+
+def _is_offer_title(label: str) -> bool:
+    normalized = normalize_label(label)
+    return normalized in _OFFER_TITLE_LABELS or normalized.endswith(
+        ("weeklypass", "monthlycard", "privilegecard"),
+    )
+
+
+def _is_price_or_currency(label: str) -> bool:
+    raw = str(label or "").strip()
+    if re.fullmatch(r"\$\s?[0-9][0-9,.]*", raw):
+        return True
+    if "💎" in raw and any(char.isdigit() for char in raw):
+        return True
+    return normalize_label(raw) in {"diamond", "diamonds", "gem", "gems"}
+
+
 def has_centered_monetization_modal(
     image_width: int,
     image_height: int,
     regions: list[dict[str, Any]],
 ) -> bool:
-    """Require corroborating purchase/pass evidence inside the central dialog zone."""
-    modal_regions = [
-        item for item in regions
-        if region_is_in_centered_modal_zone(image_width, image_height, item)
-    ]
-    if not modal_regions:
+    """Detect a centered purchase dialog from clustered, exact-label evidence.
+
+    The previous classifier aggregated every OCR label inside a zone covering
+    most of the screen and treated a lone "Spend Block" as a modal.  Because
+    HUD offer copy (First Top-up / 1st Top-up Rebate / pass icons) is OCR-
+    canonicalized to "Spend Block", the nest HUD itself read as a centered
+    purchase dialog and Auto-Explore skipped nearly every building
+    (2026-12-25 bundle).  A dialog now requires evidence that is actually
+    centered and clustered together, the way a real modal lays out:
+
+    - strong: an exact purchase-action control (Buy/Purchase/Confirm/...)
+      in the central band, clustered with a price, currency, offer title or
+      Spend Block region; or
+    - weak: clustered centered price/offer/Spend Block regions (at least
+      one truly centered), or a centered offer with a Cancel/Close control.
+
+    Three or more exact HUD bottom-bar anchors veto weak evidence outright:
+    that frame is the nest HUD and its banners are not a dialog.  Only the
+    strong action+price/offer cluster overrides the HUD veto, because a
+    real modal can open over a still-readable bottom bar.  Banner copy
+    alone, at any position, is never a dialog; targets that overlap a paid
+    marker are still rejected separately by ``_overlaps_hazard``.
+    """
+    if image_width <= 0 or image_height <= 0:
         return False
-    modal_text = " ".join(str(item.get("label") or "") for item in modal_regions)
-    normalized = normalize_label(modal_text)
-    labels = {normalize_label(str(item.get("label") or "")) for item in modal_regions}
-    explicit_spend_block = "spendblock" in labels
-    has_buy_action = bool(re.search(
-        r"\b(?:buy|purchase|confirm|subscribe|checkout|recharge|top[\s-]*up)\b",
-        modal_text, re.IGNORECASE,
-    ))
-    has_pass_offer = bool(re.search(
-        r"\b(?:pass|svip|monthly\s+card|weekly\s+card)\b",
-        modal_text, re.IGNORECASE,
-    ))
-    has_price_or_currency = (
-        "$" in modal_text or "💎" in modal_text
-        or bool(re.search(r"\b(?:diamond|diamonds|gems?|price|cost)\b", modal_text, re.I))
-    )
-    # A lone HUD/tab word such as "Pass", "Shop" or "War" is not a modal.
-    return bool(
-        explicit_spend_block
-        or (has_buy_action and has_price_or_currency)
-        or (has_pass_offer and has_buy_action)
+    placed: list[tuple[dict[str, Any], str, float, float]] = []
+    for item in regions or []:
+        center = _region_center(item)
+        if center is None:
+            continue
+        placed.append((
+            item, normalize_label(str(item.get("label") or "")),
+            center[0] / image_width, center[1] / image_height,
+        ))
+    if not placed:
+        return False
+
+    hud_anchors = {
+        label for _item, label, _x, y in placed
+        if label in _HUD_BOTTOM_ANCHORS and y >= 0.78
+    }
+
+    def clustered(a: tuple, b: tuple) -> bool:
+        # One dialog's title, price and button sit within a dialog-sized
+        # box; HUD banner copy and the top-bar diamond balance do not.
+        return abs(a[2] - b[2]) <= 0.40 and abs(a[3] - b[3]) <= 0.48
+
+    def corroborates(entry: tuple) -> bool:
+        item, label, _x, y = entry
+        if not 0.15 <= y <= 0.88:
+            return False  # top resource bar / bottom HUD bar, not a dialog
+        return (
+            label == "spendblock"
+            or _is_offer_title(str(item.get("label") or ""))
+            or _is_price_or_currency(str(item.get("label") or ""))
+        )
+
+    # Strong evidence: exact action control in the central band, clustered
+    # with price/offer evidence.  This overrides the HUD-anchor veto.
+    for entry in placed:
+        _item, label, x, y = entry
+        if label not in _PURCHASE_ACTION_LABELS:
+            continue
+        if not (0.28 <= x <= 0.72 and 0.22 <= y <= 0.82):
+            continue
+        if any(
+            other is not entry and corroborates(other) and clustered(entry, other)
+            for other in placed
+        ):
+            return True
+
+    # HUD anchors prove a non-modal nest frame: banners are not a dialog.
+    if len(hud_anchors) >= 3:
+        return False
+
+    # Weak evidence (no readable action control): clustered, centered
+    # price/offer regions, at least one of them truly centered.
+    weak = [
+        entry for entry in placed
+        if corroborates(entry)
+        and 0.30 <= entry[2] <= 0.70
+        and 0.25 <= entry[3] <= 0.80
+    ]
+    for index, entry in enumerate(weak):
+        for other in weak[index + 1:]:
+            if not clustered(entry, other):
+                continue
+            if 0.40 <= entry[2] <= 0.60 or 0.40 <= other[2] <= 0.60:
+                return True
+    # A centered offer paired with its own Cancel/Close control is a dialog
+    # even when the price/action OCR was canonicalized or missed.
+    dismissals = [
+        entry for entry in placed
+        if entry[1] in _DIALOG_DISMISS_LABELS
+        and 0.25 <= entry[2] <= 0.75
+        and 0.25 <= entry[3] <= 0.85
+    ]
+    return any(
+        clustered(offer, dismissal)
+        for offer in weak
+        for dismissal in dismissals
     )
 
 
@@ -566,6 +689,14 @@ def _is_local_spend_marker(value: str) -> bool:
     raw = str(value or "").strip()
     normalized = normalize_label(raw)
     if raw in {"$", "💎"} or normalized == "spendblock":
+        return True
+    # A price tag itself is a paid control: a target overlapping "$4.99" or
+    # a diamond amount must never be tapped, dialog or no dialog.
+    if _is_price_or_currency(raw) and normalize_label(raw) not in {
+        "diamond", "diamonds", "gem", "gems",
+    }:
+        return True
+    if _is_offer_title(raw):
         return True
     return bool(re.search(
         r"\b(?:buy|purchase|top[\s-]*up|diamond|diamonds|gem|gems)\b",
