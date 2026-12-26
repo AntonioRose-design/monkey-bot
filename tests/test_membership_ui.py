@@ -40,9 +40,9 @@ class MembershipUiTests(unittest.TestCase):
 
     def test_honest_readiness_copy(self):
         for marker in (
-            "only Scan Characters and Daily Login carry a Dev Verified badge",
-            "both are provisional",
-            "No routine is measured-verified yet",
+            "Scan Characters and Daily Login are the closest to proven",
+            "still need more clean runs before we call any routine proven",
+            "tier features are founding promises, not proven results",
             "Basic shield protection is never paywalled",
             "27 of 50 runnable routines",
         ):

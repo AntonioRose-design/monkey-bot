@@ -142,7 +142,7 @@ class LeanProfileTests(unittest.TestCase):
 
 class DiskTruthCountTests(unittest.TestCase):
     def test_ldplayer_rows_without_vm_folder_are_stale(self):
-        from app.main import _disk_backed_rows
+        from app.fleet_canonical import disk_backed_rows
         with tempfile.TemporaryDirectory() as folder:
             console = Path(folder) / "LDPlayer9" / "ldconsole.exe"
             console.parent.mkdir(parents=True)
@@ -156,7 +156,7 @@ class DiskTruthCountTests(unittest.TestCase):
                              "emulator_index": index, "name": f"nest-{index}"})
             rows.append({"emulator_engine": "MonkeyEmu", "console_path": None,
                          "emulator_index": None, "name": "MonkeyEmu-01"})
-            kept = _disk_backed_rows(rows)
+            kept = disk_backed_rows(rows)
             self.assertEqual(len([r for r in kept if r["emulator_engine"] == "LDPlayer"]), 13)
             self.assertEqual(len(kept), 14)
 

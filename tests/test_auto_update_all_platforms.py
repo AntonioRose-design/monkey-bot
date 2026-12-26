@@ -117,8 +117,15 @@ class PwaWatcherTests(unittest.TestCase):
         js = (ROOT / "app/static/pwa.js").read_text(encoding="utf-8")
         for marker in ("/api/build-info", "monkeybot-build-chip", "CLEAR_CACHES",
                        "registration.update()", "visibilitychange",
-                       "monkeybot-reloaded-for-build", "whatsNewButton"):
+                       "monkeybot-reloaded-for-build"):
             self.assertIn(marker, js)
+        # The floating Build label is passive, never a second What's
+        # New button (Beard 2026-12-25), and MonkeyBot surfaces that
+        # already show #buildHash get no duplicate label at all.
+        self.assertNotIn("whatsNewButton", js)
+        self.assertNotIn("createElement('button')", js)
+        self.assertIn("createElement('span')", js)
+        self.assertIn("getElementById('buildHash')", js)
         sw = (ROOT / "app/static/sw.js").read_text(encoding="utf-8")
         self.assertIn("monkeybot-shell-v4", sw)
         self.assertIn("CLEAR_CACHES", sw)

@@ -121,11 +121,16 @@ class ParityContradictionTests(unittest.TestCase):
         self.assertIn("'BOT QUEUED'", INDEX.split("const botTag=")[1].split(";")[0])
 
     def test_fleet_one_canonical_count(self):
+        # One truth in fleet_canonical: Fleet Command serves the same
+        # disk-backed canonical fleet as /api/instances and /api/state;
+        # index.html has no second client-side fleet definition.
         fleet = (ROOT / "app/fleet_command.py").read_text(encoding="utf-8")
-        self.assertIn("TRIM(name)", fleet)
+        self.assertIn("canonical_fleet(fleet, linked_ids=linked_ids, disk_truth=True)", fleet)
         self.assertIn('"total": len(fleet)', fleet)
+        self.assertIn('"named_ldplayer9":', fleet)
         self.assertIn('"bot_on":', fleet)
-        self.assertIn("remapInstanceId", INDEX)
+        self.assertNotIn("remapInstanceId", INDEX)
+        self.assertIn("item.named_ldplayer9", INDEX)
         simple = (STATIC / "simple-mode.js").read_text(encoding="utf-8")
         self.assertIn("fleet.has(e[0])", simple)
 

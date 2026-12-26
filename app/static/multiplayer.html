@@ -166,7 +166,7 @@ details.sources-panel summary::-webkit-details-marker{display:none}
 .acct-pill.on .dot{background:#34d399;box-shadow:0 0 10px #34d399}
 .acct-pill.starting{color:#cffafe}
 .acct-pill.starting .dot{background:#22d3ee;box-shadow:0 0 10px #22d3ee}
-.acct-empty{border:1.5px dashed rgba(139,92,246,.55);border-radius:20px;padding:26px 22px;color:#b3a3d9;font-size:13.5px;line-height:1.65;background:rgba(139,92,246,.07)}
+.acct-empty{grid-column:1/-1;align-self:start;border:1.5px dashed rgba(139,92,246,.55);border-radius:20px;padding:26px 22px;color:#b3a3d9;font-size:13.5px;line-height:1.65;background:rgba(139,92,246,.07)}
 .acct-empty b{color:#f1eaff}
 .acct-foot{border-top:1px solid rgba(139,92,246,.35);background:rgba(13,6,24,.92);backdrop-filter:blur(14px)}
 .acct-foot .acct-wrap{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding-top:14px;padding-bottom:calc(14px + env(safe-area-inset-bottom))}
@@ -213,7 +213,7 @@ details.sources-panel summary::-webkit-details-marker{display:none}
   <button type="button" data-quick-action="open-multiplayer"><span class="qa-icon" aria-hidden="true">▦</span><span class="qa-copy"><b>Open Monkey MultiPlayer</b><small>Already open — refresh this page</small></span></button>
   <button type="button" data-quick-action="scan-pc-emulators"><span class="qa-icon" aria-hidden="true">◎</span><span class="qa-copy"><b>Scan PC Emulators</b><small>Find emulators already on this PC</small></span></button>
   <button type="button" data-quick-action="sync-ant-legion-apk"><span class="qa-icon" aria-hidden="true">⇅</span><span class="qa-copy"><b>Sync Ant Legion APK</b><small>Copy the game from an emulator on this PC</small></span></button>
-  <button type="button" data-quick-action="open-whats-new"><span class="qa-icon" aria-hidden="true">✦</span><span class="qa-copy"><b>Open What's New</b><small>Open MonkeyBot release notes</small></span></button>
+  <button type="button" data-quick-action="open-whats-new"><span class="qa-icon" aria-hidden="true">✦</span><span class="qa-copy"><b>What's New</b><small>Monkey MultiPlayer updates</small></span></button>
   </div><div class="quick-actions-section">Universe Portal</div><div class="quick-actions-grid"><button type="button" data-quick-action="switch-monkeybot"><span class="qa-icon" aria-hidden="true">●</span><span class="qa-copy"><b>Switch Universe · 1 · MonkeyBot</b><small>Open MonkeyBot Desktop</small></span></button>
   <button type="button" data-quick-action="switch-multiplayer"><span class="qa-icon" aria-hidden="true">▣</span><span class="qa-copy"><b>Switch Universe · 2 · Monkey MultiPlayer</b><small>Open the instance manager</small></span></button>
   <button type="button" data-quick-action="switch-accountmaster"><span class="qa-icon" aria-hidden="true">⬡</span><span class="qa-copy"><b>Switch Universe · 3 · AccountMaster</b><small>Open the Universe portal</small></span></button>
@@ -222,7 +222,7 @@ details.sources-panel summary::-webkit-details-marker{display:none}
  <div class="quick-actions-empty" id="quickActionsEmpty" hidden>No command matches that search. Try “farm”, “emulator” or a universe name.</div>
  <footer class="quick-actions-foot"><span><kbd>↑</kbd><kbd>↓</kbd> Move</span><span><kbd>↵</kbd> Run</span><span><kbd>Ctrl</kbd>+<kbd>K</kbd> Open</span><span><kbd>ESC</kbd> Close</span></footer>
 </section></div>
-<div id="setupLive" class="setup-live" aria-hidden="true" data-state="queued"><section class="setup-live-card" role="dialog" aria-modal="true" aria-labelledby="setupLiveTitle"><header class="setup-live-head"><div><small>LIVE HOST PROVISIONING · QEMU / ANDROID / ANT LEGION</small><h2 id="setupLiveTitle">Preparing MonkeyEmu-01</h2></div><button type="button" id="setupLiveClose" aria-label="Hide progress">×</button></header><div class="setup-live-body"><div class="setup-live-summary"><span id="setupLiveStage">Connecting to local setup worker…</span><b id="setupLivePercent">0%</b></div><div class="setup-live-track"><i id="setupLiveBar"></i></div><div class="setup-steps"><div class="setup-step" data-step="1"><b>1 / 4 · QEMU</b>Host tools and WHPX</div><div class="setup-step" data-step="2"><b>2 / 4 · Android-x86</b>Official Android disk image</div><div class="setup-step" data-step="3"><b>3 / 4 · Ant Legion</b>Extract, transfer, verify</div><div class="setup-step" data-step="4"><b>4 / 4 · Boot window</b>MonkeyEmu-01 · 540×960</div></div><div id="setupLiveConsole" class="setup-console" role="log" aria-live="polite">Waiting for provisioning logs…</div><div id="setupLiveError" class="setup-error" role="alert"></div><div id="setupLiveNext" class="setup-next" role="status" hidden></div></div><footer class="setup-live-foot"><button type="button" id="setupLiveDone" hidden>Close</button></footer></section></div>
+<div id="setupLive" class="setup-live" aria-hidden="true" data-state="queued"><section class="setup-live-card" role="dialog" aria-modal="true" aria-labelledby="setupLiveTitle"><header class="setup-live-head"><div><small>SETTING UP ON THIS PC</small><h2 id="setupLiveTitle">Preparing MonkeyEmu-01</h2></div><button type="button" id="setupLiveClose" aria-label="Hide progress">×</button></header><div class="setup-live-body"><div class="setup-live-summary"><span id="setupLiveStage">Getting setup ready…</span><b id="setupLivePercent">0%</b></div><div class="setup-live-track"><i id="setupLiveBar"></i></div><div class="setup-steps"><div class="setup-step" data-step="1"><b>1 / 4 · Engine</b>Free emulator engine</div><div class="setup-step" data-step="2"><b>2 / 4 · Android</b>Android for the new nest</div><div class="setup-step" data-step="3"><b>3 / 4 · Ant Legion</b>Install and check the game</div><div class="setup-step" data-step="4"><b>4 / 4 · First start</b>Open MonkeyEmu-01 and prove it boots</div></div><div id="setupLiveConsole" class="setup-console" role="log" aria-live="polite">Setup details will appear here…</div><div id="setupLiveError" class="setup-error" role="alert"></div><div id="setupLiveNext" class="setup-next" role="status" hidden></div></div><footer class="setup-live-foot"><button type="button" id="setupLiveDone" hidden>Close</button></footer></section></div>
 <div id="glassDialog" class="glass-dialog-overlay" aria-hidden="true">
  <section class="glass-dialog-panel" role="dialog" aria-modal="true" aria-labelledby="glassDialogTitle">
   <header class="glass-dialog-head"><div><small>OBSIDIAN GLASS · MONKEY MULTIPLAYER</small><h2 id="glassDialogTitle">Confirm action</h2></div><button type="button" class="glass-dialog-close" id="glassDialogClose" aria-label="Close dialog">×</button></header>
@@ -240,8 +240,8 @@ details.sources-panel summary::-webkit-details-marker{display:none}
    <div class="acct-counts"><span><b id="acctCount">—</b> nests</span><span><b id="acctRunning">—</b> running</span></div>
   </div>
   <div class="acct-tools">
-   <button type="button" id="acctSelectAll">Select all</button>
-   <button type="button" id="acctSelectNone">Select none</button>
+   <button type="button" id="acctSelectAll" disabled>Select all</button>
+   <button type="button" id="acctSelectNone" disabled>Select none</button>
    <span class="acct-selected" id="acctSelectedCount">0 SELECTED</span>
   </div>
  </div>
@@ -290,7 +290,7 @@ details.sources-panel summary::-webkit-details-marker{display:none}
   <div class="fleet-ops"><span class="selection-count" id="selectionCount">0 SELECTED</span><button id="selectAll">Select All</button><select id="selectGroup"><option value="">Select Group…</option></select><button id="batchStart" class="primary">Batch Start · 3s stagger</button><button id="batchStop" class="danger">Batch Stop</button><button id="batchClone">Batch Clone</button><button id="snapshotSelected" class="cyan">Snapshot All Selected</button></div><div class="fleet-layout-tools"><strong class="small">SMART MONITOR ARRANGER</strong><button data-layout="2x2">2×2</button><button data-layout="3x2">3×2</button><button data-layout="4x2">4×2</button><button data-layout="cascade">Cascade</button><span class="small">540×960 portrait windows</span></div>
   <div class="fleet-layout-tools"><strong class="small">SMART MONITOR ARRANGER</strong><button data-layout="2x2">2×2</button><button data-layout="3x2">3×2</button><button data-layout="4x2">4×2</button><button data-layout="cascade">Cascade</button><span class="small">540×960 portrait windows</span></div>
   </details>
-  <div class="list" id="list"><div class="empty">Connecting to the local MonkeyBot engine…</div></div>
+  <div class="list" id="list"><div class="empty">Connecting to MonkeyBot on this PC…</div></div>
  </section>
  <details class="panel sources-panel">
   <summary>Emulators found on this PC <span id="sourceCount" class="connection">0 FOUND</span></summary>
@@ -313,17 +313,17 @@ details.sources-panel summary::-webkit-details-marker{display:none}
  function say(message,error){$('notice').textContent=message;$('notice').classList.toggle('error',!!error)}
  function setupStage(snapshot){
   const stage=String(snapshot.stage||'');
-  if(stage==='qemu')return {number:1,label:'Step 1 / 4 · Checking QEMU, qemu-img, and WHPX'};
-  if(['iso_download','extract_kernel','format_disk','write_system','confirm_install','finalize_disk','install_android','verify_base','resume_install','base_present','installed_marker','android','android_base_ready','android_boot_not_verified'].includes(stage))return {number:2,label:'Step 2 / 4 · Preparing the Android disk image'};
-  if(['install_ant_legion','extract_ant_legion','ant_legion','game_not_verified'].includes(stage))return {number:3,label:'Step 3 / 4 · Extracting / installing com.global.antgame'};
-  if(['verify_android_boot','finalize_marker','heartbeat','complete','ready'].includes(stage))return {number:4,label:'Step 4 / 4 · Boot verification and MonkeyEmu-01 portrait window'};
-  return {number:0,label:snapshot.message||'Waiting for setup worker…'};
+  if(stage==='qemu')return {number:1,label:'Step 1 / 4 · Checking the free emulator engine'};
+  if(['iso_download','extract_kernel','format_disk','write_system','confirm_install','finalize_disk','install_android','verify_base','resume_install','base_present','installed_marker','android','android_base_ready','android_boot_not_verified'].includes(stage))return {number:2,label:'Step 2 / 4 · Preparing Android for the new nest'};
+  if(['install_ant_legion','extract_ant_legion','ant_legion','game_not_verified'].includes(stage))return {number:3,label:'Step 3 / 4 · Installing Ant Legion'};
+  if(['verify_android_boot','finalize_marker','heartbeat','complete','ready'].includes(stage))return {number:4,label:'Step 4 / 4 · First start — proving MonkeyEmu-01 boots'};
+  return {number:0,label:snapshot.message||'Getting setup ready…'};
  }
  function renderSetupSnapshot(snapshot){
   const modal=$('setupLive'),stage=setupStage(snapshot),progress=Math.max(0,Math.min(100,Number(snapshot.progress)||0));
   modal.dataset.state=snapshot.state||'running';$('setupLivePercent').textContent=progress+'%';$('setupLiveBar').style.width=progress+'%';$('setupLiveStage').textContent=stage.label;
   document.querySelectorAll('.setup-step').forEach(node=>node.classList.toggle('is-active',Number(node.dataset.step)===stage.number));
-  const logs=Array.isArray(snapshot.logs)?snapshot.logs:[];$('setupLiveConsole').textContent=logs.length?logs.map(line=>'['+(line.stage||'setup')+' · '+(Number(line.progress)||0)+'%] '+line.message).join('\n'):snapshot.message||'Waiting for provisioning logs…';
+  const logs=Array.isArray(snapshot.logs)?snapshot.logs:[];$('setupLiveConsole').textContent=logs.length?logs.map(line=>'['+(line.stage||'setup')+' · '+(Number(line.progress)||0)+'%] '+line.message).join('\n'):snapshot.message||'Setup details will appear here…';
   $('setupLiveConsole').scrollTop=$('setupLiveConsole').scrollHeight;
   const failed=snapshot.state==='failed';$('setupLiveError').classList.toggle('is-visible',failed);$('setupLiveError').textContent=failed?(snapshot.error||snapshot.message||'Auto-Setup failed.'):'';
   $('setupLiveTitle').textContent=failed?'Auto-Setup failed':snapshot.state==='completed'?'MonkeyEmu-01 is ready':snapshot.state==='needs_action'?'Setup needs one more step':'Preparing MonkeyEmu-01';
@@ -370,13 +370,13 @@ details.sources-panel summary::-webkit-details-marker{display:none}
   try{
    response=await fetch(base+'/'+path.replace(/^\//,''),{...fetchOptions,headers,cache:'no-store',...(controller?{signal:controller.signal}:{})});
   }catch(error){
-   if(error&&error.name==='AbortError')throw new Error('MonkeyBot did not answer '+path+' within '+Math.round(timeoutMs/1000)+'s. It may be busy scanning emulators — retry in a moment.');
-   throw new Error('Could not reach MonkeyBot on this PC ('+(error&&error.message||error)+'). Is MonkeyBot Desktop running?');
+   if(error&&error.name==='AbortError')throw new Error('MonkeyBot is taking a while to answer — it may be busy finding your nests. Try again in a moment.');
+   throw new Error('Could not reach MonkeyBot on this PC. Is MonkeyBot Desktop open and ready?');
   }finally{if(timer)clearTimeout(timer)}
   const result=await response.json().catch(()=>({}));
   if(!response.ok){
    const detail=result.detail;
-   const message=(detail&&typeof detail==='object'?(detail.message||detail.error):detail)||result.error||result.message||('Local API returned '+response.status);
+   const message=(detail&&typeof detail==='object'?(detail.message||detail.error):detail)||result.error||result.message||'MonkeyBot could not finish that. Try again in a moment.';
    const failure=new Error(message);
    failure.status=response.status;failure.payload=result;
    failure.nextStep=result.next_step||(detail&&typeof detail==='object'?detail.next_step:null)||null;
@@ -390,14 +390,14 @@ details.sources-panel summary::-webkit-details-marker{display:none}
   const healthTimer=setTimeout(()=>healthController.abort(),6000);
   let health;
   try{health=await fetch(base+'/api/health',{cache:'no-store',signal:healthController.signal})}
-  catch(error){throw new Error(error&&error.name==='AbortError'?'MonkeyBot did not answer the health check within 6s. Is MonkeyBot Desktop running and finished starting?':'Could not reach MonkeyBot on this PC. Is MonkeyBot Desktop running?')}
+  catch(error){throw new Error(error&&error.name==='AbortError'?'MonkeyBot is still starting on this PC. Give it a moment, then tap Retry.':'Could not reach MonkeyBot on this PC. Open MonkeyBot Desktop there first, then tap Retry.')}
   finally{clearTimeout(healthTimer)}
-  if(!health.ok&&health.status!==401&&health.status!==403)throw new Error('MonkeyBot check failed ('+health.status+').');
-  say('Establishing a secure desktop session…');
+  if(!health.ok&&health.status!==401&&health.status!==403)throw new Error('MonkeyBot on this PC is not ready yet. Give it a moment, then tap Retry.');
+  say('Signing this window in on this PC…');
   const stored=sessionStorage.getItem('monkeyMultiPlayerSessionToken');
   if(stored){token=stored;try{await raw('api/auth/verify',{timeoutMs:6000});return}catch(_){token='';sessionStorage.removeItem('monkeyMultiPlayerSessionToken')}}
   const options=await raw('api/auth/options',{timeoutMs:6000});
-  if(options.guest_mode_enabled!==true)throw new Error('Local guest access is disabled. Sign in to MonkeyBot Desktop, then reopen MultiPlayer.');
+  if(options.guest_mode_enabled!==true)throw new Error('Sign in to MonkeyBot Desktop on this PC first, then reopen MultiPlayer.');
   const session=await raw('api/auth/guest',{method:'POST',body:'{}',timeoutMs:6000});
   token=String(session.session_token||'');
   if(!token)throw new Error('MonkeyBot did not finish signing this window in.');
@@ -660,6 +660,7 @@ details.sources-panel summary::-webkit-details-marker{display:none}
  });
  $('acctSelectNone').addEventListener('click',()=>{selectedAccounts.clear();renderAccountSelect()});
  $('acctSkip').addEventListener('click',closeAccountSelect);
+ $('acctList').addEventListener('click',event=>{if(event.target.closest('#acctRetry'))boot()});
  $('openAccountSelect').addEventListener('click',openAccountSelect);
  document.addEventListener('keydown',event=>{
   if(event.key==='Escape'&&$('accountSelect').classList.contains('is-open'))closeAccountSelect();
@@ -769,13 +770,12 @@ details.sources-panel summary::-webkit-details-marker{display:none}
    const updater=status.ant_legion_update_settings||{};
    if(document.activeElement!==$('autoManage'))$('autoManage').checked=localStorage.getItem('monkey-multiplayer-auto-manage-nests')==='true'||Boolean(updater.auto_update_enabled);
    $('dot').style.background=instancesError?'var(--gold)':'var(--cyan)';
-   $('connection').textContent=instancesError?'CONNECTED · GUEST LIST DEGRADED':'LOCAL ENGINE CONNECTED';
+   $('connection').textContent=instancesError?'Ready · nest list retrying':'MonkeyBot on this PC · ready';
    $('retryConnect').hidden=true;
    render();renderHostSources();updateSelectionUi();renderAccountSelect();loadThumbnails();
    const allKnown=instances.length+hostInstances.length;
-   say(instancesError?('Connected, but the MonkeyEmu guest list did not answer ('+instancesError.message+') Showing host/ADB sources; retrying automatically.')
-    :('Connected · '+allKnown+' local nest(s) · '+instances.length+' managed MonkeyEmu guest(s) · '+hostInstances.length+' external host/ADB source(s).'),!!instancesError);
-  }catch(error){$('dot').style.background='var(--bad)';$('connection').textContent='ENGINE ERROR';say(error.message,true);$('retryConnect').hidden=false}
+   say(instancesError?'Connected. The MonkeyEmu nest list did not answer yet — showing your other nests and retrying automatically.':('Connected · '+allKnown+' nest(s) on this PC · '+instances.length+' MonkeyEmu · '+hostInstances.length+' from your other emulators.'),!!instancesError);
+  }catch(error){$('dot').style.background='var(--bad)';$('connection').textContent='Not connected';say(error.message,true);$('retryConnect').hidden=false}
   finally{refreshing=false}
  }
  async function discoverHost(){
@@ -851,7 +851,7 @@ $('refresh').addEventListener('click',()=>{if(token)action('Refreshing fleet',re
  $('retryConnect').addEventListener('click',()=>boot());
  $('discover').addEventListener('click',()=>action('Discovering and linking host emulators',async()=>{
   const result=await discoverHost();
-  say('Host discovery complete · '+result.discovered+' devices linked ('+result.running+' running, '+result.stopped+' stopped). Start / Open on a discovered card launches its window.');
+  say('Found '+result.discovered+' emulator(s) on this PC ('+result.running+' running, '+result.stopped+' stopped). Start / Open on a card launches that nest.');
  }));
  $('startAll').addEventListener('click',async()=>{
   const targets=[
@@ -970,7 +970,6 @@ const showQuickActions=()=>{$('quickActionsModal').classList.add('is-open');$('q
    if(actionName==='auto-setup-emulator'){$('autoSetup').click();return}
    if(actionName==='scan-pc-emulators'){$('discover').click();return}
    if(actionName==='sync-ant-legion-apk'){$('syncApk').click();return}
-   if(actionName==='open-whats-new'){window.open('http://localhost:8000/','_blank','noopener,noreferrer');status.textContent='Opened MonkeyBot Desktop. Use its What’s New control.';return}
    const urls={'switch-accountmaster':'https://accountmaster.pages.dev/','switch-ant-meta':'https://accountmaster.pages.dev/ant-meta/index.html','switch-monkeybot':'http://localhost:8000/','switch-multiplayer':'http://localhost:8000/?view=multiplayer'};
    if(urls[actionName]){window.location.assign(urls[actionName]);return}
   }catch(error){status.textContent=error.message||'Quick Action failed.'}
@@ -1000,15 +999,15 @@ const showQuickActions=()=>{$('quickActionsModal').classList.add('is-open');$('q
  $('setupLiveClose').addEventListener('click',hideSetupLive);$('setupLiveDone').addEventListener('click',hideSetupLive);
  $('autoSetup').addEventListener('click',async()=>{
   showSetupLive();
-  renderSetupSnapshot({state:'queued',stage:'queued',progress:0,message:busy?'Waiting for the current action to finish, then Auto-Setup starts automatically…':'Starting the local provisioning worker…',logs:[]});
+  renderSetupSnapshot({state:'queued',stage:'queued',progress:0,message:busy?'Waiting for the current action to finish, then Auto-Setup starts automatically…':'Getting Auto-Setup ready on this PC…',logs:[]});
   const waitDeadline=Date.now()+180000;
   while(busy&&Date.now()<waitDeadline)await new Promise(resolve=>window.setTimeout(resolve,500));
   if(busy){renderSetupSnapshot({state:'failed',stage:'error',progress:100,error:'Another action is still running after 3 minutes, so Auto-Setup did not start. Wait for it to finish, then click 1-Click Auto-Setup again.',message:'Auto-Setup did not start.',logs:[]});return}
-  if(!token){renderSetupSnapshot({state:'queued',stage:'queued',progress:0,message:'Connecting to the local MonkeyBot engine first…',logs:[]});await boot()}
-  if(!token){renderSetupSnapshot({state:'failed',stage:'error',progress:100,error:'Not connected to the local MonkeyBot engine, so Auto-Setup cannot start. Make sure MonkeyBot Desktop is running, then click 1-Click Auto-Setup again.',message:'Auto-Setup did not start.',logs:[]});return}
+  if(!token){renderSetupSnapshot({state:'queued',stage:'queued',progress:0,message:'Connecting to MonkeyBot on this PC first…',logs:[]});await boot()}
+  if(!token){renderSetupSnapshot({state:'failed',stage:'error',progress:100,error:'Not connected to MonkeyBot on this PC, so Auto-Setup cannot start. Open MonkeyBot Desktop, wait until it is ready, then tap 1-Click Auto-Setup again.',message:'Auto-Setup did not start.',logs:[]});return}
   action('Running automatic host and Android setup',async()=>{
   const finalize=$('autoSetup').dataset.finalize==='true'||sessionStorage.getItem('monkeyAutoSetupFinalize')==='true';
-  $('setupLiveConsole').textContent='[queue · 0%] Starting the local provisioning worker…';
+  $('setupLiveConsole').textContent='[queue · 0%] Getting Auto-Setup ready on this PC…';
   const started=await request('api/monkey-emulator/auto-provision-all',{finalize},'POST',30000);
   let result=started;
   if(started.job_id){
@@ -1092,12 +1091,12 @@ const showQuickActions=()=>{$('quickActionsModal').classList.add('is-open');$('q
   try{
    await connect();
    await refresh();
-   /* Host discovery scans every emulator/ADB source and can take a while;
+   /* Finding emulators on this PC can take a while;
       never block first paint on it. */
    discoverHost().then(async result=>{
     await refresh();
-    say('Host discovery linked '+result.discovered+' device(s) · '+result.running+' running.');
-   }).catch(error=>say('Host discovery is unavailable: '+error.message+' · fleet list above is still live.',true));
+    say('Found '+result.discovered+' emulator(s) on this PC · '+result.running+' running.');
+   }).catch(error=>say('Could not finish finding emulators on this PC. Your nest list above is still live — tap Find Emulators on This PC to try again.',true));
    if($('autoManage').checked){
     let sourceMessage='No local Ant Legion APK source was available; checking the configured trusted update source.';
     try{
@@ -1121,7 +1120,9 @@ const showQuickActions=()=>{$('quickActionsModal').classList.add('is-open');$('q
    $('connection').textContent='NOT CONNECTED';$('dot').style.background='var(--bad)';
    say(error.message,true);$('retryConnect').hidden=false;
    $('list').innerHTML='<div class="mp-empty"><span>Not connected to MonkeyBot on this PC. '+escapeHtml(error.message)+'</span></div>';
-   $('acctStatus').textContent='Not connected to MonkeyBot on this PC. '+error.message+' You can still open the deck.';
+   $('acctList').innerHTML='<div class="acct-empty"><b>MonkeyBot is not running on this PC yet.</b><br>'+escapeHtml(error.message)+'<br>Open MonkeyBot Desktop on this PC, wait until it is ready, then tap Retry. Nothing starts and nothing is lost.<br><button type="button" id="acctRetry" class="acct-start" style="margin-top:12px">Retry connection</button></div>';
+   $('acctSelectAll').disabled=true;$('acctSelectNone').disabled=true;$('acctStart').disabled=true;
+   $('acctStatus').textContent='Not connected yet — open MonkeyBot Desktop on this PC, then tap Retry. You can still open the deck.';
    $('acctStatus').classList.add('error');
   }finally{booting=false}
  }
