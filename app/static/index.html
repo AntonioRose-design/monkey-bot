@@ -1817,7 +1817,6 @@ async function refreshFleet(){
  byId('fleetTotal').textContent=instances.filter(function(item){return item.named_ldplayer9}).length;
  byId('fleetRunning').textContent=instances.filter(isRunning).length;
  const botsLabel=botsOnLabel();const botsEl=byId('fleetBots');botsEl.textContent=botsLabel;botsEl.title='Bot on: '+botsLabel;botsEl.style.fontSize=botsLabel.length>18?'13px':'';
- byId('routineCount').textContent='50 MATRIX PROFILES · 51 RUNNABLE';
 }
 function formatDuration(seconds){
  if(seconds===null||seconds===undefined||!Number.isFinite(Number(seconds)))return '—';
