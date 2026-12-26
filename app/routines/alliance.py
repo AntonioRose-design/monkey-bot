@@ -50,7 +50,7 @@ def _donate_tech(machine, options):
             f"evidence; observed {_observed(text, regions)}). "
             "Donation was not attempted.")
     if alliance_tech_donate_region(regions) is None and not alliance_tech_already_done(text, regions):
-        tap_label(machine, ("Recommended",), min_conf=45)
+        tap_label(machine, ("Recommended", "HOT"), min_conf=45)
         machine.wait_until(
             lambda t, r: alliance_tech_screen_proof(t, r)["proven"],
             timeout=3.0, description="Alliance Tech Recommended tab",
@@ -58,7 +58,7 @@ def _donate_tech(machine, options):
         text, regions = frame_text(machine)
         if not alliance_tech_screen_proof(text, regions)["proven"]:
             raise RuntimeError(
-                "[alliance_tech_destination_unverified] Recommended tab "
+                "[alliance_tech_destination_unverified] Recommended/HOT tap "
                 "left the proven Alliance Tech screen (expected Alliance "
                 f"Tech screen; observed {_observed(text, regions)}).")
     donations = 0
