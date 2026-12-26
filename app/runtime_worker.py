@@ -32,7 +32,7 @@ from .emulator_scanner import (
     find_adb_for_console, find_monkeybot_adb,
     resolve_ldplayer_adb_serial, resolve_tcp_adb_serial,
 )
-from .automation import CATALOG, safe_execution_rules, routine_order_for_profile, lookup_verified_quiz_entry, normalize_quiz_text, train_ants_barracks
+from .automation import CATALOG, canonical_routine_key, safe_execution_rules, routine_order_for_profile, lookup_verified_quiz_entry, normalize_quiz_text, train_ants_barracks
 from .auto_explorer import (
     ALLIANCE_COIN_ITEM_CATALOG,
     ALLIANCE_HUB_TARGETS,
@@ -81,6 +81,7 @@ from .auto_explorer import (
     safe_ocr_region,
     _same_row_candidates,
 )
+from .auto_explorer import daily_quest_gold_claim_regions
 log=logging.getLogger("monkey_bot.runtime_worker")
 def parse(value):
     if not value:return None
@@ -220,8 +221,11 @@ def _enqueue_one_profile(db,profile,current,ts,fresh_after):
     if profile["routine_key"]=="switch_characters":return None
     last=parse(profile["last_run_at"])
     if last and current<last+timedelta(hours=int(profile["cooldown_hours"])):return None
-    active=db.execute("SELECT id FROM automation_tasks WHERE nest_id=? AND routine_key=? AND status IN ('queued','claimed','running') LIMIT 1",
-        (profile["nest_id"],profile["routine_key"])).fetchone()
+    # A pre-migration legacy Daily Quest selection queues as the single
+    # consolidated routine, never as a second duplicate task.
+    routine_key=canonical_routine_key(profile["routine_key"])
+    active=db.execute("SELECT id FROM automation_tasks WHERE nest_id=? AND routine_key IN (?,?) AND status IN ('queued','claimed','running') LIMIT 1",
+        (profile["nest_id"],routine_key,profile["routine_key"])).fetchone()
     if active:return None
     if str(profile["nest_id"]).startswith("character:"):
         character_id=str(profile["nest_id"])[len("character:"):]
@@ -252,8 +256,8 @@ def _enqueue_one_profile(db,profile,current,ts,fresh_after):
     if not instance:return None
     db.execute("""INSERT INTO automation_tasks(id,nest_id,routine_key,instance_id,status,payload_json,attempt_count,max_attempts,created_at,updated_at,available_at)
         VALUES(?,?,?,?, 'queued',?,0,5,?,?,?)""",
-        (str(uuid4()),profile["nest_id"],profile["routine_key"],instance["id"],json.dumps({"source":"routine_scheduler"}),ts,ts,ts))
-    return (instance["id"],profile["routine_key"])
+        (str(uuid4()),profile["nest_id"],routine_key,instance["id"],json.dumps({"source":"routine_scheduler"}),ts,ts,ts))
+    return (instance["id"],routine_key)
 
 def enqueue_due_tasks(current=None):
     current=(current or datetime.now(timezone.utc)).astimezone(timezone.utc); ts=current.isoformat(); count=0
@@ -5020,6 +5024,73 @@ class DirectADBExecutor:
                         f"{self._daily_quest_observed(inspection)}).")
         return inspection
 
+    def _claim_daily_quest_gold_claims(
+        self,
+        instance_id: str,
+        adb_path: str,
+        adb_serial: str,
+        inspection: dict,
+        taps: list[dict],
+        claimed_points: set,
+        stop_event: threading.Event | None = None,
+        max_claims: int = 12,
+    ) -> tuple[dict, int]:
+        """Claim gold/active "Claim" buttons on the Daily Quest page.
+
+        This is the former duplicate card's whole job, now part of the
+        single Daily Quest routine.  Only an exact Claim control that
+        reads gold/active is tapped (grey/locked claims and the point
+        milestone chests are excluded here; chests are claimed by
+        _claim_daily_milestones only when unlocked).  Each point is
+        tapped at most once per run.
+        """
+        from .template_matcher import button_is_gold_active
+        routine_label = CATALOG["daily_quest"][0]
+        claimed = 0
+        for _ in range(max_claims):
+            if stop_event is not None and stop_event.is_set():
+                raise RuntimeError("Daily Quest execution stopped by operator.")
+            if has_diamond_purchase_prompt(str(inspection.get("text") or "")):
+                break
+            image = inspection["image"]
+            region = None
+            for candidate in daily_quest_gold_claim_regions(
+                    image.width, image.height,
+                    inspection.get("regions", [])):
+                point = (round((int(candidate.get("left", 0))
+                                + int(candidate.get("width", 0)) / 2) / 12),
+                         round((int(candidate.get("top", 0))
+                                + int(candidate.get("height", 0)) / 2) / 12))
+                if point in claimed_points:
+                    continue
+                box = (int(candidate.get("left", 0)),
+                       int(candidate.get("top", 0)),
+                       int(candidate.get("left", 0))
+                       + int(candidate.get("width", 0)),
+                       int(candidate.get("top", 0))
+                       + int(candidate.get("height", 0)))
+                if button_is_gold_active(image, box):
+                    region = candidate
+                    claimed_points.add(point)
+                    break
+            if region is None:
+                break
+            inspection = self._tap_verified_region(
+                instance_id, routine_label, adb_path, adb_serial,
+                inspection, region, taps, stop_event,
+                expected_screen_state="daily_quest",
+                require_transition=False,
+            )
+            claimed += 1
+            record_execution_log(
+                instance_id, routine_label, "SUCCESS",
+                "Claimed a gold Daily Quest Claim button.")
+            if not self._daily_quest_page_visible(inspection):
+                inspection = self._ensure_daily_quest_page(
+                    instance_id, adb_path, adb_serial, inspection,
+                    taps, stop_event)
+        return inspection, claimed
+
     def _claim_free_token_shop_items(
         self,
         instance_id: str,
@@ -5280,6 +5351,8 @@ class DirectADBExecutor:
         go_destinations: list[dict] = []
         skipped: list[str] = []
         claimed_milestones: list[int] = []
+        gold_claims = 0
+        gold_claim_points: set = set()
         shop_items_claimed = 0
         alliance_tech_donations = 0
         alliance_tech_already_done = False
@@ -5314,6 +5387,13 @@ class DirectADBExecutor:
                     instance_id, adb_path, adb_serial, inspection,
                     taps, claimed_milestones, stop_event,
                 )
+                last_page_proof = self._daily_quest_page_proof(inspection)
+            if options.get("claim_gold_only", True) is True:
+                inspection, _gold = self._claim_daily_quest_gold_claims(
+                    instance_id, adb_path, adb_serial, inspection,
+                    taps, gold_claim_points, stop_event,
+                )
+                gold_claims += _gold
                 last_page_proof = self._daily_quest_page_proof(inspection)
             found_on_page = False
             for quest_task in list(pending):
@@ -5433,16 +5513,26 @@ class DirectADBExecutor:
                         taps, claimed_milestones, stop_event,
                     )
                     last_page_proof = self._daily_quest_page_proof(inspection)
+                if options.get("claim_gold_only", True) is True:
+                    inspection, _gold = self._claim_daily_quest_gold_claims(
+                        instance_id, adb_path, adb_serial, inspection,
+                        taps, gold_claim_points, stop_event,
+                    )
+                    gold_claims += _gold
+                    last_page_proof = self._daily_quest_page_proof(inspection)
                 break
             if found_on_page:
                 # Process all visible targets before scrolling, preserving the
                 # current Daily Quest list position.
                 continue
-            inspection = self._claim_daily_milestones(
-                instance_id, adb_path, adb_serial, inspection,
-                taps, claimed_milestones, stop_event,
-            )
-            last_page_proof = self._daily_quest_page_proof(inspection)
+            # Locked option gates every milestone pass, including this
+            # pre-scroll one (the in-loop passes already check it).
+            if options.get("claim_milestone_chests", True) is True:
+                inspection = self._claim_daily_milestones(
+                    instance_id, adb_path, adb_serial, inspection,
+                    taps, claimed_milestones, stop_event,
+                )
+                last_page_proof = self._daily_quest_page_proof(inspection)
             # Slow <=2-row step: the generic ~4-row/450ms swipe both
             # skipped rows and, fast, did not scroll this list at all
             # (manual capture 2026-12-25).
@@ -5470,6 +5560,7 @@ class DirectADBExecutor:
         outcome_evidence = (
             [f"visited:{key}" for key in visited]
             + [f"milestone:{points}" for points in claimed_milestones]
+            + ([f"gold_claims:{gold_claims}"] if gold_claims else [])
             + ([f"shop_items:{shop_items_claimed}"] if shop_items_claimed else [])
             + ([f"alliance_tech_donations:{alliance_tech_donations}"]
                if alliance_tech_donations else [])
@@ -5505,6 +5596,7 @@ class DirectADBExecutor:
             instance_id, routine_label, "SUCCESS",
             f"Daily Quest pass finished: {len(visited)} Go target(s), "
             f"{len(claimed_milestones)} milestone chest(s), "
+            f"{gold_claims} gold Claim button(s), "
             f"{shop_items_claimed} free/token shop item(s), "
             f"{len(skipped)} enabled task(s) not visible or not safely actionable."
             + (" Already done; completed page verified."
@@ -5529,6 +5621,7 @@ class DirectADBExecutor:
             "skipped_tasks": skipped,
             "seen_tasks": sorted(seen_tasks),
             "milestones_claimed": claimed_milestones,
+            "gold_claims": gold_claims,
             "shop_items_claimed": shop_items_claimed,
             "alliance_tech_donations": alliance_tech_donations,
             "alliance_tech_already_done": alliance_tech_already_done,
@@ -10208,7 +10301,11 @@ class DirectADBExecutor:
                            rules: dict | None = None,
                            adb_target: tuple[str, str] | None = None) -> dict:
         instance_id = str(instance["id"])
-        routine_key = str(task["routine_key"])
+        # A task queued under the retired duplicate Daily Quest key runs
+        # as the single consolidated Daily Quest routine.
+        routine_key = canonical_routine_key(task["routine_key"])
+        if routine_key != task["routine_key"]:
+            task = {**task, "routine_key": routine_key}
         policy_rules = safe_execution_rules(rules or {})
         self._reset_popup_budget(instance_id)
         scope_id = str(task.get("nest_id") or f"instance:{instance_id}")
@@ -10221,13 +10318,13 @@ class DirectADBExecutor:
         adb_path, adb_serial = adb_target or _resolve_direct_adb_target(instance)
         record_execution_log(instance_id, CATALOG[routine_key][0], "INFO",
             f"Direct local ADB execution started on confirmed serial {adb_serial}.")
-        if routine_key in {"mail", "alliance_support", "daily_quests", "auto_shield_defense"}:
+        if routine_key in {"mail", "alliance_support", "auto_shield_defense"}:
             machine = self._routine_machines.get(instance_id)
             if machine is None:
                 raise RuntimeError("Flyer routine requires its deterministic BaseRoutineStateMachine.")
-            from .routines import mail, alliance, daily_quests, auto_shield
+            from .routines import mail, alliance, auto_shield
             module = {"mail": mail, "alliance_support": alliance,
-                      "daily_quests": daily_quests, "auto_shield_defense": auto_shield}[routine_key]
+                      "auto_shield_defense": auto_shield}[routine_key]
             result = module.run(machine, options)
             record_execution_log(instance_id, CATALOG[routine_key][0], "SUCCESS",
                 f"Completed verified flyer routine; returned_to_nest={result.get('returned_to_nest', False)}.")

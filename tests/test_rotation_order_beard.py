@@ -147,13 +147,13 @@ class RotationOrderTests(unittest.TestCase):
         # both selected routines succeed; same routines repeat per
         # character; switch_characters itself is never queued as a task.
         self.assertEqual(self.events, [
-            ("routine", "Bravo", "daily_quests"),
+            ("routine", "Bravo", "daily_quest"),
             ("routine", "Bravo", "mail"),
             ("switch", "S514 State", "Charlie"),
-            ("routine", "Charlie", "daily_quests"),
+            ("routine", "Charlie", "daily_quest"),
             ("routine", "Charlie", "mail"),
             ("switch", "S374 State", "Alpha"),
-            ("routine", "Alpha", "daily_quests"),
+            ("routine", "Alpha", "daily_quest"),
             ("routine", "Alpha", "mail"),
         ])
         logs = [str(call.args[3]) for call in self.record.call_args_list]
@@ -276,7 +276,7 @@ class RotationOrderTests(unittest.TestCase):
         with connect() as db:
             keys = [row["routine_key"] for row in db.execute(
                 "SELECT routine_key FROM automation_tasks ORDER BY routine_key")]
-        self.assertEqual(keys, ["daily_quests", "mail"])
+        self.assertEqual(keys, ["daily_quest", "mail"])
 
 
 class ScanNeverSwitchesTests(unittest.TestCase):

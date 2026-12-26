@@ -26,7 +26,7 @@ from pydantic import BaseModel, Field
 from sqlite3 import IntegrityError
 from .database import connect, database_path, initialize_database
 from .maintenance import reconcile_stale_instances
-from .automation import router as automation_router, CATALOG, routine_order_for_profile
+from .automation import router as automation_router, CATALOG, canonical_routine_key, routine_order_for_profile
 from .emulator_scanner import (
     WINDOWS_ONLY, LINUX_HOST, scan_host_emulators, scan_host_emulators_with_status, connect_adb_device,
     launch_emulator_instance, launch_ant_legion_for_emulator,
@@ -456,6 +456,7 @@ class RoutineRecordingTap(BaseModel):
 @app.get("/api/routines/{routine_id}/recording")
 def get_routine_recording(routine_id: str):
     from .visual_routine_recorder import get_recording
+    routine_id = canonical_routine_key(routine_id)
     if routine_id not in CATALOG:
         raise HTTPException(404, "Unknown routine slot.")
     return {"routine_id": routine_id, "recording": get_recording(routine_id)}
@@ -464,6 +465,7 @@ def get_routine_recording(routine_id: str):
 @app.post("/api/routines/{routine_id}/recording")
 def record_routine_tap(routine_id: str, payload: RoutineRecordingTap):
     """Capture a user-directed preview tap as a before/after verified visual step."""
+    routine_id = canonical_routine_key(routine_id)
     if routine_id not in CATALOG:
         raise HTTPException(404, "Unknown routine slot.")
     if any(item is None for item in (_capture_instance, _screen_from_bytes, _ocr_scan)):
@@ -513,6 +515,7 @@ def record_routine_tap(routine_id: str, payload: RoutineRecordingTap):
 @app.delete("/api/routines/{routine_id}/recording")
 def remove_routine_recording(routine_id: str):
     from .visual_routine_recorder import delete_recording
+    routine_id = canonical_routine_key(routine_id)
     if routine_id not in CATALOG:
         raise HTTPException(404, "Unknown routine slot.")
     return {"ok": delete_recording(routine_id), "routine_id": routine_id}

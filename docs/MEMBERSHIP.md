@@ -30,9 +30,10 @@ is about $25/mo.
 
 ## Reality check (2026-12-20)
 
-- **Routines:** 50 in the catalog (`app/automation.py` `CATALOG`, incl.
-  Switch Characters) plus the on-demand Deep Tally Scan = **51 runnable
-  routines**. "50+" is now literally true as a count, not as a
+- **Routines:** 49 in the catalog (`app/automation.py` `CATALOG`, incl.
+  Switch Characters; the duplicate Daily Quest card was consolidated
+  into one Daily Quest routine 2026-12-25) plus the on-demand Deep
+  Tally Scan = **50 runnable routines**. A count, not a
   proven-routines claim.
 - **Reliability:** only Scan Characters and Daily Login carry a Dev
   Verified badge, both **provisional** (declared, not measured). Measured
@@ -61,7 +62,8 @@ is about $25/mo.
 2. **39 of 49 routines were unmapped** in `ROUTINE_ENTITLEMENTS`, so the
    entitlement check silently allowed them for everyone. Fixed: every
    catalog routine plus Deep Tally is mapped in `ROUTINE_TIERS`
-   (Basic 28 / Elite 45 cumulative / VIP 51), pinned by a test against
+   (Basic 27 / Elite 44 cumulative / VIP 50 after the Daily Quest
+   consolidation), pinned by a test against
    the catalog source. In enforced mode an unmapped routine fails closed.
 3. **Shield was paywalled to Elite.** An expired or missing license could
    block `shield` / `auto_shield_defense` — a nest under attack with a
@@ -114,9 +116,9 @@ is about $25/mo.
     (`membership_interest` table) and the UI says so — there is no server
     to send it to, so it cannot guarantee a founding slot until Antonio
     collects interest through a real channel (e.g. Discord) as well.
-11. **Routine-count discrepancy (flagged, not hidden).** Switch
-    Characters (2026-12-25) took the catalog to 50 + Deep Tally = 51
-    runnable, so VIP "50+" is now literally true as a count. It is not
+11. **Routine-count discrepancy (flagged, not hidden).** The catalog
+    is 49 + Deep Tally = 50 runnable after consolidating the duplicate
+    Daily Quest card into one routine (2026-12-25). It is not
     a proven-routines claim: only 2 routines carry a provisional Dev
     Verified badge and none is measured-verified yet, so "premium"
     still has to be earned before checkout opens.
