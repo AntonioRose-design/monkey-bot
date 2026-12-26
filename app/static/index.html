@@ -295,7 +295,7 @@ main{padding:13px 13px 110px;width:100%;max-width:none;margin:0 auto;min-height:
 #loginGate input{width:100%;margin:8px 0}
 #loginGate button{width:100%;margin-top:7px}
 .empty{padding:17px 12px;color:var(--muted);font-size:10px;text-align:center;border:1px dashed #384252;border-radius:8px}
-html body .hidden{display:none}
+html body .hidden.hidden{display:none}
 @media(max-width:1330px){.deck{grid-template-columns:minmax(245px,285px) minmax(430px,1fr)}.column.right{grid-column:1/-1;grid-template-columns:1fr 1fr}.column.right .panel:first-child{grid-row:span 2}}
 @media(max-width:900px){.deck{grid-template-columns:1fr}.column.right{grid-column:auto;grid-template-columns:1fr 1fr}.fleet-list,.routine-list{max-height:none}}
 @media(max-width:600px){main{padding:7px}.topbar{padding:0 10px}.brand p{display:none}.top-actions .status-pill{display:none}.column.right{grid-template-columns:1fr}.rules-grid{grid-template-columns:1fr}.fleet-list{max-height:360px}}
@@ -541,9 +541,9 @@ html body.universe-embed{padding-top:0}
 
 /* Simple Mode + onboarding (product front door) */
 #simpleModePanel{display:none;margin:0 0 14px}
-body.simple-mode #simpleModePanel{display:block}
-html body.simple-mode #buildHash,body.simple-mode #createLinuxShortcut,body.simple-mode #monkeyEmulatorDrawer,body.simple-mode #fleetCommandDrawer,body.simple-mode #farmLedgerDrawer,body.simple-mode .adb-connect-card,body.simple-mode .event-intelligence-card,body.simple-mode .intent-command-bar,body.simple-mode .intent-plan-preview,body.simple-mode .matrix-order-tools,body.simple-mode .routine-options,body.simple-mode .cooldown,body.simple-mode .drag-handle,body.simple-mode [data-record-routine],body.simple-mode [data-order-top],body.simple-mode [data-order-up],body.simple-mode [data-order-down],body.simple-mode .column.right>article:not(:first-child),body.simple-mode #visualRecorderControls,body.simple-mode .brain-meta-card,body.simple-mode .harvest-row,body.simple-mode .explore-status,body.simple-mode #cloneSettingsSelected{display:none}
-body.simple-mode .routine-card{padding:10px 12px}
+html body.simple-mode #simpleModePanel{display:block}
+html body.simple-mode #buildHash,html body.simple-mode #createLinuxShortcut,html body.simple-mode #monkeyEmulatorDrawer,html body.simple-mode #fleetCommandDrawer,html body.simple-mode #farmLedgerDrawer,html body.simple-mode .adb-connect-card,html body.simple-mode .event-intelligence-card,html body.simple-mode .intent-command-bar,html body.simple-mode .intent-plan-preview,html body.simple-mode .matrix-order-tools,html body.simple-mode .routine-options,html body.simple-mode .cooldown,html body.simple-mode .drag-handle,html body.simple-mode [data-record-routine],html body.simple-mode [data-order-top],html body.simple-mode [data-order-up],html body.simple-mode [data-order-down],html body.simple-mode .column.right>article:not(:first-child),html body.simple-mode #visualRecorderControls,html body.simple-mode .brain-meta-card,html body.simple-mode .harvest-row,html body.simple-mode .explore-status,html body.simple-mode #cloneSettingsSelected{display:none}
+html body.simple-mode .routine-card{padding:10px 12px}
 html body.simple-mode .rotation-controls,html body.simple-mode #queueSelected{display:none}
 .simple-hero{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
 .simple-hero h2{margin:2px 0;font-size:22px}
