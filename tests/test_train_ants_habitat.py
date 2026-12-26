@@ -117,7 +117,7 @@ class HabitatPanelFlowTests(unittest.TestCase):
         self.assertEqual(tier, "T1")
 
     def test_building_queue_is_never_a_tap_target(self):
-        # Antonio 2026-12-25: Train Ants clicked the building queue, then
+        # Beard 2026-12-25: Train Ants clicked the building queue, then
         # the application closed. Queue indicators must be refused by the
         # central tap filter; exact green "Train" and drawer "Build" pass.
         from app.destination_proof import filter_tap_targets

@@ -47,9 +47,12 @@ CONTRACTS: dict[str, dict[str, Any]] = {
                              "gift claimed", "already helped", "already donated",
                              "nothing to claim", "all claimed", "all helped",
                              "help complete", "help all", "no help requests",
+                             "successfully provided help",
+                             "no pending help requests",
                              "alliance gift claimed"],
                  "already_done": ["already helped", "already donated",
                                   "nothing to claim", "all claimed", "all helped",
+                                  "no pending help requests",
                                   "help complete"]},
     "alliance_tasks": {"scene": "alliance"},
     "alliance_hub": {"scene": "alliance"},
@@ -97,7 +100,7 @@ _FORBIDDEN_TARGET_RE = re.compile(
     r"\b(train now|heal now|instant|speed up now|buy now|top up)\b")
 # Exact queue-indicator labels are never tap targets: the left-rail
 # building/construction queue opens the queue panel, not a drawer, and
-# Train Ants tapping it closed the game on recovery (Antonio, 2026-12-25).
+# Train Ants tapping it closed the game on recovery (Beard, 2026-12-25).
 # Exact "Train" (green timer) and "Build" (drawer) stay allowed.
 _FORBIDDEN_EXACT_TARGETS = frozenset({
     "queue", "building queue", "construction queue", "build queue",
@@ -167,7 +170,8 @@ def prove_exit(observation: dict[str, Any] | None, *, run_id: Any = None) -> dic
     labels = _labels(observation)
     drawer = _has_phrase(labels, list(_DRAWER_ANCHORS))
     blocked = verdict["scene"] in {"left_drawer_open", "commander_info",
-                                    "modal_dialog", "reconnect_or_loading"} or bool(drawer)
+                                    "modal_dialog", "reconnect_or_loading",
+                                    "alliance_member_log"} or bool(drawer)
     proven = verdict["scene"] == "nest_overview" and not blocked \
         and len(verdict["evidences"]) >= 2
     return {"proven": proven,
