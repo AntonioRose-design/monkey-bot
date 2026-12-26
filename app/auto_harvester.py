@@ -144,7 +144,7 @@ EXACT_UI_LABELS = (
     *EVENT_CENTER_NAMES,
     "Event Center", "Build", "Construct", "Manage Char.", "Manage Char", "Manage Characters",
     "Quiz", "Hostile", "Irrelevant", "Symbiotic",
-    "OK", "Checkbox", "Daily Reward", "Daily Challenge",
+    "OK", "Cancel", "Would you like to exit game?", "Checkbox", "Daily Reward", "Daily Challenge",
     "Claim All", "Claim More", "Deployable", "Deploy", "Battle", "Start Battle",
     "Stage 1", "Stage 2", "Stage 3", "Stage 4", "4x5", "Bug Flipper",
     "Food Tussle", "Cookie", "Cookie Coordinates", "Attempts left", "MELEE",
@@ -752,7 +752,16 @@ class AutoHarvester:
 
     @staticmethod
     def _serial(value: str | int) -> str:
-        return str(value).strip() if isinstance(value, str) else f"127.0.0.1:{int(value)}"
+        from .adb_transport import canonical_adb_serial
+        raw = str(value).strip() if isinstance(value, str) else f"127.0.0.1:{int(value)}"
+        return canonical_adb_serial(raw)
+
+    def _adb_connect(self, adb_path: str, serial: str) -> None:
+        try:
+            run_hidden([adb_path, "connect", serial], capture_output=True,
+                       text=True, timeout=5, check=False)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
 
     def _device_is_running(self, adb_path: str, adb_serial: str | int) -> bool:
         """Check adb devices -l and require this exact serial to be attached as a device."""
@@ -769,8 +778,19 @@ class AutoHarvester:
         for line in (result.stdout or "").splitlines():
             fields = line.strip().split()
             if len(fields) >= 2 and fields[0] == serial:
-                return fields[1] == "device"
-        return False
+                if fields[1] == "device":
+                    return True
+                break
+        # Canonical serial absent/offline: one reconnect, then recheck.
+        self._adb_connect(adb_path, serial)
+        try:
+            result = run_hidden([adb_path, "devices", "-l"], capture_output=True,
+                text=True, encoding="utf-8", errors="replace", timeout=3, check=False)
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        return any(
+            len(f := line.strip().split()) >= 2 and f[0] == serial and f[1] == "device"
+            for line in (result.stdout or "").splitlines())
 
     def _capture_png(self, adb_path: str, adb_serial: str | int) -> bytes:
         """Capture a raw PNG from the selected, already-resolved ADB serial."""
@@ -801,6 +821,15 @@ class AutoHarvester:
         except OSError as exc:
             raise RuntimeError("ADB could not capture this emulator screen.") from exc
         data = result.stdout or b""
+        if result.returncode != 0 or not data.startswith(b"\x89PNG\r\n\x1a\n"):
+            detail0 = (result.stderr or b"").decode("utf-8", errors="replace").lower()
+            if any(m in detail0 for m in ("not found", "offline", "no devices",
+                                          "doesn't match", "does not match")):
+                self._adb_connect(adb_path, serial)
+                result = run_hidden(
+                    [adb_path, "-s", serial, "exec-out", "screencap", "-p"],
+                    capture_output=True, timeout=15, check=False)
+                data = result.stdout or b""
         if result.returncode != 0 or not data.startswith(b"\x89PNG\r\n\x1a\n"):
             detail = (result.stderr or b"").decode("utf-8", errors="replace").strip()
             raise RuntimeError(detail[:300] or "ADB did not return a valid PNG screen.")
@@ -893,19 +922,29 @@ class AutoHarvester:
                     add_rapid(canonical_button_label(word["text"]) or _fuzzy_label(word),[word])
                 add_rapid(canonical_button_label(" ".join(x["text"] for x in group)),group)
             full_text=" ".join(x["text"] for x in rapid_words)
-            return result(detections,full_text,"available",rapid_words)
+            if detections:
+                return result(detections,full_text,"available",rapid_words)
+            # Words but zero canonical detections (Daily Quest 2026-12-25
+            # OCR-empty/unknown): do NOT early-return; Tesseract below
+            # gets its chance and results merge.
+            rapid_fallback = (detections, full_text, rapid_words)
 
+        rapid_fallback = locals().get("rapid_fallback")
         try:
             import pytesseract
             from pytesseract import Output
         except ImportError:
+            if rapid_fallback:
+                return result(rapid_fallback[0], rapid_fallback[1],
+                              "available", rapid_fallback[2])
             return result([], "", "pytesseract_not_installed")
 
         command = self._tesseract_command()
         if command:
             pytesseract.pytesseract.tesseract_cmd = command
         else:
-            return result([], "", "tesseract_executable_not_found")
+            return (result(rapid_fallback[0], rapid_fallback[1], "available", rapid_fallback[2])
+                    if rapid_fallback else result([], "", "tesseract_executable_not_found"))
 
         try:
             # Ant Legion's stylized labels are small and low-contrast. OCR at 2x
@@ -924,6 +963,9 @@ class AutoHarvester:
                 output_type=Output.DICT,
             )
         except Exception as exc:
+            if rapid_fallback:
+                return result(rapid_fallback[0], rapid_fallback[1],
+                              "available", rapid_fallback[2])
             return result([], "", f"ocr_unavailable: {str(exc)[:180]}")
 
         words: list[dict[str, Any]] = []
@@ -988,6 +1030,13 @@ class AutoHarvester:
             add_detection(canonical_button_label(phrase), group)
 
         full_text = " ".join(item["text"] for item in words)
+        if rapid_fallback:
+            seen_keys = {(d["label"], d["left"], d["top"]) for d in detections}
+            for d in rapid_fallback[0]:
+                if (d["label"], d["left"], d["top"]) not in seen_keys:
+                    detections.append(d)
+            full_text = (full_text + " " + rapid_fallback[1]).strip()
+            words = words + list(rapid_fallback[2])
         return result(detections, full_text, "available", words)
 
     def _ocr_regions(self, image: Image.Image) -> tuple[list[dict[str, Any]], str]:
@@ -1024,7 +1073,15 @@ class AutoHarvester:
                 ocr_status = "frame_hash_cache"
             else:
                 regions, full_text, ocr_status, raw_regions = self._ocr_scan(image, include_words=True)
-                if cache_key:
+                if not regions:
+                    template_regions = self._template_fallback_regions(image)
+                    if template_regions:
+                        regions = template_regions
+                        full_text = " ".join(r["label"] for r in regions)
+                        ocr_status = f"{ocr_status}+template_fallback"
+                # Never cache an empty OCR result: a transient empty frame
+                # must not be served again as scene=unknown.
+                if cache_key and (regions or full_text.strip()):
                     self._perception_cache.put(cache_key, PerceptionResult(
                         scene="unknown", confidence=0.0, text=full_text,
                         fingerprint=fingerprint,
@@ -1101,6 +1158,55 @@ class AutoHarvester:
             cache.invalidate()
         else:
             cache.invalidate_prefix(f"{instance_id}|")
+
+    _TEMPLATE_FALLBACK_LABELS = ("Quests", "More", "Alliance", "Bag",
+                                 "Mail", "Cancel", "Daily Quest", "Queen")
+
+    def _template_fallback_regions(self, image: Image.Image) -> list[dict[str, Any]]:
+        """OCR returned nothing: search harvested button templates in-frame.
+
+        Strong match only (>=0.85); geometry comes from the match, never
+        a blind coordinate. No cv2 / no templates -> no regions.
+        """
+        try:
+            import cv2
+            import numpy as np
+        except Exception:
+            return []
+        try:
+            gray = cv2.cvtColor(np.asarray(image.convert("RGB")), cv2.COLOR_RGB2GRAY)
+        except Exception:
+            return []
+        found: list[dict[str, Any]] = []
+        for label in self._TEMPLATE_FALLBACK_LABELS:
+            slug = re.sub(r"[^a-z0-9]+", "_", label.casefold()).strip("_")
+            best = None
+            for path in self._template_paths(slug)[-10:]:
+                try:
+                    template = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+                except Exception:
+                    continue
+                if template is None:
+                    continue
+                for scale in (0.8, 0.9, 1.0, 1.1, 1.25):
+                    tw = max(8, round(template.shape[1] * scale))
+                    th = max(8, round(template.shape[0] * scale))
+                    if tw >= gray.shape[1] or th >= gray.shape[0]:
+                        continue
+                    resized = cv2.resize(template, (tw, th),
+                                         interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_CUBIC)
+                    scores = cv2.matchTemplate(gray, resized, cv2.TM_CCOEFF_NORMED)
+                    _, score, _, loc = cv2.minMaxLoc(scores)
+                    if score >= 0.85 and (best is None or score > best[0]):
+                        best = (float(score), int(loc[0]), int(loc[1]), tw, th)
+            if best:
+                score, left, top, tw, th = best
+                found.append({"label": label, "left": left, "top": top,
+                              "width": tw, "height": th,
+                              "confidence": round(score * 100, 1),
+                              "template_score": round(score, 4),
+                              "source": "template_fallback"})
+        return found
 
     def _template_paths(self, label_slug: str) -> list[Path]:
         """Template files for a label, listing cached by directory mtime.
