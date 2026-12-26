@@ -6,6 +6,7 @@ from pathlib import Path
 from engine import ant_legion_runtime as runtime
 from engine import bootstrap
 from engine import unattended_install
+from engine.qemu_launch import cpu_args
 
 
 def _host_system() -> str:
@@ -83,7 +84,7 @@ def _qemu_acceleration_probe(qemu):
         port = unattended_install._qmp_port()
         command = [
             qemu, "-nodefaults", "-no-user-config", "-machine", "q35",
-            "-accel", accel, "-m", "64", "-S", "-display", "none",
+            "-accel", accel, *cpu_args(), "-m", "64", "-S", "-display", "none",
             "-serial", "none", "-monitor", "none",
             "-qmp", f"tcp:127.0.0.1:{port},server=on,wait=off",
         ]
