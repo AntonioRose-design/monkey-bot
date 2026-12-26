@@ -4752,9 +4752,13 @@ class DirectADBExecutor:
                         "No purchase control was tapped; retry later."
                     ) from exc
                 continue
+            # NEVER Android Back at nest HUD / unknown scene: Back there
+            # raises "Would you like to exit the game?" (Beard of Oz
+            # 2026-12-25; HUD "First Top-up" launcher copy tripped the
+            # diamond-prompt detector on an unknown-scene HUD frame).
+            # Back is allowed only from a proven drawer or quest page.
             if scene == "left_drawer_open" or (
-                    scene in {"nest_overview", "unknown", "quest_menu",
-                              "daily_quest"}
+                    scene in {"quest_menu", "daily_quest"}
                     and has_diamond_purchase_prompt(
                         str(inspection.get("text") or ""))):
                 # Spend surface on an entry scene.  A legitimate Go
@@ -4815,6 +4819,26 @@ class DirectADBExecutor:
                         f"evidences={proof['evidences']}).")
                 return inspection
             quest_region = self._best_region(inspection, ("Quests", "Quest"))
+            if quest_region is None and not str(
+                    inspection.get("text") or "").strip():
+                # Empty OCR on a live HUD frame (2026-12-25 failure
+                # screenshot: Quests label plainly visible, OCR text
+                # empty, scene unknown).  Invalidate the perception
+                # cache and recapture fresh; never tap blind, never Back.
+                for _retry in range(2):
+                    self._invalidate_perception(instance_id)
+                    inspection = self._capture_inspection(
+                        instance_id, adb_path, adb_serial)
+                    inspection = self._clear_daily_quest_blocker(
+                        instance_id, adb_path, adb_serial, inspection,
+                        taps, stop_event)
+                    if self._daily_quest_page_visible(inspection):
+                        return inspection
+                    quest_region = self._best_region(
+                        inspection, ("Quests", "Quest"))
+                    if quest_region is not None or str(
+                            inspection.get("text") or "").strip():
+                        break
             if quest_region is None:
                 raise RuntimeError(
                     "[daily_quest_entry_not_found] Quests HUD control was "

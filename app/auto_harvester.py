@@ -1007,7 +1007,10 @@ class AutoHarvester:
                 ocr_status = "frame_hash_cache"
             else:
                 regions, full_text, ocr_status, raw_regions = self._ocr_scan(image, include_words=True)
-                if cache_key:
+                # Never cache an empty OCR result: a transient engine
+                # miss on a static HUD frame would otherwise poison every
+                # later capture of that frame with empty text/regions.
+                if cache_key and (full_text.strip() or regions):
                     self._perception_cache.put(cache_key, PerceptionResult(
                         scene="unknown", confidence=0.0, text=full_text,
                         fingerprint=fingerprint,

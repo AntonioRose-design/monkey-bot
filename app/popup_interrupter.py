@@ -83,7 +83,19 @@ _ANNOUNCEMENT_MARKERS = (
 )
 _CONFIRM_MARKERS = (
     "are you sure", "confirm", "do you want to", "proceed?",
+    # Exit-game prompt (Beard of Oz 2026-12-25): Android Back at the nest
+    # HUD raises "Would you like to exit the game?" Cancel/OK.  It is a
+    # confirm dialog: exact Cancel only, OK is forbidden, never Back again.
+    "exit the game", "quit the game", "would you like to exit",
+    "do you want to exit", "leave the game",
 )
+_EXIT_MARKERS = ("exit the game", "quit the game", "would you like to exit",
+                 "do you want to exit", "leave the game")
+# Nest HUD bottom-bar anchors.  Their presence proves a non-modal HUD even
+# when offer copy (First Top-up / 1st Top-up Rebate launcher badges) is on
+# screen; such a frame is never a popup and must never receive Android
+# Back, which raises the exit-game prompt.
+_HUD_ANCHORS = ("quests", "bag", "mail", "alliance", "more")
 _MODAL_SCENES = {"modal_dialog", "monetization_overlay", "reconnect_or_loading",
                  "reward_popup", "popup", "popup_dialog", "modal_open",
                  "system_dialog"}
@@ -203,6 +215,13 @@ def classify_popup(inspection: dict) -> str:
     scene = _scene(inspection)
     text = _text(inspection)
     modal = scene in _MODAL_SCENES
+    if any(m in text for m in _EXIT_MARKERS):
+        return CONFIRM
+    hud_anchors = sum(1 for a in _HUD_ANCHORS
+                      if re.search(rf"\b{a}\b", text))
+    if hud_anchors >= 3 and scene in {"unknown", "nest_overview",
+                                      "nest_hud", "left_drawer_open"}:
+        return NONE
 
     if scene == "system_dialog" or any(m in text for m in _SYSTEM_MARKERS):
         return SYSTEM if (modal or scene == "system_dialog"
@@ -362,7 +381,10 @@ def decide_popup(
             return PopupDecision(popup_class, DISMISS, control,
                                  str(control.get("_popup_label") or "close x"),
                                  "visual top-right close X on offer popup")
-        if allow_back_key and policy.get("back_key_fallback"):
+        # Android Back only on a proven modal scene.  At HUD/unknown it
+        # raises the exit-game prompt (2026-12-25), so park fail-closed.
+        if (allow_back_key and policy.get("back_key_fallback")
+                and _scene(inspection) in _MODAL_SCENES):
             return PopupDecision(popup_class, BACK_KEY, None, "android_back",
                                  "no visual close X; Android Back only")
         return PopupDecision(popup_class, PARK,
@@ -382,7 +404,7 @@ def decide_popup(
                              reason="system dialog is never auto-tapped")
 
     if popup_class == UNKNOWN_MODAL:
-        if allow_back_key:
+        if allow_back_key and _scene(inspection) in _MODAL_SCENES:
             return PopupDecision(popup_class, BACK_KEY, None, "android_back",
                                  "unknown modal; one Android Back attempt")
         return PopupDecision(popup_class, PARK, reason="unknown modal parked")
