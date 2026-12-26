@@ -338,11 +338,16 @@ def _stamp() -> str:
     return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S_%fZ")
 
 
+class _ExplorationStopped(Exception):
+    """Raised inside the explore loop when Beard presses Stop Auto-Explore."""
+
+
 @dataclass
 class _ExplorationWorker:
     instance_id: str
     adb_path: str
     adb_serial: str
+    stop_event: threading.Event = field(default_factory=threading.Event)
     thread: threading.Thread | None = None
     state: str = "starting"
     targets_total: int = len(EXPLORE_TARGETS)
@@ -350,6 +355,9 @@ class _ExplorationWorker:
     targets_skipped: int = 0
     screens_saved: int = 0
     buttons_saved: int = 0
+    frames_captured: int = 0
+    duplicates_skipped: int = 0
+    current_scene: str | None = None
     current_target: str | None = None
     last_error: str | None = None
     started_at: str | None = None
@@ -369,9 +377,13 @@ class _Worker:
     state: str = "starting"
     screens_harvested: int = 0
     buttons_harvested: int = 0
+    frames_captured: int = 0
+    duplicates_skipped: int = 0
+    current_scene: str | None = None
     last_capture_at: str | None = None
     last_fingerprint: str | None = None
     last_seen_fingerprint: str | None = None
+    last_frame_sha256: str | None = None
     last_error: str | None = None
     ocr_status: str = "not_checked"
     adb_serial: str | None = None
@@ -396,6 +408,9 @@ class AutoHarvester:
         self._explorers: dict[str, _ExplorationWorker] = {}
         self._known_screen_hashes: set[str] = set()
         self._known_ocr_label_sets: dict[tuple[str, ...], float] = {}
+        # Every OCR label ever learned. A known layout whose labels are all
+        # already in here teaches nothing new, however often it is recaptured.
+        self._known_ocr_labels: set[str] = set()
         self._screen_buckets_by_file: dict[str, str] = {}
         self._button_keys: set[tuple[str, str]] = set()
         self._library_bytes = 0
@@ -455,6 +470,7 @@ class AutoHarvester:
         with self._lock:
             self._known_screen_hashes.clear()
             self._known_ocr_label_sets.clear()
+            self._known_ocr_labels.clear()
             self._screen_buckets_by_file.clear()
             self._button_keys.clear()
             all_files = list(self.screens_dir.glob("*")) + list(self.buttons_dir.glob("*"))
@@ -702,6 +718,7 @@ class AutoHarvester:
                         previous_epoch if previous_epoch is not None else group["captured_epoch"],
                     )
                 self._screen_buckets_by_file[screen_file] = group["fingerprint"]
+                self._known_ocr_labels.update(group["ocr_label_set"])
                 for button in selected_buttons:
                     normalized = _normalized_button_label(button.get("label", ""))
                     if normalized:
@@ -1158,6 +1175,33 @@ class AutoHarvester:
                 self._template_score_cache[cache_key] = (score, dict(meta))
         return score
 
+    def _frame_owner(self, instance_id: str, source: str):
+        """Worker whose honest counters a frame belongs to, if it is running."""
+        if source == "explore":
+            return self._explorers.get(instance_id)
+        return self._workers.get(instance_id)
+
+    def _note_duplicate_frame(
+        self, instance_id: str, source: str, scene: str | None = None,
+    ) -> None:
+        with self._lock:
+            owner = self._frame_owner(instance_id, source)
+            if owner is not None:
+                owner.frames_captured += 1
+                owner.duplicates_skipped += 1
+                if scene:
+                    owner.current_scene = scene
+
+    @staticmethod
+    def _scene_label(image: Image.Image, regions: list[dict[str, Any]]) -> str | None:
+        try:
+            from .vision_intelligence_v4 import classify_semantic_scene
+
+            scene = str(classify_semantic_scene(image, regions).get("scene") or "")
+            return scene or None
+        except Exception:
+            return None
+
     def _process_frame(
         self,
         instance_id: str,
@@ -1165,7 +1209,17 @@ class AutoHarvester:
         regions_override: list[dict[str, Any]] | None = None,
         ocr_status_override: str | None = None,
         force_ocr: bool = False,
+        source: str = "capture",
     ) -> dict[str, Any] | None:
+        """Save a frame only when it teaches something new.
+
+        ``force_ocr`` means "OCR this frame even if the layout looks known"
+        (a new button label may have appeared on a familiar screen). It must
+        never mean "save the same screen again": a known layout whose OCR
+        labels are all already learned is a duplicate and is skipped, so
+        Auto-Capture cannot flood the library with the same HUD every
+        interval while a routine or Auto-Explore is active.
+        """
         from io import BytesIO
 
         try:
@@ -1177,11 +1231,13 @@ class AutoHarvester:
 
         fingerprint = _fingerprint(image)
         with self._lock:
-            if not force_ocr and any(
+            known_layout = any(
                 _hamming_distance(fingerprint, known) <= SCREEN_DEDUP_HAMMING_DISTANCE
                 for known in self._known_screen_hashes
-            ):
-                return None
+            )
+        if known_layout and not force_ocr and regions_override is None:
+            self._note_duplicate_frame(instance_id, source)
+            return None
 
         if regions_override is None:
             regions, ocr_status = self._ocr_regions(image)
@@ -1194,6 +1250,7 @@ class AutoHarvester:
                 for region in regions
             ) if normalized
         }))
+        scene = self._scene_label(image, regions)
         captured_epoch = time.time()
         with self._lock:
             expired_labels = [
@@ -1203,18 +1260,35 @@ class AutoHarvester:
             ]
             for labels in expired_labels:
                 self._known_ocr_label_sets.pop(labels, None)
-            if not force_ocr and any(
+            known_layout = any(
                 _hamming_distance(fingerprint, known) <= SCREEN_DEDUP_HAMMING_DISTANCE
                 for known in self._known_screen_hashes
-            ):
-                return None
-            previous_epoch = self._known_ocr_label_sets.get(ocr_label_set) if ocr_label_set else None
-            if (
-                previous_epoch is not None
-                and 0 <= captured_epoch - previous_epoch <= SCREEN_DEDUP_OCR_WINDOW_SECONDS
-            ):
+            )
+            # The dedupe that force_ocr used to bypass: same layout and no
+            # OCR label we have not already learned = duplicate, forever,
+            # not just inside the 20-second label-set window.
+            if known_layout and set(ocr_label_set) <= self._known_ocr_labels:
+                duplicate = True
+            else:
+                previous_epoch = (
+                    self._known_ocr_label_sets.get(ocr_label_set)
+                    if ocr_label_set else None
+                )
+                duplicate = bool(
+                    previous_epoch is not None
+                    and 0 <= captured_epoch - previous_epoch
+                    <= SCREEN_DEDUP_OCR_WINDOW_SECONDS
+                )
+            if duplicate:
+                owner = self._frame_owner(instance_id, source)
+                if owner is not None:
+                    owner.frames_captured += 1
+                    owner.duplicates_skipped += 1
+                    if scene:
+                        owner.current_scene = scene
                 return None
             self._known_screen_hashes.add(fingerprint)
+            self._known_ocr_labels.update(ocr_label_set)
             if ocr_label_set:
                 self._known_ocr_label_sets[ocr_label_set] = captured_epoch
 
@@ -1287,6 +1361,7 @@ class AutoHarvester:
             "width": image.width,
             "height": image.height,
             "ocr_status": ocr_status,
+            "scene": scene,
             "button_count": len(button_records),
             "buttons": button_records,
         }
@@ -1295,7 +1370,12 @@ class AutoHarvester:
         with self._lock:
             self._screen_buckets_by_file[screen_name] = fingerprint
             self._library_bytes += safe_file_size(screen_path) + safe_file_size(sidecar) + button_bytes_added
-            worker = self._workers.get(instance_id)
+            owner = self._frame_owner(instance_id, source)
+            if owner is not None:
+                owner.frames_captured += 1
+                if scene:
+                    owner.current_scene = scene
+            worker = self._workers.get(instance_id) if source == "capture" else None
             if worker is not None:
                 worker.last_fingerprint = fingerprint
                 worker.screens_harvested += 1
@@ -1365,6 +1445,20 @@ class AutoHarvester:
                     )
                 try:
                     png = self._capture_png(worker.adb_path, serial)
+                    # Stop pressed while the screencap was in flight: do not
+                    # OCR or save another frame, exit the loop promptly.
+                    if worker.stop_event.is_set():
+                        break
+                    frame_sha = hashlib.sha256(png).hexdigest()
+                    if frame_sha == worker.last_frame_sha256:
+                        # Byte-identical frame: a duplicate, counted, never
+                        # decoded, OCR'd, or stored again.
+                        worker.frames_captured += 1
+                        worker.duplicates_skipped += 1
+                        worker.last_error = None
+                        worker.stop_event.wait(worker.interval_seconds)
+                        continue
+                    worker.last_frame_sha256 = frame_sha
                     from io import BytesIO
                     with Image.open(BytesIO(png)) as opened:
                         opened.load()
@@ -1380,9 +1474,20 @@ class AutoHarvester:
                     except Exception:
                         active_task=False
                     explorer=self._explorers.get(worker.instance_id)
-                    active_explore=bool(explorer and explorer.thread and explorer.thread.is_alive())
+                    active_explore=bool(
+                        explorer and explorer.thread and explorer.thread.is_alive()
+                        and not explorer.stop_event.is_set()
+                    )
                     worker.last_seen_fingerprint=fingerprint
-                    result=self._process_frame(worker.instance_id,png,force_ocr=True) if (shifted or active_task or active_explore) else None
+                    if shifted or active_task or active_explore:
+                        # force_ocr only forces the OCR look for new labels;
+                        # _process_frame still dedupes a known layout with
+                        # no new labels instead of saving the same HUD.
+                        result=self._process_frame(worker.instance_id,png,force_ocr=True)
+                    else:
+                        worker.frames_captured += 1
+                        worker.duplicates_skipped += 1
+                        result=None
                     if result:
                         record_execution_log(
                             worker.instance_id,
@@ -1429,7 +1534,24 @@ class AutoHarvester:
             raise RuntimeError("Resolved LDPlayer ADB serial has no compatible host port.")
         with self._lock:
             existing = self._workers.get(instance_id)
+            stopping_thread = None
             if existing and existing.thread and existing.thread.is_alive():
+                if not existing.stop_event.is_set():
+                    return self.status(instance_id)
+                stopping_thread = existing.thread
+        if stopping_thread is not None:
+            # A previous Stop is still unwinding an in-flight capture/OCR.
+            # Wait for it instead of reporting a dead-looking "active" worker
+            # or running two capture loops on one slot.
+            stopping_thread.join(timeout=5.0)
+            if stopping_thread.is_alive():
+                return self.status(instance_id)
+        with self._lock:
+            existing = self._workers.get(instance_id)
+            if (
+                existing and existing.thread and existing.thread.is_alive()
+                and not existing.stop_event.is_set()
+            ):
                 return self.status(instance_id)
             worker = _Worker(
                 instance_id=instance_id,
@@ -1450,15 +1572,42 @@ class AutoHarvester:
         return self.status(instance_id)
 
     def stop(self, instance_id: str) -> dict[str, Any]:
+        """Stop Auto-Capture promptly and report the honest resulting state.
+
+        The interval wait is interruptible and the loop re-checks the stop
+        event after every screencap, so the only delay is one in-flight
+        capture/OCR. If that outlasts the join, state stays "stopping"
+        (never a fake "stopped" while the thread is still alive).
+        """
         with self._lock:
             worker = self._workers.get(instance_id)
             if worker is None:
                 return {"instance_id": instance_id, "active": False, "state": "stopped"}
             worker.stop_event.set()
+            if worker.thread and worker.thread.is_alive():
+                worker.state = "stopping"
             thread = worker.thread
         if thread and thread is not threading.current_thread():
-            thread.join(timeout=2.0)
+            thread.join(timeout=5.0)
         return self.status(instance_id)
+
+    def stop_exploration(self, instance_id: str) -> dict[str, Any]:
+        """Stop Auto-Explore: no further taps, captures, or targets."""
+        with self._lock:
+            worker = self._explorers.get(instance_id)
+            if worker is None:
+                return {
+                    "instance_id": instance_id, "active": False, "state": "idle",
+                    "targets_total": len(EXPLORE_TARGETS), "targets_visited": 0,
+                    "targets_skipped": 0, "screens_saved": 0, "buttons_saved": 0,
+                }
+            worker.stop_event.set()
+            if worker.thread and worker.thread.is_alive():
+                worker.state = "stopping"
+            thread = worker.thread
+        if thread and thread is not threading.current_thread():
+            thread.join(timeout=5.0)
+        return self.explore_status(instance_id)
 
     def stop_all(self) -> None:
         with self._lock:
@@ -1466,6 +1615,8 @@ class AutoHarvester:
             for worker in workers:
                 worker.stop_event.set()
             explorers = list(self._explorers.values())
+            for explorer in explorers:
+                explorer.stop_event.set()
         for worker in workers:
             if worker.thread and worker.thread is not threading.current_thread():
                 worker.thread.join(timeout=1.0)
@@ -1551,6 +1702,7 @@ class AutoHarvester:
         require_red_dot: bool = False,
         require_transition: bool = True,
     ) -> bool:
+        self._check_explore_stop(worker)
         if is_monetization_blocked(label):
             return False
         if label in BUILDING_EXPLORATION_TARGETS:
@@ -1732,12 +1884,20 @@ class AutoHarvester:
         self._send_adb_input(adb_path, serial, "swipe", str(x1), str(y1), str(x2), str(y2), "450")
         return True
 
+    @staticmethod
+    def _check_explore_stop(worker: _ExplorationWorker) -> None:
+        stop_event = getattr(worker, "stop_event", None)
+        if stop_event is not None and stop_event.is_set():
+            raise _ExplorationStopped()
+
     def _capture_exploration_frame(
         self, worker: _ExplorationWorker,
     ) -> tuple[Image.Image, list[dict[str, Any]], dict[str, Any] | None]:
         from io import BytesIO
 
+        self._check_explore_stop(worker)
         png = self._capture_png(worker.adb_path, worker.adb_serial)
+        self._check_explore_stop(worker)
         try:
             with Image.open(BytesIO(png)) as opened:
                 opened.load()
@@ -1779,7 +1939,7 @@ class AutoHarvester:
                 "Closed SVIP Privilege Card using its OCR-confirmed Close X only.")
         saved = self._process_frame(
             worker.instance_id, png, regions_override=regions,
-            ocr_status_override=ocr_status,
+            ocr_status_override=ocr_status, source="explore",
         )
         # Import lazily: ui_brain uses AutoHarvester's OCR command resolver.
         from .ui_brain import brain, NODE_NAMES
@@ -1804,6 +1964,8 @@ class AutoHarvester:
                 worker.last_node, current_node, worker.last_action, nx, ny, success=True,
             )
         worker.last_node = current_node if current_node in NODE_NAMES else worker.last_node
+        if current_node in NODE_NAMES:
+            worker.current_scene = current_node
         worker.last_action = None
         if saved:
             worker.screens_saved += 1
@@ -1820,6 +1982,7 @@ class AutoHarvester:
         try:
             self._capture_exploration_frame(worker)
             for target in EXPLORE_TARGETS:
+                self._check_explore_stop(worker)
                 worker.current_target = target
                 visited = False
                 attempts = 3 if target in BUILDING_EXPLORATION_TARGETS else 1
@@ -1846,7 +2009,7 @@ class AutoHarvester:
                         visited = self._navigate_exploration_path(worker, target)
                     if visited:
                         worker.targets_visited += 1
-                        time.sleep(.5)
+                        worker.stop_event.wait(.5)
                         self._capture_exploration_frame(worker)
                         worker.last_action = "Back"
                         if not self._return_to_colony(worker):
@@ -1860,7 +2023,7 @@ class AutoHarvester:
                             worker.adb_path, worker.adb_serial, image, regions,
                         ):
                             break
-                        time.sleep(.45)
+                        worker.stop_event.wait(.45)
                 if not visited:
                     worker.targets_skipped += 1
                     record_execution_log(
@@ -1871,6 +2034,15 @@ class AutoHarvester:
             record_execution_log(
                 worker.instance_id, "Auto-Explore Menus & Buildings", "SUCCESS",
                 f"Exploration completed: {worker.targets_visited} target(s) visited, {worker.targets_skipped} safely skipped, {worker.screens_saved} unique screen(s) and {worker.buttons_saved} unique button template(s) saved.",
+            )
+        except _ExplorationStopped:
+            worker.state = "stopped"
+            worker.last_error = None
+            record_execution_log(
+                worker.instance_id, "Auto-Explore Menus & Buildings", "INFO",
+                f"Exploration stopped by Beard: {worker.targets_visited} target(s) visited, "
+                f"{worker.screens_saved} unique screen(s) saved, "
+                f"{worker.duplicates_skipped} duplicate frame(s) skipped. No further taps.",
             )
         except Exception as exc:
             worker.last_error = str(exc)[:300]
@@ -1898,7 +2070,21 @@ class AutoHarvester:
             raise RuntimeError("Launch Ant Legion in the running LDPlayer slot and confirm its ADB device is attached before exploring.")
         with self._lock:
             existing = self._explorers.get(instance_id)
+            stopping_thread = None
             if existing and existing.thread and existing.thread.is_alive():
+                if not existing.stop_event.is_set():
+                    return self.explore_status(instance_id)
+                stopping_thread = existing.thread
+        if stopping_thread is not None:
+            stopping_thread.join(timeout=5.0)
+            if stopping_thread.is_alive():
+                return self.explore_status(instance_id)
+        with self._lock:
+            existing = self._explorers.get(instance_id)
+            if (
+                existing and existing.thread and existing.thread.is_alive()
+                and not existing.stop_event.is_set()
+            ):
                 return self.explore_status(instance_id)
             worker = _ExplorationWorker(
                 instance_id=instance_id, adb_path=adb_path, adb_serial=serial,
@@ -1923,13 +2109,20 @@ class AutoHarvester:
                 }
             return {
                 "instance_id": worker.instance_id,
-                "active": bool(worker.thread and worker.thread.is_alive()),
+                "active": bool(
+                    worker.thread and worker.thread.is_alive()
+                    and not worker.stop_event.is_set()
+                ),
                 "state": worker.state,
                 "targets_total": worker.targets_total,
                 "targets_visited": worker.targets_visited,
                 "targets_skipped": worker.targets_skipped,
                 "screens_saved": worker.screens_saved,
                 "buttons_saved": worker.buttons_saved,
+                "frames_captured": worker.frames_captured,
+                "unique_screens": worker.screens_saved,
+                "duplicates_skipped": worker.duplicates_skipped,
+                "current_scene": worker.current_scene,
                 "current_target": worker.current_target,
                 "last_error": worker.last_error,
                 "started_at": worker.started_at,
@@ -1951,6 +2144,10 @@ class AutoHarvester:
                     "adb_serial": worker.adb_serial,
                     "screens_harvested": worker.screens_harvested,
                     "buttons_harvested": worker.buttons_harvested,
+                    "frames_captured": worker.frames_captured,
+                    "unique_screens": worker.screens_harvested,
+                    "duplicates_skipped": worker.duplicates_skipped,
+                    "current_scene": worker.current_scene,
                     "last_capture_at": worker.last_capture_at,
                     "last_error": worker.last_error,
                     "ocr_status": worker.ocr_status,
@@ -1964,6 +2161,10 @@ class AutoHarvester:
                 "state": "stopped",
                 "screens_harvested": 0,
                 "buttons_harvested": 0,
+                "frames_captured": 0,
+                "unique_screens": 0,
+                "duplicates_skipped": 0,
+                "current_scene": None,
             }
         return {"workers": payload, "active_count": sum(1 for row in payload if row["active"])}
 
