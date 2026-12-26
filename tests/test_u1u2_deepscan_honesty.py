@@ -2,7 +2,7 @@
 
 Universe order 1 MonkeyBot, 2 Monkey MultiPlayer, 3 AccountMaster,
 4 Ant META everywhere; no static Connected pill; catalog-true routine
-count (50 catalog + Deep Tally = 51 runnable, app/licensing.py); every
+count (49 catalog + Deep Tally = 50 runnable, app/licensing.py); every
 button wired; whole-scene images (contain, never cover-crop); one
 Create Instance; SCAN ALL PAGES reserves space instead of overlapping.
 """
@@ -49,8 +49,8 @@ class HonestStatusTests(unittest.TestCase):
         for page in (INDEX,):
             self.assertNotIn("44+ Routines", page)
             self.assertNotIn("45 ROUTINES", page)
-        self.assertIn("51 runnable routines", INDEX)
-        self.assertIn("50 MATRIX PROFILES · 51 RUNNABLE", INDEX)
+        self.assertIn("50 runnable routines", INDEX)
+        self.assertIn("49 MATRIX PROFILES · 50 RUNNABLE", INDEX)
         self.assertNotIn("44 routine profiles", INDEX)
         self.assertNotIn("43 routine profiles", INDEX)
 

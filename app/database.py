@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 from contextlib import contextmanager
@@ -329,6 +330,75 @@ def connect(db_path: str | Path | None = None) -> Iterator[sqlite3.Connection]:
     finally:
         connection.close()
 
+def consolidate_daily_quest_routine(connection) -> None:
+    """Fold the retired gold-claim-only ``daily_quests`` routine into the
+    single ``daily_quest`` routine (Beard, 2026-12-25).
+
+    Idempotent.  A stored selection stays selected (enabled if either
+    card was on), cooldown/last-run are preserved (latest last-run wins
+    so a cooldown is never shortened), queued tasks and routine status
+    rows are re-pointed, and saved routine orders drop the duplicate.
+    """
+    legacy = connection.execute(
+        "SELECT * FROM nest_routine_profiles WHERE routine_key='daily_quests'"
+    ).fetchall()
+    for row in legacy:
+        canon = connection.execute(
+            "SELECT * FROM nest_routine_profiles "
+            "WHERE nest_id=? AND routine_key='daily_quest'",
+            (row['nest_id'],)).fetchone()
+        if canon is None:
+            connection.execute(
+                "UPDATE nest_routine_profiles SET routine_key='daily_quest' "
+                "WHERE nest_id=? AND routine_key='daily_quests'",
+                (row['nest_id'],))
+        else:
+            enabled = int(bool(canon['enabled']) or bool(row['enabled']))
+            cooldown = (row['cooldown_hours'] if row['enabled']
+                        and not canon['enabled'] else canon['cooldown_hours'])
+            last_run, last_status = canon['last_run_at'], canon['last_status']
+            if (row['last_run_at'] or '') > (last_run or ''):
+                last_run, last_status = row['last_run_at'], row['last_status']
+            connection.execute(
+                "UPDATE nest_routine_profiles SET enabled=?, "
+                "cooldown_hours=?, last_run_at=?, last_status=? "
+                "WHERE nest_id=? AND routine_key='daily_quest'",
+                (enabled, cooldown, last_run, last_status, row['nest_id']))
+            connection.execute(
+                "DELETE FROM nest_routine_profiles "
+                "WHERE nest_id=? AND routine_key='daily_quests'",
+                (row['nest_id'],))
+    connection.execute(
+        "UPDATE automation_tasks SET routine_key='daily_quest' "
+        "WHERE routine_key='daily_quests' "
+        "AND status IN ('queued','claimed','running')")
+    connection.execute(
+        "DELETE FROM instance_routine_status WHERE routine_key='daily_quests' "
+        "AND EXISTS (SELECT 1 FROM instance_routine_status s "
+        "WHERE s.instance_id=instance_routine_status.instance_id "
+        "AND s.routine_key='daily_quest')")
+    connection.execute(
+        "UPDATE instance_routine_status SET routine_key='daily_quest' "
+        "WHERE routine_key='daily_quests'")
+    for row in connection.execute(
+            "SELECT nest_id, routine_order_json FROM nest_routine_orders"):
+        try:
+            order = json.loads(row['routine_order_json'] or '[]')
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(order, list) or 'daily_quests' not in order:
+            continue
+        deduped = []
+        for key in order:
+            key = 'daily_quest' if key == 'daily_quests' else key
+            if key not in deduped:
+                deduped.append(key)
+        connection.execute(
+            "UPDATE nest_routine_orders SET routine_order_json=? "
+            "WHERE nest_id=?",
+            (json.dumps(deduped, separators=(',', ':')), row['nest_id']))
+
+
 def initialize_database(db_path: str | Path | None = None) -> None:
     with connect(db_path) as connection:
         connection.executescript(SCHEMA)
@@ -392,6 +462,7 @@ def initialize_database(db_path: str | Path | None = None) -> None:
             payload_json TEXT NOT NULL DEFAULT '{}',
             recorded_at TEXT NOT NULL
         )''')
+        consolidate_daily_quest_routine(connection)
         connection.execute('''CREATE TABLE IF NOT EXISTS android_runtime_reports (
             instance_id TEXT PRIMARY KEY REFERENCES android_instances(id) ON DELETE CASCADE,
             payload_json TEXT NOT NULL DEFAULT '{}',

@@ -80,7 +80,6 @@ def train_ants_barracks(options: dict) -> list[tuple[str, str, str]]:
 CATALOG={
 "mail":("Mail","Daily & Base",{"tabs":["System","Alliance","Reports"],"claim_gold_only":True}),
 "alliance_support":("Alliance Help & Tech","Alliance",{"help_all":True,"recommended_free_donations_only":True,"block_diamond_donations":True}),
-"daily_quests":("Daily Quests","Daily & Base",{"claim_gold_only":True,"claim_milestone_chests":True}),
 "auto_shield_defense":("Auto Shield & Defense","Daily & Base",{"auto_shield":False,"below_minutes":30,"inventory_shields_only":True,"block_diamond_purchases":True}),
 "scan_characters":("Scan Characters","Account & Fleet",{"scan_all_characters":True}),
 "switch_characters":("Switch Characters","Account & Fleet",{"switch_to_next_character":True,"target_game_state":"","target_character_name":"","require_identity_proof":True,"scroll_misclick_guard":True,"never_close_or_relaunch_emulator":True}),
@@ -137,7 +136,7 @@ CATALOG={
     "max_floors_per_trial":25,
 }),
 "in_game_quiz":("In-Game Quiz","Ants & Troops",{"verified_answer_lookup_only":True,"require_human_confirmation":False,"minimum_ocr_confidence":0.80}),
-"daily_quest":("Daily Quest (Go & Milestone Claim)","Daily & Base",{"worship_personal_cp_rank":True,"boost_resource_output":True,"get_supplies":True,"odyssey":True,"challenge_dark_cavern":True,"challenge_adventure":True,"answer_quiz":True,"harvest_peanut":True,"donate_alliance_tech":True,"help_ally":True,"upgrade_gear_gene_cell":True,"mantis_shop_free_token_items":True,"alliance_shop_free_token_items":True,"dark_cavern_shop_free_token_items":True,"claim_milestone_chests":True,"block_diamond_spend":True,"skip_buy_box":True}),
+"daily_quest":("Daily Quest","Daily & Base",{"claim_gold_only":True,"worship_personal_cp_rank":True,"boost_resource_output":True,"get_supplies":True,"odyssey":True,"challenge_dark_cavern":True,"challenge_adventure":True,"answer_quiz":True,"harvest_peanut":True,"donate_alliance_tech":True,"help_ally":True,"upgrade_gear_gene_cell":True,"mantis_shop_free_token_items":True,"alliance_shop_free_token_items":True,"dark_cavern_shop_free_token_items":True,"claim_milestone_chests":True,"block_diamond_spend":True,"skip_buy_box":True}),
 "mechanical_workshop":("Mechanical Workshop","Ants & Troops",{
     "claim_test_facility_idle_rewards":True,
     "use_free_test_facility_speedups":False,
@@ -291,6 +290,19 @@ for _routine_key, _routine_entry in tuple(CATALOG.items()):
             *_routine_entry,
             _routine_key in DECLARED_DEV_VERIFIED,
         )
+
+# Consolidated 2026-12-25 (Beard): there is ONE Daily Quest routine.  The
+# former gold-claim-only "daily_quests" card is gone; its gold Claim
+# buttons and the 30/60/90/120/150 pt milestone chests are claimed by
+# "daily_quest" alongside the Go tasks.  Stored selections, queued tasks
+# and old clients that still name the retired key resolve to the single
+# routine instead of breaking (database migration folds stored rows).
+ROUTINE_ALIASES = {"daily_quests": "daily_quest"}
+
+
+def canonical_routine_key(key):
+    key = str(key or "")
+    return ROUTINE_ALIASES.get(key, key)
 DEFAULT_EXECUTION_RULES={
     "daily_sleep_window":{"enabled":False,"start_time":"23:00","end_time":"07:00"},
     "periodic_rest_break":{"enabled":False,"rest_minutes":15,"every_hours":4},
@@ -430,7 +442,12 @@ def safe_execution_rules(supplied):
     deadlines=merged["routine_deadlines"]
     if not isinstance(deadlines,dict):
         raise HTTPException(422,"routine_deadlines must be an object")
-    for routine,seconds in deadlines.items():
+    for routine,seconds in list(deadlines.items()):
+        if routine in ROUTINE_ALIASES:
+            deadlines.pop(routine)
+            routine = ROUTINE_ALIASES[routine]
+            deadlines.setdefault(routine, seconds)
+            seconds = deadlines[routine]
         if routine!="default" and routine not in CATALOG and routine!="deep_tally_scan":
             raise HTTPException(422,"routine_deadlines contains an unsupported routine: "+str(routine))
         if isinstance(seconds,bool) or not isinstance(seconds,(int,float)) or not 10<=float(seconds)<=7200:
@@ -540,6 +557,7 @@ def find_nest(db,nest_id):
     raise HTTPException(404,"Nest profile was not found. Refresh the character roster or mirror the AccountMaster nest first.")
 
 def safe_options(key,supplied):
+    key=canonical_routine_key(key)
     supplied=dict(supplied or {})
     if key=="pheromone":
         # Drop the two retired generic Matrix placeholders. Their safety
@@ -760,7 +778,7 @@ def safe_options(key,supplied):
         "evolution_cave_legacy":("claim_completed_legacy","resin_production_red_dot_only","legacy_storage_red_dot_only","block_diamond_spend"),
         "evolution_cave_odyssey":("auto_mode","claim_odyssey_reward_chest","never_quick_complete","block_svip_card"),
         "arena":("exchange_shop_free_token_only",),
-        "daily_quest":("claim_milestone_chests","block_diamond_spend","skip_buy_box"),
+        "daily_quest":("claim_gold_only","claim_milestone_chests","block_diamond_spend","skip_buy_box"),
         "beast_den":(
             "pets_blue_badge_only","pets_food_balance_required","skip_locked_pet_slot",
             "contain_red_dot_only","skip_executing_quests","skip_insufficient_attempts",
@@ -772,6 +790,12 @@ def safe_options(key,supplied):
     return merged
 
 def safe_routine_order(supplied):
+    if isinstance(supplied,list):
+        deduped=[]
+        for key in supplied:
+            key=canonical_routine_key(key)
+            if key not in deduped: deduped.append(key)
+        supplied=deduped
     expected=list(CATALOG)
     if not isinstance(supplied,list) or len(supplied)!=len(expected) or len(set(supplied))!=len(expected) or set(supplied)!=set(expected):
         raise HTTPException(422,"routine_order must contain every known routine exactly once")
@@ -793,6 +817,18 @@ def routine_order_for_profile(db,nest_id):
 def profile_data(db,nest_id,account):
     rows=db.execute("SELECT * FROM nest_routine_profiles WHERE nest_id=?",(nest_id,)).fetchall()
     stored={r["routine_key"]:r for r in rows}
+    # Pre-migration safety net: a stored legacy daily_quests selection
+    # folds into the single Daily Quest (enabled if either was on,
+    # latest last-run wins so cooldown is never shortened).
+    _legacy=stored.pop("daily_quests",None)
+    if _legacy is not None and "daily_quest" not in stored:
+        stored["daily_quest"]=_legacy
+    elif _legacy is not None:
+        _canon=dict(stored["daily_quest"]); _old=dict(_legacy)
+        _canon["enabled"]=int(bool(_canon["enabled"]) or bool(_old["enabled"]))
+        if (_old["last_run_at"] or "")>(_canon["last_run_at"] or ""):
+            _canon["last_run_at"]=_old["last_run_at"]; _canon["last_status"]=_old["last_status"]
+        stored["daily_quest"]=_canon
     current=now_dt()
     # Measured Dev Verified badge per routine (best-effort: telemetry or
     # badge-history failure must never break the catalog).
@@ -1023,9 +1059,14 @@ def _persist_routine_profile(db, nest_id: str, account: dict, payload: RoutineUp
     seen=set()
     ts=stamp()
     for rule in payload.routines:
-        key=rule.routine_key
-        if key not in CATALOG: raise HTTPException(422,"Unknown routine: "+key)
-        if key in seen: raise HTTPException(422,"Duplicate routine: "+key)
+        key=canonical_routine_key(rule.routine_key)
+        if key not in CATALOG: raise HTTPException(422,"Unknown routine: "+rule.routine_key)
+        if key in seen:
+            # Legacy + canonical Daily Quest in one payload: keep the
+            # routine enabled if either card was on, never duplicate.
+            if rule.enabled:
+                db.execute("UPDATE nest_routine_profiles SET enabled=1 WHERE nest_id=? AND routine_key=?",(nest_id,key))
+            continue
         seen.add(key); options=safe_options(key,rule.sub_options)
         db.execute("""INSERT INTO nest_routine_profiles
             (nest_id,routine_key,enabled,sub_options_json,cooldown_hours,updated_at) VALUES(?,?,?,?,?,?)
@@ -1196,6 +1237,7 @@ def get_instance_routine_status(instance_id: str):
 
 @router.post("/api/routines/{routine_key}/run-now")
 def run_routine_now(routine_key: str, payload: RunNowInput):
+    routine_key=canonical_routine_key(routine_key)
     on_demand_routines={"deep_tally_scan":("Deep Tally Scan",{"deep_tally_scan":True})}
     if routine_key not in CATALOG and routine_key not in on_demand_routines:
         raise HTTPException(404,"Unknown routine: "+routine_key)
@@ -1487,14 +1529,19 @@ def save_custom_farm_preset(payload:CustomPresetInput):
     seen=set()
     normalized=[]
     for item in payload.routines:
-        if item.routine_key not in CATALOG or item.routine_key in seen:
+        item_key=canonical_routine_key(item.routine_key)
+        if item_key not in CATALOG:
             raise HTTPException(422,"Custom preset contains an unknown or duplicate routine.")
-        seen.add(item.routine_key)
+        if item_key in seen:
+            if item.enabled:
+                normalized=[r.model_copy(update={"enabled":True}) if r.routine_key==item_key else r for r in normalized]
+            continue
+        seen.add(item_key)
         normalized.append(RoutineRule(
-            routine_key=item.routine_key,
+            routine_key=item_key,
             enabled=item.enabled,
             cooldown_hours=item.cooldown_hours,
-            sub_options=safe_options(item.routine_key,item.sub_options),
+            sub_options=safe_options(item_key,item.sub_options),
         ))
     if seen!=set(CATALOG):
         raise HTTPException(422,"Custom preset must include every routine profile.")

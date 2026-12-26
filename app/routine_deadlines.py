@@ -80,7 +80,6 @@ ROUTINE_DEADLINE_OVERRIDES: dict[str, float] = {
     # Flyer routines: bottom-nav tap + verified claim, minutes at most.
     "mail": 180.0,
     "alliance_support": 180.0,
-    "daily_quests": 180.0,
     "auto_shield_defense": 180.0,
     # Purpose-built state machines with a known short path.
     "daily_login_rewards": 300.0,

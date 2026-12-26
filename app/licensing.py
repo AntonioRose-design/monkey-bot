@@ -11,9 +11,9 @@ features are unlocked" promise.
 
 Honesty constraints baked into this module:
 
-- The routine catalog has 50 routines plus the on-demand ``deep_tally_scan``
-  (51 runnable keys), so the flyer's "50+ routines" is now literally
-  true as a count -- but not as a proven-routines claim; see
+- The routine catalog has 49 routines plus the on-demand ``deep_tally_scan``
+  (50 runnable keys) since the duplicate Daily Quest card was consolidated
+  into one routine (2026-12-25) -- a count, not a proven-routines claim; see
   ``ROUTINE_COUNT_DISCREPANCY``.
 - Only Scan Characters and Daily Login carry a Dev Verified badge, and both
   are *provisional* (declared, not yet measured at >=98% over >=50 runs/7d;
@@ -49,7 +49,7 @@ TIER_RANK = {name: rank for rank, name in enumerate(TIER_ORDER)}
 
 _STANDARD_ENTITLEMENTS = {
     "core_routines", "daily_login_rewards", "scan_characters", "mail",
-    "daily_quests", "auto_farming", "auto_train_troop",
+    "daily_quest", "auto_farming", "auto_train_troop",
     "smart_resource_management", "event_automation", "background_operation",
     "priority_updates",
     # Safety floor: basic shield protection is in every tier, even though
@@ -65,7 +65,7 @@ _ELITE_ENTITLEMENTS = _STANDARD_ENTITLEMENTS | {
 }
 _VIP_ENTITLEMENTS = _ELITE_ENTITLEMENTS | {
     # Legacy entitlement key kept for compatibility; the honest display
-    # copy is "51 routines" (see ROUTINE_COUNT_DISCREPANCY).
+    # copy is "50 routines" (see ROUTINE_COUNT_DISCREPANCY).
     "50_plus_routines", "ultimate_auto_farming", "advanced_battle_support",
     "vip_priority_support", "early_access", "exclusive_vip_rewards",
 }
@@ -83,7 +83,7 @@ TIER_PROFILES = {
         "display_name": "Basic",
         "monthly_usd": 10,
         "flyer_features": [
-            "28 core routines",
+            "27 core routines",
             "Auto farming",
             "Auto train troop",
             "Smart resource management",
@@ -92,7 +92,7 @@ TIER_PROFILES = {
             "Priority updates",
         ],
         "readiness": (
-            "28 of the 51 runnable routines map to Basic: auto farming, core dailies, train/heal, shield, character scan/switch. Only Scan "
+            "27 of the 50 runnable routines map to Basic: auto farming, core dailies, train/heal, shield, character scan/switch. Only Scan "
             "Characters and Daily Login are Dev Verified (provisional, "
             "pending measured telemetry); the rest are unverified, so "
             "'premium' is an aspiration, not a measured claim yet."
@@ -131,7 +131,7 @@ TIER_PROFILES = {
             "Exclusive VIP rewards",
         ],
         "readiness": (
-            "The full catalog is 51 runnable routines. Rally "
+            "The full catalog is 50 runnable routines. Rally "
             "host/join map to VIP as advanced battle support. VIP support, "
             "early access, and VIP rewards are service promises with no "
             "infrastructure behind them yet."
@@ -148,17 +148,16 @@ FOUNDING_OFFERS = [
 ]
 
 # --- Routine -> tier mapping -------------------------------------------------
-# Every catalog routine (app/automation.py CATALOG, 50 keys) plus the
-# on-demand deep_tally_scan is mapped explicitly. Basic holds 28 core routines (auto farming and dailies are never
-# held hostage); Elite adds growth/event/alliance automation (45);
-# VIP adds deep scanning + rally battle support (all 51). A test
+# Every catalog routine (app/automation.py CATALOG, 49 keys) plus the
+# on-demand deep_tally_scan is mapped explicitly. Basic holds 27 core routines (auto farming and dailies are never
+# held hostage); Elite adds growth/event/alliance automation (44);
+# VIP adds deep scanning + rally battle support (all 50). A test
 # pins this map against the catalog source so new routines cannot silently
 # ship unmapped (previously 39 of 49 routines were unmapped and therefore
 # free for everyone, including unlicensed installs).
 ROUTINE_TIERS = {
-    # Basic (28 core: auto farming, dailies, train/heal, shield)
+    # Basic (27 core: auto farming, dailies, train/heal, shield)
     "mail": "STANDARD",
-    "daily_quests": "STANDARD",
     "auto_shield_defense": "STANDARD",  # safety floor, never paywalled
     "scan_characters": "STANDARD",
     "switch_characters": "STANDARD",
@@ -203,21 +202,21 @@ ROUTINE_TIERS = {
     "event_center_sweep": "ELITE",
     "supply_caravan": "STANDARD",
     "beast_den": "LEGENDARY_VIP",
-    # Elite (17 more; 45 cumulative: growth, events, alliance)
+    # Elite (17 more; 44 cumulative: growth, events, alliance)
     "deep_tally_scan": "LEGENDARY_VIP",
     "alliance_support": "LEGENDARY_VIP",
     "alliance_tasks": "ELITE",
-    # Legendary VIP (6 more; 51 cumulative: deep scan, rallies, battle)
+    # Legendary VIP (6 more; 50 cumulative: deep scan, rallies, battle)
     "host_rally": "LEGENDARY_VIP",
     "join_rally": "LEGENDARY_VIP",
 }
 
-CATALOG_ROUTINE_COUNT = 50  # app/automation.py CATALOG
+CATALOG_ROUTINE_COUNT = 49  # app/automation.py CATALOG
 ON_DEMAND_ROUTINES = ("deep_tally_scan",)
 RUNNABLE_ROUTINE_COUNT = CATALOG_ROUTINE_COUNT + len(ON_DEMAND_ROUTINES)
 ROUTINE_COUNT_DISCREPANCY = (
-    "Catalog: 50 routines + 1 on-demand (Deep Tally) = 51 runnable. "
-    "Basic maps to 28, Elite to 45, Legendary VIP to all 51. Only 2 "
+    "Catalog: 49 routines + 1 on-demand (Deep Tally) = 50 runnable. "
+    "Basic maps to 27, Elite to 44, Legendary VIP to all 50. Only 2 "
     "routines carry a provisional Dev Verified badge and none is "
     "measured-verified yet, so no tier claims 'premium' or proven '50+'."
 )
@@ -235,7 +234,7 @@ ROUTINE_ENTITLEMENTS = {
     "alliance_tasks": "smart_alliance_support",
     "alliance_support": "smart_alliance_support",
     "mail": "mail",
-    "daily_quests": "daily_quests",
+    "daily_quest": "daily_quest",
     "daily_login_rewards": "daily_login_rewards",
     "scan_characters": "scan_characters",
     "train_ants": "auto_train_troop",

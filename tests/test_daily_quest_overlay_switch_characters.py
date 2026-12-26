@@ -269,7 +269,7 @@ class SwitchCharactersRoutineTests(unittest.TestCase):
             routine_counts_by_tier)
         from app.routine_deadlines import resolve_deadline_seconds
 
-        self.assertEqual(len(CATALOG), 50)
+        self.assertEqual(len(CATALOG), 49)
         label, group, defaults = CATALOG["switch_characters"][:3]
         self.assertEqual(label, "Switch Characters")
         self.assertEqual(group, "Account & Fleet")
@@ -285,10 +285,10 @@ class SwitchCharactersRoutineTests(unittest.TestCase):
             safe_options("switch_characters",
                          {"target_game_state": "S374"})  # name required too
         self.assertEqual(ROUTINE_TIERS["switch_characters"], "STANDARD")
-        self.assertEqual(CATALOG_ROUTINE_COUNT, 50)
-        self.assertEqual(RUNNABLE_ROUTINE_COUNT, 51)
+        self.assertEqual(CATALOG_ROUTINE_COUNT, 49)
+        self.assertEqual(RUNNABLE_ROUTINE_COUNT, 50)
         self.assertEqual(routine_counts_by_tier(),
-                         {"STANDARD": 28, "ELITE": 45, "LEGENDARY_VIP": 51})
+                         {"STANDARD": 27, "ELITE": 44, "LEGENDARY_VIP": 50})
         self.assertEqual(resolve_deadline_seconds("switch_characters"), 1800.0)
 
     def make_switch_executor(self, switcher):

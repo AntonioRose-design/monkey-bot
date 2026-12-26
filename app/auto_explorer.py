@@ -841,6 +841,46 @@ def milestone_claim_region(
     return min(pairs, key=lambda item: item[0])[1] if pairs else None
 
 
+def daily_quest_gold_claim_regions(
+    image_width: int,
+    image_height: int,
+    regions: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Exact "Claim" controls on the Daily Quest page that are NOT the
+    point-milestone chest claims (those are claimed separately, only
+    when unlocked).  The caller still requires the button to read gold/
+    active before tapping, so a grey/locked Claim is never tapped and
+    no diamond/buy control can match (label must be exactly "Claim").
+    """
+    milestone_norms = {
+        normalize_label(x)
+        for labels in MILESTONE_LABELS.values() for x in labels
+    }
+    milestones = [
+        item for item in regions
+        if normalize_label(str(item.get("label") or "")) in milestone_norms
+    ]
+    claims = []
+    for item in regions:
+        if normalize_label(str(item.get("label") or "")) != "claim":
+            continue
+        if float(item.get("confidence") or 0) < 70.0:
+            continue
+        if _overlaps_hazard(item, regions):
+            continue
+        cx = int(item.get("left", 0)) + int(item.get("width", 0)) / 2
+        cy = int(item.get("top", 0)) + int(item.get("height", 0)) / 2
+        near_milestone = any(
+            abs(cx - (int(m.get("left", 0)) + int(m.get("width", 0)) / 2))
+            <= max(100, image_width * 0.14)
+            and abs(cy - (int(m.get("top", 0)) + int(m.get("height", 0)) / 2))
+            <= max(52, image_height * 0.10)
+            for m in milestones)
+        if not near_milestone:
+            claims.append(item)
+    return claims
+
+
 def arena_free_action_region(
     image_width: int,
     image_height: int,
