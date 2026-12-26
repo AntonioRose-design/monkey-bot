@@ -9163,8 +9163,9 @@ class DirectADBExecutor:
         identity_before = None
         if not target_state:
             # Next different character: prove the roster and the active
-            # identity first, then switch to the next card in roster
-            # order (wrapping).  One character, or no proven active
+            # identity first, then switch one step sequentially down
+            # the list (up one step when already at the bottom; never
+            # wrap bottom -> top).  One character, or no proven active
             # check, is a named failure with no card tap.
             roster = switcher.scan_all(instance_id, adb_path, str(adb_serial))
             cards = [
@@ -9194,13 +9195,18 @@ class DirectADBExecutor:
             ordered = sorted(
                 cards, key=lambda card: int(card.get("sort_order") or 0))
             active_index = ordered.index(active[0])
-            for offset in range(1, len(ordered) + 1):
-                candidate = ordered[(active_index + offset) % len(ordered)]
-                identity = [str(candidate["game_state"]).strip(),
-                            str(candidate["character_name"]).strip()]
-                if identity != identity_before:
-                    target_state, target_name = identity
-                    break
+            from .character_switcher import next_sequential_character_index
+            next_index = next_sequential_character_index(
+                len(ordered), active_index)
+            candidate = ordered[next_index]
+            target_state = str(candidate["game_state"]).strip()
+            target_name = str(candidate["character_name"]).strip()
+            if [target_state, target_name] == identity_before:
+                raise RuntimeError(
+                    "[switch_characters_identity_ambiguous] The next "
+                    "sequential character card has the same exact "
+                    "identity as the active character; no card was "
+                    "tapped and the emulator was not closed.")
         if stop_event is not None and stop_event.is_set():
             return {"success": False, "executor": "character_switcher",
                     "reason": "Stopped by operator before character switch."}

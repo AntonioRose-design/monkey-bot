@@ -14,7 +14,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from app.character_switcher import summarize_scan_roster
+from app.character_switcher import (
+    next_sequential_character_index, sequential_character_order,
+    summarize_scan_roster)
 from app.database import connect, initialize_database
 from app.rotation_scheduler import RotationScheduler, ordered_rotation_characters
 from app.runtime_worker import DirectADBExecutor, enqueue_due_tasks
@@ -203,6 +205,64 @@ class RotationOrderTests(unittest.TestCase):
         ])
         self.assertEqual([c["character_name"] for c in ordered],
                          ["Beard", "BeardY"])
+
+
+    def test_sequential_order_down_then_up_no_wrap_jump(self):
+        # Beard: from the one it is on all the way down, then vice
+        # versa back up; bottom start goes all the way up.  No
+        # bottom -> top wrap jump, no out-of-order characters.
+        self.assertEqual(sequential_character_order(6, 0),
+                         [0, 1, 2, 3, 4, 5])
+        self.assertEqual(sequential_character_order(6, 2),
+                         [2, 3, 4, 5, 1, 0])
+        self.assertEqual(sequential_character_order(6, 5),
+                         [5, 4, 3, 2, 1, 0])
+        roster = [
+            {"id": str(i), "character_name": name,
+             "game_state": "S374 State", "is_active": int(i == 2)}
+            for i, name in enumerate(
+                ["A", "B", "C", "D", "E", "F"])]
+        self.assertEqual(
+            [c["character_name"]
+             for c in ordered_rotation_characters(roster)],
+            ["C", "D", "E", "F", "B", "A"])
+
+    def test_next_switch_steps_down_or_up_from_bottom(self):
+        self.assertEqual(next_sequential_character_index(6, 0), 1)
+        self.assertEqual(next_sequential_character_index(6, 4), 5)
+        # At the bottom it steps back up, never wraps to the top.
+        self.assertEqual(next_sequential_character_index(6, 5), 4)
+        self.assertIsNone(next_sequential_character_index(1, 0))
+
+    def test_switch_routine_at_bottom_targets_one_up_not_top(self):
+        switcher = Mock()
+        switcher.scan_all.return_value = [
+            {"game_state": "S374", "character_name": name,
+             "is_active": name == "Charlie", "sort_order": i}
+            for i, name in enumerate(["Alpha", "Bravo", "Charlie"])]
+        switcher.switch_to.return_value = {
+            "switched": True, "already_active": False, "verified": True,
+            "game_state": "S374", "character_name": "Bravo",
+            "proof": {"identity_before": ["S374", "Charlie"],
+                      "identity_after": ["S374", "Bravo"]}}
+        executor = DirectADBExecutor.__new__(DirectADBExecutor)
+        executor._switcher_factory = lambda: switcher
+        with patch("app.runtime_worker.record_execution_log"):
+            result = executor._execute_switch_characters(
+                "slot-1", "adb", "serial", {}, None)
+        self.assertTrue(result["success"], result)
+        switcher.switch_to.assert_called_once_with(
+            "slot-1", "adb", "serial", "S374", "Bravo")
+
+    def test_close_refused_for_instance_with_character_roster(self):
+        # Beard of Oz close/reopen guard: a roster instance is never
+        # closed by rotation, whatever path asks.
+        scheduler = RotationScheduler.__new__(RotationScheduler)
+        with self.assertRaises(RuntimeError) as caught:
+            scheduler._close_ldplayer(
+                "slot-1", "C:/LDPlayer/ldconsole.exe", 2)
+        self.assertIn("[rotation_emulator_close_refused]",
+                      str(caught.exception))
 
     def test_scheduler_never_queues_switch_characters(self):
         # Even with switch_characters enabled+due for the active
