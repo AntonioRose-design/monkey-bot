@@ -1056,6 +1056,18 @@ def traceback_to_nest(instance_id: str, max_hops: int = 5) -> dict[str, Any]:
     for hop in range(limit):
         if current == "nest_hud" and first["confidence"] >= 55:
             return {"recovered": True, "node_id": current, "hops": len(steps), "steps": steps}
+        if current in {"unknown", "unknown_popup", "nest_hud",
+                       "loading_screen", "system_dialog"}:
+            # Android Back at the nest HUD / an unclassified frame
+            # raises "Would you like to exit the game?" -- never press
+            # it there.  Park fail-closed; a human or a proven modal
+            # Cancel clears it, never OK/Back.
+            steps.append({"action": "parked_no_android_back",
+                          "from_node": current,
+                          "reason": "exit_game_guard"})
+            return {"recovered": current == "nest_hud",
+                    "node_id": current, "hops": len(steps),
+                    "steps": steps, "reason": "exit_game_guard"}
         graph = brain.graph()
         outgoing = [
             edge for edge in graph["edges"]
@@ -1070,6 +1082,11 @@ def traceback_to_nest(instance_id: str, max_hops: int = 5) -> dict[str, Any]:
                 chosen = edge
                 break
         try:
+            if chosen and str(chosen.get("tap_label", "")).casefold() in {
+                    "android back", "keycode back"} and current in {
+                    "unknown", "unknown_popup", "nest_hud",
+                    "loading_screen", "system_dialog"}:
+                chosen = None  # exit-game guard: never Back at HUD/unknown
             if chosen:
                 regions, _text, _status = _ocr_scan(image)
                 origin = current
