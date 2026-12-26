@@ -78,11 +78,16 @@ class WholeSceneImageTests(unittest.TestCase):
 
 
 class ScanAllOverlapTests(unittest.TestCase):
-    def test_scan_button_reserves_space(self):
+    def test_scan_button_in_topbar_never_floats(self):
+        # Clean replacement (2026-12-26 Gemini audit): the button mounts
+        # in-flow in the sticky topbar; the old fixed bottom-right float
+        # and its body paddingBottom reserve are deleted, not layered.
         self.assertIn("SCAN ALL PAGES", SCAN)
-        self.assertIn("paddingBottom", SCAN)
+        self.assertIn("document.querySelector('.top-actions')", SCAN)
+        self.assertNotIn("paddingBottom", SCAN)
+        self.assertNotIn("position:fixed", SCAN.split("function mount()")[1])
         self.assertNotIn("z-index:9999", SCAN)
-        self.assertIn("z-index:900", SCAN)
+        self.assertNotIn("z-index:900", SCAN)
 
 
 if __name__ == "__main__":
@@ -140,7 +145,11 @@ class ParityContradictionTests(unittest.TestCase):
         self.assertIn("fleet.has(e[0])", simple)
 
     def test_maximized_width_no_void_caps(self):
-        self.assertIn("main{padding:13px 13px 110px;width:100%;max-width:none", INDEX)
+        # Clean replacement (2026-12-26): no 110px bottom reserve for a
+        # floating scan button; main is viewport-height, columns scroll.
+        self.assertIn("main{padding:13px;width:100%;max-width:none", INDEX)
+        self.assertIn("height:calc(100dvh - 118px)", INDEX)
+        self.assertNotIn("padding:13px 13px 110px", INDEX)
         self.assertIn("main{width:100%;max-width:none", MULTI)
         self.assertNotIn("max-width:2100px", INDEX)
         self.assertNotIn("max-width:1700px", MULTI)

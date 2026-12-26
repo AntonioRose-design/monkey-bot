@@ -52,3 +52,22 @@ def test_overlap_clipped_totals_uncapped():
     assert "interactiveTotal" in JS
     # Sample entries name the elements, not bare tag names.
     assert "label(a.e)" in JS and "label(b.e)" in JS
+
+
+def test_scan_button_in_topbar_never_floats_over_panels():
+    # Gemini audit 2026-12-26: fixed bottom-right button overlapped the
+    # Vision mirror (Home) and Harvest Library (Daily Quest).
+    assert "position:fixed" not in JS.split("function mount()")[1]
+    assert "document.querySelector('.top-actions')" in JS
+    assert "paddingBottom" not in JS
+
+
+def test_deck_columns_scroll_inside_viewport_not_clipped():
+    html = (ROOT / "app/static/index.html").read_text(encoding="utf-8")
+    assert "height:calc(100dvh - 118px)" in html
+    assert ".column{min-width:0;min-height:0" in html
+    assert "overflow-y:auto" in html
+    # Superseded double-clip caps removed, not layered over.
+    assert "max-height:calc(100vh - 285px)" not in html
+    assert "max-height:calc(100vh - 300px)" not in html
+    assert "padding:13px 13px 110px" not in html
