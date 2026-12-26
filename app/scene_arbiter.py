@@ -33,8 +33,18 @@ SCENE_ANCHORS: dict[str, dict[str, Any]] = {
                      ("donate", 0.7), ("help allies", 0.9), ("members", 0.5),
                      ("contribution", 0.6), ("gift level", 0.7)],
         "negative": ["system mail", "battle report", "commander info", "inventory",
-                     "resource box", "train now"],
+                     "resource box", "train now", "member log", "no logs"],
         "required": ["alliance"],
+    },
+    "alliance_member_log": {
+        # Member Log / No Logs (2026-12-25 22:40): proven known screen,
+        # never nest_overview, never the alliance hub destination.
+        "positive": [("member log", 1.1), ("no logs", 0.8),
+                     ("alliance member", 0.7), ("last login", 0.8),
+                     ("member login", 1.0)],
+        "negative": ["alliance tech", "alliance help", "alliance gifts",
+                     "gift level"],
+        "required": ["member log", "member login", "alliance member"],
     },
     "mail": {
         "positive": [("mail", 0.9), ("inbox", 0.9), ("system mail", 1.0),
@@ -113,7 +123,8 @@ SCENE_ANCHORS: dict[str, dict[str, Any]] = {
     },
 }
 
-NEW_SCENES = ("alliance", "mail", "bag", "snail", "peanut", "daisy", "commander_info")
+NEW_SCENES = ("alliance", "alliance_member_log", "mail", "bag", "snail",
+              "peanut", "daisy", "commander_info")
 MIN_SCORE = 0.9
 MIN_EVIDENCES = 2
 MIN_MARGIN = 0.25

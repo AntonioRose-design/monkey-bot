@@ -159,7 +159,8 @@ def prove_exit(observation: dict[str, Any] | None, *, run_id: Any = None) -> dic
     labels = _labels(observation)
     drawer = _has_phrase(labels, list(_DRAWER_ANCHORS))
     blocked = verdict["scene"] in {"left_drawer_open", "commander_info",
-                                    "modal_dialog", "reconnect_or_loading"} or bool(drawer)
+                                    "modal_dialog", "reconnect_or_loading",
+                                    "alliance_member_log"} or bool(drawer)
     proven = verdict["scene"] == "nest_overview" and not blocked \
         and len(verdict["evidences"]) >= 2
     return {"proven": proven,

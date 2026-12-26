@@ -6310,12 +6310,56 @@ class DirectADBExecutor:
         instance_id = str(instance["id"])
         routine = CATALOG["alliance_hub"][0]
         taps: list[dict] = []
-        inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
-        if not any(self._has_label(inspection, (label,)) for label in ALLIANCE_HUB_TARGETS):
-            inspection = self._navigate_sequence(
-                instance_id, routine, adb_path, adb_serial,
-                inspection, ("Alliance",), taps, stop_event,
-            )
+        # Member Log recovery (2026-12-25 22:40): tapping Alliance can
+        # land on Member Log / No Logs instead of the hub (post-tap
+        # timeout expected alliance, actual nest_overview/unknown).
+        # Back from the proven Member Log screen to the verified HUD
+        # and retry hub entry once; a second Member Log landing is a
+        # named failure, and post-routine isolation still recovers.
+        from .routine_isolation import classify_recovery
+        inspection = None
+        for _attempt in range(2):
+            inspection = self._capture_inspection(
+                instance_id, adb_path, adb_serial)
+            if classify_recovery(inspection)["screen"] == \
+                    "alliance_member_login":
+                self._routine_isolation_recover(
+                    instance_id, adb_path, adb_serial, "alliance_hub",
+                    phase="member_log_entry", stop_event=stop_event)
+                inspection = self._capture_inspection(
+                    instance_id, adb_path, adb_serial)
+            if any(self._has_label(inspection, (label,))
+                   for label in ALLIANCE_HUB_TARGETS):
+                break
+            try:
+                inspection = self._navigate_sequence(
+                    instance_id, routine, adb_path, adb_serial,
+                    inspection, ("Alliance",), taps, stop_event,
+                )
+            except RuntimeError:
+                fresh = self._capture_inspection(
+                    instance_id, adb_path, adb_serial)
+                if classify_recovery(fresh)["screen"] != \
+                        "alliance_member_login":
+                    raise
+                inspection = fresh
+            if classify_recovery(inspection)["screen"] != \
+                    "alliance_member_login":
+                break
+            self._routine_isolation_recover(
+                instance_id, adb_path, adb_serial, "alliance_hub",
+                phase="member_log_entry", stop_event=stop_event)
+        else:
+            raise RuntimeError(
+                "[alliance_member_log_unrecovered] Alliance entry "
+                "landed on the Member Log screen twice; hub work was "
+                "not attempted and no spend control was touched.")
+        if classify_recovery(inspection)["screen"] == \
+                "alliance_member_login":
+            raise RuntimeError(
+                "[alliance_member_log_unrecovered] Alliance entry "
+                "landed on the Member Log screen twice; hub work was "
+                "not attempted and no spend control was touched.")
         gift_claims = 0
         gift_region = self._best_region(inspection, ("Gift Level",))
         if gift_region is not None and options.get("claim_gift_level_red_dot_only", True):
@@ -6356,6 +6400,15 @@ class DirectADBExecutor:
             inspection = self._tap_back_once(
                 instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event,
             ) or inspection
+        if not _is_nest_hud_scene(_inspection_scene(inspection)):
+            # Proven-screen recovery (Member Log back arrow has no OCR
+            # Back label for _tap_back_once): isolation Backs only from
+            # a proven screen and verifies the HUD, or raises named.
+            self._routine_isolation_recover(
+                instance_id, adb_path, adb_serial, "alliance_hub",
+                phase="member_log_exit", stop_event=stop_event)
+            inspection = self._capture_inspection(
+                instance_id, adb_path, adb_serial)
         if not _is_nest_hud_scene(_inspection_scene(inspection)):
             raise RuntimeError("Alliance Help completed, but the return to the main nest HUD was not verified.")
         record_execution_log(
@@ -9539,8 +9592,83 @@ class DirectADBExecutor:
         _unregister_deadline()
         return result
 
+    def _routine_isolation_recover(self, instance_id: str, adb_path: str,
+                                   adb_serial: str, routine_key: str,
+                                   phase: str, stop_event=None) -> dict:
+        """Recover to the verified Nest HUD around a routine (Beard).
+
+        Alliance member-login cascade 2026-12-25: one routine stranded
+        on the member-login screen and every following routine started
+        there and failed.  Isolation runs before the routine body (HUD
+        proven or named failure, zero routine taps) and after it --
+        success, reported failure, or exception -- so the next routine
+        never inherits a stranded screen.  Raw fast captures only: the
+        popup interrupter must not Back an unknown screen on our behalf;
+        app.routine_isolation decides the one safe action per frame
+        (exact Cancel on exit/confirm prompts, Back only from a proven
+        modal/drawer/known screen, never Back on HUD/unknown).
+        """
+        from .routine_isolation import (
+            RoutineIsolationError, recover_to_nest_hud,
+        )
+
+        def capture():
+            return self._remember_inspection(
+                instance_id,
+                self._capture_fast_inspection_raw(
+                    instance_id, adb_path, adb_serial))
+
+        def tap_control(region, label):
+            x = int(float(region.get("left") or 0)
+                    + float(region.get("width") or 0) / 2)
+            y = int(float(region.get("top") or 0)
+                    + float(region.get("height") or 0) / 2)
+            self._tap(adb_path, adb_serial, x, y)
+            self._invalidate_perception(instance_id)
+
+        def press_back():
+            from .adb_transport import run_adb_command
+            serial = (str(adb_serial).strip()
+                      if isinstance(adb_serial, str)
+                      else f"127.0.0.1:{int(adb_serial)}")
+            result = run_adb_command(
+                adb_path, serial,
+                ["shell", "input", "keyevent", "4"], timeout=8)
+            if getattr(result, "returncode", 1):
+                raise RuntimeError(
+                    "Android Back keyevent failed during routine "
+                    "isolation recovery.")
+            self._invalidate_perception(instance_id)
+
+        try:
+            verdict = recover_to_nest_hud(
+                capture, tap_control, press_back,
+                sleep=getattr(self, "_sleep", time.sleep),
+                should_stop=lambda: bool(
+                    stop_event is not None and stop_event.is_set()),
+            )
+        except RoutineIsolationError:
+            raise
+        except Exception as exc:
+            raise RoutineIsolationError(
+                "routine_isolation_capture_failed", "unknown",
+                f"isolation capture/action failed: {exc}") from exc
+        if verdict.get("actions"):
+            record_execution_log(
+                instance_id, CATALOG.get(routine_key, (routine_key,))[0],
+                "INFO",
+                f"Routine isolation ({phase}) recovered to verified "
+                f"Nest HUD via {verdict['actions']}.")
+        return verdict
+
     def _execute_inner(self, task: dict, instance: dict, options: dict, stop_event: threading.Event | None = None, rules: dict | None = None) -> dict:
-        """Run every live routine through the shared guarded state-machine lifecycle."""
+        """Run every live routine through the shared guarded state-machine lifecycle.
+
+        Routine isolation wraps the body: verified Nest HUD before the
+        routine starts, recovered verified Nest HUD after it ends --
+        however it ends -- so a stranded screen (alliance member-login,
+        2026-12-25) can never throw off the next routine.
+        """
         instance_id = str(instance["id"])
         routine_key = str(task["routine_key"])
         self._reset_popup_budget(instance_id)
@@ -9550,6 +9678,64 @@ class DirectADBExecutor:
         except PermissionError as entitlement_error:
             raise RuntimeError(str(entitlement_error)) from entitlement_error
         adb_path, adb_serial = _resolve_direct_adb_target(instance)
+        # Isolation preflight: every routine -- flyer routines included,
+        # they previously had no HUD check at all -- starts only from a
+        # verified Nest HUD.  A stranded member-login/modal/drawer
+        # screen is recovered first; an unknown screen parks named with
+        # zero routine taps instead of throwing the routine off.
+        self._routine_isolation_recover(
+            instance_id, adb_path, adb_serial, routine_key,
+            phase="before_routine", stop_event=stop_event)
+        try:
+            result = self._execute_inner_body(
+                task, instance, options, stop_event, rules,
+                adb_path, adb_serial)
+        except Exception:
+            # Never leave a stranded screen for the next routine, and
+            # never mask the routine's own failure with recovery's.
+            try:
+                self._routine_isolation_recover(
+                    instance_id, adb_path, adb_serial, routine_key,
+                    phase="after_failure", stop_event=stop_event)
+            except Exception as isolation_error:
+                record_execution_log(
+                    instance_id,
+                    CATALOG.get(routine_key, (routine_key,))[0], "WARN",
+                    "Routine isolation after failure could not verify "
+                    f"the Nest HUD: {isolation_error} The next routine "
+                    "will re-run isolation before any tap.")
+            raise
+        try:
+            verdict = self._routine_isolation_recover(
+                instance_id, adb_path, adb_serial, routine_key,
+                phase="after_routine", stop_event=stop_event)
+        except Exception as isolation_error:
+            code = getattr(isolation_error, "code",
+                           "routine_isolation_capture_failed")
+            isolation = {"recovered": False, "code": code,
+                         "screen": getattr(isolation_error, "screen",
+                                           "unknown")}
+            if isinstance(result, dict) and result.get("success") is False:
+                return {**result, "routine_isolation": isolation}
+            # A routine that strands the screen has not cleanly
+            # succeeded, however its own outcome read.
+            return {
+                **(result if isinstance(result, dict) else {}),
+                "success": False,
+                "reason": (
+                    f"[{code}] Routine finished but the Nest HUD could "
+                    "not be verified afterwards, so the next routine "
+                    f"would inherit a stranded screen: {isolation_error}"),
+                "routine_isolation": isolation,
+            }
+        if isinstance(result, dict):
+            return {**result, "routine_isolation": verdict}
+        return result
+
+    def _execute_inner_body(self, task: dict, instance: dict, options: dict,
+                            stop_event, rules, adb_path, adb_serial) -> dict:
+        instance_id = str(instance["id"])
+        routine_key = str(task["routine_key"])
         if routine_key == "deep_tally_scan":
             # On-demand ledger action: bypass profile-only orchestration and generic preflight.
             return self._execute_deep_tally_scan(instance_id, adb_path, adb_serial, stop_event)
