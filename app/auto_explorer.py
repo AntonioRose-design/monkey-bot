@@ -165,13 +165,16 @@ DAILY_QUEST_TASKS = (
     {
         "key": "worship_personal_cp_rank",
         "label": "Worship 1x in Personal CP Rank",
-        "aliases": ("Worship 1x in Personal CP Rank",),
+        "aliases": ("Worship 1x in Personal CP Rank",
+                    "Worship 1x Personal CP Rank",
+                    "Worship Personal CP Rank"),
         "default_enabled": True,
     },
     {
         "key": "boost_resource_output",
         "label": "Boost any resource building's output 1x",
-        "aliases": ("Boost any resource building's output 1x", "Boost any resource building output 1x"),
+        "aliases": ("Boost any resource building's output 1x", "Boost any resource building output 1x",
+                    "Boost resource output 1x", "Boost resource output"),
         "default_enabled": True,
     },
     {
@@ -189,31 +192,34 @@ DAILY_QUEST_TASKS = (
     {
         "key": "challenge_dark_cavern",
         "label": "Challenge Dark Cavern 1x",
-        "aliases": ("Challenge Dark Cavern 1x",),
+        "aliases": ("Challenge Dark Cavern 1x", "Challenge Dark Cavern"),
         "default_enabled": True,
     },
     {
         "key": "challenge_adventure",
         "label": "Challenge 1x in Adventure",
-        "aliases": ("Challenge 1x in Adventure", "Challenge 1 in Adventure"),
+        "aliases": ("Challenge 1x in Adventure", "Challenge 1 in Adventure",
+                    "Challenge Adventure 1x", "Challenge Adventure"),
         "default_enabled": True,
     },
     {
         "key": "answer_quiz",
         "label": "Answer quiz correctly x1",
-        "aliases": ("Answer quiz correctly x1", "Answer quiz correctly 1x"),
+        "aliases": ("Answer quiz correctly x1", "Answer quiz correctly 1x",
+                    "Answer quiz correctly"),
         "default_enabled": True,
     },
     {
         "key": "harvest_peanut",
         "label": "Harvest peanut 1x",
-        "aliases": ("Harvest peanut 1x",),
+        "aliases": ("Harvest peanut 1x", "Harvest peanut"),
         "default_enabled": True,
     },
     {
         "key": "donate_alliance_tech",
         "label": "Donate for alliance tech 10x",
-        "aliases": ("Donate for alliance tech 10x",),
+        "aliases": ("Donate for alliance tech 10x",
+                    "Donate alliance tech 10x", "Donate alliance tech"),
         "default_enabled": True,
     },
     {
@@ -225,7 +231,8 @@ DAILY_QUEST_TASKS = (
     {
         "key": "upgrade_gear_gene_cell",
         "label": "Upgrade Gear/Gene/Cell 1x",
-        "aliases": ("Upgrade Gear/Gene/Cell 1x", "Upgrade Gear Gene Cell 1x"),
+        "aliases": ("Upgrade Gear/Gene/Cell 1x", "Upgrade Gear Gene Cell 1x",
+                    "Upgrade Gear", "Upgrade Gene", "Upgrade Cell"),
         "default_enabled": True,
     },
     {
@@ -252,7 +259,11 @@ DAILY_QUEST_TASKS = (
 )
 DAILY_QUEST_TASK_BY_KEY = {item["key"]: item for item in DAILY_QUEST_TASKS}
 DAILY_QUEST_MILESTONES = (30, 60, 90, 120, 150)
-DAILY_QUEST_MAX_SCROLLS = 12
+# Slow <=2-row steps (manual capture 2026-12-25: a 700ms half swipe
+# moves ~2 of 35 rows; the old ~4-row step skipped Hatch / Train
+# Ranged / Alliance Shop rows entirely), so the scroll budget doubles.
+DAILY_QUEST_MAX_SCROLLS = 24
+DAILY_QUEST_SWIPE_DURATION_MS = 700
 DAILY_QUEST_SHOP_ACTIONS = ("Claim", "Exchange", "Redeem", "Get")
 
 MILESTONE_LABELS = {
@@ -927,16 +938,121 @@ def daily_quest_go_region(
     # The Buy Box objective is intentionally absent from the task allowlist.
     if any(normalize_label(alias) in {"buybox", "buyboxx1"} for alias in aliases):
         return None
-    pairs = _same_row_candidates(
-        image_width,
-        image_height,
-        regions,
-        aliases,
-        ("Go",),
-        row_tolerance=32,
-        max_label_width_ratio=0.94,
+    # Beard of Oz 2026-12-25: destination proven, all 14 subtasks
+    # skipped.  The live row copy differs from the old aliases
+    # ("Worship 1x Personal CP Rank", "Boost resource output 1x",
+    # separate Upgrade Gear/Gene/Cell rows) and OCR splits a row into
+    # several regions (name / (0/1) / +5), so no single region ever
+    # contained a whole alias.  Assemble the row text left of each
+    # exact right-side "Go" and match the alias against the assembled
+    # row.  A row carrying locked / required / purchase / buy /
+    # Train Now / diamond / completed copy is never selected: locked
+    # Odyssey and the shop-purchase rows park, gold Claim rows are
+    # not Go rows, and no spend surface can be entered from here.
+    alias_norms = [normalize_label(alias) for alias in aliases]
+    tolerance = max(32, int(image_height * 0.028))
+    pairs = []
+    for go in regions or []:
+        if normalize_label(str(go.get("label") or "")) != "go":
+            continue
+        if float(go.get("confidence") or 0) < 45.0:
+            continue
+        if not (4 <= int(go.get("width", 0)) <= image_width * 0.2
+                and 4 <= int(go.get("height", 0)) <= image_height * 0.16):
+            continue
+        go_x = int(go.get("left", 0)) + int(go.get("width", 0)) / 2
+        go_y = int(go.get("top", 0)) + int(go.get("height", 0)) / 2
+        if go_x < image_width * 0.55 or _overlaps_hazard(go, regions):
+            continue
+        row = []
+        for item in regions or []:
+            if item is go or float(item.get("confidence") or 0) < 40.0:
+                continue
+            center = _region_center(item)
+            if center is None or center[0] >= go_x:
+                continue
+            if abs(center[1] - go_y) <= tolerance:
+                row.append((int(item.get("left", 0)), center[1], item))
+        if not row:
+            continue
+        row.sort(key=lambda entry: entry[0])
+        row_text = "".join(
+            normalize_label(str(entry[2].get("label") or ""))
+            for entry in row)
+        if any(marker in row_text for marker in (
+                "locked", "required", "purchase", "buybox", "buy",
+                "trainnow", "diamond", "completed")):
+            continue
+        if not any(alias and alias in row_text for alias in alias_norms):
+            continue
+        score = min(abs(entry[1] - go_y) for entry in row)
+        pairs.append((score, go))
+    return min(pairs, key=lambda item: item[0])[1] if pairs else None
+
+
+def daily_quest_row_seen(
+    image_width: int,
+    image_height: int,
+    regions: list[dict[str, Any]],
+    task: dict[str, Any] | str,
+) -> bool:
+    """True when a task row is OCR-visible on the page, Go or not.
+
+    Diagnostics for the all-skipped failure: distinguishes "row never
+    seen while scrolling" from "row seen but parked / no safe Go"
+    (locked, purchase, Claim/completed) in the outcome evidence.
+    """
+    task_data = (
+        DAILY_QUEST_TASK_BY_KEY.get(task)
+        if isinstance(task, str) and task in DAILY_QUEST_TASK_BY_KEY
+        else task if isinstance(task, dict) else None
     )
-    return min(pairs, key=lambda item: item[0])[2] if pairs else None
+    if not task_data:
+        return False
+    haystack = "".join(
+        normalize_label(str(item.get("label") or ""))
+        for item in regions or [] if isinstance(item, dict))
+    return any(
+        normalize_label(alias) in haystack
+        for alias in (task_data.get("aliases") or (task_data["label"],)))
+
+
+def daily_quest_swipe(
+    image_width: int,
+    image_height: int,
+    regions: list[dict[str, Any]],
+) -> tuple[int, int, int, int] | None:
+    """Slow <=2-row Daily Quest scroll (manual capture 2026-12-25).
+
+    A (300,1350)->(300,650) 700ms swipe on 900x1600 moves ~4 rows and
+    skips tasks; a half swipe moves ~2 rows and fills the gaps.  The
+    sticky header (tabs/milestones/Pts) stays put while the list
+    scrolls, so the lane starts below it.  Pair with
+    DAILY_QUEST_SWIPE_DURATION_MS: a fast 400ms swipe does not scroll
+    this list at all.
+    """
+    if image_width < 80 or image_height < 120:
+        return None
+    center_x = round(image_width * 0.33)
+    start_y = round(image_height * 0.80)
+    end_y = round(image_height * 0.55)
+    lane_left = center_x - max(12, round(image_width * 0.025))
+    lane_right = center_x + max(12, round(image_width * 0.025))
+    for hazard in regions or []:
+        if str(hazard.get("label") or "") not in UNSAFE_EXPLORATION_LABELS:
+            continue
+        left = int(hazard.get("left", 0)) - 14
+        right = int(hazard.get("left", 0)) + int(hazard.get("width", 0)) + 14
+        top = int(hazard.get("top", 0)) - 14
+        bottom = int(hazard.get("top", 0)) + int(hazard.get("height", 0)) + 14
+        if lane_left < right and lane_right > left and end_y < bottom and start_y > top:
+            return None
+    return (
+        max(0, min(image_width - 1, center_x)),
+        max(0, min(image_height - 1, start_y)),
+        max(0, min(image_width - 1, center_x)),
+        max(0, min(image_height - 1, end_y)),
+    )
 
 
 def milestone_claim_region(

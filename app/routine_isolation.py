@@ -294,6 +294,26 @@ def classify_recovery(inspection: dict) -> dict[str, Any]:
             phrase in text for phrase in _DRAWER_PHRASES):
         return verdict("drawer", ACTION_BACK)
 
+    # 7b. Quest page proven by OCR alone (Beard of Oz 2026-12-25:
+    #     Daily Quest stranded here, scene unknown on the fast frame,
+    #     recovery parked unknown and Shield then refused the same
+    #     stranded screen with zero taps).  The quest tabs plus
+    #     page-only evidence (Daily Quest Pts / milestones / reset /
+    #     task Go rows) prove a known sub-screen; one Back returns
+    #     to the HUD.  "Daily Quest" copy alone -- overlay/drawer
+    #     text -- never proves it.
+    quest_tabs = (
+        "daily quest" in text
+        and any(tab in text for tab in (
+            "main quest", "alliance quest", "advanced quest")))
+    quest_page_evidence = any(phrase in text for phrase in (
+        "daily quest pts", "activity points", "reset in",
+        "milestone", "help ally", "get supplies", "harvest peanut",
+        "donate alliance tech", "donate for alliance tech"))
+    if quest_tabs and quest_page_evidence:
+        return verdict("known_quest_menu", ACTION_BACK,
+                       evidences=["quest_tabs", "quest_page_evidence"])
+
     # 8. Proven known destination (alliance hub, mail, bag, ...):
     #    arbiter proof from >=2 evidences, or a known scene backed by
     #    its anchor phrase.  One Back, then reclassify fresh.

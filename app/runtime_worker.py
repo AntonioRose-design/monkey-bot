@@ -45,6 +45,7 @@ from .auto_explorer import (
     ARENA_RANK_TABS,
     DAILY_QUEST_MAX_SCROLLS,
     DAILY_QUEST_MILESTONES,
+    DAILY_QUEST_SWIPE_DURATION_MS,
     EVENT_CENTER_NAMES,
     EVENT_CENTER_TABS,
     ROUTINE_BUILDING_ROUTES,
@@ -56,6 +57,8 @@ from .auto_explorer import (
     building_drawer_visible,
     building_go_region,
     daily_quest_go_region,
+    daily_quest_row_seen,
+    daily_quest_swipe,
     daily_quest_tasks_to_run,
     alliance_help_outcome,
     alliance_hub_proof,
@@ -4264,11 +4267,15 @@ class DirectADBExecutor:
         adb_serial: str,
         inspection: dict,
         stop_event: threading.Event | None = None,
+        *,
+        points: tuple[int, int, int, int] | None = None,
+        duration_ms: int = 450,
     ) -> dict | None:
         if stop_event is not None and stop_event.is_set():
             raise RuntimeError("Direct execution stopped by operator.")
         image = inspection["image"]
-        points = safe_content_swipe(image.width, image.height, inspection.get("regions", []))
+        if points is None:
+            points = safe_content_swipe(image.width, image.height, inspection.get("regions", []))
         if points is None:
             return None
         x1, y1, x2, y2 = points
@@ -4277,12 +4284,12 @@ class DirectADBExecutor:
         try:
             result = run_adb_command(
                 adb_path, serial, ["shell", "input", "swipe", str(x1), str(y1),
-                                   str(x2), str(y2), "450"], timeout=8,
+                                   str(x2), str(y2), str(int(duration_ms))], timeout=8,
             )
         except OSError:
             result = run_hidden(
                 [adb_path, "-s", serial, "shell", "input", "swipe",
-                 str(x1), str(y1), str(x2), str(y2), "450"],
+                 str(x1), str(y1), str(x2), str(y2), str(int(duration_ms))],
                 capture_output=True, text=True, encoding="utf-8", errors="replace",
                 timeout=8, check=False,
             )
@@ -4872,6 +4879,68 @@ class DirectADBExecutor:
             "the Daily Quest page was not proven (expected Daily Quest "
             f"tab/page; observed {self._daily_quest_observed(inspection)}).")
 
+    def _daily_quest_return_to_hud(
+        self,
+        instance_id: str,
+        adb_path: str,
+        adb_serial: str,
+        inspection: dict,
+        taps: list[dict],
+        stop_event: threading.Event | None = None,
+    ) -> tuple[dict, bool]:
+        """Quest page -> verified Nest HUD, or (frame, False).
+
+        Beard of Oz 2026-12-25: Daily Quest stranded on the Quest
+        page and HUD recovery was unverified -- the exit path hunted
+        an OCR "Back" label, but the in-game back control is an
+        unlabeled arrow, so nothing was tapped.  From a *proven*
+        Daily Quest / quest-menu page one Android Back is the safe
+        exit (manual capture: back arrow -> home, diamonds
+        unchanged); Back is never pressed on the HUD or an unknown
+        screen, where it raises the exit-game prompt.  Blocked
+        surfaces go through the safe blocker dismissal first.
+        """
+        from .routine_isolation import classify_recovery
+        routine_label = CATALOG["daily_quest"][0]
+        for _attempt in range(3):
+            if classify_recovery(inspection)["screen"] == "nest_hud":
+                return inspection, True
+            scene = _inspection_scene(inspection)
+            if scene in self._DAILY_QUEST_BLOCKED_SCENES:
+                try:
+                    inspection = self._clear_daily_quest_blocker(
+                        instance_id, adb_path, adb_serial, inspection,
+                        taps, stop_event)
+                except RuntimeError:
+                    break
+                continue
+            # An OCR-proven Back / Close X control wins when present;
+            # live, the back arrow is unlabeled, so a proven quest
+            # page falls back to one Android Back.  Unknown screens
+            # get zero taps and report unverified.
+            close_region = self._best_region(inspection, ("Back", "Close X"))
+            if close_region is not None:
+                try:
+                    inspection = self._tap_verified_region(
+                        instance_id, routine_label, adb_path, adb_serial,
+                        inspection, close_region, taps, stop_event)
+                except RuntimeError:
+                    break
+                continue
+            if self._daily_quest_page_visible(inspection) or (
+                    scene in {"quest_menu", "daily_quest"}
+                    and self._has_label(
+                        inspection, ("Daily Quest", "Main Quest"))):
+                try:
+                    inspection = self._daily_quest_android_back(
+                        instance_id, adb_path, adb_serial, inspection, taps)
+                except RuntimeError:
+                    break
+                continue
+            break
+        return inspection, (
+            classify_recovery(inspection)["screen"] == "nest_hud")
+
     def _claim_daily_milestones(
         self,
         instance_id: str,
@@ -5191,6 +5260,7 @@ class DirectADBExecutor:
         alliance_tech_donations = 0
         alliance_tech_already_done = False
         scroll_exhausted = False
+        seen_tasks: set[str] = set()
         pending = list(daily_quest_tasks_to_run(options))
         inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
         inspection = self._ensure_daily_quest_page(
@@ -5209,6 +5279,12 @@ class DirectADBExecutor:
                 instance_id, adb_path, adb_serial, inspection, taps, stop_event,
             )
             last_page_proof = self._daily_quest_page_proof(inspection)
+            for quest_task in pending:
+                if daily_quest_row_seen(
+                        inspection["image"].width,
+                        inspection["image"].height,
+                        inspection.get("regions", []), quest_task):
+                    seen_tasks.add(quest_task["key"])
             if options.get("claim_milestone_chests", True) is True:
                 inspection = self._claim_daily_milestones(
                     instance_id, adb_path, adb_serial, inspection,
@@ -5343,9 +5419,20 @@ class DirectADBExecutor:
                 taps, claimed_milestones, stop_event,
             )
             last_page_proof = self._daily_quest_page_proof(inspection)
+            # Slow <=2-row step: the generic ~4-row/450ms swipe both
+            # skipped rows and, fast, did not scroll this list at all
+            # (manual capture 2026-12-25).
+            swipe_points = daily_quest_swipe(
+                inspection["image"].width, inspection["image"].height,
+                inspection.get("regions", []))
+            if swipe_points is None:
+                scroll_exhausted = True
+                break
             scrolled = self._safe_swipe_page(
                 instance_id, routine_label, adb_path, adb_serial,
                 inspection, stop_event,
+                points=swipe_points,
+                duration_ms=DAILY_QUEST_SWIPE_DURATION_MS,
             )
             if scrolled is None:
                 scroll_exhausted = True
@@ -5372,33 +5459,21 @@ class DirectADBExecutor:
             and last_page_proof.get("completed_evidence"))
         if already_done:
             outcome_evidence = ["completed_page_verified"]
-        # Exit the quest menu cleanly: leaving the bot in a submenu makes
-        # the next routine's preflight traceback (and fail) instead of run.
-        # Strict nest return: the left drawer is not the nest HUD.
-        returned_to_nest = _inspection_scene(inspection) == "nest_overview"
-        for _exit_attempt in range(3):
-            if returned_to_nest:
-                break
-            try:
-                if _inspection_scene(inspection) in (
-                        self._DAILY_QUEST_BLOCKED_SCENES):
-                    inspection = self._clear_daily_quest_blocker(
-                        instance_id, adb_path, adb_serial, inspection,
-                        taps, stop_event)
-                else:
-                    inspection = self._return_via_ocr(
-                        instance_id, routine_label, adb_path, adb_serial,
-                        inspection, taps, stop_event,
-                    )
-            except RuntimeError:
-                break
-            returned_to_nest = _inspection_scene(inspection) == "nest_overview"
+        # Exit the quest menu cleanly -- even when the outcome is
+        # about to fail -- so the next routine never inherits the
+        # stranded Quest page (Beard of Oz 2026-12-25).  Proven-page
+        # Android Back, never Back on HUD/unknown; strict verified
+        # Nest HUD, the left drawer is not the nest HUD.
+        inspection, returned_to_nest = self._daily_quest_return_to_hud(
+            instance_id, adb_path, adb_serial, inspection, taps, stop_event)
         if not outcome_evidence:
             raise RuntimeError(
                 "[daily_quest_outcome_unverified] Daily Quest destination "
                 "was proven but no outcome was: no Go target visited, no "
                 "milestone/shop claim, and no completed-page evidence "
-                f"after scrolling (skipped={skipped}; destination "
+                f"after scrolling (skipped={skipped}; "
+                f"seen_rows={sorted(seen_tasks)}; "
+                f"returned_to_nest={returned_to_nest}; destination "
                 f"evidences={destination_proof['evidences']}; observed "
                 f"{self._daily_quest_observed(inspection)}). "
                 "This is not counted as already done.")
@@ -5428,6 +5503,7 @@ class DirectADBExecutor:
             "outcome_evidence": outcome_evidence,
             "visited_tasks": visited,
             "skipped_tasks": skipped,
+            "seen_tasks": sorted(seen_tasks),
             "milestones_claimed": claimed_milestones,
             "shop_items_claimed": shop_items_claimed,
             "alliance_tech_donations": alliance_tech_donations,

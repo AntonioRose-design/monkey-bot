@@ -1,7 +1,7 @@
 """Auto Shield & Defense uses owned Bag inventory only; never buys shields."""
 from __future__ import annotations
 import re
-from .flyer_common import tap_label, frame_text, exit_nest
+from .flyer_common import tap_label, frame_text, exit_nest, _nest_ready
 def run(machine, options=None):
     options=options or {}; threshold=max(1,int(options.get("below_minutes",30)))
     text,regions=frame_text(machine)
@@ -29,6 +29,11 @@ def run(machine, options=None):
         return {"success":True,"shield_applied":False,"reason":"existing shield above threshold","remaining_minutes":int(remaining)}
     if remaining is None and re.search(r"peace\s+shield|shield\s+remaining",text,re.I):
         return {"success":False,"shield_applied":False,"failure_code":"shield_timer_unreadable","reason":"[shield_timer_unreadable] Peace Shield is visible but its remaining timer could not be read (scene unknown/0.0 is not proof); no action taken. Shielding is never gated -- retry on a proven frame."}
+    # Shield starts only from the verified Nest HUD; a stranded
+    # unknown screen parks named with zero taps (isolation recovers
+    # proven screens before this body runs).
+    if not _nest_ready(machine, text, regions):
+        raise RuntimeError("[shield_hud_unverified] Auto Shield: the Nest HUD was not verified; no tap was issued. Shielding remains ungated on retry from the verified HUD.")
     # OCR-only Bag entry, fail closed (#222): no blind/coordinate
     # bottom-nav fallback for shield, shielding itself never gated.
     if tap_label(machine,("Bag",),y_range=(.82,1.0),min_conf=45) is None:
@@ -48,8 +53,17 @@ def run(machine, options=None):
     if tap_label(machine,("Use",),min_conf=50) is None: raise RuntimeError("Owned Peace Shield Use button was not verified.")
     text,_=machine.wait_for_change(before,timeout=4.0,description="Shield activation confirmation")
     if re.search(r"diamond|💎|\$|buy|purchase|top.?up",text,re.I): raise RuntimeError("Shield confirmation blocked by purchase evidence.")
-    before,_=frame_text(machine)
-    if tap_label(machine,("Use","Confirm"),min_conf=55) is None: raise RuntimeError("Shield activation confirmation was not verified.")
-    machine.wait_for_change(before,timeout=4.0,description="Shield activation result")
+    # Manual capture: one Use tap, toast, count drops, NO confirm
+    # dialog.  Tapping "Use" again here would consume a second
+    # owned shield, so only an explicit Confirm dialog is tapped;
+    # otherwise outcome evidence (toast / timer) is required.
+    outcome=bool(re.search(r"(?:peace shield|shield|protection).{0,40}(?:activated|applied|in effect|successfully)|(?:activated|applied).{0,40}(?:peace shield|shield)",text,re.I))
+    if not outcome and re.search(r"confirm",text,re.I) and re.search(r"shield",text,re.I):
+        before,_=frame_text(machine)
+        if tap_label(machine,("Confirm",),min_conf=55) is None: raise RuntimeError("Shield activation confirmation was not verified.")
+        text,_=machine.wait_for_change(before,timeout=4.0,description="Shield activation result")
+        outcome=bool(re.search(r"(?:peace shield|shield|protection).{0,40}(?:activated|applied|in effect|successfully)|(?:activated|applied).{0,40}(?:peace shield|shield)",text,re.I))
+    if not outcome and not _nest_ready(machine,text,frame_text(machine)[1]):
+        raise RuntimeError("[shield_outcome_unverified] Auto Shield Use was tapped but no activation outcome was verified; Use was not tapped again and no diamond spend was issued.")
     if not exit_nest(machine): raise RuntimeError("Auto Shield could not verify return to nest HUD.")
     return {"success":True,"shield_applied":True,"duration":duration,"inventory_only":True,"returned_to_nest":True}
