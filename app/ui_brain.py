@@ -1056,6 +1056,18 @@ def traceback_to_nest(instance_id: str, max_hops: int = 5) -> dict[str, Any]:
     for hop in range(limit):
         if current == "nest_hud" and first["confidence"] >= 55:
             return {"recovered": True, "node_id": current, "hops": len(steps), "steps": steps}
+        if current in {"unknown", "unknown_popup", "nest_hud",
+                       "loading_screen", "system_dialog"}:
+            # Android Back at the nest HUD / an unclassified frame
+            # raises "Would you like to exit the game?" -- never press
+            # it there.  Park fail-closed; a human or a proven modal
+            # Cancel clears it, never OK/Back.
+            steps.append({"action": "parked_no_android_back",
+                          "from_node": current,
+                          "reason": "exit_game_guard"})
+            return {"recovered": current == "nest_hud",
+                    "node_id": current, "hops": len(steps),
+                    "steps": steps, "reason": "exit_game_guard"}
         graph = brain.graph()
         outgoing = [
             edge for edge in graph["edges"]
@@ -1074,31 +1086,12 @@ def traceback_to_nest(instance_id: str, max_hops: int = 5) -> dict[str, Any]:
                     "android back", "keycode back"} and current in {
                     "unknown", "unknown_popup", "nest_hud",
                     "loading_screen", "system_dialog"}:
-                chosen = None  # exit-game guard: see parked branch below
+                chosen = None  # exit-game guard: never Back at HUD/unknown
             if chosen:
                 regions, _text, _status = _ocr_scan(image)
                 origin = current
                 _execute_edge(adb_path, serial, image, chosen, regions)
                 steps.append({"action": chosen["tap_label"], "from_node": origin, "to_node": chosen["to_node"]})
-            elif current in {"unknown", "unknown_popup", "nest_hud",
-                             "loading_screen", "system_dialog"}:
-                # Android Back at the nest HUD / an unclassified frame
-                # raises "Would you like to exit the game?" -- never
-                # press it there.  Park fail-closed; a human or a
-                # proven modal Cancel clears it, never OK/Back.
-                steps.append({"action": "parked_no_android_back",
-                              "from_node": current,
-                              "reason": "exit_game_guard"})
-                return {"recovered": current == "nest_hud",
-                        "node_id": current, "hops": len(steps),
-                        "steps": steps, "reason": "exit_game_guard"}
-            elif current in ("", None) or float(first.get("confidence") or 0) < 55:
-                # Unknown/low-confidence frame may be the nest HUD;
-                # Back there opens the quit prompt.  Stop named,
-                # tap nothing.
-                return {"recovered": False, "node_id": current,
-                        "hops": len(steps), "steps": steps,
-                        "reason": "unknown_screen_no_back"}
             else:
                 _adb_back(adb_path, serial)
                 steps.append({"action": "Android Back", "to_node": "pending"})
