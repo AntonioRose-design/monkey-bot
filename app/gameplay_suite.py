@@ -582,9 +582,9 @@ def execute_shield_inventory(executor, instance, options, adb_path, adb_serial, 
     row_labels = (selected, selected.replace("Peace Shield", "Shield"))
     use = executor._find_same_row_action(inspection, row_labels, ("Use",))
     if use is None:
-        raise RuntimeError(f"{selected} is owned, but its same-row Use button was not OCR-confirmed. No action taken.")
+        raise RuntimeError(f"[shield_use_unverified] {selected} is owned, but its same-row Use button was not OCR-confirmed. No action taken.")
     if not _green(use, inspection["image"]):
-        raise RuntimeError(f"{selected} is owned, but its Use button was not visibly green; no shield action taken.")
+        raise RuntimeError(f"[shield_use_unverified] {selected} is owned, but its Use button was not visibly green; no shield action taken.")
     before = remaining
     safe_inspection = dict(inspection)
     safe_inspection["_verified_owned_shield_use"] = selected
@@ -653,6 +653,11 @@ def execute_shield_inventory(executor, instance, options, adb_path, adb_serial, 
             "inventory": inventory,
             "outcome_evidence": outcome_evidence,
             "returned_to_nest": returned_to_nest,
+            "shield_seconds_before": before,
+            "shield_seconds_after": renewed,
+            "owned_shield_count_before": inventory.get(selected, 0),
+            "owned_shield_count_after": parse_shield_inventory(
+                _text(after)).get(selected, 0),
             "shield_seconds_remaining": renewed, "diamond_spend": 0,
             "taps": taps}
 

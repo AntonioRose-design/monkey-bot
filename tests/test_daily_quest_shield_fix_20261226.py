@@ -188,6 +188,10 @@ class ShieldTests(unittest.TestCase):
         self.assertIn("owned_shield_count_decreased",
                       result["outcome_evidence"])
         self.assertTrue(result["returned_to_nest"])
+        self.assertEqual(result["shield_seconds_before"], 0)
+        self.assertIn("shield_seconds_after", result)
+        self.assertEqual(result["owned_shield_count_before"], 17)
+        self.assertEqual(result["owned_shield_count_after"], 16)
 
     def test_stranded_quest_screen_refused_zero_taps(self):
         executor, taps = self.make_executor({}, quest_page())
