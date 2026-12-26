@@ -32,7 +32,7 @@ class MonkeyMultiPlayerNativeWindowTests(unittest.TestCase):
         page = (ROOT / "app" / "static" / "multiplayer.html").read_text(encoding="utf-8")
         for value in ('id="setupLive"', 'id="setupLiveConsole"', 'api/monkey-emulator/jobs/',
                       'setTimeout(resolve,1500)', 'snapshot.error||snapshot.message',
-                      'Step 3 / 4 · Extracting / installing com.global.antgame'):
+                      'Step 3 / 4 · Installing Ant Legion'):
             self.assertIn(value, page)
 
     def test_open_desktop_manager_endpoint_targets_the_native_web_view(self):
@@ -118,8 +118,8 @@ class MonkeyMultiPlayerNativeWindowTests(unittest.TestCase):
         self.assertIn("timeoutMs:15000", page)         # guest list
         self.assertIn("timeoutMs:45000", page)         # host discovery
         self.assertIn('id="retryConnect"', page)
-        self.assertIn("NOT CONNECTED", page)
-        self.assertIn("GUEST LIST DEGRADED", page)
+        self.assertIn("Not connected", page)
+        self.assertIn("Ready · nest list retrying", page)
         boot = page.split("async function boot()", 1)[1]
         self.assertLess(boot.index("await refresh()"),
                         boot.index("discoverHost().then"))
