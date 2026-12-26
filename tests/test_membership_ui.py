@@ -12,13 +12,13 @@ class MembershipUiTests(unittest.TestCase):
             'data-tier="STANDARD"', 'data-tier="ELITE"',
             'data-tier="LEGENDARY_VIP"',
             "$10", "$25", "$34.99",
-            "28 core routines", "Auto farming", "Auto train troop",
+            "27 core routines", "Auto farming", "Auto train troop",
             "Smart resource management", "Event automation",
             "24/7 background operation", "Priority updates",
             "Advanced routines", "Deep resource scanning",
             "Auto shield &amp; defense", "Smart alliance support",
             "Faster execution", "Exclusive features",
-            "All 51 routines", "Ultimate auto farming",
+            "All 50 routines", "Ultimate auto farming",
             "Advanced battle support", "VIP priority support",
             "Early access", "Exclusive VIP rewards",
             'data-reserve-tier="STANDARD"', 'data-reserve-tier="ELITE"',
@@ -44,7 +44,7 @@ class MembershipUiTests(unittest.TestCase):
             "still need more clean runs before we call any routine proven",
             "tier features are founding promises, not proven results",
             "Basic shield protection is never paywalled",
-            "28 of 51 runnable routines",
+            "27 of 50 runnable routines",
         ):
             self.assertIn(marker, HTML)
 

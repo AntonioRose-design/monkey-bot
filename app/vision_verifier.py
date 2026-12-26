@@ -478,8 +478,8 @@ def classify_screen_state(inspection: dict[str, Any]) -> str:
     scene_states = {
         "nest_overview": "Main Nest", "nest_hud": "Main Nest",
         "settings": "Settings", "account": "Account",
-        "character_list": "Character List", "daily_quest": "Daily Quests",
-        "daily_quests": "Daily Quests", "world_map": "World Map",
+        "character_list": "Character List", "daily_quest": "Daily Quest",
+        "world_map": "World Map",
     }
     if not verified_nest_hud and (
         scene in {"modal_dialog", "monetization_overlay"}

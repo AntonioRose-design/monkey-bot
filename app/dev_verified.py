@@ -225,7 +225,9 @@ def sync_badges(
                 declared=key in declared,
                 previous_state=previous.get(key),
             )
-            badge["previous_state"] = previous.get(key)
+            # previous_state stays internal: exposing sync-history
+            # metadata made the universal badge payload differ
+            # between sequential per-profile calls.
             badges[key] = badge
             if previous.get(key) != badge["state"]:
                 db.execute(
