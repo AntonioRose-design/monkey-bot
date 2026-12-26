@@ -7,7 +7,6 @@ import json
 import os
 import re
 import sqlite3
-import subprocess
 import tempfile
 import time
 import zipfile
@@ -950,15 +949,13 @@ def _capture_instance(instance_id: str) -> tuple[str, str, bytes]:
     try:
         adb_path = find_adb_for_console(row["console_path"])
         serial = resolve_ldplayer_adb_serial(row["console_path"], int(row["emulator_index"]), adb_path=adb_path)
-        result = run_hidden(
-            [adb_path, "-s", serial, "exec-out", "screencap", "-p"],
-            capture_output=True, timeout=12, check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired, FileNotFoundError) as exc:
-        raise HTTPException(502, "ADB could not capture the selected emulator screen.") from exc
-    image_bytes = result.stdout or b""
-    if result.returncode != 0 or not image_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
-        raise HTTPException(502, "ADB did not return a valid PNG screenshot.")
+        from .adb_transport import capture_png
+        image_bytes = capture_png(adb_path, serial, timeout=12,
+                                  subprocess_runner=run_hidden)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(502, f"ADB could not capture the selected emulator screen: {str(exc)[:200]}") from exc
     return adb_path, serial, image_bytes
 
 
