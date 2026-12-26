@@ -78,6 +78,15 @@ def plan_rotation_capacity(
     cpu_divisor = _positive_setting("MONKEY_BOT_ROTATION_CPU_DIVISOR", DEFAULT_CPU_DIVISOR, maximum=64)
     cpu_budget = max(1, cpus // cpu_divisor)
     memory_budget = max(0, (available - reserved) // per_slot)
+    # Minimum-one admission: the 2 GiB host reserve must never silently
+    # deadlock an explicitly requested queue at zero slots forever (the
+    # 2026-12-24 live failure: 3,122 MB available admitted 0, so no
+    # LDPlayer ever launched). If one guest's budget physically fits in
+    # available RAM, admit exactly one and say so; concurrency above one
+    # still requires the full reserve. Below one guest, admit none.
+    minimum_one = memory_budget == 0 and available >= per_slot
+    if minimum_one:
+        memory_budget = 1
     effective = min(requested, cpu_budget, memory_budget)
     limits = []
     if cpu_budget < requested:
@@ -96,4 +105,16 @@ def plan_rotation_capacity(
         "memory_capacity": memory_budget,
         "limited_by": limits,
         "admitted": effective > 0,
+        # Named code so a queued-but-not-running slot is never a silent
+        # generic "queued": budget 0 means NOT running, waiting on host.
+        "failure_code": None if effective > 0 else "host_budget_zero",
+        "minimum_one_admitted": bool(minimum_one and effective == 1),
+        "message": (
+            "Host RAM is tight: admitting 1 slot (reserve waived for the "
+            "first guest only). Close other apps for more concurrency."
+            if minimum_one and effective == 1 else
+            "Not enough free RAM for even one guest; close other apps, "
+            "then the queue will start automatically."
+            if effective == 0 else ""
+        ),
     }

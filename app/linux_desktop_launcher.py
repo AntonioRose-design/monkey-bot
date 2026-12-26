@@ -22,32 +22,24 @@ STARTUP_TIMEOUT_SECONDS = 5.0
 
 
 def _auto_update_repository(root: Path, timeout: float = 5.0) -> tuple[str, str]:
-    """Fast-forward the Linux desktop checkout from origin/main when online."""
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    """Auto-update before the engine starts (Beard rule 2026-12-25).
+
+    Default mode ``auto``: a clean fast-forward is pulled now, so the
+    Uvicorn subprocess and Qt window that start next already run the
+    latest build — Linux never lags the browser. Dirty/diverged trees
+    block, offline keeps the installed checkout, and
+    MONKEYBOT_UPDATE_MODE=prompt|check|off restores check-only.
+    """
+    from .auto_update import LABELS, publish_build_env, run_auto_update
+
     try:
-        before = subprocess.run(
-            ["git", "rev-parse", "--short", "HEAD"], cwd=root, env=env,
-            capture_output=True, text=True, timeout=1.5, check=False,
-        )
-        commit = before.stdout.strip()[:16] if before.returncode == 0 else "unknown"
-        pull = subprocess.run(
-            ["git", "pull", "--ff-only", "origin", "main"], cwd=root, env=env,
-            capture_output=True, text=True, timeout=timeout, check=False,
-        )
-        if pull.returncode != 0:
-            logging.info("Linux desktop auto-update skipped: %s", (pull.stderr or pull.stdout).strip()[:500])
-            return commit or "unknown", "Update Skipped • Cached"
-        after = subprocess.run(
-            ["git", "rev-parse", "--short", "HEAD"], cwd=root, env=env,
-            capture_output=True, text=True, timeout=1.5, check=False,
-        )
-        if after.returncode == 0 and after.stdout.strip():
-            commit = after.stdout.strip()[:16]
-        return commit or "unknown", "Up to Date"
-    except (OSError, subprocess.TimeoutExpired) as exc:
+        status = run_auto_update(root, platform="linux-desktop", timeout=timeout)
+    except Exception as exc:
         logging.info("Linux desktop auto-update unavailable; using cached checkout: %s", exc)
         return "unknown", "Offline • Cached"
-
+    info = publish_build_env(root, status, "linux-desktop")
+    commit = status.current_commit if status.current_commit != "unknown" else info["commitShort"]
+    return commit, LABELS.get(status.state, "Update Skipped • Cached")
 
 def _port_is_open(port: int = PORT) -> bool:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
@@ -127,6 +119,7 @@ def _launch_qt_window(url: str = BASE_URL) -> int:
     try:
         from PyQt6.QtCore import QUrl
         from PyQt6.QtWidgets import QApplication, QMainWindow
+        from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile
         from PyQt6.QtWebEngineWidgets import QWebEngineView
     except ImportError as exc:
         raise RuntimeError(
@@ -144,7 +137,8 @@ def _launch_qt_window(url: str = BASE_URL) -> int:
         from PyQt6.QtGui import QIcon
         app.setWindowIcon(QIcon(str(icon_path)))
         window.setWindowIcon(QIcon(str(icon_path)))
-    view = QWebEngineView(window)
+    from .webview_storage import persistent_qt_view
+    view = persistent_qt_view(QWebEngineView, QWebEnginePage, QWebEngineProfile, 'monkeybot', window)
     view.setUrl(QUrl(url))
     window.setCentralWidget(view)
     window.show()
@@ -199,7 +193,7 @@ def run_desktop() -> int:
 
         _wait_for_api(timeout=STARTUP_TIMEOUT_SECONDS, server=server)
         logging.info("Local API returned HTTP 200; opening %s", BASE_URL)
-        return _launch_qt_window(BASE_URL)
+        return _launch_qt_window(f"{BASE_URL}/?v={commit}")
     except Exception:
         logging.exception("MonkeyBot Linux Desktop failed to start.")
         raise

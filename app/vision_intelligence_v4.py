@@ -6,11 +6,13 @@ runtime's Vision Intelligence and Resource Guardian gates.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
 import threading
 import time
+from collections import OrderedDict
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -21,17 +23,26 @@ try:
 except ImportError:  # Keep the API importable when Pillow is unavailable.
     Image = ImageChops = ImageFilter = ImageOps = ImageStat = None
 
+from .perception import hash_similarity, normalize_confidence, perceptual_dhash as _perceptual_dhash
+from .scene_arbiter import NEW_SCENES, arbitrate_scene
+
 router = APIRouter(prefix="/api/vision-intelligence-v4", tags=["vision-intelligence-v4"])
 
 SCENES = (
     "nest_overview",
     "left_drawer_open",
+    "gift_center",
+    "popup_dialog",
+    "modal_open",
     "modal_dialog",
     "world_map",
     "combat_dispatch",
     "event_minigame",
     "reconnect_or_loading",
     "monetization_overlay",
+    # Tech audit P2: real destination scenes, no longer "same_scene".
+    "alliance", "mail", "bag", "snail", "peanut", "daisy", "commander_info",
+    "building_detail",
     "unknown",
 )
 INTERRUPTION_SCENES = frozenset({
@@ -94,9 +105,13 @@ ACTION_DESTINATIONS = {
     "settings": "left_drawer_open",
     "quests": "same_scene",
     "daily quest": "same_scene",
-    "alliance": "same_scene",
-    "bag": "same_scene",
-    "mail": "same_scene",
+    "alliance": "alliance",
+    "bag": "bag",
+    "mail": "mail",
+    "snail": "snail",
+    "peanut": "peanut",
+    "daisy": "daisy",
+    "commander info": "commander_info",
     "build": "left_drawer_open",
     "build 0 1": "left_drawer_open",
     "construct": "left_drawer_open",
@@ -145,11 +160,8 @@ def _clamp(value: float, lower: float = 0.0, upper: float = 1.0) -> float:
 
 
 def _confidence(region: dict[str, Any]) -> float:
-    try:
-        value = float(region.get("confidence") or 0.0)
-    except (TypeError, ValueError):
-        return 0.0
-    return _clamp(value / 100.0 if value > 1.0 else value)
+    # Calibrated 0-1 scale; NaN/inf park at 0 instead of clamping to 1.
+    return normalize_confidence(region.get("confidence"))
 
 
 def _rect(region: dict[str, Any], width: int, height: int) -> tuple[int, int, int, int]:
@@ -168,21 +180,12 @@ def _center(region: dict[str, Any]) -> tuple[float, float]:
 
 
 def perceptual_dhash(image: Image.Image) -> str:
-    gray = image.convert("L").resize((9, 8), Image.Resampling.LANCZOS)
-    pixels = list(gray.getdata())
-    bits = 0
-    for y in range(8):
-        for x in range(8):
-            bits = (bits << 1) | int(pixels[y * 9 + x] > pixels[y * 9 + x + 1])
-    return f"{bits:016x}"
+    """Delegate to the canonical Perception dHash (identical values)."""
+    return _perceptual_dhash(image)
 
 
 def _hash_similarity(left: str, right: str) -> float:
-    if not re.fullmatch(r"[0-9a-f]{16}", str(left or ""), re.I):
-        return 0.0
-    if not re.fullmatch(r"[0-9a-f]{16}", str(right or ""), re.I):
-        return 0.0
-    return 1.0 - (int(left, 16) ^ int(right, 16)).bit_count() / 64.0
+    return hash_similarity(left, right)
 
 
 def _color_signature(image: Image.Image, bins: int = 8) -> list[float]:
@@ -299,6 +302,8 @@ def classify_semantic_scene(
         add("modal_dialog", 0.82, "centered dialog layout with modal action text")
     if drawer_labels and (list_shape or zones["left"] >= 1):
         add("left_drawer_open", 0.72 + min(0.18, len(items) * 0.012), "drawer labels and list-like screen layout")
+    if re.search(r"\bgift\s+center\b", normalized):
+        add("gift_center", 0.88, "Gift Center title/anchor OCR")
     if WORLD_MAP_RE.search(combined):
         add("world_map", 0.79 + (0.08 if zones["center"] >= 2 else 0.0), "world-map/search/coordinate OCR")
     if COMBAT_RE.search(combined):
@@ -339,6 +344,12 @@ def classify_semantic_scene(
     if len(near) > 1:
         scene = max(near, key=lambda pair: (priority.get(pair[0], 0), pair[1]))[0]
         confidence = scores[scene]
+    # The explicit Gift Center title is more specific than a generic drawer
+    # layout. Preserve modal/monetization/loading classifications, but alias
+    # left_drawer_open to gift_center whenever its OCR title is present.
+    if scene == "left_drawer_open" and re.search(r"\bgift\s+center\b", normalized):
+        scene = "gift_center"
+        confidence = scores.get("gift_center", confidence)
     return {
         "scene": scene,
         "confidence": round(_clamp(confidence), 4),
@@ -360,7 +371,84 @@ def classify_semantic_scene(
 def _clahe_grayscale(
     image: Image.Image, *, grid_size: int = 8, clip_limit: float = 2.0,
 ) -> Image.Image:
-    """PIL CLAHE implementation: clipped tile histograms with bilinear map blending."""
+    """CLAHE: clipped tile histograms with bilinear map blending.
+
+    The pure-Python implementation cost ~90ms on one button crop, and
+    template scoring runs it 7 scales x up to 20 templates x every OCR
+    region -- the dominant term in 20-45s routine steps.  The numpy path
+    below is byte-identical (same tile LUTs, same bankers rounding, same
+    float64 blend order; pinned by tests against the Python reference),
+    so no template score or threshold changes.  Without numpy it falls
+    back to the reference implementation unchanged.
+    """
+    try:
+        import numpy as np
+    except ImportError:
+        return _clahe_grayscale_python(
+            image, grid_size=grid_size, clip_limit=clip_limit)
+    gray = image.convert("L")
+    width, height = gray.size
+    if width < 2 or height < 2:
+        return _clahe_grayscale_python(
+            image, grid_size=grid_size, clip_limit=clip_limit)
+    grid_x = max(2, min(int(grid_size), width))
+    grid_y = max(2, min(int(grid_size), height))
+    pixels = np.asarray(gray)
+    maps = np.empty((grid_y, grid_x, 256), dtype=np.float64)
+    for ty in range(grid_y):
+        top = ty * height // grid_y
+        bottom = (ty + 1) * height // grid_y
+        for tx in range(grid_x):
+            left = tx * width // grid_x
+            right = (tx + 1) * width // grid_x
+            histogram = np.bincount(
+                pixels[top:bottom, left:right].ravel(), minlength=256,
+            ).astype(np.int64)
+            area = max(1, (right - left) * (bottom - top))
+            limit = max(1, int(clip_limit * area / 256.0))
+            excess = int(np.maximum(histogram - limit, 0).sum())
+            histogram = np.minimum(histogram, limit)
+            batch, residual = divmod(excess, 256)
+            if batch:
+                histogram = histogram + batch
+            if residual:
+                step = max(1, 256 // residual)
+                index = 0
+                while residual > 0 and index < 256:
+                    histogram[index] += 1
+                    residual -= 1
+                    index += step
+            maps[ty, tx] = np.clip(
+                np.rint(np.cumsum(histogram) * (255.0 / area)), 0, 255)
+    centers_x0 = 0.5 * width / grid_x
+    centers_y0 = 0.5 * height / grid_y
+    gx = np.clip(
+        (np.arange(width, dtype=np.float64) - centers_x0) / (width / grid_x),
+        0.0, float(grid_x - 1))
+    gy = np.clip(
+        (np.arange(height, dtype=np.float64) - centers_y0) / (height / grid_y),
+        0.0, float(grid_y - 1))
+    x0 = np.floor(gx).astype(np.int64)
+    y0 = np.floor(gy).astype(np.int64)
+    x1 = np.minimum(grid_x - 1, x0 + 1)
+    y1 = np.minimum(grid_y - 1, y0 + 1)
+    fx = np.clip(gx - x0, 0.0, 1.0)[None, :]
+    fy = np.clip(gy - y0, 0.0, 1.0)[:, None]
+    values = pixels.astype(np.int64)
+    a = maps[y0[:, None], x0[None, :], values]
+    b = maps[y0[:, None], x1[None, :], values]
+    c = maps[y1[:, None], x0[None, :], values]
+    d = maps[y1[:, None], x1[None, :], values]
+    upper = a * (1 - fx) + b * fx
+    lower = c * (1 - fx) + d * fx
+    output = np.clip(np.rint(upper * (1 - fy) + lower * fy), 0, 255)
+    return Image.fromarray(output.astype(np.uint8))
+
+
+def _clahe_grayscale_python(
+    image: Image.Image, *, grid_size: int = 8, clip_limit: float = 2.0,
+) -> Image.Image:
+    """Reference PIL CLAHE implementation (numpy fallback / test oracle)."""
     gray = image.convert("L")
     width, height = gray.size
     grid_x = max(2, min(int(grid_size), width))
@@ -444,9 +532,113 @@ def _edge_signature(image: Image.Image) -> Image.Image:
     return ImageOps.autocontrast(edges).resize((64, 64), Image.Resampling.LANCZOS)
 
 
+# Edge-signature caches.  Template scoring re-derived both sides from
+# scratch on every call: the template file was re-opened and re-CLAHE'd
+# for every region of every frame, and the identical candidate crop was
+# re-CLAHE'd once per template (up to 20x per region).  Signatures are
+# deterministic functions of exact pixels, so caching cannot serve stale
+# evidence: template entries key on (path, mtime_ns, size) -- a refreshed
+# harvest crop invalidates itself -- and candidate entries key on a hash
+# of the crop bytes.  Bounded LRU; 64x64 grayscale entries are ~4KB.
+_EDGE_SIGNATURE_CACHE_MAX = 256
+_template_signature_cache: OrderedDict[tuple, Image.Image] = OrderedDict()
+_candidate_signature_cache: OrderedDict[bytes, Image.Image] = OrderedDict()
+_edge_signature_cache_lock = threading.Lock()
+
+
+def _lru_get(cache: OrderedDict, key: Any) -> Image.Image | None:
+    with _edge_signature_cache_lock:
+        hit = cache.get(key)
+        if hit is not None:
+            cache.move_to_end(key)
+            return hit.copy()
+    return None
+
+
+def _lru_put(cache: OrderedDict, key: Any, signature: Image.Image) -> None:
+    with _edge_signature_cache_lock:
+        cache[key] = signature.copy()
+        cache.move_to_end(key)
+        while len(cache) > _EDGE_SIGNATURE_CACHE_MAX:
+            cache.popitem(last=False)
+
+
+def _template_edge_signature(template: Image.Image | str | Path) -> Image.Image:
+    """Edge signature for a template, cached by file identity for paths."""
+    if isinstance(template, (str, Path)):
+        path = Path(template)
+        try:
+            stat = path.stat()
+            key = (str(path.resolve()), stat.st_mtime_ns, stat.st_size)
+        except OSError:
+            key = None
+        if key is not None:
+            hit = _lru_get(_template_signature_cache, key)
+            if hit is not None:
+                return hit
+        with Image.open(path) as opened:
+            signature = _edge_signature(opened.convert("RGB"))
+        if key is not None:
+            _lru_put(_template_signature_cache, key, signature)
+        return signature
+    return _edge_signature(template.convert("RGB"))
+
+
+def _candidate_edge_signature(crop: Image.Image) -> Image.Image:
+    """Edge signature for a candidate crop, cached by exact crop pixels."""
+    try:
+        key = hashlib.blake2b(
+            f"{crop.width}x{crop.height}:{crop.mode}:".encode()
+            + crop.tobytes(), digest_size=16).digest()
+    except Exception:
+        return _edge_signature(crop)
+    hit = _lru_get(_candidate_signature_cache, key)
+    if hit is not None:
+        return hit
+    signature = _edge_signature(crop)
+    _lru_put(_candidate_signature_cache, key, signature)
+    return signature
+
+
 def _edge_correlation(first: Image.Image, second: Image.Image) -> tuple[float, float]:
-    left = list(first.convert("L").resize((64, 64), Image.Resampling.BILINEAR).getdata())
-    right = list(second.convert("L").resize((64, 64), Image.Resampling.BILINEAR).getdata())
+    def _pixels(image: Image.Image) -> list:
+        # Edge signatures are already 64x64 "L"; convert+resize at the
+        # same size is an identity copy, skip it (values unchanged).
+        if image.mode == "L" and image.size == (64, 64):
+            return list(image.getdata())
+        return list(image.convert("L").resize(
+            (64, 64), Image.Resampling.BILINEAR).getdata())
+
+    try:
+        import numpy as np
+
+        def _array(image: Image.Image):
+            if image.mode == "L" and image.size == (64, 64):
+                return np.asarray(image, dtype=np.int64).ravel()
+            return np.asarray(
+                image.convert("L").resize((64, 64), Image.Resampling.BILINEAR),
+                dtype=np.int64).ravel()
+
+        # Exact integer sums/dot products (int64 cannot overflow at
+        # 4096 px x 255^2); only the final divisions are float, so this
+        # matches the reference math to float-accumulation epsilon.
+        a = _array(first)
+        b = _array(second)
+        count = float(a.size)
+        mean_a = float(a.sum()) / count
+        mean_b = float(b.sum()) / count
+        var_a = float((a * a).sum()) - count * mean_a * mean_a
+        var_b = float((b * b).sum()) - count * mean_b * mean_b
+        mae = float(np.abs(a - b).sum()) / (255.0 * count)
+        if var_a <= 1e-18 or var_b <= 1e-18:
+            return 0.0, _clamp(1.0 - mae)
+        covariance = float((a * b).sum()) - count * mean_a * mean_b
+        correlation = covariance / math.sqrt(var_a * var_b)
+        return _clamp((correlation + 1.0) / 2.0), _clamp(1.0 - mae)
+    except ImportError:
+        pass
+    left = _pixels(first)
+    right = _pixels(second)
     mean_a = sum(left) / len(left)
     mean_b = sum(right) / len(right)
     delta_a = [value - mean_a for value in left]
@@ -472,12 +664,7 @@ def multi_scale_pyramid_match(
     if not isinstance(image, Image.Image):
         return {"score": 0.0, "scale": None, "method": "Template"}
     try:
-        if isinstance(template, (str, Path)):
-            with Image.open(template) as opened:
-                template_image = opened.convert("RGB")
-        else:
-            template_image = template.convert("RGB")
-        template_edges = _edge_signature(template_image)
+        template_edges = _template_edge_signature(template)
         left, top, right, bottom = _rect(region, image.width, image.height)
         center_x, center_y = (left + right) / 2.0, (top + bottom) / 2.0
         base_width, base_height = right - left, bottom - top
@@ -492,7 +679,7 @@ def multi_scale_pyramid_match(
             if crop_right - crop_left < 8 or crop_bottom - crop_top < 8:
                 continue
             candidate = image.crop((crop_left, crop_top, crop_right, crop_bottom))
-            candidate_edges = _edge_signature(candidate)
+            candidate_edges = _candidate_edge_signature(candidate)
             correlation, mae_score = _edge_correlation(template_edges, candidate_edges)
             score = 0.74 * correlation + 0.26 * mae_score
             if score > float(best["score"]):
@@ -522,6 +709,14 @@ def safe_tap_point(
     """Choose the safest point inside the target's inset interior, not on its border."""
     if image_width < 1 or image_height < 1:
         return {"safe": False, "reason": "invalid_screen_dimensions"}
+    # Explicitly localized OpenCV Ladybug icon hitboxes are exempt from the generic
+    # currency proximity buffer; the state machine still applies OCR/payment guards.
+    if region.get("bypass_currency_buffer") is True and str(region.get("source") or "").startswith("opencv_template:nest_hud_ladybug"):
+        left, top, right, bottom = _rect(region, image_width, image_height)
+        return {"safe": True, "x": (left + right)//2, "y": (top + bottom)//2,
+                "x_float": (left + right)/2, "y_float": (top + bottom)/2,
+                "inset": 0.0, "safety_buffer": float(safety_buffer),
+                "nearest_danger_distance": None, "bypass_currency_buffer": True}
     try:
         left, top, right, bottom = _rect(region, image_width, image_height)
     except (TypeError, ValueError):
@@ -602,7 +797,13 @@ def _scene_compatibility(expected: str, actual: str, source: str) -> bool:
         # Opening/closing a nest-side drawer or entering a building details page
         # may move between these two recognized nest UI layouts without leaving
         # the current navigation context.
-        return {actual, source}.issubset({"nest_overview", "left_drawer_open"})
+        if source in {"nest_overview", "nest_hud", "left_drawer_open"} and actual in {"nest_overview", "nest_hud", "left_drawer_open"}:
+            return True
+        # Gift Center can classify as a drawer or transient modal during animation.
+        return source in {"nest_overview", "nest_hud"} and actual in {
+            "gift_center", "left_drawer_open", "popup_dialog", "modal_open",
+            "modal_dialog", "reward_popup", "popup",
+        }
     aliases = {
         "left_drawer_open": {"left_drawer_open"},
         "event_minigame": {"event_minigame"},
@@ -633,31 +834,35 @@ class VisionIntelligenceV4:
         screen_text: str = "",
     ) -> dict[str, Any]:
         result = classify_semantic_scene(image, regions, screen_text)
-        signature = result.get("signature") or {}
+        # One scene arbiter (tech audit P2): destination scenes the semantic
+        # classifier never had (alliance/mail/bag/snail/peanut/daisy/
+        # commander_info) are decided by >=2 current-frame evidences with a
+        # margin, else unknown. Ambiguous destination evidence fails closed
+        # instead of falling back to a nest/drawer guess.
+        arbiter = arbitrate_scene({
+            "regions": regions or [], "text": screen_text,
+            "width": image.width if image is not None else 0,
+            "height": image.height if image is not None else 0,
+        })
+        result["arbiter"] = arbiter
+        if arbiter["scene"] in NEW_SCENES + ("building_detail",):
+            result["scene"] = arbiter["scene"]
+            result["confidence"] = arbiter["confidence"]
+        elif arbiter["fail_closed"] and arbiter["candidates"] and \
+                arbiter["candidates"][0]["scene"] in NEW_SCENES and \
+                arbiter["candidates"][0]["score"] >= 0.9 and \
+                result["scene"] in {"nest_overview", "left_drawer_open"}:
+            result["scene"] = "unknown"
+            result["confidence"] = 0.0
         with self._lock:
-            # Reuse a fleet-local perceptual signature only as corroboration, never
-            # as the sole signal capable of changing a semantic scene.
-            profile_scores = []
-            for known_scene, samples in self._signatures.items():
-                score = max(
-                    (_signature_similarity(signature, sample) for sample in samples[-8:]),
-                    default=0.0,
-                )
-                if score >= 0.84:
-                    profile_scores.append((known_scene, score))
-            if profile_scores and result["confidence"] >= 0.42:
-                known_scene, similarity = max(profile_scores, key=lambda item: item[1])
-                if known_scene == result["scene"]:
-                    result["confidence"] = round(_clamp(result["confidence"] + (similarity - 0.84) * 0.20), 4)
-                    result["signature_support"] = {"scene": known_scene, "similarity": round(similarity, 4)}
+            # Record-on-classify REMOVED (tech audit P2): classifying a frame
+            # must not train signature memory on its own guess. Only the
+            # last stable scene (state, not training data) is kept.
             scene = str(result.get("scene") or "unknown")
             if scene != "unknown" and float(result.get("confidence") or 0) >= 0.52:
-                samples = self._signatures.setdefault(scene, [])
-                samples.append(dict(signature))
-                del samples[:-12]
                 self._last_scene[str(instance_id)] = {
                     "scene": scene, "confidence": result["confidence"],
-                    "signature": dict(signature), "updated_at": _utc_now(),
+                    "signature": dict(result.get("signature") or {}), "updated_at": _utc_now(),
                 }
             result["instance_id"] = str(instance_id)
             result["classified_at"] = _utc_now()
@@ -763,9 +968,13 @@ class VisionIntelligenceV4:
     def expected_scene_for_action(
         self, action_label: str, source_scene: str, explicit: str | None = None,
     ) -> str:
+        normalized = _normal(action_label)
+        # Opening Gift Center is a drawer/modal navigation from the Nest, not a
+        # transition to the Nest overview. Keep it generic until OCR verifies it.
+        if normalized == "gift center ladybug":
+            return "same_scene"
         if explicit in SCENES or explicit == "same_scene":
             return str(explicit)
-        normalized = _normal(action_label)
         if normalized in ACTION_DESTINATIONS:
             return ACTION_DESTINATIONS[normalized]
         if normalized in {"go", "upgrade", "enter"} and source_scene == "left_drawer_open":
@@ -795,7 +1004,15 @@ class VisionIntelligenceV4:
         self, expected_scene: str, actual_scene: str, source_scene: str,
         actual_confidence: float,
     ) -> dict[str, Any]:
-        interruption = actual_scene in INTERRUPTION_SCENES
+        # A modal/drawer classification immediately after opening the nest Gift Center
+        # is an expected navigation surface, not a popup interruption. Monetization
+        # and reconnect overlays remain hard interruptions.
+        gift_center_transition = (
+            expected_scene == "same_scene"
+            and source_scene in {"nest_overview", "nest_hud"}
+            and actual_scene in {"modal_dialog", "popup_dialog", "modal_open", "gift_center", "left_drawer_open"}
+        )
+        interruption = actual_scene in INTERRUPTION_SCENES and not gift_center_transition
         matched = _scene_compatibility(expected_scene, actual_scene, source_scene)
         uncertain = actual_scene == "unknown" or float(actual_confidence) < 0.62
         # For an explicitly predicted destination, an unclassified frame is not
@@ -841,7 +1058,9 @@ class VisionIntelligenceV4:
             label = _normal(region.get("label"))
             if label not in {_normal(item) for item in SAFE_DISMISS_LABELS}:
                 continue
-            if _confidence(region) < 0.70:
+            # General verify floor from the single calibrated scale.
+            from .perception import VERIFY_CONFIDENCE
+            if _confidence(region) < VERIFY_CONFIDENCE:
                 continue
             safety = safe_tap_point(
                 region, image_width, image_height, regions,

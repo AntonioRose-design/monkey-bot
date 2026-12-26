@@ -258,6 +258,28 @@ class ResourceGuardianTests(unittest.TestCase):
         assert result["category"] == "diamonds"
 
 
+    def test_reward_modal_heading_and_reward_text_do_not_block_free_ok(self):
+        engine = _guardian(self.tmp_path)
+        result = _evaluate(
+            engine, action="OK",
+            text="Notice on Streamlining Pack Purchase Process • Diamond x50",
+            routine="daily_login_rewards",
+            inspection={"vision_intelligence_v4": {"scene": "modal_dialog"}},
+        )
+        assert result["decision"] == "ALLOW"
+        assert result["category"] == "navigation"
+
+    def test_modal_direct_diamond_control_remains_blocked(self):
+        engine = _guardian(self.tmp_path)
+        result = _evaluate(
+            engine, action="Diamonds",
+            text="Notice on Streamlining Pack Purchase Process • Diamond x50",
+            routine="daily_login_rewards",
+            inspection={"vision_intelligence_v4": {"scene": "modal_dialog"}},
+        )
+        assert result["decision"] == "DENY"
+        assert result["category"] == "diamonds"
+
     def test_nest_hud_remote_diamond_balance_and_topup_copy_do_not_block_navigation(self):
         engine = _guardian(self.tmp_path)
         result = _evaluate(

@@ -10,6 +10,98 @@ from app import vision_verifier as verifier
 
 
 class VisionVerifierTests(unittest.TestCase):
+    def test_screen_state_classifier_recognizes_navigation_screens_and_popups(self):
+        self.assertEqual(verifier.classify_screen_state({
+            "text": "Guide | Rank | Settings",
+        }), "More Drawer Open")
+        self.assertEqual(verifier.classify_screen_state({
+            "text": "Account Switch Character",
+        }), "Account")
+        self.assertEqual(verifier.classify_screen_state({
+            "text": "S374 Queen Level 15 Alliance ABC New Character",
+        }), "Character List")
+        self.assertEqual(verifier.classify_screen_state({
+            "vision_intelligence_v4": {"scene": "world_map"},
+        }), "World Map")
+        self.assertEqual(verifier.classify_screen_state({
+            "vision_intelligence_v4": {"scene": "modal_dialog"},
+        }), "Popup Overlay")
+
+    def test_verified_nest_hud_overrides_false_v4_modal_classification(self):
+        self.assertEqual(verifier.classify_screen_state({
+            "vision_intelligence_v4": {"scene": "modal_dialog", "confidence": 0.91},
+            "vision_intelligence": {"screen_state": "nest_hud", "screen_confidence": 0.92},
+        }), "Main Nest")
+        self.assertEqual(verifier.classify_screen_state({
+            "vision_intelligence_v4": {"scene": "modal_dialog", "confidence": 0.91},
+            "vision_intelligence": {"screen_state": "world_map", "screen_confidence": 0.92},
+        }), "Popup Overlay")
+
+    def test_nest_hud_events_anchor_is_bounded_and_scene_gated(self):
+        class Frame:
+            width = 1080
+            height = 2400
+
+        anchor = verifier.nest_hud_events_anchor({
+            "image": Frame(),
+            "vision_intelligence_v4": {"scene": "nest_hud"},
+        })
+        self.assertEqual(anchor["label"], "Entrance")
+        self.assertEqual(anchor["match_method"], "nest_hud_spatial_memory_anchor")
+        self.assertLess(anchor["left"] + anchor["width"], 1080)
+        self.assertLess(anchor["top"] + anchor["height"], 2400)
+        self.assertIsNone(verifier.nest_hud_events_anchor({
+            "image": Frame(),
+            "vision_intelligence_v4": {"scene": "events_modal"},
+        }))
+        self.assertIsNone(verifier.nest_hud_events_anchor({
+            "image": Frame(),
+            "vision_intelligence_v4": {"scene": "unknown"},
+        }))
+
+    def test_daily_supply_leaf_anchor_requires_both_badges_and_nest_scene(self):
+        from PIL import Image, ImageDraw
+
+        image = Image.new("RGB", (1080, 2400), "black")
+        draw = ImageDraw.Draw(image)
+        draw.ellipse((800, 1400, 818, 1418), fill=(230, 35, 35))
+        draw.ellipse((825, 1390, 848, 1413), fill=(245, 180, 35))
+        draw.rectangle((834, 1395, 839, 1405), fill=(255, 225, 80))
+        draw.ellipse((834, 1408, 839, 1413), fill=(255, 225, 80))
+        found = verifier.daily_supply_leaf_anchor({
+            "image": image, "vision_intelligence_v4": {"scene": "nest_hud"},
+        })
+        self.assertIsNotNone(found)
+        self.assertEqual(found["anchor_id"], "ant_legion.nest_hud.daily_supply_leaf.events_entry")
+        self.assertEqual(found["match_method"], "nest_hud_daily_supply_leaf_visual_badge")
+        self.assertAlmostEqual((found["left"] + found["width"] / 2) / image.width, 0.78, delta=0.01)
+        self.assertAlmostEqual((found["top"] + found["height"] / 2) / image.height, 0.63, delta=0.02)
+        self.assertIsNone(verifier.daily_supply_leaf_anchor({
+            "image": image, "vision_intelligence_v4": {"scene": "events_modal"},
+        }))
+        self.assertIsNone(verifier.daily_supply_leaf_anchor({
+            "image": Image.new("RGB", (1080, 2400), "black"),
+            "vision_intelligence_v4": {"scene": "nest_hud"},
+        }))
+
+    def test_ocr_target_resolution_uses_individual_word_bounds(self):
+        found = verifier.ocr_target_candidates(
+            [{"label": "Guide | Rank | Settings", "left": 10, "top": 20,
+              "width": 300, "height": 30, "confidence": 98}],
+            "Settings",
+            raw_regions=[
+                {"text": "Guide", "left": 10, "top": 20, "width": 50, "height": 30, "confidence": 98},
+                {"text": "|", "left": 65, "top": 20, "width": 8, "height": 30, "confidence": 98},
+                {"text": "Rank", "left": 80, "top": 20, "width": 45, "height": 30, "confidence": 98},
+                {"text": "|", "left": 130, "top": 20, "width": 8, "height": 30, "confidence": 98},
+                {"text": "Settings", "left": 145, "top": 20, "width": 75, "height": 30, "confidence": 98},
+            ],
+        )
+        # The individual word itself is the tap target, not the full grouped drawer line.
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0]["left"], 145)
+        self.assertEqual(found[0]["width"], 75)
+
     def test_safe_popup_dismissal_only_returns_exact_safe_controls(self):
         self.assertEqual(verifier.safe_popup_dismissal_candidate([
             {"label": "Tap to continue", "confidence": 92},

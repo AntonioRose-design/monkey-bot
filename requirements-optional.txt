@@ -1,0 +1,13 @@
+# Install only for the feature you enable; core MonkeyBot stays lightweight.
+# Nothing in this file is installed by the user installer.
+discord.py>=2.4,<3
+# Explicit pin matching requirements.txt / the locks (was a floating
+# range that could drift from the RapidOCR runtime).
+onnxruntime==1.32.0
+# YOLO / Ultralytics: TRAINING-ONLY and AGPL-3.0 (code and weights).
+# Shadow/eval only until Antonio's licensing call for closed paid use
+# (docs/HUD_YOLO.md). Do not ship a YOLO model in the installer or
+# release payload, and do not make detection depend on it: with no
+# model file present the detector reports unavailable and MonkeyBot
+# runs exactly as before.
+ultralytics>=8.3,<9

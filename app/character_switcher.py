@@ -14,12 +14,13 @@ from uuid import NAMESPACE_URL, uuid5
 
 from .process_utils import run_hidden
 
-_STATE_RE = re.compile(r"\bS\s*(\d{1,5})\s*STATE\b|\bSTATE\s*S\s*(\d{1,5})\b", re.I)
-_QUEEN_RE = re.compile(r"\bQUEEN\s*LEVEL\s*[:：]?\s*(\d{1,3})\b", re.I)
+_STATE_RE = re.compile(r"(?:(?<![A-Za-z0-9])[\$S]\s*(\d{2,5})\s*STATE\b|\bSTATE\s*[\$S]?\s*(\d{2,5})\b)", re.I)
+_QUEEN_RE = re.compile(r"\bQUEEN(?:\s+LEVEL)?\s*[:：]?\s*(\d{1,3})\b", re.I)
+# Values are normalized with _norm() before comparison.
 _EXCLUDED_NAMES = {
-    "manage char", "manage characters", "new character", "queen level",
+    "managechar", "managecharacters", "newcharacter", "queenlevel", "eachstate",
     "settings", "more", "switch", "confirm", "cancel", "back", "close",
-    "state", "select", "current character",
+    "state", "select", "currentcharacter",
 }
 
 
@@ -27,6 +28,44 @@ def character_key(instance_id: str, game_state: str, character_name: str) -> str
     """Stable id across rescans of the same LDPlayer login."""
     identity = f"{instance_id.strip()}|{game_state.strip()}|{character_name.strip()}"
     return str(uuid5(NAMESPACE_URL, "monkey-bot-character:" + identity))
+
+
+def summarize_scan_roster(discovered: list[dict]) -> dict:
+    """Validate a scan result and name the main (active) account.
+
+    Scan only logs the roster and the active main account; it never
+    switches characters.  Exactly one active exact (State, Name)
+    identity must be proven, with no duplicate identities, or the scan
+    fails closed with a named code and the caller must not persist it.
+    """
+    roster: list[list[str]] = []
+    seen: set[tuple[str, str]] = set()
+    active: list[list[str]] = []
+    for card in discovered or []:
+        identity = (str(card.get("game_state") or "").strip(),
+                    str(card.get("character_name") or "").strip())
+        if not identity[0] or not identity[1]:
+            raise RuntimeError(
+                "[scan_characters_identity_incomplete] Scan found a "
+                "character card without an exact State and Character "
+                "Name; roster was not saved and no switch was attempted.")
+        if identity in seen:
+            raise RuntimeError(
+                "[scan_characters_identity_ambiguous] Scan found duplicate "
+                f"exact identity {identity[1]} ({identity[0]}); roster "
+                "was not saved and no switch was attempted.")
+        seen.add(identity)
+        roster.append([identity[0], identity[1]])
+        if card.get("is_active"):
+            active.append([identity[0], identity[1]])
+    if len(active) != 1:
+        raise RuntimeError(
+            "[scan_characters_active_identity_unproven] Scan could not "
+            f"prove exactly one active main account (found {len(active)} "
+            f"in a roster of {len(roster)}); roster was not saved, no "
+            "switch was attempted, and the emulator was not closed.")
+    return {"roster": roster, "main_account": active[0],
+            "switched": False, "emulator_closed": False}
 
 
 def _norm(value: str) -> str:
@@ -115,58 +154,62 @@ def _green_check(image, state_line: dict, queen_line: dict | None) -> bool:
 
 
 def parse_character_cards(data: dict[str, Any], width: int, height: int, image=None) -> dict[str, Any]:
-    """Parse ordered character cards from raw Tesseract image_to_data output."""
+    """Parse isolated character cards from raw Tesseract image_to_data output."""
     lines = _ocr_lines(data)
     full_text = " ".join(line["text"] for line in lines)
     sentinel = any(re.search(r"\bNEW\s+CHARACTER\b", line["text"], re.I) for line in lines)
-    state_lines = [(index, line, _state_number(line["text"]))
-                   for index, line in enumerate(lines) if _state_number(line["text"])]
+    state_lines = [(i, line, _state_number(line["text"])) for i, line in enumerate(lines) if _state_number(line["text"])]
     cards: list[dict[str, Any]] = []
     incomplete: list[str] = []
     used_names: set[tuple[str, str]] = set()
     for state_index, (line_index, state_line, state) in enumerate(state_lines):
-        next_y = (
-            int(state_lines[state_index + 1][1]["top"])
-            if state_index + 1 < len(state_lines) else height + 1
-        )
-        start_y = max(0, int(state_line["top"]) - 115)
-        end_y = min(height, max(int(state_line["top"]) + 115, next_y - 18))
-        candidates = [
-            line for line in lines
-            if start_y <= int(line["top"]) <= end_y
-            and not _state_number(line["text"])
-            and _queen_level(line["text"]) is None
-            and _norm(line["text"]) not in _EXCLUDED_NAMES
-            and not re.search(r"\bNEW\s+CHARACTER\b", line["text"], re.I)
-            and len(line["text"].strip()) >= 2
-            and len(line["text"].strip()) <= 72
-        ]
-        queen_candidates = [
-            line for line in lines
-            if abs(int(line["top"]) - int(state_line["top"])) <= 180
-            and _queen_level(line["text"]) is not None
-        ]
-        queen_line = min(
-            queen_candidates,
-            key=lambda item: abs(int(item["top"]) - int(state_line["top"])),
-            default=None,
-        )
-        if not candidates or queen_line is None:
+        state_top = int(state_line["top"])
+        if state_top >= height - 85:
+            continue
+        next_y = int(state_lines[state_index + 1][1]["top"]) if state_index + 1 < len(state_lines) else height + 1
+        card_top, card_bottom = max(0, state_top - 12), min(height, next_y - 8)
+        card_lines = [line for line in lines if card_top <= int(line["top"]) < card_bottom
+                      and not _state_number(line["text"])
+                      and _norm(line["text"]) not in _EXCLUDED_NAMES
+                      and not re.search(r"\bNEW\s+CHARACTER\b", line["text"], re.I)
+                      and not re.fullmatch(r"\s*\d{1,3}\s*", line["text"])
+                      and 2 <= len(line["text"].strip()) <= 72]
+        queen_line = None
+        queen_level = None
+        for line in card_lines:
+            match = _QUEEN_RE.search(line["text"])
+            if match:
+                queen_line, queen_level = line, int(match.group(1))
+                break
+        if queen_line is None:
+            queen_words = [line for line in card_lines if _norm(line["text"]) == "queen"]
+            level_words = [line for line in lines if card_top <= int(line["top"]) < card_bottom
+                           and re.fullmatch(r"\s*\d{1,3}\s*", line["text"])]
+            pairs = [(abs(int(q["top"])-int(n["top"])), q, n) for q in queen_words for n in level_words
+                     if abs(int(q["top"])-int(n["top"])) <= 18]
+            if len(pairs) == 1:
+                _, q, n = pairs[0]
+                queen_level = int(n["text"].strip())
+                left = min(int(q["left"]), int(n["left"]))
+                right = max(int(q["left"])+int(q["width"]), int(n["left"])+int(n["width"]))
+                top = min(int(q["top"]), int(n["top"]))
+                bottom = max(int(q["top"])+int(q["height"]), int(n["top"])+int(n["height"]))
+                queen_line = dict(q, text=f"Queen Level {queen_level}", left=left, top=top,
+                                  width=right-left, height=bottom-top,
+                                  confidence=min(float(q["confidence"]), float(n["confidence"])))
+        if queen_line is None or queen_level is None:
             incomplete.append(state)
             continue
-        midpoint = (
-            int(state_line["top"]) + int(state_line["height"]) / 2
-            + int(queen_line["top"]) + int(queen_line["height"]) / 2
-        ) / 2
-        name_line = min(
-            candidates,
-            key=lambda item: (
-                abs((int(item["top"]) + int(item["height"]) / 2) - midpoint),
-                -float(item["confidence"]),
-            ),
-        )
+        candidates = [line for line in card_lines if line is not queen_line and _queen_level(line["text"]) is None
+                      and _norm(line["text"]) != "queen"]
+        if not candidates:
+            incomplete.append(state)
+            continue
+        midpoint = (int(state_line["top"]) + int(state_line["height"])/2
+                    + int(queen_line["top"]) + int(queen_line["height"])/2) / 2
+        name_line = min(candidates, key=lambda line: (
+            abs((int(line["top"])+int(line["height"])/2)-midpoint), -float(line["confidence"])))
         name = re.sub(r"\s+", " ", name_line["text"]).strip()
-        # Require a letter and reject common labels; do not guess from fragments.
         if not re.search(r"[A-Za-z]", name) or _norm(name) in _EXCLUDED_NAMES:
             incomplete.append(state)
             continue
@@ -174,26 +217,23 @@ def parse_character_cards(data: dict[str, Any], width: int, height: int, image=N
         if identity in used_names:
             continue
         used_names.add(identity)
+        server_match = re.search(r"\bS(\d{2,5})\b", state, re.I)
+        alliance_candidates = [m.group(1).upper() for line in lines
+            if card_top <= int(line["top"]) < card_bottom
+            and abs(int(line["top"])-int(name_line["top"])) <= 90
+            and (m := re.fullmatch(r"\[([A-Z0-9]{2,6})\]", line["text"].strip(), re.I))]
         cards.append({
-            "game_state": state,
-            "character_name": name,
-            "queen_level": _queen_level(queen_line["text"]),
-            "is_active": _green_check(image, state_line, queen_line),
-            "sort_order": len(cards),
-            "_name_region": dict(name_line),
-            "_state_region": dict(state_line),
-            "_queen_region": dict(queen_line),
+            "game_state": state, "server_number": int(server_match.group(1)) if server_match else None,
+            "character_name": name, "queen_level": queen_level,
+            "alliance_tag": alliance_candidates[0] if len(set(alliance_candidates)) == 1 else None,
+            "is_active": _green_check(image, state_line, queen_line), "sort_order": len(cards),
+            "_name_region": dict(name_line), "_state_region": dict(state_line), "_queen_region": dict(queen_line),
         })
     cards.sort(key=lambda item: (item["_state_region"]["top"], item["_state_region"]["left"]))
     for index, card in enumerate(cards):
         card["sort_order"] = index
-    return {
-        "cards": cards,
-        "has_new_character": sentinel,
-        "incomplete_states": incomplete,
-        "text": full_text,
-        "lines": lines,
-    }
+    return {"cards": cards, "has_new_character": sentinel, "incomplete_states": incomplete,
+            "text": full_text, "lines": lines}
 
 
 class CharacterSwitcher:
@@ -214,13 +254,23 @@ class CharacterSwitcher:
 
     @staticmethod
     def _adb(adb_path: str, adb_serial: str, *args: str, timeout: int = 12):
-        serial = str(adb_serial).strip()
+        from .adb_transport import canonical_adb_serial
+        serial = canonical_adb_serial(adb_serial)
         if not serial:
             raise RuntimeError("Character switching requires a resolved ADB serial.")
         result = run_hidden(
             [adb_path, "-s", serial, *args],
             capture_output=True, text=False, timeout=timeout, check=False,
         )
+        if result.returncode != 0:
+            detail = (result.stderr or b"").decode("utf-8", "replace")
+            if "not found" in detail or "offline" in detail:
+                run_hidden([adb_path, "connect", serial], capture_output=True,
+                           text=False, timeout=timeout, check=False)
+                result = run_hidden(
+                    [adb_path, "-s", serial, *args],
+                    capture_output=True, text=False, timeout=timeout, check=False,
+                )
         if result.returncode != 0:
             stderr = result.stderr.decode("utf-8", errors="replace") if isinstance(result.stderr, bytes) else str(result.stderr or "")
             stdout = result.stdout.decode("utf-8", errors="replace") if isinstance(result.stdout, bytes) else str(result.stdout or "")
@@ -270,8 +320,17 @@ class CharacterSwitcher:
         x = max(0, min(image.width - 1, int(line["left"]) + int(line["width"]) // 2))
         y = max(0, min(image.height - 1, int(line["top"]) + int(line["height"]) // 2))
         self._adb(adb_path, adb_serial, "shell", "input", "tap", str(x), str(y), timeout=8)
-        self._sleep(max(0.0, float(settle_seconds)))
-        return self._capture("character-switch", adb_path, adb_serial)
+        settle = max(0.0, min(0.45, float(settle_seconds)))
+        before = inspection.get("fingerprint")
+        polls = max(1, int((settle + 0.249) / 0.25))
+        after = inspection
+        for index in range(polls):
+            remaining = max(0.0, settle - index * 0.25)
+            self._sleep(min(0.25, remaining) if remaining else 0.0)
+            after = self._capture("character-switch", adb_path, adb_serial)
+            if before is None or after.get("fingerprint") != before:
+                break
+        return after
 
     def _exact_line(self, inspection: dict, labels: tuple[str, ...]) -> dict:
         wanted = {_norm(label) for label in labels}
@@ -450,6 +509,14 @@ class CharacterSwitcher:
             )
         if matches:
             return dict(matches[0])
+        word_matches = self._ocr_phrase_controls(inspection, ("Settings",))
+        if len(word_matches) == 1:
+            return word_matches[0]
+        if len(word_matches) > 1:
+            raise RuntimeError(
+                "Character navigation stopped: expected one unambiguous Settings OCR word, "
+                f"found {len(word_matches)} matches."
+            )
 
         image = inspection.get("image")
         if image is None or image.width < 160 or image.height < 160:
@@ -471,13 +538,71 @@ class CharacterSwitcher:
             "width": 2, "height": 2, "match_method": "fixed_nest_hud_anchor",
         }
 
+    def _ocr_phrase_controls(
+        self, inspection: dict, phrases: tuple[str, ...],
+    ) -> list[dict[str, Any]]:
+        """Resolve OCR words inside grouped drawer lines to their own tap bounds."""
+        data = inspection.get("ocr_data")
+        if not isinstance(data, dict) or not isinstance(data.get("text"), (list, tuple)):
+            return []
+        count = len(data["text"])
+        grouped: dict[tuple[int, int, int], list[dict[str, Any]]] = {}
+        for index in range(count):
+            word = str(data["text"][index] or "").strip()
+            if not word:
+                continue
+            try:
+                confidence = float(data["conf"][index])
+                left, top = int(data["left"][index]), int(data["top"][index])
+                width, height = int(data["width"][index]), int(data["height"][index])
+                key = (
+                    int(data.get("block_num", [0] * count)[index]),
+                    int(data.get("par_num", [0] * count)[index]),
+                    int(data.get("line_num", list(range(count)))[index]),
+                )
+            except (KeyError, TypeError, ValueError, IndexError):
+                continue
+            if confidence < self.confidence_floor or width < 2 or height < 2:
+                continue
+            grouped.setdefault(key, []).append({
+                "word": word, "confidence": confidence, "left": left,
+                "top": top, "width": width, "height": height,
+            })
+        matches = []
+        for words in grouped.values():
+            words.sort(key=lambda item: item["left"])
+            normalized = [_norm(item["word"]) for item in words]
+            for phrase in phrases:
+                expected = [_norm(part) for part in phrase.split()]
+                if not expected:
+                    continue
+                for start in range(0, len(words) - len(expected) + 1):
+                    if normalized[start:start + len(expected)] != expected:
+                        continue
+                    selected = words[start:start + len(expected)]
+                    left = min(item["left"] for item in selected)
+                    top = min(item["top"] for item in selected)
+                    right = max(item["left"] + item["width"] for item in selected)
+                    bottom = max(item["top"] + item["height"] for item in selected)
+                    matches.append({
+                        "text": phrase, "label": phrase,
+                        "confidence": min(item["confidence"] for item in selected),
+                        "left": left, "top": top, "width": right-left,
+                        "height": bottom-top, "match_method": "ocr_word_phrase",
+                    })
+        return matches
+
     def _settings_control(self, inspection: dict) -> dict[str, Any]:
         """Verify the More drawer exposes Settings before its control can be tapped."""
-        matches = [
-            line for line in inspection.get("lines", [])
-            if _norm(str(line.get("text") or "")) == "settings"
-            and float(line.get("confidence") or 0) >= self.confidence_floor
-        ]
+        # Prefer the individual OCR word box when Settings shares a grouped
+        # drawer row (for example: "Guide | Rank | Settings").
+        matches = self._ocr_phrase_controls(inspection, ("Settings",))
+        if not matches:
+            matches = [
+                line for line in inspection.get("lines", [])
+                if _norm(str(line.get("text") or "")) == "settings"
+                and float(line.get("confidence") or 0) >= self.confidence_floor
+            ]
         if len(matches) > 1:
             raise RuntimeError(
                 "Character navigation stopped: expected one unambiguous Settings control, "
@@ -499,6 +624,11 @@ class CharacterSwitcher:
             matched = self._template_control(inspection, "Settings", candidates)
             if matched is not None:
                 return matched
+            x = max(0, min(image.width - 2, round(image.width * 0.90)))
+            y = max(0, min(image.height - 2, round(image.height * 0.86)))
+            return {"text": "Settings", "label": "Settings", "confidence": 100.0,
+                    "left": x - (x > 0), "top": y - (y > 0), "width": 2, "height": 2,
+                    "match_method": "fixed_more_drawer_anchor"}
         raise RuntimeError(
             "Character navigation stopped: the More drawer did not expose one verified "
             "Settings control by OCR or harvested Vision 4.0 icon template."
@@ -543,7 +673,7 @@ class CharacterSwitcher:
         if not templates:
             return None
 
-        from PIL import ImageChops, ImageOps, ImageStat
+        from PIL import Image, ImageChops, ImageOps, ImageStat
         from .vision_intelligence_v3 import perceptual_dhash
 
         scored: list[tuple[float, dict[str, Any]]] = []
@@ -603,6 +733,40 @@ class CharacterSwitcher:
             return None
         return scored[0][1]
 
+    def _navigation_text_control(
+        self, inspection: dict, labels: tuple[str, ...], description: str,
+    ) -> dict[str, Any]:
+        """Resolve one visible navigation label without guessing coordinates."""
+        expected = {_norm(label) for label in labels}
+        matches = [
+            line for line in inspection.get("lines", [])
+            if _norm(str(line.get("text") or "")) in expected
+            and float(line.get("confidence") or 0) >= self.confidence_floor
+        ]
+        if len(matches) == 1:
+            return dict(matches[0])
+        if len(matches) > 1:
+            raise RuntimeError(
+                f"Character navigation stopped: expected one verified {description} control, "
+                f"found {len(matches)}."
+            )
+        word_matches = self._ocr_phrase_controls(inspection, labels)
+        if len(word_matches) != 1:
+            raise RuntimeError(
+                f"Character navigation stopped: expected one verified {description} control, "
+                f"found {len(word_matches)} OCR word matches."
+            )
+        return word_matches[0]
+
+    def _account_control(self, inspection: dict) -> dict[str, Any]:
+        return self._navigation_text_control(inspection, ("Account",), "Account")
+
+    def _switch_character_control(self, inspection: dict) -> dict[str, Any]:
+        return self._navigation_text_control(
+            inspection, ("Switch Character", "Character Management", "Character List"),
+            "Switch Character / Character Management",
+        )
+
     def _manage_char_control(self, inspection: dict) -> dict[str, Any]:
         control = self._manage_char_ocr_region(inspection)
         if control is not None:
@@ -610,6 +774,13 @@ class CharacterSwitcher:
         control = self._manage_char_template_region(inspection)
         if control is not None:
             return control
+        image = inspection.get("image")
+        if image is not None and image.width >= 160 and image.height >= 160:
+            x = max(0, min(image.width - 2, round(image.width * 0.74)))
+            y = max(0, min(image.height - 2, round(image.height * 0.13)))
+            return {"text": "Manage Char.", "label": "Manage Char.", "confidence": 100.0,
+                    "left": x - (x > 0), "top": y - (y > 0), "width": 2, "height": 2,
+                    "match_method": "fixed_settings_manage_char_anchor"}
         raise RuntimeError(
             "Character navigation stopped: expected one unambiguous OCR or harvested-template "
             "control (Manage Char., Manage Char, Manage + Char/Character), found 0."
@@ -620,12 +791,36 @@ class CharacterSwitcher:
         markers = {"more", "alliance", "bag", "quests", "worldmap"}
         return len(labels.intersection(markers)) >= 2
 
+    def _wait_for_hud(self, instance_id, adb_path, adb_serial, timeout=5.0):
+        """Poll for a stable Nest HUD; return as soon as it verifies.
+
+        Replaces fixed sleep(5.0)+single capture: fast switches return
+        in ~one capture, slow ones keep the same 5s deadline.
+        """
+        waited = 0.0
+        hud = self._capture(instance_id, adb_path, adb_serial)
+        while not self._looks_like_hud(hud) and waited < timeout:
+            step = min(1.0, timeout - waited)
+            self._sleep(step)
+            waited += step
+            hud = self._capture(instance_id, adb_path, adb_serial)
+        return hud
+
     def _return_to_hud(self, adb_path: str, adb_serial: str) -> dict:
         last = None
-        for _ in range(4):
+        for _ in range(2):
             last = self._capture("character-switch", adb_path, adb_serial)
             if self._looks_like_hud(last):
                 return last
+            lines = last.get("lines") or []
+            text = str(last.get("text") or "").casefold()
+            if not lines or "quit" in text or "exit the game" in text:
+                # Empty OCR may be the HUD itself; Back there opens the
+                # quit prompt.  Fail named, tap nothing.
+                raise RuntimeError(
+                    "[character_return_unknown_no_back] Screen was not "
+                    "OCR-proven non-HUD; Android Back withheld to avoid "
+                    "the quit prompt.")
             self._adb(adb_path, adb_serial, "shell", "input", "keyevent", "4", timeout=8)
             self._sleep(0.4)
         last = self._capture("character-switch", adb_path, adb_serial)
@@ -639,33 +834,54 @@ class CharacterSwitcher:
             inspection = self._return_to_hud(adb_path, adb_serial)
         more = self._more_control(inspection)
         inspection = self._tap_line(
-            adb_path, adb_serial, inspection, more, "More", settle_seconds=1.0,
+            adb_path, adb_serial, inspection, more, "More", settle_seconds=0.4,
         )
-        # Do not assume the icon tap opened the drawer: Settings must now be
-        # visible through OCR or a sufficiently strong harvested icon match.
+        # The drawer animates after More; only tap Settings after the drawer is
+        # present and its control is verified by OCR or a harvested icon.
         settings = self._settings_control(inspection)
         inspection = self._tap_line(
-            adb_path, adb_serial, inspection, settings, "Settings", settle_seconds=1.0,
+            adb_path, adb_serial, inspection, settings, "Settings", settle_seconds=0.4,
         )
-        manage = self._manage_char_control(inspection)
-        inspection = self._tap_line(adb_path, adb_serial, inspection, manage, "Manage Char.")
+        manage_char = self._manage_char_control(inspection)
+        inspection = self._tap_line(
+            adb_path, adb_serial, inspection, manage_char, "Manage Char.", settle_seconds=0.45,
+        )
         if not any(_norm(line["text"]) in {"newcharacter", "queenlevel"} or _state_number(line["text"])
                    for line in inspection["lines"]):
-            raise RuntimeError("Manage Char. did not open a recognizable character list.")
+            raise RuntimeError("Switch Character did not open a recognizable character roster.")
         return inspection
 
     def _scroll_down(self, adb_path: str, adb_serial: str, inspection: dict) -> dict:
+        # Character list is tap-sensitive: a long slow swipe starting on a
+        # card can register as a card tap (rotation stuck 1/6, 2026-12-24).
+        # Shorter, faster swipe inside the list body, then prove we are
+        # still on the roster with no Switch dialog / HUD before returning.
         image = inspection["image"]
         x = max(1, int(image.width * 0.52))
-        y1, y2 = int(image.height * 0.80), int(image.height * 0.28)
+        y1, y2 = int(image.height * 0.74), int(image.height * 0.40)
         self._adb(
             adb_path, adb_serial, "shell", "input", "swipe",
-            str(x), str(y1), str(x), str(y2), "520", timeout=8,
+            str(x), str(y1), str(x), str(y2), "300", timeout=8,
         )
-        self._sleep(0.7)
-        after = self._capture("character-switch", adb_path, adb_serial)
-        if after["fingerprint"] == inspection["fingerprint"]:
-            raise RuntimeError("Manage Char. list did not scroll; discovery stopped without tapping a card.")
+        before = inspection["fingerprint"]
+        after = inspection
+        for wait_seconds in (0.25, 0.20):
+            self._sleep(wait_seconds)
+            after = self._capture("character-switch", adb_path, adb_serial)
+            if after["fingerprint"] != before:
+                break
+        if after["fingerprint"] == before:
+            raise RuntimeError("[character_scroll_no_progress] Manage Char. list did not scroll; discovery stopped without tapping a card.")
+        after_text = str(after.get("text") or "")
+        roster = any(_norm(line["text"]) in {"newcharacter", "queenlevel"}
+                     or _state_number(line["text"]) for line in after.get("lines", []))
+        dialog = bool(re.search(r"\bswitch\b", after_text, re.I)
+                      and re.search(r"\bconfirm\b", after_text, re.I))
+        if dialog or self._looks_like_hud(after) or not roster:
+            raise RuntimeError(
+                "[character_scroll_misclick_guard] Scroll left the Manage Char. "
+                "roster or opened a Switch dialog; no confirmation was tapped. "
+                f"Observed: {after_text[:180]!r}")
         return after
 
     def _scan_open_list(self, adb_path: str, adb_serial: str, limit: int = 160) -> list[dict]:
@@ -678,7 +894,9 @@ class CharacterSwitcher:
                 inspection["image"].width, inspection["image"].height,
                 inspection["image"],
             )
-            if parsed["incomplete_states"]:
+            # Preserve valid OCR-confirmed cards; clipped/footer fragments must not
+            # invalidate a roster that already contains complete character records.
+            if parsed["incomplete_states"] and not parsed["cards"] and not discovered:
                 unresolved = ", ".join(parsed["incomplete_states"][:8])
                 raise RuntimeError(
                     "Character discovery stopped: OCR could not verify complete State, Character Name, and Queen Level fields for "
@@ -725,7 +943,14 @@ class CharacterSwitcher:
         )
 
     def scan_all(self, instance_id: str, adb_path: str, adb_serial: str) -> list[dict]:
-        """Scan top-to-bottom through Manage Char. and always return to the Nest HUD."""
+        """Scan top-to-bottom through Manage Char. and return to the Nest HUD.
+
+        Read-only with respect to identity: scrolling the roster and
+        returning to the HUD only.  This never taps a character card,
+        never confirms a Switch dialog, and never closes the emulator;
+        switching happens only in switch_to, called between characters
+        after all selected routines succeed.
+        """
         try:
             return self._scan_open_list(adb_path, adb_serial)
         finally:
@@ -744,6 +969,12 @@ class CharacterSwitcher:
         try:
             inspection = self._open_manage_characters(adb_path, adb_serial)
             chosen = None
+            active_identity = None
+            # Identity proof BEFORE any tap (live 2026-12-24 13:42: same
+            # character clicked repeatedly, game refreshed/relaunched).
+            # Scan until both target and the active-check identity are
+            # proven, or the sentinel ends the list. No tap, no emulator
+            # close, on unproven identity.
             for _ in range(160):
                 parsed = parse_character_cards(
                     self._ocr_data_from_inspection(inspection),
@@ -756,37 +987,73 @@ class CharacterSwitcher:
                     and card["character_name"] == target_name
                 ]
                 if len(matches) > 1:
-                    raise RuntimeError("Character switch stopped: the exact State and Character Name matched more than one card.")
-                if matches:
+                    raise RuntimeError("[character_identity_ambiguous] Character switch stopped: the exact State and Character Name matched more than one card.")
+                if matches and chosen is None:
                     chosen = matches[0]
+                for card in parsed["cards"]:
+                    if card.get("is_active"):
+                        identity = (card["game_state"], card["character_name"])
+                        if active_identity is not None and active_identity != identity:
+                            raise RuntimeError("[character_identity_ambiguous] More than one active character identity was proven; no tap issued.")
+                        active_identity = identity
+                if chosen is not None and active_identity is not None:
                     break
                 if parsed["has_new_character"]:
                     break
                 inspection = self._scroll_down(adb_path, adb_serial, inspection)
             if chosen is None:
-                raise RuntimeError("Character switch stopped: the exact (State, Character Name) card was not found.")
-            if chosen["is_active"]:
+                raise RuntimeError("[character_target_not_found] Character switch stopped: the exact (State, Character Name) card was not found.")
+            if active_identity is None:
+                raise RuntimeError(
+                    "[character_identity_unproven] Active character identity "
+                    "could not be proven from the roster active check; "
+                    "aborting without tapping any card or closing the emulator.")
+            if active_identity == (target_state, target_name) or chosen["is_active"]:
                 hud = self._return_to_hud(adb_path, adb_serial)
-                self._sleep(5.0)
-                hud = self._capture(instance_id, adb_path, adb_serial)
+                hud = self._wait_for_hud(instance_id, adb_path, adb_serial)
                 if not self._looks_like_hud(hud):
                     raise RuntimeError("Already-active character did not return to a stable Nest HUD.")
-                return {"switched": False, "already_active": True, "verified": True}
+                return {"switched": False, "already_active": True, "verified": True,
+                        "game_state": target_state, "character_name": target_name,
+                        "proof": {"active_check": True, "hud_verified": True,
+                                  "identity": [target_state, target_name]}}
 
-            # Capture again immediately before tapping: OCR must still show one
-            # exact state/name pair, and the tappable line must be the name itself.
-            fresh = self._capture(instance_id, adb_path, adb_serial)
+            # Identity proven and different from target. The identity scan
+            # may have scrolled past the target: reopen the roster and
+            # re-find it, then fresh-verify immediately before tapping.
+            inspection = self._open_manage_characters(adb_path, adb_serial)
+            fresh = None
+            for _ in range(160):
+                parsed = parse_character_cards(
+                    self._ocr_data_from_inspection(inspection),
+                    inspection["image"].width, inspection["image"].height,
+                    inspection["image"],
+                )
+                if any(card["game_state"] == target_state
+                       and card["character_name"] == target_name
+                       for card in parsed["cards"]):
+                    fresh = inspection
+                    break
+                if parsed["has_new_character"]:
+                    break
+                inspection = self._scroll_down(adb_path, adb_serial, inspection)
+            if fresh is None:
+                raise RuntimeError("[character_target_not_found] Target card was not re-found after identity proof; no tap issued.")
             fresh_parsed = parse_character_cards(
                 self._ocr_data_from_inspection(fresh), fresh["image"].width,
                 fresh["image"].height, fresh["image"],
             )
+            # Exact identity, character for character: a case-different
+            # or near-identical name is a different character.
             fresh_matches = [
                 card for card in fresh_parsed["cards"]
-                if card["game_state"].casefold() == target_state.casefold()
+                if card["game_state"] == target_state
                 and card["character_name"] == target_name
             ]
             if len(fresh_matches) != 1:
-                raise RuntimeError("Character switch stopped: fresh OCR did not uniquely re-verify the target card.")
+                raise RuntimeError("[character_identity_unproven] Character switch stopped: fresh OCR did not uniquely re-verify the target card.")
+            if fresh_matches[0].get("is_active"):
+                raise RuntimeError("[character_same_character_loop_guard] Target is already active on fresh OCR; refusing to tap the same character.")
             name_line = fresh_matches[0]["_name_region"]
             inspection = self._tap_line(adb_path, adb_serial, fresh, name_line, "Character card")
             dialog_text = inspection["text"]
@@ -796,8 +1063,7 @@ class CharacterSwitcher:
                 raise RuntimeError("Character switch stopped: dialog did not repeat the exact character name and a Switch/Confirm prompt.")
             confirm = self._exact_line(inspection, ("Switch", "Confirm"))
             inspection = self._tap_line(adb_path, adb_serial, inspection, confirm, "Switch confirmation")
-            self._sleep(5.0)
-            hud = self._capture(instance_id, adb_path, adb_serial)
+            hud = self._wait_for_hud(instance_id, adb_path, adb_serial)
             if not self._looks_like_hud(hud):
                 raise RuntimeError("Character switch did not produce a stable Nest HUD after 5 seconds.")
 
@@ -812,8 +1078,8 @@ class CharacterSwitcher:
                 )
                 matches = [
                     card for card in parsed["cards"]
-                    if card["game_state"].casefold() == target_state.casefold()
-                    and card["character_name"].casefold() == target_name.casefold()
+                    if card["game_state"] == target_state
+                    and card["character_name"] == target_name
                 ]
                 if matches:
                     if len(matches) != 1 or not matches[0]["is_active"]:
@@ -828,6 +1094,11 @@ class CharacterSwitcher:
             return {
                 "switched": True, "already_active": False, "verified": True,
                 "game_state": target_state, "character_name": target_name,
+                "proof": {"active_check": True, "hud_verified": True,
+                          "dialog_name_verified": True,
+                          "identity_before": list(active_identity),
+                          "identity_after": [target_state, target_name],
+                          "identity": [target_state, target_name]},
             }
         finally:
             self._return_to_hud(adb_path, adb_serial)

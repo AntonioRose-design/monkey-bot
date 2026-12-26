@@ -5,7 +5,7 @@ import subprocess
 
 def prepare_disk(qemu_img, disk, size_gib=8):
     disk = Path(disk).resolve()
-    if not 4 <= size_gib <= 64:
+    if not 4 <= size_gib <= 8:
         raise ValueError("Invalid virtual disk capacity")
     disk.parent.mkdir(parents=True, exist_ok=True)
     with disk.open("xb"):
@@ -19,17 +19,21 @@ def prepare_disk(qemu_img, disk, size_gib=8):
     return disk
 
 
-def installer_command(qemu, iso, disk, memory_mb=1536, accelerated=True):
+def installer_command(qemu, iso, disk, memory_mb=1536, accelerated=True, accelerator=None):
     iso = Path(iso).resolve(strict=True)
     disk = Path(disk).resolve(strict=True)
     if not iso.is_file() or iso.suffix.lower() != ".iso":
         raise ValueError("Expected an Android installation ISO")
     if not disk.is_file() or disk == iso or "," in str(disk):
         raise ValueError("Expected a separate virtual disk")
-    if not 1024 <= memory_mb <= 2048:
-        raise ValueError("Initial low-memory test range is 1024–2048 MB")
-    return [qemu, "-machine", "q35", "-accel", "kvm" if accelerated else "tcg",
-            "-m", str(memory_mb), "-smp", "1", "-cdrom", str(iso),
+    if not 1024 <= memory_mb <= 1536:
+        raise ValueError("Lean installer range is 1024–1536 MB")
+    from engine.qemu_launch import select_accelerator
+    accel = accelerator or select_accelerator(accelerated)
+    if accel not in {"whpx", "kvm", "tcg"}:
+        raise ValueError("Invalid QEMU accelerator")
+    return [qemu, "-machine", "q35", "-accel", accel,
+            "-m", str(memory_mb), "-smp", "2", "-cdrom", str(iso),
             "-drive", f"file={disk},format=qcow2,if=virtio",
             "-boot", "order=d", "-device", "virtio-vga",
             "-display", "gtk", "-nic", "user,model=virtio-net-pci"]

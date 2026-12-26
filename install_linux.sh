@@ -1,29 +1,62 @@
 #!/usr/bin/env bash
+# MonkeyBot Linux (Debian/Ubuntu, incl. ChromeOS Crostini) source install.
+# For a packaged install use the tarball/.deb from
+# packaging/linux/build_linux_release.sh instead.
 set -Eeuo pipefail
-ROOT="$(cd -- "$(dirname -- "\${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 if ! command -v apt-get >/dev/null 2>&1; then
   echo "This installer supports Debian/Ubuntu Linux, including ChromeOS Crostini." >&2
+  echo "On other distros install python3>=3.11, adb and tesseract, then see docs/LINUX.md." >&2
   exit 1
 fi
-if [[ "\${EUID}" -eq 0 ]]; then SUDO=(); else SUDO=(sudo); fi
+if [[ "${EUID}" -eq 0 ]]; then SUDO=(); else SUDO=(sudo); fi
 
 echo "[Ant Legion Universe] Installing Linux system dependencies…"
-"\${SUDO[@]}" apt-get update
-"\${SUDO[@]}" apt-get install -y tesseract-ocr adb psmisc python3-venv python3-tk python3-dev python3-pil hicolor-icon-theme build-essential pkg-config desktop-file-utils
-echo "[Ant Legion Universe] Creating/updating the Python virtual environment…"
-python3 -m venv --system-site-packages .venv
-.venv/bin/python -m pip install --upgrade pip wheel
-.venv/bin/python -m pip install -r requirements-dev.txt fastapi "uvicorn[standard]" httpx pillow pytesseract PyQt6-WebEngine
+"${SUDO[@]}" apt-get update
+"${SUDO[@]}" apt-get install -y adb psmisc python3 python3-venv python3-tk hicolor-icon-theme desktop-file-utils
+# Tesseract is optional (RapidOCR is primary): never fail the install
+# over it; the app detects the executable and degrades gracefully.
+"${SUDO[@]}" apt-get install -y tesseract-ocr || \
+  echo "[Ant Legion Universe] WARNING: tesseract-ocr not installed; Tesseract OCR paths will report unavailable (RapidOCR still works)." >&2
 
-echo "[Ant Legion Universe] Generating the four native desktop icons…"
+python3 - <<'PY'
+import sys
+if sys.version_info < (3, 11):
+    raise SystemExit(
+        f"MonkeyBot needs Python >= 3.11, found {sys.version.split()[0]}. "
+        "Install a newer python3 (e.g. deadsnakes PPA on Ubuntu) and re-run."
+    )
+print(f"[Ant Legion Universe] Python {sys.version.split()[0]} OK")
+PY
+
+echo "[Ant Legion Universe] Creating/updating the Python virtual environment…"
+python3 -m venv .venv
+.venv/bin/python -m pip install --upgrade pip wheel
+# Pinned runtime dependencies only. The dev toolchain
+# (ruff/mypy/playwright/coverage) is for CI/contributors and must not
+# land on a user machine. requirements-runtime.lock is the complete
+# exact-version closure; --no-deps keeps the installed set exactly
+# that closure (single pinned opencv-python-headless build, never a
+# GUI opencv-python), and requirements.lock +
+# constraints.txt keep user and CI versions from drifting. The
+# declarations below are listed too so a lock/declaration mismatch
+# fails loudly instead of silently installing the wrong set.
+# Remove the GUI OpenCV build from older installs first (it shares
+# cv2 files with the headless build), plus the legacy
+# rapidocr-onnxruntime package replaced by rapidocr 3.x; absent is fine.
+.venv/bin/python -m pip uninstall -y opencv-python rapidocr-onnxruntime >/dev/null 2>&1 || true
+.venv/bin/python -m pip install --no-deps -r requirements-runtime.lock \
+  -r requirements.txt -c requirements.lock -c constraints.txt \
+  "pytesseract>=0.3.13,<1" "PyQt6-WebEngine>=6.7,<7"
+
+echo "[Ant Legion Universe] Generating the universe desktop icons…"
 .venv/bin/python "$ROOT/scripts/generate_universe_icons.py"
 PYTHONPATH="$ROOT" .venv/bin/python -c "import app.main; print('MonkeyBot FastAPI import: OK')"
 
 ICON_ROOT="$ROOT/assets/icons"
-for name in ant_legion_universe monkeybot_desktop monkey_multiplayer monkey_emulator; do
+for name in ant_legion_universe monkeybot_desktop monkey_multiplayer; do
   test -s "$ICON_ROOT/$name.png"
-  test -s "$ICON_ROOT/$name.ico"
 done
 
 APP_DIR="$HOME/.local/share/applications"
@@ -33,27 +66,27 @@ if command -v xdg-user-dir >/dev/null 2>&1; then
   configured_desktop="$(xdg-user-dir DESKTOP 2>/dev/null || true)"
   if [[ -n "$configured_desktop" ]]; then DESKTOP_DIR="$configured_desktop"; fi
 fi
-mkdir -p "$APP_DIR" "$DESKTOP_DIR" \
-  "$ICON_THEME/256x256/apps" "$ICON_THEME/512x512/apps"
+mkdir -p "$APP_DIR" "$DESKTOP_DIR" "$ICON_THEME/512x512/apps"
 
-for name in ant_legion_universe monkeybot_desktop monkey_multiplayer monkey_emulator; do
-  install -m 0644 "$ICON_ROOT/$name.png" "$ICON_THEME/256x256/apps/$name.png"
+for name in ant_legion_universe monkeybot_desktop monkey_multiplayer; do
   install -m 0644 "$ICON_ROOT/$name.png" "$ICON_THEME/512x512/apps/$name.png"
 done
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
   gtk-update-icon-cache -f "$ICON_THEME" >/dev/null 2>&1 || true
 fi
 
-# Remove the legacy duplicate desktop launcher from both application menus and Desktop.
+# Remove the legacy duplicate desktop launcher from menus and Desktop.
 rm -f "$APP_DIR/monkey-emulator.desktop" \
   "$APP_DIR/Monkey Emulator.desktop" \
   "$DESKTOP_DIR/Monkey Emulator.desktop" \
   "$DESKTOP_DIR/monkey-emulator.desktop"
 
 write_desktop_entry() {
-  local file="$1" name="$2" comment="$3" module="$4" icon="$5" extra_args="\${6:-}"
+  local file="$1" name="$2" comment="$3" module="$4" icon="$5" extra_args="${6:-}"
   local target="$APP_DIR/$file"
   rm -f "$target" "$DESKTOP_DIR/$name.desktop"
+  # Icon is a theme name (installed above), not an absolute path, so the
+  # entry keeps working if the checkout moves. Path is never quoted.
   cat > "$target" <<DESKTOP
 [Desktop Entry]
 Version=1.0
@@ -63,7 +96,7 @@ GenericName=$name
 Comment=$comment
 Exec="$ROOT/.venv/bin/python" -m $module $extra_args
 Path=$ROOT
-Icon=$ICON_ROOT/$icon.png
+Icon=$icon
 Terminal=false
 Categories=Game;Utility;
 StartupNotify=true
@@ -71,11 +104,14 @@ DESKTOP
   chmod 0644 "$target"
   cp "$target" "$DESKTOP_DIR/$name.desktop"
   chmod 0755 "$DESKTOP_DIR/$name.desktop"
+  if command -v gio >/dev/null 2>&1; then
+    gio set "$DESKTOP_DIR/$name.desktop" metadata::trusted true 2>/dev/null || true
+  fi
 }
 
 write_desktop_entry "ant-legion-universe.desktop" "Ant Legion Universe" "Four connected Ant Legion universes" \
   "app.universe_desktop_launcher" "ant_legion_universe"
-write_desktop_entry "monkeybot-desktop.desktop" "MonkeyBot Desktop" "Local Ant Legion automation and Vision Intelligence 5.0" \
+write_desktop_entry "monkeybot-desktop.desktop" "MonkeyBot Desktop" "Local Ant Legion automation control center" \
   "app.linux_desktop_launcher" "monkeybot_desktop"
 write_desktop_entry "monkey-multiplayer.desktop" "Monkey MultiPlayer" "Manage Ant Legion Android instances and farm queues" \
   "app.multiplayer_launcher" "monkey_multiplayer" "--icon monkey_multiplayer"

@@ -72,6 +72,34 @@ class CharacterOCRTests(unittest.TestCase):
         self.assertTrue(result["cards"][1]["is_active"])
         self.assertNotIn("New Character", [card["character_name"] for card in result["cards"]])
 
+    def test_state_regex_accepts_dollar_and_s_prefixes_but_not_footer(self):
+        data = ocr_data([
+            ("$374 State", 100), ("Beard", 125), ("Queen Level 48", 150),
+            ("S514 State", 240), ("Monkey", 265), ("Queen Level 12", 290),
+            ("each state.", 350), ("New Character", 390),
+        ])
+        result = parse_character_cards(data, 480, 420)
+        self.assertEqual([card["game_state"] for card in result["cards"]], ["S374 State", "S514 State"])
+        self.assertEqual([card["server_number"] for card in result["cards"]], [374, 514])
+
+    def test_split_queen_and_level_rows_are_combined_within_eighteen_pixels(self):
+        data = ocr_data([
+            ("S374 State", 100), ("Beard", 125), ("Queen", 150), ("48", 165),
+            ("New Character", 350),
+        ])
+        result = parse_character_cards(data, 480, 420)
+        self.assertEqual(len(result["cards"]), 1)
+        self.assertEqual(result["cards"][0]["queen_level"], 48)
+
+    def test_partial_bottom_card_is_skipped_without_losing_valid_cards(self):
+        data = ocr_data([
+            ("S374 State", 100), ("Beard", 125), ("Queen Level 48", 150),
+            ("S515 State", 350), ("New Character", 390),
+        ])
+        result = parse_character_cards(data, 480, 420)
+        self.assertEqual([(card["game_state"], card["character_name"]) for card in result["cards"]],
+                         [("S374 State", "Beard")])
+
     def test_character_identity_is_stable_across_rescans(self):
         first = character_key("slot-7", "S374 State", "Beard O' War")
         second = character_key("slot-7", "S374 State", "Beard O' War")
@@ -179,7 +207,7 @@ class CharacterOCRTests(unittest.TestCase):
                 "image": Image.new("RGB", (600, 900), "black"), "lines": [],
             }))
 
-    def test_more_and_settings_navigation_each_waits_one_second(self):
+    def test_manage_char_navigation_uses_direct_tile_with_fast_settle(self):
         switcher = CharacterSwitcher(sleeper=lambda _seconds: None)
         image = Image.new("RGB", (480, 720), "black")
         hud = {"image": image, "lines": [
@@ -190,7 +218,7 @@ class CharacterOCRTests(unittest.TestCase):
             {"text": "Settings", "confidence": 96, "left": 200, "top": 280, "width": 80, "height": 20},
         ]}
         settings_open = {"image": image, "lines": [
-            {"text": "Manage Char.", "confidence": 94, "left": 170, "top": 260, "width": 120, "height": 24},
+            {"text": "Manage Char.", "confidence": 96, "left": 300, "top": 90, "width": 100, "height": 24},
         ]}
         character_list = {"image": image, "lines": [
             {"text": "Queen Level 42", "confidence": 96, "left": 170, "top": 210, "width": 140, "height": 24},
@@ -201,8 +229,11 @@ class CharacterOCRTests(unittest.TestCase):
         ) as tap:
             result = switcher._open_manage_characters("adb", "emulator-5554")
         self.assertIs(result, character_list)
-        self.assertEqual(tap.call_args_list[0].kwargs["settle_seconds"], 1.0)
-        self.assertEqual(tap.call_args_list[1].kwargs["settle_seconds"], 1.0)
+        self.assertEqual(tap.call_count, 3)
+        self.assertEqual(tap.call_args_list[0].kwargs["settle_seconds"], 0.4)
+        self.assertEqual(tap.call_args_list[1].kwargs["settle_seconds"], 0.4)
+        self.assertEqual(tap.call_args_list[2].args[4], "Manage Char.")
+        self.assertEqual(tap.call_args_list[2].kwargs["settle_seconds"], 0.45)
 
     def test_ambiguous_navigation_control_is_rejected(self):
         switcher = CharacterSwitcher(sleeper=lambda _seconds: None)
@@ -258,6 +289,27 @@ class CharacterOCRTests(unittest.TestCase):
             self.assertAlmostEqual(tap_x / image.width, 0.935, delta=0.002)
             self.assertAlmostEqual(tap_y / image.height, 0.955, delta=0.002)
 
+    def test_settings_token_is_targeted_inside_grouped_more_drawer_ocr_line(self):
+        switcher = CharacterSwitcher(sleeper=lambda _seconds: None)
+        words = ["Guide", "|", "Rank", "|", "Settings"]
+        lefts = [80, 145, 165, 220, 245]
+        inspection = {
+            "image": Image.new("RGB", (480, 720), "black"),
+            "lines": [{"text": "Guide | Rank | Settings", "confidence": 98,
+                       "left": 80, "top": 620, "width": 230, "height": 24}],
+            "ocr_data": {
+                "text": words, "conf": [98] * 5,
+                "left": lefts, "top": [620] * 5,
+                "width": [50, 10, 45, 10, 65], "height": [24] * 5,
+                "block_num": [1] * 5, "par_num": [1] * 5, "line_num": [1] * 5,
+            },
+        }
+        control = switcher._settings_control(inspection)
+        self.assertEqual(control["label"], "Settings")
+        self.assertEqual(control["match_method"], "ocr_word_phrase")
+        self.assertEqual(control["left"], 245)
+        self.assertEqual(control["width"], 65)
+
     def test_settings_icon_template_can_verify_more_drawer_without_settings_ocr(self):
         with tempfile.TemporaryDirectory() as folder:
             template_dir = Path(folder)
@@ -278,17 +330,14 @@ class CharacterOCRTests(unittest.TestCase):
             self.assertEqual(control["label"], "Settings")
             self.assertGreaterEqual(control["template_score"], 0.80)
 
-    def test_settings_control_fails_closed_when_neither_ocr_nor_template_exists(self):
+    def test_settings_control_uses_fixed_more_drawer_anchor_after_ocr_and_template_miss(self):
         with tempfile.TemporaryDirectory() as folder:
-            switcher = CharacterSwitcher(
-                sleeper=lambda _seconds: None,
-                template_dir=Path(folder),
-            )
-            with self.assertRaisesRegex(RuntimeError, "Settings"):
-                switcher._settings_control({
-                    "image": Image.new("RGB", (480, 720), "black"),
-                    "lines": [],
-                })
+            image = Image.new("RGB", (480, 720), "black")
+            switcher = CharacterSwitcher(sleeper=lambda _seconds: None, template_dir=Path(folder))
+            control = switcher._settings_control({"image": image, "lines": []})
+            self.assertEqual(control["match_method"], "fixed_more_drawer_anchor")
+            self.assertAlmostEqual((control["left"] + control["width"] / 2) / image.width, 0.90, delta=0.002)
+            self.assertAlmostEqual((control["top"] + control["height"] / 2) / image.height, 0.86, delta=0.002)
 
 
 
@@ -315,8 +364,8 @@ class CharacterOCRTests(unittest.TestCase):
                  "top": 280, "width": 80, "height": 20},
             ]}
             settings_open = {"image": image, "lines": [
-                {"text": "Manage Char.", "confidence": 94, "left": 170,
-                 "top": 260, "width": 120, "height": 24},
+                {"text": "Manage Char.", "confidence": 95, "left": 300,
+                 "top": 90, "width": 100, "height": 24},
             ]}
             character_list = {"image": image, "lines": [
                 {"text": "S374 State", "confidence": 96, "left": 170,
@@ -329,8 +378,11 @@ class CharacterOCRTests(unittest.TestCase):
                 result = switcher._open_manage_characters("adb", "emulator-5554")
             self.assertIs(result, character_list)
             self.assertEqual(tap.call_args_list[0].args[3]["template_score"], 0.95)
-            self.assertEqual(tap.call_args_list[0].kwargs["settle_seconds"], 1.0)
-            self.assertEqual(tap.call_args_list[1].kwargs["settle_seconds"], 1.0)
+            self.assertEqual(tap.call_count, 3)
+            self.assertEqual(tap.call_args_list[0].kwargs["settle_seconds"], 0.4)
+            self.assertEqual(tap.call_args_list[1].kwargs["settle_seconds"], 0.4)
+            self.assertEqual(tap.call_args_list[2].kwargs["settle_seconds"], 0.45)
+            self.assertEqual(tap.call_args_list[2].args[4], "Manage Char.")
 
 
 if __name__ == "__main__":

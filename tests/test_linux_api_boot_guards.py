@@ -58,11 +58,11 @@ print("FastAPI import succeeded without Pillow")
         self.assertIn('"-TERM"', source)
         self.assertIn('fuser = shutil.which("fuser")', source)
         self.assertIn('from PyQt6.QtWebEngineWidgets import QWebEngineView', source)
-        self.assertIn('view = QWebEngineView(window)', source)
+        self.assertIn("persistent_qt_view(QWebEngineView, QWebEnginePage, QWebEngineProfile, 'monkeybot', window)", source)
         self.assertIn('return app.exec()', source)
-        self.assertIn('_launch_qt_window(BASE_URL)', source)
+        self.assertIn('_launch_qt_window(f"{BASE_URL}/?v={commit}")', source)
         self.assertNotIn("file://", source)
-        self.assertLess(source.index('_wait_for_api(timeout=STARTUP_TIMEOUT_SECONDS, server=server)'), source.index('_launch_qt_window(BASE_URL)'))
+        self.assertLess(source.index('_wait_for_api(timeout=STARTUP_TIMEOUT_SECONDS, server=server)'), source.index('_launch_qt_window(f"{BASE_URL}/?v={commit}")'))
         self.assertIn('except ImportError as exc:', source)
         self.assertIn('PyQt6-WebEngine is required for the native MonkeyBot Linux desktop window', source)
         self.assertNotIn('xdg-open', source)
@@ -74,7 +74,16 @@ print("FastAPI import succeeded without Pillow")
 
     def test_linux_installer_installs_required_wheels_and_verifies_app_import(self):
         installer = (ROOT / "install_linux.sh").read_text(encoding="utf-8")
-        for package in ("fastapi", '"uvicorn[standard]"', "httpx", "pillow", "pytesseract", "PyQt6-WebEngine"):
+        # Runtime deps come from requirements.txt (single source of truth);
+        # the dev toolchain (requirements-dev: ruff/mypy/playwright/httpx)
+        # must not land on a user machine.
+        self.assertIn("-r requirements.txt", installer)
+        self.assertNotIn("requirements-dev", installer)
+        requirements = (ROOT / "requirements.txt").read_text(encoding="utf-8").lower()
+        for package in ("fastapi", "uvicorn[standard]", "pillow"):
+            with self.subTest(package=package):
+                self.assertIn(package, requirements)
+        for package in ("pytesseract", "PyQt6-WebEngine"):
             with self.subTest(package=package):
                 self.assertIn(package, installer)
         self.assertIn('import app.main; print(\'MonkeyBot FastAPI import: OK\')', installer)

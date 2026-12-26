@@ -1,6 +1,5 @@
 import json
 import os
-import subprocess
 import tempfile
 import urllib.error
 import unittest
@@ -12,25 +11,26 @@ from app import desktop_launcher as windows
 
 
 class LinuxDesktopReadinessTests(unittest.TestCase):
-    def test_linux_launcher_auto_updates_main_with_fast_forward_only(self):
-        results = [
-            subprocess.CompletedProcess(["git"], 0, "abc123\n", ""),
-            subprocess.CompletedProcess(["git"], 0, "Already up to date.\n", ""),
-            subprocess.CompletedProcess(["git"], 0, "def456\n", ""),
-        ]
-        with patch.object(linux.subprocess, "run", side_effect=results) as run:
+    def test_linux_launcher_auto_pulls_clean_fast_forward_by_default(self):
+        from app.update_check import UpdateStatus
+
+        available = UpdateStatus(
+            state="update_available", current_commit="abc123", behind=1, source="main")
+        applied = UpdateStatus(state="applied", current_commit="def456")
+        with patch("app.auto_update.check_for_update", return_value=available), \
+                patch("app.auto_update.apply_update", return_value=applied) as apply:
             commit, status = linux._auto_update_repository(Path("/tmp/monkeybot"))
-        self.assertEqual(commit, "def456")
-        self.assertEqual(status, "Up to Date")
-        pull = run.call_args_list[1].args[0]
-        self.assertEqual(pull, ["git", "pull", "--ff-only", "origin", "main"])
-        self.assertEqual(run.call_args_list[1].kwargs["env"]["GIT_TERMINAL_PROMPT"], "0")
+        self.assertEqual(status, "Update Installed")
+        apply.assert_called_once_with(Path("/tmp/monkeybot"), confirmed=True)
 
     def test_linux_launcher_falls_back_to_cached_checkout_when_offline(self):
-        with patch.object(linux.subprocess, "run", side_effect=OSError("offline")):
+        from app.update_check import UpdateStatus
+
+        offline = UpdateStatus(state="offline", current_commit="abc123")
+        with patch("app.auto_update.check_for_update", return_value=offline):
             commit, status = linux._auto_update_repository(Path("/tmp/monkeybot"))
-        self.assertEqual(commit, "unknown")
-        self.assertEqual(status, "Offline • Cached")
+        self.assertEqual(commit, "abc123")
+        self.assertEqual(status, "Offline \u2022 Cached")
 
     def test_linux_readiness_probe_uses_api_health_route(self):
         response = MagicMock()
@@ -111,7 +111,11 @@ class LinuxDesktopReadinessTests(unittest.TestCase):
         self.assertIn("use app.linux_desktop_launcher on Linux", launcher)
         self.assertNotIn("from .linux_desktop_launcher import run_desktop", launcher)
         linux_launcher = (Path(__file__).resolve().parents[1] / "app" / "linux_desktop_launcher.py").read_text(encoding="utf-8")
-        self.assertIn('"git", "pull", "--ff-only", "origin", "main"', linux_launcher)
+        # Auto-update by default (2026-12-25) via the shared
+        # fast-forward-only path; dirty/diverged still block.
+        self.assertIn("from .auto_update import", linux_launcher)
+        self.assertIn("run_auto_update", linux_launcher)
+        self.assertNotIn('"pull"', linux_launcher)
 
     def test_local_api_cors_allows_loopback_aliases_and_supported_hosted_origins(self):
         from app.main import app
@@ -130,9 +134,8 @@ class LinuxDesktopReadinessTests(unittest.TestCase):
             "http://localhost:8000/api/auth/discord/callback",
         )
 
-    def test_startup_bootstraps_persistent_default_auth_credentials(self):
+    def test_startup_bootstraps_persistent_generated_auth_credentials(self):
         from app import main
-        from app.beta_auth import DEFAULT_BETA_ACCESS_KEY
         with tempfile.TemporaryDirectory() as directory:
             auth_file = Path(directory) / "data" / "desktop_auth.json"
             with patch.object(main, "_DESKTOP_AUTH_FILE", auth_file), patch.dict(
@@ -142,23 +145,23 @@ class LinuxDesktopReadinessTests(unittest.TestCase):
                 credentials = main._bootstrap_desktop_auth()
             persisted = json.loads(auth_file.read_text(encoding="utf-8"))
         self.assertTrue(credentials["MONKEY_BOT_SESSION_SECRET"])
-        self.assertEqual(credentials["MONKEY_BOT_BETA_ACCESS_KEY"], DEFAULT_BETA_ACCESS_KEY)
+        self.assertGreaterEqual(len(credentials["MONKEY_BOT_BETA_ACCESS_KEY"]), 40)
         self.assertEqual(persisted["MONKEY_BOT_SESSION_SECRET"], credentials["MONKEY_BOT_SESSION_SECRET"])
-        self.assertEqual(persisted["MONKEY_BOT_BETA_ACCESS_KEY"], DEFAULT_BETA_ACCESS_KEY)
+        self.assertEqual(persisted["MONKEY_BOT_BETA_ACCESS_KEY"], credentials["MONKEY_BOT_BETA_ACCESS_KEY"])
 
     def test_linux_desktop_uses_native_pyqt6_chromium_after_http_readiness(self):
         launcher = (Path(__file__).resolve().parents[1] / "app" / "linux_desktop_launcher.py").read_text(encoding="utf-8")
         self.assertIn('BASE_URL = "http://127.0.0.1:8000"', launcher)
         self.assertIn('HEALTH_URL = "http://127.0.0.1:8000/api/health"', launcher)
         self.assertIn('from PyQt6.QtWebEngineWidgets import QWebEngineView', launcher)
-        self.assertIn('view = QWebEngineView(window)', launcher)
+        self.assertIn("persistent_qt_view(QWebEngineView, QWebEnginePage, QWebEngineProfile, 'monkeybot', window)", launcher)
         self.assertIn('view.setUrl(QUrl(url))', launcher)
         self.assertIn('return app.exec()', launcher)
-        self.assertNotIn('webview', launcher.lower())
+        self.assertNotIn('import webview', launcher.lower())
         self.assertNotIn('xdg-open', launcher)
         self.assertNotIn('file://', launcher)
-        self.assertIn('_launch_qt_window(BASE_URL)', launcher)
-        self.assertLess(launcher.index('_wait_for_api(timeout=STARTUP_TIMEOUT_SECONDS, server=server)'), launcher.index('_launch_qt_window(BASE_URL)'))
+        self.assertIn('_launch_qt_window(f"{BASE_URL}/?v={commit}")', launcher)
+        self.assertLess(launcher.index('_wait_for_api(timeout=STARTUP_TIMEOUT_SECONDS, server=server)'), launcher.index('_launch_qt_window(f"{BASE_URL}/?v={commit}")'))
         script = (Path(__file__).resolve().parents[1] / "scripts" / "launch_monkeybot_linux.sh").read_text(encoding="utf-8")
         self.assertIn("-m app.linux_desktop_launcher", script)
 
@@ -171,12 +174,16 @@ class LinuxDesktopReadinessTests(unittest.TestCase):
         self.assertIn("monkeybot_desktop", installer)
         self.assertIn('test -s "$ICON_ROOT/$name.png"', installer)
         self.assertIn('install -m 0644 "$ICON_ROOT/$name.png"', installer)
-        self.assertIn("Icon=$ICON_ROOT/$icon.png", installer)
+        # Icon is a hicolor theme name installed by the loop above, not
+        # an absolute path into the checkout.
+        self.assertIn("Icon=$icon", installer)
+        self.assertNotIn("Icon=$ICON_ROOT", installer)
         self.assertIn("gtk-update-icon-cache", installer)
         self.assertIn("update-desktop-database", installer)
-        self.assertIn("update-desktop-database", installer)
-        self.assertIn('ICON="monkeybot"', desktop)
-        self.assertIn("Icon=$ICON", desktop)
+        # The standalone shortcut script installs its theme icon too;
+        # Icon=monkeybot only resolves because of that install.
+        self.assertIn('"$ICON_THEME/512x512/apps/monkeybot.png"', desktop)
+        self.assertIn("Icon=monkeybot", desktop)
         self.assertIn("StartupWMClass=MonkeyBot Desktop", desktop)
 
 

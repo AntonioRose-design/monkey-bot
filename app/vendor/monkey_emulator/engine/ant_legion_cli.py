@@ -17,14 +17,14 @@ def main(argv=None):
 
     p = sub.add_parser("create")
     p.add_argument("name")
-    p.add_argument("--adb-port", type=int, default=5555)
+    p.add_argument("--adb-port", type=int, default=None, help="managed port; allocated at/above 16555 when omitted or in the external-emulator range")
     p.add_argument("--vnc-port", type=int)
     p.add_argument("--display", choices=("auto", "gtk", "sdl", "vnc", "none"), default="auto")
 
     p = sub.add_parser("clone")
     p.add_argument("instance_id")
     p.add_argument("name")
-    p.add_argument("--adb-port", type=int, default=5556)
+    p.add_argument("--adb-port", type=int, default=None)
     p.add_argument("--vnc-port", type=int)
     p.add_argument("--display", choices=("auto", "gtk", "sdl", "vnc", "none"))
 
@@ -33,7 +33,7 @@ def main(argv=None):
     p.add_argument("--boot-timeout", type=int)
     p.add_argument("--no-launch", action="store_true")
 
-    for command in ("stop", "verify"):
+    for command in ("stop", "verify", "delete"):
         p = sub.add_parser(command)
         p.add_argument("instance_id")
 
@@ -107,7 +107,7 @@ def main(argv=None):
 
     p = sub.add_parser("launch")
     p.add_argument("--name", default="MonkeyEmu-01")
-    p.add_argument("--adb-port", type=int, default=5555)
+    p.add_argument("--adb-port", type=int, default=None)
     p.add_argument("--vnc-port", type=int, default=5901)
     p.add_argument("--display", choices=("auto", "gtk", "sdl", "vnc", "none"), default="auto")
     p.add_argument("--boot-timeout", type=int, default=240)
@@ -221,6 +221,8 @@ def main(argv=None):
             result = runtime.start(args.instance_id, args.boot_timeout, not args.no_launch)
         elif args.command == "stop":
             result = runtime.stop(args.instance_id)
+        elif args.command == "delete":
+            result = runtime.delete(args.instance_id)
         elif args.command == "verify":
             boot = runtime.wait_for_boot(args.instance_id)
             game = runtime.launch_ant_legion(args.instance_id) if boot["boot_verified"] else {"verified": False, "reason": boot["reason"]}
@@ -349,9 +351,9 @@ def main(argv=None):
                 "Install QEMU, qemu-img and Android platform-tools (ADB).",
                 "Windows: install/enable the WHPX optional feature. Linux/ChromeOS: grant access to /dev/kvm when available; TCG remains the fallback.",
                 "Set MONKEY_EMULATOR_BASE_IMAGE to a legally obtained bootable Android x86_64 QCOW2 image and MONKEY_EMULATOR_BASE_SHA256 to its SHA-256.",
-                "Install a licensed Ant Legion APK after first guest boot; package id must be com.global.antgame.",
+                "Install Ant Legion only from the official Google Play Store inside the guest (manual sign-in); package id com.global.antgame. No APK pull/transfer/sideload.",
                 "Display: auto selects SDL on Windows, GTK on Linux desktop, and VNC/headless where configured. VNC binds to 127.0.0.1 only.",
-                "Use monkey-emu create NAME --adb-port 5555 --vnc-port 5901, then monkey-emu start ID.",
+                "Use monkey-emu create NAME (managed ADB port is allocated at/above 16555), then monkey-emu start ID.",
                 "Start reports Boot Verified only after ADB, sys.boot_completed=1 and Android package service readiness; runtime_verified additionally requires Ant Legion foreground confirmation."
             ]}
         print(json.dumps(result, indent=2))

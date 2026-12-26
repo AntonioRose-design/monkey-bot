@@ -186,6 +186,30 @@ class FarmCommandSuiteTests(unittest.TestCase):
         listing=self.client.get("/api/routines/presets",headers=self.headers)
         self.assertTrue(any(item["preset_id"]==saved.json()["preset_id"] for item in listing.json()["custom"]))
 
+    def test_preset_propagates_to_included_character_profiles(self):
+        instance=self.create_ldplayer("Preset Roster Nest")
+        with connect() as db:
+            db.execute("""INSERT INTO instance_characters
+                (id,instance_id,sort_order,game_state,character_name,is_active,
+                 include_in_rotation,discovered_at,updated_at)
+                VALUES('char-1',?,0,'State 1','Beard',1,1,?,?)""",
+                (instance["id"],"2026-12-21T00:00:00+00:00",
+                 "2026-12-21T00:00:00+00:00"))
+        applied=self.client.post("/api/routines/presets/apply",headers=self.headers,json={
+            "instance_id":instance["id"],"preset_id":"standard_daily_farm",
+        })
+        self.assertEqual(applied.status_code,200,applied.text)
+        with connect() as db:
+            enabled={row["routine_key"] for row in db.execute(
+                """SELECT routine_key FROM nest_routine_profiles
+                   WHERE nest_id='character:char-1' AND enabled=1""",
+            ).fetchall()}
+        self.assertEqual(enabled,{
+            "daily_login_rewards","base_rewards","quest_rewards","daily_quest",
+            "train_ants","gather_resources","collect_resources","shield",
+            "alliance_hub","event_center_sweep",
+        })
+
     def test_kill_event_preset_blocks_queued_outbound_march_tasks(self):
         instance=self.create_ldplayer("KE Lockdown Nest")
         with connect() as db:

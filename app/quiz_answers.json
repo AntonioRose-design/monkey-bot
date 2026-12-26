@@ -4,7 +4,7 @@
   "source": "Ant META Knowledge Arena + source-linked Ant Legion and entomology references",
   "source_revision": "farm-command-suite-2026-12",
   "source_file": "app/src/main/assets/new-era-quiz-core.js",
-  "source_schema": "beardai-knowledge-arena-v1",
+  "source_schema": "ant-meta-knowledge-arena-v1",
   "source_note": "Existing Knowledge Arena entries are retained. Added entries Q14–Q24 use explicit citations and source-scoped verification notes: current/community Ant Legion reference material (game version 7.1.203, checked 2026-10-27) for game-specific mechanics; university/government/scientific entomology sources for general ant biology. These are not a complete live Katydid question dump and should be rechecked against the in-game wording after game updates. No universal Melee/Haste/Ranged counter triangle is asserted.",
   "verified_count": 24,
   "entries": [

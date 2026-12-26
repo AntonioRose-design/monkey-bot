@@ -120,7 +120,7 @@ import urllib.request
 from urllib.parse import quote, urlparse
 
 from .process_utils import popen_hidden, run_hidden
-from .beta_auth import DEFAULT_BETA_ACCESS_KEY
+from .beta_auth import is_compromised_beta_access_key, resolve_beta_access_key
 
 HOST = "localhost"
 PORT = 8000
@@ -145,28 +145,21 @@ def _git_command(root: Path, *args: str, timeout: float) -> subprocess.Completed
 
 
 def _auto_update_repository(root: Path, timeout_seconds: float = 5.0) -> tuple[str, str]:
-    """Fast-forward from origin/main, falling back to the installed checkout offline."""
-    commit_hash = "unknown"
-    try:
-        current = _git_command(root, "rev-parse", "--short", "HEAD", timeout=0.75)
-        if current.returncode == 0 and current.stdout.strip():
-            commit_hash = current.stdout.strip()[:12]
-    except (OSError, subprocess.TimeoutExpired):
-        return commit_hash, "Offline • Cached"
-    try:
-        pull = _git_command(root, "pull", "--ff-only", "origin", "main", timeout=timeout_seconds)
-    except (OSError, subprocess.TimeoutExpired):
-        return commit_hash, "Offline • Cached"
-    if pull.returncode != 0:
-        return commit_hash, "Update Skipped • Cached"
-    try:
-        updated = _git_command(root, "rev-parse", "--short", "HEAD", timeout=0.75)
-        if updated.returncode == 0 and updated.stdout.strip():
-            commit_hash = updated.stdout.strip()[:12]
-    except (OSError, subprocess.TimeoutExpired):
-        pass
-    return commit_hash, "Up to Date"
+    """Auto-update before the engine starts (Beard rule 2026-12-25).
 
+    Default mode ``auto``: a clean fast-forward is pulled now, so the
+    engine and window that start next already run the latest build —
+    no platform left behind the browser. Dirty/diverged trees still
+    block, offline keeps the installed checkout, and
+    MONKEYBOT_UPDATE_MODE=prompt|check|off restores the old behavior.
+    """
+    from .auto_update import publish_build_env, run_auto_update
+
+    status = run_auto_update(root, platform="windows-desktop", timeout=timeout_seconds)
+    info = publish_build_env(root, status, "windows-desktop")
+    from .auto_update import LABELS
+    commit = status.current_commit if status.current_commit != "unknown" else info["commitShort"]
+    return commit, LABELS.get(status.state, "Update Skipped • Cached")
 
 def _apply_windows_window_icon(icon_path: Path) -> None:
     """Apply the .ico to both Win32 window icon slots after pywebview shows."""
@@ -208,12 +201,30 @@ def repository_root() -> Path:
     return Path(__file__).resolve().parents[1]
 
 
+def _resolved_commit(commit_hash: str | None = None) -> str:
+    """Real build id for cache-busting; never the literal 'unknown'."""
+    value = str(commit_hash or os.environ.get("MONKEY_BOT_DESKTOP_COMMIT", "")).strip()
+    if value and value != "unknown":
+        return value[:16]
+    try:
+        import subprocess as _sp
+        result = _sp.run(["git", "rev-parse", "--short", "HEAD"],
+                         cwd=repository_root(), capture_output=True,
+                         text=True, timeout=1.5, check=False)
+        if result.returncode == 0 and result.stdout.strip():
+            return result.stdout.strip()[:16]
+    except Exception:
+        pass
+    try:
+        from .version import APP_VERSION
+        return "v" + APP_VERSION
+    except Exception:
+        return "desktop"
+
+
 def desktop_url(token: str = "", commit_hash: str | None = None) -> str:
     """Open beta sign-in with a commit-keyed URL; never disclose the API token."""
-    version = str(
-        commit_hash or os.environ.get("MONKEY_BOT_DESKTOP_COMMIT", "") or "unknown"
-    ).strip()[:16] or "unknown"
-    return f"{BASE_URL}/?v={quote(version, safe='')}"
+    return f"{BASE_URL}/?v={quote(_resolved_commit(commit_hash), safe='')}"
 
 
 def _load_dotenv_environment(root: Path) -> None:
@@ -266,15 +277,26 @@ def _ensure_local_desktop_auth(root: Path) -> dict[str, str]:
 
     credentials: dict[str, str] = {}
     for name in ("MONKEY_BOT_SESSION_SECRET", "MONKEY_BOT_BETA_ACCESS_KEY", "MONKEY_BOT_API_TOKEN"):
-        value = os.environ.get(name, "").strip()
-        if not value:
-            value = str(stored.get(name, "") or "").strip()
-        if not value:
-            value = (
-                DEFAULT_BETA_ACCESS_KEY
-                if name == "MONKEY_BOT_BETA_ACCESS_KEY"
-                else secrets.token_urlsafe(36 if name == "MONKEY_BOT_API_TOKEN" else 48)
-            )
+        if name == "MONKEY_BOT_BETA_ACCESS_KEY":
+            env_value = os.environ.get(name, "").strip()
+            stored_value = str(stored.get(name, "") or "").strip()
+            if is_compromised_beta_access_key(env_value) or is_compromised_beta_access_key(
+                stored_value
+            ):
+                logging.getLogger(__name__).warning(
+                    "Configured beta access key matches the compromised former "
+                    "default; rotating to a fresh per-install key. Update any "
+                    "environment or external copy of the old key."
+                )
+            # No hardcoded default: reuse a configured/stored key, otherwise
+            # generate a per-install key and persist it below.
+            value = resolve_beta_access_key(env_value, stored_value)
+        else:
+            value = os.environ.get(name, "").strip()
+            if not value:
+                value = str(stored.get(name, "") or "").strip()
+            if not value:
+                value = secrets.token_urlsafe(36 if name == "MONKEY_BOT_API_TOKEN" else 48)
         os.environ[name] = value
         credentials[name] = value
 
@@ -500,42 +522,91 @@ _SPLASH_HTML = """<!doctype html><html><head><meta charset="utf-8"><meta name="v
 body{display:grid;place-items:center;background:radial-gradient(ellipse at 50% 42%,rgba(250,204,21,.13),transparent 48%),linear-gradient(145deg,#0b0e14,#07090e 68%)}
 .shell{text-align:center;padding:32px}.mark{width:78px;height:78px;margin:0 auto 20px;border:1px solid rgba(250,204,21,.55);border-radius:24px;display:grid;place-items:center;background:linear-gradient(145deg,rgba(250,204,21,.2),rgba(250,204,21,.035));box-shadow:0 0 55px rgba(250,204,21,.12);font-size:40px}
 h1{margin:0;font-size:25px;letter-spacing:.06em;font-weight:900;background:linear-gradient(100deg,#fff2b3,#facc15,#d6a51a);-webkit-background-clip:text;background-clip:text;color:transparent}
-p{margin:8px 0 23px;color:#8993a4;font-size:10px;letter-spacing:.2em;text-transform:uppercase}.track{width:156px;height:3px;margin:auto;background:#202735;border-radius:9px;overflow:hidden}.track:after{content:'';display:block;width:42%;height:100%;background:linear-gradient(90deg,#eab308,#fff0a6);border-radius:9px;animation:load 1.1s ease-in-out infinite alternate}@keyframes load{from{transform:translateX(-5%)}to{transform:translateX(145%)}}</style></head><body><div class="shell"><div class="mark">🐒</div><h1>MONKEYBOT</h1><p>Deep Obsidian • Solar Banana</p><div class="track"></div></div></body></html>"""
+p{margin:8px 0 23px;color:#8993a4;font-size:10px;letter-spacing:.2em;text-transform:uppercase}.track{width:156px;height:3px;margin:auto;background:#202735;border-radius:9px;overflow:hidden}.track:after{content:'';display:block;width:42%;height:100%;background:linear-gradient(90deg,#eab308,#fff0a6);border-radius:9px;animation:load 1.1s ease-in-out infinite alternate}@keyframes load{from{transform:translateX(-5%)}to{transform:translateX(145%)}}</style></head><body><div class="shell"><div class="mark">M</div><h1>MONKEYBOT</h1><p>Deep Obsidian • Solar Banana</p><div class="track"></div></div></body></html>"""
 
 def _show_update_toast(window) -> None:
     """Show a small in-app update notice without interrupting the active session."""
-    script = """(()=>{let n=document.getElementById('monkeybot-update-toast');if(!n){n=document.createElement('div');n.id='monkeybot-update-toast';n.textContent='Update installed — Reload UI';Object.assign(n.style,{position:'fixed',right:'18px',top:'18px',zIndex:'2147483647',padding:'11px 16px',border:'1px solid rgba(250,204,21,.5)',borderRadius:'10px',background:'rgba(12,16,23,.96)',color:'#fde68a',font:'700 12px Segoe UI,system-ui',boxShadow:'0 12px 35px #0009',cursor:'pointer'});n.title='Click to reload the updated interface';n.onclick=()=>location.reload();document.body.appendChild(n)}setTimeout(()=>n&&n.remove(),12000)})()"""
+    script = """(()=>{let n=document.getElementById('monkeybot-update-toast');if(!n){n=document.createElement('div');n.id='monkeybot-update-toast';n.textContent='Update installed — Reload UI';Object.assign(n.style,{position:'fixed',right:'18px',top:'18px',zIndex:'2147483647',padding:'11px 16px',border:'1px solid rgba(250,204,21,.5)',borderRadius:'10px',background:'rgba(12,16,23,.96)',color:'#fde68a',font:'700 12px Segoe UI,system-ui',boxShadow:'0 12px 35px #0009',cursor:'pointer'});n.title='Click to reload the updated interface';n.onclick=()=>window.monkeybotHardReload?window.monkeybotHardReload():location.reload();document.body.appendChild(n)}setTimeout(()=>n&&n.remove(),12000)})()"""
     try:
         window.evaluate_js(script)
     except Exception:
         logging.getLogger(__name__).info("Update installed; reload the desktop UI to use the new version.")
 
-def _start_background_auto_update(root: Path, window, platform: str = "desktop") -> None:
-    """Fetch/pull after the window is visible; never hold up the launch path."""
-    def update() -> None:
-        before = "unknown"
+def _prompt_for_update(window, message: str) -> bool:
+    """Ask before applying an update; no dialog available means no update."""
+    dialog = getattr(window, "create_confirmation_dialog", None)
+    if dialog is None:
+        logging.info("Update available but no confirmation dialog; not applying: %s", message)
+        return False
+    try:
+        return bool(dialog("MonkeyBot update available", f"{message}\n\nUpdate now? MonkeyBot will need a restart afterwards."))
+    except Exception:
+        logging.getLogger(__name__).exception("Update confirmation dialog failed; not applying.")
+        return False
+
+
+def _restart_engine_prompt(window, root: Path) -> None:
+    """One restart click finishes an auto-update applied mid-session."""
+    from .auto_update import engine_parity
+
+    matches, running, checkout = engine_parity(BASE_URL, root)
+    if matches is not False:
+        _show_update_toast(window)
+        return
+    message = (
+        f"Update installed ({checkout['buildId']}). The running engine is "
+        f"still on {running.get('runningBuildId') or running.get('buildId') if running else 'an older build'}."
+    )
+    if _prompt_for_update(window, message):
+        token = os.environ.get("MONKEY_BOT_API_TOKEN", "")
         try:
-            current = _git_command(root, "rev-parse", "--short", "HEAD", timeout=1.0)
-            if current.returncode == 0:
-                before = current.stdout.strip()[:12]
-            fetch = _git_command(root, "fetch", "origin", "main", timeout=12.0)
-            if fetch.returncode != 0:
-                logging.info("%s background update fetch skipped: %s", platform, (fetch.stderr or fetch.stdout).strip()[:400])
-                return
-            pull = _git_command(root, "pull", "--ff-only", "origin", "main", timeout=12.0)
-            if pull.returncode != 0:
-                logging.info("%s background update pull skipped: %s", platform, (pull.stderr or pull.stdout).strip()[:400])
-                return
-            after = _git_command(root, "rev-parse", "--short", "HEAD", timeout=1.0)
-            commit = after.stdout.strip()[:12] if after.returncode == 0 else before
-            if commit and before != "unknown" and commit != before:
-                os.environ["MONKEY_BOT_DESKTOP_COMMIT"] = commit
-                os.environ["MONKEY_BOT_DESKTOP_UPDATE_STATUS"] = "Update Installed"
-                logging.info("%s background update installed %s", platform, commit)
-                _show_update_toast(window)
+            request = urllib.request.Request(
+                f"{BASE_URL}/api/system/restart-engine", data=b"{}", method="POST",
+                headers={"Authorization": f"Bearer {token}",
+                         "Content-Type": "application/json"},
+            )
+            urllib.request.urlopen(request, timeout=3.0).read()
+            logging.info("Engine restart requested after auto-update.")
+        except Exception:
+            logging.exception("Engine restart request failed; restart MonkeyBot manually.")
+            _show_update_toast(window)
+    else:
+        _show_update_toast(window)
+
+
+def _start_background_auto_update(root: Path, window, platform: str = "desktop") -> None:
+    """Check after the window is visible, then keep checking periodically.
+
+    MONKEYBOT_UPDATE_MODE: "auto" (default — clean fast-forward pulls
+    itself, then one restart click relaunches the engine), "prompt",
+    "check" (log/toast only), or "off". The pull is fast-forward only
+    and refuses a dirty or diverged tree (app/update_check.py).
+    """
+    from .auto_update import resolve_mode, start_periodic_auto_update
+
+    mode = resolve_mode()
+    if mode == "off":
+        return
+    def update() -> None:
+        try:
+            from .auto_update import publish_build_env, run_auto_update
+
+            status = run_auto_update(
+                root, mode=mode, platform=platform,
+                confirm=lambda st: _prompt_for_update(window, st.message),
+            )
+            publish_build_env(root, status, platform)
+            if status.state == "applied":
+                _restart_engine_prompt(window, root)
+            elif status.update_available:
+                os.environ["MONKEY_BOT_DESKTOP_UPDATE_STATUS"] = "Update Blocked"
         except Exception:
             logging.getLogger(__name__).exception("%s background auto-update failed.", platform)
     threading.Thread(target=update, name=f"monkeybot-{platform}-auto-update", daemon=True).start()
+    start_periodic_auto_update(
+        root, platform=platform,
+        on_applied=lambda status: _restart_engine_prompt(window, root),
+    )
 
 def _watch_api_and_load(window, base_url: str, commit_hash: str, timeout_seconds: float = 25.0) -> None:
     """Poll health every 50ms and swap the splash for the live deck when ready."""
@@ -547,11 +618,11 @@ def _watch_api_and_load(window, base_url: str, commit_hash: str, timeout_seconds
             try:
                 with urllib.request.urlopen(health_url, timeout=0.35) as response:
                     if response.status in (200, 401, 403):
-                        window.load_url(f"{base_url}/?v={quote(commit_hash or 'unknown', safe='')}")
+                        window.load_url(f"{base_url}/?v={quote(_resolved_commit(commit_hash), safe='')}")
                         return
             except urllib.error.HTTPError as exc:
                 if exc.code in (401, 403):
-                    window.load_url(f"{base_url}/?v={quote(commit_hash or 'unknown', safe='')}")
+                    window.load_url(f"{base_url}/?v={quote(_resolved_commit(commit_hash), safe='')}")
                     return
                 last_error = exc
             except (OSError, urllib.error.URLError) as exc:
@@ -582,7 +653,7 @@ def run_desktop() -> int:
     )
     if os.name != "nt":
         raise RuntimeError("app.desktop_launcher is the Windows launcher; use app.linux_desktop_launcher on Linux.")
-    commit_hash = os.environ.get("MONKEY_BOT_DESKTOP_COMMIT", "unknown")
+    commit_hash = _resolved_commit()
 
     token = _configure_environment(root)
     listener: socket.socket | None = None
@@ -597,6 +668,13 @@ def run_desktop() -> int:
         if callback_port not in (None, 8000):
             raise RuntimeError("Windows MonkeyBot Desktop is locked to http://localhost:8000; update DISCORD_REDIRECT_URI to use port 8000.")
         BASE_URL = "http://localhost:8000"
+        # Auto-update FIRST: pull a clean fast-forward before any engine
+        # starts or is attached to, so this launch runs the latest build.
+        try:
+            commit_hash, _update_status = _auto_update_repository(root)
+            logging.info("Auto-update: checkout %s • %s", commit_hash, _update_status)
+        except Exception:
+            logging.exception("Pre-start auto-update failed; running installed build.")
         # Reuse the already-running engine (Desktop, MultiPlayer, or Universe)
         # instead of trying to bind port 8000 a second time.
         try:
@@ -607,6 +685,18 @@ def run_desktop() -> int:
         if api_already_running:
             PORT, listener = 8000, None
             logging.info("Attaching to existing MonkeyBot API at %s", BASE_URL)
+            try:
+                from .auto_update import engine_parity
+                _matches, _running, _checkout = engine_parity(BASE_URL, root)
+                if _matches is False:
+                    logging.warning(
+                        "Running engine build %s != checkout %s; background "
+                        "auto-update will offer an engine restart.",
+                        (_running or {}).get("runningBuildId"), _checkout["buildId"])
+                elif _matches is None:
+                    logging.warning("Engine build parity unproven (unknown commit).")
+            except Exception:
+                logging.exception("Engine parity check failed.")
         else:
             PORT, listener = _bind_available_local_port(8000, 8000)
         os.environ["MONKEY_BOT_PORT"] = str(PORT)
@@ -670,7 +760,8 @@ def run_desktop() -> int:
                     threading.Thread(target=_post_show_maintenance, name="monkeybot-desktop-maintenance", daemon=True).start()
                     _start_background_auto_update(root, window, "windows")
                 window.events.shown += _on_window_shown
-                webview.start(debug=False)
+                from app.webview_storage import start_webview
+                start_webview(webview, 'monkeybot', debug=False)
             except Exception:
                 logging.exception("pywebview failed; falling back to Edge/Chrome app mode.")
                 _launch_browser_fallback(app_url, root)

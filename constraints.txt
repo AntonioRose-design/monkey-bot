@@ -1,0 +1,18 @@
+# Transitive-version guard for any install path that resolves
+# dependencies (the pinned user installer uses --no-deps with
+# requirements-runtime.lock and does not need these, but passes this
+# file too so every path agrees).
+#
+# The load-bearing guard is opencv-python: the old
+# rapidocr-onnxruntime depended on the GUI build, which used to float
+# to 5.1.0.95 next to the pinned headless 4.14.0.94 -- two OpenCV
+# builds overwriting the same cv2 package. rapidocr 3.x declares the
+# headless build itself, so nothing should pull the GUI build now;
+# pinning it here keeps any stray resolver path from drifting, and the
+# runtime lock omits it entirely so user PCs get the single headless
+# build. Do not bump either line to OpenCV 5.x without testing routine
+# vision against it first.
+opencv-python==4.14.0.94
+opencv-python-headless==4.14.0.94
+onnxruntime==1.32.0
+rapidocr==3.10.1

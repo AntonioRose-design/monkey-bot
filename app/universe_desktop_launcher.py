@@ -45,6 +45,47 @@ def _log_setup() -> None:
                         format="%(asctime)s %(levelname)s %(message)s")
 
 
+def _prod_universe_url() -> str:
+    """Hosted Universe URL keyed by the live prod build.
+
+    Fetches AccountMaster /build-info.json (no-store) so the persistent
+    webview profile can never pin an old AccountMaster build: a new
+    deploy changes ?v= and the shell loads the new build. Offline or
+    unknown build falls back to the bare URL and says so in the log —
+    parity unproven, never claimed.
+    """
+    import json as _json
+    from urllib.parse import quote as _quote
+    try:
+        request = urllib.request.Request(
+            f"{UNIVERSE_URL.rstrip('/')}/build-info.json",
+            headers={"Accept": "application/json", "Cache-Control": "no-cache"},
+        )
+        with urllib.request.urlopen(request, timeout=4.0) as response:
+            info = _json.loads(response.read().decode("utf-8"))
+        build = str(info.get("buildId") or info.get("commit") or "").strip()
+        if build and build != "unknown":
+            logging.info("Universe prod build %s (embed %s, monkey-bot pin %s)",
+                         build, str(info.get("antMetaEmbedSha", ""))[:8],
+                         str(info.get("monkeyBotPinnedSha", ""))[:8])
+            return f"{UNIVERSE_URL.rstrip('/')}/?v={_quote(build, safe='')}"
+        logging.warning("Universe prod build unknown; loading bare URL (parity unproven).")
+    except Exception as exc:
+        logging.warning("Universe prod build check failed (%s); loading bare URL.", exc)
+    return UNIVERSE_URL
+
+
+def _auto_update_local_clone() -> None:
+    """Pull a clean fast-forward before the local engine starts."""
+    try:
+        from .auto_update import publish_build_env, run_auto_update
+        status = run_auto_update(ROOT, platform="universe-desktop")
+        info = publish_build_env(ROOT, status, "universe-desktop")
+        logging.info("Universe shell auto-update: %s • %s", info["buildId"], status.message)
+    except Exception:
+        logging.exception("Universe shell auto-update failed; running installed build.")
+
+
 def _start_local_engine() -> subprocess.Popen:
     env = os.environ.copy()
     env.setdefault("MONKEY_BOT_DB", str(ROOT / "data" / "monkey-bot.sqlite3"))
@@ -53,6 +94,7 @@ def _start_local_engine() -> subprocess.Popen:
     env.setdefault("MONKEY_BOT_AUTOMATION_SCHEDULER", "1")
     env["MONKEY_BOT_API_TOKEN"] = env.get("MONKEY_BOT_API_TOKEN") or os.urandom(32).hex()
     command = [sys.executable, "-m", "uvicorn", "app.main:app", "--host", HOST, "--port", str(PORT), "--log-level", "warning", "--no-access-log"]
+    logging.info("Universe shell root=%s python=%s", ROOT, sys.executable)
     logging.info("Starting local engine: %s", command)
     return subprocess.Popen(
         command, cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
@@ -91,6 +133,53 @@ def _shutdown_engine() -> None:
     _server = None
 
 
+def _repair_desktop_shortcuts() -> None:
+    """Regenerate approved icons, then repair all three shortcuts.
+
+    A shortcut created from an older/stale clone keeps launching that
+    clone's code forever: pulling the canonical clone then changes
+    nothing the user sees (outdated desktop apps, Remember me still
+    broken after the fix merged). Repairing on every launch makes the
+    shortcut follow whichever checkout was most recently run from.
+
+    Icons first, shortcuts second: the old repair never set
+    IconLocation and never touched Monkey MultiPlayer, so Ant Legion
+    Universe / Monkey MultiPlayer kept the old cartoon art and
+    Explorer cached it (Antonio, 2026-12-24, reported 5-6 times).
+    scripts/create_desktop_shortcut.ps1 now repairs all three apps on
+    Desktop + Start Menu + existing taskbar pins, verifies each save
+    by reading it back, and busts the Explorer icon cache.
+    Best-effort: never blocks startup.
+    """
+    if os.name != "nt":
+        return
+    pythonw = ROOT / ".venv" / "Scripts" / "pythonw.exe"
+    script = ROOT / "scripts" / "create_desktop_shortcut.ps1"
+    if not pythonw.is_file() or not script.is_file():
+        return
+    try:
+        from .desktop_icon import ensure_desktop_icons
+        ensure_desktop_icons(ROOT)
+    except Exception:
+        logging.exception("Desktop icon regeneration failed.")
+    try:
+        result = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive",
+             "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden",
+             "-File", str(script), "-PythonwPath", str(pythonw)],
+            cwd=str(ROOT), capture_output=True, text=True, timeout=30,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        if result.returncode != 0:
+            logging.warning(
+                "Desktop shortcut repair returned %s: %s",
+                result.returncode, (result.stderr or result.stdout or "")[:500],
+            )
+            return
+        logging.info("Desktop shortcuts + icons repaired from %s", ROOT)
+    except Exception:
+        logging.exception("Desktop shortcut repair failed.")
+
 def _run_windows() -> int:
     try:
         import webview
@@ -120,7 +209,7 @@ def _run_windows() -> int:
         try:
             window.evaluate_js(f"window.setProgress(100,{final_label!r})")
             time.sleep(max(0, 2.4 - (time.monotonic() - start)))
-            window.load_url(UNIVERSE_URL)
+            window.load_url(_prod_universe_url())
         except Exception:
             logging.exception("Could not complete the Windows splash transition.")
     def on_shown():
@@ -130,9 +219,11 @@ def _run_windows() -> int:
         except Exception:
             logging.exception("Could not apply the native Universe icon.")
         threading.Thread(target=progress_worker, name="universe-startup", daemon=True).start()
+        threading.Thread(target=_repair_desktop_shortcuts, name="shortcut-repair", daemon=True).start()
     window.events.shown += on_shown
     try:
-        webview.start(gui='edgechromium', debug=False, http_server=False)
+        from .webview_storage import start_webview
+        start_webview(webview, 'universe', gui='edgechromium', debug=False, http_server=False)
     finally:
         _shutdown_engine()
     return 0
@@ -142,6 +233,7 @@ def _run_linux() -> int:
     try:
         from PyQt6.QtCore import QTimer, QUrl
         from PyQt6.QtWidgets import QApplication, QMainWindow
+        from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile
         from PyQt6.QtWebEngineWidgets import QWebEngineView
     except ImportError as exc:
         raise RuntimeError("Install PyQt6-WebEngine with ./install_linux.sh.") from exc
@@ -152,7 +244,8 @@ def _run_linux() -> int:
     if ICON_PNG.is_file():
         from PyQt6.QtGui import QIcon
         window.setWindowIcon(QIcon(str(ICON_PNG)))
-    view = QWebEngineView(window)
+    from .webview_storage import persistent_qt_view
+    view = persistent_qt_view(QWebEngineView, QWebEnginePage, QWebEngineProfile, 'universe', window)
     view.setHtml(SPLASH_HTML)
     window.setCentralWidget(view)
     window.show()
@@ -176,7 +269,7 @@ def _run_linux() -> int:
         # continues independently if it is slower than the portal transition.
         if elapsed >= 2.4:
             timer.stop()
-            view.setUrl(QUrl(UNIVERSE_URL))
+            view.setUrl(QUrl(_prod_universe_url()))
     timer = QTimer()
     timer.timeout.connect(tick)
     timer.start(100)
@@ -195,7 +288,19 @@ def main() -> int:
     global _server
     # The AccountMaster portal may request a desktop window while MonkeyBot's
     # local API is already running. Reuse that engine rather than binding port 8000 twice.
+    _auto_update_local_clone()
     engine_already_running = _health_ready(timeout=0.15)
+    if engine_already_running:
+        try:
+            from .auto_update import engine_parity
+            _matches, _running, _checkout = engine_parity(BASE_URL, ROOT)
+            if _matches is False:
+                logging.warning(
+                    "Running engine build %s != checkout %s — restart the "
+                    "engine to finish the auto-update.",
+                    (_running or {}).get("runningBuildId"), _checkout["buildId"])
+        except Exception:
+            logging.exception("Engine parity check failed.")
     if not engine_already_running:
         _server = _start_local_engine()
     try:

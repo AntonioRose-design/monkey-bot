@@ -1,6 +1,7 @@
 import os
 import asyncio
 import subprocess
+import threading
 import unittest
 from unittest.mock import patch
 from types import SimpleNamespace
@@ -26,7 +27,7 @@ class MonkeyEmulatorProbeTests(unittest.TestCase):
         self.assertTrue(result["installation_detected"])
         self.assertTrue(result["qemu_available"])
         self.assertTrue(result["qemu_img_available"])
-        self.assertEqual(result["runtime_status"], "Experimental QEMU Runtime")
+        self.assertEqual(result["runtime_status"], "Ghost Runtime (QEMU + WHPX/KVM)")
         self.assertFalse(result["runtime_verified"])
         self.assertFalse(result["instance_controls_enabled"])
         self.assertFalse(result["browser_bridge_ready"])
@@ -66,14 +67,39 @@ class MonkeyEmulatorProbeTests(unittest.TestCase):
         self.assertEqual(result["ant_legion_version"]["version_code"], 123)
         self.assertEqual(result["ant_legion_update_settings"]["auto_update_enabled"], True)
 
+    def test_idle_engine_bridge_is_ready_without_claiming_emulator_verified(self):
+        # Regression: browser_bridge_ready used to equal runtime_verified, so
+        # an online engine with no guest running read as "NOT VERIFIED" in
+        # AccountMaster. Bridge readiness and emulator verification are
+        # separate facts.
+        status_json = {"runtime_verified": False, "guest_boot_verified": False,
+                       "instance_controls_enabled": True, "instances": [
+                           {"id": "nest-01", "name": "Nest 01", "running": False,
+                            "boot_verified": False, "game_foreground_verified": False,
+                            "runtime_verified": False}]}
+        completed = subprocess.CompletedProcess([], 0, __import__("json").dumps(status_json), "")
+        def which(name):
+            return {"monkey-emu": "/opt/monkey-emu", "qemu-system-x86_64": "/usr/bin/qemu-system-x86_64", "qemu-img": "/usr/bin/qemu-img", "adb": "/usr/bin/adb"}.get(name)
+        with patch("app.emulator_scanner.WINDOWS_ONLY", False), patch("app.emulator_scanner.shutil.which", side_effect=which), patch("app.emulator_scanner.run_hidden", return_value=completed):
+            result = probe_monkey_emulator()
+        self.assertTrue(result["engine_online"])
+        self.assertTrue(result["browser_bridge_ready"])
+        self.assertEqual(result["browser_bridge_transport"], "Authenticated MonkeyBot Local Agent HTTP API")
+        self.assertFalse(result["runtime_verified"])
+        self.assertEqual(result["emulator_state"], "idle")
+
     def test_create_endpoint_validates_and_dispatches_to_local_cli(self):
-        status = {"cli_path": "/opt/monkey-emu", "installation_detected": True}
-        completed = subprocess.CompletedProcess([], 0, '{"id":"nest-01","name":"Nest 01"}', "")
-        with patch("app.main.probe_monkey_emulator", return_value=status), patch("app.main.run_hidden", return_value=completed) as run:
+        status = {"cli_path": "/opt/monkey-emu", "installation_detected": True,
+                  "qemu_available": True, "qemu_img_available": True,
+                  "base_image_verified": True, "instances": []}
+        completed = subprocess.CompletedProcess([], 0, '{"id":"nest-01","name":"Nest 01","adb_port":16555}', "")
+        with patch("app.main.probe_monkey_emulator", return_value=status), patch("app.main.run_hidden", return_value=completed) as run, patch("app.main._fleet_reserved_ports", return_value=set()), patch("app.main._port_listening", return_value=False):
             response = monkey_emulator_create({"name": "Nest 01", "adb_port": 5555, "display": "gtk", "vnc_port": 5901})
         self.assertTrue(response["success"])
         self.assertEqual(response["result"]["id"], "nest-01")
-        self.assertEqual(run.call_args.args[0], ["/opt/monkey-emu", "create", "Nest 01", "--adb-port", "5555", "--display", "gtk", "--vnc-port", "5901"])
+        # Legacy 5555 request is remapped out of the LDPlayer range.
+        self.assertEqual(response["adb_port"], 16555)
+        self.assertEqual(run.call_args.args[0], ["/opt/monkey-emu", "create", "Nest 01", "--adb-port", "16555", "--display", "gtk", "--vnc-port", "5901"])
 
     def test_start_endpoint_passes_boot_timeout_and_returns_readiness(self):
         status = {"cli_path": "/opt/monkey-emu"}
@@ -89,17 +115,49 @@ class MonkeyEmulatorProbeTests(unittest.TestCase):
         staged = {"stage": "android_installer_open", "requires_interactive_install": True}
         tasks = BackgroundTasks()
         request = SimpleNamespace(headers={"authorization": "Bearer desktop-session"})
-        with patch("app.main.monkey_emulator_manager.auto_provision_all", return_value=staged) as run:
+        finished = threading.Event()
+        def setup(**kwargs):
+            try:
+                kwargs["progress_callback"]("qemu", 8, "QEMU is present.")
+                return staged
+            finally:
+                finished.set()
+        with patch("app.main.monkey_emulator_manager.auto_provision_all", side_effect=setup) as run:
             response = monkey_emulator_auto_provision_all({"finalize": False}, tasks, request)
             self.assertEqual(response["state"], "queued")
-            asyncio.run(tasks())
+            self.assertTrue(finished.wait(2), "host provisioning worker did not start promptly")
         from app import main
         job = main._AUTO_SETUP_JOBS[response["job_id"]]
         self.assertEqual(job["state"], "needs_action")
+        self.assertTrue(any(entry["message"] == "QEMU is present." for entry in job["logs"]))
+        self.assertIsNone(job["error"])
         self.assertTrue(job["result"]["requires_interactive_install"])
         self.assertEqual(run.call_args.kwargs["finalize"], False)
         self.assertEqual(run.call_args.kwargs["api_token"], "desktop-session")
         self.assertTrue(callable(run.call_args.kwargs["progress_callback"]))
+
+    def test_generic_job_route_reads_live_auto_setup_snapshot(self):
+        from app import main
+        job_id = "test-auto-setup-job"
+        main._AUTO_SETUP_JOBS[job_id] = {
+            "job_id": job_id, "state": "running", "stage": "iso_download",
+            "progress": 17, "message": "Downloading ISO", "logs": [], "error": None,
+        }
+        snapshot = main.monkey_emulator_job_progress(job_id)
+        self.assertEqual(snapshot["stage"], "iso_download")
+        self.assertEqual(snapshot["progress"], 17)
+
+    def test_status_includes_recent_auto_setup_jobs(self):
+        from app import main
+        main._AUTO_SETUP_JOBS["status-job"] = {
+            "job_id": "status-job", "state": "running", "stage": "qemu",
+            "progress": 8, "logs": [{"stage": "qemu", "progress": 8, "message": "QEMU check"}],
+            "error": None,
+        }
+        with patch("app.main.probe_monkey_emulator", return_value={"qemu_available": True}):
+            response = main.monkey_emulator_status()
+        self.assertEqual(response["auto_setup_jobs"][-1]["job_id"], "status-job")
+        self.assertEqual(response["auto_setup_jobs"][-1]["logs"][0]["message"], "QEMU check")
 
     def test_auto_provision_route_rejects_non_boolean_finalize_flag(self):
         from fastapi import HTTPException

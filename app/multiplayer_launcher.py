@@ -6,6 +6,7 @@ QEMU guest. Closing the portrait window never stops or mutates the guest.
 from __future__ import annotations
 
 import argparse
+import logging
 import json
 import os
 import queue
@@ -512,7 +513,7 @@ class MonkeyMultiPlayer:
         tk.Label(window, text="MORE SETTINGS", bg=PANEL, fg=CYAN,
                  font=("Segoe UI Semibold", 10)).pack(anchor="w", padx=22, pady=(18, 3))
         eco = tk.BooleanVar(value=bool(item.get("eco_mode", False)))
-        fps = tk.IntVar(value=int(item.get("eco_fps", 30)))
+        fps = tk.IntVar(value=int(item.get("eco_fps", 15)))
         mute = tk.BooleanVar(value=bool(item.get("mute_android_system", True)))
         remember = tk.BooleanVar(value=bool(item.get("remember_window", True)))
         ttk.Checkbutton(window, text="Eco Mode · cap Android refresh rate", variable=eco).pack(anchor="w", padx=22, pady=10)
@@ -710,9 +711,9 @@ class PortraitWindow:
         self.refreshing = False
         self.eco_on = bool(item.get("eco_mode", False))
         try:
-            self.eco_fps = max(10, min(50, int(item.get("eco_fps") or 25)))
+            self.eco_fps = max(10, min(50, int(item.get("eco_fps") or 15)))
         except (TypeError, ValueError):
-            self.eco_fps = 25
+            self.eco_fps = 15
         self.target_fps = self.eco_fps if self.eco_on else 60
         self.last_capture_ms = None
         self.screen_file = Path(tempfile.gettempdir()) / f"monkey-multiplayer-{self.instance_id}.png"
@@ -826,7 +827,7 @@ class PortraitWindow:
                     raise RuntimeError(done.stderr or done.stdout)
             except Exception as exc:
                 try:
-                    self.window.after(0, lambda: self.screen_status.set("ADB control: " + str(exc)[:160]))
+                    self.window.after(0, lambda message=str(exc)[:160]: self.screen_status.set("ADB control: " + message))
                 except tk.TclError:
                     pass
         threading.Thread(target=worker, daemon=True).start()
@@ -888,11 +889,6 @@ class PortraitWindow:
                         manager.run_cli("verify", self.instance_id, timeout=180)
         self.app._run_async("Creating pre-update snapshot", operation)
 
-    def auto_update_game(self):
-        def operation():
-            return manager.run_cli("sync-game-update", "--apply", timeout=7200)
-        self.app._run_async("Applying verified Ant Legion update", operation)
-
     def close(self):
         # The QEMU guest intentionally remains running. Persist player geometry
         # for the next manual open when this instance's remember option is on.
@@ -927,10 +923,30 @@ def _local_api_ready(timeout: float = 0.45) -> bool:
 
 
 def _ensure_local_api():
-    """Start a private local MonkeyBot engine only when no healthy engine exists."""
-    if _local_api_ready():
-        return None
+    """Start a private local MonkeyBot engine only when no healthy engine exists.
+
+    Auto-update first (Beard rule 2026-12-25): pull a clean fast-forward
+    before deciding to attach or start, so MultiPlayer never lags the
+    browser build. A running engine on an older build is reported, and
+    the desktop background updater offers the one-click engine restart.
+    """
     root = Path(__file__).resolve().parents[1]
+    try:
+        from .auto_update import engine_parity, publish_build_env, run_auto_update
+        status = run_auto_update(root, platform="multiplayer-desktop")
+        publish_build_env(root, status, "multiplayer-desktop")
+        if _local_api_ready():
+            matches, running, checkout = engine_parity("http://localhost:8000", root)
+            if matches is False:
+                logging.warning(
+                    "MultiPlayer engine build %s != checkout %s; restart the "
+                    "engine to finish the auto-update.",
+                    (running or {}).get("runningBuildId"), checkout["buildId"])
+            return None
+    except Exception:
+        logging.exception("MultiPlayer auto-update failed; running installed build.")
+        if _local_api_ready():
+            return None
     from .desktop_launcher import _configure_environment
     _configure_environment(root)
     env = os.environ.copy()
@@ -965,7 +981,18 @@ def _ensure_local_api():
     raise RuntimeError("MonkeyBot's local API did not become healthy on localhost:8000.")
 
 
-def _run_native_manager_window(url: str = DEFAULT_MANAGER_URL, icon_variant: str = "monkey_multiplayer") -> int:
+def _manager_url() -> str:
+    """MultiPlayer URL keyed by checkout build so webviews never pin stale UI."""
+    try:
+        from .build_info import resolve_build_info
+        info = resolve_build_info(Path(__file__).resolve().parents[1], universe="multiplayer")
+        return f"{DEFAULT_MANAGER_URL}&v={info['commitShort']}"
+    except Exception:
+        return DEFAULT_MANAGER_URL
+
+
+def _run_native_manager_window(url: str | None = None, icon_variant: str = "monkey_multiplayer") -> int:
+    url = url or _manager_url()
     """Open the dedicated MultiPlayer web control plane in a decorated OS window."""
     if not url.startswith("http://localhost:8000/"):
         raise ValueError("Monkey MultiPlayer must use the local http://localhost:8000 service.")
@@ -1006,13 +1033,15 @@ def _run_native_manager_window(url: str = DEFAULT_MANAGER_URL, icon_variant: str
             except Exception:
                 return
         window.events.shown += apply_native_icon
-        webview.start(gui="edgechromium", debug=False)
+        from app.webview_storage import start_webview
+        start_webview(webview, "multiplayer", gui="edgechromium", debug=False)
         return 0
 
     try:
         from PyQt6.QtCore import QUrl
         from PyQt6.QtGui import QIcon
         from PyQt6.QtWidgets import QApplication, QMainWindow
+        from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile
         from PyQt6.QtWebEngineWidgets import QWebEngineView
     except ImportError as exc:
         raise RuntimeError("Install PyQt6-WebEngine with ./install_linux.sh to open the native MultiPlayer window.") from exc
@@ -1025,7 +1054,8 @@ def _run_native_manager_window(url: str = DEFAULT_MANAGER_URL, icon_variant: str
     if icon.is_file():
         app.setWindowIcon(QIcon(str(icon)))
         window.setWindowIcon(QIcon(str(icon)))
-    view = QWebEngineView(window)
+    from app.webview_storage import persistent_qt_view
+    view = persistent_qt_view(QWebEngineView, QWebEnginePage, QWebEngineProfile, 'multiplayer', window)
     view.setUrl(QUrl(url))
     window.setCentralWidget(view)
     # QMainWindow's normal platform flags retain native minimize/maximize/close.
@@ -1033,11 +1063,44 @@ def _run_native_manager_window(url: str = DEFAULT_MANAGER_URL, icon_variant: str
     return app.exec()
 
 
+def _refresh_desktop_icons_and_shortcuts() -> None:
+    """Regenerate approved icons + repair all three desktop shortcuts.
+
+    MultiPlayer previously never regenerated icons or repaired its
+    shortcut, so launching it alone left the old cartoon icon in place
+    (Antonio, 2026-12-24). Best-effort background work: never blocks
+    or breaks the MultiPlayer window.
+    """
+    if os.name != "nt":
+        return
+    root = Path(__file__).resolve().parents[1]
+    try:
+        from app.desktop_icon import ensure_desktop_icons
+        ensure_desktop_icons(root)
+    except Exception:
+        return
+    pythonw = root / ".venv" / "Scripts" / "pythonw.exe"
+    script = root / "scripts" / "create_desktop_shortcut.ps1"
+    if not pythonw.is_file() or not script.is_file():
+        return
+    try:
+        run_hidden(
+            ["powershell.exe", "-NoProfile", "-NonInteractive",
+             "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden",
+             "-File", str(script), "-PythonwPath", str(pythonw)],
+            cwd=str(root), capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=30, check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except Exception:
+        return
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="Monkey MultiPlayer")
     parser.add_argument("--instance-id", help="Open a specific Ant Legion nest in the portrait player.")
     parser.add_argument("--window-geometry", help="Optional validated native window geometry for fleet tiling.")
-    parser.add_argument("--url", default=DEFAULT_MANAGER_URL, help="Local MultiPlayer dashboard URL.")
+    parser.add_argument("--url", default=None, help="Local MultiPlayer dashboard URL.")
     parser.add_argument("--icon", choices=("monkey_multiplayer", "monkey_emulator"), default="monkey_multiplayer", help="Native window identity icon.")
     args = parser.parse_args(argv)
     if args.instance_id:
@@ -1053,6 +1116,10 @@ def main(argv=None) -> int:
         root.mainloop()
         return 0
 
+    threading.Thread(
+        target=_refresh_desktop_icons_and_shortcuts,
+        name="multiplayer-desktop-icons", daemon=True,
+    ).start()
     owned_server = _ensure_local_api()
     try:
         return _run_native_manager_window(args.url, args.icon)

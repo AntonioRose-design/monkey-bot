@@ -1,4 +1,4 @@
-"""Vision Intelligence 5.0: self-correcting route recovery and automatic triage.
+"""Vision Intelligence 7.0: self-correcting route recovery and automatic triage.
 
 The recovery engine is deliberately callback-driven: routine-specific navigation
 supplies safe, Resource-Guardian-gated actions. This keeps this module platform
@@ -142,7 +142,7 @@ def learn_route(
             if key in anchor
         },
         "learned_at": _utc_now(),
-        "label": "Vision 5.0 Self-Corrected & Learned Route",
+        "label": "Vision 7.0 Self-Corrected & Learned Route",
     }
     with _lock:
         try:

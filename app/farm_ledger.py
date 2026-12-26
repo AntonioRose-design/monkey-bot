@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 import re
+import csv
+from pathlib import Path
 from datetime import datetime, timezone
 from typing import Any
 
 from .database import connect
+from .screen_inspector import parse_top_nest_hud_resources
 
 _RESOURCE_LABELS = {
     "food": r"food",
@@ -83,6 +86,12 @@ def parse_farm_ocr(text: str) -> dict[str, Any]:
         key: _resource_value(source, label)
         for key, label in _RESOURCE_LABELS.items()
     }
+    # Prefer explicit top-HUD comma-grouped / K-M-B readings; retain the
+    # broader parser for OCR variants such as "Fungi".
+    hud_resources = parse_top_nest_hud_resources(source)
+    for key, value in hud_resources.items():
+        if value is not None:
+            resources[key] = value
     shield = parse_shield_seconds(source)
     quest_points, quest_total = parse_daily_quest_points(source)
     vip_level = parse_vip_level(source)
@@ -151,3 +160,42 @@ def record_nest_ledger(instance_id: str, ocr_text: str, captured_at: str | None 
             "SELECT * FROM nest_ledger WHERE instance_id=?", (instance_id,)
         ).fetchone()
     return dict(row) if row else {"recorded": False}
+
+
+
+def export_farm_ledger_csv() -> str:
+    """Write a stable CSV snapshot of Farm Ledger & Shield Watch."""
+    target = Path(__file__).resolve().parents[1] / "data" / "exports" / "farm_ledger.csv"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with connect() as db:
+        rows = db.execute("SELECT * FROM nest_ledger ORDER BY instance_id").fetchall()
+    if not rows:
+        return str(target)
+    columns = list(rows[0].keys())
+    temporary = target.with_suffix(".csv.tmp")
+    with temporary.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=columns, extrasaction="ignore")
+        writer.writeheader()
+        for row in rows:
+            writer.writerow(dict(row))
+    temporary.replace(target)
+    return str(target)
+
+
+def record_deep_tally(instance_id: str, tally: dict, captured_at: str | None = None) -> dict:
+    """Persist the latest verified deep resource/box and speed-up scan."""
+    import json
+    captured = captured_at or datetime.now(timezone.utc).isoformat()
+    resources = tally.get("resources") if isinstance(tally.get("resources"), dict) else {}
+    speeds = tally.get("speed_seconds") if isinstance(tally.get("speed_seconds"), dict) else {}
+    with connect() as db:
+        db.execute(
+            """UPDATE nest_ledger SET deep_resources_json=?,speed_seconds_json=?,captured_at=?
+               WHERE instance_id=?""",
+            (json.dumps(resources, sort_keys=True), json.dumps(speeds, sort_keys=True), captured, instance_id),
+        )
+        row = db.execute("SELECT * FROM nest_ledger WHERE instance_id=?", (instance_id,)).fetchone()
+    if not row:
+        raise RuntimeError("Deep tally scan completed but no Farm Ledger row exists for this instance.")
+    export_farm_ledger_csv()
+    return dict(row)

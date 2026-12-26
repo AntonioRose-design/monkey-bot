@@ -136,6 +136,21 @@ class MonkeyEmulatorManagerTests(unittest.TestCase):
                 self.assertIn(str(qemu_dir.resolve()), os.environ["PATH"].split(os.pathsep))
         self.assertEqual(found, (str(qemu), str(qemu_img)))
 
+    def test_qemu_paths_detects_program_files_x86_install(self):
+        with tempfile.TemporaryDirectory() as folder:
+            qemu_dir = Path(folder) / "qemu"
+            qemu_dir.mkdir()
+            qemu = qemu_dir / "qemu-system-x86_64.exe"
+            qemu_img = qemu_dir / "qemu-img.exe"
+            qemu.touch(); qemu_img.touch()
+            with patch.object(manager, "platform") as p, patch.dict(os.environ, {
+                "ProgramFiles": str(Path(folder) / "missing"),
+                "ProgramFiles(x86)": folder,
+            }, clear=False), patch.object(manager, "_add_path_directory") as add_path:
+                p.system.return_value = "Windows"
+                found = manager._qemu_paths()
+        self.assertIn(qemu_dir, [call.args[0] for call in add_path.call_args_list])
+
     def test_windows_setup_installs_qemu_with_winget_and_reuses_existing_adb(self):
         completed = type("Completed", (), {"returncode": 0, "stdout": "", "stderr": ""})()
         qemu = r"C:\Program Files\qemu\qemu-system-x86_64.exe"
@@ -153,7 +168,7 @@ class MonkeyEmulatorManagerTests(unittest.TestCase):
         self.assertEqual(result["qemu"], qemu)
         self.assertEqual(result["adb"], adb)
         self.assertEqual(run.call_count, 1)
-        self.assertEqual(run.call_args.args[0], ["winget", "install", "-e", "--id", "SoftwareFreedomConservancy.QEMU", "--accept-source-agreements", "--accept-package-agreements"])
+        self.assertEqual(run.call_args.args[0], ["winget", "install", "-e", "--id", "SoftwareFreedomConservancy.QEMU", "--accept-source-agreements", "--accept-package-agreements", "--silent", "--disable-interactivity"])
 
     def test_linux_setup_uses_requested_apt_qemu_packages(self):
         completed = type("Completed", (), {"returncode": 0, "stdout": "", "stderr": ""})()
@@ -176,12 +191,12 @@ class MonkeyEmulatorManagerTests(unittest.TestCase):
         self.assertIsNone(result["adb"])
 
     def test_launch_uses_single_default_profile_and_vnc_framebuffer(self):
-        expected = {"id": "emu-1", "boot_verified": True, "serial": "127.0.0.1:5555"}
+        expected = {"id": "emu-1", "boot_verified": True, "serial": "127.0.0.1:16555"}
         with patch.object(manager, "run_cli", return_value=expected) as run, \
              patch.object(manager, "probe_monkey_emulator", return_value={"runtime_status": "ready"}):
             result = manager.launch()
         self.assertTrue(result["success"])
-        run.assert_called_once_with("launch", "--name", "MonkeyEmu-01", "--adb-port", "5555", "--vnc-port", "5901", "--display", "auto", "--boot-timeout", "300", timeout=480)
+        run.assert_called_once_with("launch", "--name", "MonkeyEmu-01", "--adb-port", "16555", "--vnc-port", "5901", "--display", "auto", "--boot-timeout", "300", timeout=480)
 
     def test_invalid_instance_name_is_rejected_before_cli(self):
         with patch.object(manager, "run_cli") as run:

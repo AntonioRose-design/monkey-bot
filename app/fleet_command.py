@@ -9,6 +9,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 
 from .database import connect
+from .fleet_canonical import canonical_fleet
 from .automation import CATALOG
 
 router = APIRouter(tags=["fleet-command"])
@@ -39,6 +40,7 @@ def recover_slot_after_navigation_failure(instance_id: str, error: str) -> dict[
         return {"attempted": False, "recovered": False, "reason": "not a navigation failure"}
 
     result: dict[str, Any] = {"attempted": True, "recovered": False, "method": "traceback_to_nest"}
+    slot = None
     with instance_screen_lock(instance_id):
         try:
             from .ui_brain import traceback_to_nest
@@ -92,6 +94,13 @@ def recover_slot_after_navigation_failure(instance_id: str, error: str) -> dict[
             instance_id, "Nest Fleet Recovery",
             "SUCCESS" if result["recovered"] else "WARN", detail,
         )
+        from .self_healing_repair import record_self_heal_event
+        record_self_heal_event(
+            source="watchdog", serial=str(slot["endpoint"] or "") if slot is not None else "",
+            action="fleet_navigation_recovery",
+            success=bool(result["recovered"]), message=detail,
+            instance_id=instance_id,
+        )
     except Exception:
         pass
     try:
@@ -138,11 +147,19 @@ def fleet_status() -> dict[str, Any]:
     with connect() as db:
         rows = db.execute(
             """SELECT id,name,provider,emulator_engine,adb_port,endpoint,status,emulator_state,bot_enabled,
-                      last_seen_at,runtime_seen_at,adb_status,adb_message
+                      last_seen_at,runtime_seen_at,adb_status,adb_message,
+                      discovery_key,emulator_index,console_path,explicitly_linked,updated_at
                FROM android_instances
-               WHERE provider IS NULL OR provider NOT LIKE '%(retired)'
+               WHERE (provider IS NULL OR provider NOT LIKE '%(retired)')
+                 AND TRIM(name) <> ''
+                 AND LOWER(name) NOT LIKE '%ldplayer-%'
                ORDER BY name"""
         ).fetchall()
+        try:
+            linked_ids = {str(r[0]) for r in db.execute(
+                "SELECT instance_id FROM assignments WHERE released_at IS NULL")}
+        except Exception:
+            linked_ids = set()
         fleet = []
         for row in rows:
             instance_id = str(row["id"])
@@ -181,12 +198,38 @@ def fleet_status() -> dict[str, Any]:
                 status = "Idle"
             elif worker_running:
                 status = "Running"
+            elif rotation_state == "queued":
+                # In the rotation queue but not admitted/running yet.
+                # This is not Paused and not Running: BOT is OFF until
+                # admission, with the waiting reason named below.
+                status = "Queued"
             elif rotation_state == "paused" or not row["bot_enabled"]:
                 status = "Paused"
             elif rotation_state == "cooldown" or (task and task["status"] == "queued" and available_at and available_at > current):
                 status = "Cooldown"
             else:
                 status = "Idle"
+            admission = rotation.get("admission") or {}
+            waiting_code = None
+            waiting_reason = None
+            if rotation_state == "queued":
+                waiting_code = str(
+                    (rotation_slot or {}).get("failure_code")
+                    or admission.get("failure_code") or "rotation_queued")
+                waiting_reason = str(
+                    (rotation_slot or {}).get("message")
+                    or admission.get("message")
+                    or "Waiting for a free rotation slot.")[:400]
+            elif task and task["status"] == "queued" and not row["bot_enabled"]:
+                waiting_code = "bot_off"
+                waiting_reason = (
+                    "[bot_off] Routine is queued but BOT is OFF; it will "
+                    "not run until Start Bot or rotation admission.")
+            bot_state = (
+                "BOT ON" if row["bot_enabled"] and worker_running else
+                "BOT QUEUED" if rotation_state == "queued" else
+                "BOT ON — WAITING" if row["bot_enabled"] else
+                "BOT PAUSED" if rotation_state == "paused" else "BOT OFF")
 
             vision = vision_v3.status(instance_id) if vision_v3 is not None else {}
             tactical = vision.get("tactical") or {}
@@ -210,7 +253,13 @@ def fleet_status() -> dict[str, Any]:
                 if latest_success else "No successful action recorded"
             )
             fleet.append({
+                "id": instance_id,
                 "instance_id": instance_id,
+                "discovery_key": row["discovery_key"],
+                "emulator_index": row["emulator_index"],
+                "console_path": row["console_path"],
+                "explicitly_linked": bool(row["explicitly_linked"]),
+                "updated_at": row["updated_at"],
                 "name": row["name"],
                 "provider": row["provider"],
                 "emulator_engine": row["emulator_engine"],
@@ -219,6 +268,11 @@ def fleet_status() -> dict[str, Any]:
                 "emulator_status": row["status"],
                 "emulator_state": row["emulator_state"],
                 "bot_enabled": bool(row["bot_enabled"]),
+                "bot_state": bot_state,
+                "rotation_state": rotation_state or None,
+                "queue_position": (rotation_slot or {}).get("queue_position"),
+                "waiting_code": waiting_code,
+                "waiting_reason": waiting_reason,
                 "status": status,
                 "current_task": task_label,
                 "task_status": task["status"] if task else None,
@@ -239,15 +293,36 @@ def fleet_status() -> dict[str, Any]:
                 "adb_message": row["adb_message"],
                 "network_healthy": network_fresh,
             })
+    # Same canonical fleet as MonkeyBot/MultiPlayer: LDPlayer + managed
+    # only, external Nox/generic ADB excluded unless explicitly linked,
+    # duplicate-running aliases collapsed to one nest.
+    fleet = canonical_fleet(fleet, linked_ids=linked_ids)
     counts = {
+        "total": len(fleet),
+        "bot_on": sum(item["bot_enabled"] for item in fleet),
         "running": sum(item["status"] == "Running" for item in fleet),
+        "queued": sum(item["status"] == "Queued" for item in fleet),
         "paused": sum(item["status"] == "Paused" for item in fleet),
         "idle": sum(item["status"] == "Idle" for item in fleet),
         "cooldown": sum(item["status"] == "Cooldown" for item in fleet),
         "attention": sum(item["health"] == "Attention" for item in fleet),
         "recovered": sum(item["health"] == "Recovered" for item in fleet),
     }
-    return {"instances": fleet, "counts": counts, "global_paused": not any(item["bot_enabled"] for item in fleet)}
+    return {
+        "instances": fleet,
+        "counts": counts,
+        # A live rotation queue waiting on host admission is not a
+        # global pause, even though every queued slot is BOT OFF.
+        "global_paused": not rotation.get("active") and not any(
+            item["bot_enabled"] for item in fleet),
+        "rotation": {
+            "active": bool(rotation.get("active")),
+            "running": bool(rotation.get("running")),
+            "queued_count": rotation.get("queued_count"),
+            "admission": rotation.get("admission"),
+            "failure_code": rotation.get("failure_code"),
+        },
+    }
 
 
 @router.get("/api/fleet/status")

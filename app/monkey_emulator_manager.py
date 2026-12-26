@@ -218,7 +218,14 @@ def _add_path_directory(directory: Path) -> None:
 def _qemu_paths() -> tuple[str | None, str | None]:
     if platform.system() == "Windows":
         program_files = Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
-        directories = [program_files / "qemu", program_files / "QEMU", Path(r"C:\Program Files\qemu")]
+        directories = [program_files / "qemu", program_files / "QEMU",
+                       Path(r"C:\Program Files\qemu"),
+                       Path(r"C:\Program Files (x86)\qemu"),
+                       Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "qemu"]
+        local_app_data = Path(os.environ.get("LOCALAPPDATA", ""))
+        winget_packages = local_app_data / "Microsoft" / "WinGet" / "Packages"
+        if winget_packages.is_dir():
+            directories.extend(sorted(winget_packages.glob("SoftwareFreedomConservancy.QEMU*")))
         for directory in directories:
             _add_path_directory(directory)
         qemu = next((str(p / "qemu-system-x86_64.exe") for p in directories if (p / "qemu-system-x86_64.exe").is_file()), None)
@@ -256,9 +263,10 @@ def install_qemu() -> dict[str, Any]:
     if not (qemu and qemu_img):
         if system == "Windows":
             if not shutil.which("winget"):
-                raise RuntimeError("QEMU is missing and winget is unavailable. Install Windows App Installer, then retry.")
+                raise RuntimeError("QEMU is missing and winget is unavailable. Install \"App Installer\" from the Microsoft Store (free), restart MonkeyBot, then tap 1. Install QEMU again.")
             commands.append(["winget", "install", "-e", "--id", "SoftwareFreedomConservancy.QEMU",
-                             "--accept-source-agreements", "--accept-package-agreements"])
+                             "--accept-source-agreements", "--accept-package-agreements",
+                             "--silent", "--disable-interactivity"])
         elif system == "Linux":
             if not shutil.which("apt-get"):
                 raise RuntimeError("Automatic QEMU setup supports Debian/Ubuntu/ChromeOS Linux hosts with apt-get.")
@@ -274,7 +282,7 @@ def install_qemu() -> dict[str, Any]:
             raise RuntimeError(str(detail)[-900:])
         qemu, qemu_img = _qemu_paths()
     if not qemu or not qemu_img:
-        raise RuntimeError("The QEMU installer completed, but qemu-system-x86_64 or qemu-img is not discoverable. Check C:\\Program Files\\qemu and retry.")
+        raise RuntimeError("The QEMU installer finished, but MonkeyBot still cannot find it. Restart MonkeyBot and tap Refresh prerequisites; if it still says missing, install QEMU free from qemu.org/download (Windows installer), then tap Refresh prerequisites. Monkey Emulator is not ready until QEMU says detected.")
     adb = _adb_path()
     return {"installed": True, "already_present": not commands, "engine": engine,
             "qemu": qemu, "qemu_img": qemu_img, "adb": adb, "commands": commands}
@@ -304,7 +312,7 @@ def register_host_heartbeat_agent(instance_id: str, *, base_url: str = "http://1
     )
     try:
         with urlopen(discovery, timeout=45) as response:
-            inventory = json.loads(response.read().decode("utf-8"))
+            inventory = json.loads(response.read(2*1024*1024).decode("utf-8"))
         registered_row = next(
             (row for row in inventory.get("instances", [])
              if row.get("discovery_key") == f"monkeyemu:{selected}"),
@@ -329,7 +337,7 @@ def register_host_heartbeat_agent(instance_id: str, *, base_url: str = "http://1
         )
         try:
             with urlopen(request, timeout=12) as response:
-                registered = json.loads(response.read().decode("utf-8"))
+                registered = json.loads(response.read(2*1024*1024).decode("utf-8"))
         except Exception as exc:
             return {
                 "registered": False, "service_registered": False,
@@ -372,22 +380,31 @@ def auto_provision_all(*, finalize: bool = False, progress_callback=None,
     if type(finalize) is not bool:
         raise ValueError("finalize must be a boolean.")
 
+    last = {"stage": "starting", "progress": 0}
+
     def report(stage: str, progress: int, message: str) -> None:
+        last["stage"] = stage
+        last["progress"] = progress
         if callable(progress_callback):
             try:
                 progress_callback(stage, progress, message)
             except Exception:
                 pass
 
+    def _forward(stage: str, progress: int, message: str) -> None:
+        last["stage"] = stage
+        last["progress"] = progress
+        report(stage, progress, message)
+
     report("qemu", 8, "Checking QEMU and installing missing host tools.")
     host = install_qemu()
     report("android", 24, "QEMU is ready. Resolving the verified Android-x86 installer and provisioning the isolated guest disk.")
     result = run_cli(
         "auto-provision-all", *(["--finalize"] if finalize else []),
-        timeout=7200, progress_callback=progress_callback,
+        timeout=7200, progress_callback=_forward,
     )
     readiness = result.get("readiness") or probe_monkey_emulator()
-    stage = str(result.get("stage") or "unknown")
+    stage = str(result.get("stage") or last["stage"] or "error")
     agents = None
     android_agent = None
     instance_id = str(result.get("instance_id") or "").strip()
@@ -415,11 +432,29 @@ def auto_provision_all(*, finalize: bool = False, progress_callback=None,
                     "success": False,
                     "reason": "The verified guest did not expose an ADB port in the readiness report.",
                 }
-    report("complete", 100, str(result.get("message") or
-           ("Provisioning and runtime verification completed." if stage == "ready" else "Setup stage completed; review the returned next step.")))
+    _next_steps = {
+        "android_base_ready": "Open MonkeyEmu-01, sign in to Google Play yourself and install Ant Legion (com.global.antgame) from the official store, then click 1-Click Auto-Setup again to verify it. MonkeyBot does not transfer APKs.",
+        "android_boot_not_verified": "Android did not pass ADB boot verification. Click 1-Click Auto-Setup again to retry the boot check; no installed marker was written.",
+        "game_not_verified": "Android booted but Ant Legion was not verified in the guest. Install/update it from the official Google Play Store inside MonkeyEmu-01, then click 1-Click Auto-Setup again.",
+        "ready": "MonkeyEmu-01 is verified. Create or start your nest from Your instances.",
+    }
+    next_step = str(result.get("next_step") or _next_steps.get(stage) or
+                    "Click 1-Click Auto-Setup again to continue from stage '" + stage + "'.")
+    message = str(result.get("message") or
+                  ("Provisioning and runtime verification completed." if stage == "ready" else next_step))
+    success = stage == "ready" and bool(result.get("runtime_verified"))
+    if success:
+        report("complete", 100, message)
+    else:
+        # Never dress a needs-action/failed stage up as 100% complete.
+        report(stage, min(int(last["progress"] or 0), 99), message)
     return {
         **result,
-        "success": stage == "ready" and bool(result.get("runtime_verified")),
+        "stage": stage,
+        "message": message,
+        "next_step": next_step,
+        "error": None if success else message,
+        "success": success,
         "host_setup": host,
         "readiness": readiness,
         "host_heartbeat": agents,
@@ -452,7 +487,7 @@ def deploy_android_agent(*, instance_id: str, serial: str | None = None,
         )
         try:
             with urlopen(discovery, timeout=45) as response:
-                inventory = json.loads(response.read().decode("utf-8"))
+                inventory = json.loads(response.read(2*1024*1024).decode("utf-8"))
             mapped = next(
                 (row for row in inventory.get("instances", [])
                  if row.get("discovery_key") == f"monkeyemu:{requested_instance_id}"
@@ -511,7 +546,7 @@ def deploy_android_agent(*, instance_id: str, serial: str | None = None,
                                        "Content-Type": "application/json", "Accept": "application/json"},
                               method="POST")
             with urlopen(request, timeout=10) as response:
-                registered = json.loads(response.read().decode("utf-8"))
+                registered = json.loads(response.read(2*1024*1024).decode("utf-8"))
             token = str(registered.get("heartbeat_token") or "")
             selected_instance = str(registered.get("instance_id") or selected_instance)
             if not token:
@@ -622,7 +657,7 @@ def ensure_default_instance() -> dict[str, Any]:
     instances = snapshot.get("instances") or []
     item = next((entry for entry in instances if entry.get("name") == "MonkeyEmu-01"), None)
     if item is None:
-        item = run_cli("create", "MonkeyEmu-01", "--adb-port", "5555", "--vnc-port", "5901", "--display", "auto", timeout=180)
+        item = run_cli("create", "MonkeyEmu-01", "--vnc-port", "5901", "--display", "auto", timeout=180)
     return item
 
 
@@ -644,11 +679,14 @@ def install_apk(apk_path: str, instance_id: str | None = None) -> dict[str, Any]
     return {"success": True, "instance_id": selected, "result": result, "readiness": probe_monkey_emulator()}
 
 
-def launch(name: str = "MonkeyEmu-01", adb_port: int = 5555, vnc_port: int = 5901, display: str = "auto", boot_timeout: int = 300) -> dict[str, Any]:
+def launch(name: str = "MonkeyEmu-01", adb_port: int = 16555, vnc_port: int = 5901, display: str = "auto", boot_timeout: int = 300) -> dict[str, Any]:
     if not re.fullmatch(r"[A-Za-z0-9 _.-]{1,48}", str(name or "")):
         raise ValueError("Instance name must be 1–48 safe characters.")
     if not 1024 <= int(adb_port) <= 65535 or not 5900 <= int(vnc_port) <= 65535:
         raise ValueError("ADB port must be 1024–65535 and VNC port 5900–65535.")
+    # Managed guests never squat on the LDPlayer ADB range (5555-5643);
+    # the runtime allocates the first free managed port at/above 16555.
+    adb_port = max(16555, int(adb_port))
     if display not in {"auto", "gtk", "sdl", "vnc", "none"}:
         raise ValueError("Unsupported QEMU display mode.")
     result = run_cli("launch", "--name", name, "--adb-port", str(adb_port), "--vnc-port", str(vnc_port), "--display", display, "--boot-timeout", str(max(30, min(int(boot_timeout), 900))), timeout=max(240, int(boot_timeout) + 180))

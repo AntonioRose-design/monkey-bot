@@ -1,4 +1,12 @@
-"""Optional localhost-only Ollama vision advisor; never an action authority."""
+"""Optional localhost-only Ollama vision advisor; never an action authority.
+
+Free/private fallback only (tech audit): screenshots go to 127.0.0.1 and
+nowhere else -- never to a free cloud VLM.  Recommended model is
+qwen3-vl:4b (~3.3 GB download, Apache-2.0); it needs roughly that much
+free VRAM/RAM headroom on Antonio's PC, so it stays opt-in: MonkeyBot
+must run exactly as before when Ollama or the model is absent, and no
+advice from here is ever tap authority (OCR/scene proof still decides).
+"""
 from __future__ import annotations
 
 import base64
@@ -9,7 +17,8 @@ import urllib.request
 from typing import Any
 
 OLLAMA_URL = "http://127.0.0.1:11434"
-ALLOWED_MODELS = ("llama3.2-vision", "qwen2.5-vl")
+ALLOWED_MODELS = ("qwen3-vl", "qwen2.5-vl", "llama3.2-vision")
+RECOMMENDED_MODEL = "qwen3-vl:4b"
 BLOCKED = re.compile(
     r"(?:\$|💎|diamond|gem|top.?up|recharge|purchase|buy|spend|paid|premium|bundle)",
     re.IGNORECASE,
@@ -31,9 +40,13 @@ def ollama_status(timeout: float = 1.0) -> dict[str, Any]:
         data = _local_json(f"{OLLAMA_URL}/api/tags", timeout=timeout)
         names = [str(item.get("name", "")).split(":")[0] for item in data.get("models", [])]
         model = next((name for name in ALLOWED_MODELS if name in names), None)
-        return {"available": True, "model": model, "models": names}
+        return {"available": True, "model": model, "models": names,
+                "advisory_only": True, "tap_authority": False,
+                "recommended_model": RECOMMENDED_MODEL}
     except (OSError, ValueError, urllib.error.URLError, TimeoutError):
-        return {"available": False, "model": None, "models": []}
+        return {"available": False, "model": None, "models": [],
+                "advisory_only": True, "tap_authority": False,
+                "recommended_model": RECOMMENDED_MODEL}
 
 
 def advise_screen(image_bytes: bytes, timeout: float = 4.0) -> dict[str, Any]:

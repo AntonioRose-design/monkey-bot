@@ -1,0 +1,173 @@
+/* MonkeyBot / MultiPlayer mobile + PWA layer. Loaded after each page's inline
+   styles; scoped to phone widths so the desktop command layout is untouched. */
+html { -webkit-text-size-adjust:100%; text-size-adjust:100%; }
+body { -webkit-tap-highlight-color:transparent; }
+@media (max-width: 767px) {
+  html, body { max-width:100%; overflow-x:clip; }
+  body {
+    overscroll-behavior-y:none;
+    padding-left:env(safe-area-inset-left);
+    padding-right:env(safe-area-inset-right);
+    padding-bottom:env(safe-area-inset-bottom);
+  }
+  .topbar, .top {
+    height:auto; min-height:56px;
+    padding-top:calc(8px + env(safe-area-inset-top));
+    padding-bottom:8px;
+    padding-left:calc(12px + env(safe-area-inset-left));
+    padding-right:calc(12px + env(safe-area-inset-right));
+    flex-wrap:wrap; gap:8px;
+  }
+  button, [role="button"], select, a { touch-action:manipulation; }
+  button { min-height:44px; }
+  input:not([type="checkbox"]):not([type="radio"]), select, textarea { font-size:16px; min-height:44px; }
+  input[type="checkbox"], input[type="radio"] { width:20px; height:20px; }
+  img, video, canvas, svg { max-width:100%; }
+  table { display:block; max-width:100%; overflow-x:auto; -webkit-overflow-scrolling:touch; }
+  main, .wrap, .shell { min-height:100vh; min-height:100dvh; }
+}
+@media (display-mode: standalone) {
+  body { overscroll-behavior-y:none; }
+}
+@media (max-width: 767px) {
+  .topbar > *, .top > * { min-width:0; }
+  .topbar .top-actions, .top .top-actions { display:flex; flex-wrap:wrap; gap:6px; max-width:100%; }
+  .topbar kbd, .top kbd { display:none; }
+}
+
+/* ==========================================================================
+   Screen-fit layer (2026-12-24): phone 320/360/390/430, tablet 834,
+   landscape phones, and desktop Windows/Linux 1280/1440/1920 plus
+   windowed/resized windows. CSS/layout only -- no routine, spend, pet or
+   shield behaviour. This file is the one stylesheet both pages share and
+   no open PR touches; index.html also loads t-hero.css AFTER this file,
+   so rules that must beat the hero layer carry html/body specificity.
+   ========================================================================== */
+
+/* Every width: nothing may widen the page, media may not overflow its box,
+   and fixed overlays/dialogs/toasts stay inside the visible viewport
+   (dvh, so mobile browser chrome and desktop resize cannot clip them). */
+html, body { max-width:100%; overflow-x:clip; }
+body { min-height:100vh; min-height:100dvh; }
+img, video, canvas, svg, iframe { max-width:100%; }
+pre, code { max-width:100%; }
+pre { overflow-x:auto; }
+main, .panel, .deck > *, .column, .tp-card, .hero > *, .toolbar > *,
+.instance > *, .kpis > *, .tp-kpis > * { min-width:0; }
+dialog, .whats-new-dialog, .quick-actions-panel, .brain-modal,
+.glass-dialog-panel {
+  max-width:calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right));
+  max-height:calc(100vh - 24px);
+  max-height:calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  overscroll-behavior:contain;
+}
+.whats-new-overlay, .glass-dialog-overlay {
+  padding-top:max(18px, calc(12px + env(safe-area-inset-top)));
+  padding-right:max(18px, calc(12px + env(safe-area-inset-right)));
+  padding-bottom:max(18px, calc(12px + env(safe-area-inset-bottom)));
+  padding-left:max(18px, calc(12px + env(safe-area-inset-left)));
+}
+#toast {
+  right:calc(16px + env(safe-area-inset-right));
+  bottom:calc(16px + env(safe-area-inset-bottom));
+  max-width:min(440px, calc(100vw - 32px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+  overflow-wrap:anywhere;
+}
+.fleet-list, .routine-list { max-height:calc(100dvh - 285px); }
+.ledger-scroll, .fleet-command-scroll, .telemetry-scroll {
+  max-width:100%; overflow-x:auto; -webkit-overflow-scrolling:touch;
+}
+
+/* Tablet (834), landscape phones (844x390 etc.), iPad landscape and
+   windowed desktop up to 1180px: the old layer stopped at 767px, so the
+   notch safe-areas, topbar wrap and 44px targets vanished exactly there. */
+@media (max-width: 1180px) {
+  html body .topbar, html body .top {
+    height:auto; min-height:56px; flex-wrap:wrap; gap:8px;
+    padding-top:calc(8px + env(safe-area-inset-top));
+    padding-bottom:8px;
+    padding-left:calc(12px + env(safe-area-inset-left));
+    padding-right:calc(12px + env(safe-area-inset-right));
+  }
+  html body .topbar > *, html body .top > * { min-width:0; }
+  html body .top-actions {
+    display:flex; flex-wrap:wrap; gap:6px; max-width:100%; min-width:0;
+    justify-content:flex-end;
+  }
+  html body .brand { min-width:0; }
+  html body .brand h1 { overflow-wrap:anywhere; }
+  .topbar kbd, .top kbd { display:none; }
+  html body main {
+    padding-left:max(13px, env(safe-area-inset-left));
+    padding-right:max(13px, env(safe-area-inset-right));
+    padding-bottom:calc(20px + env(safe-area-inset-bottom));
+  }
+  /* Login card is fixed at min-width:380px/min-height:415px on desktop:
+     in landscape (390px tall) min-height beat max-height and clipped it. */
+  html body.login-mode .login-card {
+    width:min(460px, calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+    min-width:0; min-height:0;
+    max-height:calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    right:calc(12px + env(safe-area-inset-right));
+    bottom:calc(12px + env(safe-area-inset-bottom));
+  }
+  .preset-bar select { min-width:min(180px, 100%); }
+  html body #quickActionsModal {
+    padding-top:max(4vh, calc(12px + env(safe-area-inset-top)));
+    padding-right:max(12px, env(safe-area-inset-right));
+    padding-bottom:max(12px, env(safe-area-inset-bottom));
+    padding-left:max(12px, env(safe-area-inset-left));
+  }
+}
+
+/* Touch targets + no focus-zoom on touch devices up to iPad landscape.
+   Desktop mouse layouts (1280/1440/1920) keep their dense controls. */
+@media (max-width: 1180px) and (pointer: coarse) {
+  html body button, html body [role="button"], html body select {
+    min-height:44px; touch-action:manipulation;
+  }
+  html body .top-actions button, html body .top-actions a,
+  html.universe-monkeybot body .top-actions button,
+  html.universe-monkeybot body .t-hero .t-secondary button {
+    min-height:44px;
+  }
+  html body .universe-orbitnav a, html body .universe-status-pills a {
+    min-height:44px; display:inline-flex; align-items:center;
+  }
+  html body input:not([type="checkbox"]):not([type="radio"]),
+  html body select, html body textarea { font-size:16px; min-height:44px; }
+  html body input[type="checkbox"], html body input[type="radio"] {
+    width:24px; height:24px; flex:0 0 auto;
+  }
+  /* Routine reorder/run controls were 23-25px wide at phone widths. */
+  html body .routine-order-tools { flex-wrap:wrap; }
+  html body .routine-order-tools button { min-width:44px; min-height:44px; }
+  html body .glass-dialog-close { min-width:44px; min-height:44px; }
+}
+
+/* Narrow phones + resized windows: wide tables keep their own scroll
+   wrapper instead of display:block + min-width widening/clipping the
+   page (min-width beats max-width, so the old rule could not shrink). */
+@media (max-width: 767px) {
+  html body table { display:table; max-width:none; }
+  html body .top-actions button { flex:0 1 auto; }
+  html body .brand h1 { white-space:normal; }
+}
+@media (max-width: 430px) {
+  html body .kpis, html body .tp-kpis { gap:6px; }
+  html body .toolbar { grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); }
+  html body .toolbar > * { min-width:0; }
+}
+
+/* Short landscape (phones on their side, short resized windows): compact
+   chrome, dialogs and hero use the visible height, never 100vh clip. */
+@media (max-height: 500px) {
+  html body .topbar, html body .top { min-height:48px; }
+  html body.login-mode .login-card {
+    min-height:0;
+    max-height:calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    overflow-y:auto;
+  }
+  html.universe-monkeybot body .t-hero { min-height:0; }
+  .fleet-list, .routine-list { max-height:none; }
+}

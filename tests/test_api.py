@@ -34,11 +34,62 @@ class RegistryTests(unittest.TestCase):
         os.environ.pop('MONKEY_BOT_API_TOKEN', None)
         self.temp.cleanup()
 
+    def test_ai_diagnostic_bundle_returns_bounded_execution_context(self):
+        event = {
+            'id': 1, 'timestamp': '2026-12-19T00:00:00+00:00',
+            'instance_id': 'instance-1', 'instance_name': 'LD9',
+            'routine': 'Daily Login Rewards', 'level': 'ERROR',
+            'message': 'Gift Center verification failed',
+        }
+        with patch.object(main, 'get_execution_logs', return_value=[event]) as read_logs:
+            response = self.client.get('/api/diagnostics/bundle?instance_id=instance-1&limit=10')
+        self.assertEqual(response.status_code, 200, response.text)
+        payload = response.json()
+        self.assertEqual(payload['bundle'], 'MONKEYBOT_AI_DIAGNOSTIC')
+        self.assertEqual(payload['events'], [event])
+        self.assertEqual(payload['event_count'], 1)
+        self.assertIsInstance(payload['failure_artifacts'], list)
+        read_logs.assert_called_once_with(instance_id='instance-1', limit=10)
+
+
     def set_instance_online(self, instance_id):
         response = self.client.patch('/api/instances/' + instance_id + '/status',
                                      json={'status': 'online'})
         self.assertEqual(response.status_code, 200)
 
+    def test_multiplayer_preset_can_be_created_listed_and_assigned(self):
+        instance = self.client.post('/api/instances', json={'name': 'preset-target'}).json()
+        created = self.client.post('/api/presets', json={
+            'preset_id': 'safe-daily', 'label': 'Safe Daily',
+            'preset': {'routine': 'daily', 'requires_confirmation': True},
+        })
+        self.assertEqual(created.status_code, 201, created.text)
+        listed = self.client.get('/api/presets')
+        self.assertEqual(listed.status_code, 200, listed.text)
+        self.assertEqual(listed.json()['custom'][0]['preset_id'], 'safe-daily')
+        assigned = self.client.post('/api/instances/' + instance['id'] + '/farm-preset',
+                                    json={'preset_id': 'safe-daily'})
+        self.assertEqual(assigned.status_code, 200, assigned.text)
+        self.assertEqual(assigned.json()['preset_id'], 'safe-daily')
+        self.assertTrue(assigned.json()['preset']['requires_confirmation'])
+
+    def test_multiplayer_builtin_preset_can_be_assigned_without_custom_row(self):
+        instance = self.client.post('/api/instances', json={'name': 'builtin-preset-target'}).json()
+        presets = self.client.get('/api/presets').json()
+        self.assertIn('daily_login_rewards', [item['preset_id'] for item in presets['built_in']])
+        assigned = self.client.post('/api/instances/' + instance['id'] + '/farm-preset',
+                                    json={'preset_id': 'daily_login_rewards'})
+        self.assertEqual(assigned.status_code, 200, assigned.text)
+        self.assertEqual(assigned.json()['preset_id'], 'daily_login_rewards')
+        self.assertTrue(assigned.json()['preset']['claim_available_only'])
+    def test_multiplayer_preset_assignment_rejects_unknown_instance_or_preset(self):
+        missing_instance = self.client.post('/api/instances/missing/farm-preset',
+                                            json={'preset_id': 'safe-daily'})
+        self.assertEqual(missing_instance.status_code, 404)
+        instance = self.client.post('/api/instances', json={'name': 'preset-target'}).json()
+        missing_preset = self.client.post('/api/instances/' + instance['id'] + '/farm-preset',
+                                           json={'preset_id': 'missing'})
+        self.assertEqual(missing_preset.status_code, 404)
     def test_vision_intelligence_v3_status_endpoint_exposes_fail_safe_defaults(self):
         response = self.client.get(
             "/api/vision-intelligence-v3/status",
@@ -105,6 +156,10 @@ class RegistryTests(unittest.TestCase):
                         response = static_client.get(path)
                         self.assertEqual(response.status_code, 200)
                         self.assertIn("charset=utf-8", response.headers["content-type"].lower())
+                        # Revalidate after a pull: never pair fresh HTML
+                        # with stale cached identity/telemetry JS.
+                        self.assertEqual(
+                            response.headers.get("cache-control"), "no-cache")
                         self.assertIn("•", response.text)
                         self.assertNotIn("Â·", response.text)
 
@@ -871,6 +926,10 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(progress.json()["state"], "completed")
         self.assertEqual(progress.json()["progress"], 100)
         self.assertEqual(progress.json()["result"]["runtime_verified"], True)
+        self.assertEqual([entry["stage"] for entry in progress.json()["logs"]], ["starting", "qemu", "android", "complete", "ready"])
+        generic = self.client.get('/api/monkey-emulator/jobs/' + job_id)
+        self.assertEqual(generic.status_code, 200, generic.text)
+        self.assertEqual(generic.json()["job_id"], job_id)
 
 
 if __name__ == '__main__':

@@ -22,6 +22,7 @@ from .emulator_scanner import (
 )
 from .execution_logs import record_execution_log
 from .process_utils import run_hidden
+from .self_healing_repair import record_self_heal_event
 from .ui_brain import dhash, hamming_distance
 
 ANT_LEGION_PACKAGE = "com.global.antgame"
@@ -113,6 +114,34 @@ class EmulatorWatchdog:
         return row is not None
 
     @staticmethod
+    def _recent_progress(instance_id: str, within_seconds: float = 45.0) -> bool:
+        """True when the routine logged progress recently.
+
+        Bundle 2026-12-24: watchdog relaunched the game under a live
+        Alliance Hub routine (static menu, dHash unchanged) and the
+        generation supersede killed the run. A static screen with
+        recent execution-log progress is a working routine on a menu,
+        not a freeze.
+        """
+        try:
+            with connect() as db:
+                row = db.execute(
+                    """SELECT MAX(timestamp) AS latest FROM execution_logs
+                       WHERE instance_id=?""",
+                    (instance_id,),
+                ).fetchone()
+            latest = row["latest"] if row else None
+            if not latest:
+                return False
+            parsed = datetime.fromisoformat(str(latest).replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            age = (datetime.now(timezone.utc) - parsed).total_seconds()
+            return 0 <= age <= within_seconds
+        except Exception:
+            return False
+
+    @staticmethod
     def _instance(instance_id: str) -> dict[str, Any] | None:
         with connect() as db:
             row = db.execute(
@@ -164,6 +193,14 @@ class EmulatorWatchdog:
 
     def _recover(self, instance: dict[str, Any], reason: str, serial: str,
                  adb_path: str, console_path: str, index: int) -> bool:
+        # Invalidate any live routine execution first: it must abort at
+        # its next capture/tap boundary instead of tapping into the
+        # relaunched game session.
+        try:
+            from .routine_deadlines import bump_generation
+            bump_generation(str(instance.get("id") or ""), reason)
+        except Exception:
+            pass
         if self._recover_override:
             return bool(self._recover_override(instance, reason))
         run_hidden(
@@ -218,7 +255,8 @@ class EmulatorWatchdog:
             )
         return True
 
-    def _record_event(self, instance_id: str, event_type: str, detail: str, recovered: bool) -> None:
+    def _record_event(self, instance_id: str, event_type: str, detail: str, recovered: bool,
+                      serial: str = "") -> None:
         with connect() as db:
             db.execute(
                 """INSERT INTO watchdog_events(instance_id,event_type,detail,occurred_at,recovered)
@@ -231,6 +269,16 @@ class EmulatorWatchdog:
             "SUCCESS" if recovered else "ERROR",
             detail[:900],
         )
+        # Unify the audit: watchdog heals belong in self_heal_audit.json too,
+        # not only in watchdog_events, or the Self-Healing modal shows
+        # "no records" while the watchdog is actively healing.
+        try:
+            record_self_heal_event(
+                source="watchdog", serial=serial, action=event_type,
+                success=recovered, message=detail, instance_id=instance_id,
+            )
+        except Exception:
+            pass
 
     def _allow_restart(self, instance_id: str) -> bool:
         now = time.monotonic()
@@ -297,14 +345,18 @@ class EmulatorWatchdog:
                         elif unchanged_since is None:
                             unchanged_since = now
                         elif now - unchanged_since >= self.frozen_seconds:
-                            reason = f"Frozen screen detected: dHash unchanged for {now-unchanged_since:.0f}s during active execution."
+                            if self._recent_progress(instance_id):
+                                # Static menu + live progress != freeze.
+                                unchanged_since = now
+                            else:
+                                reason = f"Frozen screen detected: dHash unchanged for {now-unchanged_since:.0f}s during active execution."
                 if reason:
                     if not self._allow_restart(instance_id):
                         if not recovery_limit_reported:
                             self._record_event(
                                 instance_id, "recovery_limit",
                                 reason + " Automatic relaunch limit reached; slot is left for operator review.",
-                                False,
+                                False, serial=adb_serial,
                             )
                             recovery_limit_reported=True
                         stop_event.wait(max(15.0,self.interval_seconds))
@@ -320,10 +372,25 @@ class EmulatorWatchdog:
                         except Exception:
                             pass
                         recovered = False
+                        if "ADB disconnect" in reason:
+                            # Reconnect first: a dropped ADB socket is not
+                            # a crashed game. Relaunch only if reconnect
+                            # + re-probe still fails.
+                            try:
+                                run_hidden([adb_path, "connect", adb_serial],
+                                           capture_output=True, text=True,
+                                           timeout=8, check=False)
+                                reprobe = self._probe(instance, adb_path, adb_serial)
+                                if reprobe.get("adb_connected"):
+                                    recovered = True
+                                    reason += " ADB reconnect restored the session; no relaunch needed."
+                            except Exception:
+                                pass
                         try:
-                            recovered = self._recover(
-                                instance, reason, adb_serial, adb_path, console_path, index,
-                            )
+                            if not recovered:
+                                recovered = self._recover(
+                                    instance, reason, adb_serial, adb_path,
+                                    console_path, index)
                         except Exception as exc:
                             reason += " Recovery error: " + str(exc)[:260]
                         self._record_event(
@@ -331,7 +398,7 @@ class EmulatorWatchdog:
                             "frozen_screen" if "Frozen screen" in reason else
                             "adb_disconnect" if "ADB disconnect" in reason else "launcher_detected",
                             reason + (" Ant Legion relaunch was verified." if recovered else " Ant Legion relaunch could not be verified."),
-                            recovered,
+                            recovered, serial=adb_serial,
                         )
                         last_fingerprint = None
                         unchanged_since = None

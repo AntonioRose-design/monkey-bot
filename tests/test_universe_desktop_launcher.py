@@ -43,13 +43,16 @@ class UniverseDesktopLauncherTests(unittest.TestCase):
     def test_icon_is_generated_by_installer_and_native_window_uses_it(self):
         self.assertEqual(ICON_PNG, ROOT / "assets" / "icons" / "ant_legion_universe.png")
         generator = (ROOT / "scripts" / "generate_universe_icons.py").read_text(encoding="utf-8")
-        self.assertIn('"ant_legion_universe": universe_icon()', generator)
-        self.assertIn('"monkeybot_desktop": monkeybot_icon()', generator)
-        self.assertIn('"monkey_multiplayer": multiplayer_icon()', generator)
-        self.assertIn('"monkey_emulator": emulator_icon()', generator)
-        self.assertIn('png = OUT / f"{name}.png"', generator)
-        self.assertIn('ico = OUT / f"{name}.ico"', generator)
-        self.assertIn('sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (256, 256)]', generator)
+        # Clean replacement: embedded approved art only, no drawn
+        # fallback functions layered underneath.
+        self.assertIn("embedded_approved_icon(name) for name in EMBEDDED_APPROVED", generator)
+        self.assertNotIn("fallback()", generator)
+        self.assertNotIn("_draw_icon", generator)
+        self.assertIn('png = OUT / f"{stem}.png"', generator)
+        self.assertIn('ico = OUT / f"{stem}.ico"', generator)
+        self.assertIn('(24, 24)', generator)
+        self.assertIn('(128, 128)', generator)
+        self.assertIn('"ant_legion_universe":', generator)
         launcher = (ROOT / "app" / "universe_desktop_launcher.py").read_text(encoding="utf-8")
         self.assertIn("_apply_windows_window_icon(ROOT / \"assets\" / \"icons\" / \"ant_legion_universe.ico\")", launcher)
         self.assertIn("QIcon(str(ICON_PNG))", launcher)

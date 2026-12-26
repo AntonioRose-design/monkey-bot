@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import app.process_utils as process_utils
-from app.process_utils import hidden_subprocess_kwargs, popen_hidden, run_hidden
+from app.process_utils import hidden_subprocess_kwargs, popen_hidden, run_hidden, visible_subprocess_kwargs
 
 
 class HiddenProcessTests(unittest.TestCase):
@@ -77,6 +77,22 @@ class HiddenProcessTests(unittest.TestCase):
             self.assertEqual(kwargs["creationflags"], 0x08000000)
             self.assertEqual(kwargs["startupinfo"].dwFlags & 1, 1)
             self.assertEqual(kwargs["startupinfo"].wShowWindow, 0)
+
+
+    def test_visible_gui_kwargs_show_window_and_survive_hidden_hook(self):
+        with patch("app.process_utils.os.name", "nt"), \
+             patch.object(subprocess, "CREATE_NO_WINDOW", 0x08000000, create=True), \
+             patch.object(subprocess, "STARTF_USESHOWWINDOW", 1, create=True), \
+             patch.object(subprocess, "SW_HIDE", 0, create=True), \
+             patch.object(subprocess, "SW_SHOWNORMAL", 1, create=True), \
+             patch.object(subprocess, "STARTUPINFO",
+                          side_effect=lambda: SimpleNamespace(dwFlags=0, wShowWindow=1),
+                          create=True):
+            options = visible_subprocess_kwargs({"creationflags": 0x08000000})
+            # The global hook re-runs hidden kwargs; visible must win.
+            options = hidden_subprocess_kwargs(options)
+        self.assertNotIn("creationflags", options)
+        self.assertEqual(options["startupinfo"].wShowWindow, 1)
 
 
 if __name__ == "__main__":

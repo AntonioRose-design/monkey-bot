@@ -12,6 +12,18 @@ DEFAULT_DB_PATH = Path('./data/monkey-bot.sqlite3')
 
 SCHEMA = """
 PRAGMA foreign_keys = ON;
+CREATE TABLE IF NOT EXISTS membership_licenses (
+ license_id TEXT PRIMARY KEY, license_key_hash TEXT NOT NULL UNIQUE,
+ tier TEXT NOT NULL CHECK(tier IN ('STANDARD','ELITE','LEGENDARY_VIP')),
+ status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','revoked','expired')),
+ activated_at TEXT NOT NULL, expires_at TEXT, promo_code TEXT, metadata_json TEXT NOT NULL DEFAULT '{}'
+);
+CREATE TABLE IF NOT EXISTS membership_interest (
+ interest_id TEXT PRIMARY KEY, tier TEXT NOT NULL
+  CHECK(tier IN ('STANDARD','ELITE','LEGENDARY_VIP')),
+ contact TEXT, founding_offer_code TEXT,
+ created_at TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'local_ui'
+);
 CREATE TABLE IF NOT EXISTS accounts (
  id TEXT PRIMARY KEY, label TEXT NOT NULL, game_server TEXT,
  account_reference TEXT, status TEXT NOT NULL DEFAULT 'active'
@@ -25,8 +37,9 @@ CREATE TABLE IF NOT EXISTS android_instances (
  endpoint TEXT, host_id TEXT REFERENCES compute_hosts(id), created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
  last_seen_at TEXT, heartbeat_token_hash TEXT, runtime_seen_at TEXT,
  discovery_key TEXT, emulator_engine TEXT, emulator_index INTEGER,
- adb_port INTEGER, emulator_state TEXT, console_path TEXT,
- bot_enabled INTEGER NOT NULL DEFAULT 0 CHECK(bot_enabled IN (0,1))
+ adb_port INTEGER, emulator_state TEXT, console_path TEXT, characters_scanned_at TEXT,
+ bot_enabled INTEGER NOT NULL DEFAULT 0 CHECK(bot_enabled IN (0,1)),
+ explicitly_linked INTEGER NOT NULL DEFAULT 0 CHECK(explicitly_linked IN (0,1))
 );
 CREATE TABLE IF NOT EXISTS instance_characters (
  id TEXT PRIMARY KEY,
@@ -35,9 +48,12 @@ CREATE TABLE IF NOT EXISTS instance_characters (
  game_state TEXT NOT NULL,
  character_name TEXT NOT NULL,
  queen_level INTEGER,
+ server_number INTEGER,
+ alliance_tag TEXT,
  is_active INTEGER NOT NULL DEFAULT 0 CHECK(is_active IN (0,1)),
  include_in_rotation INTEGER NOT NULL DEFAULT 1 CHECK(include_in_rotation IN (0,1)),
  discovered_at TEXT NOT NULL,
+ scanned_at TEXT,
  updated_at TEXT NOT NULL,
  UNIQUE(instance_id,game_state,character_name)
 );
@@ -106,7 +122,7 @@ CREATE TABLE IF NOT EXISTS automation_tasks (
  CHECK(status IN ('queued','claimed','running','completed','failed','blocked','cancelled')),
  payload_json TEXT NOT NULL DEFAULT '{}',
  attempt_count INTEGER NOT NULL DEFAULT 0 CHECK(attempt_count >= 0),
- max_attempts INTEGER NOT NULL DEFAULT 3 CHECK(max_attempts BETWEEN 1 AND 10),
+ max_attempts INTEGER NOT NULL DEFAULT 5 CHECK(max_attempts BETWEEN 1 AND 10),
  created_at TEXT NOT NULL, updated_at TEXT NOT NULL, available_at TEXT NOT NULL,
  claimed_by TEXT, claimed_at TEXT, lease_expires_at TEXT, completed_at TEXT, last_error TEXT
 );
@@ -169,11 +185,23 @@ CREATE TABLE IF NOT EXISTS nest_ledger (
  raw_ocr TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS nest_ledger_nest ON nest_ledger(nest_id,captured_at DESC);
+CREATE TABLE IF NOT EXISTS vision7_frame_telemetry (
+ instance_id TEXT PRIMARY KEY REFERENCES android_instances(id) ON DELETE CASCADE,
+ captured_at TEXT NOT NULL,
+ raw_ocr TEXT NOT NULL DEFAULT '',
+ screen_state TEXT NOT NULL DEFAULT 'Unknown'
+);
 CREATE TABLE IF NOT EXISTS farm_presets (
  preset_id TEXT PRIMARY KEY,
  label TEXT NOT NULL,
  preset_json TEXT NOT NULL,
  created_at TEXT NOT NULL,
+ updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS instance_farm_presets (
+ instance_id TEXT PRIMARY KEY REFERENCES android_instances(id) ON DELETE CASCADE,
+ preset_id TEXT NOT NULL,
+ assigned_at TEXT NOT NULL,
  updated_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS watchdog_events (
@@ -196,6 +224,55 @@ CREATE TABLE IF NOT EXISTS execution_logs (
 );
 CREATE INDEX IF NOT EXISTS execution_logs_recent ON execution_logs(id DESC);
 CREATE INDEX IF NOT EXISTS execution_logs_instance_level ON execution_logs(instance_id,level,id DESC);
+CREATE TABLE IF NOT EXISTS routine_runs (
+ run_id TEXT PRIMARY KEY,
+ task_id TEXT,
+ routine_key TEXT NOT NULL,
+ instance_id TEXT,
+ nest_id TEXT,
+ account_id TEXT,
+ character_id TEXT,
+ character_name TEXT,
+ source TEXT,
+ attempt INTEGER NOT NULL DEFAULT 1 CHECK(attempt >= 0),
+ started_at TEXT NOT NULL,
+ finished_at TEXT,
+ duration_ms INTEGER CHECK(duration_ms IS NULL OR duration_ms >= 0),
+ outcome TEXT NOT NULL DEFAULT 'running'
+ CHECK(outcome IN ('running','success','transient_failure','safety_block',
+                    'permanent_failure','stopped','timeout')),
+ failure_class TEXT CHECK(failure_class IS NULL OR failure_class IN ('transient','safety','permanent')),
+ failure_code TEXT,
+ failure_message TEXT,
+ popup_count INTEGER NOT NULL DEFAULT 0 CHECK(popup_count >= 0),
+ dismissal_count INTEGER NOT NULL DEFAULT 0 CHECK(dismissal_count >= 0),
+ metadata_json TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS routine_runs_routine_started
+ ON routine_runs(routine_key,started_at DESC);
+CREATE INDEX IF NOT EXISTS routine_runs_instance_started
+ ON routine_runs(instance_id,started_at DESC);
+CREATE INDEX IF NOT EXISTS routine_runs_task_started
+ ON routine_runs(task_id,started_at DESC);
+CREATE INDEX IF NOT EXISTS routine_runs_finished
+ ON routine_runs(finished_at);
+CREATE TABLE IF NOT EXISTS routine_run_events (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ run_id TEXT NOT NULL REFERENCES routine_runs(run_id) ON DELETE CASCADE,
+ seq INTEGER NOT NULL CHECK(seq >= 1),
+ ts TEXT NOT NULL,
+ event_type TEXT NOT NULL,
+ step_name TEXT,
+ scene_before TEXT,
+ scene_after TEXT,
+ duration_ms INTEGER CHECK(duration_ms IS NULL OR duration_ms >= 0),
+ detail_json TEXT NOT NULL DEFAULT '{}',
+ UNIQUE(run_id,seq)
+);
+CREATE INDEX IF NOT EXISTS routine_run_events_run_seq
+ ON routine_run_events(run_id,seq);
+CREATE INDEX IF NOT EXISTS routine_run_events_type_ts
+ ON routine_run_events(event_type,ts DESC);
 CREATE TABLE IF NOT EXISTS commander_intent_settings (
  scope_id TEXT PRIMARY KEY,
  intent_id TEXT NOT NULL DEFAULT 'manual',
@@ -217,6 +294,16 @@ CREATE TABLE IF NOT EXISTS event_intelligence_state (
 CREATE INDEX IF NOT EXISTS event_intelligence_reset
  ON event_intelligence_state(instance_id,reset_at,status);
 """
+def row_to_dict(row):
+    """Convert one SQLite row to a plain dict before application code uses dict APIs."""
+    return dict(row) if row is not None else None
+
+
+def rows_to_dicts(rows):
+    """Convert a fetched SQLite row collection to plain dictionaries."""
+    return [dict(row) for row in (rows or [])]
+
+
 def database_path() -> Path:
     return Path(os.environ.get('MONKEY_BOT_DB', str(DEFAULT_DB_PATH))).expanduser()
 
@@ -245,9 +332,32 @@ def connect(db_path: str | Path | None = None) -> Iterator[sqlite3.Connection]:
 def initialize_database(db_path: str | Path | None = None) -> None:
     with connect(db_path) as connection:
         connection.executescript(SCHEMA)
+        connection.execute("""CREATE TABLE IF NOT EXISTS learned_anchors (
+            scene_key TEXT NOT NULL, target_key TEXT NOT NULL,
+            x_norm REAL NOT NULL CHECK(x_norm BETWEEN 0 AND 1),
+            y_norm REAL NOT NULL CHECK(y_norm BETWEEN 0 AND 1),
+            success_count INTEGER NOT NULL DEFAULT 0 CHECK(success_count >= 0),
+            fail_count INTEGER NOT NULL DEFAULT 0 CHECK(fail_count >= 0),
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY(scene_key,target_key)
+        )""")
         ledger_columns = {row['name'] for row in connection.execute('PRAGMA table_info(nest_ledger)')}
         if 'vip_level' not in ledger_columns:
             connection.execute('ALTER TABLE nest_ledger ADD COLUMN vip_level INTEGER')
+        for column in ('deep_resources_json', 'speed_seconds_json'):
+            if column not in ledger_columns:
+                connection.execute(f"ALTER TABLE nest_ledger ADD COLUMN {column} TEXT NOT NULL DEFAULT '{{}}'")
+        instance_columns = {row['name'] for row in connection.execute('PRAGMA table_info(android_instances)')}
+        if 'characters_scanned_at' not in instance_columns:
+            connection.execute('ALTER TABLE android_instances ADD COLUMN characters_scanned_at TEXT')
+        character_columns = {row['name'] for row in connection.execute('PRAGMA table_info(instance_characters)')}
+        if 'scanned_at' not in character_columns:
+            connection.execute('ALTER TABLE instance_characters ADD COLUMN scanned_at TEXT')
+            connection.execute('UPDATE instance_characters SET scanned_at=discovered_at WHERE scanned_at IS NULL')
+        if 'server_number' not in character_columns:
+            connection.execute('ALTER TABLE instance_characters ADD COLUMN server_number INTEGER')
+        if 'alliance_tag' not in character_columns:
+            connection.execute('ALTER TABLE instance_characters ADD COLUMN alliance_tag TEXT')
         # Additive migration for databases created before instance heartbeats existed.
         columns = {row['name'] for row in connection.execute('PRAGMA table_info(android_instances)')}
         if 'last_seen_at' not in columns:
@@ -270,6 +380,7 @@ def initialize_database(db_path: str | Path | None = None) -> None:
             ('adb_status', 'TEXT'),
             ('adb_message', 'TEXT'),
             ('bot_enabled', 'INTEGER NOT NULL DEFAULT 0'),
+            ('explicitly_linked', 'INTEGER NOT NULL DEFAULT 0'),
         ):
             if column not in columns:
                 connection.execute(f'ALTER TABLE android_instances ADD COLUMN {column} {sql_type}')

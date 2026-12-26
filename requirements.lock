@@ -1,0 +1,201 @@
+# CI / dev lock: exact versions for CI and contributors, compiled from
+# requirements-dev.txt (includes ruff/mypy/coverage/playwright -- do NOT
+# install this on a user PC; the user installer uses the pinned
+# requirements-runtime.lock with --no-deps, constrained by this file).
+# opencv-python (GUI build) is intentionally absent: rapidocr 3.x
+# declares opencv-python-headless itself, the single shipped OpenCV is
+# the headless build, and constraints.txt pins the GUI build to the
+# same version as a guard for resolving installs (CI included).
+# Regenerate: uv pip compile requirements-dev.txt --python-version 3.11
+#   --universal --constraint constraints.txt --output-file requirements.lock
+-c constraints.txt
+annotated-doc==0.0.7
+    # via fastapi
+annotated-types==0.8.0
+    # via pydantic
+anyio==4.16.0
+    # via
+    #   fastapi
+    #   httpx
+    #   starlette
+    #   watchfiles
+ast-serialize==0.13.1
+    # via mypy
+backports-tarfile==1.2.0 ; python_full_version < '3.12'
+    # via jaraco-context
+certifi==2026.11.20
+    # via
+    #   httpcore
+    #   httpx
+    #   requests
+cffi==2.1.1 ; platform_python_implementation != 'PyPy' and sys_platform == 'linux'
+    # via cryptography
+charset-normalizer==3.5.3
+    # via requests
+click==8.5.1
+    # via uvicorn
+colorama==0.4.6 ; sys_platform == 'win32'
+    # via
+    #   colorlog
+    #   tqdm
+colorlog==6.12.0
+    # via rapidocr
+coverage==7.18.0
+    # via -r requirements-dev.txt
+cryptography==51.0.1 ; sys_platform == 'linux'
+    # via secretstorage
+fastapi==0.168.3
+    # via -r requirements.txt
+flatbuffers==26.12.11
+    # via onnxruntime
+greenlet==3.5.6
+    # via playwright
+h11==0.16.0
+    # via
+    #   httpcore
+    #   uvicorn
+httpcore==1.0.9
+    # via httpx
+httptools==0.9.0
+    # via uvicorn
+httpx==0.29.0
+    # via -r requirements-dev.txt
+idna==3.22
+    # via
+    #   anyio
+    #   httpx
+    #   requests
+importlib-metadata==10.2.0 ; python_full_version < '3.12'
+    # via keyring
+jaraco-classes==3.4.0
+    # via keyring
+jaraco-context==6.1.2
+    # via keyring
+jaraco-functools==4.6.0
+    # via keyring
+jeepney==0.9.0 ; sys_platform == 'linux'
+    # via
+    #   keyring
+    #   secretstorage
+keyring==25.7.0
+    # via -r requirements.txt
+lazy-importer==0.1.0 ; python_full_version < '3.12'
+    # via importlib-metadata
+librt==0.17.0 ; platform_python_implementation != 'PyPy'
+    # via mypy
+more-itertools==11.2.1
+    # via
+    #   jaraco-classes
+    #   jaraco-functools
+mypy==2.5.0
+    # via -r requirements-dev.txt
+mypy-extensions==1.2.0
+    # via
+    #   librt
+    #   mypy
+numpy==2.4.6 ; python_full_version < '3.12'
+    # via
+    #   -r requirements.txt
+    #   -r requirements-dev.txt
+    #   onnxruntime
+    #   opencv-python-headless
+    #   rapidocr
+    #   shapely
+numpy==2.5.5 ; python_full_version >= '3.12'
+    # via
+    #   -r requirements.txt
+    #   -r requirements-dev.txt
+    #   onnxruntime
+    #   opencv-python-headless
+    #   rapidocr
+    #   shapely
+omegaconf==2.4.0
+    # via rapidocr
+onnxruntime==1.32.0
+    # via
+    #   -c constraints.txt
+    #   -r requirements.txt
+opencv-python-headless==4.14.0.94
+    # via
+    #   -c constraints.txt
+    #   -r requirements.txt
+    #   -r requirements-dev.txt
+    #   rapidocr
+opentelemetry-api==1.46.2
+    # via fastapi
+packaging==26.4
+    # via onnxruntime
+pathspec==1.1.1
+    # via mypy
+pillow==11.3.0
+    # via
+    #   -r requirements.txt
+    #   -r requirements-dev.txt
+    #   rapidocr
+playwright==1.66.1
+    # via -r requirements-dev.txt
+protobuf==7.37.1
+    # via onnxruntime
+psutil==7.2.2
+    # via -r requirements.txt
+pyclipper==1.4.0
+    # via rapidocr
+pycparser==3.12 ; implementation_name != 'PyPy' and platform_python_implementation != 'PyPy' and sys_platform == 'linux'
+    # via cffi
+pydantic==2.14.4
+    # via fastapi
+pydantic-core==2.50.5
+    # via pydantic
+python-dotenv==1.2.4
+    # via uvicorn
+pywin32-ctypes==0.2.3 ; sys_platform == 'win32'
+    # via keyring
+pyyaml==6.0.5
+    # via
+    #   omegaconf
+    #   rapidocr
+    #   uvicorn
+rapidocr==3.10.1
+    # via
+    #   -c constraints.txt
+    #   -r requirements.txt
+requests==2.34.2
+    # via rapidocr
+ruff==0.17.8
+    # via -r requirements-dev.txt
+secretstorage==3.5.0 ; sys_platform == 'linux'
+    # via keyring
+shapely==2.2.0
+    # via rapidocr
+six==1.17.0
+    # via rapidocr
+starlette==1.11.2
+    # via fastapi
+tqdm==4.70.2
+    # via rapidocr
+typing-extensions==4.16.0
+    # via
+    #   anyio
+    #   fastapi
+    #   mypy
+    #   opentelemetry-api
+    #   pydantic
+    #   pydantic-core
+    #   starlette
+    #   typing-inspection
+typing-inspection==0.4.5
+    # via
+    #   fastapi
+    #   pydantic
+urllib3==2.8.1
+    # via requests
+uvicorn==0.58.0
+    # via -r requirements.txt
+uvloop==0.24.0 ; platform_python_implementation != 'PyPy' and sys_platform != 'cygwin' and sys_platform != 'win32'
+    # via uvicorn
+watchfiles==1.3.0
+    # via uvicorn
+websockets==17.4
+    # via uvicorn
+zipp==4.1.2 ; python_full_version < '3.12'
+    # via importlib-metadata

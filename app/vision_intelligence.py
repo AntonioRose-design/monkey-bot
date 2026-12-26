@@ -22,6 +22,7 @@ except ImportError:  # Optional image-processing dependency.
     Image = None
 
 from .database import connect, database_path
+from .perception import normal_label, normalize_confidence
 
 def _tesseract_command() -> str | None:
     """Resolve the system OCR executable, including standard Linux package paths."""
@@ -102,17 +103,12 @@ _CLOSE_WORDS = re.compile(r"\b(?:back|close|close\s+x)\b", re.I)
 
 
 def _normal(value: Any) -> str:
-    return re.sub(r"\s+", " ", str(value or "").casefold()).strip()
+    return normal_label(value)
 
 
 def _confidence(value: Any) -> float:
-    try:
-        result = float(value or 0)
-    except (TypeError, ValueError):
-        return 0.0
-    if result > 1:
-        result /= 100.0
-    return max(0.0, min(1.0, result))
+    # Calibrated 0-1 scale; NaN/inf park at 0 instead of clamping to 1.
+    return normalize_confidence(value)
 
 
 def _anchor_matches(anchor: str, text: str) -> bool:
@@ -141,6 +137,33 @@ def _spinner_detected(image: Image.Image | None) -> bool:
 class VisionIntelligence:
     SCREEN_MINIMUM = 0.48
     TARGET_MINIMUM = 0.50
+    # Top-two candidates closer than this are "ambiguous" and fail closed,
+    # unless the caller declares the source screen it independently verified
+    # (see _expected_screen_candidate). The margin itself is not calibrated
+    # per routine: lowering it globally would re-admit the Queen + Research
+    # Lab class of incompatible-screen frames for every routine.
+    AMBIGUITY_MARGIN = 0.12
+    # Source screens a caller may declare to resolve an ambiguous frame, the
+    # anchor evidence that candidate must carry, and the only target labels
+    # that declaration may authorize. Daily Quest legitimately produces
+    # ambiguous frames: its task rows name other screens (Alliance Tech,
+    # Challenge, Dark Cavern) and the nest HUD bleeds through the quest
+    # panel, so daily_quest/nest_hud routinely score within the margin
+    # (live: screen_not_confident:ambiguous:0.668) even though the exact
+    # "Daily Quest" header and the geometry-paired Go/Claim region are
+    # already verified by the routine before the tap is requested.
+    EXPECTED_SCREEN_RESOLUTION = {
+        "daily_quest": {
+            "required_anchor": "daily quest",
+            "min_anchors": 1,
+            "labels": frozenset({"go", "claim", "daily quest"}),
+        },
+        "nest_hud": {
+            "required_anchor": None,
+            "min_anchors": 2,
+            "labels": frozenset({"quest", "quests"}),
+        },
+    }
 
     def __init__(self, graph_path: str | Path | None = None, db_path: str | Path | None = None):
         self.graph_path = Path(graph_path or (Path(__file__).resolve().parents[1] / "data" / "ui_graph.json"))
@@ -313,16 +336,41 @@ class VisionIntelligence:
 
         candidates.sort(key=lambda item: (item["confidence"], item["screen_state"]), reverse=True)
         selected = candidates[0] if candidates else None
+        # Gift Center's Ladybug template is a high-specificity navigation anchor.
+        # A competing generic drawer/quest label must not veto this verified entry.
+        gift_center_candidates = [
+            item for item in candidates
+            if str(item.get("screen_state") or "").casefold() == "gift_center"
+            or (
+                any("gift center" in _normal(anchor) for anchor in item.get("matched_anchors", []))
+                and _confidence(item.get("template_score")) >= 0.75
+            )
+        ]
+        gift_center_verified = bool(gift_center_candidates)
+        if gift_center_verified:
+            selected = dict(max(
+                gift_center_candidates,
+                key=lambda item: (
+                    str(item.get("screen_state") or "").casefold() == "gift_center",
+                    _confidence(item.get("template_score")),
+                    _confidence(item.get("confidence")),
+                ),
+            ))
+            # An explicit Gift Center anchor wins even if another state bucket
+            # happened to collect the same strong template evidence.
+            if any("gift center" in _normal(anchor) for anchor in selected.get("matched_anchors", [])):
+                selected["screen_state"] = "gift_center"
         ambiguous = False
         # Screen labels from different UI regions can each be individually strong
         # while describing incompatible views (for example, Queen + Research Lab).
         # Use a wider fail-closed margin unless the vision brain has a decisive,
         # high-confidence winner; a narrow 0.055 gap was too permissive.
         if (
-            len(candidates) > 1
+            not gift_center_verified
+            and len(candidates) > 1
             and candidates[0]["confidence"] >= self.SCREEN_MINIMUM
             and candidates[1]["confidence"] >= self.SCREEN_MINIMUM
-            and candidates[0]["confidence"] - candidates[1]["confidence"] <= 0.12
+            and candidates[0]["confidence"] - candidates[1]["confidence"] <= self.AMBIGUITY_MARGIN
         ):
             if not (brain_state == candidates[0]["screen_state"] and brain_conf >= 0.72):
                 ambiguous = True
@@ -385,8 +433,12 @@ class VisionIntelligence:
             "candidate_controls": controls[:40],
             "overlay": overlay,
             "ambiguous": ambiguous,
-            "blocked": bool(overlay["blocked"] or ambiguous or state == "unknown" or screen_confidence < self.SCREEN_MINIMUM),
-            "reason": reason,
+            "gift_center_verified": gift_center_verified,
+            "blocked": bool(
+                overlay["blocked"] or ambiguous or state == "unknown"
+                or (screen_confidence < self.SCREEN_MINIMUM and not gift_center_verified)
+            ),
+            "reason": "gift_center_template_verified" if gift_center_verified and not overlay["blocked"] else reason,
             "recognition_breakdown": {
                 "ocr_status": "available" if regions or text else ("ready_no_text" if _tesseract_command() else "unavailable_or_empty"),
                 "tesseract_executable": _tesseract_command(),
@@ -400,7 +452,47 @@ class VisionIntelligence:
             },
         }
 
-    def assess_tap(self, analysis: dict[str, Any], region: dict[str, Any]) -> dict[str, Any]:
+    def _expected_screen_candidate(
+        self, analysis: dict[str, Any], expected_screen_state: str | None, label: str,
+    ) -> dict[str, Any] | None:
+        """Resolve an ambiguous frame only for a caller-declared source screen.
+
+        This is not a threshold relaxation: SCREEN_MINIMUM, the ambiguity
+        margin, overlay blocking, and TARGET_MINIMUM all still apply. The
+        declared screen must be one of the top-two competing candidates
+        (within AMBIGUITY_MARGIN of the leader), clear SCREEN_MINIMUM, carry
+        its required anchor evidence, and the target label must be on that
+        screen's allowlist. Anything else stays fail-closed.
+        """
+        rule = self.EXPECTED_SCREEN_RESOLUTION.get(str(expected_screen_state or ""))
+        if rule is None or _normal(label) not in rule["labels"]:
+            return None
+        candidates = [
+            item for item in analysis.get("screen_candidates", [])
+            if isinstance(item, dict)
+        ]
+        if len(candidates) < 2:
+            return None
+        leader = _confidence(candidates[0].get("confidence"))
+        for candidate in candidates[:2]:
+            if str(candidate.get("screen_state") or "") != expected_screen_state:
+                continue
+            confidence = _confidence(candidate.get("confidence"))
+            anchors = [_normal(anchor) for anchor in candidate.get("matched_anchors", [])]
+            if (
+                confidence < self.SCREEN_MINIMUM
+                or leader - confidence > self.AMBIGUITY_MARGIN
+                or len(anchors) < rule["min_anchors"]
+                or (rule["required_anchor"] and rule["required_anchor"] not in anchors)
+            ):
+                return None
+            return candidate
+        return None
+
+    def assess_tap(
+        self, analysis: dict[str, Any], region: dict[str, Any],
+        expected_screen_state: str | None = None,
+    ) -> dict[str, Any]:
         label = str(region.get("label") or "").strip()
         if not label:
             return {"allowed": False, "decision": "DENY", "reason": "target_label_missing", "target_confidence": 0.0}
@@ -410,7 +502,17 @@ class VisionIntelligence:
             return {"allowed": False, "decision": "DENY", "reason": "overlay_blocks_tap:" + ",".join(kinds), "target_confidence": 0.0}
         state = str(analysis.get("screen_state") or "unknown")
         screen_confidence = _confidence(analysis.get("screen_confidence"))
-        if state in {"unknown", "ambiguous"} or screen_confidence < self.SCREEN_MINIMUM:
+        expected_candidate = None
+        if state == "ambiguous":
+            expected_candidate = self._expected_screen_candidate(
+                analysis, expected_screen_state, label,
+            )
+        if expected_candidate is not None:
+            state = str(expected_candidate["screen_state"])
+            screen_confidence = _confidence(expected_candidate.get("confidence"))
+        elif state in {"unknown", "ambiguous"} or (
+            screen_confidence < self.SCREEN_MINIMUM and not analysis.get("gift_center_verified")
+        ):
             return {
                 "allowed": False, "decision": "DENY",
                 "reason": f"screen_not_confident:{state}:{screen_confidence:.3f}",
@@ -440,12 +542,17 @@ class VisionIntelligence:
             }
         return {
             "allowed": True, "decision": "ALLOW",
-            "reason": "screen_and_control_confidence_verified",
+            "reason": (
+                f"expected_screen_resolved_ambiguous:{state}"
+                if expected_candidate is not None
+                else "screen_and_control_confidence_verified"
+            ),
             "target_confidence": round(target_confidence, 4),
             "breakdown": {
                 "screen_state": state, "screen_confidence": round(screen_confidence, 4),
                 "ocr": round(ocr_score, 4), "template": round(template_score, 4),
                 "proportional_hud": round(hud_score, 4),
+                "expected_screen_state": expected_screen_state if expected_candidate is not None else None,
             },
         }
 

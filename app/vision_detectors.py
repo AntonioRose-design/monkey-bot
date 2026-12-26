@@ -73,6 +73,13 @@ def _components(
         import cv2
         import numpy as np
 
+        # Bundle 2026-12-24: a broken/partial cv2 (GUI build shadowing
+        # headless) raised AttributeError mid-routine. Verify the API
+        # surface first; anything missing degrades to Pillow below.
+        from .opencv_health import opencv_usable
+        if not opencv_usable(cv2):
+            raise ImportError("cv2 present but required APIs missing")
+
         rgb = np.asarray(work, dtype=np.uint8)
         if predicate is _red:
             selected = (rgb[:, :, 0] >= 150) & (rgb[:, :, 1] <= 112) & (rgb[:, :, 2] <= 125) & (rgb[:, :, 0] >= rgb[:, :, 1] * 1.35) & (rgb[:, :, 0] >= rgb[:, :, 2] * 1.15)
@@ -122,8 +129,8 @@ def _components(
             })
         regions.sort(key=lambda item: item["area"], reverse=True)
         return regions
-    except ImportError:
-        pass
+    except (ImportError, AttributeError, TypeError, ValueError):
+        pass  # Pillow fallback below; broken cv2 never crashes a routine
 
     pixels = list(work.getdata())
     mask = bytearray(1 if predicate(*pixel) else 0 for pixel in pixels)
@@ -566,10 +573,18 @@ def detect_close_x(image: Image.Image) -> list[dict[str, Any]]:
         (int(width * .25), int(height * .72), int(width * .75), height),
     ]
     found: list[dict[str, Any]] = []
+    # Largest probe radius is 8; centers must stay 9px from every edge or
+    # pixels[cx +/- radius, cy +/- radius] indexes outside the image
+    # (IndexError crashed brain preflight on bright edge pixels).
+    margin = 9
+    if width <= 2 * margin or height <= 2 * margin:
+        return []
     for zone_left, zone_top, zone_right, zone_bottom in zones:
         # Coarse center sampling bounds CPU cost even on high-resolution frames.
-        for cy in range(max(zone_top + 5, 5), max(zone_top + 5, zone_bottom - 5), 2):
-            for cx in range(max(zone_left + 5, 5), max(zone_left + 5, zone_right - 5), 2):
+        for cy in range(max(zone_top + margin, margin),
+                        min(zone_bottom - margin, height - margin), 2):
+            for cx in range(max(zone_left + margin, margin),
+                            min(zone_right - margin, width - margin), 2):
                 if pixels[cx, cy] < 190:
                     continue
                 match_radius = None
@@ -577,7 +592,19 @@ def detect_close_x(image: Image.Image) -> list[dict[str, Any]]:
                     offsets = (-radius, -radius // 2, 0, radius // 2, radius)
                     diag_a = sum(pixels[cx + off, cy + off] >= 185 for off in offsets)
                     diag_b = sum(pixels[cx + off, cy - off] >= 185 for off in offsets)
-                    if diag_a >= 4 and diag_b >= 4:
+                    if diag_a < 4 or diag_b < 4:
+                        continue
+                    # Contrast: a real bright X sits on a darker/coloured
+                    # button, so the cardinal points between the strokes
+                    # are materially darker than the glyph.  Without this,
+                    # any bright panel/sky matched everywhere (12 false
+                    # cues on a white frame) and traceback tapped cues[0],
+                    # an arbitrary panel point.
+                    cardinal = (
+                        pixels[cx - radius, cy], pixels[cx + radius, cy],
+                        pixels[cx, cy - radius], pixels[cx, cy + radius],
+                    )
+                    if sum(value <= 205 for value in cardinal) >= 3:
                         match_radius = radius
                         break
                 if match_radius is None:

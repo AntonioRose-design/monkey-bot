@@ -16,7 +16,8 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-from .process_utils import popen_hidden, run_hidden
+from .process_utils import popen_visible, run_hidden, run_visible
+from .fleet_canonical import canonical_fleet
 
 WINDOWS_ONLY = os.name == "nt"
 LINUX_HOST = sys.platform.startswith("linux")
@@ -266,7 +267,23 @@ def _remember_shared_adb(path: str | Path) -> str:
 
 
 def find_monkeybot_adb() -> str | None:
-    """Resolve MonkeyBot's existing ADB, including BlueStacks' HD-Adb.exe."""
+    """Resolve the ONE canonical ADB binary for this process.
+
+    Two adb binaries (LDPlayer's bundled server v36 and a PATH
+    platform-tools v41) share server port 5037 and kill each other's
+    server on every invocation -- "adb server version doesn't match;
+    killing... device not found" mid-routine.  The first binary
+    resolved wins process-wide via MONKEY_EMULATOR_ADB, and LDPlayer's
+    bundled adb outranks PATH so the fleet and MonkeyEmu agree.
+    """
+    configured = os.environ.get("MONKEY_EMULATOR_ADB", "").strip()
+    if configured and Path(configured).is_file():
+        return _remember_shared_adb(configured)
+    if WINDOWS_ONLY:
+        for console in _find_executables(("ldconsole.exe", "dnconsole.exe")):
+            for candidate in (console.parent / "adb.exe", console.parent / "adb" / "adb.exe", console.parent.parent / "adb.exe"):
+                if candidate.is_file():
+                    return _remember_shared_adb(candidate)
     found = shutil.which("adb.exe") or shutil.which("adb")
     if found:
         return _remember_shared_adb(found)
@@ -659,9 +676,13 @@ def ldplayer_expected_adb_serials(index: int) -> tuple[str, str]:
     slot = int(index)
     if slot < 0:
         raise ValueError("LDPlayer index must be zero or greater.")
+    # Canonical form first: the TCP serial.  emulator-<even> is the
+    # same guest; returning whichever happened to be attached made
+    # serials flip between callers (5558 vs 5559) and broke device
+    # checks mid-routine.  The console form is fallback only.
     return (
-        f"emulator-{5554 + slot * 2}",
         f"127.0.0.1:{5555 + slot * 2}",
+        f"emulator-{5554 + slot * 2}",
     )
 
 
@@ -669,10 +690,9 @@ def _matching_ldplayer_adb_serial(
     adb_records: list[dict[str, Any]], index: int, known_serial: str | None = None
 ) -> str | None:
     by_serial = {str(row.get("endpoint")): row for row in adb_records}
+    # Canonical order wins over any previously stored serial: a stored
+    # emulator-5558 must not keep resurrecting the non-canonical form.
     candidates = list(ldplayer_expected_adb_serials(index))
-    if known_serial in candidates:
-        candidates.remove(known_serial)
-        candidates.insert(0, known_serial)
     for candidate in candidates:
         row = by_serial.get(candidate)
         if row and row.get("adb_state") == "device":
@@ -701,12 +721,14 @@ def resolve_ldplayer_adb_serial(
         output = _run([str(adb), "devices", "-l"], timeout=5)
         records = parse_adb_devices(output, str(adb))
         serial = _matching_ldplayer_adb_serial(records, int(index), known_serial)
-        if serial:
+        if serial == candidates[0] or (serial and connect_attempted):
             return serial
 
         # A TCP ADB listener may not appear until explicitly connected. The
         # candidate is still accepted only after it reappears as "device".
-        tcp_candidate = candidates[1]
+        # Even when the emulator- form is already attached, try the TCP
+        # connect once first so every caller converges on 127.0.0.1:<port>.
+        tcp_candidate = candidates[0]
         if not connect_attempted:
             connect_attempted = True
             try:
@@ -1095,17 +1117,33 @@ def probe_monkey_emulator() -> dict[str, Any]:
                     "adb_serial": selected.get("adb_serial") or (f"127.0.0.1:{selected['adb_port']}" if selected.get("adb_port") else None),
                     "adb_readiness": adb_state, "android_boot_verified": boot_verified,
                     "ant_legion_foreground_verified": runtime_verified,
-                    "runtime_status": "Ant Legion Runtime Verified" if runtime_verified else ("Android Guest Boot Verified" if boot_verified else "Experimental QEMU Runtime"),
+                    "runtime_status": "Ant Legion Runtime Verified" if runtime_verified else ("Android Guest Boot Verified" if boot_verified else "Ghost Runtime (QEMU + WHPX/KVM)"),
                     "runtime_verified": runtime_verified,
                     "instance_controls_enabled": bool(engine.get("instance_controls_enabled") and available),
-                    # The authenticated local-agent API serving this probe is the browser bridge.
-                    "browser_bridge_ready": runtime_verified,
-                    "browser_bridge_transport": "Authenticated MonkeyBot Local Agent HTTP API" if runtime_verified else None,
-                    "instances": instances, "base_image_verified": bool(engine.get("base_image_verified")),
+                    # The bridge is the authenticated local-agent API answering
+                    # this probe. It is ready whenever the engine answered,
+                    # even with no guest running; emulator/game verification
+                    # is reported separately and must not read as "bridge
+                    # not verified" on an idle-but-online engine.
+                    "engine_online": True,
+                    "emulator_state": (
+                        "verified" if runtime_verified
+                        else "boot_verified" if boot_verified
+                        else "running" if running_instances
+                        else "idle"
+                    ),
+                    "browser_bridge_ready": True,
+                    "browser_bridge_transport": "Authenticated MonkeyBot Local Agent HTTP API",
+                    "instances": instances,
+                    "counts": {"total": len(instances),
+                               "running": len(running_instances),
+                               "stopped": len(instances) - len(running_instances),
+                               "boot_verified": sum(1 for row in instances if row.get("running") and row.get("boot_verified")),
+                               "active": len(verified_instances)},
+                    "base_image_verified": bool(engine.get("base_image_verified")),
                     "ant_legion_installed": bool(engine.get("ant_legion_installed") or any(row.get("ant_legion_installed") for row in instances)),
                     "ant_legion_version": engine.get("ant_legion_version") if isinstance(engine.get("ant_legion_version"), dict) else {},
                     "ant_legion_update_settings": engine.get("ant_legion_update_settings") if isinstance(engine.get("ant_legion_update_settings"), dict) else {},
-                    "ant_legion_foreground_verified": runtime_verified,
                     "accelerator": engine.get("accelerator"),
                     "display_modes": engine.get("display_modes", []),
                     "message": engine.get("note") or "Readiness reflects live QEMU, ADB, package-manager and foreground-package checks."
@@ -1149,9 +1187,12 @@ def probe_monkey_emulator() -> dict[str, Any]:
         "adb_serial": serial if adb and port_configured else None, "adb_readiness": adb_state,
         "android_boot_verified": boot_verified, "ant_legion_installed": False,
         "ant_legion_foreground_verified": False,
-        "runtime_status": "Experimental QEMU Runtime" if available else "Not detected",
+        "runtime_status": "Ghost Runtime (QEMU + WHPX/KVM)" if available else "Not detected",
         "runtime_verified": False, "instance_controls_enabled": False,
+        "engine_online": False, "emulator_state": "unknown",
         "browser_bridge_ready": False, "instances": [],
+        "counts": {"total": 0, "running": 0, "stopped": 0, "boot_verified": 0, "active": 0},
+        "base_image_verified": False,
         "message": "The bundled Monkey Emulator engine is ready. Install QEMU and provide a verified Android base image to enable host controls; guest/game verification remains fail-closed."
     }
 
@@ -1214,7 +1255,7 @@ def _monkey_emulator_discovery_record() -> dict[str, Any] | None:
     running = status.get("adb_readiness") in {"Running", "Android Boot Verified"}
     return {
         "discovery_key": "monkeyemu:experimental-runtime",
-        "name": "[MonkeyEmu] Experimental QEMU Runtime",
+        "name": "[MonkeyEmu] Ghost Runtime (QEMU + WHPX/KVM)",
         "provider": "MonkeyEmu", "emulator_engine": "MonkeyEmu",
         "emulator_index": None, "adb_port": status.get("adb_port"),
         "emulator_state": "running" if running else "stopped",
@@ -1229,12 +1270,26 @@ def _monkey_emulator_discovery_record() -> dict[str, Any] | None:
         "browser_bridge_ready": bool(status.get("browser_bridge_ready")),
     }
 
-def scan_host_emulators_with_status() -> tuple[list[dict[str, Any]], set[str]]:
-    """Discover LDPlayer, BlueStacks 5, MEmu, Nox, plus otherwise-unmanaged ADB devices."""
+def scan_host_emulators_with_status(
+    include_external: bool = False,
+    linked_discovery_keys: set[str] | None = None,
+) -> tuple[list[dict[str, Any]], set[str]]:
+    """Discover the canonical fleet: LDPlayer + Monkey-managed guests.
+
+    Manager-inventoried BlueStacks/MEmu slots are included; external Nox
+    VMs and generic ADB transports are excluded by default (they are
+    phantoms/aliases on the canonical PC, e.g. [Nox]nox, SM G973N, V2218A)
+    unless ``include_external`` is set or their discovery key is explicitly
+    linked.  Scanned manager paths are still returned so callers can prune
+    stale Nox/ADB rows.
+    """
+    linked_keys = {str(k) for k in (linked_discovery_keys or set())}
     if LINUX_HOST and not WINDOWS_ONLY:
         linux_rows, scanned = _scan_linux_emulators_with_status()
         linux_rows.extend(_monkey_emulator_discovery_records())
-        return linux_rows, scanned
+        return canonical_fleet(
+            linux_rows, include_external=include_external,
+            linked_keys=linked_keys), scanned
     if not WINDOWS_ONLY:
         return [], set()
 
@@ -1318,15 +1373,17 @@ def scan_host_emulators_with_status() -> tuple[list[dict[str, Any]], set[str]]:
             })
             discovered.append(record)
 
-    unique: dict[str, dict[str, Any]] = {}
-    for record in discovered:
-        unique[record["discovery_key"]] = record
-    return list(unique.values()), scanned_console_paths | provider_scanned
+    # Canonical fleet only by default; this also dedupes duplicate-running
+    # aliases of one slot.  Nox/generic-ADB rows survive only when the
+    # caller explicitly opted in or the row is explicitly linked.
+    return canonical_fleet(
+        discovered, include_external=include_external,
+        linked_keys=linked_keys), scanned_console_paths | provider_scanned
 
 
-def scan_host_emulators() -> list[dict[str, Any]]:
+def scan_host_emulators(include_external: bool = False) -> list[dict[str, Any]]:
     """Backward-compatible scanner entry point returning validated device rows only."""
-    return scan_host_emulators_with_status()[0]
+    return scan_host_emulators_with_status(include_external=include_external)[0]
 
 def launch_ldplayer_instance(console_path: str, index: int) -> None:
     """Launch an existing LDPlayer slot without reading or changing its config."""
@@ -1335,7 +1392,9 @@ def launch_ldplayer_instance(console_path: str, index: int) -> None:
         raise ValueError("The selected executable is not an LDPlayer console.")
     if not console.is_file():
         raise FileNotFoundError("The discovered LDPlayer console executable is no longer available.")
-    popen_hidden(
+    # Visible: ldconsole spawns the LDPlayer GUI; hidden startup flags
+    # can leave that window hidden so the slot "never opens".
+    popen_visible(
         [str(console), "launch", "--index", str(int(index))],
         cwd=str(console.parent), shell=False, close_fds=True,
     )
@@ -1527,10 +1586,11 @@ def resolve_tcp_adb_serial(
 
 
 def _native_command(
-    argv: list[str], label: str, timeout: int = 30
+    argv: list[str], label: str, timeout: int = 30, visible: bool = False
 ) -> subprocess.CompletedProcess:
+    runner = run_visible if visible else run_hidden
     try:
-        result = run_hidden(
+        result = runner(
             argv, capture_output=True, text=True, encoding="utf-8",
             errors="replace", timeout=timeout, check=False,
         )
@@ -1564,7 +1624,7 @@ def launch_emulator_instance(
             raise ValueError("The selected executable is not an LDPlayer console.")
         _native_command(
             [str(launcher), "launch", "--index", str(int(emulator_index))],
-            "LDPlayer launch", timeout=60,
+            "LDPlayer launch", timeout=60, visible=True,
         )
         return
 
@@ -1574,7 +1634,7 @@ def launch_emulator_instance(
             raise ValueError("BlueStacks instance identity is missing from its discovery record.")
         # HD-Player is a GUI process; Popen uses the same CREATE_NO_WINDOW +
         # STARTF_USESHOWWINDOW/SW_HIDE helper to keep it from flashing a console.
-        popen_hidden(
+        popen_visible(
             [str(launcher), "--instance", instance_id],
             cwd=str(launcher.parent), shell=False, close_fds=True,
         )
@@ -1585,7 +1645,7 @@ def launch_emulator_instance(
             raise ValueError("MEmu instance index is missing.")
         _native_command(
             [str(launcher), "start", "-i", str(int(emulator_index))],
-            "MEmu start", timeout=120,
+            "MEmu start", timeout=120, visible=True,
         )
         return
 
@@ -1594,7 +1654,7 @@ def launch_emulator_instance(
             raise ValueError("Nox instance index is missing.")
         _native_command(
             [str(launcher), "launch", f"-index:{int(emulator_index)}"],
-            "Nox launch", timeout=60,
+            "Nox launch", timeout=60, visible=True,
         )
         return
 
@@ -1724,7 +1784,14 @@ def launch_ant_legion_for_emulator(
 
 
 def find_adb_for_console(console_path: str) -> str:
-    """Find ADB bundled with the owning LDPlayer install before considering PATH."""
+    """Find ADB bundled with the owning LDPlayer install before considering PATH.
+
+    The process-wide canonical binary (MONKEY_EMULATOR_ADB) wins when
+    already resolved: mixing binaries kills the shared ADB server.
+    """
+    configured = os.environ.get("MONKEY_EMULATOR_ADB", "").strip()
+    if configured and Path(configured).is_file():
+        return str(Path(configured).resolve())
     console = Path(console_path)
     candidates = [
         console.parent / "adb.exe",
@@ -1733,7 +1800,7 @@ def find_adb_for_console(console_path: str) -> str:
     ]
     for candidate in candidates:
         if candidate.is_file():
-            return str(candidate.resolve())
+            return _remember_shared_adb(candidate)
     path_adb = shutil.which("adb.exe") or shutil.which("adb")
     if path_adb:
         return str(Path(path_adb).resolve())

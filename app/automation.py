@@ -16,6 +16,7 @@ from fastapi import APIRouter,HTTPException,Query,Request
 from fastapi.responses import Response
 from pydantic import BaseModel,Field
 from .database import connect
+from .dev_verified import DECLARED_DEV_VERIFIED, compute_badge, safe_sync_badges
 from .alerts_webhook import send_discord_alert
 from .network_guard import refresh_direct_pc_states
 from .execution_logs import record_execution_log, get_execution_logs, clear_execution_logs
@@ -77,8 +78,14 @@ def train_ants_barracks(options: dict) -> list[tuple[str, str, str]]:
 
 
 CATALOG={
-"daily_login_rewards":("Daily Login Rewards","Daily & Base",{"claim_available_only":True}),
-"base_rewards":("Base Rewards","Daily & Base",{"claim_available_only":True}),
+"mail":("Mail","Daily & Base",{"tabs":["System","Alliance","Reports"],"claim_gold_only":True}),
+"alliance_support":("Alliance Help & Tech","Alliance",{"help_all":True,"recommended_free_donations_only":True,"block_diamond_donations":True}),
+"daily_quests":("Daily Quests","Daily & Base",{"claim_gold_only":True,"claim_milestone_chests":True}),
+"auto_shield_defense":("Auto Shield & Defense","Daily & Base",{"auto_shield":False,"below_minutes":30,"inventory_shields_only":True,"block_diamond_purchases":True}),
+"scan_characters":("Scan Characters","Account & Fleet",{"scan_all_characters":True}),
+"switch_characters":("Switch Characters","Account & Fleet",{"switch_to_next_character":True,"target_game_state":"","target_character_name":"","require_identity_proof":True,"scroll_misclick_guard":True,"never_close_or_relaunch_emulator":True}),
+"daily_login_rewards":("Daily Login Rewards","Daily & Base",{"claim_available_only":True,"claim_login_gift":True,"claim_growth_free_rewards":True,"claim_login_box":True}),
+"base_rewards":("Base Rewards","Daily & Base",{"claim_available_only":True,"claim_system_mail":True,"claim_alliance_mail":True,"claim_battle_reports":False,"claim_gold_only":True,"return_to_nest":True}),
 "quest_rewards":("Quest Rewards","Daily & Base",{"claim_available_only":True}),
 "alliance_tasks":("Alliance Tasks","Daily & Base",{"respect_daily_cap":True}),
 "building_upgrading":("Building Upgrading","Daily & Base",{"building_priority":list(BUILDING_UPGRADE_TARGETS),"auto_follow_queen_prerequisites":True,"require_resource_precheck":True,"block_diamond_instant_upgrade":True,"upgrade_building_honor_level":False}),
@@ -94,7 +101,7 @@ CATALOG={
     "skip_animation":True,"basic_free_hatches":5,"regal_free_hatches":1,
     "superior_free_hatches":1,"hatch_owned_eggs":False,
 }),
-"train_ants":("Train Ants","Ants & Troops",{"avoid_premium_speedups":True,"melee_barracks_enabled":True,"melee_barracks_tier":"Highest Unlocked (Auto)","ranged_barracks_enabled":True,"ranged_barracks_tier":"Highest Unlocked (Auto)","haste_barracks_enabled":True,"haste_barracks_tier":"Highest Unlocked (Auto)","mover_barracks_enabled":True,"mover_barracks_tier":"Highest Unlocked (Auto)"}),
+"train_ants":("Train Ants","Ants & Troops",{"avoid_premium_speedups":True,"melee_barracks_enabled":True,"melee_barracks_tier":"Highest Unlocked (Auto)","ranged_barracks_enabled":True,"ranged_barracks_tier":"Highest Unlocked (Auto)","haste_barracks_enabled":True,"haste_barracks_tier":"Highest Unlocked (Auto)","mover_barracks_enabled":True,"mover_barracks_tier":"Highest Unlocked (Auto)","auto_use_bag_resource_boxes":True}),
 "heal_wounded":("Heal Wounded","Ants & Troops",{"healing_pool_only":True,"block_diamond_spend":True,"help_alliance_after_heal":True,"auto_use_bag_resource_boxes":True,"queen_cavern_enabled":True}),
 "daisy":("Daisy","Ants & Troops",{"claim_free_rewards_only":True,"daisy_resource":"Food"}),
 "snail":("Snail","Ants & Troops",{
@@ -275,12 +282,21 @@ CATALOG={
 }),
 
 }
+
+# Every catalog entry carries an explicit developer-verification flag.
+# Scan Characters and the operator-live-verified Daily Login flow are verified.
+for _routine_key, _routine_entry in tuple(CATALOG.items()):
+    if len(_routine_entry) == 3:
+        CATALOG[_routine_key] = (
+            *_routine_entry,
+            _routine_key in DECLARED_DEV_VERIFIED,
+        )
 DEFAULT_EXECUTION_RULES={
     "daily_sleep_window":{"enabled":False,"start_time":"23:00","end_time":"07:00"},
     "periodic_rest_break":{"enabled":False,"rest_minutes":15,"every_hours":4},
     "always_wake_for_shield":True,
     "action_pacing":{"min_seconds":0.5,"max_seconds":1.5},
-    "auto_dismiss_popups_and_reconnect":False,
+    "auto_dismiss_popups_and_reconnect":True,
     "block_all_diamond_confirmation_prompts":True,
     "strict_occupied_tile_guard":True,
     "under_attack_override":{"enabled":True,"shield_threshold_minutes":15,"auto_bubble":False,"pause_outbound_marches":True},
@@ -304,6 +320,10 @@ DEFAULT_EXECUTION_RULES={
     "rotation_limits":{"max_minutes":30,"smart_fast_rotate":True},
     "pre_sleep_sweep":{"enabled":True,"lead_minutes":5},
     "sync_colony_action_phase":False,
+    # Per-routine deadline ceilings in seconds, e.g.
+    # {"arena": 1800, "default": 600}.  Empty = built-in category
+    # defaults (app/routine_deadlines.py).
+    "routine_deadlines":{},
 }
 
 def safe_execution_rules(supplied):
@@ -321,7 +341,7 @@ def safe_execution_rules(supplied):
         if isinstance(default,dict):
             if not isinstance(value,dict):
                 raise HTTPException(422,key+" must be an object")
-            extra=set(value)-set(default)
+            extra=set(value)-set(default) if key!="routine_deadlines" else set()
             if extra:
                 raise HTTPException(422,"Unsupported "+key+" option(s): "+", ".join(sorted(extra)))
             if key=="resource_guardian" and "routine_allowances" in value:
@@ -407,6 +427,15 @@ def safe_execution_rules(supplied):
         value=guardian[field]
         if isinstance(value,bool) or not isinstance(value,int) or not low<=value<=high:
             raise HTTPException(422,"resource_guardian."+field+" is outside its supported range")
+    deadlines=merged["routine_deadlines"]
+    if not isinstance(deadlines,dict):
+        raise HTTPException(422,"routine_deadlines must be an object")
+    for routine,seconds in deadlines.items():
+        if routine!="default" and routine not in CATALOG and routine!="deep_tally_scan":
+            raise HTTPException(422,"routine_deadlines contains an unsupported routine: "+str(routine))
+        if isinstance(seconds,bool) or not isinstance(seconds,(int,float)) or not 10<=float(seconds)<=7200:
+            raise HTTPException(422,"routine_deadlines."+str(routine)+" must be between 10 and 7200 seconds")
+        deadlines[routine]=float(seconds)
     allowed_routines={"gather_resources","hunt_predator","host_rally","join_rally","dark_cavern","pheromone"}
     allowances=guardian["routine_allowances"]
     if not isinstance(allowances,dict) or set(allowances)-allowed_routines:
@@ -427,11 +456,11 @@ class RoutineRule(BaseModel):
 class RunNowInput(BaseModel):
     instance_id:str=Field(min_length=1,max_length=120)
 class RoutineUpdate(BaseModel):
-    routines:list[RoutineRule]=Field(default_factory=list,max_length=44)
+    routines:list[RoutineRule]=Field(default_factory=list,max_length=60)
     execution_rules:dict[str,Any]|None=None
-    routine_order:list[str]|None=Field(default=None,max_length=44)
+    routine_order:list[str]|None=Field(default=None,max_length=60)
 class RoutineOrderUpdate(BaseModel):
-    routine_order:list[str]=Field(min_length=1,max_length=44)
+    routine_order:list[str]=Field(min_length=1,max_length=60)
 class ExecutionRulesUpdate(BaseModel):
     execution_rules:dict[str,Any]
 class RoutineCloneInput(BaseModel):
@@ -445,8 +474,8 @@ class PresetApplyInput(BaseModel):
     preset_id:str=Field(min_length=1,max_length=80)
 class CustomPresetInput(BaseModel):
     label:str=Field(min_length=2,max_length=60)
-    routines:list[RoutineRule]=Field(min_length=1,max_length=44)
-    routine_order:list[str]=Field(min_length=1,max_length=44)
+    routines:list[RoutineRule]=Field(min_length=1,max_length=60)
+    routine_order:list[str]=Field(min_length=1,max_length=60)
     execution_rules:dict[str,Any]
 class ClaimInput(BaseModel):
     agent_id:str=Field(min_length=1,max_length=120)
@@ -699,7 +728,11 @@ def safe_options(key,supplied):
         raise HTTPException(422,"Hatch Special Ants must remain free-only and block diamond spending.")
     if key=="heal_wounded" and not all(merged[x] for x in ("healing_pool_only","block_diamond_spend","help_alliance_after_heal")):
         raise HTTPException(422,"Heal Wounded must use the Healing Pool, alliance Help, and block diamond spending.")
+    if key=="switch_characters":
+        if bool(merged["target_game_state"]) != bool(merged["target_character_name"]):
+            raise HTTPException(422,"Switch Characters target needs both target_game_state and target_character_name, or neither (next different character).")
     locked_options={
+        "switch_characters":("require_identity_proof","scroll_misclick_guard","never_close_or_relaunch_emulator"),
         "shield":("inventory_shields_only","skip_if_outbound_combat_or_scout"),
         "adventure":("avoid_diamond_spend",),
         "hatch_special_ants":("free_hatchery_only","block_diamond_spend","skip_animation"),
@@ -761,8 +794,18 @@ def profile_data(db,nest_id,account):
     rows=db.execute("SELECT * FROM nest_routine_profiles WHERE nest_id=?",(nest_id,)).fetchall()
     stored={r["routine_key"]:r for r in rows}
     current=now_dt()
+    # Measured Dev Verified badge per routine (best-effort: telemetry or
+    # badge-history failure must never break the catalog).
+    try:
+        from .telemetry import routine_stats as _routine_stats
+        _stats={entry["routine_key"]:entry for entry in _routine_stats()}
+        _badges=safe_sync_badges(_stats,list(CATALOG))
+    except Exception:
+        _badges={key:compute_badge(key) for key in CATALOG}
     routines=[]
-    for key,(label,group,defaults) in CATALOG.items():
+    for key,entry in CATALOG.items():
+        label,group,defaults=entry[:3]
+        verified_by_dev=bool(entry[3]) if len(entry)>3 else False
         row=stored.get(key); options=dict(defaults)
         enabled=False; cooldown=24; last=None; last_status=None
         if row:
@@ -773,7 +816,7 @@ def profile_data(db,nest_id,account):
         remaining=max(0,int((next_dt-current).total_seconds())) if next_dt else 0
         routines.append({"routine_key":key,"label":label,"group":group,"enabled":enabled,"sub_options":options,
             "cooldown_hours":cooldown,"last_run_at":last,"next_available_at":next_dt.isoformat() if next_dt else None,
-            "remaining_seconds":remaining,"cooldown_state":"Cooldown" if remaining else "Ready","last_status":last_status})
+            "remaining_seconds":remaining,"cooldown_state":"Cooldown" if remaining else "Ready","last_status":last_status,"verified_by_dev":verified_by_dev,"dev_verified":_badges.get(key) or compute_badge(key,declared=verified_by_dev)})
     routine_order=routine_order_for_profile(db,nest_id)
     order_index={key:index for index,key in enumerate(routine_order)}
     routines.sort(key=lambda item:order_index.get(item["routine_key"],len(order_index)))
@@ -1014,7 +1057,8 @@ def put_routines(nest_id:str,payload:RoutineUpdate):
 def _ensure_instance_profile(db, instance_id: str, instance_name: str) -> str:
     profile_key = "instance:" + instance_id
     ts = stamp()
-    for routine_key, (_label, _group, defaults) in CATALOG.items():
+    for routine_key, entry in CATALOG.items():
+        defaults = entry[2]
         db.execute("""INSERT OR IGNORE INTO nest_routine_profiles
             (nest_id,routine_key,enabled,sub_options_json,cooldown_hours,updated_at)
             VALUES(?,?,0,?,24,?)""",
@@ -1052,27 +1096,108 @@ def put_instance_routines(instance_id: str,payload: RoutineUpdate):
 @router.get("/api/instances/{instance_id}/routine-status")
 def get_instance_routine_status(instance_id: str):
     with connect() as db:
-        instance=db.execute("SELECT id FROM android_instances WHERE id=?",(instance_id,)).fetchone()
+        instance=db.execute("SELECT id,bot_enabled FROM android_instances WHERE id=?",(instance_id,)).fetchone()
         if not instance:
             raise HTTPException(404,"Android emulator instance not found")
         rows=db.execute("""SELECT routine_key,status,message,started_at,finished_at,
             cooldown_until,updated_at FROM instance_routine_status
             WHERE instance_id=? ORDER BY routine_key""",(instance_id,)).fetchall()
-    return {
-        "instance_id":instance_id,
-        "statuses":{
-            row["routine_key"]:{
-                "status":row["status"],"message":row["message"],
-                "started_at":row["started_at"],"finished_at":row["finished_at"],
-                "cooldown_until":row["cooldown_until"],"updated_at":row["updated_at"],
-            } for row in rows
-        },
-    }
+        active_rows=db.execute("""SELECT id,routine_key,status,payload_json,updated_at
+            FROM automation_tasks WHERE instance_id=? AND status IN ('queued','claimed','running')
+            ORDER BY CASE status WHEN 'running' THEN 0 WHEN 'claimed' THEN 1 ELSE 2 END,
+                     updated_at DESC""",(instance_id,)).fetchall()
+    statuses={row["routine_key"]:{
+        "status":row["status"],"message":row["message"],"started_at":row["started_at"],
+        "finished_at":row["finished_at"],"cooldown_until":row["cooldown_until"],
+        "updated_at":row["updated_at"]} for row in rows}
+    active=active_rows[0] if active_rows else None
+    active_payload={}
+    if active:
+        try: active_payload=json.loads(active["payload_json"] or "{}")
+        except (ValueError,TypeError): active_payload={}
+        manual=active_payload.get("source")=="matrix_run_now"
+        if active["status"] in {"claimed","running"}:
+            live_status="running"
+            live_message=("Live task "+str(active["status"])+" • "+
+                str(active_payload.get("step") or active_payload.get("progress") or "Execution in progress"))
+            waiting_code=None
+        elif not instance["bot_enabled"] and not manual:
+            # Queued + BOT OFF is a named wait, not progress.
+            live_status="queued"
+            waiting_code="bot_off"
+            live_message=("[bot_off] Queued but NOT running: BOT is OFF. "
+                "Start Bot or wait for rotation admission.")
+        elif not instance["bot_enabled"] and manual:
+            live_status="queued"
+            waiting_code="manual_test_waiting_dispatch"
+            live_message=("Queued manual test; BOT is OFF but this explicit "
+                "test dispatches on the direct runtime without Start Bot.")
+        else:
+            live_status="queued"
+            waiting_code="queued_waiting_dispatch"
+            live_message="Queued; waiting for the slot worker to dispatch it."
+        statuses.setdefault(active["routine_key"],{}).update({
+            "status":live_status,"message":live_message,
+            "waiting_code":waiting_code,"bot_enabled":bool(instance["bot_enabled"])})
+    # Every queued routine gets its own honest waiting state -- a queued
+    # Arena Run Now behind a running Alliance task must say so by name,
+    # not sit generic while logs still show Alliance (2026-12-24 13:26).
+    _blocker = next((r for r in active_rows
+                     if r["status"] in {"claimed","running"}), None)
+    _slot = {}
+    try:
+        from .runtime_worker import direct_runtime_manager
+        _slot = direct_runtime_manager.slot_state(instance_id)
+    except Exception:
+        _slot = {}
+    for row in active_rows:
+        if row["status"] != "queued":
+            continue
+        try:
+            _payload = json.loads(row["payload_json"] or "{}")
+        except (ValueError,TypeError):
+            _payload = {}
+        _manual = _payload.get("source") == "matrix_run_now"
+        if _slot.get("waiting_code") in {"slot_paused","slot_quarantined"}:
+            _code = _slot["waiting_code"]
+            _msg = (f"[{_code}] Queued but NOT running: slot is "
+                    + ("paused after repeated errors, auto-resumes in "
+                       f"{_slot.get('paused_seconds',0)//60} min."
+                       if _code == "slot_paused" else
+                       "quarantined until the deadline-expired execution "
+                       "thread exits."))
+        elif _blocker is not None and _blocker["id"] != row["id"]:
+            _code = "queued_behind_running_routine"
+            _msg = (f"[queued_behind_running_routine] Queued but NOT "
+                    f"running yet: {_blocker['routine_key']} is "
+                    f"{_blocker['status']} on this slot; this dispatches "
+                    "next" + (" (manual Run Now, ahead of ordinary work)."
+                               if _manual else "."))
+        elif not instance["bot_enabled"] and not _manual:
+            _code = "bot_off"
+            _msg = ("[bot_off] Queued but NOT running: BOT is OFF. "
+                    "Start Bot or wait for rotation admission.")
+        elif not _slot.get("worker_alive", True):
+            _code = "direct_runtime_unavailable"
+            _msg = ("[direct_runtime_unavailable] Queued but NOT running: "
+                    "no direct runtime worker is active for this slot.")
+        else:
+            _code = "queued_waiting_dispatch"
+            _msg = "Queued; waiting for the slot worker to dispatch it."
+        statuses.setdefault(row["routine_key"],{}).update({
+            "status":"queued","message":_msg,"waiting_code":_code,
+            "bot_enabled":bool(instance["bot_enabled"])})
+    return {"instance_id":instance_id,"statuses":statuses,
+        "active_routine_key":active["routine_key"] if active else None,
+        "active_routine_step":(active_payload.get("step") or active_payload.get("progress") or
+            ("Task "+str(active["status"]) if active else None)),
+        "active_task_id":active["id"] if active else None}
 
 
 @router.post("/api/routines/{routine_key}/run-now")
 def run_routine_now(routine_key: str, payload: RunNowInput):
-    if routine_key not in CATALOG:
+    on_demand_routines={"deep_tally_scan":("Deep Tally Scan",{"deep_tally_scan":True})}
+    if routine_key not in CATALOG and routine_key not in on_demand_routines:
         raise HTTPException(404,"Unknown routine: "+routine_key)
     current=now_dt()
     ts=current.isoformat()
@@ -1112,16 +1237,21 @@ def run_routine_now(routine_key: str, payload: RunNowInput):
         else:
             nest_id=_ensure_instance_profile(db,instance_id,instance["name"])
 
-        defaults=CATALOG[routine_key][2]
-        db.execute("""INSERT OR IGNORE INTO nest_routine_profiles
-            (nest_id,routine_key,enabled,sub_options_json,cooldown_hours,updated_at)
-            VALUES(?,?,0,?,24,?)""",
-            (nest_id,routine_key,json.dumps(defaults,separators=(",",":")),ts))
-        active_test=db.execute("""SELECT id FROM automation_tasks
+        if routine_key in CATALOG:
+            defaults=CATALOG[routine_key][2]
+            db.execute("""INSERT OR IGNORE INTO nest_routine_profiles
+                (nest_id,routine_key,enabled,sub_options_json,cooldown_hours,updated_at)
+                VALUES(?,?,0,?,24,?)""",
+                (nest_id,routine_key,json.dumps(defaults,separators=(",",":")),ts))
+        else:
+            defaults=on_demand_routines[routine_key][1]
+        # Manual tests queue FIFO behind each other (tier-0): Arena Run
+        # Now behind a running Alliance test queues with a named
+        # waiting code instead of a silent 409 while logs show Alliance.
+        active_test=db.execute("""SELECT id,routine_key,status FROM automation_tasks
             WHERE instance_id=? AND status IN ('queued','claimed','running')
-              AND payload_json LIKE '%matrix_run_now%' LIMIT 1""",(instance_id,)).fetchone()
-        if active_test:
-            raise HTTPException(409,"A single-routine test is already queued or running on this LDPlayer slot.")
+              AND payload_json LIKE '%matrix_run_now%'
+            ORDER BY created_at LIMIT 1""",(instance_id,)).fetchone()
         task_id=str(uuid4())
         task_payload={"source":"matrix_run_now","routine_key":routine_key,"dispatch":"single_routine_only"}
         db.execute("""INSERT INTO automation_tasks
@@ -1137,7 +1267,7 @@ def run_routine_now(routine_key: str, payload: RunNowInput):
               started_at=NULL,finished_at=NULL,cooldown_until=NULL,updated_at=excluded.updated_at""",
             (instance_id,routine_key,nest_id,ts))
 
-    display_name=CATALOG[routine_key][0]
+    display_name=CATALOG[routine_key][0] if routine_key in CATALOG else on_demand_routines[routine_key][0]
     record_execution_log(instance_id,display_name,"INFO",
         "Run Now queued a single-routine test for the selected LDPlayer slot.")
     try:
@@ -1153,14 +1283,31 @@ def run_routine_now(routine_key: str, payload: RunNowInput):
                 (failure,stamp(),stamp(),instance_id,routine_key))
         record_execution_log(instance_id,display_name,"ERROR","Run Now could not start: "+failure)
         raise HTTPException(503,"Run Now could not start: "+failure)
+    started=runtime.get("mode")=="windows_adb" and not runtime.get("queued")
+    waiting_runtime=not runtime.get("active")
     return {
         "task_id":task_id,"instance_id":instance_id,"nest_id":nest_id,
         "routine_key":routine_key,"routine_label":display_name,
-        "status":"queued" if runtime.get("queued") else ("running" if runtime.get("active") else "queued"),
+        "status":"running" if started else "queued",
+        "execution_started":bool(started),
+        "failure_code":("direct_runtime_unavailable" if waiting_runtime
+                        else None if started
+                        else "queued_behind_running_routine" if active_test
+                        else "queued_waiting_dispatch"),
         "runtime_mode":runtime.get("mode"),
         "message":("Single-routine test started on the selected LDPlayer slot."
-            if runtime.get("mode")=="windows_adb" and not runtime.get("queued")
-            else "Single-routine test queued for the selected slot's active or compatible runtime."),
+            if started
+            else "[direct_runtime_unavailable] Single-routine test is queued "
+                 "but NOT running: no direct desktop runtime is active for "
+                 "this slot, so it waits for a compatible runtime agent."
+            if waiting_runtime
+            else "[queued_behind_running_routine] Single-routine test "
+                 "queued but NOT running yet: another manual test is "
+                 "ahead of it on this slot; it dispatches next, ahead "
+                 "of ordinary queued work."
+            if active_test and not started
+            else "Single-routine test queued for the selected slot's active "
+                 "worker; it dispatches next, ahead of ordinary queued work."),
     }
 
 
@@ -1382,6 +1529,19 @@ def apply_farm_preset(payload:PresetApplyInput):
             except (ValueError,TypeError,Exception) as exc:
                 raise HTTPException(422,"Saved custom preset is invalid.") from exc
         saved_profile=_persist_routine_profile(db,profile_key,account,update)
+        # Rotation executes character profiles when a roster exists, while
+        # presets are applied from the instance deck. Propagate to included
+        # characters or the UI shows the preset ON while the executor runs
+        # stale character profiles (live 0%-success mismatch).
+        for character in db.execute(
+            """SELECT id,character_name FROM instance_characters
+               WHERE instance_id=? AND include_in_rotation=1""",
+            (payload.instance_id,),
+        ).fetchall():
+            _persist_routine_profile(
+                db,"character:"+character["id"],
+                {"label":character["character_name"]},update,
+            )
         if payload.preset_id=="kill_event_lockdown":
             # Do not let already queued outbound world-map work fire after the
             # lockdown preset is applied. Running marches are left untouched;
@@ -1432,13 +1592,39 @@ def get_farm_ledger():
 def export_farm_ledger_csv():
     import csv
     import io
+    import json
     data=get_farm_ledger()
-    stream=io.StringIO()
+    resource_keys=("food","leaf","water","fungus","stamina","ap")
+    resource_fields=tuple(
+        f"{key}_{metric}" for key in resource_keys
+        for metric in ("item_quantity","total_resources","total_resource_box")
+    )
+    speed_keys=("generic speed ↑","building speed ↑","research speed ↑","training speed ↑","heal speed ↑")
+    speed_fields=tuple(key.replace(" ","_").replace("↑","up").strip("_")+"_seconds" for key in speed_keys)
     fields=("account_label","instance_name","food","leaf","water","fungus","diamonds",
-            "shield_seconds","daily_quest_points","daily_quest_total","last_run_at","captured_at")
+            "shield_seconds","daily_quest_points","daily_quest_total",
+            *resource_fields,*speed_fields,"last_run_at","captured_at")
+    stream=io.StringIO()
     writer=csv.DictWriter(stream,fieldnames=fields,extrasaction="ignore")
     writer.writeheader()
-    writer.writerows(data["entries"])
+    for entry in data["entries"]:
+        row={key:entry.get(key) for key in fields}
+        try:
+            resources=json.loads(entry.get("deep_resources_json") or "{}")
+        except (ValueError,TypeError):
+            resources={}
+        try:
+            speeds=json.loads(entry.get("speed_seconds_json") or "{}")
+        except (ValueError,TypeError):
+            speeds={}
+        for key in resource_keys:
+            values=resources.get(key,{}) if isinstance(resources,dict) else {}
+            if isinstance(values,dict):
+                for metric in ("item_quantity","total_resources","total_resource_box"):
+                    row[f"{key}_{metric}"]=values.get(metric)
+        for key,field in zip(speed_keys,speed_fields):
+            row[field]=speeds.get(key) if isinstance(speeds,dict) else None
+        writer.writerow(row)
     return Response(
         content=stream.getvalue(),
         media_type="text/csv; charset=utf-8",

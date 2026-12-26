@@ -211,7 +211,8 @@ def build_execution_plan(
         priority_order = ["event_center_sweep"] + [key for key in priority_order if key != "event_center_sweep"]
 
     routine_map = {}
-    for key, (label, group, defaults) in CATALOG.items():
+    for key, entry in CATALOG.items():
+        label, group, defaults = entry[:3]
         row = stored.get(key)
         options = dict(defaults)
         if row:

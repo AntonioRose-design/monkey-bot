@@ -442,7 +442,9 @@ class AutoHarvesterTests(unittest.TestCase):
                 }
 
             fake.image_to_data = image_to_data
-            with patch.dict(sys.modules, {"pytesseract": fake}), patch.object(
+            with patch.dict(sys.modules, {"pytesseract": fake}), patch(
+                "app.screen_inspector.rapidocr_words", return_value=None,
+            ), patch.object(
                 harvester, "_tesseract_command", return_value="tesseract",
             ):
                 regions, full_text, status = harvester._ocr_scan(image)
@@ -529,7 +531,11 @@ class AutoHarvesterTests(unittest.TestCase):
         ]
         with tempfile.TemporaryDirectory() as folder:
             harvester = AutoHarvester(Path(folder))
-            for index, label in enumerate(("War", "Speed ↑", "Resource", "Shop", "Alliance", "Quests", "More")):
+            # "Alliance" excluded: tech-audit P2 made it a strict destination
+            # scene (no longer same_scene), so an unchanged nest frame after
+            # tapping it is correctly not a proven transition. Covered by
+            # test_destination_proof_scene_arbiter replay fixtures.
+            for index, label in enumerate(("War", "Speed ↑", "Resource", "Shop", "Quests", "More")):
                 regions = [
                     {"label": label, "left": 180 + index * 8, "top": 250,
                      "width": 80, "height": 26, "confidence": 96},
@@ -809,7 +815,7 @@ class AutoHarvesterTests(unittest.TestCase):
             run.assert_called_once()
             self.assertEqual(
                 run.call_args.args[0],
-                ["adb.exe", "-s", "emulator-5554", "exec-out", "screencap", "-p"],
+                ["adb.exe", "-s", "127.0.0.1:5555", "exec-out", "screencap", "-p"],
             )
 
     def test_device_probe_checks_the_resolved_serial_without_a_connect_guess(self):
@@ -817,7 +823,7 @@ class AutoHarvesterTests(unittest.TestCase):
             harvester = AutoHarvester(Path(folder))
             result = CompletedProcess(
                 ["adb.exe", "devices", "-l"], 0,
-                stdout="List of devices attached\nemulator-5554 device product:test\n",
+                stdout="List of devices attached\n127.0.0.1:5555 device product:test\n",
                 stderr="",
             )
             with patch("app.auto_harvester.run_hidden", return_value=result) as run:

@@ -13,8 +13,8 @@ class ProcessManager:
         self._lock = threading.RLock()
         self._guests = {}
 
-    def start(self, qemu, disk, *, adb_port=5555, memory_mb=1536,
-              cores=1, accelerated=True):
+    def start(self, qemu, disk, *, adb_port=16555, memory_mb=1536,
+              cores=2, accelerated=True):
         disk = Path(disk).resolve(strict=True)
         with self._lock:
             self._guests = {p: v for p, v in self._guests.items()

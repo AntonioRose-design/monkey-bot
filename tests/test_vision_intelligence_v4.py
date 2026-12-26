@@ -61,7 +61,9 @@ class VisionIntelligenceV4Tests(unittest.TestCase):
                 self.assertEqual(result["scene"], expected, result)
                 self.assertGreaterEqual(result["confidence"], 0.70)
                 self.assertIn("signature", result)
-        self.assertEqual(len(SCENES), 9)
+        # Tech audit P2 added alliance/mail/bag/snail/peanut/daisy/
+        # commander_info/building_detail destination scenes.
+        self.assertEqual(len(SCENES), 20)
 
     def test_remote_currency_hud_labels_do_not_classify_an_unrelated_center_control_as_store(self):
         image = Image.new("RGB", (960, 540), (18, 22, 30))
@@ -74,7 +76,8 @@ class VisionIntelligenceV4Tests(unittest.TestCase):
         result = classify_semantic_scene(image, regions)
         self.assertNotEqual(result["scene"], "monetization_overlay")
 
-    def test_classifier_uses_perceptual_signature_as_secondary_confirmation(self):
+    def test_classifier_does_not_record_training_signature_on_classify(self):
+        # Tech audit P2: record-on-classify trained on its own guess.
         image = Image.new("RGB", (320, 200), (18, 22, 30))
         ImageDraw.Draw(image).rectangle((20, 20, 80, 60), fill=(180, 170, 80))
         engine = VisionIntelligenceV4()
@@ -82,7 +85,8 @@ class VisionIntelligenceV4Tests(unittest.TestCase):
         second = engine.classify("slot-a", image.copy(), [box("Queen", 30, 20), box("Food", 120, 20)])
         self.assertEqual(first["scene"], "nest_overview")
         self.assertEqual(second["scene"], "nest_overview")
-        self.assertIn("signature_support", second)
+        self.assertNotIn("signature_support", second)
+        self.assertEqual(engine._signatures, {})
 
     def test_multiscale_pyramid_matching_handles_same_and_scaled_template(self):
         source = Image.new("RGB", (260, 180), (16, 20, 28))
@@ -154,6 +158,39 @@ class VisionIntelligenceV4Tests(unittest.TestCase):
             box("💎", 860, 48, 20, 20, 99),
         ]
         self.assertEqual(engine.safe_dismiss_candidates(crowded, 960, 540), [])
+
+    def test_runtime_scene_alias_uses_gift_center_ocr_and_matched_anchors(self):
+        from app.runtime_worker import _inspection_scene
+        base = {"vision_intelligence_v4": {"scene": "left_drawer_open"}}
+        self.assertEqual(_inspection_scene({**base, "text": "Gift Center"}), "gift_center")
+        anchored = {
+            **base,
+            "vision_intelligence": {
+                "recognition_breakdown": {
+                    "selected_candidate": {"matched_anchors": ["gift center"]}
+                }
+            },
+        }
+        self.assertEqual(_inspection_scene(anchored), "gift_center")
+
+    def test_gift_center_ocr_normalizes_drawer_and_ladybug_expects_same_scene(self):
+        image = Image.new("RGB", (960, 540), (18, 22, 30))
+        regions = [
+            box("Build", 24, 160), box("Melee Soldier Habitat", 80, 210, 190),
+            box("Go", 780, 210, 56), box("Rally Ground", 80, 270, 140),
+            box("Gift Center", 300, 35, 150, 28),
+        ]
+        result = classify_semantic_scene(image, regions)
+        self.assertEqual(result["scene"], "gift_center", result)
+        engine = VisionIntelligenceV4()
+        self.assertEqual(
+            engine.expected_scene_for_action("Gift Center Ladybug", "nest_overview"),
+            "same_scene",
+        )
+        self.assertEqual(
+            engine.expected_scene_for_action("Gift Center Ladybug", "nest_overview", explicit="nest_overview"),
+            "same_scene",
+        )
 
     def test_expected_scene_prediction_detects_interruption_and_misdirection(self):
         engine = VisionIntelligenceV4()
@@ -237,3 +274,24 @@ class VisionIntelligenceV4Tests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GiftCenterTransitionTests(unittest.TestCase):
+    def test_ladybug_template_hitbox_bypasses_only_currency_buffer(self):
+        from app.vision_intelligence_v4 import safe_tap_point
+        target = {
+            "label": "Gift Center Ladybug", "left": 800, "top": 300,
+            "width": 64, "height": 64, "confidence": 94,
+            "source": "opencv_template:nest_hud_ladybug",
+            "bypass_currency_buffer": True,
+        }
+        danger = [box("$4.99", 850, 300, 70, 40)]
+        point = safe_tap_point(target, 1080, 1920, danger)
+        self.assertTrue(point["safe"])
+        self.assertTrue(point["bypass_currency_buffer"])
+
+    def test_same_scene_accepts_gift_center_drawer_and_modal_destinations(self):
+        from app.vision_intelligence_v4 import _scene_compatibility
+        for actual in ("left_drawer_open", "gift_center", "popup_dialog", "modal_open", "modal_dialog"):
+            self.assertTrue(_scene_compatibility("same_scene", actual, "nest_overview"))
+        self.assertFalse(_scene_compatibility("same_scene", "monetization_overlay", "nest_overview"))

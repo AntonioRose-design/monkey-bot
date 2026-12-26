@@ -49,11 +49,39 @@ def _popen_hidden(*args, **kwargs):
     return subprocess.Popen(*args, **kwargs)
 
 
+def _popen_visible(*args, **kwargs):
+    """Start QEMU with its SDL/GTK window visible on Windows.
+
+    CREATE_NO_WINDOW/SW_HIDE on a GUI guest can leave the emulator
+    window hidden, so the nest looks like it never opened.
+    """
+    if os.name == "nt":
+        kwargs.pop("creationflags", None)
+        startupinfo = subprocess.STARTUPINFO()
+        startupinfo.dwFlags |= getattr(subprocess, "STARTF_USESHOWWINDOW", 1)
+        startupinfo.wShowWindow = getattr(subprocess, "SW_SHOWNORMAL", 1)
+        kwargs["startupinfo"] = startupinfo
+    return subprocess.Popen(*args, **kwargs)
+
+
 from engine.guest_image import GuestImage
 
 PACKAGE = "com.global.antgame"
+OFFICIAL_STORE_URL = "https://play.google.com/store/apps/details?id=" + PACKAGE
+OFFICIAL_ONLY_MESSAGE = (
+    "Ant Legion installs only from the official Google Play Store inside "
+    "the guest (manual sign-in). MonkeyBot does not pull, transfer or "
+    "sideload APKs from other emulators or devices.")
+# Managed QEMU guests must never squat on the LDPlayer/BlueStacks ADB range
+# (5555-5643 for a 45-slot fleet). New and migrated managed ports live here.
+MANAGED_ADB_PORT_START = 16555
+AUTO_SETUP_NEXT_STEP = "Run Auto-Setup first, then create the nest again."
 WIDTH, HEIGHT, DPI = 540, 960, 160
-MEMORY_MB, VCPUS = 1024, 1
+# Lean guest profile (single source of truth): at most 1.5 GiB RAM, 2 vCPUs,
+# 30 FPS cap, 8 GiB sparse base disk. Eco mode may go lower, never higher.
+MEMORY_MB, VCPUS, TARGET_FPS, BASE_DISK_GIB = 1536, 2, 30, 8
+LEAN_PROFILE = {"memory_mb": MEMORY_MB, "vcpus": VCPUS,
+                "target_fps": TARGET_FPS, "base_disk_gib": BASE_DISK_GIB}
 
 
 def runtime_root() -> Path:
@@ -112,9 +140,15 @@ def host_accelerator() -> tuple[str, bool]:
 def verify_base() -> Path:
     path, digest = base_image(), base_sha256()
     if not path.exists():
-        raise FileNotFoundError(f"Trusted Ant Legion base image missing: {path}")
+        raise FileNotFoundError(
+            "Monkey MultiPlayer isn't set up yet: the verified Android base "
+            "image is missing. " + AUTO_SETUP_NEXT_STEP
+        )
     if not re.fullmatch(r"[a-fA-F0-9]{64}", digest):
-        raise ValueError("Set MONKEY_EMULATOR_BASE_SHA256 to the trusted base image SHA-256")
+        raise ValueError(
+            "Monkey MultiPlayer isn't set up yet: the Android base image "
+            "hasn't been verified. " + AUTO_SETUP_NEXT_STEP
+        )
     return GuestImage(path, digest, "x86_64", "qcow2").verify()
 
 
@@ -129,16 +163,16 @@ def _write_record(item: dict) -> None:
     temporary.replace(folder / "instance.json")
 
 
-def create(name: str, adb_port: int = 5555, vnc_port: int | None = None,
+def create(name: str, adb_port: int | None = None, vnc_port: int | None = None,
            display_mode: str | None = None) -> dict:
     if not name.strip() or len(name) > 48:
         raise ValueError("Instance name must be 1–48 characters")
-    _validate_port(adb_port, "ADB")
+    adb_port = allocate_managed_adb_port(adb_port)
     if vnc_port is not None:
         _validate_port(vnc_port, "VNC", minimum=5900)
         if vnc_port == adb_port:
             raise ValueError("ADB and VNC ports must be different")
-    _ensure_unique_ports(adb_port, vnc_port)
+        vnc_port = _allocate_free_port(vnc_port, reserved={adb_port})
     if display_mode not in (None, "auto", "gtk", "sdl", "vnc", "none"):
         raise ValueError("Display mode must be auto, gtk, sdl, vnc or none")
     base = verify_base()
@@ -155,7 +189,7 @@ def create(name: str, adb_port: int = 5555, vnc_port: int | None = None,
             "adb_port": adb_port, "vnc_port": vnc_port,
             "display_mode": display_mode or "auto", "group": "Mains", "created_at": int(time.time()),
             "boot_verified": False, "game_foreground_verified": False,
-            "runtime_verified": False,
+            "runtime_verified": False, "profile": dict(LEAN_PROFILE),
         }
         _write_record(record)
         return record
@@ -164,17 +198,17 @@ def create(name: str, adb_port: int = 5555, vnc_port: int | None = None,
         raise
 
 
-def clone(instance_id: str, name: str, adb_port: int = 5556,
+def clone(instance_id: str, name: str, adb_port: int | None = None,
           vnc_port: int | None = None, display_mode: str | None = None) -> dict:
     source = _find(instance_id)
     if name and len(name.strip()) > 48:
         raise ValueError("Instance name must be 1–48 characters")
-    _validate_port(adb_port, "ADB")
+    adb_port = allocate_managed_adb_port(adb_port)
     if vnc_port is not None:
         _validate_port(vnc_port, "VNC", minimum=5900)
         if vnc_port == adb_port:
             raise ValueError("ADB and VNC ports must be different")
-    _ensure_unique_ports(adb_port, vnc_port)
+        vnc_port = _allocate_free_port(vnc_port, reserved={adb_port})
     root = runtime_root() / "instances"
     folder = root / (source["id"] + "-clone-" + uuid.uuid4().hex[:8])
     folder.mkdir(parents=True, mode=0o700)
@@ -193,13 +227,62 @@ def clone(instance_id: str, name: str, adb_port: int = 5556,
             "display_mode": display_mode or source.get("display_mode", "auto"),
             "group": source.get("group", "Mains"), "created_at": int(time.time()), "parent": source["id"],
             "boot_verified": False, "game_foreground_verified": False,
-            "runtime_verified": False,
+            "runtime_verified": False, "profile": dict(LEAN_PROFILE),
         }
         _write_record(record)
         return record
     except BaseException:
         shutil.rmtree(folder, ignore_errors=True)
         raise
+
+
+def _port_listening(port: int) -> bool:
+    """True when something already accepts/binds loopback TCP on ``port``."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.bind(("127.0.0.1", int(port)))
+    except OSError:
+        return True
+    return False
+
+
+def _assigned_ports(exclude_id: str | None = None) -> set[int]:
+    ports: set[int] = set()
+    for existing in list_instances():
+        if exclude_id and str(existing.get("id")) == str(exclude_id):
+            continue
+        for key in ("adb_port", "vnc_port", "qmp_port"):
+            value = existing.get(key)
+            if value is not None:
+                try:
+                    ports.add(int(value))
+                except (TypeError, ValueError):
+                    pass
+    return ports
+
+
+def _allocate_free_port(start: int, *, reserved: set[int] | None = None,
+                        exclude_id: str | None = None) -> int:
+    taken = _assigned_ports(exclude_id) | set(reserved or ())
+    for port in range(max(1024, int(start)), 65536):
+        if port not in taken and not _port_listening(port):
+            return port
+    raise RuntimeError("No free local port is available for this nest.")
+
+
+def allocate_managed_adb_port(requested: int | None = None, *,
+                              exclude_id: str | None = None,
+                              reserved: set[int] | None = None) -> int:
+    """Allocate a managed ADB port at/above 16555.
+
+    Requests inside the external-emulator range (LDPlayer 5555-5643 and
+    friends) are remapped instead of colliding; assigned and already
+    listening ports are skipped.
+    """
+    if requested is not None:
+        _validate_port(int(requested), "ADB")
+    start = max(MANAGED_ADB_PORT_START, int(requested or MANAGED_ADB_PORT_START))
+    return _allocate_free_port(start, reserved=reserved, exclude_id=exclude_id)
 
 
 def _validate_port(port: int, label: str, minimum: int = 1024) -> None:
@@ -224,7 +307,10 @@ def _find(instance_id: str) -> dict:
         data = json.loads(meta.read_text(encoding="utf-8"))
         if data.get("id") == instance_id:
             pidfile = meta.parent / "qemu.pid"
-            pid = int(pidfile.read_text()) if pidfile.exists() else None
+            try:
+                pid = int(pidfile.read_text().strip()) if pidfile.exists() else None
+            except (OSError, ValueError):
+                pid = None  # corrupt pidfile: not running, stop() cleans it
             running = False
             if pid:
                 try:
@@ -237,13 +323,35 @@ def _find(instance_id: str) -> dict:
     raise KeyError("Unknown Ant Legion instance")
 
 
+def missing_disk_count() -> int:
+    """Records whose overlay disk is gone: not nests, never counted."""
+    count = 0
+    for meta in (runtime_root() / "instances").glob("*/instance.json"):
+        try:
+            item = json.loads(meta.read_text(encoding="utf-8"))
+            if not Path(str(item.get("disk") or "")).is_file():
+                count += 1
+        except (OSError, ValueError, TypeError):
+            count += 1
+    return count
+
+
 def list_instances() -> list[dict]:
     result = []
     for meta in (runtime_root() / "instances").glob("*/instance.json"):
         try:
             item = json.loads(meta.read_text(encoding="utf-8"))
+            # Count truth is disk-derived: a record without its overlay
+            # QCOW2 on disk is not a nest and must not inflate any total.
+            if not Path(str(item.get("disk") or "")).is_file():
+                continue
+            item["disk_exists"] = True
+            item.setdefault("profile", dict(LEAN_PROFILE))
             pidfile = meta.parent / "qemu.pid"
-            pid = int(pidfile.read_text()) if pidfile.exists() else None
+            try:
+                pid = int(pidfile.read_text().strip()) if pidfile.exists() else None
+            except (OSError, ValueError):
+                pid = None  # corrupt pidfile: not running, stop() cleans it
             running = False
             if pid:
                 try:
@@ -254,11 +362,24 @@ def list_instances() -> list[dict]:
             item.update(running=running, pid=pid if running else None)
             item.setdefault("group", "Mains")
             item.setdefault("eco_mode", False)
-            item.setdefault("eco_fps", 30)
+            item.setdefault("eco_fps", 15)
             item.setdefault("mute_android_system", True)
             snapshots = meta.parent / ".snapshots"
             item["snapshot_count"] = sum(1 for p in snapshots.glob("*.qcow2")) if snapshots.is_dir() else 0
-            item["state_label"] = ("Ant Legion Active" if item.get("game_foreground_verified") else "Booting") if running else "Stopped"
+            # list_instances() does no live ADB check, so it must not claim
+            # boot/game state from stale persisted flags. status() refines
+            # this label after live verification.
+            item["state_label"] = "Running — not verified" if running else "Stopped"
+            item["can_launch"] = True
+            item["launch_reason"] = (
+                "Already running — Open brings Ant Legion forward."
+                if running else "Ready to start this managed nest."
+            )
+            item["can_delete"] = not running
+            item["delete_reason"] = (
+                "Stop this nest before deleting it." if running
+                else "Stopped managed nest can be deleted."
+            )
             item.update(_process_metrics(pid, item.get("started_at")) if running and pid else {"ram_mb": None, "cpu_percent": None})
             result.append(item)
         except (OSError, ValueError, KeyError, TypeError):
@@ -279,8 +400,8 @@ def _display_mode(instance: dict) -> str:
     return mode
 
 
-def launch_args(instance: dict) -> list[str]:
-    accel, _accelerated = host_accelerator()
+def launch_args(instance: dict, accel_override: str | None = None) -> list[str]:
+    accel = accel_override or host_accelerator()[0]
     qemu = qemu_binary()
     if shutil.which(qemu) is None and not Path(qemu).is_file():
         raise FileNotFoundError("qemu-system-x86_64 not found")
@@ -331,13 +452,17 @@ def _adb(serial: str, *args: str, timeout: int = 8):
     )
 
 
-def wait_for_boot(instance_id: str, timeout: int | None = None, interval: float = 2.0) -> dict:
+def wait_for_boot(instance_id: str, timeout: int | None = None, interval: float = 2.0, proc=None) -> dict:
     item = _find(instance_id)
     serial = _adb_serial(item)
     timeout = timeout if timeout is not None else int(os.environ.get("MONKEY_EMULATOR_BOOT_TIMEOUT", "240"))
     deadline = time.monotonic() + max(1, min(int(timeout), 900))
     last_reason = "adb_connect_pending"
     while time.monotonic() < deadline:
+        if proc is not None and proc.poll() is not None:
+            return {"id": instance_id, "serial": serial, "boot_verified": False,
+                    "reason": "qemu_exited_early", "qemu_exited_early": True,
+                    "exit_code": proc.returncode}
         try:
             _run_hidden([adb_binary(), "connect", serial], capture_output=True, text=True, timeout=8, check=False)
             state = _adb(serial, "get-state")
@@ -414,7 +539,7 @@ def _apply_instance_android_settings(item: dict) -> None:
     if not item.get("running") or not item.get("boot_verified"):
         return
     serial = _adb_serial(item)
-    fps = int(item.get("eco_fps", 30)) if item.get("eco_mode") else 60
+    fps = min(TARGET_FPS, int(item.get("eco_fps", 15))) if item.get("eco_mode") else TARGET_FPS
     for setting in ("peak_refresh_rate", "min_refresh_rate"):
         _adb(serial, "shell", "settings", "put", "system", setting, str(fps), timeout=8)
     volume_settings = ("volume_music", "volume_system", "volume_ring", "volume_notification", "volume_alarm")
@@ -529,17 +654,67 @@ def _adb_serial(item: dict) -> str:
     return f"127.0.0.1:{int(item['adb_port'])}"
 
 
+def _qemu_log_tail(item: dict, limit: int = 400) -> str:
+    try:
+        text = Path(item["disk"]).with_suffix(".qemu.log").read_bytes()[-4096:]
+        tail = text.decode("utf-8", errors="replace").strip().splitlines()
+    except OSError:
+        return ""
+    joined = " ".join(line.strip() for line in tail[-3:] if line.strip())
+    # Never leak host paths into API/UI errors.
+    joined = re.sub(r"[A-Za-z]:\\[^\s'\"]+", "<path>", joined)
+    joined = re.sub(r"/(?:[\w.+-]+/)+[\w.+-]*", "<path>", joined)
+    return joined[:limit]
+
+
 def start(instance_id: str, boot_timeout: int | None = None, launch_game: bool = True) -> dict:
     item = _find(instance_id)
     if not Path(item["disk"]).is_file():
         raise FileNotFoundError("Instance overlay is missing")
     pidfile = Path(item["disk"]).parent / "qemu.pid"
+    already_running = False
     if pidfile.exists():
         try:
-            os.kill(int(pidfile.read_text()), 0)
-            raise RuntimeError("Instance already running")
-        except ProcessLookupError:
+            pid = int(pidfile.read_text().strip())
+            os.kill(pid, 0)
+            already_running = True
+        except (ProcessLookupError, ValueError, OSError):
             pidfile.unlink(missing_ok=True)
+    if already_running:
+        # Idempotent Open/Start: reuse the live guest, verify boot, and
+        # (re)launch Ant Legion instead of failing "already running".
+        boot = wait_for_boot(instance_id, timeout=boot_timeout)
+        result = {"id": instance_id, "pid": item.get("pid"),
+                  "accelerator": host_accelerator()[0],
+                  "already_running": True, "running": True, **boot}
+        if not boot["boot_verified"]:
+            result.update(runtime_verified=False, instance_controls_enabled=False,
+                          message="This nest is already running, but Android boot "
+                                  "is not verified yet. Give it a moment, then Open again.")
+            return result
+        _apply_instance_android_settings(_find(instance_id))
+        if launch_game:
+            result["game"] = launch_ant_legion(instance_id)
+        else:
+            result["game"] = {"launched": False, "verified": False, "reason": "launch_skipped"}
+        current = _find(instance_id)
+        result.update(runtime_verified=bool(current.get("runtime_verified")),
+                      instance_controls_enabled=bool(current.get("runtime_verified")),
+                      message="Already running — Ant Legion opened in the live nest.")
+        return result
+    # Migrate legacy managed ports out of the LDPlayer range / off any
+    # listening or fleet-assigned port before QEMU tries to bind.
+    try:
+        current_port = int(item.get("adb_port") or 0)
+    except (TypeError, ValueError):
+        current_port = 0
+    if (current_port < MANAGED_ADB_PORT_START or _port_listening(current_port)
+            or current_port in _assigned_ports(exclude_id=instance_id)):
+        item["adb_port"] = allocate_managed_adb_port(exclude_id=instance_id)
+        if item.get("network_namespace") and item.get("network_ip"):
+            item["adb_endpoint"] = f"{item['network_ip']}:{item['adb_port']}"
+        elif item.get("adb_endpoint"):
+            item["adb_endpoint"] = None
     # QMP is bound to loopback by default, or to the private veth address
     # when this guest is explicitly tied to an isolated WireGuard namespace.
     if item.get("network_namespace"):
@@ -551,40 +726,99 @@ def start(instance_id: str, boot_timeout: int | None = None, launch_game: bool =
     item["suspended_by_governor"] = False
     _write_record(item)
     log_path = Path(item["disk"]).with_suffix(".qemu.log")
-    try:
-        with log_path.open("ab") as log:
-            proc = _popen_hidden(launch_args(item), stdin=subprocess.DEVNULL, stdout=log,
-                                    stderr=subprocess.STDOUT, start_new_session=(os.name != "nt"))
-    except BaseException:
-        item["qmp_port"] = None
+    # `-accel help` only proves WHPX was compiled in, not that the WHPX
+    # Windows feature/hypervisor is enabled (enabling it can also break
+    # LDPlayer's own VT). If QEMU exits immediately on the preferred
+    # accelerator, retry once on TCG software emulation instead of
+    # declaring MultiPlayer broken.
+    preferred_accel = host_accelerator()[0]
+    attempts = [preferred_accel] if preferred_accel == "tcg" else [preferred_accel, "tcg"]
+    proc = None
+    boot = {}
+    accel_used = preferred_accel
+    for attempt_index, accel in enumerate(attempts):
+        accel_used = accel
+        args = launch_args(item, accel_override=accel)
+        visible = any(
+            args[i] == "-display" and i + 1 < len(args) and args[i + 1] in ("sdl", "gtk")
+            for i in range(len(args))
+        )
+        popen = _popen_visible if visible else _popen_hidden
+        try:
+            with log_path.open("ab") as log:
+                proc = popen(args, stdin=subprocess.DEVNULL, stdout=log,
+                             stderr=subprocess.STDOUT, start_new_session=(os.name != "nt"))
+        except BaseException:
+            item["qmp_port"] = None
+            _write_record(item)
+            raise
+        pidfile.write_text(str(proc.pid), encoding="ascii")
+        item.update(running=True, pid=proc.pid, boot_verified=False,
+                    game_foreground_verified=False, runtime_verified=False,
+                    started_at=int(time.time()), boot_reason="waiting")
         _write_record(item)
-        raise
-    pidfile.write_text(str(proc.pid), encoding="ascii")
-    item.update(running=True, pid=proc.pid, boot_verified=False,
-                game_foreground_verified=False, runtime_verified=False,
-                started_at=int(time.time()), boot_reason="waiting")
-    _write_record(item)
-    boot = wait_for_boot(instance_id, timeout=boot_timeout)
-    result = {"id": instance_id, "pid": proc.pid, "accelerator": host_accelerator()[0], **boot}
+        boot = wait_for_boot(instance_id, timeout=boot_timeout, proc=proc)
+        if not boot.get("qemu_exited_early") or attempt_index == len(attempts) - 1:
+            break
+        pidfile.unlink(missing_ok=True)
+    result = {"id": instance_id, "pid": proc.pid, "accelerator": accel_used,
+              "accelerator_fallback": accel_used != preferred_accel,
+              "already_running": False, "adb_port": int(item["adb_port"]), **boot}
+    if boot.get("qemu_exited_early"):
+        pidfile.unlink(missing_ok=True)
+        current = _find(instance_id)
+        current.update(running=False, pid=None, boot_verified=False,
+                       game_foreground_verified=False, runtime_verified=False,
+                       boot_reason="qemu_exited_early",
+                       qmp_port=(current.get("qmp_port") if current.get("network_namespace") else None))
+        _write_record(current)
+        detail = _qemu_log_tail(current)
+        result.update(
+            running=False, runtime_verified=False, instance_controls_enabled=False,
+            message=("QEMU exited immediately (code "
+                     f"{boot.get('exit_code')}) before Android could boot."
+                     + (f" {detail}" if detail else "")),
+            next_step="Check the nest's port/display settings, then try Start again. "
+                      "If it repeats, run Auto-Setup to repair QEMU.",
+        )
+        return result
     if not boot["boot_verified"]:
-        return {**result, "runtime_verified": False, "instance_controls_enabled": False}
+        return {**result, "running": True, "runtime_verified": False, "instance_controls_enabled": False}
     _apply_instance_android_settings(_find(instance_id))
     if launch_game:
         result["game"] = launch_ant_legion(instance_id)
     else:
         result["game"] = {"launched": False, "verified": False, "reason": "launch_skipped"}
     current = _find(instance_id)
-    result.update(runtime_verified=bool(current.get("runtime_verified")),
+    result.update(running=True, runtime_verified=bool(current.get("runtime_verified")),
                   instance_controls_enabled=bool(current.get("runtime_verified")))
     return result
 
+
+def delete(instance_id: str) -> dict:
+    """Delete a stopped managed nest (disk + record). Refuses while running."""
+    item = _find(instance_id)
+    if item.get("running"):
+        raise RuntimeError("Stop this nest before deleting it.")
+    folder = Path(item["disk"]).parent.resolve()
+    root = (runtime_root() / "instances").resolve()
+    if folder.parent != root or folder.name != str(item.get("id")):
+        raise RuntimeError("Refusing to delete a nest outside the managed instances folder.")
+    shutil.rmtree(folder)
+    return {"id": instance_id, "name": item.get("name"), "deleted": True,
+            "message": f"Deleted managed nest {item.get('name') or instance_id}."}
 
 def stop(instance_id: str) -> dict:
     item = _find(instance_id)
     pidfile = Path(item["disk"]).parent / "qemu.pid"
     if not pidfile.exists():
-        return {"id": instance_id, "stopped": True}
-    pid = int(pidfile.read_text())
+        return {"id": instance_id, "stopped": True, "already_stopped": True}
+    try:
+        pid = int(pidfile.read_text().strip())
+    except (OSError, ValueError):
+        pidfile.unlink(missing_ok=True)
+        return {"id": instance_id, "stopped": True, "already_stopped": True,
+                "reason": "stale_pidfile_removed"}
     try:
         os.kill(pid, 15)
         for _ in range(50):
@@ -959,61 +1193,33 @@ def _install_multiple(serial: str, apk_paths: list[str], obb_paths: list[str] | 
 
 
 def extract_local_apk(serial: str | None = None) -> dict:
-    targets = list_local_adb_targets()
-    if serial:
-        targets = [target for target in targets if target["serial"] == str(serial).strip()]
-        if not targets:
-            raise ValueError("The selected local ADB target is not connected in the device state.")
-    candidates = []
-    for target in targets:
-        version = package_version(target["serial"])
-        if version and version.get("apk_paths"):
-            candidates.append({**target, **version})
-    if not candidates:
-        raise FileNotFoundError(f"No connected ADB target has {PACKAGE} installed.")
-    source = max(candidates, key=lambda item: int(item["version_code"]))
-    version_name = str(source.get("version_name") or "unknown")
-    safe_name = re.sub(r"[^A-Za-z0-9._-]+", "-", version_name)[:48].strip("-") or "unknown"
-    destination = game_cache_root() / f"{int(source['version_code'])}-{safe_name}"
-    destination.mkdir(parents=True, exist_ok=True)
-    pulled = []
-    try:
-        for index, remote_path in enumerate(source["apk_paths"]):
-            remote = str(remote_path).strip()
-            if not remote.startswith("/") or ".." in PurePosixPath(remote).parts:
-                raise RuntimeError("ADB returned an unsafe package path.")
-            basename = re.sub(r"[^A-Za-z0-9._-]+", "_", PurePosixPath(remote).name) or f"split-{index}.apk"
-            if not basename.lower().endswith(".apk"):
-                basename += ".apk"
-            local = destination / (f"{index:02d}-" + basename)
-            result = _host_adb("-s", source["serial"], "pull", remote, str(local), timeout=300)
-            if result.returncode or not local.is_file() or local.stat().st_size <= 0:
-                raise RuntimeError("Could not pull Ant Legion package file " + remote + ": " + (result.stderr or result.stdout or "")[-250:])
-            pulled.append(local)
-    except BaseException:
-        for path in pulled:
-            path.unlink(missing_ok=True)
-        raise
-    metadata = {
-        "package": PACKAGE,
-        "version_code": int(source["version_code"]),
-        "version_name": source.get("version_name"),
-        "source_serial": source["serial"],
-        "source_provider": source.get("provider"),
-        "extracted_at": int(time.time()),
-        "apk_paths": [str(path.resolve()) for path in pulled],
-        "obb_paths": [],
-        "files": [{"path": str(path.resolve()), "name": path.name,
-                   "size": path.stat().st_size, "sha256": _sha256_file(path)} for path in pulled],
+    """Disabled: official-store-only policy (no local APK pull/transfer)."""
+    raise RuntimeError(OFFICIAL_ONLY_MESSAGE)
+
+
+def official_store_status(serial: str) -> dict:
+    """Honest official-store state for one booted guest; never installs."""
+    play = _adb(serial, "shell", "pm", "path", "com.android.vending")
+    play_installed = play.returncode == 0 and "package:" in (play.stdout or "")
+    game_installed = _package_installed(serial)
+    if game_installed:
+        next_step = "Ant Legion is installed; Auto-Setup will launch and verify it."
+    elif play_installed:
+        next_step = ("Open MonkeyEmu-01, sign in to Google Play yourself, "
+                     "install Ant Legion from the official store listing, "
+                     "then run Auto-Setup again to verify it.")
+    else:
+        next_step = ("This Android guest image has no Google Play Store, so "
+                     "Ant Legion cannot be installed the official way yet. "
+                     "Use an official-store-capable Android image; MonkeyBot "
+                     "will not sideload or transfer an APK instead.")
+    return {
+        "package": PACKAGE, "store_url": OFFICIAL_STORE_URL,
+        "play_store_installed": play_installed,
+        "ant_legion_installed": game_installed,
+        "manual_sign_in_required": not game_installed,
+        "official_store_only": True, "next_step": next_step,
     }
-    _write_json_atomic(destination / "manifest.json", metadata)
-    settings = game_update_settings()
-    settings["last_extracted_source_serial"] = source["serial"]
-    settings["last_extracted_version_code"] = metadata["version_code"]
-    settings["last_extracted_version_name"] = metadata["version_name"]
-    settings["last_extracted_path"] = str(destination.resolve())
-    _write_json_atomic(game_update_settings_path(), settings)
-    return metadata
 
 
 def _base_game_metadata() -> dict:
@@ -1169,7 +1375,7 @@ def check_game_update(source_serial: str | None = None) -> dict:
         "message": (
             f"Ant Legion {candidate.get('version_name') or 'version'} (code {candidate_code}) is newer than the newest installed target."
             if update_available else
-            "No newer verified Ant Legion package was found. Configure a connected local ADB source or a pinned HTTPS update manifest."
+            "No newer Ant Legion version was detected. Updates install only from the official Google Play Store inside each guest."
         ),
     }
 
@@ -1449,22 +1655,12 @@ def sync_game_update(*, auto_update_enabled=None, source_serial=None, update_url
         # The latest check report was persisted above; do not write it twice.
         return {"success": True, **report, "applied": False,
                 "vision_update_required": bool(vision_update_required)}
-    if candidate.get("source") == "remote":
-        package = _download_remote_update(_remote_update_metadata(settings))
-    else:
-        package = extract_local_apk(candidate.get("serial"))
-    applied = apply_game_update(package)
-    settings = game_update_settings()
-    settings["last_updated_at"] = int(time.time())
-    settings["last_update_result"] = {
-        "version_code": applied.get("version_code"),
-        "version_name": applied.get("version_name"),
-        "shared_base_updated": applied.get("shared_base_updated"),
-    }
-    _write_json_atomic(game_update_settings_path(), settings)
-    return {"success": True, **report, "applied": True, "update": applied,
+    # Official-store-only: report the update, never pull/download/install it.
+    return {"success": True, **report, "applied": False,
+            "official_store_only": True,
+            "message": OFFICIAL_ONLY_MESSAGE + " Update Ant Legion inside "
+                       "each guest from Google Play, then re-check.",
             "vision_update_required": bool(vision_update_required)}
-
 
 def apply_game_update(package: dict) -> dict:
     """Apply exactly one transactional Ant Legion update at a time in this host process."""
@@ -1624,8 +1820,8 @@ def update_instance_settings(instance_id: str, *, eco_mode=None, eco_fps=None,
         item["eco_mode"] = eco_mode
     if eco_fps is not None:
         fps = int(eco_fps)
-        if not 10 <= fps <= 50:
-            raise ValueError("Eco FPS must be between 10 and 50.")
+        if not 10 <= fps <= TARGET_FPS:
+            raise ValueError(f"Eco FPS must be between 10 and {TARGET_FPS}.")
         item["eco_fps"] = fps
     if mute_android_system is not None:
         if type(mute_android_system) is not bool:
@@ -1649,7 +1845,7 @@ def update_instance_settings(instance_id: str, *, eco_mode=None, eco_fps=None,
     if applied:
         _apply_instance_android_settings(item)
     return {"success": True, "id": instance_id, "settings": {
-        "eco_mode": bool(item.get("eco_mode")), "eco_fps": int(item.get("eco_fps", 30)),
+        "eco_mode": bool(item.get("eco_mode")), "eco_fps": int(item.get("eco_fps", 15)),
         "mute_android_system": bool(item.get("mute_android_system", True)),
         "remember_window": bool(item.get("remember_window", True)),
         "window_geometry": item.get("window_geometry"), "display_mode": item.get("display_mode", "auto")
@@ -1716,8 +1912,13 @@ def instance_manager_status() -> dict:
     settings = multiplayer_settings()
     rows = status().get("instances") or []
     return {"groups": settings["groups"], "instances": rows, "settings": settings,
-            "counts": {"total": len(rows), "running": sum(bool(x.get("running")) for x in rows),
-                       "active": sum(x.get("state_label") == "Ant Legion Active" for x in rows)}}
+            "counts": {"total": len(rows),
+                       "running": sum(bool(x.get("running")) for x in rows),
+                       "stopped": sum(not x.get("running") for x in rows),
+                       "boot_verified": sum(bool(x.get("running") and x.get("boot_verified")) for x in rows),
+                       "active": sum(bool(x.get("running") and x.get("runtime_verified")
+                                          and x.get("game_foreground_verified")) for x in rows),
+                       "missing_disk": missing_disk_count()}}
 
 def status() -> dict:
     qemu = shutil.which(qemu_binary()) or (qemu_binary() if Path(qemu_binary()).is_file() else None)
@@ -1736,7 +1937,11 @@ def status() -> dict:
             # offer Launch again; boot/foreground remain live-only signals.
             item.update(boot_verified=False,
                         ant_legion_installed=bool(item.get("ant_legion_installed")),
-                        game_foreground_verified=False, runtime_verified=False)
+                        game_foreground_verified=False, runtime_verified=False,
+                        state_label="Stopped", can_launch=True,
+                        launch_reason="Ready to start this managed nest.",
+                        can_delete=True,
+                        delete_reason="Stopped managed nest can be deleted.")
         else:
             serial = _adb_serial(item)
             try:
@@ -1750,9 +1955,21 @@ def status() -> dict:
                             runtime_verified=bool(foreground and boot_ok and ant_legion_installed))
                 if not boot_ok:
                     item["runtime_verified"] = False
+                item["state_label"] = (
+                    "Ant Legion Active" if item.get("runtime_verified")
+                    else "Android Ready — game not verified" if boot_ok
+                    else "Running — boot not verified"
+                )
+                item.update(can_launch=True, can_delete=False,
+                            launch_reason="Already running — Open brings Ant Legion forward.",
+                            delete_reason="Stop this nest before deleting it.")
             except (OSError, subprocess.TimeoutExpired):
                 item.update(boot_verified=False, ant_legion_installed=False,
-                            game_foreground_verified=False, runtime_verified=False)
+                            game_foreground_verified=False, runtime_verified=False,
+                            state_label="Running — boot not verified",
+                            can_launch=True, can_delete=False,
+                            launch_reason="Already running — Open brings Ant Legion forward.",
+                            delete_reason="Stop this nest before deleting it.")
         instances.append(item)
     runtime_verified = any(x.get("running") and x.get("boot_verified") and x.get("ant_legion_installed") and x.get("game_foreground_verified") and x.get("runtime_verified") for x in instances)
     ant_legion_installed = any(x.get("ant_legion_installed") for x in instances)
@@ -1760,9 +1977,14 @@ def status() -> dict:
     return {
         "product": "Monkey Emulator / Ant Legion", "package": PACKAGE,
         "resolution": [WIDTH, HEIGHT], "density_dpi": DPI, "memory_mb": MEMORY_MB,
-        "vcpus": VCPUS, "qemu": qemu, "qemu_img": qimg, "adb": adb,
+        "vcpus": VCPUS, "target_fps": TARGET_FPS, "profile": dict(LEAN_PROFILE),
+        "counts": {"total": len(instances),
+                   "running": sum(bool(x.get("running")) for x in instances),
+                   "stopped": sum(not x.get("running") for x in instances),
+                   "missing_disk": missing_disk_count()}, "qemu": qemu, "qemu_img": qimg, "adb": adb,
         "base_image_verified": base_ok, "base_image": str(base) if base else None,
         "base_image_error": reason, "accelerator": host_accelerator()[0],
+        "accelerator_hardware": host_accelerator()[1],
         "display_modes": ["gtk", "sdl", "vnc", "none"], "instances": instances,
         "guest_boot_verified": any(x.get("running") and x.get("boot_verified") for x in instances),
         "ant_legion_installed": ant_legion_installed,

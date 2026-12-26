@@ -29,6 +29,8 @@ except ImportError:  # Vision endpoints degrade gracefully; FastAPI still boots.
 from .database import connect, database_path
 from .emulator_scanner import find_adb_for_console, resolve_ldplayer_adb_serial
 from .process_utils import run_hidden
+from .failure_dataset import FailureDataset, xray_polling_policy
+from .teach_consumer import TeachAnchorConsumer
 from .vision_detectors import detect_visual_cues
 from .world_navigator import pan_world_map, spiral_search_world_map, scroll_menu_until_target, reverse_pan_path
 
@@ -70,12 +72,45 @@ NODE_ANCHORS: dict[str, tuple[str, ...]] = {
     "unknown_popup": ("reconnect", "connection lost", "network error", "tap to continue", "try again"),
 }
 NODE_NAMES = tuple(NODE_ANCHORS)
+# Seeded screen graph (tech audit P5): known menu topology as PLANNING
+# hints only.  Seeded edges carry traversal_count=0, no coordinates
+# (layout/level-agnostic: the tap label is relocated by live OCR), and
+# verified=False.  shortest_path() already refuses traversal_count=0
+# edges, so a seeded edge can never drive a tap until record_transition
+# observes the destination scene after a real traversal -- learned edges
+# are verified transitions only.  Teach anchors stay advisory (#206).
+SEEDED_EDGES: tuple[tuple[str, str, str], ...] = (
+    ("nest_hud", "alliance_hub", "Alliance"),
+    ("nest_hud", "daily_quest", "Quests"),
+    ("nest_hud", "world_map", "World Map"),
+    ("nest_hud", "event_center", "Event Center"),
+    ("nest_hud", "arena_hub", "Arena"),
+    ("nest_hud", "hatchery", "Hatchery"),
+    ("nest_hud", "building_hub", "Building"),
+    ("nest_hud", "research_lab", "Research Lab"),
+    ("nest_hud", "gift_center", "Gift Center"),
+    ("nest_hud", "snail", "Snail"),
+    ("nest_hud", "beast_den", "Beast Den"),
+    ("alliance_hub", "alliance_shop", "Alliance Shop"),
+    ("alliance_hub", "nest_hud", "Back"),
+    ("daily_quest", "nest_hud", "Back"),
+    ("world_map", "nest_hud", "Home"),
+    ("event_center", "nest_hud", "Back"),
+    ("arena_hub", "nest_hud", "Back"),
+    ("hatchery", "nest_hud", "Back"),
+    ("building_hub", "nest_hud", "Back"),
+    ("research_lab", "nest_hud", "Back"),
+    ("gift_center", "nest_hud", "Back"),
+    ("snail", "nest_hud", "Back"),
+    ("beast_den", "nest_hud", "Back"),
+    ("alliance_shop", "alliance_hub", "Back"),
+)
 SAFE_BACK_LABELS = {"close x", "close", "back", "x", "android back", "keycode back"}
 NAVIGATION_EDGE_LABELS = {
     "more", "building", "construction", "queue", "world map", "map",
     "research lab", "event center", "quests", "quest", "alliance", "arena",
     "hatchery", "bag", "mail", "profile", "buffs", "buff",
-    "gift center", "specialized ant", "vip", "vip points", "snail",
+    "gift center", "specialized ant", "vip", "vip points", "snail", "alliance shop",
     "beast den", "odyssey", "evolution cave", "mechanical workshop",
     "insect farm", "mantis cave", "merchant", "bazaar", "dark cavern",
     "healing pool", "scout post", "pheromone", "daily quest", "event",
@@ -133,8 +168,61 @@ def hamming_distance(left: str, right: str) -> int:
         return 65
 
 
+_OCR_CACHE: dict[bytes, tuple[list[dict[str, Any]], str, str]] = {}
+_OCR_CACHE_LOCK = RLock()
+_OCR_CACHE_MAX = 256
+
+
 def _ocr_scan(image: Image.Image) -> tuple[list[dict[str, Any]], str, str]:
-    """Return OCR boxes in pixels and the joined text; missing Tesseract is harmless."""
+    """RapidOCR (3.x adapter, legacy fallback) first, second-pass retry on
+    empty, then Tesseract --psm 11 if its executable is present.
+
+    Exact-pixel cache: universal-button crops repeat verbatim across
+    polling frames of a static screen, and OCR of identical pixels is
+    deterministic.  Keyed on size+mode+pixel bytes, so a changed crop
+    can never reuse stale text (spend/cost gates see fresh OCR).
+    """
+    cache_key = None
+    try:
+        cache_key = hashlib.blake2b(
+            f"{image.width}x{image.height}:{image.mode}:".encode()
+            + image.tobytes(), digest_size=16,
+        ).digest()
+        with _OCR_CACHE_LOCK:
+            hit = _OCR_CACHE.get(cache_key)
+        if hit is not None:
+            regions, text, status = hit
+            return [dict(item) for item in regions], text, status
+    except Exception:
+        cache_key = None
+    regions, text, status = _ocr_scan_uncached(image)
+    if cache_key is not None and status in {"rapidocr_ready", "ready"}:
+        with _OCR_CACHE_LOCK:
+            if len(_OCR_CACHE) >= _OCR_CACHE_MAX:
+                _OCR_CACHE.pop(next(iter(_OCR_CACHE)), None)
+            _OCR_CACHE[cache_key] = ([dict(item) for item in regions], text, status)
+    return regions, text, status
+
+
+def _ocr_scan_uncached(image: Image.Image) -> tuple[list[dict[str, Any]], str, str]:
+    try:
+        from .ocr_second_pass import rapidocr_words_compat, second_pass_rapidocr
+        rapid = rapidocr_words_compat(image)
+        if not rapid:
+            # Empty RapidOCR must not suppress Tesseract: ROI upscale+
+            # contrast retry first, then fall through to --psm 11 below.
+            rapid = second_pass_rapidocr(image) or None
+        if rapid:
+            regions = [{
+                "label": word["text"], "left": word["left"], "top": word["top"],
+                "width": word["width"], "height": word["height"],
+                "confidence": word["confidence"],
+                "normalized_x": (word["left"] + word["width"] / 2) / max(1, image.width),
+                "normalized_y": (word["top"] + word["height"] / 2) / max(1, image.height),
+            } for word in rapid]
+            return regions, " ".join(word["text"] for word in rapid), "rapidocr_ready"
+    except Exception:
+        pass
     try:
         import pytesseract
         from pytesseract import Output
@@ -260,10 +348,30 @@ class UIBrain:
                         )]
             except sqlite3.Error:
                 pass
+        self._merge_seeded_edges()
         if not self.graph_path.exists():
             self._persist()
 
-    def _persist(self) -> None:
+    def _merge_seeded_edges(self) -> None:
+        """Add missing seeded planning edges; never overwrite learned ones."""
+        known = {
+            (item.get("from_node"), item.get("to_node"),
+             str(item.get("tap_label", "")).casefold())
+            for item in self._edges if isinstance(item, dict)
+        }
+        for from_node, to_node, label in SEEDED_EDGES:
+            if (from_node, to_node, label.casefold()) in known:
+                continue
+            self._edges.append({
+                "from_node": from_node, "to_node": to_node,
+                "tap_label": label, "normalized_x": None,
+                "normalized_y": None, "traversal_count": 0,
+                "successes": 0, "failures": 0, "confidence": 0,
+                "seeded": True, "verified": False,
+            })
+
+    def _persist(self, changed_nodes: set[str] | None = None,
+                 edges_changed: bool = True) -> None:
         # Vision 4.0 updates tap_reliability independently from the UI Brain's
         # node/edge writer. Preserve the latest file-backed history so a later
         # screen graph save cannot erase Template/OCR/Landmark success rates.
@@ -271,18 +379,35 @@ class UIBrain:
         disk_v4_schema = 0
         disk_landmark_schema = None
         disk_resolution_policy = None
+        # Re-reading+parsing the whole graph on every persist was the
+        # dominant seeding cost once landmarks accumulate (multi-MB
+        # file).  Cache the preserved fields keyed by (mtime,size);
+        # an external writer (Vision 4.0) changes the stamp and is
+        # re-read, so preservation semantics are unchanged.
+        stamp = None
         try:
-            if self.graph_path.exists():
-                latest = json.loads(self.graph_path.read_text(encoding="utf-8"))
-                if isinstance(latest, dict):
-                    value = latest.get("tap_reliability") or {}
-                    if isinstance(value, dict):
-                        disk_reliability = value
-                    disk_v4_schema = int(latest.get("vision_intelligence_v4_schema") or 0)
-                    disk_landmark_schema = latest.get("landmark_schema")
-                    disk_resolution_policy = latest.get("cross_fleet_resolution_policy")
-        except (OSError, ValueError, TypeError):
-            pass
+            stat = self.graph_path.stat()
+            stamp = (stat.st_mtime_ns, stat.st_size)
+        except OSError:
+            stamp = None
+        cached_meta = getattr(self, "_persist_meta_cache", None)
+        if stamp is not None and cached_meta is not None and cached_meta[0] == stamp:
+            (disk_reliability, disk_v4_schema,
+             disk_landmark_schema, disk_resolution_policy) = cached_meta[1]
+            disk_reliability = dict(disk_reliability)
+        else:
+            try:
+                if stamp is not None:
+                    latest = json.loads(self.graph_path.read_text(encoding="utf-8"))
+                    if isinstance(latest, dict):
+                        value = latest.get("tap_reliability") or {}
+                        if isinstance(value, dict):
+                            disk_reliability = value
+                        disk_v4_schema = int(latest.get("vision_intelligence_v4_schema") or 0)
+                        disk_landmark_schema = latest.get("landmark_schema")
+                        disk_resolution_policy = latest.get("cross_fleet_resolution_policy")
+            except (OSError, ValueError, TypeError):
+                pass
         self._tap_reliability = disk_reliability
         self._vision_intelligence_v4_schema = max(
             self._vision_intelligence_v4_schema, disk_v4_schema,
@@ -298,7 +423,9 @@ class UIBrain:
             payload["landmark_schema"] = disk_landmark_schema
         if disk_resolution_policy is not None:
             payload["cross_fleet_resolution_policy"] = disk_resolution_policy
-        data = json.dumps(payload, ensure_ascii=False, indent=2)
+        # Compact: landmark histograms/geometry make indent=2 multiply
+        # file size (and every parse/write) several-fold; readers use json.
+        data = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
         self.graph_path.parent.mkdir(parents=True, exist_ok=True)
         if self.graph_path.is_symlink():
             raise RuntimeError("UI graph path cannot be a symlink.")
@@ -309,6 +436,16 @@ class UIBrain:
                 stream.flush()
                 os.fsync(stream.fileno())
             os.replace(temporary, self.graph_path)
+            try:
+                stat = self.graph_path.stat()
+                self._persist_meta_cache = (
+                    (stat.st_mtime_ns, stat.st_size),
+                    (dict(self._tap_reliability),
+                     self._vision_intelligence_v4_schema,
+                     disk_landmark_schema, disk_resolution_policy),
+                )
+            except OSError:
+                self._persist_meta_cache = None
         finally:
             try:
                 if os.path.exists(temporary):
@@ -316,12 +453,27 @@ class UIBrain:
             except OSError:
                 pass
         with connect(self.db_path) as db:
-            for node_id, node in self._nodes.items():
+            # Dirty-node writes: a landmark batch touches one node; do
+            # not re-serialize every node (and rebuild every edge) for
+            # it.  Fall back to a full write if the DB is behind.
+            node_items = list(self._nodes.items())
+            if changed_nodes is not None:
+                try:
+                    row = db.execute(
+                        "SELECT COUNT(*) AS n FROM ui_brain_nodes").fetchone()
+                    if row is not None and int(row["n"]) >= len(self._nodes):
+                        node_items = [(k, v) for k, v in node_items
+                                      if k in changed_nodes]
+                except Exception:
+                    pass
+            for node_id, node in node_items:
                 db.execute(
                     "INSERT INTO ui_brain_nodes(node_id,payload_json,updated_at) VALUES(?,?,?) "
                     "ON CONFLICT(node_id) DO UPDATE SET payload_json=excluded.payload_json,updated_at=excluded.updated_at",
                     (node_id, json.dumps(node, ensure_ascii=False), node.get("updated_at", _utc_now())),
                 )
+            if not edges_changed and changed_nodes is not None and len(node_items) < len(self._nodes):
+                return
             db.execute("DELETE FROM ui_brain_edges")
             for edge in self._edges:
                 db.execute(
@@ -345,6 +497,8 @@ class UIBrain:
             return {
                 "version": 1, "nodes": {key: dict(value) for key, value in self._nodes.items()},
                 "edges": edges, "node_count": len(self._nodes), "edge_count": len(edges),
+                "seeded_edge_count": sum(1 for e in edges if e.get("seeded")),
+                "verified_edge_count": sum(1 for e in edges if e.get("verified")),
                 "learned_actions": [dict(item) for item in self._learned_actions],
                 "learned_action_count": len(self._learned_actions),
                 "tap_reliability": dict(self._tap_reliability),
@@ -381,9 +535,8 @@ class UIBrain:
             self._persist()
             return dict(record)
 
-    def record_spatial_landmark(self, node_id: str, landmark: dict[str, Any]) -> dict[str, Any]:
-        """Persist resolution-aware control geometry shared by every emulator using this Brain."""
-        node_id = str(node_id or "").strip()
+    @staticmethod
+    def _validated_landmark(node_id: str, landmark: dict[str, Any]) -> dict[str, Any]:
         if not (node_id in NODE_NAMES or re.fullmatch(r"learned_screen_[0-9a-f]{16}", node_id)):
             raise ValueError("Spatial landmark node is not a known UI Brain node.")
         if not isinstance(landmark, dict):
@@ -410,22 +563,47 @@ class UIBrain:
             "screen_width": width, "screen_height": height,
             "aspect_ratio": round(width / height, 6), "updated_at": _utc_now(),
         })
+        return record
+
+    def record_spatial_landmarks(
+        self, node_id: str, landmarks: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        """Batch-persist landmarks with ONE graph write.
+
+        Seeding previously called record_spatial_landmark per anchor,
+        and each call re-read, re-serialized, fsynced and DB-rewrote
+        the entire graph -- tens of seconds per capture once the
+        graph grew.  Validation is all-or-nothing before any write.
+        """
+        node_id = str(node_id or "").strip()
+        records = [self._validated_landmark(node_id, item) for item in landmarks or []]
+        if not records:
+            return {"saved": False, "node_id": node_id, "landmarks": [], "count": 0}
         with self._lock:
             node = dict(self._nodes.get(node_id, {}))
             node.setdefault("node_id", node_id)
-            target_ratio = width / height
-            landmarks = [dict(item) for item in node.get("spatial_landmarks", [])
-                         if not (
-                             isinstance(item, dict)
-                             and str(item.get("label", "")).casefold() == label.casefold()
-                             and abs(float(item.get("aspect_ratio") or 0) - target_ratio) <= 0.02
-                         )]
-            landmarks.append(record)
-            node["spatial_landmarks"] = landmarks[-500:]
+            current = [dict(item) for item in node.get("spatial_landmarks", [])
+                       if isinstance(item, dict)]
+            for record in records:
+                target_ratio = record["screen_width"] / record["screen_height"]
+                current = [item for item in current if not (
+                    str(item.get("label", "")).casefold() == record["label"].casefold()
+                    and abs(float(item.get("aspect_ratio") or 0) - target_ratio) <= 0.02
+                )]
+                current.append(record)
+            node["spatial_landmarks"] = current[-500:]
             node["updated_at"] = _utc_now()
             self._nodes[node_id] = node
-            self._persist()
-        return {"saved": True, "node_id": node_id, "landmark": dict(record)}
+            self._persist(changed_nodes={node_id}, edges_changed=False)
+        return {"saved": True, "node_id": node_id,
+                "landmarks": [dict(item) for item in records],
+                "count": len(records)}
+
+    def record_spatial_landmark(self, node_id: str, landmark: dict[str, Any]) -> dict[str, Any]:
+        """Persist resolution-aware control geometry shared by every emulator using this Brain."""
+        result = self.record_spatial_landmarks(node_id, [landmark])
+        return {"saved": True, "node_id": result["node_id"],
+                "landmark": result["landmarks"][0]}
 
     @staticmethod
     def _valid_learned_action(action: dict[str, Any]) -> bool:
@@ -548,6 +726,18 @@ class UIBrain:
                 and item.get("normalized_y") == normalized_y
             )), None)
             if edge is None:
+                # Promote the seeded planning edge in place (it has no
+                # coordinates yet) instead of duplicating it.
+                edge = next((item for item in self._edges if (
+                    item.get("seeded")
+                    and item.get("from_node") == from_node
+                    and item.get("to_node") == to_node
+                    and item.get("tap_label") == label
+                )), None)
+                if edge is not None:
+                    edge["normalized_x"] = normalized_x
+                    edge["normalized_y"] = normalized_y
+            if edge is None:
                 edge = {
                     "from_node": from_node, "to_node": to_node, "tap_label": label,
                     "normalized_x": normalized_x, "normalized_y": normalized_y,
@@ -557,6 +747,8 @@ class UIBrain:
             edge["traversal_count"] = int(edge.get("traversal_count", 0)) + 1
             edge["successes" if success else "failures"] = int(edge.get("successes" if success else "failures", 0)) + 1
             edge["confidence"] = round(100 * edge["successes"] / max(1, edge["traversal_count"]), 2)
+            # Verified = destination actually observed after traversal.
+            edge["verified"] = bool(edge["successes"]) and edge["confidence"] >= 50
             edge["updated_at"] = _utc_now()
             self._persist()
             return dict(edge)
@@ -664,6 +856,36 @@ class UIBrain:
                 queue.append((next_node, next_path))
         return []
 
+    def planned_path(self, start: str, target: str) -> list[dict[str, Any]]:
+        """Planning hint over seeded+learned edges.  NOT tap authority:
+        every step is stamped verified/unverified, and navigate_to keeps
+        using shortest_path (verified traversals only)."""
+        if start == target:
+            return []
+        queue = deque([(start, [])])
+        visited = {start}
+        while queue:
+            current, path = queue.popleft()
+            outgoing = sorted(
+                (edge for edge in self._edges
+                 if edge.get("from_node") == current
+                 and not is_blocked_action(edge.get("tap_label", ""))),
+                key=lambda item: (not item.get("verified"),
+                                  -float(item.get("confidence", 0))),
+            )
+            for edge in outgoing:
+                next_node = str(edge.get("to_node", ""))
+                if next_node in visited:
+                    continue
+                step = {**edge, "verified": bool(edge.get("verified")),
+                        "tap_authority": bool(edge.get("verified"))}
+                next_path = path + [step]
+                if next_node == target:
+                    return next_path
+                visited.add(next_node)
+                queue.append((next_node, next_path))
+        return []
+
     def identify_image(self, image: Image.Image, image_bytes: bytes | None = None) -> dict[str, Any]:
         regions, full_text, ocr_status = _ocr_scan(image)
         classification = self.classify(image, regions)
@@ -682,6 +904,22 @@ class UIBrain:
             "ocr_regions": regions[:300], "visual_cues": visuals,
             "vlm_advice": advice,
         }
+
+    def teach_anchors(self, label: str, *, screen_dhash: str | None = None,
+                      ocr_labels: list[str] | None = None,
+                      max_results: int = 5) -> dict[str, Any]:
+        """Advisory Teach Mode candidates for routines (audit P5).
+
+        In-process consumer API: a routine may ask where a control was
+        taught, but must corroborate on the current frame and verify the
+        transition after any tap. Never blind tap authority; spend-like
+        labels are filtered inside the consumer.
+        """
+        with self._lock:
+            actions = [dict(item) for item in self._learned_actions]
+        return TeachAnchorConsumer(actions).query(
+            label, screen_dhash=screen_dhash, ocr_labels=ocr_labels,
+            max_results=max_results)
 
 
 brain = UIBrain()
@@ -837,6 +1075,12 @@ def traceback_to_nest(instance_id: str, max_hops: int = 5) -> dict[str, Any]:
                 origin = current
                 _execute_edge(adb_path, serial, image, chosen, regions)
                 steps.append({"action": chosen["tap_label"], "from_node": origin, "to_node": chosen["to_node"]})
+            elif current in ("unknown", "", None) or float(first.get("confidence") or 0) < 55:
+                # Unknown frame may be the nest HUD; Back there opens
+                # the quit prompt.  Stop named, tap nothing.
+                return {"recovered": False, "node_id": current,
+                        "hops": len(steps), "steps": steps,
+                        "reason": "unknown_screen_no_back"}
             else:
                 _adb_back(adb_path, serial)
                 steps.append({"action": "Android Back", "to_node": "pending"})
@@ -1075,6 +1319,92 @@ def teach_live_action(payload: TeachActionRequest):
         "template_size": [64, 64],
         "directory": "data/harvested_templates/buttons/",
     }
+
+
+@router.get("/teach/anchors")
+def teach_anchor_candidates(label: str, screen_dhash: str | None = None,
+                            ocr_labels: str | None = None):
+    """Advisory-only Teach Mode candidates; never tap authority."""
+    labels = [item.strip() for item in (ocr_labels or "").split(",") if item.strip()]
+    return brain.teach_anchors(label, screen_dhash=screen_dhash, ocr_labels=labels)
+
+
+def _failure_dataset() -> FailureDataset:
+    # Same root the executor auto-labeler writes to: the env override when
+    # set, otherwise beside the database (brain.db_path).
+    import os
+    override = os.getenv("MONKEY_BOT_FAILURE_DATASET_DIR", "").strip()
+    if override:
+        return FailureDataset(Path(override).expanduser())
+    return FailureDataset(brain.db_path.parent / "failure_dataset")
+
+
+class FailureLabelRequest(BaseModel):
+    routine: str = Field(min_length=1, max_length=80)
+    scene: str = Field(min_length=1, max_length=80)
+    correct_control: str = Field(min_length=1, max_length=80)
+    x_pct: float = Field(ge=0, le=1)
+    y_pct: float = Field(ge=0, le=1)
+    instance_id: str | None = Field(default=None, max_length=120)
+    failure_code: str = Field(default="", max_length=120)
+    expected_outcome: str = Field(default="", max_length=240)
+    notes: str = Field(default="", max_length=500)
+    label_kind: str = "correct_control"
+    verified: bool = False
+
+
+@router.post("/failure-labels")
+def create_failure_label(payload: FailureLabelRequest):
+    """Optional manual correction/verification of an auto-labeled failure.
+
+    Labeling itself is automatic on every routine failure; this endpoint
+    exists only so a human can verify a golden case or name the correct
+    control. With instance_id, captures the live frame; without, stores
+    the label alone. Spend-like controls can only be labeled do_not_tap.
+    """
+    screenshot = None
+    if payload.instance_id:
+        screenshot = _capture_instance(payload.instance_id)[2]
+    try:
+        return _failure_dataset().add_label(
+            routine=payload.routine, scene=payload.scene,
+            correct_control=payload.correct_control,
+            x_pct=payload.x_pct, y_pct=payload.y_pct,
+            failure_code=payload.failure_code,
+            expected_outcome=payload.expected_outcome, notes=payload.notes,
+            label_kind=payload.label_kind, verified=payload.verified,
+            screenshot_bytes=screenshot)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.get("/failure-labels")
+def list_failure_labels():
+    """Auto-labeled failures (every routine failure) + manual corrections."""
+    dataset = _failure_dataset()
+    labels = dataset.list_labels()
+    return {"labels": labels, **dataset.counts(),
+            "automatic": True,
+            "note": "Routine failures are labeled automatically; manual "
+                    "labels are optional corrections only."}
+
+
+@router.get("/failure-labels/export")
+def export_failure_evidence():
+    """Secret-scrubbed incident-evidence bundle (relay P6 payload)."""
+    return StreamingResponse(
+        io.BytesIO(_failure_dataset().export_evidence_bundle()),
+        media_type="application/zip",
+        headers={"Content-Disposition":
+                 'attachment; filename="monkeybot-incident-evidence.zip"'})
+
+
+@router.get("/xray-polling-policy")
+def get_xray_polling_policy(routine_running: bool = False,
+                            teach_mode: bool = False):
+    """Frontend polls this: pause X-Ray while a routine runs."""
+    return xray_polling_policy(routine_running=routine_running,
+                               teach_mode=teach_mode)
 
 
 @router.get("/classify")

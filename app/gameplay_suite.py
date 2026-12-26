@@ -254,6 +254,60 @@ def _capture(executor: Any, instance_id: str, adb_path: str, adb_serial: str) ->
     return executor._capture_inspection(instance_id, adb_path, adb_serial)
 
 
+def _filtered_region(routine: str, region: dict | None) -> dict | None:
+    """destination_proof tap filter for gameplay taps.
+
+    Badges, Train Now / diamond-instant buttons and (when normalized
+    coordinates are known) the commander-avatar corner are never tap
+    targets.  Shield targets always pass -- shielding is never gated.
+    Commander Info routines may deliberately open the avatar corner.
+    """
+    if region is None:
+        return None
+    from .destination_proof import filter_tap_targets
+
+    allow_commander = "commander" in str(routine or "").casefold()
+    kept = filter_tap_targets([region], allow_commander=allow_commander)
+    if not kept:
+        raise RuntimeError(
+            f"{routine}: destination_proof refused tap target "
+            f"{region.get('label') or region.get('text')!r} "
+            "(badge / Train Now / commander corner is never a tap target).")
+    return region
+
+
+def _teach_advisory_hint(executor: Any, labels: tuple[str, ...],
+                         inspection: dict) -> str:
+    """Advisory Teach query for a navigation miss; never tap authority.
+
+    Returns a human hint for the failure message.  Candidates are not
+    tapped: the caller still fails closed without an OCR-confirmed
+    control on the current frame.
+    """
+    try:
+        query = getattr(executor, "_teach_advisory_query", None)
+        if query is None:
+            from .ui_brain import brain
+
+            query = lambda label, ocr: brain.teach_anchors(  # noqa: E731
+                label, ocr_labels=ocr)
+        ocr_labels = [str(r.get("label") or r.get("text") or "")
+                      for r in inspection.get("regions") or []
+                      if isinstance(r, dict)]
+        for label in labels:
+            advisory = query(label, ocr_labels) or {}
+            candidates = advisory.get("candidates") or []
+            if candidates and not advisory.get("tap_authority"):
+                cand = candidates[0]
+                return (f" Teach advisory (no tap authority): "
+                        f"{cand.get('label')!r} was taught at "
+                        f"x_pct={cand.get('x_pct')}, y_pct={cand.get('y_pct')}; "
+                        "corroborate it on the current frame before any tap.")
+    except Exception:
+        pass
+    return ""
+
+
 def _tap(
     executor: Any, instance_id: str, routine: str, adb_path: str, adb_serial: str,
     inspection: dict, labels: tuple[str, ...], taps: list[dict], stop_event=None,
@@ -265,6 +319,7 @@ def _tap(
     region = executor._best_region(inspection, labels) if labels else None
     if region is None and row_labels:
         region = executor._find_same_row_action(inspection, row_labels, labels)
+    region = _filtered_region(routine, region)
     if region is None:
         if allow_missing:
             return None
@@ -316,14 +371,73 @@ def _highest_green_stage(inspection: dict) -> dict | None:
     return max(candidates, key=lambda item: item[0])[1] if candidates else None
 
 
+def _observed_labels(inspection, limit=10):
+    return ", ".join(str(r.get("label") or r.get("text") or "")
+                     for r in (inspection.get("regions") or [])[:limit]
+                     if isinstance(r, dict) and (r.get("label") or r.get("text")))
+
+
+def _destination_proof(inspection, title_phrases, evidence_phrases):
+    """Destination proven by title + >=1 destination-only evidence."""
+    text = _text(inspection).casefold()
+    title = [p for p in title_phrases if p.casefold() in text]
+    evidence = [p for p in evidence_phrases if p.casefold() in text]
+    return {"proven": bool(title and evidence), "title": title,
+            "evidences": evidence, "observed": _observed_labels(inspection)}
+
+
+def strict_shield_timer_seconds(screen_text):
+    """Shield timer only when shield wording is on the same line.
+
+    The legacy parser matched any h/m/clock anywhere (march timers,
+    building queues), so Shield could read a foreign timer, or unknown
+    scene conf 0 gave no named code (bundle 2026-12-24).
+    """
+    for line in str(screen_text or "").splitlines():
+        if not re.search(r"shield|peace protection", line, re.I):
+            continue
+        clock = re.search(r"\b(\d{1,3}):(\d{2})(?::(\d{2}))?\b", line)
+        if clock:
+            if clock.group(3):
+                return (int(clock.group(1)) * 3600 + int(clock.group(2)) * 60
+                        + int(clock.group(3)))
+            return int(clock.group(1)) * 60 + int(clock.group(2))  # mm:ss
+        days = re.search(r"\b(\d+)\s*d(?:ays?)?\b", line, re.I)
+        hours = re.search(r"\b(\d+)\s*h(?:ours?)?\b", line, re.I)
+        minutes = re.search(r"\b(\d+)\s*m(?:in(?:ute)?s?)?\b", line, re.I)
+        if days or hours or minutes:
+            return (int(days.group(1)) * 86400 if days else 0) + \
+                (int(hours.group(1)) * 3600 if hours else 0) + \
+                (int(minutes.group(1)) * 60 if minutes else 0)
+    return None
+
+
 def _open_colony_drawer(executor, instance_id, routine, adb_path, adb_serial, stop_event, taps):
     inspection = _capture(executor, instance_id, adb_path, adb_serial)
-    if not any(executor._best_region(inspection, (name,)) for name in ("Mantis Cave", "Insect Farm")):
-        more = executor._best_region(inspection, ("More",))
-        if more is not None:
-            inspection = executor._tap_verified_region(
-                instance_id, routine, adb_path, adb_serial, inspection, more, taps, stop_event,
-            )
+    if any(executor._best_region(inspection, (name,))
+           for name in ("Mantis Cave", "Insect Farm", "Building", "Construction")):
+        return inspection
+    opener = executor._best_region(
+        inspection, ("More", "Building", "Buildings", "Construction", "Queue"))
+    if opener is None:
+        # One fresh recapture (measured, bounded): a mid-animation frame
+        # with scene unknown/conf 0 must not strand the routine.
+        inspection = _capture(executor, instance_id, adb_path, adb_serial)
+        opener = executor._best_region(
+            inspection, ("More", "Building", "Buildings", "Construction", "Queue"))
+    if opener is None:
+        raise RuntimeError(
+            f"[drawer_opener_not_found] {routine}: no OCR-confirmed More / "
+            f"Building / Construction / Queue drawer opener; observed "
+            f"[{_observed_labels(inspection)}]. No blind tap issued."
+            + _teach_advisory_hint(executor, ("More", "Building"), inspection))
+    inspection = executor._tap_verified_region(
+        instance_id, routine, adb_path, adb_serial, inspection, opener, taps, stop_event,
+    )
+    if re.search(r"commander\s+info", _text(inspection), re.I):
+        raise RuntimeError(
+            f"[drawer_wrong_destination_commander_info] {routine}: drawer "
+            "opener landed on Commander Info; stopped without further taps.")
     return inspection
 
 
@@ -354,6 +468,7 @@ def _navigate_to_hud_menu(
     if target is None:
         raise RuntimeError(
             f"{routine}: no OCR-confirmed HUD / More / Profile route to {', '.join(target_labels)} was visible."
+            + _teach_advisory_hint(executor, target_labels, inspection)
         )
     return _safe_screen_tap(
         executor, instance_id, routine, adb_path, adb_serial, inspection, target, taps, stop_event,
@@ -361,12 +476,29 @@ def _navigate_to_hud_menu(
 
 
 def _navigate_to_colony_target(executor, instance_id, routine, target, adb_path, adb_serial, taps, stop_event):
+    # Direct nameplate first (Snail/Peanut/Daisy sit on the nest).
+    inspection = _capture(executor, instance_id, adb_path, adb_serial)
+    direct = executor._best_region(inspection, (target,))
+    if direct is not None:
+        after = executor._tap_verified_region(
+            instance_id, routine, adb_path, adb_serial, inspection,
+            _filtered_region(routine, direct), taps, stop_event)
+        if re.search(r"commander\s+info", _text(after), re.I):
+            raise RuntimeError(
+                f"[drawer_wrong_destination_commander_info] {routine}: "
+                f"{target} nameplate tap landed on Commander Info.")
+        return after
     inspection = _open_colony_drawer(
         executor, instance_id, routine, adb_path, adb_serial, stop_event, taps,
     )
     region = executor._best_region(inspection, (target,))
     if region is None:
-        raise RuntimeError(f"{routine}: the nest HUD drawer did not expose an OCR-confirmed {target} entry.")
+        raise RuntimeError(
+            f"[drawer_target_not_found] {routine}: the nest HUD drawer did "
+            f"not expose an OCR-confirmed {target} entry; observed "
+            f"[{_observed_labels(inspection)}]."
+            + _teach_advisory_hint(executor, (target,), inspection))
+    region = _filtered_region(routine, region)
     return executor._tap_verified_region(
         instance_id, routine, adb_path, adb_serial, inspection, region, taps, stop_event,
     )
@@ -378,12 +510,20 @@ def execute_shield_inventory(executor, instance, options, adb_path, adb_serial, 
     taps: list[dict] = []
     inspection = _capture(executor, instance_id, adb_path, adb_serial)
     text = _text(inspection)
+    if not text.strip():
+        inspection = _capture(executor, instance_id, adb_path, adb_serial)
+        text = _text(inspection)
     _safe(executor, inspection, diamond_guard, routine)
     if options.get("auto_shield") is not True:
         return {"executor": "windows_adb_inventory_shield", "verified": True, "skipped": "auto shield disabled", "taps": taps}
-    remaining = None
-    from .runtime_worker import shield_timer_seconds
+    shield_timer_seconds = strict_shield_timer_seconds
     remaining = shield_timer_seconds(text)
+    if remaining is None and not re.search(r"shield|peace protection", text, re.I):
+        raise RuntimeError(
+            "[shield_scene_unknown] Shield: no shield wording/timer on the "
+            f"live frame (scene unknown, conf 0); observed "
+            f"[{_observed_labels(inspection)}]. Inventory was not used and "
+            "no blind tap was issued; shielding remains ungated on retry.")
     threshold = int(options.get("auto_shield_below_minutes", 30)) * 60
     if remaining is not None and remaining > threshold:
         return {"executor": "windows_adb_inventory_shield", "verified": True,
@@ -392,10 +532,14 @@ def execute_shield_inventory(executor, instance, options, adb_path, adb_serial, 
         record_execution_log(instance_id, routine, "WARN", "Outbound combat/scout march detected; Auto-Bubble skipped.")
         return {"executor": "windows_adb_inventory_shield", "verified": True, "skipped": "outbound combat/scout march", "taps": taps}
     if remaining is None:
-        raise RuntimeError("Shield timer could not be read from the live HUD; inventory was not used.")
+        raise RuntimeError(
+            "[shield_timer_unreadable] Shield wording is visible but its "
+            "timer could not be read from the same line; inventory was not used.")
     buff = executor._best_region(inspection, ("Buffs", "Buff", "Bag"))
     if buff is None:
-        raise RuntimeError("No OCR-confirmed Buffs / Bag control was visible; Auto-Bubble stopped.")
+        raise RuntimeError(
+            "[shield_entry_not_found] No OCR-confirmed Buffs / Bag control "
+            f"was visible; observed [{_observed_labels(inspection)}].")
     entry_label = str(buff.get("label") or "")
     inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, buff, taps, stop_event)
     if entry_label == "Bag" and not any(parse_shield_inventory(_text(inspection)).values()):
@@ -1299,6 +1443,7 @@ def _skip_checkbox_checked(inspection: dict, region: dict | None = None) -> bool
 
 
 def _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, region, taps, stop_event=None):
+    region = _filtered_region(routine, region)
     return executor._tap_verified_region(
         instance_id, routine, adb_path, adb_serial, inspection, region, taps, stop_event,
     )
@@ -1374,6 +1519,11 @@ def execute_snail(executor, instance, options, adb_path, adb_serial, stop_event,
     if claim is not None and not diamond_guard(_text(inspection)):
         inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, claim, taps, stop_event)
         completed.append("claim_reward")
+    if not completed:
+        raise RuntimeError(
+            "[snail_no_care_control] Snail menu exposed no configured care "
+            f"control or free reward; observed [{_observed_labels(inspection)}]; "
+            "nothing was tapped.")
     return {
         "executor": "windows_adb_snail_foster_organ",
         "verified": True,
@@ -1538,8 +1688,16 @@ def execute_gift_center(executor, instance, options, adb_path, adb_serial, stop_
         if scrolled is None:
             break
         inspection = scrolled
+    proof = _destination_proof(inspection, ("Gift Center",),
+                               ("Login Box", "Login Gift", "Claimed", "Claim"))
+    if not claimed:
+        raise RuntimeError(
+            "[gift_center_login_box_unproven] Gift Center: no Login Box / "
+            "Login Gift claim or already-claimed evidence was proven "
+            f"(destination_proof={proof}); not reported as success.")
     return {"executor":"windows_adb_gift_center_login_claims","verified":True,
-            "claimed":claimed,"tap_count":len(taps),"taps":taps,"diamond_spend":0}
+            "claimed":claimed,"destination_proof":proof,
+            "tap_count":len(taps),"taps":taps,"diamond_spend":0}
 
 
 def parse_owned_vip_points(screen_text: str) -> int | None:
@@ -1834,6 +1992,9 @@ def execute_merchant(executor, instance, options, adb_path, adb_serial, stop_eve
         if dismiss is not None:
             inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, dismiss, taps, stop_event)
     exchanges = 0
+    offers_seen = 0
+    proof = _destination_proof(inspection, ("Merchant",),
+                               ("Exchange", "Trade", "Speed", "Food", "Leaf"))
     spent: dict[str, int] = {name: 0 for name in balances}
     seen: set[str] = set()
     floor = int(options.get("min_resource_reserve_floor", 100000))
@@ -1844,6 +2005,7 @@ def execute_merchant(executor, instance, options, adb_path, adb_serial, stop_eve
             parsed = parse_merchant_resource_price(str(price_region.get("label") or ""))
             if parsed is None:
                 continue
+            offers_seen += 1
             resource, price = parsed
             exchange = executor._find_same_row_action(
                 inspection, (str(price_region.get("label") or ""),), ("Exchange",),
@@ -1907,9 +2069,20 @@ def execute_merchant(executor, instance, options, adb_path, adb_serial, stop_eve
         if scrolled is None:
             break
         inspection = scrolled
+    if not proof["proven"] and exchanges == 0:
+        raise RuntimeError(
+            "[merchant_destination_unverified] Merchant screen was not "
+            f"proven and no exchange completed (proof={proof}).")
+    if exchanges == 0 and offers_seen == 0:
+        raise RuntimeError(
+            "[merchant_no_offers_proven] Merchant destination reached but "
+            "no resource-priced offer was OCR-proven; not a success.")
     return {
         "executor": "windows_adb_merchant_resource_exchange",
         "verified": True,
+        "destination_proof": proof,
+        "offers_seen": offers_seen,
+        "already_done": exchanges == 0,
         "exchanges_completed": exchanges,
         "resource_spend": spent,
         "remaining_resource_balances": balances,
@@ -1932,6 +2105,12 @@ def execute_honey_jar(executor, instance, options, adb_path, adb_serial, stop_ev
     )
     completed: list[str] = []
     text = _text(inspection)
+    proof = _destination_proof(inspection, ("Honey Jar",),
+                               ("Deposit", "Interest", "Matured", "Diamond"))
+    if not proof["proven"]:
+        raise RuntimeError(
+            "[honey_jar_destination_unverified] Honey Jar screen was not "
+            f"proven (proof={proof}); no deposit/claim was attempted.")
     if options.get("claim_matured_deposit") is True and re.search(
         r"matured|ready\s+to\s+claim|deposit\s+complete|principal\s+\+\s*interest",
         text, re.IGNORECASE,
@@ -1939,6 +2118,11 @@ def execute_honey_jar(executor, instance, options, adb_path, adb_serial, stop_ev
         claim = executor._best_region(inspection, ("Claim",))
         if claim is not None:
             inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, inspection, claim, taps, stop_event)
+            if re.search(r"matured|ready\s+to\s+claim", _text(inspection), re.I) \
+                    and not re.search(r"claimed|collected|deposit", _text(inspection), re.I):
+                raise RuntimeError(
+                    "[honey_jar_claim_unverified] Claim was tapped but the "
+                    "matured-deposit outcome was not proven.")
             completed.append("claim_matured_deposit")
             text = _text(inspection)
     if options.get("deposit_enabled") is not True:

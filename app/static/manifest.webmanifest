@@ -1,0 +1,64 @@
+{
+  "id": "/",
+  "name": "MonkeyBot \u2014 Ant Legion Universe",
+  "short_name": "MonkeyBot",
+  "description": "MonkeyBot command center for Ant Legion Swarm automation, routines and MultiPlayer instances.",
+  "lang": "en",
+  "dir": "ltr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": [
+    "standalone",
+    "minimal-ui"
+  ],
+  "prefer_related_applications": false,
+  "orientation": "any",
+  "background_color": "#07090e",
+  "theme_color": "#07090e",
+  "categories": [
+    "games",
+    "utilities",
+    "productivity"
+  ],
+  "icons": [
+    {
+      "src": "/static/monkeybot-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/static/monkeybot-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/static/monkeybot-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/favicon.png",
+      "sizes": "256x256",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Monkey MultiPlayer",
+      "short_name": "MultiPlayer",
+      "url": "/?view=multiplayer",
+      "icons": [
+        {
+          "src": "/static/monkeybot-icon.svg",
+          "sizes": "any",
+          "type": "image/svg+xml"
+        }
+      ]
+    }
+  ]
+}

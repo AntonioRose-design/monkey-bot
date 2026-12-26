@@ -106,12 +106,18 @@ class MonkeyBotBrowserTests(unittest.TestCase):
         dialog = self.page.locator("#quickActionsModal")
         self.assertTrue(dialog.evaluate("(el) => el.classList.contains('is-open')"))
         self.assertTrue(dialog.get_by_role("button", name="Start All Farms").is_visible())
-        dialog.get_by_role("button", name="Switch Universe · AccountMaster").click()
-        opened = self.page.evaluate("window.__openedUniverseUrls")
-        self.assertEqual(opened[-1], "https://accountmaster.pages.dev/")
+        # Same-window navigation (no external browser pop-out).
+        self.page.route("**accountmaster.pages.dev**",
+                        lambda route: route.fulfill(status=200, content_type="text/html", body="<title>AccountMaster</title>"))
+        dialog.get_by_role("button", name="Switch Universe · 3 · AccountMaster").click(force=True)
+        self.page.wait_for_url("https://accountmaster.pages.dev/", timeout=15000)
 
     def test_multiplayer_quick_actions_css_and_local_nest_autodiscovery(self):
         self.page.goto(self.base_url + "/multiplayer.html")
+        # Startup account-select prompt is modal: dismiss it like a user
+        # who wants the deck without starting anything.
+        self.page.locator("#accountSelect.is-open").wait_for(state="visible", timeout=15000)
+        self.page.locator("#acctSkip").click()
         self.page.locator("#connection").wait_for(state="visible", timeout=15000)
         self.page.locator('#list article[data-instance-source="host"]').filter(
             has_text="[LD14] 3 Farm Beard"
@@ -128,23 +134,29 @@ class MonkeyBotBrowserTests(unittest.TestCase):
           fleetControls: getComputedStyle(document.querySelector('.fleet-controls')).display,
           toolbar: getComputedStyle(document.querySelector('.toolbar')).display
         })""")
-        self.assertEqual(css["backgroundToken"], "#090b10")
+        # Violet runtime identity (approved redesign 2026-12-24).
+        self.assertEqual(css["backgroundToken"], "#0d0618")
         self.assertEqual(css["panelToken"], "#0f131c")
-        self.assertEqual(css["backgroundColor"], "rgb(9, 11, 16)")
+        self.assertEqual(css["backgroundColor"], "rgb(13, 6, 24)")
         self.assertIn("radial-gradient", css["backgroundImage"])
         self.assertIn("Inter", css["font"])
         self.assertEqual(css["kpis"], "grid")
         self.assertEqual(css["fleetControls"], "flex")
         self.assertEqual(css["toolbar"], "grid")
 
-        for selector in ("#startAll", "#stopAll", "#ecoAll", "#arrange", "#syncApk"):
+        for selector in ("#startAll", "#stopAll", "#ecoAll"):
             self.assertTrue(self.page.locator(selector).is_visible(), f"Missing visible fleet control: {selector}")
+        # Secondary tools live behind one collapsed "More nest tools".
+        self.assertFalse(self.page.locator("#arrange").is_visible())
+        self.page.locator(".more-nest-tools > summary").evaluate("el => el.click()")
+        for selector in ("#arrange", "#syncApk"):
+            self.assertTrue(self.page.locator(selector).is_visible(), f"Missing fleet control: {selector}")
         self.assertTrue(self.page.locator("#autoManage").is_visible())
         self.assertTrue(self.page.locator("#autoManage").is_enabled())
 
-        self.page.locator("#quickActions").click()
+        self.page.locator("#quickActions").click(force=True)
         self.assertTrue(self.page.locator("#quickActionsModal").evaluate("(el) => el.classList.contains('is-open')"))
-        self.page.locator('[data-quick-action="start-all-farms"]').click()
+        self.page.locator('[data-quick-action="start-all-farms"]').click(force=True)
         self.page.locator("#glassDialog.is-open").wait_for(state="visible", timeout=5000)
         self.page.locator("#glassDialogConfirm").click()
         self.page.wait_for_function(

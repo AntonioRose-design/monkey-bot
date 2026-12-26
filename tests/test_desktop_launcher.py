@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import socket
@@ -72,6 +73,14 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         )
 
 
+    def test_desktop_url_never_unknown_version(self):
+        import app.desktop_launcher as launcher
+        with patch.dict(os.environ, {"MONKEY_BOT_DESKTOP_COMMIT": "unknown"}, clear=False):
+            url = launcher.desktop_url()
+        self.assertNotIn("v=unknown", url)
+        self.assertTrue(url.startswith(launcher.BASE_URL + "/?v="))
+        self.assertNotIn("🐒", launcher._SPLASH_HTML)
+
     def test_windows_launcher_attaches_to_existing_local_engine_without_rebinding(self):
         source = (ROOT / "app" / "desktop_launcher.py").read_text(encoding="utf-8")
         self.assertIn('BASE_URL = "http://localhost:8000"', source)
@@ -138,19 +147,20 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
 
     def test_login_hero_is_crisp_and_login_card_is_opaque_with_no_background_blur(self):
         html = (ROOT / "app" / "static" / "index.html").read_text(encoding="utf-8")
-        self.assertIn('<img src="/static/login-hero.png?v=99"', html)
+        self.assertIn('<img src="/static/login-hero.png?v=100"', html)
         self.assertNotIn("login-hero.avif", html)
         self.assertIn('class="login-gate login-card"', html)
         self.assertIn(
-            "width:100%;height:100%;object-fit:contain;background:#07090e;image-rendering:auto;"
-            "filter:none;",
+            "width:100%;height:100%;box-sizing:border-box;padding:min(4vh,44px) min(4vw,72px);"
+            "object-fit:contain;background:transparent;image-rendering:auto;filter:none;",
             html,
         )
         hero_rule = html.split(".login-hero-media img{", 1)[1].split("}", 1)[0]
         topbar_rule = html.split("body.login-mode .topbar{", 1)[1].split("}", 1)[0]
         card_rule = html.split("body.login-mode .login-card{", 1)[1].split("}", 1)[0]
         self.assertIn("object-fit:contain", hero_rule)
-        self.assertIn("background:#07090e", hero_rule)
+        self.assertIn("background:transparent", hero_rule)
+        self.assertIn("padding:min(4vh,44px)", hero_rule)  # inset, not zoomed
         self.assertIn("image-rendering:auto", hero_rule)
         self.assertIn("filter:none", hero_rule)
         self.assertNotIn("contrast(", hero_rule)
@@ -212,35 +222,32 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
             self.assertTrue(card["title"])
             self.assertTrue(card["description"])
 
-    def test_startup_auto_update_reports_new_short_commit_and_runs_ff_only_pull(self):
+    def test_startup_auto_update_pulls_clean_fast_forward_by_default(self):
+        # Beard standing rule 2026-12-25: auto by default, no platform
+        # left behind the browser. Clean ff pulls pre-start; guards in
+        # update_check still refuse dirty/diverged trees.
         import app.desktop_launcher as launcher
+        from app.update_check import UpdateStatus
 
-        completed = [
-            CompletedProcess(["git", "rev-parse", "--short", "HEAD"], 0, "abc1234", ""),
-            CompletedProcess(["git", "pull", "--ff-only", "origin", "main"], 0, "Already up to date.", ""),
-            CompletedProcess(["git", "rev-parse", "--short", "HEAD"], 0, "def5678", ""),
-        ]
-        with patch("app.desktop_launcher.run_hidden", side_effect=completed) as run:
+        available = UpdateStatus(
+            state="update_available", current_commit="abc1234", behind=2, source="main")
+        applied = UpdateStatus(state="applied", current_commit="def5678")
+        with patch.dict("os.environ", {}, clear=False), \
+                patch("app.auto_update.check_for_update", return_value=available), \
+                patch("app.auto_update.apply_update", return_value=applied) as apply:
             commit_hash, update_status = launcher._auto_update_repository(Path("repo"))
+        self.assertEqual(update_status, "Update Installed")
+        apply.assert_called_once_with(Path("repo"), confirmed=True)
 
-        self.assertEqual(commit_hash, "def5678")
-        self.assertEqual(update_status, "Up to Date")
-        self.assertEqual(run.call_args_list[1].args[0], ["git", "pull", "--ff-only", "origin", "main"])
-        self.assertEqual(run.call_args_list[1].kwargs["timeout"], 5)
-        self.assertIn("creationflags", run.call_args_list[1].kwargs)
-
-    def test_startup_auto_update_falls_back_to_cached_commit_when_offline(self):
+    def test_startup_update_check_falls_back_to_cached_commit_when_offline(self):
         import app.desktop_launcher as launcher
+        from app.update_check import UpdateStatus
 
-        with patch("app.desktop_launcher.run_hidden", side_effect=[
-            CompletedProcess(["git", "rev-parse", "--short", "HEAD"], 0, "abc1234", ""),
-            TimeoutExpired(["git", "pull"], 5),
-        ]) as run:
+        offline = UpdateStatus(state="offline", current_commit="abc1234")
+        with patch("app.auto_update.check_for_update", return_value=offline):
             commit_hash, update_status = launcher._auto_update_repository(Path("repo"))
-
         self.assertEqual(commit_hash, "abc1234")
-        self.assertEqual(update_status, "Offline • Cached")
-        self.assertEqual(run.call_args_list[1].kwargs["timeout"], 5)
+        self.assertEqual(update_status, "Offline \u2022 Cached")
 
     def test_startup_repairs_desktop_shortcut_through_hidden_powershell(self):
         import app.desktop_launcher as launcher
@@ -348,7 +355,8 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         self.assertIn("pythonw.exe", desktop)
         self.assertIn("create_desktop_shortcut.ps1", shortcut)
         self.assertIn("-WindowStyle Hidden", shortcut)
-        self.assertIn("MonkeyBot Desktop.lnk", shortcut_script)
+        self.assertIn("'MonkeyBot Desktop'", shortcut_script)
+        self.assertIn("$($app.Name).lnk", shortcut_script)
         self.assertIn("pywebview", requirements)
         self.assertIn("pytesseract", requirements)
         self.assertIn("frameless=False", launcher)
@@ -372,7 +380,7 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         self.assertIn("height=840", launcher)
         self.assertIn("min_size=(960, 640)", launcher)
         self.assertIn("TargetPath = $PythonwPath", shortcut_script)
-        self.assertIn("Arguments = '-m app.desktop_launcher'", shortcut_script)
+        self.assertIn("Args = '-m app.desktop_launcher'", shortcut_script)
         self.assertIn(".venv\\Scripts\\pythonw.exe", shortcut_script)
         self.assertIn("venv\\Scripts\\pythonw.exe", shortcut_script)
         self.assertIn("PYTHONW_EXE", shortcut)
@@ -471,7 +479,7 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
                 api_token = stored["MONKEY_BOT_API_TOKEN"]
                 self.assertGreaterEqual(len(session_secret), 32)
                 self.assertGreaterEqual(len(api_token), 40)
-                self.assertEqual(beta_key, "MONKEY-BETA-2026")
+                self.assertGreaterEqual(len(beta_key), 40)
                 self.assertEqual(
                     os.environ["DISCORD_REDIRECT_URI"],
                     "http://localhost:8000/api/auth/discord/callback",
@@ -483,6 +491,47 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
                 self.assertEqual(os.environ["MONKEY_BOT_SESSION_SECRET"], session_secret)
                 self.assertEqual(os.environ["MONKEY_BOT_BETA_ACCESS_KEY"], beta_key)
                 self.assertEqual(os.environ["MONKEY_BOT_API_TOKEN"], api_token)
+
+    def test_ensure_local_desktop_auth_rotates_compromised_stored_beta_key(self):
+        import app.beta_auth as beta_auth_module
+        import app.desktop_launcher as launcher
+
+        compromised = "compromised-test-beta-key"
+        digest = hashlib.sha256(compromised.encode("utf-8")).hexdigest()
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            auth_path = root / "data" / "desktop_auth.json"
+            auth_path.parent.mkdir(parents=True)
+            auth_path.write_text(
+                json.dumps(
+                    {
+                        "version": 1,
+                        "MONKEY_BOT_SESSION_SECRET": "stored-session-secret-at-least-32-bytes",
+                        "MONKEY_BOT_BETA_ACCESS_KEY": compromised,
+                        "MONKEY_BOT_API_TOKEN": "stored-api-token-at-least-40-characters-long",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with patch.dict(os.environ, {}, clear=True), patch.object(
+                beta_auth_module, "_COMPROMISED_BETA_ACCESS_KEY_SHA256", digest
+            ):
+                credentials = launcher._ensure_local_desktop_auth(root)
+                self.assertNotEqual(credentials["MONKEY_BOT_BETA_ACCESS_KEY"], compromised)
+                self.assertGreaterEqual(len(credentials["MONKEY_BOT_BETA_ACCESS_KEY"]), 40)
+                persisted = json.loads(auth_path.read_text(encoding="utf-8"))
+                self.assertEqual(
+                    persisted["MONKEY_BOT_BETA_ACCESS_KEY"],
+                    credentials["MONKEY_BOT_BETA_ACCESS_KEY"],
+                )
+                for name in (
+                    "MONKEY_BOT_SESSION_SECRET",
+                    "MONKEY_BOT_BETA_ACCESS_KEY",
+                    "MONKEY_BOT_API_TOKEN",
+                ):
+                    os.environ.pop(name, None)
+                second = launcher._ensure_local_desktop_auth(root)
+                self.assertEqual(second, credentials)
 
     def test_configure_environment_loads_dotenv_and_preserves_process_environment(self):
         import app.desktop_launcher as launcher
