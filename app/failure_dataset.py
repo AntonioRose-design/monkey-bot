@@ -358,7 +358,7 @@ class FailureDataset:
                 "max": round(max([float(r.get("confidence") or 0) for r in (evidence.get("regions") or [])] or [0]), 3),
                 "regions": len(evidence.get("regions") or []),
             },
-            "ocr_text": str(ocr_text or "")[:1000],
+            "ocr_text": str(evidence.get("text") or "")[:1000],  # scrubbed, never raw OCR
             "last_tap": None,
             "recovery": "recover_to_verified_hud_or_park_named",
             "next_fix": next_fix_for(code, scene),
