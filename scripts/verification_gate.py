@@ -29,7 +29,7 @@ Exit: 0 pass, 1 fail (block merge), 2 config/usage error (also block).
 """
 from __future__ import annotations
 import argparse, ast, json, re, subprocess, sys
-from collections import Counter, defaultdict
+from collections import Counter
 from pathlib import Path
 
 SURFACE_EXT = {".html", ".jsx", ".tsx", ".js", ".mjs"}
@@ -84,7 +84,6 @@ class Gate:
 
     # 1 duplicate nav -------------------------------------------------
     def check_duplicate_nav(self):
-        labels = [re.escape(x) for x in self.cfg["singleton_labels"]]
         btn = re.compile(r"<(?:button|a|li)\b[^>]*>(.*?)</(?:button|a|li)>", re.I | re.S)
         attr = re.compile(r'\b(id|data-route|data-quick-action|data-nav)="([^"]+)"')
         for f in expand_globs(self.root, self.cfg["surface_globs"]):
@@ -103,7 +102,6 @@ class Gate:
                 if len(hits) > 1:
                     self.fail("duplicate-nav",
                               f"{self.rel(f)}: alias group {group!r} has {len(hits)} nav entries {hits} (max 1, old+new duplicate)")
-            for kind, vals in defaultdict(list).items(): pass
             seen = Counter(f"{k}={v}" for k, v in attr.findall(text)
                            if not any(c in v for c in "+'`${}"))  # JS template, not a literal id
             for k, n in seen.items():
