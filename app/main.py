@@ -50,6 +50,7 @@ from .character_switcher import CharacterSwitcher, character_key
 from .commander_intent import router as commander_intent_router
 from .event_intelligence import router as event_intelligence_router
 from .fleet_command import router as fleet_command_router
+from .fleet_canonical import canonical_fleet
 from .scan_delivery import router as scan_delivery_router
 from .remote_gateway import (
     router as remote_gateway_router, configured_remote_agent, set_active_remote_agent, stop_configured_agent,
@@ -354,9 +355,9 @@ def _run_auto_setup_job(job_id: str, finalize: bool, api_token: str) -> None:
         completed = bool(result.get("success"))
         stage_name = str(result.get("stage") or "complete")
         _stage_next_steps = {
-            "android_base_ready": "Connect a local ADB source with Ant Legion (com.global.antgame) installed, then click 1-Click Auto-Setup again to transfer the game.",
+            "android_base_ready": "Open MonkeyEmu-01, sign in to Google Play yourself and install Ant Legion (com.global.antgame) from the official store, then click 1-Click Auto-Setup again to verify it. MonkeyBot does not transfer APKs.",
             "android_boot_not_verified": "Android did not pass ADB boot verification. Click 1-Click Auto-Setup again to retry the boot check; no installed marker was written.",
-            "game_not_verified": "Android booted but Ant Legion was not verified in the guest. Click 1-Click Auto-Setup again to retry the game install and launch check.",
+            "game_not_verified": "Android booted but Ant Legion was not verified in the guest. Install/update it from the official Google Play Store inside MonkeyEmu-01, then click 1-Click Auto-Setup again.",
             "ready": "MonkeyEmu-01 is verified. Create or start your nest from Your instances.",
         }
         next_step = str(result.get("next_step") or _stage_next_steps.get(stage_name) or
@@ -1280,7 +1281,9 @@ def desktop_build():
         'app_version': APP_VERSION,
         'vision_version': VISION_VERSION,
         'vision_label': VISION_LABEL,
-        'commit_hash': commit_hash or info['commitShort'],
+        'commit_hash': commit_hash or (
+            info['commitShort'] if info['commitShort'] != 'unknown'
+            else 'v' + APP_VERSION),
         'commit': info['commit'],
         'build_id': info['buildId'],
         'platform': info['platform'],
@@ -1414,6 +1417,7 @@ def _instance_response(row):
     item['ldconsole_path'] = console_path
     item['launcher_path'] = console_path
     item['bot_enabled'] = bool(item.get('bot_enabled', 1))
+    item['explicitly_linked'] = bool(item.get('explicitly_linked'))
     item['adb_status'] = item.get('adb_status') or 'unknown'
     item['adb_message'] = item.get('adb_message') or ''
     provider = str(item.get('provider') or '')
@@ -1512,6 +1516,48 @@ def _instance_response(row):
     return item
 
 
+def _disk_backed_rows(rows) -> list:
+    """Count truth is disk-derived: an LDPlayer row whose vms/leidian<N>
+    folder is gone (deleted in LDPlayer) is stale DB history, not a nest.
+    Filtering at read time fixes the total without waiting for a rescan."""
+    kept = []
+    for row in rows:
+        item = dict(row)
+        if (item.get('emulator_engine') == 'LDPlayer'
+                and item.get('console_path')
+                and item.get('emulator_index') is not None):
+            vms_root = Path(item['console_path']).parent / 'vms'
+            vm_dir = vms_root / f"leidian{int(item['emulator_index'])}"
+            # Only a proven deletion filters: the install's vms store
+            # exists but this nest's folder is gone from it.
+            if vms_root.is_dir() and not vm_dir.is_dir():
+                continue
+        kept.append(row)
+    return kept
+
+
+def _linked_instance_ids(db) -> set[str]:
+    """Instances explicitly linked via an active account assignment."""
+    try:
+        return {str(row[0]) for row in db.execute(
+            "SELECT instance_id FROM assignments WHERE released_at IS NULL")}
+    except Exception:
+        return set()
+
+
+def _canonical_responses(rows, linked_ids, include_external=False):
+    """Default counts/cards: disk-backed canonical fleet only.
+
+    Both truths apply: stale LDPlayer rows whose nest folder is gone are
+    dropped first (_disk_backed_rows), then the canonical fleet collapses
+    phantoms/duplicates. Neither filter replaces the other.
+    """
+    return [_instance_response(row) for row in canonical_fleet(
+        [dict(row) for row in _disk_backed_rows(rows)],
+        include_external=include_external,
+        linked_ids=linked_ids)]
+
+
 def _fleet_counts(instances: list[dict]) -> dict[str, int]:
     """Honest KPI counts computed from the exact rows being returned."""
     return {
@@ -1530,11 +1576,35 @@ def _fleet_counts(instances: list[dict]) -> dict[str, int]:
     }
 
 
-def discover_and_register_instances():
-    """Synchronize the host's read-only multi-emulator inventory."""
+def discover_and_register_instances(include_external=False,
+                                    linked_discovery_keys=None):
+    """Synchronize the canonical fleet (LDPlayer + Monkey-managed).
+
+    External Nox/generic-ADB rows are excluded and pruned unless explicitly
+    linked (active account assignment, explicitly_linked flag, or a key the
+    caller passes as explicitly linked) or ``include_external`` is set.
+    """
     if not (WINDOWS_ONLY or LINUX_HOST):
         return {'supported': False, 'discovered': 0, 'running': 0, 'stopped': 0, 'instances': []}
-    discovered, scanned_manager_paths = scan_host_emulators_with_status()
+    linked_keys = {str(k) for k in (linked_discovery_keys or set())}
+    linked_ids: set[str] = set()
+    try:
+        with connect() as db:
+            linked_ids = _linked_instance_ids(db)
+            linked_keys |= {str(row[0]) for row in db.execute(
+                """SELECT discovery_key FROM android_instances
+                   WHERE discovery_key IS NOT NULL AND (
+                       explicitly_linked=1 OR id IN (
+                           SELECT instance_id FROM assignments
+                           WHERE released_at IS NULL))""")}
+    except Exception:
+        pass
+    discovered, scanned_manager_paths = scan_host_emulators_with_status(
+        include_external=include_external, linked_discovery_keys=linked_keys)
+    # Defense in depth: never register phantoms/duplicates even if a scanner
+    # (or a stale build) still reports them.
+    discovered = canonical_fleet(
+        discovered, include_external=include_external, linked_keys=linked_keys)
     checked_at = now()
     managed_providers = {'LDPlayer', 'BlueStacks', 'MEmu', 'Nox'}
     discovered_managed_keys = {
@@ -1565,26 +1635,30 @@ def discover_and_register_instances():
             if existing:
                 db.execute("""UPDATE android_instances SET name=?,provider=?,status=?,
                     endpoint=?,updated_at=?,emulator_engine=?,emulator_index=?,adb_port=?,
-                    emulator_state=?,console_path=?,discovery_key=?,adb_status=?,adb_message=?
+                    emulator_state=?,console_path=?,discovery_key=?,adb_status=?,adb_message=?,
+                    explicitly_linked=MAX(explicitly_linked,?)
                     WHERE id=?""",
                     (record['name'], record['provider'], record['status'],
                      record.get('endpoint'), checked_at, record['emulator_engine'],
                      record.get('emulator_index'), record.get('adb_port'),
                      record['emulator_state'], record.get('console_path'),
                      record['discovery_key'], record.get('adb_status', 'unknown'),
-                     record.get('adb_message', ''), existing['id']))
+                     record.get('adb_message', ''),
+                     1 if record['discovery_key'] in linked_keys else 0,
+                     existing['id']))
             else:
                 db.execute("""INSERT INTO android_instances
                     (id,name,provider,region,status,endpoint,created_at,updated_at,
                      discovery_key,emulator_engine,emulator_index,adb_port,emulator_state,
-                     console_path,adb_status,adb_message)
-                    VALUES(?,?,?,NULL,?,?,?, ?,?,?,?,?,?,?,?,?)""",
+                     console_path,adb_status,adb_message,explicitly_linked)
+                    VALUES(?,?,?,NULL,?,?,?, ?,?,?,?,?,?,?,?,?,?)""",
                     (str(uuid4()), record['name'], record['provider'], record['status'],
                      record.get('endpoint'), checked_at, checked_at,
                      record['discovery_key'], record['emulator_engine'],
                      record.get('emulator_index'), record.get('adb_port'),
                      record['emulator_state'], record.get('console_path'),
-                     record.get('adb_status', 'unknown'), record.get('adb_message', '')))
+                     record.get('adb_status', 'unknown'), record.get('adb_message', ''),
+                     1 if record['discovery_key'] in linked_keys else 0))
 
         # A persisted standalone ADB row can survive after its transport becomes
         # manager-owned (for example the SM_G973N / V2218A aliases). Retire or
@@ -1617,9 +1691,16 @@ def discover_and_register_instances():
                     console_port = 5554 + index * 2
                     managed_transport_ports.update((console_port, console_port + 1))
 
-        if managed_transport_ports:
-            stale_adb_rows = db.execute("""SELECT id,name,endpoint,adb_port FROM android_instances
-                WHERE provider='ADB' AND discovery_key LIKE 'adb:%'""").fetchall()
+        discovered_keys = {record['discovery_key'] for record in discovered}
+        if True:
+            # Prune stale external rows (Nox phantoms, generic ADB aliases
+            # such as SM G973N / V2218A) whether or not their manager was
+            # scanned: unlinked Nox/ADB is not part of the canonical fleet.
+            # Explicitly linked rows (flag or active assignment) survive.
+            stale_adb_rows = db.execute("""SELECT id,name,provider,endpoint,adb_port,
+                    discovery_key,explicitly_linked FROM android_instances
+                WHERE provider IN ('ADB','Nox')
+                  AND discovery_key IS NOT NULL""").fetchall()
             for stale in stale_adb_rows:
                 alias_ports = set()
                 if stale["adb_port"] is not None:
@@ -1634,8 +1715,13 @@ def discover_and_register_instances():
                     alias_ports.add(int(tcp.group(1)))
                 elif emulator:
                     alias_ports.add(int(emulator.group(1)) + 1)
-                if not alias_ports.intersection(managed_transport_ports):
+                if stale["discovery_key"] in discovered_keys:
                     continue
+                if stale["explicitly_linked"] or stale["id"] in linked_ids:
+                    continue
+                # Unlinked external row absent from canonical discovery is
+                # stale/phantom regardless of port aliasing.
+                _ = alias_ports
                 references = db.execute(
                     'SELECT COUNT(*) AS total FROM assignments WHERE instance_id=?',
                     (stale["id"],)
@@ -1647,12 +1733,14 @@ def discover_and_register_instances():
                         (checked_at, stale["id"])
                     )
                     db.execute(
-                        """UPDATE android_instances SET name=?,provider='ADB (retired)',
+                        """UPDATE android_instances SET name=?,provider=?,
                            status='offline',emulator_state='stopped',discovery_key=NULL,
                            bot_enabled=0,adb_status='unknown',
-                           adb_message='Standalone ADB alias is now represented by a managed emulator slot.',
+                           adb_message='External Nox/ADB row is not part of the canonical fleet (LDPlayer + managed) unless explicitly linked.',
                            updated_at=? WHERE id=?""",
-                        (f"[Retired] {stale['name']}", checked_at, stale["id"])
+                        (f"[Retired] {stale['name']}",
+                         f"{stale['provider']} (retired)",
+                         checked_at, stale["id"])
                     )
                 else:
                     db.execute('DELETE FROM android_instances WHERE id=?', (stale["id"],))
@@ -1689,7 +1777,16 @@ def discover_and_register_instances():
                     f"leidian{int(saved['emulator_index'])}"
                 ).is_dir()
             )
-            if not (successful_scan_missed_row or missing_launcher or missing_ld_vm):
+            duplicate_of_discovered = any(
+                record.get('provider') == saved['provider']
+                and record.get('emulator_index') is not None
+                and saved['emulator_index'] is not None
+                and int(record['emulator_index']) == int(saved['emulator_index'])
+                and str(record.get('console_path') or '').casefold()
+                    == console_path.casefold()
+                for record in discovered)
+            if not (successful_scan_missed_row or missing_launcher
+                    or missing_ld_vm or duplicate_of_discovered):
                 continue
 
             references = db.execute(
@@ -1715,11 +1812,12 @@ def discover_and_register_instances():
 
         rows = db.execute('''SELECT id,name,provider,region,status,endpoint,host_id,created_at,
             updated_at,last_seen_at,discovery_key,emulator_engine,emulator_index,adb_port,
-            emulator_state,console_path,characters_scanned_at,bot_enabled,adb_status,adb_message
+            emulator_state,console_path,characters_scanned_at,bot_enabled,adb_status,adb_message,
+            explicitly_linked
             FROM android_instances WHERE discovery_key IS NOT NULL
             ORDER BY provider,name,emulator_index''').fetchall()
 
-    instances = [_instance_response(row) for row in rows]
+    instances = _canonical_responses(rows, linked_ids, include_external)
     counts = _fleet_counts(instances)
     return {
         'supported': True,
@@ -1731,9 +1829,10 @@ def discover_and_register_instances():
     }
 
 @app.post('/api/instances/discover')
-def discover_instances():
+def discover_instances(include_external: bool = False):
     try:
-        return discover_and_register_instances()
+        return discover_and_register_instances(
+            include_external=include_external)
     except Exception as exc:
         logging.getLogger(__name__).exception("Emulator discovery failed")
         raise HTTPException(500, 'Emulator discovery failed. Check the Monkey Bot host logs.') from exc
@@ -1910,20 +2009,15 @@ def monkey_emulator_game_update():
 
 @app.post('/api/monkey-emulator/extract-local-apk')
 def monkey_emulator_extract_local_apk(payload: dict[str, Any] | None = None):
-    """Extract every installed Ant Legion split from a connected local ADB source."""
-    payload = payload or {}
-    serial = str(payload.get("serial") or "").strip()
-    if len(serial) > 160 or any(ord(char) < 32 for char in serial):
-        raise HTTPException(400, "ADB serial is invalid.")
-    install = payload.get("install", True)
-    if type(install) is not bool:
-        raise HTTPException(400, "install must be a boolean.")
-    args: list[str] = []
-    if serial:
-        args.extend(["--serial", serial])
-    if install:
-        args.append("--install")
-    return _monkey_emulator_action("extract-apk", *args, timeout=7200)
+    """Disabled: Ant Legion is official-Google-Play-only inside the guest."""
+    raise HTTPException(409, {
+        "code": "official_store_only",
+        "message": ("MonkeyBot does not pull or transfer Ant Legion APKs from "
+                    "other emulators/devices. Install it from the official "
+                    "Google Play Store inside MonkeyEmu-01 (manual sign-in), "
+                    "then run Auto-Setup again to verify."),
+        "store_url": "https://play.google.com/store/apps/details?id=com.global.antgame",
+    })
 
 
 @app.post('/api/monkey-emulator/sync-game-update')
@@ -2633,7 +2727,10 @@ def connect_adb(payload: dict[str, Any]):
     except RuntimeError as exc:
         raise HTTPException(502, str(exc)) from exc
     try:
-        discovery = discover_and_register_instances()
+        # A user-supplied ADB endpoint is an explicit link: that one
+        # transport joins the fleet, other generic ADB stays excluded.
+        discovery = discover_and_register_instances(
+            linked_discovery_keys={f"adb:{endpoint.casefold()}"})
     except Exception:
         logging.getLogger(__name__).exception("ADB connected but fleet refresh failed")
         discovery = {'supported': True, 'discovered': 0, 'instances': []}
@@ -2731,16 +2828,17 @@ def assign_instance_farm_preset(instance_id: str, payload: dict[str, Any]):
             'assigned_at': row['assigned_at'], 'updated_at': row['updated_at']}
 
 @app.get('/api/instances')
-def list_instances():
+def list_instances(include_external: bool = False):
+    """Canonical fleet by default; include_external is the explicit opt-in."""
     with connect() as db:
         rows = db.execute('''SELECT id,name,provider,region,status,endpoint,host_id,created_at,
             updated_at,last_seen_at,discovery_key,emulator_engine,emulator_index,adb_port,
-            emulator_state,console_path,bot_enabled,adb_status,adb_message
+            emulator_state,console_path,bot_enabled,adb_status,adb_message,explicitly_linked
             FROM android_instances
             WHERE provider IS NULL OR provider NOT LIKE '%(retired)'
             ORDER BY provider,name,created_at''').fetchall()
-    return [_instance_response(row) for row in rows]
-
+        linked_ids = _linked_instance_ids(db)
+    return _canonical_responses(rows, linked_ids, include_external)
 
 def _character_response(row):
     return {
@@ -2761,7 +2859,7 @@ def _character_response(row):
 
 
 @app.get('/api/state')
-def get_api_state():
+def get_api_state(include_external: bool = False):
     """Return the live fleet snapshot with the latest persisted character scan records."""
     with connect() as db:
         instance_rows = db.execute("""SELECT * FROM android_instances
@@ -2769,13 +2867,18 @@ def get_api_state():
             ORDER BY provider,name,created_at""").fetchall()
         character_rows = db.execute("""SELECT * FROM instance_characters
             ORDER BY instance_id,sort_order,id""").fetchall()
+        linked_ids = _linked_instance_ids(db)
     characters = [_character_response(row) for row in character_rows]
     latest_by_instance = {}
     for character in characters:
         current = latest_by_instance.get(character["instance_id"])
         if not current or str(character.get("scanned_at") or "") > str(current):
             latest_by_instance[character["instance_id"]] = character.get("scanned_at")
-    instances = [_instance_response(row) for row in instance_rows]
+    instances = _canonical_responses(instance_rows, linked_ids, include_external)
+    fleet_ids = {item["id"] for item in instances}
+    characters = [c for c in characters if c["instance_id"] in fleet_ids]
+    latest_by_instance = {k: v for k, v in latest_by_instance.items()
+                          if k in fleet_ids}
     return {
         "instances": instances,
         "counts": _fleet_counts(instances),
@@ -3824,11 +3927,17 @@ def instance_health(stale_after_seconds: int = 300):
     current = datetime.now(timezone.utc)
     with connect() as db:
         rows = db.execute('''SELECT id,name,provider,region,status,last_seen_at,runtime_seen_at,
+            emulator_engine,emulator_index,adb_port,endpoint,discovery_key,
+            console_path,emulator_state,explicitly_linked,updated_at,
             CASE WHEN heartbeat_token_hash IS NULL OR heartbeat_token_hash='' THEN 0 ELSE 1 END
             AS heartbeat_configured
             FROM android_instances
-            WHERE provider IS NULL OR provider!='LDPlayer (retired)'
+            WHERE provider IS NULL OR provider NOT LIKE '%(retired)'
             ORDER BY created_at,name''').fetchall()
+        # Canonical fleet total, same as counts/cards everywhere else.
+        rows = canonical_fleet(
+            [dict(row) for row in _disk_backed_rows(rows)],
+            linked_ids=_linked_instance_ids(db))
     instances = []
     for row in rows:
         item = dict(row)
@@ -4046,6 +4155,10 @@ def assign_account(payload: AssignmentCreate):
             assignment_id = str(uuid4())
             db.execute('INSERT INTO assignments(id,account_id,instance_id,assigned_at) VALUES(?,?,?,?)',
                        (assignment_id, payload.account_id, payload.instance_id, now()))
+            # Linking an account is the explicit link that keeps an
+            # external Nox/ADB row in the canonical fleet.
+            db.execute('UPDATE android_instances SET explicitly_linked=1 WHERE id=?',
+                       (payload.instance_id,))
         except IntegrityError as exc:
             raise HTTPException(409, 'Account or instance already has an active assignment') from exc
     return {'id': assignment_id, 'account_id': payload.account_id, 'instance_id': payload.instance_id, 'status': 'assigned'}

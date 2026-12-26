@@ -73,6 +73,14 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
         )
 
 
+    def test_desktop_url_never_unknown_version(self):
+        import app.desktop_launcher as launcher
+        with patch.dict(os.environ, {"MONKEY_BOT_DESKTOP_COMMIT": "unknown"}, clear=False):
+            url = launcher.desktop_url()
+        self.assertNotIn("v=unknown", url)
+        self.assertTrue(url.startswith(launcher.BASE_URL + "/?v="))
+        self.assertNotIn("🐒", launcher._SPLASH_HTML)
+
     def test_windows_launcher_attaches_to_existing_local_engine_without_rebinding(self):
         source = (ROOT / "app" / "desktop_launcher.py").read_text(encoding="utf-8")
         self.assertIn('BASE_URL = "http://localhost:8000"', source)
