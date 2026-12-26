@@ -418,17 +418,17 @@ def _open_colony_drawer(executor, instance_id, routine, adb_path, adb_serial, st
            for name in ("Mantis Cave", "Insect Farm", "Building", "Construction")):
         return inspection
     opener = executor._best_region(
-        inspection, ("More", "Building", "Buildings", "Construction", "Queue"))
+        inspection, ("More", "Building", "Buildings", "Construction"))
     if opener is None:
         # One fresh recapture (measured, bounded): a mid-animation frame
         # with scene unknown/conf 0 must not strand the routine.
         inspection = _capture(executor, instance_id, adb_path, adb_serial)
         opener = executor._best_region(
-            inspection, ("More", "Building", "Buildings", "Construction", "Queue"))
+            inspection, ("More", "Building", "Buildings", "Construction"))
     if opener is None:
         raise RuntimeError(
             f"[drawer_opener_not_found] {routine}: no OCR-confirmed More / "
-            f"Building / Construction / Queue drawer opener; observed "
+            f"Building / Construction drawer opener; observed "
             f"[{_observed_labels(inspection)}]. No blind tap issued."
             + _teach_advisory_hint(executor, ("More", "Building"), inspection))
     inspection = executor._tap_verified_region(
