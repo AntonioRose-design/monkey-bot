@@ -4,8 +4,8 @@
      (Beard standing rule, 2026-12-25: no platform left behind the
      browser). Polls the shared /api/build-info; when the build changes
      under an open page it purges shell caches, updates the service
-     worker and reloads exactly once for that build. The build chip is
-     always visible so any screenshot proves which build is running;
+     worker and reloads exactly once for that build. The version chip is
+     always visible so any screenshot proves which version is running;
      tapping it opens What's New. Native store builds do not exist —
      this is the real PWA/web update path, not a store claim. */
   const BUILD_URL = '/api/build-info';
@@ -21,19 +21,20 @@
   });
   window.addEventListener('appinstalled', () => { window.__monkeybotInstallPrompt = null; });
 
-  function buildLabel(info) {
-    if (!info) return 'Build …';
+  function versionLabel(info) {
+    if (!info) return 'Version …';
     const id = info.runningBuildId || info.buildId || '';
-    return id ? `Build ${id}` : `MonkeyBot v${info.version || '—'}`;
+    return id ? `Version ${id}` : `MonkeyBot v${info.version || '—'}`;
   }
 
   function showChip(info) {
-    let chip = document.getElementById('monkeybot-build-chip');
+    let chip = document.getElementById('monkeybot-version-chip');
     if (!chip) {
       chip = document.createElement('button');
-      chip.id = 'monkeybot-build-chip';
+      chip.id = 'monkeybot-version-chip';
       chip.type = 'button';
-      chip.title = "What's New in this build";
+      chip.title = "What's New in this version";
+      chip.setAttribute('aria-label', "MonkeyBot version — open What's New");
       Object.assign(chip.style, {
         position: 'fixed', left: '10px', zIndex: '2147483000',
         bottom: 'calc(54px + env(safe-area-inset-bottom, 0px))',
@@ -48,7 +49,7 @@
       });
       document.body.appendChild(chip);
     }
-    chip.textContent = buildLabel(info);
+    chip.textContent = versionLabel(info);
     chip.dataset.buildId = (info && (info.runningBuildId || info.buildId)) || '';
   }
 

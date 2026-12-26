@@ -113,12 +113,19 @@ class LauncherWiringTests(unittest.TestCase):
 
 
 class PwaWatcherTests(unittest.TestCase):
-    def test_watcher_polls_purges_reloads_once_and_shows_build(self):
+    def test_watcher_polls_purges_reloads_once_and_shows_version(self):
         js = (ROOT / "app/static/pwa.js").read_text(encoding="utf-8")
-        for marker in ("/api/build-info", "monkeybot-build-chip", "CLEAR_CACHES",
+        for marker in ("/api/build-info", "monkeybot-version-chip", "CLEAR_CACHES",
                        "registration.update()", "visibilitychange",
                        "monkeybot-reloaded-for-build", "whatsNewButton"):
             self.assertIn(marker, js)
+        # Human label (Beard, 2026-12-25): the bottom-left chip is a
+        # version marker, not a game/dev "Build" button.
+        self.assertIn("`Version ${id}`", js)
+        self.assertIn("'Version …'", js)
+        self.assertNotIn("`Build ${id}`", js)
+        self.assertNotIn("'Build …'", js)
+        self.assertNotIn("monkeybot-build-chip", js)
         sw = (ROOT / "app/static/sw.js").read_text(encoding="utf-8")
         self.assertIn("monkeybot-shell-v4", sw)
         self.assertIn("CLEAR_CACHES", sw)
