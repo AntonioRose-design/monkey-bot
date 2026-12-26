@@ -286,23 +286,13 @@ class CharacterSwitcher:
 
     @staticmethod
     def _adb(adb_path: str, adb_serial: str, *args: str, timeout: int = 12):
-        from .adb_transport import canonical_adb_serial
-        serial = canonical_adb_serial(adb_serial)
-        if not serial:
+        # Central transport: TCP canonical rewrite, registered-identity
+        # guard before input, reconnect/backoff with named failure codes.
+        from .adb_transport import run_adb_command
+        if not str(adb_serial or "").strip():
             raise RuntimeError("Character switching requires a resolved ADB serial.")
-        result = run_hidden(
-            [adb_path, "-s", serial, *args],
-            capture_output=True, text=False, timeout=timeout, check=False,
-        )
-        if result.returncode != 0:
-            detail = (result.stderr or b"").decode("utf-8", "replace")
-            if "not found" in detail or "offline" in detail:
-                run_hidden([adb_path, "connect", serial], capture_output=True,
-                           text=False, timeout=timeout, check=False)
-                result = run_hidden(
-                    [adb_path, "-s", serial, *args],
-                    capture_output=True, text=False, timeout=timeout, check=False,
-                )
+        result = run_adb_command(adb_path, adb_serial, list(args),
+                                 timeout=timeout)
         if result.returncode != 0:
             stderr = result.stderr.decode("utf-8", errors="replace") if isinstance(result.stderr, bytes) else str(result.stderr or "")
             stdout = result.stdout.decode("utf-8", errors="replace") if isinstance(result.stdout, bytes) else str(result.stdout or "")

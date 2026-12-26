@@ -3,6 +3,13 @@
 ADB's host protocol binds a selected device to a single service on a socket; shell/exec
 services are one-shot streams. The client object is persistent and reuses the configured
 ADB server endpoint, while each command gets a correctly scoped service socket.
+
+Serial stability (Beard, 2026-12-25): every command is rewritten to the
+registered canonical serial for its instance (see app.adb_stability), input
+commands verify identity before anything is sent, and device-not-found /
+device-offline / ADB server version-mismatch failures reconnect with bounded
+backoff and retry -- those errors prove the command never reached the device.
+Exhausted retries surface a named ``[adb_*]`` failure code.
 """
 from __future__ import annotations
 import re
@@ -140,10 +147,87 @@ _CLIENTS = {}
 _MAX_CACHED_CLIENTS = 64
 _CLIENTS_LOCK = threading.RLock()
 
-def run_adb_command(adb_path, serial, args, timeout=8):
-    """Route shell actions through a cached ADB-server client, falling back safely."""
-    serial = canonical_adb_serial(serial)
-    key = (str(adb_path), str(serial))
+
+def _is_input_command(args) -> bool:
+    command = [str(part) for part in args]
+    return len(command) >= 2 and command[0] == "shell" and command[1] == "input"
+
+
+def _result_text(result) -> str:
+    parts = []
+    for value in (getattr(result, "stderr", ""), getattr(result, "stdout", "")):
+        if isinstance(value, bytes):
+            parts.append(value.decode("utf-8", "replace"))
+        elif value:
+            parts.append(str(value))
+    return "\n".join(parts)
+
+
+def _adb_host_command(adb_path, args, timeout=5):
+    """One host-side adb command (connect/disconnect/server restart)."""
+    from .process_utils import run_hidden
+    try:
+        return run_hidden(
+            [str(adb_path), *[str(part) for part in args]],
+            capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=timeout, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def reconnect_adb(adb_path, serial, code, *, restart_server=False):
+    """Reconnect one instance after a retryable ADB failure.
+
+    Version mismatch: restart the server once with this same adb binary so
+    server and client versions match, then re-connect the TCP alias; the
+    emulator-form canonical is rediscovered by the new server on its own.
+    Not-found/offline: drop any stale TCP connect state and reconnect the
+    alias for the registered index. Never touches another instance's serial.
+    """
+    from .adb_stability import (
+        ADB_SERVER_VERSION_MISMATCH, ldplayer_aliases, ldplayer_index_for_serial,
+        lookup_identity,
+    )
+    identity = lookup_identity(adb_path, serial)
+    index = identity.index if identity is not None else ldplayer_index_for_serial(serial)
+    tcp_alias = ldplayer_aliases(index)[1] if index is not None else None
+    if code == ADB_SERVER_VERSION_MISMATCH and restart_server:
+        _adb_host_command(adb_path, ["kill-server"])
+        _adb_host_command(adb_path, ["start-server"])
+    if tcp_alias:
+        _adb_host_command(adb_path, ["disconnect", tcp_alias])
+        _adb_host_command(adb_path, ["connect", tcp_alias])
+    elif str(serial).strip():
+        # Generic TCP serial: reconnect exactly that endpoint, nothing else.
+        _adb_host_command(adb_path, ["disconnect", str(serial).strip()])
+        _adb_host_command(adb_path, ["connect", str(serial).strip()])
+
+
+def run_adb_command(adb_path, serial, args, timeout=8, *,
+                    expected_index=None, expected_name=None):
+    """Route shell actions through a cached ADB-server client, falling back safely.
+
+    Canonical-serial rewrite + input identity guard + reconnect/retry with
+    backoff on device-not-found/offline/server-version-mismatch. A command
+    that still fails after reconnects returns with a named ``[adb_*]`` code
+    prefixed to stderr; an identity refusal raises AdbStabilityError before
+    any input is sent.
+    """
+    from .adb_stability import (
+        ADB_SERVER_VERSION_MISMATCH, RECONNECT_BACKOFF_SECONDS, RETRYABLE_CODES,
+        canonical_serial_for, classify_adb_error, verify_input_identity,
+    )
+    command = list(args)
+    if _is_input_command(command):
+        canonical = verify_input_identity(
+            adb_path, serial,
+            expected_index=expected_index, expected_name=expected_name,
+        )
+    else:
+        canonical = canonical_serial_for(adb_path, serial)
+    canonical = canonical_adb_serial(canonical)
+    key = (str(adb_path), canonical)
     with _CLIENTS_LOCK:
         client = _CLIENTS.pop(key, None)
         if client is None:
@@ -151,4 +235,27 @@ def run_adb_command(adb_path, serial, args, timeout=8):
         _CLIENTS[key] = client  # most-recently-used last
         while len(_CLIENTS) > _MAX_CACHED_CLIENTS:
             _CLIENTS.pop(next(iter(_CLIENTS)))
-    return client.run(str(serial), list(args), timeout=timeout)
+    result = client.run(canonical, command, timeout=timeout)
+    server_restarted = False
+    for delay in RECONNECT_BACKOFF_SECONDS:
+        if getattr(result, "returncode", 0) == 0:
+            return result
+        code = classify_adb_error(_result_text(result))
+        if code not in RETRYABLE_CODES:
+            return result
+        restart = code == ADB_SERVER_VERSION_MISMATCH and not server_restarted
+        server_restarted = server_restarted or restart
+        reconnect_adb(adb_path, canonical, code, restart_server=restart)
+        time.sleep(delay)
+        result = client.run(canonical, command, timeout=timeout)
+    if getattr(result, "returncode", 0) != 0:
+        code = classify_adb_error(_result_text(result))
+        if code in RETRYABLE_CODES:
+            prefix = f"[{code}] "
+            stderr = getattr(result, "stderr", b"")
+            if isinstance(stderr, bytes):
+                if not stderr.startswith(prefix.encode()):
+                    result.stderr = prefix.encode() + stderr
+            elif not str(stderr or "").startswith(prefix):
+                result.stderr = prefix + str(stderr or "")
+    return result
