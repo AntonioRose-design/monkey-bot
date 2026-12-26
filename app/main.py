@@ -51,6 +51,10 @@ from .commander_intent import router as commander_intent_router
 from .event_intelligence import router as event_intelligence_router
 from .fleet_command import router as fleet_command_router
 from .fleet_canonical import canonical_fleet
+from .protected_slots import (
+    PROTECTED_CODE, PROTECTED_MESSAGE, bots_on_label, display_name,
+    is_protected_character, is_protected_instance,
+)
 from .scan_delivery import router as scan_delivery_router
 from .remote_gateway import (
     router as remote_gateway_router, configured_remote_agent, set_active_remote_agent, stop_configured_agent,
@@ -871,6 +875,9 @@ class HarvesterStart(BaseModel):
 class RotationStart(BaseModel):
     instance_ids: list[str] = Field(min_length=1)
     max_concurrent_slots: int = Field(default=3, ge=1, strict=True)
+    # Frosty (manual-play protected) is excluded unless this explicit
+    # override is sent; no UI control sends it.
+    explicit_protected_override: bool = False
 
 
 class RotationPause(BaseModel):
@@ -883,10 +890,12 @@ class AdbRepairRequest(BaseModel):
 
 class CharacterRotationUpdate(BaseModel):
     included_character_ids: list[str] = Field(default_factory=list, max_length=1000)
+    explicit_protected_override: bool = False
 
 
 class CharacterIncludeUpdate(BaseModel):
     include_in_rotation: bool
+    explicit_protected_override: bool = False
 
 
 def _diagnostics_payload(instance_id: str | None, limit: int,
@@ -1437,7 +1446,11 @@ def _instance_response(row):
     # Keep the legacy field for older clients while exposing a provider-neutral name.
     item['ldconsole_path'] = console_path
     item['launcher_path'] = console_path
-    item['bot_enabled'] = bool(item.get('bot_enabled', 1))
+    item['protected_manual'] = is_protected_instance(item)
+    # Guard truth, not stale DB truth: Frosty is BOT OFF unless an
+    # explicit override started it (no UI path does).
+    item['bot_enabled'] = bool(item.get('bot_enabled', 1)) and not item['protected_manual']
+    item['bot_guard_code'] = PROTECTED_CODE if item['protected_manual'] else None
     item['explicitly_linked'] = bool(item.get('explicitly_linked'))
     item['adb_status'] = item.get('adb_status') or 'unknown'
     item['adb_message'] = item.get('adb_message') or ''
@@ -1579,7 +1592,7 @@ def _canonical_responses(rows, linked_ids, include_external=False):
         linked_ids=linked_ids)]
 
 
-def _fleet_counts(instances: list[dict]) -> dict[str, int]:
+def _fleet_counts(instances: list[dict]) -> dict:
     """Honest KPI counts computed from the exact rows being returned."""
     return {
         'total': len(instances),
@@ -1594,6 +1607,10 @@ def _fleet_counts(instances: list[dict]) -> dict[str, int]:
         'external': sum(1 for row in instances
                         if row.get('emulator_engine') in {'LDPlayer', 'BlueStacks', 'MEmu', 'Nox'}),
         'launchable': sum(1 for row in instances if row.get('can_launch')),
+        'bots_on': sum(1 for row in instances if row.get('bot_enabled')),
+        'bots_on_label': bots_on_label(instances),
+        'bots_on_names': [display_name(row) for row in instances
+                          if row.get('bot_enabled')],
     }
 
 
@@ -2848,6 +2865,35 @@ def assign_instance_farm_preset(instance_id: str, payload: dict[str, Any]):
             'label': label, 'preset': config,
             'assigned_at': row['assigned_at'], 'updated_at': row['updated_at']}
 
+def _enforce_protected_bot_off(db, rows) -> list[str]:
+    """Clear stale BOT ON / queued work for the protected Frosty slot.
+
+    Enforcement only: never launches, selects, taps, or closes the
+    emulator Beard is playing.  Returns the protected instance ids.
+    """
+    protected = [dict(row) for row in rows if is_protected_instance(row)]
+    for row in protected:
+        active = db.execute("""SELECT COUNT(*) FROM automation_tasks
+            WHERE instance_id=? AND status IN ('queued','claimed','running')""",
+            (row['id'],)).fetchone()[0]
+        included = db.execute("""SELECT COUNT(*) FROM instance_characters
+            WHERE instance_id=? AND include_in_rotation=1""", (row['id'],)).fetchone()[0]
+        if not row.get('bot_enabled') and not active and not included:
+            continue
+        db.execute("UPDATE android_instances SET bot_enabled=0,updated_at=? WHERE id=?",
+                   (now(), row['id']))
+        db.execute("""UPDATE automation_tasks SET status='cancelled',updated_at=?,
+            last_error=? WHERE instance_id=? AND status='queued'""",
+                   (now(), PROTECTED_MESSAGE, row['id']))
+        db.execute("""UPDATE automation_tasks SET status='blocked',updated_at=?,
+            claimed_by=NULL,claimed_at=NULL,lease_expires_at=NULL,last_error=?
+            WHERE instance_id=? AND status IN ('claimed','running')""",
+                   (now(), PROTECTED_MESSAGE, row['id']))
+        db.execute("""UPDATE instance_characters SET include_in_rotation=0,updated_at=?
+            WHERE instance_id=?""", (now(), row['id']))
+    return [str(row['id']) for row in protected]
+
+
 @app.get('/api/instances')
 def list_instances(include_external: bool = False):
     """Canonical fleet by default; include_external is the explicit opt-in."""
@@ -2858,6 +2904,7 @@ def list_instances(include_external: bool = False):
             FROM android_instances
             WHERE provider IS NULL OR provider NOT LIKE '%(retired)'
             ORDER BY provider,name,created_at''').fetchall()
+        _enforce_protected_bot_off(db, rows)
         linked_ids = _linked_instance_ids(db)
     return _canonical_responses(rows, linked_ids, include_external)
 
@@ -2874,7 +2921,8 @@ def _character_response(row):
         "scanned_at": row["scanned_at"] or row["discovered_at"],
         "alliance_tag": row["alliance_tag"],
         "is_active": bool(row["is_active"]),
-        "include_in_rotation": bool(row["include_in_rotation"]),
+        "include_in_rotation": bool(row["include_in_rotation"]) and not is_protected_character(row),
+        "protected_manual": is_protected_character(row),
         "discovered_at": row["discovered_at"],
     }
 
@@ -2888,6 +2936,7 @@ def get_api_state(include_external: bool = False):
             ORDER BY provider,name,created_at""").fetchall()
         character_rows = db.execute("""SELECT * FROM instance_characters
             ORDER BY instance_id,sort_order,id""").fetchall()
+        _enforce_protected_bot_off(db, instance_rows)
         linked_ids = _linked_instance_ids(db)
     characters = [_character_response(row) for row in character_rows]
     latest_by_instance = {}
@@ -3023,8 +3072,11 @@ def update_character_rotation(instance_id: str, payload: CharacterRotationUpdate
         instance = db.execute("SELECT id FROM android_instances WHERE id=?", (instance_id,)).fetchone()
         if not instance:
             raise HTTPException(404, "Android emulator instance not found.")
-        existing = db.execute("SELECT id FROM instance_characters WHERE instance_id=?", (instance_id,)).fetchall()
+        existing = db.execute("SELECT id,character_name FROM instance_characters WHERE instance_id=?", (instance_id,)).fetchall()
         valid = {row["id"] for row in existing}
+        if not payload.explicit_protected_override:
+            protected_ids = {row["id"] for row in existing if is_protected_character(row)}
+            selected = [value for value in selected if value not in protected_ids]
         unknown = [value for value in selected if value not in valid]
         if unknown:
             raise HTTPException(422, "One or more selected characters do not belong to this LDPlayer slot.")
@@ -3044,6 +3096,14 @@ def update_character_rotation(instance_id: str, payload: CharacterRotationUpdate
 @app.patch('/api/instances/{instance_id}/characters/{character_id}/include')
 def update_character_include(instance_id: str, character_id: str, payload: CharacterIncludeUpdate):
     with connect() as db:
+        existing = db.execute(
+            "SELECT character_name FROM instance_characters WHERE id=? AND instance_id=?",
+            (character_id, instance_id)).fetchone()
+        if not existing:
+            raise HTTPException(404, "Character roster entry was not found for this LDPlayer slot.")
+        if (payload.include_in_rotation and is_protected_character(existing)
+                and not payload.explicit_protected_override):
+            raise HTTPException(409, PROTECTED_MESSAGE)
         cursor = db.execute("""UPDATE instance_characters SET include_in_rotation=?,updated_at=?
             WHERE id=? AND instance_id=?""",
             (int(payload.include_in_rotation), now(), character_id, instance_id))
@@ -3276,23 +3336,28 @@ def _character_rotation_response(instance_id: str, character_count: int,
 
 
 @app.post('/api/instances/{instance_id}/start-bot')
-def start_instance_bot(instance_id: str):
+def start_instance_bot(instance_id: str, explicit_protected_override: bool = False):
     """Start character rotation (main account first) when a saved roster exists; otherwise use the legacy profile."""
     record_execution_log(instance_id, "Bot Control", "INFO", "Start Bot requested; validating profile, network guard, and due routines.")
     # Launch & Run must use the same ordered character-cycle engine as the
     # explicit rotation queue. Never let a saved roster fall through to the
     # older one-account profile path.
     with connect() as db:
-        roster_instance = db.execute("""SELECT id,name,status,emulator_engine
+        roster_instance = db.execute("""SELECT id,name,status,emulator_engine,emulator_index,bot_enabled
             FROM android_instances WHERE id=?""", (instance_id,)).fetchone()
         if not roster_instance:
             raise HTTPException(404, 'Android emulator instance not found')
-        roster = db.execute("""SELECT id,include_in_rotation FROM instance_characters
+        if is_protected_instance(roster_instance) and not explicit_protected_override:
+            _enforce_protected_bot_off(db, [roster_instance])
+            raise HTTPException(409, PROTECTED_MESSAGE)
+        roster = db.execute("""SELECT id,character_name,include_in_rotation FROM instance_characters
             WHERE instance_id=? ORDER BY sort_order,id""", (instance_id,)).fetchall()
     if roster:
         if roster_instance["emulator_engine"] != "LDPlayer":
             raise HTTPException(409, "Saved character rosters are supported for LDPlayer slots only.")
-        selected_characters = [item for item in roster if item["include_in_rotation"]]
+        selected_characters = [item for item in roster if item["include_in_rotation"]
+                               and (explicit_protected_override
+                                    or not is_protected_character(item))]
         if not selected_characters:
             raise HTTPException(409, "No characters are included in rotation. Select at least one character in the Fleet roster.")
         if roster_instance["status"] != "online":
@@ -3320,7 +3385,9 @@ def start_instance_bot(instance_id: str):
             raise HTTPException(409, "A rotation queue is already active. Stop or reuse that queue before starting another.")
         try:
             rotation_state = rotation_scheduler.start(
-                [instance_id], max_concurrent_slots=1)
+                [instance_id], max_concurrent_slots=1,
+                **({"explicit_protected_override": True}
+                   if explicit_protected_override else {}))
         except (RuntimeError, ValueError) as exc:
             raise HTTPException(409, f"Character rotation could not start: {str(exc)[:240]}") from exc
         response = _character_rotation_response(
@@ -3638,7 +3705,7 @@ def start_rotation(payload: RotationStart):
             chunk = instance_ids[offset:offset + 500]
             placeholders = ",".join("?" for _ in chunk)
             rows = db.execute(
-                f"SELECT id,emulator_engine FROM android_instances WHERE id IN ({placeholders})",
+                f"SELECT id,name,emulator_engine,emulator_index,bot_enabled FROM android_instances WHERE id IN ({placeholders})",
                 chunk,
             ).fetchall()
             found.update({row["id"]: row for row in rows})
@@ -3649,9 +3716,31 @@ def start_rotation(payload: RotationStart):
     invalid = [item for item in instance_ids if found[item]["emulator_engine"] != "LDPlayer"]
     if invalid:
         raise HTTPException(409, "Unattended rotation currently supports LDPlayer slots only.")
+    excluded_protected = []
+    if not payload.explicit_protected_override:
+        excluded_protected = [display_name(found[item]) for item in instance_ids
+                              if is_protected_instance(found[item])]
+        if excluded_protected:
+            with connect() as db:
+                _enforce_protected_bot_off(
+                    db, [found[item] for item in instance_ids
+                         if is_protected_instance(found[item])])
+            instance_ids = [item for item in instance_ids
+                            if not is_protected_instance(found[item])]
+        if not instance_ids:
+            raise HTTPException(409, PROTECTED_MESSAGE)
 
     try:
-        return rotation_scheduler.start(instance_ids, payload.max_concurrent_slots)
+        result = rotation_scheduler.start(
+            instance_ids, payload.max_concurrent_slots,
+            **({"explicit_protected_override": True}
+               if payload.explicit_protected_override else {}))
+        result["excluded_protected"] = excluded_protected
+        if excluded_protected:
+            result["message"] = (
+                "Excluded protected manual-play slot(s): "
+                + ", ".join(excluded_protected) + ". BOT OFF there.")
+        return result
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     except RuntimeError as exc:

@@ -1084,6 +1084,17 @@ let logFilterInstanceId=null,lastRenderedLogId=0;
 const renderedLogKeys=new Set();
 let rotationStatus={active:false,paused:false,max_concurrent_slots:0,requested_max_concurrent_slots:3,capacity:{},slots:[]};
 const rotationSelection=new Set();
+// Manual-play protected slot: Beard'sFrostyNutSack (leidian12) is played
+// by hand -- BOT OFF, never auto-selected, never rotated/run.  Beard of
+// Oz is the selector target.  Server sends protected_manual; the name
+// check is the same exact identity as app/protected_slots.py.
+function slotDisplayName(item){return String((item&&item.name)||'').replace(/^\[[^\]]+\]\s*/,'').trim()}
+function slotNormName(item){return slotDisplayName(item).replace(/\u2019/g,"'").toLowerCase().replace(/[^a-z0-9]/g,'')}
+function isProtectedSlot(item){return !!item&&(item.protected_manual===true||slotNormName(item)==='beardsfrostynutsack'||(Number(item.emulator_index)===12&&slotNormName(item).includes('frosty')))}
+function isProtectedCharacter(character){return !!character&&(character.protected_manual===true||String(character.character_name||'').replace(/\u2019/g,"'").toLowerCase().replace(/[^a-z0-9]/g,'')==='beardsfrostynutsack')}
+function isOzSlot(item){return !!item&&slotNormName(item)==='beardofoz'}
+function preferredSlot(){return instances.find(isOzSlot)||instances.find(function(item){return !isProtectedSlot(item)&&/^\[(?:LD9|LD14)\]/i.test(String(item.name||''))})||instances.find(function(item){return !isProtectedSlot(item)})||null}
+function botsOnLabel(){const on=instances.filter(function(item){return item.bot_enabled&&!isProtectedSlot(item)});return on.length?on.length+' \u2014 '+on.map(slotDisplayName).join(', '):'0 \u2014 none'}
 let characterRosterByInstance={};
 let selectedCharacterId=null;
 const characterCloneSelection=new Set();
@@ -1836,14 +1847,17 @@ async function refreshFleet(){
   if(!characterRosterByInstance[owner].some(function(c){return c.id===character.id}))characterRosterByInstance[owner].push(character);
  });
  if(selectedCharacterId&&!((characterRosterByInstance[selectedInstanceId]||[]).some(function(character){return character.id===selectedCharacterId})))selectedCharacterId=null;
- if(!selectedInstanceId||!instances.some(function(item){return item.id===selectedInstanceId})){
-  const preferred=instances.find(function(item){return /^\[(?:LD9|LD14)\]/i.test(String(item.name||''))});
-  selectedInstanceId=preferred?preferred.id:(instances[0]?instances[0].id:'');
+ instances.forEach(function(item){if(isProtectedSlot(item))rotationSelection.delete(item.id)});
+ const selectedItem=instances.find(function(item){return item.id===selectedInstanceId});
+ if(!selectedItem||isProtectedSlot(selectedItem)){
+  const preferred=preferredSlot();
+  selectedInstanceId=preferred?preferred.id:'';
+  selectedCharacterId=null;
  }
  renderFleet();renderNestControls();renderScreenSelect();
  byId('fleetTotal').textContent=instances.length;
  byId('fleetRunning').textContent=instances.filter(isRunning).length;
- byId('fleetBots').textContent=instances.filter(function(item){return item.bot_enabled}).length;
+ const botsLabel=botsOnLabel();const botsEl=byId('fleetBots');botsEl.textContent=botsLabel;botsEl.title='Bot on: '+botsLabel;botsEl.style.fontSize=botsLabel.length>18?'13px':'';
  byId('routineCount').textContent='50 MATRIX PROFILES · 51 RUNNABLE';
 }
 function formatDuration(seconds){
@@ -1876,15 +1890,18 @@ function renderFleet(){
     state==='cooldown'?'COOLDOWN '+formatDuration(slot.cooldown_seconds):state.toUpperCase();
    queueBadge='<span class="rotation-badge '+(state==='queued'?'queued':state==='cooldown'?'cooldown':state==='error'?'error':'')+'" title="'+esc(slot.message||'')+'">'+esc(label)+'</span>';
   }
-  const botTag=item.bot_enabled?'BOT ON':slot&&slot.state==='queued'?'BOT QUEUED':slot&&slot.state==='paused'?'BOT PAUSED':'BOT OFF';
+  const protectedSlot=isProtectedSlot(item);
+  const botTag=protectedSlot?'BOT OFF \u2014 PROTECTED':item.bot_enabled?'BOT ON':slot&&slot.state==='queued'?'BOT QUEUED':slot&&slot.state==='paused'?'BOT PAUSED':'BOT OFF';
   const status=String(item.adb_status||'unknown');
   const note=['disabled','not_attached','unknown','waiting'].includes(status)&&item.adb_message
    ?'<div class="fleet-note">'+esc(item.adb_message)+'</div>':'';
-  const rotationControl=ldplayer
+  const rotationControl=protectedSlot
+   ?'<input type="checkbox" disabled title="Protected manual-play slot: never added to rotation">'
+   :ldplayer
    ?'<input type="checkbox" data-rotation="'+esc(item.id)+'" '+(rotationSelection.has(item.id)?'checked':'')+' title="Add this LDPlayer slot to the rotation queue">'
    :'<span class="tag" title="Rotation currently supports LDPlayer slots only">—</span>';
-  const canLaunch=!!item.can_launch&&!(engine==='BlueStacks'&&status==='disabled');
-  const launchTitle=engine==='BlueStacks'&&status==='disabled'
+  const canLaunch=!!item.can_launch&&!protectedSlot&&!(engine==='BlueStacks'&&status==='disabled');
+  const launchTitle=protectedSlot?'Protected manual-play slot (leidian12): BOT OFF, never launched or run by the bot. Select Beard of Oz.':engine==='BlueStacks'&&status==='disabled'
    ?'Enable ADB in BlueStacks settings before launching Ant Legion':'Launch emulator and open Ant Legion';
   const stopControl=ldplayer
    ?'<button class="stop" data-stop="'+esc(item.id)+'">Stop</button>'
@@ -1893,10 +1910,12 @@ function renderFleet(){
   const rosterOpen=expandedCharacterRosters.has(item.id)?' open':'';
   const characterRows=characters.map(function(character){
    const identity='character:'+character.id;
+   const protectedCharacter=isProtectedCharacter(character);
    return '<div class="character-row">'+
-    '<label><input type="checkbox" data-character-include="'+esc(character.id)+'" data-character-instance="'+esc(item.id)+'" '+(character.include_in_rotation?'checked':'')+' title="Include in Rotation"><span class="character-name">'+esc(character.character_name)+'<small>'+esc(character.game_state)+' • Server '+esc(character.server_number||'—')+' • Q'+esc(character.queen_level===null||character.queen_level===undefined?'—':character.queen_level)+' • Alliance '+esc(character.alliance_tag||'—')+'</small></span></label>'+
+    '<label><input type="checkbox" data-character-include="'+esc(character.id)+'" data-character-instance="'+esc(item.id)+'" '+(!protectedCharacter&&character.include_in_rotation?'checked':'')+(protectedCharacter?' disabled':'')+' title="'+(protectedCharacter?'Protected manual-play character: never included in rotation':'Include in Rotation')+'"><span class="character-name">'+esc(character.character_name)+'<small>'+esc(character.game_state)+' • Server '+esc(character.server_number||'—')+' • Q'+esc(character.queen_level===null||character.queen_level===undefined?'—':character.queen_level)+' • Alliance '+esc(character.alliance_tag||'—')+'</small></span></label>'+
     '<button type="button" data-character-profile="'+esc(character.id)+'" data-character-instance="'+esc(item.id)+'">Profile</button>'+
     '<label class="clone-check"><input type="checkbox" data-character-clone="'+esc(identity)+'" '+(characterCloneSelection.has(identity)?'checked':'')+' title="Select as a Clone Settings destination">Clone</label>'+
+    (protectedCharacter?'<span class="active-mark">PROTECTED \u2014 BOT OFF</span>':'')+
     (character.is_active?'<span class="active-mark">✓ ACTIVE</span>':'')+
     '</div>';
   }).join('');
@@ -1975,11 +1994,18 @@ function profileEndpoint(){
 
 function renderScreenSelect(){
  const select=byId('screenInstance');const previous=select.value;
- const running=instances.filter(function(item){return item.emulator_engine==='LDPlayer'&&isRunning(item)});
+ const running=instances.filter(function(item){return item.emulator_engine==='LDPlayer'&&isRunning(item)&&!isProtectedSlot(item)});
  select.innerHTML='<option value="">'+(running.length?'Choose a running emulator':'No running emulator')+'</option>'+running.map(function(item){return '<option value="'+esc(item.id)+'">'+esc(item.name)+'</option>'}).join('');
  select.value=running.some(function(item){return item.id===previous})?previous:(running.some(function(item){return item.id===selectedInstanceId})?selectedInstanceId:(running[0]?running[0].id:''));
 }
 async function selectInstance(id){
+ const target=instances.find(function(item){return item.id===id});
+ if(isProtectedSlot(target)){
+  const preferred=preferredSlot();
+  toast("Beard'sFrostyNutSack (leidian12) is protected manual play: BOT OFF, never selected or run. "+(preferred?'Selected '+slotDisplayName(preferred)+' instead.':'No other slot to select.'));
+  if(preferred&&preferred.id!==selectedInstanceId)return selectInstance(preferred.id);
+  renderFleet();renderNestControls();renderScreenSelect();return;
+ }
  const old=selectedInstanceId;if(old!==id)selectedCharacterId=null;selectedInstanceId=id;renderFleet();renderNestControls();renderScreenSelect();
  if(harvestActive&&old&&old!==id){try{await api('/api/harvester/'+encodeURIComponent(old)+'/stop',{method:'POST'})}catch(e){}}
  await refreshScreen();await refreshLogs();await refreshGallery();updateHarvesterStatus();
@@ -2013,14 +2039,14 @@ async function reloadCharacterRoster(instanceId){
 
 async function setCharacterSelection(instanceId,selectAll){
  const characters=characterRosterByInstance[instanceId]||[];
- const ids=selectAll?characters.map(function(item){return item.id}):[];
+ const ids=selectAll?characters.filter(function(item){return !isProtectedCharacter(item)}).map(function(item){return item.id}):[];
  try{
   const result=await api('/api/instances/'+encodeURIComponent(instanceId)+'/characters/rotation',{
    method:'PUT',body:JSON.stringify({included_character_ids:ids})
   });
   characterRosterByInstance[instanceId]=result.characters||[];
   renderFleet();
-  toast(selectAll?'All '+ids.length+' characters included in rotation.':'All characters excluded from rotation.');
+  toast(selectAll?ids.length+' character(s) included in rotation (protected Frosty excluded).':'All characters excluded from rotation.');
  }catch(error){toast('Could not update character rotation: '+error.message)}
 }
 
@@ -2823,7 +2849,7 @@ async function queueSelected(){
 async function startRotation(){
  const ids=Array.from(rotationSelection).filter(function(id){
   const item=instances.find(function(row){return row.id===id});
-  return item&&item.emulator_engine==='LDPlayer';
+  return item&&item.emulator_engine==='LDPlayer'&&!isProtectedSlot(item);
  });
  const max=Number(byId('maxConcurrentSlots').value);
  if(!ids.length){toast('Check one or more LDPlayer instances before starting rotation.');return}
