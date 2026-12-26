@@ -30,6 +30,44 @@ def character_key(instance_id: str, game_state: str, character_name: str) -> str
     return str(uuid5(NAMESPACE_URL, "monkey-bot-character:" + identity))
 
 
+def summarize_scan_roster(discovered: list[dict]) -> dict:
+    """Validate a scan result and name the main (active) account.
+
+    Scan only logs the roster and the active main account; it never
+    switches characters.  Exactly one active exact (State, Name)
+    identity must be proven, with no duplicate identities, or the scan
+    fails closed with a named code and the caller must not persist it.
+    """
+    roster: list[list[str]] = []
+    seen: set[tuple[str, str]] = set()
+    active: list[list[str]] = []
+    for card in discovered or []:
+        identity = (str(card.get("game_state") or "").strip(),
+                    str(card.get("character_name") or "").strip())
+        if not identity[0] or not identity[1]:
+            raise RuntimeError(
+                "[scan_characters_identity_incomplete] Scan found a "
+                "character card without an exact State and Character "
+                "Name; roster was not saved and no switch was attempted.")
+        if identity in seen:
+            raise RuntimeError(
+                "[scan_characters_identity_ambiguous] Scan found duplicate "
+                f"exact identity {identity[1]} ({identity[0]}); roster "
+                "was not saved and no switch was attempted.")
+        seen.add(identity)
+        roster.append([identity[0], identity[1]])
+        if card.get("is_active"):
+            active.append([identity[0], identity[1]])
+    if len(active) != 1:
+        raise RuntimeError(
+            "[scan_characters_active_identity_unproven] Scan could not "
+            f"prove exactly one active main account (found {len(active)} "
+            f"in a roster of {len(roster)}); roster was not saved, no "
+            "switch was attempted, and the emulator was not closed.")
+    return {"roster": roster, "main_account": active[0],
+            "switched": False, "emulator_closed": False}
+
+
 def _norm(value: str) -> str:
     return re.sub(r"[^a-z0-9]", "", str(value or "").casefold())
 
@@ -886,7 +924,14 @@ class CharacterSwitcher:
         )
 
     def scan_all(self, instance_id: str, adb_path: str, adb_serial: str) -> list[dict]:
-        """Scan top-to-bottom through Manage Char. and always return to the Nest HUD."""
+        """Scan top-to-bottom through Manage Char. and return to the Nest HUD.
+
+        Read-only with respect to identity: scrolling the roster and
+        returning to the HUD only.  This never taps a character card,
+        never confirms a Switch dialog, and never closes the emulator;
+        switching happens only in switch_to, called between characters
+        after all selected routines succeed.
+        """
         try:
             return self._scan_open_list(adb_path, adb_serial)
         finally:
@@ -979,9 +1024,11 @@ class CharacterSwitcher:
                 self._ocr_data_from_inspection(fresh), fresh["image"].width,
                 fresh["image"].height, fresh["image"],
             )
+            # Exact identity, character for character: a case-different
+            # or near-identical name is a different character.
             fresh_matches = [
                 card for card in fresh_parsed["cards"]
-                if card["game_state"].casefold() == target_state.casefold()
+                if card["game_state"] == target_state
                 and card["character_name"] == target_name
             ]
             if len(fresh_matches) != 1:
@@ -1012,8 +1059,8 @@ class CharacterSwitcher:
                 )
                 matches = [
                     card for card in parsed["cards"]
-                    if card["game_state"].casefold() == target_state.casefold()
-                    and card["character_name"].casefold() == target_name.casefold()
+                    if card["game_state"] == target_state
+                    and card["character_name"] == target_name
                 ]
                 if matches:
                     if len(matches) != 1 or not matches[0]["is_active"]:
