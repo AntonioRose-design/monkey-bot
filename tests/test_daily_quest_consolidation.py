@@ -367,7 +367,8 @@ class CombinedDailyQuestFlowTests(unittest.TestCase):
         from app.run_verdict import build_verdict, verdict_line
         ok = build_verdict(run_id="r1", routine_key="daily_quest",
                            instance_id="slot-1", outcome="success",
-                           label="ok", duration_ms=42000, result={})
+                           label="ok", duration_ms=42000,
+                           result={"tap_count": 3, "claims": 1})
         self.assertEqual(ok["verdict"], "pass")
         self.assertEqual(ok["routine_key"], "daily_quest")
         self.assertIn("VERDICT PASS [ok] daily_quest", verdict_line(ok))
