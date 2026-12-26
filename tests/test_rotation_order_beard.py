@@ -258,11 +258,16 @@ class RotationOrderTests(unittest.TestCase):
         # Beard of Oz close/reopen guard: a roster instance is never
         # closed by rotation, whatever path asks.
         scheduler = RotationScheduler.__new__(RotationScheduler)
-        with self.assertRaises(RuntimeError) as caught:
-            scheduler._close_ldplayer(
-                "slot-1", "C:/LDPlayer/ldconsole.exe", 2)
-        self.assertIn("[rotation_emulator_close_refused]",
-                      str(caught.exception))
+        # Main's never-close guard refuses by returning False (no
+        # quit command, emulator left running) rather than raising.
+        self.assertFalse(scheduler._close_ldplayer(
+            "slot-1", "C:/LDPlayer/ldconsole.exe", 2))
+        with connect() as db:
+            row = db.execute(
+                "SELECT status,emulator_state FROM android_instances "
+                "WHERE id='slot-1'").fetchone()
+        self.assertEqual((row["status"], row["emulator_state"]),
+                         ("online", "running"))
 
     def test_scheduler_never_queues_switch_characters(self):
         # Even with switch_characters enabled+due for the active

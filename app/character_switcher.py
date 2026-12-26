@@ -286,13 +286,23 @@ class CharacterSwitcher:
 
     @staticmethod
     def _adb(adb_path: str, adb_serial: str, *args: str, timeout: int = 12):
-        serial = str(adb_serial).strip()
+        from .adb_transport import canonical_adb_serial
+        serial = canonical_adb_serial(adb_serial)
         if not serial:
             raise RuntimeError("Character switching requires a resolved ADB serial.")
         result = run_hidden(
             [adb_path, "-s", serial, *args],
             capture_output=True, text=False, timeout=timeout, check=False,
         )
+        if result.returncode != 0:
+            detail = (result.stderr or b"").decode("utf-8", "replace")
+            if "not found" in detail or "offline" in detail:
+                run_hidden([adb_path, "connect", serial], capture_output=True,
+                           text=False, timeout=timeout, check=False)
+                result = run_hidden(
+                    [adb_path, "-s", serial, *args],
+                    capture_output=True, text=False, timeout=timeout, check=False,
+                )
         if result.returncode != 0:
             stderr = result.stderr.decode("utf-8", errors="replace") if isinstance(result.stderr, bytes) else str(result.stderr or "")
             stdout = result.stdout.decode("utf-8", errors="replace") if isinstance(result.stdout, bytes) else str(result.stdout or "")
@@ -808,20 +818,136 @@ class CharacterSwitcher:
             "control (Manage Char., Manage Char, Manage + Char/Character), found 0."
         )
 
+    @staticmethod
+    def _tokens(inspection: dict) -> set[str]:
+        """Word tokens from grouped OCR lines and raw OCR words.
+
+        Live HUD OCR groups the whole bottom bar into one line
+        ("Quests Bag Mail Alliance More"); whole-line matching then
+        finds zero markers on a real HUD, which is how 5 of 6 rotation
+        switches in the 2026-12-26 bundle failed with "did not return
+        to a verified Nest HUD" while already standing on it.
+        """
+        tokens: set[str] = set()
+        for line in inspection.get("lines", []) or []:
+            for word in re.split(r"[^A-Za-z0-9]+", str(line.get("text") or "")):
+                if word:
+                    tokens.add(_norm(word))
+        data = inspection.get("ocr_data")
+        if isinstance(data, dict):
+            for word in data.get("text", []) or []:
+                if str(word or "").strip():
+                    tokens.add(_norm(str(word)))
+        if "quest" in tokens:
+            tokens.add("quests")
+        return tokens
+
+    def _looks_like_exit_prompt(self, inspection: dict) -> bool:
+        tokens = self._tokens(inspection)
+        text = str(inspection.get("text") or "").casefold()
+        return "exit" in tokens and bool(
+            tokens.intersection({"cancel", "ok", "would"}) or "exit game" in text)
+
+    def _looks_like_roster(self, inspection: dict) -> bool:
+        tokens = self._tokens(inspection)
+        if {"new", "character"} <= tokens or {"queen", "level"} <= tokens:
+            return True
+        return any(_state_number(line.get("text") or "")
+                   for line in inspection.get("lines", []) or [])
+
     def _looks_like_hud(self, inspection: dict) -> bool:
-        labels = {_norm(line["text"]) for line in inspection.get("lines", [])}
-        markers = {"more", "alliance", "bag", "quests", "worldmap"}
-        return len(labels.intersection(markers)) >= 2
+        if self._looks_like_exit_prompt(inspection) or self._looks_like_roster(inspection):
+            return False
+        tokens = self._tokens(inspection)
+        # The More drawer / Settings page overlays the HUD bottom bar;
+        # a visible Settings control means we are not on the plain HUD.
+        if "settings" in tokens:
+            return False
+        markers = {"more", "alliance", "bag", "quests", "mail"}
+        return len(tokens.intersection(markers)) >= 2
 
-    def _wait_for_hud(self, instance_id, adb_path, adb_serial, timeout=5.0):
-        """Poll for a stable Nest HUD; return as soon as it verifies.
+    def _dismiss_exit_prompt(self, inspection: dict, adb_path: str, adb_serial: str) -> dict:
+        """Exit-game prompt: tap exact Cancel only. Never OK, never Back."""
+        try:
+            cancel = self._exact_line(inspection, ("Cancel",))
+        except RuntimeError:
+            matches = self._ocr_phrase_controls(inspection, ("Cancel",))
+            if len(matches) != 1:
+                raise RuntimeError(
+                    "[character_exit_prompt_cancel_unproven] Exit-game "
+                    "prompt is on screen but one exact Cancel control "
+                    f"could not be proven (found {len(matches)}); no OK "
+                    "and no Back was pressed and the emulator was not closed.")
+            cancel = matches[0]
+        return self._tap_line(
+            adb_path, adb_serial, inspection, cancel, "Exit prompt Cancel",
+            settle_seconds=0.4)
 
-        Replaces fixed sleep(5.0)+single capture: fast switches return
-        in ~one capture, slow ones keep the same 5s deadline.
+    def _wait_for_scene(self, inspection, predicate, adb_path, adb_serial,
+                        timeout=5.0):
+        """Wait-for-condition: poll captures until predicate holds.
+
+        A single frame 0.45s after a tap catches drawer/roster/loading
+        animations mid-flight (OzBeardfarm4 "did not open recognizable
+        roster"); polling returns as soon as the scene proves itself
+        and only spends the full deadline on a real failure.  An
+        exit-game prompt met while waiting is Cancelled, never OK'd.
+        Returns the proving inspection, or None on timeout.
         """
         waited = 0.0
+        current = inspection
+        exit_dismissals = 0
+        while True:
+            if self._looks_like_exit_prompt(current) and exit_dismissals < 2:
+                exit_dismissals += 1
+                current = self._dismiss_exit_prompt(current, adb_path, adb_serial)
+                continue
+            if predicate(current):
+                return current
+            if waited >= timeout:
+                return None
+            step = min(0.4, timeout - waited)
+            self._sleep(step)
+            waited += step
+            current = self._capture("character-switch", adb_path, adb_serial)
+
+    def _wait_for_control(self, inspection, resolver, adb_path, adb_serial,
+                          timeout=4.0):
+        """Poll until a control resolves by OCR/template, not fixed anchor.
+
+        The fixed-anchor fallbacks in _settings_control /
+        _manage_char_control stay as a last resort after the full
+        wait, so a tap never lands mid-animation on a guessed point
+        while the real labelled control was about to appear.
+        """
+        waited = 0.0
+        current = inspection
+        exit_dismissals = 0
+        while True:
+            if self._looks_like_exit_prompt(current) and exit_dismissals < 2:
+                exit_dismissals += 1
+                current = self._dismiss_exit_prompt(current, adb_path, adb_serial)
+                continue
+            control = resolver(current)
+            if not str(control.get("match_method") or "").startswith("fixed_"):
+                return current, control
+            if waited >= timeout:
+                return current, control
+            step = min(0.4, timeout - waited)
+            self._sleep(step)
+            waited += step
+            current = self._capture("character-switch", adb_path, adb_serial)
+
+    def _wait_for_hud(self, instance_id, adb_path, adb_serial, timeout=5.0):
+        """Poll for a stable Nest HUD; return as soon as it verifies."""
+        waited = 0.0
+        exit_dismissals = 0
         hud = self._capture(instance_id, adb_path, adb_serial)
         while not self._looks_like_hud(hud) and waited < timeout:
+            if self._looks_like_exit_prompt(hud) and exit_dismissals < 2:
+                exit_dismissals += 1
+                hud = self._dismiss_exit_prompt(hud, adb_path, adb_serial)
+                continue
             step = min(1.0, timeout - waited)
             self._sleep(step)
             waited += step
@@ -829,20 +955,52 @@ class CharacterSwitcher:
         return hud
 
     def _return_to_hud(self, adb_path: str, adb_serial: str) -> dict:
+        """Return to the Nest HUD without ever Backing at HUD/unknown.
+
+        Back at the HUD raises the exit-game prompt and Back on an
+        unknown/loading frame can do the same, so Back is pressed
+        only from a proven roster/Settings/drawer scene, one press
+        per fresh capture.  Exit prompt -> exact Cancel only.
+        Unknown -> wait and recapture, then fail named with zero Back.
+        """
         last = None
-        for _ in range(4):
+        unknown_waits = 0
+        for _ in range(10):
             last = self._capture("character-switch", adb_path, adb_serial)
             if self._looks_like_hud(last):
                 return last
-            self._adb(adb_path, adb_serial, "shell", "input", "keyevent", "4", timeout=8)
-            self._sleep(0.4)
-        last = self._capture("character-switch", adb_path, adb_serial)
-        if not self._looks_like_hud(last):
-            raise RuntimeError("Character navigation did not return to a verified Nest HUD.")
-        return last
+            if self._looks_like_exit_prompt(last):
+                self._dismiss_exit_prompt(last, adb_path, adb_serial)
+                continue
+            tokens = self._tokens(last)
+            proven_back_scene = (
+                self._looks_like_roster(last)
+                or "settings" in tokens
+                or {"manage", "char"} <= tokens
+                or {"manage", "character"} <= tokens
+                or {"switch", "character"} <= tokens
+                or "account" in tokens
+            )
+            if proven_back_scene:
+                self._adb(adb_path, adb_serial, "shell", "input", "keyevent", "4", timeout=8)
+                self._sleep(0.4)
+                continue
+            unknown_waits += 1
+            if unknown_waits > 6:
+                break
+            self._sleep(0.5)
+        observed = str((last or {}).get("text") or "")[:180]
+        raise RuntimeError(
+            "[character_return_unknown_no_back] Character navigation "
+            "did not return to a verified Nest HUD and the current "
+            "screen was not a proven roster/Settings/drawer scene, so "
+            "no Back was pressed (Back at the HUD raises the exit-game "
+            f"prompt). Observed: {observed!r}. Emulator was not closed.")
 
     def _open_manage_characters(self, adb_path: str, adb_serial: str) -> dict:
         inspection = self._capture("character-switch", adb_path, adb_serial)
+        if self._looks_like_exit_prompt(inspection):
+            inspection = self._dismiss_exit_prompt(inspection, adb_path, adb_serial)
         if not self._looks_like_hud(inspection):
             inspection = self._return_to_hud(adb_path, adb_serial)
         more = self._more_control(inspection)
@@ -851,18 +1009,27 @@ class CharacterSwitcher:
         )
         # The drawer animates after More; only tap Settings after the drawer is
         # present and its control is verified by OCR or a harvested icon.
-        settings = self._settings_control(inspection)
+        inspection, settings = self._wait_for_control(
+            inspection, self._settings_control, adb_path, adb_serial)
         inspection = self._tap_line(
             adb_path, adb_serial, inspection, settings, "Settings", settle_seconds=0.4,
         )
-        manage_char = self._manage_char_control(inspection)
+        inspection, manage_char = self._wait_for_control(
+            inspection, self._manage_char_control, adb_path, adb_serial)
         inspection = self._tap_line(
             adb_path, adb_serial, inspection, manage_char, "Manage Char.", settle_seconds=0.45,
         )
-        if not any(_norm(line["text"]) in {"newcharacter", "queenlevel"} or _state_number(line["text"])
-                   for line in inspection["lines"]):
-            raise RuntimeError("Switch Character did not open a recognizable character roster.")
-        return inspection
+        roster = self._wait_for_scene(
+            inspection, self._looks_like_roster, adb_path, adb_serial,
+            timeout=6.0)
+        if roster is None:
+            observed = str(inspection.get("text") or "")[:180]
+            raise RuntimeError(
+                "[character_roster_not_recognized] Switch Character did "
+                "not open a recognizable character roster after waiting "
+                f"for it to load. Observed: {observed!r}. No card was "
+                "tapped and the emulator was not closed.")
+        return roster
 
     def _scroll_down(self, adb_path: str, adb_serial: str, inspection: dict) -> dict:
         # Character list is tap-sensitive: a long slow swipe starting on a
@@ -886,8 +1053,7 @@ class CharacterSwitcher:
         if after["fingerprint"] == before:
             raise RuntimeError("[character_scroll_no_progress] Manage Char. list did not scroll; discovery stopped without tapping a card.")
         after_text = str(after.get("text") or "")
-        roster = any(_norm(line["text"]) in {"newcharacter", "queenlevel"}
-                     or _state_number(line["text"]) for line in after.get("lines", []))
+        roster = self._looks_like_roster(after)
         dialog = bool(re.search(r"\bswitch\b", after_text, re.I)
                       and re.search(r"\bconfirm\b", after_text, re.I))
         if dialog or self._looks_like_hud(after) or not roster:
@@ -964,10 +1130,20 @@ class CharacterSwitcher:
         switching happens only in switch_to, called between characters
         after all selected routines succeed.
         """
+        primary: BaseException | None = None
         try:
             return self._scan_open_list(adb_path, adb_serial)
+        except BaseException as exc:
+            primary = exc
+            raise
         finally:
-            self._return_to_hud(adb_path, adb_serial)
+            try:
+                self._return_to_hud(adb_path, adb_serial)
+            except Exception as return_exc:
+                if primary is None:
+                    raise
+                # Never mask the real scan failure with the return failure.
+                primary.add_note(f"Return to HUD also failed: {return_exc}")
 
     def switch_to(
         self, instance_id: str, adb_path: str, adb_serial: str,
@@ -979,9 +1155,11 @@ class CharacterSwitcher:
         if not target_state or not target_name:
             raise ValueError("Both State and Character Name are required for a character switch.")
         inspection = None
+        primary: BaseException | None = None
         try:
             inspection = self._open_manage_characters(adb_path, adb_serial)
             chosen = None
+            chosen_inspection = None
             active_identity = None
             # Identity proof BEFORE any tap (live 2026-12-24 13:42: same
             # character clicked repeatedly, game refreshed/relaunched).
@@ -1001,8 +1179,13 @@ class CharacterSwitcher:
                 ]
                 if len(matches) > 1:
                     raise RuntimeError("[character_identity_ambiguous] Character switch stopped: the exact State and Character Name matched more than one card.")
-                if matches and chosen is None:
+                if matches:
+                    # Keep the freshest sighting: in sequential
+                    # current->down rotation the target card is on
+                    # this very frame, so it can be tapped without
+                    # leaving and reopening the roster (no jumping).
                     chosen = matches[0]
+                    chosen_inspection = inspection
                 for card in parsed["cards"]:
                     if card.get("is_active"):
                         identity = (card["game_state"], card["character_name"])
@@ -1031,12 +1214,17 @@ class CharacterSwitcher:
                         "proof": {"active_check": True, "hud_verified": True,
                                   "identity": [target_state, target_name]}}
 
-            # Identity proven and different from target. The identity scan
-            # may have scrolled past the target: reopen the roster and
-            # re-find it, then fresh-verify immediately before tapping.
-            inspection = self._open_manage_characters(adb_path, adb_serial)
-            fresh = None
-            for _ in range(160):
+            # Identity proven and different from target. Tap from the
+            # current frame when the target card is still on it
+            # (sequential next character down the list); only when
+            # the identity scan scrolled past it (wrap to the top)
+            # reopen the roster and re-find it top-to-bottom.
+            if chosen_inspection is inspection:
+                fresh = inspection
+            else:
+                inspection = self._open_manage_characters(adb_path, adb_serial)
+                fresh = None
+            for _ in range(160 if fresh is None else 0):
                 parsed = parse_character_cards(
                     self._ocr_data_from_inspection(inspection),
                     inspection["image"].width, inspection["image"].height,
@@ -1069,16 +1257,30 @@ class CharacterSwitcher:
                 raise RuntimeError("[character_same_character_loop_guard] Target is already active on fresh OCR; refusing to tap the same character.")
             name_line = fresh_matches[0]["_name_region"]
             inspection = self._tap_line(adb_path, adb_serial, fresh, name_line, "Character card")
-            dialog_text = inspection["text"]
-            if target_name not in dialog_text or not any(
-                word in dialog_text for word in ("switch", "confirm")
-            ):
-                raise RuntimeError("Character switch stopped: dialog did not repeat the exact character name and a Switch/Confirm prompt.")
+            dialog = self._wait_for_scene(
+                inspection,
+                lambda frame: target_name in str(frame.get("text") or "")
+                and bool(self._tokens(frame).intersection({"switch", "confirm"})),
+                adb_path, adb_serial, timeout=5.0)
+            if dialog is None:
+                raise RuntimeError(
+                    "[character_switch_dialog_unproven] Character switch "
+                    "stopped: dialog did not repeat the exact character "
+                    "name and a Switch/Confirm prompt after waiting for "
+                    "it to load; no confirmation was tapped.")
+            inspection = dialog
             confirm = self._exact_line(inspection, ("Switch", "Confirm"))
             inspection = self._tap_line(adb_path, adb_serial, inspection, confirm, "Switch confirmation")
-            hud = self._wait_for_hud(instance_id, adb_path, adb_serial)
+            # Character load can outlast the old 5s deadline; the poll
+            # still returns the moment the HUD verifies.
+            hud = self._wait_for_hud(instance_id, adb_path, adb_serial, timeout=12.0)
             if not self._looks_like_hud(hud):
-                raise RuntimeError("Character switch did not produce a stable Nest HUD after 5 seconds.")
+                observed = str(hud.get("text") or "")[:180]
+                raise RuntimeError(
+                    "[character_switch_hud_unproven] Character switch did "
+                    "not produce a stable Nest HUD after 12 seconds. "
+                    f"Observed: {observed!r}. No Back was pressed and "
+                    "the emulator was not closed.")
 
             # Double-verify that the target card now owns the green active check.
             verification_list = self._open_manage_characters(adb_path, adb_serial)
@@ -1113,5 +1315,15 @@ class CharacterSwitcher:
                           "identity_after": [target_state, target_name],
                           "identity": [target_state, target_name]},
             }
+        except BaseException as exc:
+            primary = exc
+            raise
         finally:
-            self._return_to_hud(adb_path, adb_serial)
+            try:
+                self._return_to_hud(adb_path, adb_serial)
+            except Exception as return_exc:
+                if primary is None:
+                    raise
+                # Never mask the real switch failure (the bundle's
+                # "did not return verified Nest HUD" hid the cause).
+                primary.add_note(f"Return to HUD also failed: {return_exc}")

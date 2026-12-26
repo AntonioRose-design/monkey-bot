@@ -26,6 +26,9 @@ from .watchdog import start_watchdog, stop_watchdog
 from .character_switcher import CharacterSwitcher, sequential_character_order
 from .resource_capacity import plan_rotation_capacity
 from .queue_health import format_queue_event
+from .protected_slots import (
+    PROTECTED_MESSAGE, is_protected_character, is_protected_instance,
+)
 
 
 def _parse_time(value: str | None) -> datetime | None:
@@ -50,7 +53,8 @@ def character_identity(character: dict) -> tuple[str, str]:
             str(character.get("character_name") or "").strip())
 
 
-def ordered_rotation_characters(characters: list[dict]) -> list[dict]:
+def ordered_rotation_characters(characters: list[dict], *,
+                                explicit_protected_override: bool = False) -> list[dict]:
     """Run order starting at the already-active (main) character.
 
     The main emulator account runs first with no switch; the remaining
@@ -61,6 +65,10 @@ def ordered_rotation_characters(characters: list[dict]) -> list[dict]:
     closed with a named code when the active identity is unproven or
     ambiguous, so no routine runs on a guessed character.
     """
+    if not explicit_protected_override:
+        # Frosty character is never switched to / run by default.  If it
+        # was the active main, the active-proof below fails closed.
+        characters = [c for c in characters if not is_protected_character(c)]
     if not characters:
         raise RuntimeError(
             "[rotation_no_characters_selected] Character rotation has no "
@@ -140,7 +148,8 @@ class RotationScheduler:
             "limited_by": list(plan.get("limited_by") or []),
         }
 
-    def start(self, instance_ids: list[str], max_concurrent_slots: int = 3) -> dict:
+    def start(self, instance_ids: list[str], max_concurrent_slots: int = 3,
+              *, explicit_protected_override: bool = False) -> dict:
         unique = list(dict.fromkeys(str(value) for value in instance_ids if str(value).strip()))
         if not unique:
             raise ValueError("Select at least one LDPlayer instance for the rotation queue.")
@@ -157,9 +166,11 @@ class RotationScheduler:
                 "failure_code": "host_telemetry_unavailable",
                 "error": str(exc),
             }
+        # Protected-slot guard first, on every platform: Frosty is
+        # never queued, whatever else would have blocked the start.
+        self._validate_slots(unique, explicit_protected_override=explicit_protected_override)
         if os.name != "nt" or os.getenv("MONKEY_BOT_DESKTOP", "").strip() != "1":
             raise RuntimeError("Unattended direct ADB rotation is available only in MonkeyBot Desktop on Windows.")
-        self._validate_slots(unique)
         with self._lock:
             if self._thread and self._thread.is_alive():
                 raise RuntimeError("A rotation queue is already active. Pause or stop it before starting another.")
@@ -206,7 +217,8 @@ class RotationScheduler:
             + (f" {capacity_plan['message']}" if capacity_plan.get("message") else ""))
         return self.status()
 
-    def _validate_slots(self, instance_ids: list[str]) -> None:
+    def _validate_slots(self, instance_ids: list[str], *,
+                        explicit_protected_override: bool = False) -> None:
         # Chunk queries for SQLite builds whose bound-variable limit is 999.
         rows = []
         with connect() as db:
@@ -229,6 +241,9 @@ class RotationScheduler:
         ]
         if invalid:
             raise ValueError("Rotation supports discovered LDPlayer slots only: " + ", ".join(invalid[:4]))
+        if not explicit_protected_override and any(
+                is_protected_instance(row) for row in rows):
+            raise RuntimeError(PROTECTED_MESSAGE)
 
     def pause(self, paused: bool = True) -> dict:
         with self._lock:
@@ -251,11 +266,18 @@ class RotationScheduler:
                 and str(instance_id) in self._slots
             )
 
-    def pause_instance(self, instance_id: str) -> dict:
+    def slot_paused(self, instance_id: str) -> bool:
+        with self._lock:
+            return str(instance_id) in self._paused_slots
+
+    def pause_instance(self, instance_id: str, log_event: bool = True) -> dict:
         key = str(instance_id)
         with self._lock:
             if not self._thread or not self._thread.is_alive() or key not in self._slots:
                 raise RuntimeError("This nest is not part of an active rotation queue.")
+            if key in self._paused_slots:
+                # Idempotent: already paused, no duplicate log event.
+                return self.status()
             self._paused_slots.add(key)
             slot = self._slots[key]
             slot["state"] = "paused"
@@ -267,8 +289,9 @@ class RotationScheduler:
                 "UPDATE android_instances SET bot_enabled=0,updated_at=? WHERE id=?",
                 (datetime.now(timezone.utc).isoformat(), key),
             )
-        record_execution_log(key, "Nest Fleet Command", "WARN",
-                             "Individual Pause requested for this rotation slot; other nests remain active.")
+        if log_event:
+            record_execution_log(key, "Nest Fleet Command", "WARN",
+                                 "Individual Pause requested for this rotation slot; other nests remain active.")
         return self.status()
 
     def resume_instance(self, instance_id: str) -> dict:
@@ -300,8 +323,14 @@ class RotationScheduler:
             return str(instance_id) in self._paused_slots
 
     def stop(self) -> dict:
+        # Idempotent: only the first stop request logs. Repeats while the
+        # queue is stopping (or after it exited) are a silent no-op, so
+        # duplicate Stop presses cannot stack duplicate events or reboot
+        # a slot the operator already stopped.
         with self._lock:
-            if self._thread and self._thread.is_alive():
+            alive = bool(self._thread and self._thread.is_alive())
+            transition = alive and not self._stop_event.is_set()
+            if alive:
                 self._stop_event.set()
                 self._pause_event.clear()
                 thread = self._thread
@@ -310,8 +339,13 @@ class RotationScheduler:
             self._slot_wakeup.set()
         if thread and thread is not threading.current_thread():
             thread.join(timeout=35.0)
-        record_execution_log(None, "Rotation Scheduler", "WARN", "Rotation queue stop requested.")
-        return self.status()
+        if transition:
+            record_execution_log(None, "Rotation Scheduler", "WARN",
+                                 "Rotation queue stop requested; routines stop and character-slot emulators are left running.")
+        result = self.status()
+        result["already_stopped"] = not transition
+        result["emulator_closed"] = False
+        return result
 
     def status(self) -> dict:
         with self._lock:
@@ -569,21 +603,18 @@ class RotationScheduler:
                 due.append(max(0.0, (next_run-now).total_seconds()))
         return int(min(due)) if due else None
 
-    def _close_ldplayer(self, instance_id: str, console_path: str, index: int) -> None:
-        # Defense in depth (Beard, 2026-12-25): an instance with a
-        # character roster is a character-rotation emulator and is
-        # never closed/relaunched by rotation, whatever path asks.
-        # Closing it mid-cycle and relaunching on the next slot is
-        # exactly the close/reopen Beard watched on Beard of Oz.
+    def _close_ldplayer(self, instance_id: str, console_path: str, index: int) -> bool:
+        # Hard rule: a character-rotation slot's emulator is never closed
+        # by rotation -- not on stop, pause, cooldown, failure, or success.
         with connect() as db:
-            has_roster = db.execute(
-                "SELECT 1 FROM instance_characters WHERE instance_id=? "
-                "LIMIT 1", (instance_id,)).fetchone()
-        if has_roster:
-            raise RuntimeError(
-                "[rotation_emulator_close_refused] This instance has a "
-                "character roster, so character rotation never closes "
-                "or relaunches its emulator; it was left running.")
+            roster = db.execute(
+                "SELECT 1 FROM instance_characters WHERE instance_id=? LIMIT 1",
+                (instance_id,)).fetchone()
+        if roster:
+            with connect() as db:
+                db.execute("UPDATE android_instances SET bot_enabled=0,updated_at=? WHERE id=?",
+                           (datetime.now(timezone.utc).isoformat(), instance_id))
+            return False
         try:
             from .main import harvester
             harvester.stop(instance_id)
@@ -613,6 +644,7 @@ class RotationScheduler:
             db.execute("""UPDATE android_instances SET status='offline',emulator_state='stopped',
                 bot_enabled=0,updated_at=? WHERE id=?""",
                 (datetime.now(timezone.utc).isoformat(), instance_id))
+        return True
 
     def _run_character_roster(
         self, instance_id: str, row, characters: list[dict], adb_path: str,
@@ -966,6 +998,20 @@ class RotationScheduler:
             raise RuntimeError("Selected emulator disappeared from the local registry.")
         if row["emulator_engine"] != "LDPlayer" or row["emulator_index"] is None or not row["console_path"]:
             raise RuntimeError("Rotation supports discovered LDPlayer slots only.")
+        if is_protected_instance(row):
+            # Defense in depth: a stale queue entry must not launch,
+            # tap, or close the manual-play slot.  BOT OFF, in place.
+            with connect() as db:
+                db.execute("UPDATE android_instances SET bot_enabled=0,updated_at=? WHERE id=?",
+                           (datetime.now(timezone.utc).isoformat(), instance_id))
+            set_state(instance_id, "paused", PROTECTED_MESSAGE)
+            return {"state": "paused", "message": PROTECTED_MESSAGE,
+                    "emulator_closed": False, "bot_enabled": False}
+        characters = [c for c in characters if not is_protected_character(c)]
+        if stop_event.is_set():
+            return {"state": "completed",
+                    "message": "Rotation stopped before this slot launched; emulator was not booted or closed.",
+                    "emulator_closed": False}
         if self._slot_paused(instance_id):
             return {"state": "paused", "message": "Individually paused before launch."}
         multi_character = roster_exists
@@ -1041,6 +1087,12 @@ class RotationScheduler:
         watchdog_started=False
         try:
             if str(row["emulator_state"] or "").lower() != "running":
+                if stop_event.is_set() or pause_event.is_set() or self._slot_paused(instance_id):
+                    # Stop/pause landed while this slot was queued: never
+                    # reboot an emulator the operator just stopped.
+                    return {"state": "paused" if (pause_event.is_set() or self._slot_paused(instance_id)) else "completed",
+                            "message": "Stop/pause requested before launch; emulator was not booted.",
+                            "emulator_closed": False}
                 record_execution_log(instance_id, "Rotation Scheduler", "INFO",
                                      f"Booting LDPlayer index {index} for rotation slot {running_slot}.")
                 launch_ldplayer_instance(console_path, index)
