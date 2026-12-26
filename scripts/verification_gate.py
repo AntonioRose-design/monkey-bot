@@ -80,7 +80,7 @@ class Gate:
     def __init__(self, root, cfg):
         self.root, self.cfg, self.fails, self.notes = root, cfg, [], []
     def fail(self, check, msg): self.fails.append(f"[{check}] {msg}")
-    def rel(self, p): return str(p.relative_to(self.root))
+    def rel(self, p): return p.relative_to(self.root).as_posix()
 
     # 1 duplicate nav -------------------------------------------------
     def check_duplicate_nav(self):
@@ -264,10 +264,10 @@ def main(argv=None):
     fails = gate.run(a.base)
     for n in gate.notes: print(f"note: {n}")
     if fails:
-        print(f"VERIFICATION GATE: FAIL ({len(fails)}) — merge blocked")
+        print(f"VERIFICATION GATE: FAIL ({len(fails)}) - merge blocked")
         for f in fails: print(f"::error::{f}")
         return 1
-    print("VERIFICATION GATE: PASS — duplicate-nav, old-styles, clean-replace, parity-stamp, routine-isolation")
+    print("VERIFICATION GATE: PASS - duplicate-nav, old-styles, clean-replace, parity-stamp, routine-isolation")
     return 0
 
 if __name__ == "__main__":
