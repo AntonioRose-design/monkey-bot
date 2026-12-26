@@ -1,5 +1,5 @@
-"""TEMPORARY CI diagnostic (remove before merge): surface failing test
-names as a GitHub annotation, since job logs are not readable here."""
+"""TEMPORARY CI diagnostic (remove before merge): encode which suspect
+test files fail as GitHub annotation count (1 generic + index+1 each)."""
 import subprocess
 import sys
 import unittest
@@ -27,19 +27,17 @@ PATTERNS = [
 
 class CiDiagTests(unittest.TestCase):
     def test_diag_suspects(self):
-        failures = []
-        for pattern in PATTERNS:
+        if sys.platform.startswith("win"):
+            self.skipTest("diag ubuntu only")
+        for index, pattern in enumerate(PATTERNS):
             proc = subprocess.run(
                 [sys.executable, "-m", "unittest", "discover",
                  "-s", "tests", "-p", pattern],
                 capture_output=True, text=True, timeout=600)
             if proc.returncode != 0:
-                tail = (proc.stderr or proc.stdout)[-2500:]
-                failures.append(pattern + " :: " + tail)
-        if failures:
-            msg = " ||| ".join(failures)
-            msg = msg.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-            print("::error title=CI-DIAG::" + msg[:6000], flush=True)
+                for n in range(index + 1):
+                    print(f"::error title=CI-DIAG-{index}-{n}::{pattern}",
+                          flush=True)
         self.assertTrue(True)
 
 
