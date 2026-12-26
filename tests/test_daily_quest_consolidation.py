@@ -361,5 +361,25 @@ class CombinedDailyQuestFlowTests(unittest.TestCase):
 
 
 
+    def test_terminal_verdict_label_for_daily_quest(self):
+        # #278 verdict watchdog: every Daily Quest run ends with one
+        # terminal verdict carrying its named label.
+        from app.run_verdict import build_verdict, verdict_line
+        ok = build_verdict(run_id="r1", routine_key="daily_quest",
+                           instance_id="slot-1", outcome="success",
+                           label="ok", duration_ms=42000, result={})
+        self.assertEqual(ok["verdict"], "pass")
+        self.assertEqual(ok["routine_key"], "daily_quest")
+        self.assertIn("VERDICT PASS [ok] daily_quest", verdict_line(ok))
+        bad = build_verdict(
+            run_id="r2", routine_key="daily_quest", instance_id="slot-1",
+            outcome="failure", label="daily_quest_outcome_unverified",
+            duration_ms=9000, result={})
+        self.assertEqual(bad["verdict"], "fail")
+        self.assertEqual(bad["label"], "daily_quest_outcome_unverified")
+        self.assertEqual(bad["streak_after"], 0)
+
+
+
 if __name__ == "__main__":
     unittest.main()

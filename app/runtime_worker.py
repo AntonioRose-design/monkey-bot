@@ -1257,10 +1257,26 @@ class DirectADBExecutor:
                     "capture_fast": _captures.get("fast", 0),
                     "capture_full": _captures.get("full", 0)},
         )
+        metadata = dict(kwargs.pop("metadata", None) or {})
+        try:
+            from .run_verdict import build_verdict, clear_heartbeat, emit_verdict, heartbeat
+            hb = heartbeat(instance_id) or {}
+            verdict = build_verdict(
+                run_id=context.get("run_id"), routine_key=context.get("routine_key") or "unknown",
+                instance_id=instance_id, outcome=outcome,
+                label=kwargs.get("failure_code") or metadata.get("label") or "ok",
+                duration_ms=duration_ms, result=metadata,
+                last_step=hb.get("step"))
+            metadata["verdict"] = verdict
+            emit_verdict(verdict)
+            clear_heartbeat(instance_id)
+        except Exception:
+            pass
         safe_finish_routine_run(
             context.get("run_id"), outcome, duration_ms=duration_ms,
             popup_count=context.get("popup_count", 0),
-            dismissal_count=context.get("dismissal_count", 0), **kwargs,
+            dismissal_count=context.get("dismissal_count", 0),
+            metadata=metadata, **kwargs,
         )
 
     # -- Routine deadlines / cancellation ------------------------------
@@ -1282,6 +1298,11 @@ class DirectADBExecutor:
             return stack[-1] if stack else None
 
     def _check_deadline(self, instance_id: str, where: str = "") -> None:
+        try:
+            from .run_verdict import beat as _beat
+            _beat(instance_id, where or "boundary")
+        except Exception:
+            pass
         context = self._active_deadline(instance_id)
         if context is not None:
             context.check(where)
@@ -9957,6 +9978,12 @@ class DirectADBExecutor:
                 ocr_text=str(inspection.get("text") or ""),
                 ocr_regions=regions, screenshot_bytes=screenshot)
             if record:
+                record_execution_log(instance_id, "Auto-Label", "ERROR",
+                    f"AUTO-LABEL [{failure_code}] expected={record.get('expected')} "
+                    f"observed={record.get('observed')} scene={scene} "
+                    f"confidence={record.get('confidence')} ocr={str(inspection.get('text') or '')[:240]!r} "
+                    f"screenshot={record.get('screenshot')} recovery={record.get('recovery')} "
+                    f"next_fix={record.get('next_fix')}")
                 log.info(
                     "Auto-labeled %s failure [%s] scene=%s label=%s%s",
                     routine_key, failure_code, scene, record.get("id"),
@@ -9990,6 +10017,11 @@ class DirectADBExecutor:
         contexts, deadline_lock = self._deadline_registry()
         with deadline_lock:
             contexts.setdefault(instance_id, []).append(deadline)
+        try:
+            from .run_verdict import beat as _beat
+            _beat(instance_id, routine_key, "started")
+        except Exception:
+            pass
         self._record_telemetry_event(
             instance_id, "deadline_started", step_name=routine_key,
             detail={"deadline_seconds": deadline.deadline_seconds,
@@ -10050,6 +10082,11 @@ class DirectADBExecutor:
                     "executor": result.get("executor"),
                     "verified": result.get("verified"),
                     "tap_count": result.get("tap_count"),
+                    "diamonds_before": result.get("diamonds_before"),
+                    "diamonds_after": result.get("diamonds_after", result.get("diamonds")),
+                    "diamond_spend": result.get("diamond_spend"),
+                    "screenshot": result.get("screenshot"),
+                    "label": result.get("label"),
                 }
             self._finish_telemetry_run(context, "success", metadata=metadata)
         _unregister_deadline()
@@ -11167,7 +11204,33 @@ class DirectRuntimeManager:
             target=_child, name=f"monkey-routine-{instance_id[:8]}",
             daemon=True)
         thread.start()
-        thread.join(timeout=deadline_seconds + self.deadline_grace_seconds)
+        # Heartbeat watchdog: poll, log progress, stall = named terminal.
+        _watch_deadline = time.monotonic() + deadline_seconds + self.deadline_grace_seconds
+        _stalled = False
+        while thread.is_alive() and time.monotonic() < _watch_deadline:
+            thread.join(timeout=max(0.05, min(5.0, _watch_deadline - time.monotonic())))
+            try:
+                from .run_verdict import heartbeat as _hb
+                _entry = _hb(instance_id)
+                if _entry and _entry.get("stalled"):
+                    _stalled = True
+                    break
+                if _entry:
+                    record_execution_log(instance_id, routine_key, "INFO",
+                        f"HEARTBEAT {routine_key} step={_entry.get('step')} "
+                        f"age={_entry.get('age_seconds',0):.0f}s detail={_entry.get('detail') or ''}")
+            except Exception:
+                pass
+        if _stalled and thread.is_alive():
+            cancel = getattr(self.executor, "cancel_routine", None)
+            if callable(cancel):
+                cancel(instance_id, "routine_timeout_no_heartbeat")
+            with self._lock:
+                self._quarantine[str(instance_id)] = (thread, time.monotonic(), task_id)
+            record_execution_log(instance_id, routine_key, "ERROR",
+                "[routine_timeout_no_heartbeat] No heartbeat for 45s; run terminally "
+                "failed, slot quarantined, emulator not closed.")
+            raise RoutineDeadlineError(routine_key, 45.0, 45.0)
         if thread.is_alive():
             cancel = getattr(self.executor, "cancel_routine", None)
             if callable(cancel):
