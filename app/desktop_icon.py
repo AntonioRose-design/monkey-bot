@@ -41,7 +41,18 @@ def ensure_desktop_icons(repository_root: Path) -> tuple[Path, Path, Path]:
     if not ico_path.is_file() or not png_path.is_file():
         raise RuntimeError("The four-Universe icon generator did not create the MonkeyBot assets.")
     favicon_path.parent.mkdir(parents=True, exist_ok=True)
+    if Image is None:
+        # Pillow is optional at runtime: desktop icons still landed above;
+        # web favicon/PWA PNGs refresh on the next run that has Pillow.
+        return ico_path, png_path, favicon_path
     with Image.open(png_path) as source:
-        favicon = source.convert("RGBA").resize((256, 256), Image.Resampling.LANCZOS)
-        favicon.save(favicon_path, format="PNG", optimize=True)
+        rgba = source.convert("RGBA")
+        # favicon (iOS apple-touch-icon target) plus the 192/512 PNGs the
+        # PWA manifest declares: Android Chrome install requires real PNG
+        # icons at those sizes, an SVG alone does not qualify.
+        for size, name in ((256, "favicon.png"),
+                           (192, "monkeybot-icon-192.png"),
+                           (512, "monkeybot-icon-512.png")):
+            rgba.resize((size, size), Image.Resampling.LANCZOS).save(
+                favicon_path.parent / name, format="PNG", optimize=True)
     return ico_path, png_path, favicon_path
