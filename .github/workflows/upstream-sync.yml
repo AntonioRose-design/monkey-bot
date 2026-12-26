@@ -1,0 +1,109 @@
+name: Upstream sync (Beard)
+
+# Rolling auto-contribute to monkey1923/monkey-bot.
+#
+# Two safe paths, neither force-pushes or merges upstream automatically:
+# 1. Push to main in the Beard fork: if the MONKEY_SYNC_TOKEN Actions secret
+#    is set, ensure one open sync PR from the fork's main to monkey1923:main.
+#    The built-in GITHUB_TOKEN cannot do this from the fork because it is
+#    scoped to the repository running the workflow only.
+# 2. Schedule/manual run in monkey1923/monkey-bot itself (this file arrives
+#    there through a sync merge): the built-in GITHUB_TOKEN is then scoped
+#    to monkey1923/monkey-bot, so it can open the same sync PR with no stored
+#    secret, provided that repository allows GitHub Actions to create pull
+#    requests (Settings > Actions > General > Workflow permissions).
+#
+# An already-open sync PR updates itself on every push to the fork's main.
+# A human merges it upstream. See docs/upstream-sync.md.
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
+jobs:
+  sync-pr:
+    name: Ensure sync PR to monkey1923
+    if: >-
+      github.repository == 'AntonioRose-design/monkey-bot' ||
+      github.repository == 'monkey1923/monkey-bot'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      SYNC_TOKEN: ${{ secrets.MONKEY_SYNC_TOKEN }}
+      BUILTIN_TOKEN: ${{ github.token }}
+      UPSTREAM_REPO: monkey1923/monkey-bot
+      HEAD_REF: AntonioRose-design:main
+    steps:
+      - name: Ensure one open sync PR to monkey1923:main
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [ "$GITHUB_REPOSITORY" = "$UPSTREAM_REPO" ]; then
+            # Running upstream: the built-in token is scoped to this repo.
+            export GH_TOKEN="$BUILTIN_TOKEN"
+          elif [ -n "${SYNC_TOKEN:-}" ]; then
+            # Running in the fork with a configured cross-repo token.
+            export GH_TOKEN="$SYNC_TOKEN"
+          else
+            echo "::notice::MONKEY_SYNC_TOKEN secret is not set, so the fork-side sync is inert. The scheduled run in monkey1923/monkey-bot can still open the sync PR with its built-in token if Actions may create pull requests there. See docs/upstream-sync.md."
+            exit 0
+          fi
+
+          existing_url="$(gh pr list \
+            --repo "$UPSTREAM_REPO" \
+            --base main \
+            --head "$HEAD_REF" \
+            --state open \
+            --json url \
+            --jq '.[0].url // empty')"
+
+          if [ -n "$existing_url" ]; then
+            echo "Sync PR already open and auto-updates on push: $existing_url"
+            exit 0
+          fi
+
+          ahead_by="$(gh api \
+            "repos/$UPSTREAM_REPO/compare/main...$HEAD_REF" \
+            --jq '.ahead_by')"
+
+          if [ "$ahead_by" = "0" ]; then
+            echo "monkey1923:main already has every commit from the fork's main; nothing to contribute."
+            exit 0
+          fi
+
+          echo "Fork main is $ahead_by commit(s) ahead of monkey1923:main; opening sync PR."
+          if ! gh pr create \
+            --repo "$UPSTREAM_REPO" \
+            --base main \
+            --head "$HEAD_REF" \
+            --title "MonkeyBot sync from Beard: latest merged fixes" \
+            --body "Auto-contribute sync from Beard's fork, opened automatically after fixes merged to the fork's main.
+
+          This PR carries every merged fix that monkey1923:main does not have yet, and it keeps updating itself as more fixes merge. Merging it brings monkey1923:main to the same updated version as the fork. Nothing here force-pushes or rewrites monkey1923:main."; then
+            # A concurrent run may have created it first; that is success.
+            existing_url="$(gh pr list \
+              --repo "$UPSTREAM_REPO" \
+              --base main \
+              --head "$HEAD_REF" \
+              --state open \
+              --json url \
+              --jq '.[0].url // empty')"
+            if [ -n "$existing_url" ]; then
+              echo "Sync PR was created concurrently: $existing_url"
+              exit 0
+            fi
+            echo "::error::Could not create the sync PR. If this ran in monkey1923/monkey-bot, check Settings > Actions > General > Workflow permissions > Allow GitHub Actions to create and approve pull requests. If this ran in the fork, check the MONKEY_SYNC_TOKEN secret. See docs/upstream-sync.md."
+            exit 1
+          fi

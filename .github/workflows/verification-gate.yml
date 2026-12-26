@@ -1,0 +1,20 @@
+name: Verification gate
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  verification-gate:
+    name: Verification gate (required)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Run verification gate
+        run: python3 scripts/verification_gate.py --root . --config verification-gate.json --base "${{ github.event.pull_request.base.sha || 'HEAD~1' }}"

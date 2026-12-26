@@ -69,7 +69,7 @@ def classify_nest_hud_fast(image: Image.Image, regions: list[dict] | None = None
     height = max(1, image.height)
     labels = set()
     combined = " ".join(str(region.get("label") or region.get("text") or "") for region in regions or []).casefold()
-    if re.search(r"popup|modal|dialog|gift center|resource and speed", combined):
+    if re.search(r"popup|modal|dialog|gift center|resource and speed|member log|no logs|last login", combined):
         return None
     # "Entrance" (often clipped to "Entra..."), Commander, Power and Profile
     # are elements of the nest HUD itself (launcher badge, avatar, power

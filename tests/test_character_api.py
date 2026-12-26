@@ -34,6 +34,7 @@ class CharacterRosterApiTests(unittest.TestCase):
         console = self.root / "LDPlayer14" / "ldconsole.exe"
         console.parent.mkdir(parents=True, exist_ok=True)
         console.write_text("test console", encoding="utf-8")
+        (console.parent / "vms" / "leidian3").mkdir(parents=True)
         response = self.client.post("/api/instances", json={
             "name": "[LD14] Character Test",
             "provider": "LDPlayer",
