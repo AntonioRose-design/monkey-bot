@@ -30,7 +30,6 @@ def character_key(instance_id: str, game_state: str, character_name: str) -> str
     return str(uuid5(NAMESPACE_URL, "monkey-bot-character:" + identity))
 
 
-
 def sequential_character_order(count: int, active_index: int) -> list[int]:
     """Sequential roster traversal starting at the active character.
 
@@ -61,6 +60,7 @@ def next_sequential_character_index(count: int, active_index: int) -> int | None
         raise ValueError(
             f"active_index {active_index} is outside a roster of {count}")
     return active_index - 1 if active_index == count - 1 else active_index + 1
+
 
 def summarize_scan_roster(discovered: list[dict]) -> dict:
     """Validate a scan result and name the main (active) account.
