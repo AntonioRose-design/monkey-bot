@@ -45,7 +45,7 @@ def dq_page(fingerprint, *, milestone=False, gold=False, go=True,
                region("Back", left=40, top=1750, width=120)]
     text = "Daily Quest 90/150 Activity Points"
     if milestone:
-        regions += [region("30 pts", left=640, top=300, width=140),
+        regions += [region("30 pts", left=760, top=300, width=140),
                     region("Claim", left=850, top=300, width=150)]
         text += " 30 pts Claim"
     if go:
@@ -138,7 +138,8 @@ class SingleDailyQuestRegistryTests(unittest.TestCase):
         self.assertNotIn("daily_quests", INDEX)
         self.assertIn("Gold Claim buttons only", INDEX)
         self.assertIn("Claim unlocked 30/60/90/120/150 pt chests", INDEX)
-        self.assertIn("49 MATRIX PROFILES", INDEX)
+        self.assertIn("matrixCount+' MATRIX PROFILES \u00b7 '"
+                      "+(matrixCount+1)+' RUNNABLE'", INDEX)
 
     def test_licensing_and_deadline_have_no_duplicate(self):
         from app.licensing import ROUTINE_ENTITLEMENTS, ROUTINE_TIERS
@@ -301,7 +302,7 @@ class CombinedDailyQuestFlowTests(unittest.TestCase):
         executor = make_executor()
         page = dq_page("dq-locked", go=False, completed=True)
         # Locked 30 pt chest (label only, no Claim) + a grey Claim.
-        page["regions"] += [region("30 pts", left=640, top=300, width=140),
+        page["regions"] += [region("30 pts", left=760, top=300, width=140),
                             region("Claim", left=850, top=700, width=150)]
         page["text"] += " 30 pts Claim"
         executor._capture_inspection = Mock(return_value=page)

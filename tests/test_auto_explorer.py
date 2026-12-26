@@ -256,7 +256,11 @@ class AutoExplorerTests(unittest.TestCase):
         self.assertEqual(EXPLORATION_PATHS["Alliance Shop"], ("Alliance", "Alliance Shop"))
         self.assertEqual(EXPLORATION_PATHS["Daily Quest"], ("Quests", "Daily Quest"))
         self.assertIn("Daily Quest", EXPLORE_TARGETS)
-        self.assertIn("Build (0/1)", DRAWER_OPENERS)
+        # Queue indicator ("Build (n/n)" / "Queue") is never a drawer
+        # opener tap target (Beard, 2026-12-25).
+        self.assertNotIn("Build (0/1)", DRAWER_OPENERS)
+        self.assertNotIn("Queue", DRAWER_OPENERS)
+        self.assertIn("Build", DRAWER_OPENERS)
 
     def test_go_control_overlapping_hazard_is_rejected(self):
         regions = [

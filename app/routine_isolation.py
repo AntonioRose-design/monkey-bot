@@ -182,7 +182,18 @@ def _is_member_login(text: str, tokens: set[str]) -> bool:
     # Log evidence 2026-12-25 22:40: the stranded frame read
     # "Member Log" / "No Logs" with a top-left back arrow, while
     # classifiers called it nest_overview / unknown.  The Member Log
-    # title itself is a proven known screen.
+    # title itself is a proven known screen -- UNLESS hub tiles are
+    # present: "Member Log" is also a tile ON the Alliance hub
+    # (manual capture step09: Territory / Gift Level / War / Tech /
+    # Treasury / Event / Member / Applications / Member Log), and
+    # reading the hub as member-login Backed out of every Alliance
+    # Hub entry and looped the routine to failure (Oz 0/4).
+    hub_tiles = sum(phrase in text for phrase in (
+        "alliance territory", "gift level", "alliance war",
+        "alliance tech", "alliance treasury", "alliance event",
+        "alliance shop", "alliance help", "applications"))
+    if hub_tiles >= 2:
+        return False
     if "member log" in text or "no logs" in text and "member" in tokens:
         return True
     alliance = "alliance" in tokens
@@ -282,6 +293,26 @@ def classify_recovery(inspection: dict) -> dict[str, Any]:
     if scene in _DRAWER_SCENES or any(
             phrase in text for phrase in _DRAWER_PHRASES):
         return verdict("drawer", ACTION_BACK)
+
+    # 7b. Quest page proven by OCR alone (Beard of Oz 2026-12-25:
+    #     Daily Quest stranded here, scene unknown on the fast frame,
+    #     recovery parked unknown and Shield then refused the same
+    #     stranded screen with zero taps).  The quest tabs plus
+    #     page-only evidence (Daily Quest Pts / milestones / reset /
+    #     task Go rows) prove a known sub-screen; one Back returns
+    #     to the HUD.  "Daily Quest" copy alone -- overlay/drawer
+    #     text -- never proves it.
+    quest_tabs = (
+        "daily quest" in text
+        and any(tab in text for tab in (
+            "main quest", "alliance quest", "advanced quest")))
+    quest_page_evidence = any(phrase in text for phrase in (
+        "daily quest pts", "activity points", "reset in",
+        "milestone", "help ally", "get supplies", "harvest peanut",
+        "donate alliance tech", "donate for alliance tech"))
+    if quest_tabs and quest_page_evidence:
+        return verdict("known_quest_menu", ACTION_BACK,
+                       evidences=["quest_tabs", "quest_page_evidence"])
 
     # 8. Proven known destination (alliance hub, mail, bag, ...):
     #    arbiter proof from >=2 evidences, or a known scene backed by
