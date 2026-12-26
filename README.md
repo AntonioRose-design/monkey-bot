@@ -41,13 +41,20 @@ MonkeyBot measures itself instead of claiming perfection:
 
 ## When something breaks: diagnostics
 
-MonkeyBot writes **no log files**, so there is nothing to dig up by hand.
-Use **Download diagnostics** in the Routine results panel (or
-`GET /api/diagnostics/export`): it produces one JSON bundle with recent
-execution events, failure artifacts, per-routine telemetry, and the
-first-run health check. Tokens, keys, passwords, license keys, and
-home-directory usernames are scrubbed at export, and screenshot images are
-never included — the file is safe to share when asking for help.
+MonkeyBot writes **rotating structured log files** (`logs/monkeybot.log`,
+one JSON record per line, 5 MiB × 5 backups by default) covering startup,
+routine execution events, and errors — useful even when the app will not
+open. Secrets are scrubbed *before* anything is written to disk. Tune or
+disable with `MONKEY_BOT_LOG_DIR`, `MONKEY_BOT_LOG_MAX_BYTES`,
+`MONKEY_BOT_LOG_BACKUPS`, `MONKEY_BOT_LOG_LEVEL`, or
+`MONKEY_BOT_LOG_FILES=0`.
+
+For help, still prefer **Download diagnostics** in the Routine results
+panel (or `GET /api/diagnostics/export`): one JSON bundle with recent
+execution events, failure artifacts, per-routine telemetry, first-run
+health, and log-file status/recent records. Tokens, keys, passwords,
+license keys, and home-directory usernames are scrubbed, and screenshot
+images are never included — the file is safe to share.
 
 ## Honest status
 
