@@ -16,6 +16,11 @@ class EmulatorRediscoveryTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         os.environ["MONKEY_BOT_DB"] = str(Path(self.temp.name) / "test.sqlite3")
         os.environ["MONKEY_BOT_API_TOKEN"] = "test-only-token"
+        # CI isolates unit tests from background host scans
+        # (MONKEY_BOT_AUTO_REDISCOVER=0 in tests.yml); this suite is the
+        # explicit opt-in that proves the feature.
+        os.environ["MONKEY_BOT_AUTO_REDISCOVER"] = "1"
+        os.environ.pop("MONKEY_BOT_AUTOMATION_SCHEDULER", None)
         main._REDISCOVERY_LAST_ATTEMPT = 0.0
         main._REDISCOVERY_RUNNING = False
         self.context = TestClient(app, headers={"Authorization": "Bearer test-only-token"})
@@ -25,6 +30,7 @@ class EmulatorRediscoveryTests(unittest.TestCase):
         self.context.__exit__(None, None, None)
         os.environ.pop("MONKEY_BOT_DB", None)
         os.environ.pop("MONKEY_BOT_API_TOKEN", None)
+        os.environ.pop("MONKEY_BOT_AUTO_REDISCOVER", None)
         self.temp.cleanup()
 
     def _record(self, console, index, name, state):
@@ -91,6 +97,22 @@ class EmulatorRediscoveryTests(unittest.TestCase):
             while main._REDISCOVERY_RUNNING and time.time() < deadline:
                 time.sleep(0.02)
         self.assertEqual(discover.call_count, 1)
+        # Background scan is pinned to the DB captured at poll time.
+        self.assertEqual(
+            discover.call_args.kwargs["db_path"],
+            main.database_path(),
+        )
+
+    def test_rediscovery_off_when_scheduler_off_or_env_off(self):
+        with patch("app.main.WINDOWS_ONLY", True), patch(
+            "app.main.discover_and_register_instances", return_value={}
+        ) as discover:
+            main._REDISCOVERY_LAST_ATTEMPT = 0.0
+            with patch.dict(os.environ, {"MONKEY_BOT_AUTOMATION_SCHEDULER": "0"}):
+                self.assertFalse(main._maybe_rediscover_instances())
+            with patch.dict(os.environ, {"MONKEY_BOT_AUTO_REDISCOVER": "0"}):
+                self.assertFalse(main._maybe_rediscover_instances())
+        discover.assert_not_called()
 
 
 if __name__ == "__main__":

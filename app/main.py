@@ -24,7 +24,7 @@ import re
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlite3 import IntegrityError
-from .database import connect, initialize_database
+from .database import connect, database_path, initialize_database
 from .maintenance import reconcile_stale_instances
 from .automation import router as automation_router, CATALOG, routine_order_for_profile
 from .emulator_scanner import (
@@ -1608,7 +1608,7 @@ def _fleet_counts(instances: list[dict]) -> dict:
 
 
 def discover_and_register_instances(include_external=False,
-                                    linked_discovery_keys=None):
+                                    linked_discovery_keys=None, db_path=None):
     """Synchronize the canonical fleet (LDPlayer + Monkey-managed).
 
     External Nox/generic-ADB rows are excluded and pruned unless explicitly
@@ -1622,7 +1622,7 @@ def discover_and_register_instances(include_external=False,
     linked_keys = {str(k) for k in (linked_discovery_keys or set())}
     linked_ids: set[str] = set()
     try:
-        with connect() as db:
+        with connect(db_path) as db:
             linked_ids = _linked_instance_ids(db)
             linked_keys |= {str(row[0]) for row in db.execute(
                 """SELECT discovery_key FROM android_instances
@@ -1645,7 +1645,7 @@ def discover_and_register_instances(include_external=False,
         if record.get('provider') in managed_providers
     }
 
-    with connect() as db:
+    with connect(db_path) as db:
         db.execute("""UPDATE android_instances
             SET emulator_state='stopped',status='offline',updated_at=?
             WHERE discovery_key IS NOT NULL""", (checked_at,))
@@ -1918,6 +1918,12 @@ def _maybe_rediscover_instances() -> bool:
         return False
     if os.getenv('MONKEY_BOT_AUTO_REDISCOVER', '1').strip().lower() in {'0', 'false', 'off', 'no'}:
         return False
+    # Same headless/test isolation as the automation scheduler: when the
+    # scheduler is off, a fleet poll must not spawn a background host scan
+    # that mutates the DB under the caller (Windows CI: slow scan racing
+    # test teardown/assertions, marking rows stopped/pruning them).
+    if os.getenv('MONKEY_BOT_AUTOMATION_SCHEDULER', '1').strip().lower() in {'0', 'false', 'off', 'no'}:
+        return False
     try:
         interval = max(5.0, float(os.getenv('MONKEY_BOT_AUTO_REDISCOVER_SECONDS', '10')))
     except ValueError:
@@ -1930,10 +1936,15 @@ def _maybe_rediscover_instances() -> bool:
         _REDISCOVERY_RUNNING = True
         _REDISCOVERY_LAST_ATTEMPT = time.monotonic()
 
+    # Capture the DB this poll belongs to: the background scan must never
+    # write into a different database if MONKEY_BOT_DB changes while the
+    # (slow, Windows) host scan is still running.
+    captured_db_path = database_path()
+
     def _run():
         global _REDISCOVERY_RUNNING
         try:
-            discover_and_register_instances()
+            discover_and_register_instances(db_path=captured_db_path)
         except Exception:
             logging.getLogger(__name__).exception("Background emulator rediscovery failed")
         finally:
