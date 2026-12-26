@@ -127,6 +127,58 @@ class LeanProfileTests(unittest.TestCase):
                     19055, "whpx")
             self.assertIn("clearcpuid=107", args[args.index("-append") + 1])
 
+    def test_accelerator_probes_pin_pmu_off_cpu(self):
+        # Both probes launch real QEMU; they must carry the same single
+        # -cpu qemu64,pmu=off or WHPX probe/guest behaviour diverges.
+        from engine import smoke_test_host
+
+        class FakeProc:
+            returncode = 1
+
+            def communicate(self, timeout=None):
+                return "", "probe exited"
+
+            def poll(self):
+                return 1
+
+        captured = []
+
+        def fake_popen(args, **_kwargs):
+            captured.append(list(args))
+            return FakeProc()
+
+        for accel in ("whpx", "kvm"):
+            captured.clear()
+            with patch.object(unattended_install, "popen_hidden",
+                              side_effect=fake_popen):
+                ok, _detail = unattended_install.probe_accelerator(
+                    "qemu", accel)
+            self.assertFalse(ok)
+            self.assertEqual(len(captured), 1)
+            self.assertEqual(captured[0].count("-cpu"), 1, captured[0])
+            self.assertEqual(
+                captured[0][captured[0].index("-cpu") + 1],
+                "qemu64,pmu=off")
+
+        # Smoke-host probe: WHPX attempt then TCG fallback, both pinned.
+        captured.clear()
+
+        def failing_popen(args, **_kwargs):
+            captured.append(list(args))
+            raise OSError("no qemu in test")
+
+        with patch.object(unattended_install, "select_accelerator",
+                          return_value="whpx"), \
+             patch.object(unattended_install, "popen_hidden",
+                          side_effect=failing_popen):
+            result = smoke_test_host._qemu_acceleration_probe("qemu")
+        self.assertFalse(result["ok"])
+        self.assertEqual(len(captured), 2)
+        for args in captured:
+            self.assertEqual(args.count("-cpu"), 1, args)
+            self.assertEqual(args[args.index("-cpu") + 1],
+                             "qemu64,pmu=off")
+
     def test_marker_new_8gib_and_legacy_16gib_both_valid(self):
         with tempfile.TemporaryDirectory() as folder:
             disk = Path(folder) / unattended_install.DISK_NAME

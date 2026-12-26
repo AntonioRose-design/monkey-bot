@@ -420,18 +420,33 @@ def _qmp_connect(port, process, timeout=60):
 CONFIRM_PROMPT_RE = re.compile(
     r"(are you sure|confirm.{0,80}install|erase.{0,80}(disk|hard)|"
     r"all data.{0,80}(erase|lost)|yes\s*/\s*no|\[y/n\])")
+# Every retry is a Left+Enter variant only. Tab cycles focus and plain
+# Enter activates whatever is focused, so either can select < No > if a
+# first Left already landed; Left is idempotent (focus clamps on the
+# leftmost < Yes >), so re-sending it can never move selection to No.
 CONFIRM_SEQUENCES = (
-    (b"\x1b[D", b"\r"),   # Left to < Yes >, Enter (primary)
-    (b"\t", b"\r"),       # Tab cycles focus, Enter
-    (b"\r",),             # plain Enter (Yes already focused)
-    (b"\x1b[D", b"\r"),   # primary again, final capped attempt
+    (b"\x1b[D", b"\r"),              # Left to < Yes >, Enter (primary)
+    (b"\x1b[D", b"\x1b[D", b"\r"),   # double Left (clamped), Enter
+    (b"\x1bOD", b"\r"),              # application-cursor Left, Enter
+    (b"\x1b[D", b"\n"),              # Left, LF instead of CR
 )
 CONFIRM_SETTLE_SECONDS = 2.0
 CONFIRM_VERIFY_SECONDS = 30.0
 CONFIRM_DISK_GROWTH_BYTES = 1024 * 1024
+# Progress evidence must be work that only starts after Yes. Bare words
+# like install/creating/complete also appear in the dialog itself and in
+# late/full repaints of it, so they false-verified a still-open dialog;
+# only specific post-confirmation work tokens count.
 _CONFIRM_PROGRESS_RE = re.compile(
-    r"(install|format|mkfs|partition|filesystem|copying|extract|writing|"
-    r"creating|please wait|reboot|complete|finished|grub|bootloader)")
+    r"(formatting|mkfs|copying|extracting|partitioning|unpacking|"
+    r"decompressing|installing grub|\d+(?:\.\d+)?\s*%)")
+# Lines that are part of the confirmation dialog (or its repaint) are
+# stripped before the progress check, so a repaint can never verify.
+_CONFIRM_DIALOG_LINE_RE = re.compile(
+    r"(are you sure|installer will erase|erase the whole|"
+    r"confirm.{0,80}install|all data.{0,80}(erase|lost)|"
+    r"<\s*(yes|no)\s*>|yes\s*/\s*no|\[y/n\])")
+_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1bO[A-Za-z]")
 
 
 def _send_confirm_sequence(serial_stdin, attempt, *, sleep=time.sleep):
@@ -440,7 +455,7 @@ def _send_confirm_sequence(serial_stdin, attempt, *, sleep=time.sleep):
     QMP send-key feeds QEMU's graphical keyboard path; the Android-x86
     installer prompt is on ttyS0, so keys go to the duplex serial console.
     Each key is its own write+flush with a pause between, so the ncurses
-    dialog parses Left/Tab and Enter as distinct keystrokes instead of
+    dialog parses Left and Enter as distinct keystrokes instead of
     one coalesced byte stream it may drop."""
     if serial_stdin is None or getattr(serial_stdin, "closed", False):
         raise RuntimeError("The Android-x86 serial console is not writable; refusing to confirm installation.")
@@ -462,16 +477,48 @@ def _installer_dialog_progressed(baseline_text, current_text,
                                  baseline_disk_bytes, current_disk_bytes):
     """True only on evidence the dialog was accepted and work started.
 
-    A dialog redraw (< Yes > < No >) after an arrow key is not progress;
-    new installer output (formatting/copying/...) or real disk growth is."""
-    if (current_disk_bytes - baseline_disk_bytes
+    A dialog redraw/repaint (< Yes > < No >, installer/erase wording)
+    after an arrow key is not progress; specific post-confirmation work
+    tokens (formatting/mkfs/copying/extracting/partitioning/%) in NEW
+    serial output, or real disk growth, is. A non-prefix current log
+    (truncated/rotated) proves nothing from text -- the old whole-log
+    fallback matched words written before the dialog. Disk growth only
+    counts from a real baseline: 0 means the stat failed, and
+    current - 0 would false-verify any existing disk."""
+    if (baseline_disk_bytes > 0
+            and current_disk_bytes - baseline_disk_bytes
             >= CONFIRM_DISK_GROWTH_BYTES):
         return True
-    new = (current_text[len(baseline_text):]
-           if current_text.startswith(baseline_text) else current_text)
-    new = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", " ", new.lower())
-    new = re.sub(r"<\s*(yes|no)\s*>", " ", new)
-    return bool(_CONFIRM_PROGRESS_RE.search(new))
+    if not current_text.startswith(baseline_text):
+        return False
+    new = _ANSI_RE.sub(" ", current_text[len(baseline_text):].lower())
+    kept = [line for line in new.splitlines()
+            if not _CONFIRM_DIALOG_LINE_RE.search(line)]
+    return bool(_CONFIRM_PROGRESS_RE.search("\n".join(kept)))
+
+
+def _installer_dialog_is_latest(output):
+    """True while the confirmation dialog is still the latest content.
+
+    Resend gate: keystrokes are only (re)sent while nothing substantive
+    has been written after the dialog. If the installer already moved
+    to a later screen, a Left+Enter fired into it could answer some
+    other prompt; instead the state machine waits for progress/disk
+    evidence and then fails named, never blind."""
+    text = _ANSI_RE.sub(" ", output.lower())
+    matches = list(CONFIRM_PROMPT_RE.finditer(text))
+    if not matches:
+        return False
+    tail = text[matches[-1].end():]
+    # Remainder of the prompt sentence itself ("...to do so?").
+    tail = re.sub(r"to do so\??|do you want to (continue|proceed)\??",
+                  " ", tail)
+    kept = [line for line in tail.splitlines()
+            if not _CONFIRM_DIALOG_LINE_RE.search(line)]
+    # Buttons/box-drawing/whitespace after the prompt are the dialog
+    # itself; any real words or progress tokens mean it moved on.
+    residue = re.sub(r"[^a-z0-9%]+", " ", "\n".join(kept)).strip()
+    return not residue
 
 
 class _InstallerConfirmState:
@@ -494,8 +541,10 @@ class _InstallerConfirmState:
         """Advance one poll. ``send(attempt)`` performs the keystrokes.
 
         Returns waiting_prompt / settling / sent / verifying / verified /
-        failed. Never sends before the prompt, never marks verified
-        without serial/disk progress, never exceeds the sequence cap."""
+        blocked_not_latest / failed. Never sends before the prompt,
+        never marks verified without serial/disk progress, never
+        exceeds the sequence cap, and never (re)sends unless the dialog
+        is still the latest serial content."""
         if self.verified:
             return "verified"
         if self.prompt_seen_at is None:
@@ -504,21 +553,33 @@ class _InstallerConfirmState:
             self.prompt_seen_at = now
             self._baseline_text, self._baseline_disk = output, disk_bytes
             return "settling"
-        if self.attempts == 0:
-            if now - self.prompt_seen_at < self.settle_seconds:
-                # Track the baseline while the dialog finishes drawing.
-                self._baseline_text, self._baseline_disk = output, disk_bytes
-                return "settling"
-        else:
-            if _installer_dialog_progressed(
-                    self._baseline_text, output,
-                    self._baseline_disk, disk_bytes):
-                self.verified = True
-                return "verified"
-            if now - self.last_sent_at < self.verify_seconds:
-                return "verifying"
-            if self.attempts >= len(self.sequences):
+        if self.attempts == 0 and now - self.prompt_seen_at < self.settle_seconds:
+            # Track the baseline while the dialog finishes drawing.
+            self._baseline_text, self._baseline_disk = output, disk_bytes
+            return "settling"
+        if self._baseline_disk == 0 and disk_bytes > 0:
+            # 0 meant stat failed; establish a real baseline instead of
+            # letting current - 0 count as growth.
+            self._baseline_disk = disk_bytes
+        if _installer_dialog_progressed(
+                self._baseline_text, output,
+                self._baseline_disk, disk_bytes):
+            self.verified = True
+            return "verified"
+        if self.attempts > 0 and now - self.last_sent_at < self.verify_seconds:
+            return "verifying"
+        if self.attempts >= len(self.sequences):
+            return "failed"
+        if not _installer_dialog_is_latest(output):
+            # Installer moved past the dialog (or a later screen painted)
+            # without progress evidence: firing Left+Enter into that
+            # screen could answer another prompt. Wait one extra verify
+            # window for progress/disk evidence, then fail named.
+            anchor = (self.last_sent_at if self.attempts
+                      else self.prompt_seen_at + self.settle_seconds)
+            if now - anchor >= 2 * self.verify_seconds:
                 return "failed"
+            return "blocked_not_latest"
         self._baseline_text, self._baseline_disk = output, disk_bytes
         send(self.attempts)
         self.attempts += 1
@@ -717,7 +778,8 @@ def _install_android_x86_once(*, qemu, qemu_img, base_dir, iso, progress=None, t
                         "[confirm_install_unverified] The installer "
                         "confirmation dialog never accepted Yes after "
                         f"{confirm.attempts} bounded attempts "
-                        "(Left+Enter, Tab+Enter, Enter, Left+Enter) with "
+                        "(bounded Left+Enter variants only; resends "
+                        "gated on the dialog still being latest) with "
                         "no serial or disk progress. Setup stopped instead "
                         "of hanging; no .installed marker was written. "
                         f"(accelerator={accelerator}, cpu={CPU_MODEL}, "

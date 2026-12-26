@@ -182,7 +182,7 @@ class UnattendedInstallSafetyTests(unittest.TestCase):
         self.assertEqual(state.observe(20, redraw, 100, sent.append),
                          "verifying")
         self.assertFalse(state.verified)
-        # Window expires with no progress: attempt 1 (Tab+Enter).
+        # Window expires, dialog still latest: attempt 1 resends.
         self.assertEqual(state.observe(43, redraw, 100, sent.append), "sent")
         self.assertEqual(sent, [0, 1])
         # Real installer output verifies; no further sends ever.
@@ -214,10 +214,17 @@ class UnattendedInstallSafetyTests(unittest.TestCase):
             status = state3.observe(now, prompt, 100, sent3.append)
             self.assertLess(now, 500, "confirm must be bounded, not hang")
         self.assertEqual(sent3, [0, 1, 2, 3])
+        # Left+Enter variants only: Tab cycles focus and plain Enter
+        # activates the focused button, so either could select < No >.
         self.assertEqual(
             unattended_install.CONFIRM_SEQUENCES,
-            ((b"\x1b[D", b"\r"), (b"\t", b"\r"), (b"\r",),
-             (b"\x1b[D", b"\r")))
+            ((b"\x1b[D", b"\r"), (b"\x1b[D", b"\x1b[D", b"\r"),
+             (b"\x1bOD", b"\r"), (b"\x1b[D", b"\n")))
+        for sequence in unattended_install.CONFIRM_SEQUENCES:
+            self.assertNotIn(b"\t", sequence)
+            self.assertTrue(any(k in (b"\x1b[D", b"\x1bOD")
+                                for k in sequence), sequence)
+            self.assertIn(sequence[-1], (b"\r", b"\n"))
 
     def test_confirm_sequences_are_separate_flushed_writes(self):
         class SerialInput:
@@ -240,6 +247,96 @@ class UnattendedInstallSafetyTests(unittest.TestCase):
                 serial, attempt, sleep=lambda _s: None)
             self.assertEqual(serial.written, list(expected))
             self.assertEqual(serial.flush_count, len(expected))
+
+    def test_confirm_progress_rejects_repaint_late_paint_truncation(self):
+        # Review block: bare install/creating/complete false-verified a
+        # still-open dialog on full repaint / late paint, and the
+        # whole-log fallback false-verified on truncation.
+        dialog = ("android-x86 installer\n"
+                  "the installer will erase the whole /dev/sda and "
+                  "install android-x86 to it.\n"
+                  "are you sure to do so?\n< yes > < no >\n")
+        progressed = unattended_install._installer_dialog_progressed
+        # Full dialog repaint appended after the send: not progress,
+        # even though it repeats install/erase wording.
+        self.assertFalse(progressed(dialog, dialog + dialog, 100, 100))
+        # Late paint of dialog-adjacent text with bare words only.
+        late = dialog + ("creating install media, installation will "
+                         "complete after you confirm\n" + dialog)
+        self.assertFalse(progressed(dialog, late, 100, 100))
+        for bare in ("install", "creating", "complete", "finished",
+                     "please wait", "reboot", "writing", "filesystem"):
+            self.assertFalse(
+                progressed(dialog, dialog + bare + "\n", 100, 100), bare)
+        # Specific post-confirmation work tokens do verify.
+        for work in ("formatting /dev/sda1", "mkfs.ext4 /dev/sda1",
+                     "copying files", "extracting system image",
+                     "partitioning disk", "42%", "installing grub"):
+            self.assertTrue(
+                progressed(dialog, dialog + work + "\n", 100, 100), work)
+        # Truncated/rotated log (non-prefix) proves nothing from text,
+        # even if the surviving tail contains a work token.
+        self.assertFalse(progressed(dialog, "formatting /dev/sda1\n",
+                                    100, 100))
+        self.assertFalse(progressed(dialog, dialog[-40:] + "copying\n",
+                                    100, 100))
+        # Disk growth from a 0 (stat-failed) baseline never verifies;
+        # growth from a real baseline does.
+        grown = 100 + unattended_install.CONFIRM_DISK_GROWTH_BYTES
+        self.assertFalse(progressed(dialog, dialog, 0, grown))
+        self.assertTrue(progressed(dialog, dialog, 100, grown))
+
+    def test_confirm_resend_gated_on_dialog_still_latest(self):
+        dialog = ("the installer will erase the whole /dev/sda.\n"
+                  "are you sure to do so?\n< yes > < no >\n")
+        is_latest = unattended_install._installer_dialog_is_latest
+        self.assertTrue(is_latest(dialog))
+        # Full repaint: dialog is still the latest content.
+        self.assertTrue(is_latest(dialog + dialog))
+        # A later screen after the dialog: no longer latest.
+        later = dialog + "choose a bootloader option to continue\n"
+        self.assertFalse(is_latest(later))
+
+        # Resend gate in the state machine: after attempt 0, a later
+        # screen with no progress evidence blocks resends (never fire
+        # Left+Enter into another prompt), then fails named bounded.
+        sent = []
+        state = unattended_install._InstallerConfirmState(
+            settle_seconds=0, verify_seconds=10)
+        self.assertEqual(state.observe(0, dialog, 100, sent.append),
+                         "settling")
+        self.assertEqual(state.observe(1, dialog, 100, sent.append),
+                         "sent")
+        self.assertEqual(state.observe(5, later, 100, sent.append),
+                         "verifying")
+        self.assertEqual(state.observe(12, later, 100, sent.append),
+                         "blocked_not_latest")
+        self.assertEqual(sent, [0])
+        self.assertEqual(state.observe(22, later, 100, sent.append),
+                         "failed")
+        self.assertEqual(sent, [0])
+
+        # First send is gated too: dialog already superseded before
+        # the first attempt means zero keystrokes, bounded failure.
+        sent2 = []
+        state2 = unattended_install._InstallerConfirmState(
+            settle_seconds=0, verify_seconds=10)
+        state2.observe(0, dialog, 100, sent2.append)
+        self.assertEqual(state2.observe(1, later, 100, sent2.append),
+                         "blocked_not_latest")
+        self.assertEqual(state2.observe(25, later, 100, sent2.append),
+                         "failed")
+        self.assertEqual(sent2, [])
+
+        # 0 disk baseline (stat failed) establishes a real baseline
+        # instead of verifying on current - 0.
+        sent3 = []
+        state3 = unattended_install._InstallerConfirmState(
+            settle_seconds=0, verify_seconds=10)
+        state3.observe(0, dialog, 0, sent3.append)
+        self.assertEqual(state3.observe(1, dialog, 10**9, sent3.append),
+                         "sent")
+        self.assertFalse(state3.verified)
 
     def test_installed_marker_requires_explicit_live_boot_proof(self):
         with tempfile.TemporaryDirectory() as folder:
