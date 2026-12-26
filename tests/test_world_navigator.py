@@ -3,6 +3,7 @@ import unittest
 from subprocess import CompletedProcess
 from unittest.mock import patch
 
+from app.adb_stability import clear_registry, register_identity
 from app.world_navigator import (
     DIRECTIONS, SPIRAL_ORDER, pan_world_map, reverse_pan_path,
     scroll_menu_until_target, spiral_search_world_map,
@@ -10,6 +11,13 @@ from app.world_navigator import (
 
 
 class WorldNavigatorTests(unittest.TestCase):
+    def setUp(self):
+        # Input identity guard: the pan target must be a resolved instance.
+        clear_registry()
+        register_identity("adb", "127.0.0.1:5555", index=0)
+
+    def tearDown(self):
+        clear_registry()
     def test_all_eight_directions_are_supported(self):
         self.assertEqual(set(DIRECTIONS), {"N", "NE", "E", "SE", "S", "SW", "W", "NW"})
 
