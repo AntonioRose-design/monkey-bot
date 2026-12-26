@@ -1,0 +1,42 @@
+{
+  "universe": "monkeybot",
+  "surface_globs": [
+    "app/static/*.html",
+    "app/static/*.js"
+  ],
+  "css_globs": [
+    "app/static/*.css"
+  ],
+  "python_globs": [
+    "app/**/*.py"
+  ],
+  "manifest": "release-train.json",
+  "occurrence_caps": [
+    {
+      "pattern": "id=\"whatsNewButton\"",
+      "max_per_file": 1,
+      "why": "exactly one What's New entry"
+    },
+    {
+      "pattern": "open-whats-new",
+      "glob": "app/static/index.html",
+      "max_per_file": 0,
+      "why": "Quick Actions duplicate of top-bar What's New"
+    },
+    {
+      "pattern": "createElement\\(['\"]button['\"]\\)",
+      "glob": "app/static/pwa.js",
+      "max_per_file": 0,
+      "why": "Build chip passive span, not second What's New button"
+    },
+    {
+      "pattern": "keyevent 4|KEYCODE_BACK",
+      "max_per_file": 0,
+      "why": "no blind Android Back outside named allowlist",
+      "allow_files": [
+        "app/vendor/monkey_emulator/engine/android_controls.py",
+        "app/vendor/monkey_emulator/engine/ant_legion_cli.py"
+      ]
+    }
+  ]
+}
