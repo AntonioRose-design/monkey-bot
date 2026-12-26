@@ -1283,7 +1283,8 @@ def desktop_build():
         'vision_label': VISION_LABEL,
         'commit_hash': commit_hash or (
             info['commitShort'] if info['commitShort'] != 'unknown'
-            else 'v' + APP_VERSION),
+            else 'v' + APP_VERSION
+        ),
         'commit': info['commit'],
         'build_id': info['buildId'],
         'platform': info['platform'],

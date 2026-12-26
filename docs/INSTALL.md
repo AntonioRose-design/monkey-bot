@@ -153,7 +153,7 @@ the launchers below. Nothing here claims a store release.
   main`), re-checked immediately before pulling; a dirty tracked tree
   or diverged history blocks with an explanation; never stashes,
   resets, or force-checks-out work; the origin must name
-  `AntonioRose-design/monkey-bot`; offline keeps the installed build.
+  the expected monkey-bot repository; offline keeps the installed build.
   Auto removes the "nobody pressed update" lag, never the guards.
 
 Manual use:
