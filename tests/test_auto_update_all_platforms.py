@@ -15,13 +15,22 @@ class BuildInfoTests(unittest.TestCase):
     def test_shared_schema_and_build_id(self):
         from app.build_info import resolve_build_info
         sha = "a" * 40
-        info = resolve_build_info(ROOT, env={"GITHUB_SHA": sha}, platform="pwa")
+        info = resolve_build_info(Path("/nonexistent"), env={"GITHUB_SHA": sha}, platform="pwa")
         self.assertEqual(info["universe"], "monkeybot")
         self.assertEqual(info["commit"], sha)
         self.assertEqual(info["commitShort"], "aaaaaaaa")
         self.assertEqual(info["buildId"], f"{info['version']}+aaaaaaaa")
         self.assertEqual(info["platform"], "pwa")
         self.assertEqual(info["updateChannel"], "auto")
+
+
+    @unittest.skipUnless((ROOT / ".git").exists(), "needs a git checkout")
+    def test_checkout_head_wins_over_stale_env_sha(self):
+        # CI sets GITHUB_SHA to the merge commit; a desktop checkout
+        # must still report its own HEAD, never the env label.
+        from app.build_info import resolve_build_info
+        info = resolve_build_info(ROOT, env={"GITHUB_SHA": "a" * 40})
+        self.assertNotEqual(info["commit"], "a" * 40)
 
     def test_unknown_commit_is_never_invented(self):
         from app.build_info import builds_match, resolve_build_info

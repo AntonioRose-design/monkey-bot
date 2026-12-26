@@ -158,7 +158,7 @@ def _auto_update_repository(root: Path, timeout_seconds: float = 5.0) -> tuple[s
     status = run_auto_update(root, platform="windows-desktop", timeout=timeout_seconds)
     info = publish_build_env(root, status, "windows-desktop")
     from .auto_update import LABELS
-    commit = info["commitShort"] if info["commitShort"] != "unknown" else status.current_commit
+    commit = status.current_commit if status.current_commit != "unknown" else info["commitShort"]
     return commit, LABELS.get(status.state, "Update Skipped • Cached")
 
 def _apply_windows_window_icon(icon_path: Path) -> None:

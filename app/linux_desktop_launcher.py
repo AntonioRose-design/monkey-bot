@@ -38,7 +38,7 @@ def _auto_update_repository(root: Path, timeout: float = 5.0) -> tuple[str, str]
         logging.info("Linux desktop auto-update unavailable; using cached checkout: %s", exc)
         return "unknown", "Offline • Cached"
     info = publish_build_env(root, status, "linux-desktop")
-    commit = info["commitShort"] if info["commitShort"] != "unknown" else status.current_commit
+    commit = status.current_commit if status.current_commit != "unknown" else info["commitShort"]
     return commit, LABELS.get(status.state, "Update Skipped • Cached")
 
 def _port_is_open(port: int = PORT) -> bool:

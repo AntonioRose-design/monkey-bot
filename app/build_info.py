@@ -52,15 +52,19 @@ def _git_head(root: Path) -> str:
 
 def resolve_commit(root: Path | None = None, env: dict | None = None) -> str:
     """Full commit SHA for this checkout, or 'unknown' — never invented."""
+    # The checkout on disk is the truth for a desktop/engine build: a
+    # stale CI/hosting env SHA (GITHUB_SHA, CF_PAGES_COMMIT_SHA) must
+    # never relabel the running build. Env is only the fallback for a
+    # packaged/hosted copy with no git checkout to read.
+    if root is not None:
+        sha = _git_head(Path(root))
+        if sha:
+            return sha
     environ = os.environ if env is None else env
     for name in ("MONKEY_BOT_DESKTOP_COMMIT_FULL", "CF_PAGES_COMMIT_SHA", "GITHUB_SHA"):
         value = str(environ.get(name, "")).strip().lower()
         if len(value) == 40 and all(c in "0123456789abcdef" for c in value):
             return value
-    if root is not None:
-        sha = _git_head(Path(root))
-        if sha:
-            return sha
     return UNKNOWN
 
 
