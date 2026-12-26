@@ -45,7 +45,7 @@ class ResolveDeadlineTests(unittest.TestCase):
     def test_category_and_override_defaults(self):
         self.assertEqual(resolve_deadline_seconds("mail"), 180.0)       # flyer
         self.assertEqual(resolve_deadline_seconds("arena"), 1800.0)     # long
-        self.assertEqual(resolve_deadline_seconds("scan_characters"), 1200.0)
+        self.assertEqual(resolve_deadline_seconds("scan_characters"), 300.0)
         self.assertEqual(resolve_deadline_seconds("talents"), 600.0)    # Daily & Base
         self.assertEqual(resolve_deadline_seconds("gather_resources"), 900.0)
         self.assertEqual(resolve_deadline_seconds("unknown_thing"), 600.0)
