@@ -433,6 +433,15 @@ def run_ooda(
             teach_advisory=teach_advisory,
         ) if re.sub(r"\s+", " ", str(c.get("label") or "").casefold()).strip()
             not in no_progress_labels]
+        # Help All is once per run: after helping it stays gold under
+        # "There are no pending help requests.", and toast/timer
+        # fingerprint changes re-armed the same tap for a 12-step
+        # repeat loop (Alliance Tasks, Beard of Oz 2026-12-25).
+        if any(str(a.get("label") or "").casefold() == "help all"
+               for a in actions) or "no pending help requests" in text:
+            candidates = [
+                c for c in candidates
+                if str(c.get("label") or "").casefold() != "help all"]
         if state == "unknown":
             candidates = []  # fail closed: recover, never tap unknown UI
         if state == "sub_menu":

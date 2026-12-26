@@ -182,7 +182,18 @@ def _is_member_login(text: str, tokens: set[str]) -> bool:
     # Log evidence 2026-12-25 22:40: the stranded frame read
     # "Member Log" / "No Logs" with a top-left back arrow, while
     # classifiers called it nest_overview / unknown.  The Member Log
-    # title itself is a proven known screen.
+    # title itself is a proven known screen -- UNLESS hub tiles are
+    # present: "Member Log" is also a tile ON the Alliance hub
+    # (manual capture step09: Territory / Gift Level / War / Tech /
+    # Treasury / Event / Member / Applications / Member Log), and
+    # reading the hub as member-login Backed out of every Alliance
+    # Hub entry and looped the routine to failure (Oz 0/4).
+    hub_tiles = sum(phrase in text for phrase in (
+        "alliance territory", "gift level", "alliance war",
+        "alliance tech", "alliance treasury", "alliance event",
+        "alliance shop", "alliance help", "applications"))
+    if hub_tiles >= 2:
+        return False
     if "member log" in text or "no logs" in text and "member" in tokens:
         return True
     alliance = "alliance" in tokens
