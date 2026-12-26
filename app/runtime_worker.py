@@ -511,6 +511,15 @@ def shield_timer_seconds(screen_text: str) -> int | None:
     return None
 
 
+def proof_evidence_metadata(result: dict) -> dict:
+    """Copy ALL proof-evidence keys from a routine result into verdict
+    metadata (Beard review PR #281): any key run_verdict reads that is
+    dropped here makes missing/zero-action/no-op runs look clean and
+    breaks historical streak checks over stored metadata."""
+    from .run_verdict import EVIDENCE_KEYS
+    return {key: result.get(key) for key in EVIDENCE_KEYS}
+
+
 def already_done_noop_result(routine_key: str, scene: str, options: dict) -> dict | None:
     """Verified no-op for claim-available-only routines with nothing to claim.
 
@@ -5610,8 +5619,15 @@ class DirectADBExecutor:
             # reported, not counted as a clean pass.
             "verified": bool(returned_to_nest and destination_proof["proven"]),
             "success": bool(returned_to_nest and destination_proof["proven"]),
+            # Stranded on the Quest screen: named label, clean stop for
+            # routine isolation -- never success, never poison later
+            # routines (Monkey proof-integrity fix, ported to the
+            # consolidated Daily Quest after PR #251 deleted the
+            # duplicate gold-claim-only routine).
             "reason": (None if returned_to_nest else
-                       "daily_quest_return_to_nest_unverified"),
+                       "daily_quest_stranded_quest_screen"),
+            "label": (None if returned_to_nest else
+                      "daily_quest_stranded_quest_screen"),
             "already_done": already_done,
             "returned_to_nest": returned_to_nest,
             "destination_proof": destination_proof,
@@ -5626,7 +5642,15 @@ class DirectADBExecutor:
             "alliance_tech_donations": alliance_tech_donations,
             "alliance_tech_already_done": alliance_tech_already_done,
             "tap_count": len(taps),
+            "action_count": len(taps),
             "taps": taps,
+            "claims": gold_claims + len(claimed_milestones)
+            + shop_items_claimed,
+            # Only claimed when the milestone scan actually ran.
+            "milestone_chests_scanned": bool(
+                options.get("claim_milestone_chests", True) is True),
+            "claim_scan_completed": bool(
+                options.get("claim_gold_only", True) is True),
         }
 
     def _ensure_arena_view(
@@ -10069,7 +10093,9 @@ class DirectADBExecutor:
                 failure_class=failure_class,
                 failure_code=code if code != "unknown" else "routine_reported_failure",
                 error=error,
-                metadata={"executor": result.get("executor")},
+                metadata={"executor": result.get("executor"),
+                          "label": result.get("label"),
+                          **proof_evidence_metadata(result)},
             )
             self._auto_label_failure(
                 task, instance, error,
@@ -10087,6 +10113,10 @@ class DirectADBExecutor:
                     "diamond_spend": result.get("diamond_spend"),
                     "screenshot": result.get("screenshot"),
                     "label": result.get("label"),
+                    # Proof-integrity evidence for run_verdict: copy
+                    # every evidence key, or skipped/zero-action/
+                    # missing-evidence successes look clean.
+                    **proof_evidence_metadata(result),
                 }
             self._finish_telemetry_run(context, "success", metadata=metadata)
         _unregister_deadline()

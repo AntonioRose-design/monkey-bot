@@ -182,6 +182,11 @@ _FAILURE_CODE_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
     # (alliance member-login cascade, 2026-12-25).  Transient: retrying
     # after backoff re-runs isolation first, zero unsafe taps were made.
     ("routine_isolation", (r"routine_isolation_[a-z_]+",)),
+    ("capture_truncated", (r"capture_truncated",)),
+    ("zero_action_not_proven", (r"zero_action_not_proven",)),
+    ("daily_quest_stranded_quest_screen",
+     (r"daily_quest_stranded_quest_screen",)),
+    ("daily_quest_hud_unverified", (r"daily_quest_hud_unverified",)),
     ("daily_quest_overlay_blocked", (r"daily_quest_overlay_blocked",)),
     ("daily_quest_destination_unverified",
      (r"daily_quest_destination_unverified",)),

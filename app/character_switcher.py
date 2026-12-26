@@ -76,6 +76,12 @@ def summarize_scan_roster(discovered: list[dict]) -> dict:
     for card in discovered or []:
         identity = (str(card.get("game_state") or "").strip(),
                     str(card.get("character_name") or "").strip())
+        if any(v.endswith(("...", "\u2026")) or "[truncated]" in v.casefold()
+               for v in identity):
+            raise RuntimeError(
+                "[capture_truncated] Scan OCR truncated a character "
+                f"identity ({identity[0]!r}, {identity[1]!r}); roster "
+                "was not saved and no switch was attempted.")
         if not identity[0] or not identity[1]:
             raise RuntimeError(
                 "[scan_characters_identity_incomplete] Scan found a "
