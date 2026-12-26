@@ -201,6 +201,18 @@ def inspection_fingerprint(inspection: dict) -> str:
     ).hexdigest()
 
 
+def is_exit_game_prompt(inspection: dict) -> bool:
+    """True for "Would you like to exit the game?" style prompts.
+
+    Hard rule (Beard, 2026-12-25): such a prompt is ALWAYS dismissed
+    with exact Cancel -- never OK, never Android Back, never a labeled
+    Back/Exit control.  If Cancel is not OCR-located, park fail-closed.
+    """
+    if not isinstance(inspection, dict):
+        return False
+    return any(m in _text(inspection) for m in _EXIT_MARKERS)
+
+
 def classify_popup(inspection: dict) -> str:
     """Classify a frame into a popup class, or NONE.
 
@@ -408,6 +420,20 @@ def decide_popup(
             return PopupDecision(popup_class, BACK_KEY, None, "android_back",
                                  "unknown modal; one Android Back attempt")
         return PopupDecision(popup_class, PARK, reason="unknown modal parked")
+
+    if is_exit_game_prompt(inspection):
+        # Exit-game prompt: exact Cancel ONLY.  The generic CONFIRM
+        # policy also allows a labeled "back", which is forbidden here;
+        # OK is never an option.  No located Cancel -> park, tap nothing.
+        controls = _exact_controls(inspection, {"cancel"})
+        if controls:
+            return PopupDecision(
+                CONFIRM, DISMISS, controls[0], "cancel",
+                "exit-game prompt: exact Cancel only, never OK/Back")
+        return PopupDecision(
+            CONFIRM, PARK,
+            reason="exit-game prompt parked: exact Cancel not located; "
+                   "OK and Android Back are forbidden")
 
     # announcement / reward / confirm: exact labeled controls only.
     # Note: spend words elsewhere in the copy (including "confirm") do

@@ -148,7 +148,7 @@ def compute_badge(
 
     return {
         "routine_key": routine_key,
-        # Antonio spec: ONE universal badge per routine, earned across
+        # Beard spec: ONE universal badge per routine, earned across
         # all profiles/instances/characters -- never per-profile.  Stats
         # are aggregated by routine_key only (telemetry.routine_stats
         # with no instance/account filter) and the same badge renders
