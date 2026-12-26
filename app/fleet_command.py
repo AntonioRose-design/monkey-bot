@@ -10,6 +10,7 @@ from fastapi import APIRouter, HTTPException
 
 from .database import connect
 from .fleet_canonical import canonical_fleet, is_named_ldplayer9
+from .protected_slots import bots_on_label, display_name, is_protected_instance
 from .automation import CATALOG
 
 router = APIRouter(tags=["fleet-command"])
@@ -222,7 +223,9 @@ def fleet_status() -> dict[str, Any]:
                 waiting_reason = (
                     "[bot_off] Routine is queued but BOT is OFF; it will "
                     "not run until Start Bot or rotation admission.")
+            protected = is_protected_instance(row)
             bot_state = (
+                "BOT OFF — PROTECTED" if protected else
                 "BOT ON" if row["bot_enabled"] and worker_running else
                 "BOT QUEUED" if rotation_state == "queued" else
                 "BOT ON — WAITING" if row["bot_enabled"] else
@@ -264,7 +267,8 @@ def fleet_status() -> dict[str, Any]:
                 "endpoint": row["endpoint"],
                 "emulator_status": row["status"],
                 "emulator_state": row["emulator_state"],
-                "bot_enabled": bool(row["bot_enabled"]),
+                "bot_enabled": bool(row["bot_enabled"]) and not protected,
+                "protected_manual": protected,
                 "bot_state": bot_state,
                 "rotation_state": rotation_state or None,
                 "queue_position": (rotation_slot or {}).get("queue_position"),
@@ -301,6 +305,8 @@ def fleet_status() -> dict[str, Any]:
         "total": len(fleet),
         "named_ldplayer9": sum(1 for item in fleet if item["named_ldplayer9"]),
         "bot_on": sum(item["bot_enabled"] for item in fleet),
+        "bots_on_label": bots_on_label(fleet),
+        "bots_on_names": [display_name(item) for item in fleet if item["bot_enabled"]],
         "running": sum(item["status"] == "Running" for item in fleet),
         "queued": sum(item["status"] == "Queued" for item in fleet),
         "paused": sum(item["status"] == "Paused" for item in fleet),
