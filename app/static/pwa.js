@@ -26,6 +26,9 @@
   function buildLabel(info) {
     if (!info) return 'Build …';
     const id = info.runningBuildId || info.buildId || '';
+    if (info.stamp && info.stamp !== 'unknown' && id) {
+      return `${info.stamp} · ${info.universe || 'monkeybot'} ${id}`;
+    }
     return id ? `Build ${id}` : `MonkeyBot v${info.version || '—'}`;
   }
 
@@ -52,6 +55,7 @@
     }
     chip.textContent = buildLabel(info);
     chip.dataset.buildId = (info && (info.runningBuildId || info.buildId)) || '';
+    chip.dataset.stamp = (info && info.stamp) || '';
   }
 
   async function purgeAndReload(buildId) {
@@ -89,7 +93,7 @@
     } catch (error) { return; }
     if (!info) return;
     showChip(info);
-    const buildId = info.buildId || '';
+    const buildId = info.buildId ? `${info.stamp || 'unknown'}+${info.buildId}` : '';
     if (!buildId || buildId.endsWith('+unknown')) return;
     let stored = null;
     try { stored = localStorage.getItem(STORAGE_KEY); } catch (error) {}
