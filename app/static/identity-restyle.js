@@ -169,7 +169,7 @@
     ].join("\n");
   }
 
-  var REDUCED = "@media (prefers-reduced-motion:reduce){html[class*=universe-] *,html[class*=universe-] *:before,html[class*=universe-] *:after{animation-duration:.01ms!important;transition-duration:.01ms!important}}";
+  var REDUCED = "@media (prefers-reduced-motion:reduce){html[class*=universe-] *,html[class*=universe-] *:before,html[class*=universe-] *:after{animation-duration:.01ms;transition-duration:.01ms}}";
 
   function cssFor(identity) {
     var t = TOKENS[identity] || TOKENS.monkeybot;

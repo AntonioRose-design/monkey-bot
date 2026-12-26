@@ -102,16 +102,6 @@ main{padding:13px 13px 110px;width:100%;max-width:none;margin:0 auto;min-height:
 .character-roster-content{position:relative;right:auto;top:auto;z-index:12;width:100%;height:auto;box-sizing:border-box;padding:10px;border:1px solid #394458;border-radius:9px;background:#0a0e15;box-shadow:0 16px 35px rgba(0,0,0,.55);min-width:0}
 .character-roster-content .character-tools{padding:0 0 7px}
 .character-roster-content .character-list{max-height:320px;padding:0}
-.character-roster-head{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;border:1px solid rgba(245,197,66,.2);background:#0a0e15;border-radius:8px;padding:6px 8px}
-.character-roster-head>span{font-size:9px;font-weight:900;color:#f5c542;letter-spacing:.05em}
-.character-roster-head>button{font-size:9px;padding:6px 9px;border-color:rgba(245,197,66,.38);background:rgba(245,197,66,.09);color:#fde68a}
-.character-roster-head details{position:relative;margin-left:auto}
-.character-roster-head .character-expand{font-size:9px;padding:4px 7px;border:1px solid #303a4c;border-radius:6px;color:#cbd5e1;cursor:pointer;list-style:none}
-.character-roster-head .character-expand::-webkit-details-marker{display:none}
-.character-roster-head details[open] .character-expand{color:#f5c542;border-color:rgba(245,197,66,.45)}
-.character-roster-content{position:relative;right:auto;top:auto;z-index:12;width:100%;height:auto;box-sizing:border-box;padding:10px;border:1px solid #394458;border-radius:9px;background:#0a0e15;box-shadow:0 16px 35px rgba(0,0,0,.55);min-width:0}
-.character-roster-content .character-tools{padding:0 0 7px}
-.character-roster-content .character-list{max-height:320px;padding:0}
 .building-selector{grid-column:1/-1;display:grid;gap:11px;padding:12px;border:1px solid rgba(245,197,66,.22);border-radius:10px;background:linear-gradient(155deg,rgba(26,24,17,.74),rgba(7,11,17,.95))}
 .building-selector-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .building-selector-head strong{font-size:10px;color:#fde68a;letter-spacing:.08em;text-transform:uppercase}
@@ -305,7 +295,7 @@ main{padding:13px 13px 110px;width:100%;max-width:none;margin:0 auto;min-height:
 #loginGate input{width:100%;margin:8px 0}
 #loginGate button{width:100%;margin-top:7px}
 .empty{padding:17px 12px;color:var(--muted);font-size:10px;text-align:center;border:1px dashed #384252;border-radius:8px}
-.hidden{display:none!important}
+html body .hidden.hidden,#betaAccessForm.hidden,#appShell.hidden,#rulesPane.hidden,#whatsNewModal.hidden,#remoteRelayModal.hidden,#remoteRelayBundleWrap.hidden,#loginGate.hidden{display:none}
 @media(max-width:1330px){.deck{grid-template-columns:minmax(245px,285px) minmax(430px,1fr)}.column.right{grid-column:1/-1;grid-template-columns:1fr 1fr}.column.right .panel:first-child{grid-row:span 2}}
 @media(max-width:900px){.deck{grid-template-columns:1fr}.column.right{grid-column:auto;grid-template-columns:1fr 1fr}.fleet-list,.routine-list{max-height:none}}
 @media(max-width:600px){main{padding:7px}.topbar{padding:0 10px}.brand p{display:none}.top-actions .status-pill{display:none}.column.right{grid-template-columns:1fr}.rules-grid{grid-template-columns:1fr}.fleet-list{max-height:360px}}
@@ -338,7 +328,7 @@ main{padding:13px 13px 110px;width:100%;max-width:none;margin:0 auto;min-height:
 .whats-new-commit code{color:#f5c542;font-size:10px;font-weight:800}
 .whats-new-commit strong{display:block;color:#e2e8f0;font-size:10px;min-width:0;overflow-wrap:anywhere}
 .whats-new-commit time{color:#8491a4;font-size:9px;white-space:nowrap}
-.whats-history{border:1px solid rgba(245,197,66,.2)!important;background:linear-gradient(155deg,rgba(245,197,66,.055),rgba(7,11,18,.72))}
+.whats-history{border:1px solid rgba(245,197,66,.2);background:linear-gradient(155deg,rgba(245,197,66,.055),rgba(7,11,18,.72))}
 .history-card{margin:8px 0;border:1px solid rgba(245,197,66,.34);border-radius:10px;background:linear-gradient(125deg,rgba(64,48,18,.38),rgba(7,11,18,.94));box-shadow:inset 0 1px rgba(255,220,130,.045),0 8px 22px rgba(0,0,0,.18);overflow:hidden}
 .history-card>summary{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;cursor:pointer;list-style:none;color:#f8fafc}
 .history-card>summary::-webkit-details-marker{display:none}
@@ -370,7 +360,7 @@ body.login-mode .login-actions .beta{background:linear-gradient(105deg,#8b5cf6,#
 body.login-mode #guestMode{width:100%;background:linear-gradient(105deg,#4a3514,#1a1c24 70%,#10131c);border:1px solid rgba(245,158,11,.72);color:#ffe2a0}
 body.login-mode .login-divider{margin:13px 0 10px;color:#ffd166;letter-spacing:.13em}
 body.login-mode #betaAccessForm{background:rgba(3,5,10,.86);border-color:rgba(139,92,246,.6)}body.login-mode #betaAccessSubmit{background:linear-gradient(105deg,#8b5cf6,#4f46e5);border-color:#a78bfa;color:#fff}
-body.login-mode #authStatus{margin-top:12px;color:#f3ca70;line-height:1.5}body.login-mode #authStatus.error{color:#fda4af}
+body.login-mode #authStatus{margin-top:12px;color:#f3ca70;line-height:1.5}.offline-help{margin-top:12px;padding:14px;border:1px solid rgba(245,197,66,.45);border-radius:12px;background:rgba(245,158,11,.08);color:#fde68a;line-height:1.5}.offline-help ol{margin:8px 0 10px;padding-left:20px}.offline-help small{display:block;margin-top:9px;color:#d6d3d1}body.login-mode #authStatus.error{color:#fda4af}
 body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
 @media(max-width:760px){.login-hero-media img{object-position:38% center}body.login-mode .login-card{position:relative;right:auto;bottom:auto;margin:18px auto 24px;width:min(94vw,460px);min-width:0;min-height:0;max-height:none}body.login-mode .topbar{padding:8px 12px}body.login-mode .top-actions .status-pill{display:none}}
 .intent-command-bar{display:grid;grid-template-columns:auto minmax(190px,1fr) auto;align-items:center;gap:8px;margin:9px 0;padding:10px;border:1px solid rgba(245,197,66,.23);border-radius:10px;background:linear-gradient(110deg,rgba(245,197,66,.07),rgba(103,213,237,.035))}
@@ -451,7 +441,7 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
 .monkeyemu-advanced-options[open]>.monkeyemu-input-grid{padding:0 12px 10px;margin:0}
 .monkeyemu-input-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:12px 0}.monkeyemu-input-grid label{display:grid;gap:5px;color:#b8c5d8;font-size:10px;font-weight:800}.monkeyemu-input-grid input{width:100%;min-width:0;box-sizing:border-box;padding:8px 9px;border:1px solid #39475c;border-radius:7px;background:#080d15;color:#eef4ff;font:11px ui-monospace,monospace}.monkeyemu-input-grid input[type=file]{font:10px ui-sans-serif,system-ui}.monkeyemu-input-grid input:focus{outline:1px solid #f5c542;border-color:#f5c542}@media(max-width:700px){.monkeyemu-input-grid{grid-template-columns:1fr}.monkeyemu-setup-actions button{flex:1 1 100%}}
 /* Quick Actions — Amber fleet engine identity (never generic navy/gold). */
-.quick-actions-trigger{display:inline-flex;align-items:center;gap:7px;border:1px solid rgba(245,158,11,.35)!important;background:linear-gradient(135deg,color-mix(in srgb,#f59e0b 18%,transparent),transparent 70%)!important;color:#fbf3e2!important}
+.quick-actions-trigger.quick-actions-trigger{display:inline-flex;align-items:center;gap:7px;border:1px solid rgba(245,158,11,.35);background:linear-gradient(135deg,color-mix(in srgb,#f59e0b 18%,transparent),transparent 70%);color:#fbf3e2}
 #quickActionsModal{position:fixed;inset:0;z-index:20000;display:none;place-items:start center;padding:8vh 16px 24px;background:rgba(2,5,10,.76);backdrop-filter:blur(12px) saturate(1.15)}
 #quickActionsModal.is-open{display:grid}
 .quick-actions-panel{width:min(720px,100%);max-height:84vh;overflow:auto;border:1px solid #f59e0b;border-radius:14px;background:radial-gradient(560px 240px at 88% -8%,rgba(245,158,11,.22),transparent 60%),linear-gradient(165deg,#2a2317,#1f1a12 58%,#14100a);color:#fbf3e2;box-shadow:0 32px 90px rgba(0,0,0,.62),0 0 30px color-mix(in srgb,#f59e0b 40%,transparent);animation:qaRise .22s cubic-bezier(.22,.61,.21,1)}
@@ -463,7 +453,7 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
 .quick-actions-header b,.quick-actions-header strong{display:block;font-size:20px;line-height:1.15;color:#fbf3e2;letter-spacing:.01em;text-transform:none}
 .quick-actions-header p{margin:2px 0 0;color:#c4b294;font-size:12px}
 .quick-actions-search{display:flex;align-items:center;gap:10px;padding:12px 19px;border-bottom:1px solid rgba(245,158,11,.35);color:#fbbf24}
-.quick-actions-search input{flex:1;min-width:0;border:0!important;outline:0!important;background:transparent!important;box-shadow:none!important;min-height:0!important;padding:2px 0!important;color:#fbf3e2;font-size:15px;font-family:inherit}
+.quick-actions-search.quick-actions-search input{flex:1;min-width:0;border:0;outline:0;background:transparent;box-shadow:none;min-height:0;padding:2px 0;color:#fbf3e2;font-size:15px;font-family:inherit}
 .quick-actions-search input::placeholder{color:#c4b294}
 .quick-actions-panel kbd{padding:3px 7px;border:1px solid rgba(245,158,11,.35);border-bottom-width:2px;border-radius:5px;color:#c4b294;font:700 9px ui-monospace,monospace}
 .quick-actions-section{display:flex;align-items:center;gap:9px;padding:14px 19px 4px;color:#fbbf24;font-size:9px;font-weight:900;letter-spacing:.2em;text-transform:uppercase}
@@ -501,8 +491,8 @@ body.login-mode .login-foot{border-color:rgba(245,158,11,.22);color:#a8a29e}
 .universe-status-pills span{display:inline-flex;align-items:center;padding:6px 9px;border:1px solid rgba(245,197,66,.18);border-radius:999px;background:rgba(245,197,66,.045);color:#f5d77e;font:800 9px Inter,sans-serif;letter-spacing:.05em}
 .universe-status-pills .connected{color:#a5f3fc;border-color:rgba(6,182,212,.35)}
 @media(max-width:760px){.universe-orbitbar{padding:8px 10px}.universe-status-pills{width:100%}.universe-orbitnav{width:100%}.universe-orbitnav a{flex:1 1 auto;justify-content:center}}
-body.universe-embed .topbar,body.universe-embed .universe-orbitbar{display:none!important}
-body.universe-embed{padding-top:0!important}
+html body.universe-embed .topbar,html body.universe-embed .universe-orbitbar{display:none}
+html body.universe-embed{padding-top:0}
 
 .runtime-control-strip{display:flex;align-items:center;gap:7px;flex-wrap:wrap;padding:8px 18px;background:rgba(9,11,16,.94);border-bottom:1px solid rgba(6,182,212,.18)}
 .runtime-control-strip .runtime-kicker{margin-right:4px;color:#94a3b8;font:800 9px Inter,sans-serif;letter-spacing:.14em;text-transform:uppercase}
@@ -551,10 +541,10 @@ body.universe-embed{padding-top:0!important}
 
 /* Simple Mode + onboarding (product front door) */
 #simpleModePanel{display:none;margin:0 0 14px}
-body.simple-mode #simpleModePanel{display:block}
-body.simple-mode #buildHash,body.simple-mode #createLinuxShortcut,body.simple-mode #monkeyEmulatorDrawer,body.simple-mode #fleetCommandDrawer,body.simple-mode #farmLedgerDrawer,body.simple-mode .adb-connect-card,body.simple-mode .event-intelligence-card,body.simple-mode .intent-command-bar,body.simple-mode .intent-plan-preview,body.simple-mode .matrix-order-tools,body.simple-mode .routine-options,body.simple-mode .cooldown,body.simple-mode .drag-handle,body.simple-mode [data-record-routine],body.simple-mode [data-order-top],body.simple-mode [data-order-up],body.simple-mode [data-order-down],body.simple-mode .column.right>article:not(:first-child),body.simple-mode #visualRecorderControls,body.simple-mode .brain-meta-card,body.simple-mode .harvest-row,body.simple-mode .explore-status,body.simple-mode #cloneSettingsSelected{display:none!important}
-body.simple-mode .routine-card{padding:10px 12px}
-body.simple-mode .rotation-controls,body.simple-mode #queueSelected{display:none!important}
+html body.simple-mode #simpleModePanel{display:block}
+html body.simple-mode #buildHash,html body.simple-mode #createLinuxShortcut,html body.simple-mode #monkeyEmulatorDrawer,html body.simple-mode #fleetCommandDrawer,html body.simple-mode #farmLedgerDrawer,html body.simple-mode .adb-connect-card,html body.simple-mode .event-intelligence-card,html body.simple-mode .intent-command-bar,html body.simple-mode .intent-plan-preview,html body.simple-mode .matrix-order-tools,html body.simple-mode .routine-options,html body.simple-mode .cooldown,html body.simple-mode .drag-handle,html body.simple-mode [data-record-routine],html body.simple-mode [data-order-top],html body.simple-mode [data-order-up],html body.simple-mode [data-order-down],html body.simple-mode .column.right>article:not(:first-child),html body.simple-mode #visualRecorderControls,html body.simple-mode .brain-meta-card,html body.simple-mode .harvest-row,html body.simple-mode .explore-status,html body.simple-mode #cloneSettingsSelected{display:none}
+html body.simple-mode .routine-card{padding:10px 12px}
+html body.simple-mode .rotation-controls,html body.simple-mode #queueSelected{display:none}
 .simple-hero{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
 .simple-hero h2{margin:2px 0;font-size:22px}
 .simple-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:12px 0}
@@ -634,7 +624,7 @@ body.simple-mode .rotation-controls,body.simple-mode #queueSelected{display:none
 .telemetry-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:9px 0}
 @media(max-width:900px){.tp-grid{grid-template-columns:1fr}.tp-kpis{grid-template-columns:repeat(2,1fr)}}
 @media(max-width:640px){.tp-routine{grid-template-columns:1fr 64px}.tp-bar{grid-column:1/-1;order:3}.tp-donut{width:96px;height:96px}}
-@media(prefers-reduced-motion:reduce){#telemetryPanel *{transition:none!important;animation:none!important}}
+@media(prefers-reduced-motion:reduce){#telemetryPanel *{transition:none;animation:none}}
 </style>
 <link rel="stylesheet" href="/static/mobile.css">
 <link rel="stylesheet" href="/static/t-hero.css">
@@ -647,7 +637,7 @@ body.simple-mode .rotation-controls,body.simple-mode #queueSelected{display:none
 <div class="login-hero-media" aria-hidden="true"><img src="/static/login-hero.png?v=100" alt=""></div>
 <header class="topbar">
  <div class="brand"><div class="brandmark"><img src="/static/monkeybot-icon.svg" alt="" style="width:100%;height:100%;object-fit:contain;border-radius:9px"></div><div><h1>MonkeyBot Desktop</h1><p>Your nests, routines and proof — in one place</p></div></div>
-<div class="top-actions"><button class="quick-actions-trigger" type="button" id="quickActionsButton" data-testid="quick-actions-trigger" aria-haspopup="dialog" aria-controls="quickActionsModal">⌘ Quick actions <kbd>Ctrl K</kbd></button><span class="status-pill"><i class="status-dot"></i><span id="connectionState">LOCAL API STARTING</span></span><span class="tag goldtag" id="buildStatus">CHECKING UPDATE</span><span class="tag goldtag" id="membershipBadge" title="Membership entitlement status">MEMBERSHIP —</span><button class="ghost" type="button" id="activateMembershipButton">Activate License</button><button class="whats-new-pill" type="button" id="whatsNewButton">What’s New</button><button class="ghost" type="button" id="createLinuxShortcut">Create Linux Desktop App</button><span class="tag" id="buildHash" title="Build details">MonkeyBot</span><button class="ghost" type="button" id="uiModeToggle" aria-pressed="false" title="Switch between Simple and Advanced mode">Simple Mode</button><button class="ghost" type="button" id="refreshAll" data-hard-reload title="Hard reload — clears cached UI and loads the latest build (F5 / Ctrl+R)">Refresh</button></div>
+<div class="top-actions"><button class="quick-actions-trigger" type="button" id="quickActionsButton" data-testid="quick-actions-trigger" aria-haspopup="dialog" aria-controls="quickActionsModal">⌘ Quick actions <kbd>Ctrl K</kbd></button><span class="status-pill"><i class="status-dot"></i><span id="connectionState">MonkeyBot on this PC · starting…</span></span><span class="tag goldtag" id="buildStatus">CHECKING UPDATE</span><span class="tag goldtag" id="membershipBadge" title="Membership entitlement status">MEMBERSHIP —</span><button class="ghost" type="button" id="activateMembershipButton">Activate License</button><button class="whats-new-pill" type="button" id="whatsNewButton">What’s New</button><button class="ghost" type="button" id="createLinuxShortcut">Create Linux Desktop App</button><span class="tag" id="buildHash" title="Build details">MonkeyBot</span><button class="ghost" type="button" id="uiModeToggle" aria-pressed="false" title="Switch between Simple and Advanced mode">Simple Mode</button><button class="ghost" type="button" id="refreshAll" data-hard-reload title="Hard reload — clears cached UI and loads the latest build (F5 / Ctrl+R)">Refresh</button></div>
 </header>
 <nav class="universe-orbitbar" aria-label="Four Universe navigation">
  <div class="universe-orbitnav">
@@ -656,7 +646,7 @@ body.simple-mode .rotation-controls,body.simple-mode #queueSelected{display:none
   <a href="https://accountmaster.pages.dev/"><i class="orbit-dot"></i>3 · AccountMaster</a>
   <a href="https://accountmaster.pages.dev/ant-meta/index.html"><i class="orbit-dot"></i>4 · Ant META</a>
  </div>
- <div class="universe-status-pills"><span id="orbitConnection">MonkeyBot on this PC · checking…</span><span>51 runnable routines · 50 Matrix profiles + Deep Tally</span><span id="visionPill">Vision</span></div>
+ <div class="universe-status-pills"><span id="orbitConnection">MonkeyBot on this PC · checking…</span><span id="routineCountPill">Routines loading…</span><span id="visionPill">Vision</span></div>
 </nav>
 <div id="quickActionsModal" aria-hidden="true"><section class="quick-actions-panel" role="dialog" aria-modal="true" aria-label="Quick actions" data-testid="quick-actions-dialog">
  <div class="quick-actions-header"><span class="qa-mark" aria-hidden="true">●</span><div><small>Amber fleet engine</small><b>MonkeyBot Quick Actions</b><p>Your everyday MonkeyBot commands</p></div><button type="button" id="closeQuickActions" aria-label="Close Quick Actions">Close ×</button></div>
@@ -664,12 +654,11 @@ body.simple-mode .rotation-controls,body.simple-mode #queueSelected{display:none
  <div class="quick-actions-section">Engine commands</div>
  <div class="quick-actions-grid">
   <button type="button" data-quick-action="start-all-farms"><span class="qa-icon" aria-hidden="true">▶</span><span class="qa-copy"><b>Start All Farms</b><small>Start farms that are ready to run</small></span></button>
-  <button type="button" data-quick-action="stop-all-farms"><span class="qa-icon" aria-hidden="true">■</span><span class="qa-copy"><b>Stop All Farms</b><small>Cancel managed farm queues and revoke task leases</small></span></button>
+  <button type="button" data-quick-action="stop-all-farms"><span class="qa-icon" aria-hidden="true">■</span><span class="qa-copy"><b>Stop All Farms</b><small>Stop the farms MonkeyBot is running</small></span></button>
   <button type="button" data-quick-action="open-multiplayer"><span class="qa-icon" aria-hidden="true">▦</span><span class="qa-copy"><b>Open Monkey MultiPlayer</b><small>Launch the native local multi-instance deck</small></span></button>
   <button type="button" data-quick-action="scan-pc-emulators"><span class="qa-icon" aria-hidden="true">◎</span><span class="qa-copy"><b>Scan PC Emulators</b><small>Find emulators already on this PC</small></span></button>
   <button type="button" data-quick-action="sync-ant-legion-apk"><span class="qa-icon" aria-hidden="true">⇅</span><span class="qa-copy"><b>Sync Ant Legion APK</b><small>Copy the game from an emulator on this PC</small></span></button>
   
-  <button type="button" data-quick-action="open-whats-new"><span class="qa-icon" aria-hidden="true">✦</span><span class="qa-copy"><b>Open What's New</b><small>Review shipped desktop updates</small></span></button>
  </div>
  <div class="quick-actions-section">Universe Portal</div>
  <div class="quick-actions-grid">
@@ -678,7 +667,7 @@ body.simple-mode .rotation-controls,body.simple-mode #queueSelected{display:none
   <button type="button" data-quick-action="switch-accountmaster"><span class="qa-icon" aria-hidden="true">⬡</span><span class="qa-copy"><b>Switch Universe · 3 · AccountMaster</b><small>Registry and intelligence workspace</small></span></button>
   <button type="button" data-quick-action="switch-ant-meta"><span class="qa-icon" aria-hidden="true">♛</span><span class="qa-copy"><b>Switch Universe · 4 · Ant META</b><small>Learning, comics and arcade</small></span></button>
  </div>
- <div id="quickActionsStatus" class="quick-actions-status" role="status">Ready. Quick Actions never starts or stops third-party emulator processes.</div>
+ <div id="quickActionsStatus" class="quick-actions-status" role="status">Ready. Quick Actions only controls what MonkeyBot itself started.</div>
  <div class="quick-actions-empty" id="quickActionsEmpty" hidden>No command matches that search. Try “farm”, “emulator” or a universe name.</div>
  <footer class="quick-actions-foot"><span><kbd>↑</kbd><kbd>↓</kbd> Move</span><span><kbd>↵</kbd> Run</span><span><kbd>Ctrl</kbd>+<kbd>K</kbd> Open</span><span><kbd>ESC</kbd> Close</span></footer>
 </section></div>
@@ -698,7 +687,8 @@ body.simple-mode .rotation-controls,body.simple-mode #queueSelected{display:none
  </div>
  <div class="login-divider">— OR —</div>
  <button type="button" id="guestMode" class="guest">Guest Mode</button>
- <p id="authStatus" role="status" aria-live="polite">Secure local sign-in • Sessions expire after 48 hours.</p>
+ <p id="authStatus" role="status" aria-live="polite">Sign-in stays on this PC • Sessions expire after 48 hours.</p>
+  <div id="offlineHelp" class="offline-help" hidden><b>MonkeyBot is not running on this PC yet.</b><ol><li>Open <b>MonkeyBot Desktop</b> on this PC.</li><li>Wait until it says it is ready.</li><li>Tap Retry — your nests will load here. Nothing is lost.</li></ol><button type="button" id="offlineRetry" class="primary">Retry connection</button><small>On your phone or tablet? MonkeyBot still runs on your PC — open it there first, then retry here.</small></div>
  <div class="login-foot"><span>FULL BETA FEATURE ACCESS</span><span>48-HOUR SESSION</span></div>
 </section>
 <div class="membership-modal" id="membershipModal" aria-hidden="true">
@@ -712,7 +702,7 @@ body.simple-mode .rotation-controls,body.simple-mode #queueSelected{display:none
     <article class="membership-tier" data-tier="ELITE"><span class="upper">FOUNDING TIER</span><h3>Elite</h3><div class="tier-price">$25<small>/month</small></div><ul><li>Everything in Basic</li><li>Advanced routines</li><li>Deep resource scanning</li><li>Auto shield &amp; defense</li><li>Smart alliance support</li><li>Faster execution</li><li>Exclusive features</li></ul><p class="tier-readiness" data-readiness="ELITE">Basic shield protection is never paywalled; it runs at every tier.</p><button type="button" class="primary" data-reserve-tier="ELITE">Reserve Elite — $5 founding offer</button></article>
     <article class="membership-tier is-vip" data-tier="LEGENDARY_VIP"><span class="upper">FOUNDING TIER</span><h3>Legendary VIP</h3><div class="tier-price">$34.99<small>/month</small></div><ul><li>Everything in Elite</li><li>All 51 routines</li><li>Ultimate auto farming</li><li>Advanced battle support</li><li>VIP priority support</li><li>Early access</li><li>Exclusive VIP rewards</li></ul><p class="tier-readiness" data-readiness="LEGENDARY_VIP">Full catalog today is 51 runnable routines.</p><button type="button" class="primary" data-reserve-tier="LEGENDARY_VIP">Reserve Legendary VIP — $5 founding offer</button></article>
    </div>
-   <p class="small" id="membershipReadiness">Honest readiness: only Scan Characters and Daily Login carry a Dev Verified badge, and both are provisional until measured telemetry proves ≥98% success over ≥50 runs in 7 days. No routine is measured-verified yet, so tier features are founding promises, not proven results.</p>
+   <p class="small" id="membershipReadiness">Honest readiness: Scan Characters and Daily Login are the closest to proven, and even they still need more clean runs before we call any routine proven. Until then, tier features are founding promises, not proven results.</p>
    <label class="membership-field">Reserve contact <span class="small">Optional • Discord handle, stored on this PC only</span><input id="membershipReserveContact" type="text" autocomplete="off" placeholder="@your-discord-handle"></label>
    <hr>
    <h3>Already have a license key?</h3>
@@ -810,7 +800,7 @@ body.simple-mode .rotation-controls,body.simple-mode #queueSelected{display:none
 <details class="panel monkeyemu-drawer" id="monkeyEmulatorDrawer">
  <summary><span>Monkey MultiPlayer setup <span class="tag goldtag">EXTRA NESTS</span></span><span class="tag" id="monkeyEmuDiscovery">SETUP CHECK</span></summary>
  <div class="panel-body"><div class="monkeyemu-status-grid">
-  <div><small>Runtime</small><strong id="monkeyEmuRuntime">Checking…</strong></div><div><small>QEMU / qemu-img</small><strong id="monkeyEmuQemu">—</strong></div>
+  <div><small>Runtime</small><strong id="monkeyEmuRuntime">Checking…</strong></div><div><small>Emulator engine</small><strong id="monkeyEmuQemu">—</strong></div>
   <div><small>Connection</small><strong id="monkeyEmuAdb">—</strong></div><div><small>Android</small><strong id="monkeyEmuBoot">Not verified</strong></div><div><small>Ant Legion APK</small><strong id="monkeyEmuApkReady">Not verified</strong></div>
   <div><small>Ant Legion version</small><strong id="monkeyEmuGameVersion">Not checked</strong></div>
  </div><p class="small" id="monkeyEmuMessage">A quick check of what is ready. Nothing starts from here.</p>
@@ -840,10 +830,10 @@ body.simple-mode .rotation-controls,body.simple-mode #queueSelected{display:none
     <label>Direct APK versionName <input id="monkeyEmuUpdateVersionName" type="text" maxlength="120" placeholder="e.g. 8.1.0"></label>
    </div>
   </details>
-  <div class="fleet-note" id="monkeyEmuSetupNote">APK readiness is confirmed only when com.global.antgame is present; runtime readiness requires guest boot and foreground verification. Benchmark status remains unverified until measured on this host.</div></div>
+  <div class="fleet-note" id="monkeyEmuSetupNote">MonkeyEmu counts as ready only after Ant Legion is installed, the nest has booted, and the game is open on screen — proven on this PC, not assumed. Speed is not claimed until it is measured here.</div></div>
 </details>
      <div class="fleet-sort-toolbar"><label><input id="pinActiveEmulators" type="checkbox" checked> Pin active / connected emulators to top</label><span class="small">Selected · RUNNING + ADB · RUNNING / pending · STOPPED</span></div>
-      <div id="fleetList" class="fleet-list"><div class="empty">Connect to the local API to scan Android emulator instances.</div></div>
+      <div id="fleetList" class="fleet-list"><div class="empty">Your nests will appear here once MonkeyBot is running on this PC.</div></div>
       <details class="panel fleet-command-drawer" id="fleetCommandDrawer">
        <summary><span>Nest Fleet Command</span><span class="tag goldtag" id="fleetCommandCount">FLEET STATUS</span></summary>
        <div class="fleet-command-body">
@@ -871,9 +861,10 @@ body.simple-mode .rotation-controls,body.simple-mode #queueSelected{display:none
 
   <section class="column center">
    <article class="panel">
-    <div class="panel-head"><div><span class="upper">02 • MonkeyBot Matrix</span><h2>Script Rules & Automation Profile</h2><p id="profileSubtitle">Select a running fleet slot and linked nest account.</p></div><div class="panel-tools"><span class="tag goldtag" id="routineCount">50 MATRIX PROFILES · 51 RUNNABLE</span><button type="button" id="cloneSettingsSelected">Clone Settings to Selected Nests</button></div></div>
+    <div class="panel-head"><div><span class="upper">02 • MonkeyBot Matrix</span><h2>Script Rules & Automation Profile</h2><p id="profileSubtitle">Select a running fleet slot and linked nest account.</p></div><div class="panel-tools"><span class="tag goldtag" id="routineCount">MATRIX PROFILES LOADING…</span><button type="button" id="cloneSettingsSelected">Clone Settings to Selected Nests</button></div></div>
     <div class="panel-body">
      <div class="selected-bar"><strong id="selectedSlotLabel">No slot selected</strong><span class="tag" id="selectedSlotState">STANDBY</span></div>
+     <div class="notice warning" id="matrixVisionGuard" role="alert" hidden></div>
      <div class="nest-row"><select id="nestSelect"><option value="">Select a nest account</option></select><button class="primary" id="linkNest">Link Nest</button></div>
      <div class="tabs"><button class="tab active" data-center-tab="matrix">MonkeyBot Matrix</button><button class="tab" data-center-tab="rules">Script Rules & Sleep</button></div>
      <div id="matrixPane" style="margin-top:9px">
@@ -898,7 +889,7 @@ body.simple-mode .rotation-controls,body.simple-mode #queueSelected{display:none
         <div class="event-intelligence-list" id="eventIntelligenceSummary"><div class="small">Active event objectives and reset countdowns will appear after a live Event Center scan.</div></div>
        </section>
       <div class="matrix-order-tools"><span>Priority order • drag ⋮⋮ or use row controls</span><div><input type="search" id="routineSearch" class="routine-search" placeholder="Filter / Search Routines..." aria-label="Filter or search routines"><button type="button" id="sortEnabledTop">Sort Enabled to Top</button><button type="button" id="saveGlobalOrder">Save as Global Default</button></div></div>
-      <div id="routineList" class="routine-list"><div class="empty">Select any fleet slot to load its 50 Matrix routine profiles.</div></div>
+      <div id="routineList" class="routine-list"><div class="empty">Select any fleet slot to load its Matrix routine profiles.</div></div>
      </div>
      <div id="rulesPane" class="hidden" style="margin-top:9px">
       <div class="matrix-order-tools"><span>Global rules apply to profiles without local overrides.</span><div><button type="button" id="saveGlobalRules">Save Rules as Global Defaults</button></div></div>
@@ -927,7 +918,7 @@ body.simple-mode .rotation-controls,body.simple-mode #queueSelected{display:none
       <div><small>Temporal State</small><strong id="visionV3Temporal">Stable</strong></div>
       <div><small>Last Verified Action</small><strong id="visionV3Action">None yet</strong></div>
      </div>
-     <div class="harvest-row"><div><strong>Auto-Capture & Learn Screens</strong><small id="harvestStatus">Screens are saved only when a unique layout is detected.</small></div><div class="harvest-controls"><button type="button" id="exploreMenus">Auto-Explore Menus & Buildings</button><label class="switch"><input type="checkbox" id="harvestToggle"> ON</label></div></div>
+     <div class="harvest-row"><div><strong>Auto-Capture & Learn Screens</strong><small id="harvestStatus">Screens are saved only when a unique layout is detected.</small></div><div class="harvest-controls"><button type="button" id="exploreMenus">Auto-Explore Menus & Buildings</button><button type="button" id="harvestToggle" aria-pressed="false">Start Auto-Capture</button></div></div>
      <div class="explore-status" id="exploreStatus">Select a running LDPlayer slot to explore menu tabs and colony buildings.</div>
      <div class="brain-meta-card">
       <strong>Smart UI Brain • Navigation</strong>
@@ -960,7 +951,7 @@ body.simple-mode .rotation-controls,body.simple-mode #queueSelected{display:none
    </article>
   </section>
  </div>
- <div class="footer-note">Local-only desktop session • API bound to 127.0.0.1 • Gold & Obsidian operations console</div>
+ <div class="footer-note">MonkeyBot runs on this PC • Your nests and sign-in stay here</div>
 </main>
 <div id="toast" role="status"></div>
 <div id="glassDialog" class="glass-dialog-overlay" aria-hidden="true">
@@ -1067,7 +1058,7 @@ let authOptions={beta_key_enabled:false,discord_enabled:false,guest_mode_enabled
 let token=localStorage.getItem('monkeyBotSessionToken')||'';
 let tokenExpiresAt=Number(localStorage.getItem('monkeyBotSessionExpiresAt')||0);
 let instances=[],accounts=[],assignments=[],selectedInstanceId='',selectedNestId='',profile=null;
-let profileKey='',profileScope='instance',centerTab='matrix',screenBusy=false,logBusy=false,galleryBusy=false,harvestActive=false,exploreBusy=false,rotationBusy=false,autoScrollEnabled=true;
+let profileKey='',profileScope='instance',centerTab='matrix',screenBusy=false,logBusy=false,galleryBusy=false,harvestActive=false,harvestBusy=false,exploreActive=false,exploreBusy=false,exploreInstanceId='',rotationBusy=false,autoScrollEnabled=true;
 let screenTimer=null,logTimer=null,fleetTimer=null,galleryTimer=null,rotationTimer=null,ledgerTimer=null,routineStatusTimer=null,visionHudTimer=null;
 let ledgerBusy=false,farmPresetBusy=false;
 let lastGalleryRenderSignature='';
@@ -1084,6 +1075,17 @@ let logFilterInstanceId=null,lastRenderedLogId=0;
 const renderedLogKeys=new Set();
 let rotationStatus={active:false,paused:false,max_concurrent_slots:0,requested_max_concurrent_slots:3,capacity:{},slots:[]};
 const rotationSelection=new Set();
+// Manual-play protected slot: Beard'sFrostyNutSack (leidian12) is played
+// by hand -- BOT OFF, never auto-selected, never rotated/run.  Beard of
+// Oz is the selector target.  Server sends protected_manual; the name
+// check is the same exact identity as app/protected_slots.py.
+function slotDisplayName(item){return String((item&&item.name)||'').replace(/^\[[^\]]+\]\s*/,'').trim()}
+function slotNormName(item){return slotDisplayName(item).replace(/\u2019/g,"'").toLowerCase().replace(/[^a-z0-9]/g,'')}
+function isProtectedSlot(item){return !!item&&(item.protected_manual===true||slotNormName(item)==='beardsfrostynutsack'||(Number(item.emulator_index)===12&&slotNormName(item).includes('frosty')))}
+function isProtectedCharacter(character){return !!character&&(character.protected_manual===true||String(character.character_name||'').replace(/\u2019/g,"'").toLowerCase().replace(/[^a-z0-9]/g,'')==='beardsfrostynutsack')}
+function isOzSlot(item){return !!item&&slotNormName(item)==='beardofoz'}
+function preferredSlot(){return instances.find(isOzSlot)||instances.find(function(item){return !isProtectedSlot(item)&&/^\[(?:LD9|LD14)\]/i.test(String(item.name||''))})||instances.find(function(item){return !isProtectedSlot(item)})||null}
+function botsOnLabel(){const on=instances.filter(function(item){return item.bot_enabled&&!isProtectedSlot(item)});return on.length?on.length+' \u2014 '+on.map(slotDisplayName).join(', '):'0 \u2014 none'}
 let characterRosterByInstance={};
 let selectedCharacterId=null;
 const characterCloneSelection=new Set();
@@ -1277,8 +1279,7 @@ async function runQuickAction(action){
    const result=await api('/api/monkey-emulator/extract-local-apk',{method:'POST',body:JSON.stringify({install:true})});
    status.textContent=result.message||'Local Ant Legion APK extraction/install requested.';
    await refreshMonkeyEmulator();
-  }else if(action==='open-whats-new'){closeQuickActions();openWhatsNew();return}
-  else if(action==='switch-accountmaster'){window.location.assign('https://accountmaster.pages.dev/')}
+  }else if(action==='switch-accountmaster'){window.location.assign('https://accountmaster.pages.dev/')}
   else if(action==='switch-ant-meta'){window.location.assign('https://accountmaster.pages.dev/ant-meta/index.html')}
   else if(action==='switch-monkeybot'){window.open('http://localhost:8000/','_blank','noopener,noreferrer')}
   else if(action==='switch-multiplayer'){window.open('http://localhost:8000/?view=multiplayer','_blank','noopener,noreferrer')}
@@ -1373,9 +1374,9 @@ function currentInstance(){return instances.find(function(item){return String(it
 function currentAssignment(){return assignments.find(function(item){return item.instance_id===selectedInstanceId})||null}
 function assignedAccount(){const assignment=currentAssignment();return assignment?accounts.find(function(item){return item.id===assignment.account_id})||null:null}
 function selectedNestKey(){const account=assignedAccount();return account?(account.account_reference||account.id):''}
-function setConnection(value){byId('connectionState').textContent=value;const orbit=byId('orbitConnection');if(orbit){orbit.textContent=value==='LOCAL API ONLINE'?'MonkeyBot on this PC · ready':'MonkeyBot on this PC · '+String(value).replace('LOCAL API ','').toLowerCase();orbit.classList.toggle('connected',value==='LOCAL API ONLINE')}byId('connectionState').previousElementSibling.style.background=value==='LOCAL API ONLINE'?'#f5c542':'#fb923c'}
+function setConnection(value){const labels={starting:'MonkeyBot on this PC · starting…',ready:'MonkeyBot on this PC · ready',offline:'MonkeyBot on this PC · not running',locked:'Sign in to continue'};const label=labels[value]||value;byId('connectionState').textContent=label;const orbit=byId('orbitConnection');if(orbit){orbit.textContent=label;orbit.classList.toggle('connected',value==='ready')}byId('connectionState').previousElementSibling.style.background=value==='ready'?'#f5c542':'#fb923c';const help=byId('offlineHelp');if(help)help.hidden=value!=='offline'}
 
-function showApp(){document.body.classList.remove('login-mode');byId('loginGate').classList.add('hidden');byId('appShell').classList.remove('hidden');setConnection('LOCAL API ONLINE')}
+function showApp(){document.body.classList.remove('login-mode');byId('loginGate').classList.add('hidden');byId('appShell').classList.remove('hidden');setConnection('ready')}
 function setAuthStatus(message,isError){byId('authStatus').textContent=message||'';byId('authStatus').classList.toggle('error',!!isError)}
  let localApiReady=false,apiReadinessPromise=null;
  function localApiCandidates(){
@@ -1397,27 +1398,27 @@ function setAuthStatus(message,isError){byId('authStatus').textContent=message||
   if(apiReadinessPromise)return apiReadinessPromise;
   apiReadinessPromise=(async function(){
    const deadline=Date.now()+(Number(timeoutMs)||6000),candidates=localApiCandidates();
-   setConnection('LOCAL API STARTING');
-   setAuthStatus('Finding MonkeyBot’s local API and waiting for startup…',false);
+   setConnection('starting');
+   setAuthStatus('Looking for MonkeyBot on this PC…',false);
    while(Date.now()<deadline){
     for(const candidate of candidates){
      try{
       const response=await fetch(candidate+'/api/health',{cache:'no-store',signal:AbortSignal.timeout(900)});
       if(response.status===200||response.status===401||response.status===403){
-       localApiBase=candidate;localApiReady=true;setConnection('LOCAL API ONLINE');
-       setAuthStatus('Local API is ready. Continuing sign-in…',false);return true;
+       localApiBase=candidate;localApiReady=true;setConnection('ready');
+       setAuthStatus('MonkeyBot is ready. Continuing sign-in…',false);return true;
       }
      }catch(_error){}
     }
     await new Promise(resolve=>setTimeout(resolve,200));
    }
-   setConnection('LOCAL API OFFLINE');
-   setAuthStatus('MonkeyBot could not reach its local API. Start MonkeyBot Desktop or open this page from the running local service, then retry.',true);
+   setConnection('offline');
+   setAuthStatus('MonkeyBot is not running on this PC yet. Open MonkeyBot Desktop, wait until it is ready, then tap Retry connection.',true);
    return false;
   })().finally(function(){apiReadinessPromise=null});
   return apiReadinessPromise;
  }
-function showLogin(message){document.body.classList.add('login-mode');byId('loginGate').classList.remove('hidden');byId('appShell').classList.add('hidden');setConnection('LOCKED');if(message&&(authInteractionStarted||!/(missing, invalid, or expired monkeybot session)/i.test(message)))setAuthStatus(message,true)}
+function showLogin(message){document.body.classList.add('login-mode');byId('loginGate').classList.remove('hidden');byId('appShell').classList.add('hidden');setConnection(localApiReady?'locked':'offline');if(message&&(authInteractionStarted||!/(missing, invalid, or expired monkeybot session)/i.test(message)))setAuthStatus(message,true)}
 async function unlock(value,expiresAt){token=String(value||'');try{const verified=await api('/api/auth/verify');tokenExpiresAt=Number(expiresAt||verified.expires_at*1000);if(!Number.isFinite(tokenExpiresAt)||tokenExpiresAt<=Date.now())throw new Error('Your beta session has expired. Sign in again.');localStorage.setItem('monkeyBotSessionToken',token);localStorage.setItem('monkeyBotSessionExpiresAt',String(tokenExpiresAt));showApp();refreshWhatsNew();await refreshAll();startPolling()}catch(error){token='';tokenExpiresAt=0;localStorage.removeItem('monkeyBotSessionToken');localStorage.removeItem('monkeyBotSessionExpiresAt');showLogin(error.message)}}
 function bootstrapSession(){const params=new URLSearchParams((location.hash||'').replace(/^#/,''));
  const fragmentToken=params.get('monkey-bot-session')||params.get('universe-session'),fragmentExpiry=Number(params.get('expires')||0)*1000;
@@ -1425,15 +1426,15 @@ function bootstrapSession(){const params=new URLSearchParams((location.hash||'')
  if(token&&tokenExpiresAt>Date.now())return {token:token,expiresAt:tokenExpiresAt};
  token='';tokenExpiresAt=0;localStorage.removeItem('monkeyBotSessionToken');localStorage.removeItem('monkeyBotSessionExpiresAt');return null;
 }
-async function ensureAuthOptions(){if(authOptionsLoaded)return authOptions;const response=await fetch(apiUrl('/api/auth/options'),{cache:'no-store'});if(!response.ok)throw new Error('Sign-in options returned '+response.status);authOptions=await response.json();authOptionsLoaded=true;byId('guestMode').classList.remove('hidden');return authOptions}
-async function loadAuthOptions(){try{if(!await ensureLocalApiReady())return;await ensureAuthOptions();if(authOptions.guest_mode_enabled){setAuthStatus(authOptions.discord_enabled?'Local desktop access is ready. Discord sign-in is also configured.':'Local desktop access is ready. Discord OAuth is optional and can be configured later.',false)}else if(!authOptions.discord_enabled&&!authOptions.beta_key_enabled){setAuthStatus('Sign-in is not configured. Configure Discord OAuth or a Beta Access Key on the host.',true)}else{setAuthStatus('Secure beta sign-in • Sessions expire after 48 hours.',false)}}catch(error){setAuthStatus('Could not load sign-in options. Confirm the local MonkeyBot service is running. '+error.message,true)}}
-async function continueWithBetaKey(){if(!await ensureLocalApiReady())return;try{await ensureAuthOptions()}catch(error){setAuthStatus(error.message,true);return}if(!authOptions.beta_key_enabled){setAuthStatus('Beta Access Key is not configured on this host. Configure MONKEY_BOT_BETA_ACCESS_KEY or use local Guest Mode.',true);return}const key=byId('betaAccessKey').value;if(!key){setAuthStatus('Enter your Beta Access Key to continue.',true);byId('betaAccessKey').focus();return}
+async function ensureAuthOptions(){if(authOptionsLoaded)return authOptions;const response=await fetch(apiUrl('/api/auth/options'),{cache:'no-store'});if(!response.ok)throw new Error('Sign-in did not answer. Try again in a moment.');authOptions=await response.json();authOptionsLoaded=true;byId('guestMode').classList.remove('hidden');return authOptions}
+async function loadAuthOptions(){try{if(!await ensureLocalApiReady())return;await ensureAuthOptions();if(authOptions.guest_mode_enabled){setAuthStatus(authOptions.discord_enabled?'You are on this PC — Guest Mode is ready, and Discord sign-in works too.':'You are on this PC — Guest Mode is ready. Discord sign-in is optional.',false)}else if(!authOptions.discord_enabled&&!authOptions.beta_key_enabled){setAuthStatus('Sign-in is not set up on this PC yet. Open MonkeyBot Desktop on this PC and use Guest Mode there.',true)}else{setAuthStatus('Secure beta sign-in • Sessions expire after 48 hours.',false)}}catch(error){setAuthStatus('Could not load sign-in. Make sure MonkeyBot Desktop is open on this PC, then tap Retry connection.',true)}}
+async function continueWithBetaKey(){if(!await ensureLocalApiReady())return;try{await ensureAuthOptions()}catch(error){setAuthStatus(error.message,true);return}if(!authOptions.beta_key_enabled){setAuthStatus('Beta keys are not set up on this PC. Use Guest Mode on this PC instead.',true);return}const key=byId('betaAccessKey').value;if(!key){setAuthStatus('Enter your Beta Access Key to continue.',true);byId('betaAccessKey').focus();return}
  byId('betaAccessSubmit').disabled=true;
  try{const response=await fetch(apiUrl('/api/auth/beta-key'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({access_key:key})});const result=await response.json().catch(function(){return {}});if(!response.ok)throw new Error(result.detail||'Beta sign-in failed.');await unlock(result.session_token,Number(result.expires_at)*1000)}
  catch(error){setAuthStatus(error.message,true)}
  finally{byId('betaAccessSubmit').disabled=false}
 }
-async function continueAsGuest(){if(!await ensureLocalApiReady())return;try{await ensureAuthOptions()}catch(error){setAuthStatus(error.message,true);return}if(!authOptions.guest_mode_enabled){setAuthStatus('Guest Mode is available only in the local MonkeyBot Desktop app.',true);return}const button=byId('guestMode');button.disabled=true;setAuthStatus('Creating your secure 48-hour local desktop session…',false);try{const response=await fetch(apiUrl('/api/auth/guest'),{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});const result=await response.json().catch(function(){return {}});if(!response.ok)throw new Error(result.detail||'Guest sign-in failed.');await unlock(result.session_token,Number(result.expires_at)*1000)}catch(error){setAuthStatus(error.message,true)}finally{button.disabled=false}}
+async function continueAsGuest(){if(!await ensureLocalApiReady())return;try{await ensureAuthOptions()}catch(error){setAuthStatus(error.message,true);return}if(!authOptions.guest_mode_enabled){setAuthStatus('Guest Mode works on the PC running MonkeyBot Desktop. Open it there first.',true);return}const button=byId('guestMode');button.disabled=true;setAuthStatus('Signing you in on this PC…',false);try{const response=await fetch(apiUrl('/api/auth/guest'),{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});const result=await response.json().catch(function(){return {}});if(!response.ok)throw new Error(result.detail||'Guest sign-in failed.');await unlock(result.session_token,Number(result.expires_at)*1000)}catch(error){setAuthStatus(error.message,true)}finally{button.disabled=false}}
 async function startDiscordSignIn(){if(!await ensureLocalApiReady())return;window.location.assign(apiUrl('/api/auth/discord/login'))}
 function showDiscordAuthErrorFromUrl(){
  const params=new URLSearchParams(location.search);
@@ -1563,10 +1564,10 @@ async function refreshDesktopBuild(){
   byId('buildHash').title=build.commit_hash&&build.commit_hash!=='unknown'?'Build '+build.commit_hash:'MonkeyBot v'+(build.app_version||'');
   const pill=byId('visionPill');if(pill)pill.textContent=window.__visionLabel;
   document.querySelectorAll('.vision-label').forEach(el=>{el.textContent=window.__visionLabel});
-  byId('buildStatus').textContent=build.update_status||'Local Checkout';
+  byId('buildStatus').textContent={'Up to Date':'Up to date','Local Checkout':'On this PC','Offline • Cached':'Offline — using the copy on this PC'}[build.update_status]||build.update_status||'On this PC';
   byId('buildStatus').classList.toggle('goldtag',['Up to Date','Local Checkout','Offline • Cached'].includes(build.update_status));
  }catch(error){
-  byId('buildStatus').textContent='LOCAL BUILD';
+  byId('buildStatus').textContent='MonkeyBot on this PC';
   byId('buildHash').textContent='MonkeyBot';byId('buildHash').title='Build details unavailable';
  }
 }
@@ -1576,13 +1577,13 @@ async function refreshMonkeyEmulator(){
  try{
   const data=await api('/api/monkey-emulator/status');
   window.monkeyEmuRuntimeCache=data;
-  byId('monkeyEmuDiscovery').textContent=data.installation_detected?'[MonkeyEmu] DETECTED':'NOT DETECTED';
+  byId('monkeyEmuDiscovery').textContent=data.installation_detected?'MonkeyEmu found on this PC':'MonkeyEmu not set up yet';
   runtime.textContent=data.runtime_status||'Not detected';
-  byId('monkeyEmuQemu').textContent=(data.qemu_available?'QEMU detected':'QEMU missing')+' / '+(data.qemu_img_available?'qemu-img detected':'qemu-img missing');
+  byId('monkeyEmuQemu').textContent=(data.qemu_available&&data.qemu_img_available)?'Engine ready':'Engine not installed yet';
   byId('monkeyEmuAdb').textContent=data.adb_readiness||'Unavailable';
-  byId('monkeyEmuBoot').textContent=data.android_boot_verified?'ANDROID BOOT VERIFIED':'Not verified';
-  byId('monkeyEmuMessage').textContent=data.message||'Prerequisite scan complete.';
-  byId('monkeyEmuPaths').textContent='QEMU: '+(data.qemu_path||'not found')+' • ADB: '+(data.adb_path||'not found')+' • ADB probe target: '+(data.adb_probe_target_port||'not configured')+(data.adb_port_configured?' (configured)':' (candidate only)');
+  byId('monkeyEmuBoot').textContent=data.android_boot_verified?'Booted ✓ — proven on this PC':'Not booted yet';
+  byId('monkeyEmuMessage').textContent=data.message||'Setup check complete.';
+  byId('monkeyEmuPaths').textContent='Engine: '+(data.qemu_path||'not found yet')+' • Connection tool: '+(data.adb_path||'not found yet');
   const settings=data.ant_legion_update_settings||{};
   const toggle=byId('monkeyEmuAutoUpdate');
   if(toggle&&document.activeElement!==toggle)toggle.checked=Boolean(settings.auto_update_enabled);
@@ -1597,9 +1598,9 @@ async function refreshMonkeyEmulator(){
   byId('monkeyEmuUpdateStatus').textContent=(report.update_status||'SOURCE NOT FOUND')+' • '+(report.message||'');
   byId('monkeyEmuUpdateStatus').dataset.updateAvailable=report.update_available?'true':'false';
  }catch(error){
-  byId('monkeyEmuDiscovery').textContent='STATUS UNAVAILABLE';
-  runtime.textContent='Probe unavailable';
-  byId('monkeyEmuMessage').textContent=error.message||'Could not inspect Monkey MultiPlayer prerequisites.';
+  byId('monkeyEmuDiscovery').textContent='Setup check unavailable';
+  runtime.textContent='Could not check yet';
+  byId('monkeyEmuMessage').textContent='Could not check MonkeyEmu setup yet. Make sure MonkeyBot is running on this PC, then tap Check setup again.';
  }
 }
 async function runMonkeyEmuAction(buttonId,label,action){
@@ -1789,62 +1790,33 @@ async function emergencyPauseFleet(){
 }
 async function refreshFleet(){
  const result=await Promise.all([api('/api/instances'),api('/api/accounts'),api('/api/assignments'),api('/api/characters')]);
- // Canonical fleet: LDPlayer + Monkey-managed (+ manager-inventoried
- // BlueStacks/MEmu) only. External Nox/generic ADB (phantoms/aliases like
- // [Nox]nox, SM G973N, V2218A) excluded unless explicitly linked.
- const linkedIds=new Set((result[2]||[]).map(function(a){return a.instance_id}));
- const canonical=result[0].filter(function(item){
-  const engine=String(item.emulator_engine||item.provider||'').toLowerCase().replace(/\s*\(retired\)$/,'');
-  if(!String(item.name||'').trim()||String(item.provider||'').toLowerCase().includes('(retired)')||String(item.name).toLowerCase().includes('ldplayer-'))return false;
-  if(['ldplayer','monkeyemu','bluestacks','memu','waydroid','genymotion','avd'].includes(engine))return true;
-  if(engine==='nox'||engine==='adb')return !!(item.explicitly_linked||linkedIds.has(item.id));
-  return !item.discovery_key;
- });
- // One fleet, one count: duplicates of one slot (same discovery key,
- // console+index, name+index, ADB transport, or identity-less same
- // engine+port) collapse to the strongest row; characters remap onto it.
- const keptByKey={},remapInstanceId={};instances=[];
- function fleetKeys(item){
-  const engine=String(item.emulator_engine||item.provider||'').toLowerCase(),keys=[];
-  if(item.discovery_key)keys.push('d|'+String(item.discovery_key).toLowerCase());
-  const consolePath=String(item.ldconsole_path||item.launcher_path||'').toLowerCase();
-  if(engine&&item.emulator_index!=null&&consolePath)keys.push('s|'+engine+'|'+consolePath+'|'+item.emulator_index);
-  if(engine&&item.emulator_index!=null&&item.name)keys.push('n|'+engine+'|'+item.emulator_index+'|'+String(item.name).trim().toLowerCase());
-  const ep=String(item.endpoint||'').toLowerCase();let port=Number(item.adb_port)||0;
-  const emu=ep.match(/^emulator-(\d+)$/);if(emu)port=Number(emu[1])+1;
-  if(ep&&port)keys.push('t|'+port);
-  else if(port&&engine&&!item.discovery_key&&!(consolePath&&item.emulator_index!=null))keys.push('p|'+engine+'|'+port);
-  return keys;
- }
- canonical.forEach(function(item){
-  const keys=fleetKeys(item);
-  const kept=keys.map(function(k){return keptByKey[k]}).find(Boolean);
-  const score=(isRunning(item)?2:0)+(item.bot_enabled?1:0);
-  if(!kept){const entry={item:item,score:score};keys.forEach(function(k){keptByKey[k]=entry});instances.push(item);return}
-  if(score>kept.score){remapInstanceId[kept.item.id]=item.id;instances[instances.indexOf(kept.item)]=item;kept.item=item;kept.score=score}
-  else remapInstanceId[item.id]=kept.item.id;
-  keys.forEach(function(k){keptByKey[k]=kept});
- });
+ // Server truth only: /api/instances already serves the canonical,
+ // disk-backed fleet (fleet_canonical) -- named LDPlayer9 slots whose
+ // leidian<N> folder exists, phantoms/stale deleted slots excluded,
+ // duplicates collapsed. No second client-side fleet definition.
+ instances=result[0]||[];
  accounts=result[1].filter(function(item){return item.status!=='archived'});
  assignments=result[2];
  characterRosterByInstance={};
  const fleetIds=new Set(instances.map(function(item){return item.id}));
  (result[3].characters||[]).forEach(function(character){
-  const owner=remapInstanceId[character.instance_id]||character.instance_id;
+  const owner=character.instance_id;
   if(!fleetIds.has(owner))return;
   if(!characterRosterByInstance[owner])characterRosterByInstance[owner]=[];
   if(!characterRosterByInstance[owner].some(function(c){return c.id===character.id}))characterRosterByInstance[owner].push(character);
  });
  if(selectedCharacterId&&!((characterRosterByInstance[selectedInstanceId]||[]).some(function(character){return character.id===selectedCharacterId})))selectedCharacterId=null;
- if(!selectedInstanceId||!instances.some(function(item){return item.id===selectedInstanceId})){
-  const preferred=instances.find(function(item){return /^\[(?:LD9|LD14)\]/i.test(String(item.name||''))});
-  selectedInstanceId=preferred?preferred.id:(instances[0]?instances[0].id:'');
+ instances.forEach(function(item){if(isProtectedSlot(item))rotationSelection.delete(item.id)});
+ const selectedItem=instances.find(function(item){return item.id===selectedInstanceId});
+ if(!selectedItem||isProtectedSlot(selectedItem)){
+  const preferred=preferredSlot();
+  selectedInstanceId=preferred?preferred.id:'';
+  selectedCharacterId=null;
  }
  renderFleet();renderNestControls();renderScreenSelect();
- byId('fleetTotal').textContent=instances.length;
+ byId('fleetTotal').textContent=instances.filter(function(item){return item.named_ldplayer9}).length;
  byId('fleetRunning').textContent=instances.filter(isRunning).length;
- byId('fleetBots').textContent=instances.filter(function(item){return item.bot_enabled}).length;
- byId('routineCount').textContent='50 MATRIX PROFILES · 51 RUNNABLE';
+ const botsLabel=botsOnLabel();const botsEl=byId('fleetBots');botsEl.textContent=botsLabel;botsEl.title='Bot on: '+botsLabel;botsEl.style.fontSize=botsLabel.length>18?'13px':'';
 }
 function formatDuration(seconds){
  if(seconds===null||seconds===undefined||!Number.isFinite(Number(seconds)))return '—';
@@ -1876,15 +1848,18 @@ function renderFleet(){
     state==='cooldown'?'COOLDOWN '+formatDuration(slot.cooldown_seconds):state.toUpperCase();
    queueBadge='<span class="rotation-badge '+(state==='queued'?'queued':state==='cooldown'?'cooldown':state==='error'?'error':'')+'" title="'+esc(slot.message||'')+'">'+esc(label)+'</span>';
   }
-  const botTag=item.bot_enabled?'BOT ON':slot&&slot.state==='queued'?'BOT QUEUED':slot&&slot.state==='paused'?'BOT PAUSED':'BOT OFF';
+  const protectedSlot=isProtectedSlot(item);
+  const botTag=protectedSlot?'BOT OFF \u2014 PROTECTED':item.bot_enabled?'BOT ON':slot&&slot.state==='queued'?'BOT QUEUED':slot&&slot.state==='paused'?'BOT PAUSED':'BOT OFF';
   const status=String(item.adb_status||'unknown');
   const note=['disabled','not_attached','unknown','waiting'].includes(status)&&item.adb_message
    ?'<div class="fleet-note">'+esc(item.adb_message)+'</div>':'';
-  const rotationControl=ldplayer
+  const rotationControl=protectedSlot
+   ?'<input type="checkbox" disabled title="Protected manual-play slot: never added to rotation">'
+   :ldplayer
    ?'<input type="checkbox" data-rotation="'+esc(item.id)+'" '+(rotationSelection.has(item.id)?'checked':'')+' title="Add this LDPlayer slot to the rotation queue">'
    :'<span class="tag" title="Rotation currently supports LDPlayer slots only">—</span>';
-  const canLaunch=!!item.can_launch&&!(engine==='BlueStacks'&&status==='disabled');
-  const launchTitle=engine==='BlueStacks'&&status==='disabled'
+  const canLaunch=!!item.can_launch&&!protectedSlot&&!(engine==='BlueStacks'&&status==='disabled');
+  const launchTitle=protectedSlot?'Protected manual-play slot (leidian12): BOT OFF, never launched or run by the bot. Select Beard of Oz.':engine==='BlueStacks'&&status==='disabled'
    ?'Enable ADB in BlueStacks settings before launching Ant Legion':'Launch emulator and open Ant Legion';
   const stopControl=ldplayer
    ?'<button class="stop" data-stop="'+esc(item.id)+'">Stop</button>'
@@ -1893,10 +1868,12 @@ function renderFleet(){
   const rosterOpen=expandedCharacterRosters.has(item.id)?' open':'';
   const characterRows=characters.map(function(character){
    const identity='character:'+character.id;
+   const protectedCharacter=isProtectedCharacter(character);
    return '<div class="character-row">'+
-    '<label><input type="checkbox" data-character-include="'+esc(character.id)+'" data-character-instance="'+esc(item.id)+'" '+(character.include_in_rotation?'checked':'')+' title="Include in Rotation"><span class="character-name">'+esc(character.character_name)+'<small>'+esc(character.game_state)+' • Server '+esc(character.server_number||'—')+' • Q'+esc(character.queen_level===null||character.queen_level===undefined?'—':character.queen_level)+' • Alliance '+esc(character.alliance_tag||'—')+'</small></span></label>'+
+    '<label><input type="checkbox" data-character-include="'+esc(character.id)+'" data-character-instance="'+esc(item.id)+'" '+(!protectedCharacter&&character.include_in_rotation?'checked':'')+(protectedCharacter?' disabled':'')+' title="'+(protectedCharacter?'Protected manual-play character: never included in rotation':'Include in Rotation')+'"><span class="character-name">'+esc(character.character_name)+'<small>'+esc(character.game_state)+' • Server '+esc(character.server_number||'—')+' • Q'+esc(character.queen_level===null||character.queen_level===undefined?'—':character.queen_level)+' • Alliance '+esc(character.alliance_tag||'—')+'</small></span></label>'+
     '<button type="button" data-character-profile="'+esc(character.id)+'" data-character-instance="'+esc(item.id)+'">Profile</button>'+
     '<label class="clone-check"><input type="checkbox" data-character-clone="'+esc(identity)+'" '+(characterCloneSelection.has(identity)?'checked':'')+' title="Select as a Clone Settings destination">Clone</label>'+
+    (protectedCharacter?'<span class="active-mark">PROTECTED \u2014 BOT OFF</span>':'')+
     (character.is_active?'<span class="active-mark">✓ ACTIVE</span>':'')+
     '</div>';
   }).join('');
@@ -1963,7 +1940,7 @@ function renderNestControls(){
   if(key!==profileKey)loadProfile().catch(function(e){profileKey='';toast('Profile: '+e.message)});
  }else{
   profileKey='';profile=null;
-  byId('routineList').innerHTML='<div class="empty">Select a fleet slot to load its 50 Matrix routine profiles.</div>';
+  byId('routineList').innerHTML='<div class="empty">Select a fleet slot to load its Matrix routine profiles.</div>';
   byId('executionRules').innerHTML='<div class="empty">Select a fleet slot to load its Script Rules & Sleep settings.</div>';
  }
 }
@@ -1973,13 +1950,58 @@ function profileEndpoint(){
   : '/api/nests/'+encodeURIComponent(selectedNestId)+'/routines';
 }
 
+function visionInstance(){
+ const select=byId('screenInstance');const id=select?select.value:'';
+ return instances.find(function(item){return item.id===id})||null;
+}
+function matrixVisionMismatch(){
+ const vision=visionInstance(),matrix=currentInstance();
+ return (vision&&matrix&&vision.id!==matrix.id)?{matrix:matrix,vision:vision}:null;
+}
+function syncMatrixVisionGuard(){
+ const mismatch=matrixVisionMismatch();
+ const guard=byId('matrixVisionGuard');
+ if(guard){
+  guard.hidden=!mismatch;
+  guard.textContent=mismatch?('⚠ Matrix is editing '+mismatch.matrix.name+' ('+(isRunning(mismatch.matrix)?'RUNNING':'STOPPED')+'), but Vision is showing '+mismatch.vision.name+' LIVE. Save Matrix, Start Selected Nest and Run Now are blocked so they cannot act on the wrong slot. Select '+mismatch.vision.name+' in the fleet to edit or start it.'):'' ;
+ }
+ ['saveProfile','queueSelected'].forEach(function(id){
+  const button=byId(id);if(!button)return;
+  button.disabled=!!mismatch;
+  button.title=mismatch?('Blocked: Matrix slot '+mismatch.matrix.name+' does not match Vision slot '+mismatch.vision.name):'';
+ });
+ document.querySelectorAll('[data-run-now]').forEach(function(button){
+  if(button.dataset.liveRunning==='true')return;
+  button.disabled=!!mismatch;
+  button.title=mismatch?('Blocked: Matrix/Vision slot mismatch — select '+mismatch.vision.name+' in the fleet first'):'Run only this routine on the selected LDPlayer slot';
+ });
+ return mismatch;
+}
+function blockedByMatrixVisionMismatch(action){
+ const mismatch=syncMatrixVisionGuard();
+ if(!mismatch)return false;
+ toast(action+' blocked: Matrix is editing '+mismatch.matrix.name+' but Vision is showing '+mismatch.vision.name+' LIVE. Select '+mismatch.vision.name+' in the fleet first so nothing acts on the wrong slot.');
+ return true;
+}
 function renderScreenSelect(){
  const select=byId('screenInstance');const previous=select.value;
- const running=instances.filter(function(item){return item.emulator_engine==='LDPlayer'&&isRunning(item)});
+ const running=instances.filter(function(item){return item.emulator_engine==='LDPlayer'&&isRunning(item)&&!isProtectedSlot(item)});
  select.innerHTML='<option value="">'+(running.length?'Choose a running emulator':'No running emulator')+'</option>'+running.map(function(item){return '<option value="'+esc(item.id)+'">'+esc(item.name)+'</option>'}).join('');
- select.value=running.some(function(item){return item.id===previous})?previous:(running.some(function(item){return item.id===selectedInstanceId})?selectedInstanceId:(running[0]?running[0].id:''));
+ // Vision follows the Matrix/selected slot whenever that slot is running,
+ // so the two can never silently point at different live slots. Only a
+ // stopped Matrix slot leaves Vision on its running slot -- and then the
+ // mismatch guard above blocks Save/Start/Run Now with both names shown.
+ select.value=running.some(function(item){return item.id===selectedInstanceId})?selectedInstanceId:(running.some(function(item){return item.id===previous})?previous:(running[0]?running[0].id:''));
+ syncMatrixVisionGuard();
 }
 async function selectInstance(id){
+ const target=instances.find(function(item){return item.id===id});
+ if(isProtectedSlot(target)){
+  const preferred=preferredSlot();
+  toast("Beard'sFrostyNutSack (leidian12) is protected manual play: BOT OFF, never selected or run. "+(preferred?'Selected '+slotDisplayName(preferred)+' instead.':'No other slot to select.'));
+  if(preferred&&preferred.id!==selectedInstanceId)return selectInstance(preferred.id);
+  renderFleet();renderNestControls();renderScreenSelect();return;
+ }
  const old=selectedInstanceId;if(old!==id)selectedCharacterId=null;selectedInstanceId=id;renderFleet();renderNestControls();renderScreenSelect();
  if(harvestActive&&old&&old!==id){try{await api('/api/harvester/'+encodeURIComponent(old)+'/stop',{method:'POST'})}catch(e){}}
  await refreshScreen();await refreshLogs();await refreshGallery();updateHarvesterStatus();
@@ -2013,14 +2035,14 @@ async function reloadCharacterRoster(instanceId){
 
 async function setCharacterSelection(instanceId,selectAll){
  const characters=characterRosterByInstance[instanceId]||[];
- const ids=selectAll?characters.map(function(item){return item.id}):[];
+ const ids=selectAll?characters.filter(function(item){return !isProtectedCharacter(item)}).map(function(item){return item.id}):[];
  try{
   const result=await api('/api/instances/'+encodeURIComponent(instanceId)+'/characters/rotation',{
    method:'PUT',body:JSON.stringify({included_character_ids:ids})
   });
   characterRosterByInstance[instanceId]=result.characters||[];
   renderFleet();
-  toast(selectAll?'All '+ids.length+' characters included in rotation.':'All characters excluded from rotation.');
+  toast(selectAll?ids.length+' character(s) included in rotation (protected Frosty excluded).':'All characters excluded from rotation.');
  }catch(error){toast('Could not update character rotation: '+error.message)}
 }
 
@@ -2029,7 +2051,7 @@ async function loadProfile(){
  const key=profileScope+'|'+selectedInstanceId+'|'+selectedNestId;
  if(profileKey===key)return;
  profileKey=key;
- try{profile=await api(profileEndpoint());renderRoutines();renderExecutionRules();}
+ try{profile=await api(profileEndpoint());renderRoutines();renderExecutionRules();const matrixCount=(profile.routines||[]).length;byId('routineCount').textContent=matrixCount+' MATRIX PROFILES · '+(matrixCount+1)+' RUNNABLE';const pill=byId('routineCountPill');if(pill)pill.textContent=(matrixCount+1)+' runnable routines · '+matrixCount+' Matrix profiles + Deep Tally';syncMatrixVisionGuard();}
  catch(error){profileKey='';throw error}
 }
 
@@ -2381,6 +2403,7 @@ async function refreshRoutineStatuses(){
  }catch(error){}
 }
 async function runRoutineNow(routineKey,button){
+ if(blockedByMatrixVisionMismatch('Run Now'))return;
  if(!selectedInstanceId){toast('Select an online LDPlayer slot before running a single-routine test.');return}
  const label=button?button.textContent:'Run Now ▶';
  if(button){button.disabled=true;button.textContent='Queueing…'}
@@ -2392,7 +2415,7 @@ async function runRoutineNow(routineKey,button){
   await refreshRoutineStatuses();refreshLogs();
   if(routineKey==='scan_characters'){await refreshFleet();renderRoutines();}
  }catch(error){toast('Run Now failed: '+error.message)}
- finally{if(button){button.disabled=false;button.textContent=label;button.dataset.liveRunning='false'}await refreshRoutineStatuses()}
+ finally{if(button){button.disabled=false;button.textContent=label;button.dataset.liveRunning='false'}await refreshRoutineStatuses();syncMatrixVisionGuard()}
 }
 
 function moveRoutine(key,direction){
@@ -2749,6 +2772,7 @@ async function saveGlobalRoutineOrder(){
  catch(error){toast('Global default save failed: '+error.message)}
 }
 async function saveProfile(){
+ if(blockedByMatrixVisionMismatch('Save Matrix'))return;
  if(!selectedNestId||!profile){toast('Select a fleet slot before saving routine settings.');return}
  const payload=collectProfile();
  try{profile=await api(profileEndpoint(),{method:'PUT',body:JSON.stringify(payload)});renderRoutines();renderExecutionRules();byId('profileStatus').textContent='Saved '+new Date().toLocaleTimeString();toast('Routine matrix and script rules saved for '+profile.nest_label+'.')}
@@ -2803,16 +2827,19 @@ async function launchAndRun(id){
   toast('Ant Legion launched. Queue remains paused: '+error.message);
  }
 }
+const stopInstanceBusy=new Set();
 async function stopInstance(id){
+ if(stopInstanceBusy.has(id))return;
+ stopInstanceBusy.add(id);
  try{
   const result=await api('/api/instances/'+encodeURIComponent(id)+'/stop',{method:'POST'});
-  toast(result.rotation_queue_stopped
-   ?'LDPlayer stopped. The shared rotation queue was also stopped, including its other selected slots.'
-   :(result.message||'Emulator stopped.'));
+  toast(result.message||(result.emulator_closed?'Emulator stopped.':'Routines stopped; emulator left running.'));
   await refreshFleet();await refreshScreen();await refreshRotationStatus();
  }catch(error){toast('Stop failed: '+error.message)}
+ finally{stopInstanceBusy.delete(id)}
 }
 async function queueSelected(){
+ if(blockedByMatrixVisionMismatch('Start Selected Nest'))return;
  if(!selectedInstanceId){toast('Select a fleet slot first.');return}
  if(!supportsDirectAutomation(currentInstance())){toast('Routine automation is currently supported for LDPlayer slots only.');return}
  try{const result=await api('/api/instances/'+encodeURIComponent(selectedInstanceId)+'/start-bot',{method:'POST'});byId('queueSummary').textContent=result.character_rotation?(result.execution_started?'Character rotation running for '+result.character_count+' character(s).':'Character rotation QUEUED, not running yet ['+(result.failure_code||'queued')+'] for '+result.character_count+' character(s); BOT OFF until admitted.'):result.queued_count+' routine(s) queued for '+result.instance_name+'. '+(result.execution_started?'Direct Windows ADB executor active.':'NOT running yet ['+(result.failure_code||'queued')+'].');byId('queueNotice').textContent=result.message;toast(result.message);await refreshRotationStatus();await refreshFleet()}
@@ -2821,7 +2848,7 @@ async function queueSelected(){
 async function startRotation(){
  const ids=Array.from(rotationSelection).filter(function(id){
   const item=instances.find(function(row){return row.id===id});
-  return item&&item.emulator_engine==='LDPlayer';
+  return item&&item.emulator_engine==='LDPlayer'&&!isProtectedSlot(item);
  });
  const max=Number(byId('maxConcurrentSlots').value);
  if(!ids.length){toast('Check one or more LDPlayer instances before starting rotation.');return}
@@ -2835,7 +2862,7 @@ async function toggleRotationPause(){
  catch(error){toast(error.message)}
 }
 async function stopRotation(){
- try{rotationStatus=await api('/api/rotation/stop',{method:'POST'});await refreshRotationStatus();toast('Rotation stop requested; active slots are closing.')}
+ try{rotationStatus=await api('/api/rotation/stop',{method:'POST'});await refreshRotationStatus();toast('Rotation stop requested; routines are stopping and character-slot emulators stay running.')}
  catch(error){toast(error.message)}
 }
 
@@ -3158,77 +3185,124 @@ async function refreshLogs(){
  }catch(error){byId('logState').textContent='LOG OFFLINE'}
  finally{logBusy=false}
 }
+function harvestCountsText(status){
+ return 'Captured '+(status.frames_captured||0)+' • Unique '+(status.unique_screens||0)+' • Duplicates skipped '+(status.duplicates_skipped||0)+(status.current_scene?' • Scene: '+String(status.current_scene).replaceAll('_',' '):'');
+}
 async function updateHarvesterStatus(){
  const id=selectedInstanceId;if(document.hidden)return;
  const item=currentInstance();
  updateExploreStatus();
+ const button=byId('harvestToggle');
  if(!id||!item||!supportsDirectAutomation(item)){
-  harvestActive=false;byId('harvestToggle').checked=false;byId('harvestToggle').disabled=true;
+  harvestActive=false;button.textContent='Start Auto-Capture';button.setAttribute('aria-pressed','false');button.disabled=true;
   byId('harvestStatus').textContent='Auto-Capture & Learn is currently supported for LDPlayer slots only.';
   return;
  }
- byId('harvestToggle').disabled=false;
  try{
   const status=await api('/api/harvester/status?instance_id='+encodeURIComponent(id));
-  harvestActive=!!status.active;byId('harvestToggle').checked=harvestActive;
+  harvestActive=!!status.active;
+  // While running the same button is an enabled Stop control. The poll
+  // never disables it and never fights a Stop click already in flight.
+  button.textContent=harvestActive?'Stop Auto-Capture':(status.state==='stopping'?'Stopping Auto-Capture…':'Start Auto-Capture');
+  button.setAttribute('aria-pressed',harvestActive?'true':'false');
+  button.disabled=harvestBusy||status.state==='stopping';
   byId('harvestCounts').textContent=(status.screens_harvested||0)+' screens • '+(status.buttons_harvested||0)+' button templates';
-  byId('harvestStatus').textContent=status.state==='paused'?'Paused • waiting for a RUNNING LDPlayer emulator.':(harvestActive?'Capturing changed screens every '+status.interval_seconds+' seconds.':(status.last_error||'Screens are harvested only when the image changes.'));
+  byId('harvestStatus').textContent=status.state==='paused'?'Paused • waiting for a RUNNING LDPlayer emulator. • '+harvestCountsText(status):(harvestActive?'Running • checking every '+status.interval_seconds+' seconds. • '+harvestCountsText(status):(status.state==='stopping'?'Stopping… • '+harvestCountsText(status):(status.last_error||('Stopped • '+harvestCountsText(status)+' • Screens are saved only when a unique layout is detected.'))));
   byId('ocrState').textContent=['available','ready'].includes(String(status.ocr_status||'').toLowerCase())?'TESSERACT READY':String(status.ocr_status||'OCR CHECK').replaceAll('_',' ').toUpperCase();
  }catch(error){byId('harvestStatus').textContent=error.message}
 }
-async function toggleHarvest(enabled){
- if(!selectedInstanceId){byId('harvestToggle').checked=false;toast('Select an instance before enabling Auto-Harvest.');return}
- if(!supportsDirectAutomation(currentInstance())){byId('harvestToggle').checked=false;toast('Auto-Capture & Learn is currently supported for LDPlayer slots only.');return}
+async function toggleHarvest(){
+ if(harvestBusy)return;
+ if(!selectedInstanceId){toast('Select an instance before starting Auto-Capture.');return}
+ if(!supportsDirectAutomation(currentInstance())){toast('Auto-Capture & Learn is currently supported for LDPlayer slots only.');return}
+ const button=byId('harvestToggle');
+ harvestBusy=true;button.disabled=true;
  try{
-  if(enabled){
-   const status=await api('/api/harvester/start',{method:'POST',body:JSON.stringify({instance_id:selectedInstanceId,interval_seconds:2})});
-   harvestActive=true;byId('harvestStatus').textContent='Capturing changed screens every '+status.interval_seconds+' seconds.';toast('Auto-Capture & Learn started.');
+  if(harvestActive){
+   button.textContent='Stopping Auto-Capture…';
+   const status=await api('/api/harvester/'+encodeURIComponent(selectedInstanceId)+'/stop',{method:'POST'});
+   harvestActive=!!status.active;
+   toast(status.state==='stopping'?'Auto-Capture stopping…':'Auto-Capture & Learn stopped.');
   }else{
-   await api('/api/harvester/'+encodeURIComponent(selectedInstanceId)+'/stop',{method:'POST'});harvestActive=false;toast('Auto-Capture & Learn stopped.');
+   const status=await api('/api/harvester/start',{method:'POST',body:JSON.stringify({instance_id:selectedInstanceId,interval_seconds:2})});
+   harvestActive=!!status.active;
+   toast(harvestActive?'Auto-Capture & Learn started.':'Auto-Capture request accepted.');
   }
-  await refreshGallery();await updateHarvesterStatus();
- }catch(error){byId('harvestToggle').checked=false;harvestActive=false;byId('harvestStatus').textContent=error.message;toast(error.message)}
+ }catch(error){byId('harvestStatus').textContent=error.message;toast(error.message)}
+ finally{harvestBusy=false;await refreshGallery();await updateHarvesterStatus()}
+}
+function exploreTarget(){
+ // Auto-Explore lives in the Vision panel, so it targets the Vision slot
+ // when that slot is running -- never a stopped Matrix slot, and never
+ // silently: the button/status always name the target slot.
+ const vision=visionInstance();
+ if(vision&&supportsDirectAutomation(vision)&&isRunning(vision))return vision;
+ const selected=currentInstance();
+ return (selected&&supportsDirectAutomation(selected)&&isRunning(selected))?selected:null;
 }
 async function updateExploreStatus(){
  const button=byId('exploreMenus');
- const id=selectedInstanceId;
- const item=currentInstance();
- const supported=!!id&&supportsDirectAutomation(item)&&isRunning(item);
- button.disabled=!supported||exploreBusy;
- if(!supported){
-  byId('exploreStatus').textContent='Select a running LDPlayer slot. Exploration never uses guessed screen coordinates.';
+ const target=exploreTarget();
+ const id=exploreActive&&exploreInstanceId?exploreInstanceId:(target?target.id:'');
+ const item=instances.find(function(row){return row.id===id})||target;
+ const supported=!!target;
+ const targetName=item?item.name:'';
+ if(!supported&&!exploreActive){
+  button.textContent='Auto-Explore Menus & Buildings';button.disabled=true;
+  const matrix=currentInstance();
+  byId('exploreStatus').textContent=(matrix?('Matrix slot '+matrix.name+' is '+(isRunning(matrix)?'RUNNING':'STOPPED')+' and no Vision slot is LIVE. '):'')+'Select a running LDPlayer slot in Vision to explore. Exploration never uses guessed screen coordinates.';
   return;
  }
  try{
   const status=await api('/api/harvester/explore-status?instance_id='+encodeURIComponent(id));
+  exploreActive=!!status.active;
   const progress=(status.targets_visited||0)+'/'+(status.targets_total||41)+' visited • '+(status.targets_skipped||0)+' safely skipped';
-  if(status.active){
-   button.disabled=true;
-   byId('exploreStatus').textContent='Exploring '+(status.current_target||'Ant Legion')+' • '+progress;
+  const counts='Captured '+(status.frames_captured||0)+' • Unique '+(status.unique_screens||0)+' • Duplicates skipped '+(status.duplicates_skipped||0)+(status.current_scene?' • Scene: '+String(status.current_scene).replaceAll('_',' '):'');
+  if(exploreActive){
+   // Running means Stop, enabled — never a disabled "already running".
+   button.textContent='Stop Auto-Explore';button.disabled=exploreBusy;
+   byId('exploreStatus').textContent='Exploring '+targetName+' • '+(status.current_target||'Ant Legion')+' • '+progress+' • '+counts;
+  }else if(status.state==='stopping'){
+   button.textContent='Stopping Auto-Explore…';button.disabled=true;
+   byId('exploreStatus').textContent='Stopping… • '+progress+' • '+counts;
   }else if(status.state==='completed'){
-   button.disabled=false;
-   byId('exploreStatus').textContent='Completed • '+progress+' • '+(status.screens_saved||0)+' unique screens • '+(status.buttons_saved||0)+' unique buttons';
+   button.textContent='Auto-Explore on '+targetName;button.disabled=exploreBusy||!supported;
+   byId('exploreStatus').textContent='Completed • '+progress+' • '+(status.screens_saved||0)+' unique screens • '+(status.buttons_saved||0)+' unique buttons • '+counts;
+  }else if(status.state==='stopped'){
+   button.textContent='Auto-Explore on '+targetName;button.disabled=exploreBusy||!supported;
+   byId('exploreStatus').textContent='Stopped • '+progress+' • '+counts;
   }else if(status.state==='error'){
-   button.disabled=false;
+   button.textContent='Auto-Explore on '+targetName;button.disabled=exploreBusy||!supported;
    byId('exploreStatus').textContent='Stopped safely • '+(status.last_error||'ADB exploration failed.');
   }else{
-   byId('exploreStatus').textContent='Ready • OCR-matched menu and building labels only; Diamond/Purchase controls are excluded.';
+   button.textContent='Auto-Explore on '+targetName;button.disabled=exploreBusy||!supported;
+   byId('exploreStatus').textContent='Ready on '+targetName+' (Vision slot) • OCR-matched menu and building labels only; Diamond/Purchase controls are excluded.';
   }
  }catch(error){
   byId('exploreStatus').textContent=error.message;
  }
 }
-async function startAutoExplore(){
- const item=currentInstance();
- if(!selectedInstanceId||!supportsDirectAutomation(item)||!isRunning(item)){
-  toast('Select a running LDPlayer emulator before Auto-Explore.');return;
+async function toggleAutoExplore(){
+ if(exploreBusy)return;
+ const item=exploreTarget();
+ if(!exploreActive&&!item){
+  toast('Select a running LDPlayer emulator in Vision before Auto-Explore.');return;
  }
+ const targetId=exploreActive&&exploreInstanceId?exploreInstanceId:item.id;
  exploreBusy=true;byId('exploreMenus').disabled=true;
- byId('exploreStatus').textContent='Starting OCR-guided menu and building exploration…';
  try{
-  const status=await api('/api/instances/'+encodeURIComponent(selectedInstanceId)+'/explore',{method:'POST'});
-  toast(status.active?'Auto-Explore started.':'Auto-Explore request accepted.');
-  await updateExploreStatus();
+  if(exploreActive){
+   byId('exploreMenus').textContent='Stopping Auto-Explore…';
+   byId('exploreStatus').textContent='Stopping Auto-Explore… no further taps.';
+   const status=await api('/api/harvester/'+encodeURIComponent(targetId)+'/stop-explore',{method:'POST'});
+   exploreActive=!!status.active;
+   toast(status.state==='stopping'?'Auto-Explore stopping…':'Auto-Explore stopped.');
+  }else{
+   byId('exploreStatus').textContent='Starting OCR-guided menu and building exploration on '+item.name+'…';
+   const status=await api('/api/instances/'+encodeURIComponent(targetId)+'/explore',{method:'POST'});
+   exploreActive=!!status.active;exploreInstanceId=targetId;
+   toast(exploreActive?'Auto-Explore started on '+item.name+'.':'Auto-Explore request accepted for '+item.name+'.');
+  }
  }catch(error){
   byId('exploreStatus').textContent=error.message;toast(error.message);
  }finally{
@@ -3330,7 +3404,7 @@ document.querySelectorAll('[data-center-tab]').forEach(function(button){button.a
 byId('quickActionsButton').addEventListener('click',openQuickActions);
 byId('closeQuickActions').addEventListener('click',closeQuickActions);
 byId('quickActionsModal').addEventListener('click',function(event){if(event.target===byId('quickActionsModal'))closeQuickActions()});
-byId('quickActionsModal').addEventListener('click',function(event){const button=event.target.closest('[data-quick-action]');if(!button)return;const action=button.dataset.quickAction;if(action==='open-whats-new'){runQuickAction(action);return}if(action.startsWith('switch-')){runQuickAction(action);return}runQuickAction(action)});
+byId('quickActionsModal').addEventListener('click',function(event){const button=event.target.closest('[data-quick-action]');if(!button)return;runQuickAction(button.dataset.quickAction)});
 document.addEventListener('keydown',function(event){if((event.ctrlKey||event.metaKey)&&String(event.key).toLowerCase()==='k'){event.preventDefault();openQuickActions()}if(event.key==='Escape'&&byId('quickActionsModal').classList.contains('is-open'))closeQuickActions()});
 byId('ghostRuntimeButton').addEventListener('click',()=>runQuickAction('auto-setup-emulator'));
 byId('refreshMonkeyEmu').addEventListener('click',async()=>{const b=byId('refreshMonkeyEmu');b.disabled=true;b.textContent='Checking setup…';try{await refreshMonkeyEmulator();toast('Prerequisites refreshed.')}catch(e){byId('monkeyEmuMessage').textContent=e.message||String(e);toast('Prerequisite refresh failed: '+(e.message||e))}finally{b.disabled=false;b.textContent='Check setup again'}});
@@ -3517,9 +3591,10 @@ document.addEventListener('keydown',function(event){
  if(event.key==='Escape'&&!byId('whatsNewModal').classList.contains('hidden'))closeWhatsNew();
  if(event.key==='Escape'&&!byId('remoteRelayModal').classList.contains('hidden'))closeRemoteRelayPanel();
 });
-byId('showBetaLogin').addEventListener('click',async function(){authInteractionStarted=true;if(!await ensureLocalApiReady())return;try{await ensureAuthOptions()}catch(error){setAuthStatus(error.message,true);return}if(!authOptions.beta_key_enabled){setAuthStatus('Beta Access Key is not configured. Use Guest Mode on this desktop or configure MONKEY_BOT_BETA_ACCESS_KEY.',true);return}byId('betaAccessForm').classList.toggle('hidden');byId('betaAccessKey').focus()});
+byId('showBetaLogin').addEventListener('click',async function(){authInteractionStarted=true;if(!await ensureLocalApiReady())return;try{await ensureAuthOptions()}catch(error){setAuthStatus(error.message,true);return}if(!authOptions.beta_key_enabled){setAuthStatus('Beta keys are not set up on this PC. Use Guest Mode on this PC instead.',true);return}byId('betaAccessForm').classList.toggle('hidden');byId('betaAccessKey').focus()});
 byId('betaAccessSubmit').addEventListener('click',function(){authInteractionStarted=true;continueWithBetaKey()});
 byId('guestMode').addEventListener('click',function(){authInteractionStarted=true;continueAsGuest()});
+byId('offlineRetry').addEventListener('click',function(){authInteractionStarted=true;loadAuthOptions()});
  byId('discordLogin').addEventListener('click',function(){authInteractionStarted=true;startDiscordSignIn()});
 byId('betaAccessKey').addEventListener('keydown',function(event){if(event.key==='Enter'){authInteractionStarted=true;continueWithBetaKey()}});
 byId('activateMembershipButton').addEventListener('click',openMembershipModal);
@@ -3631,8 +3706,8 @@ byId('screenFrame').addEventListener('click',function(event){
  if(!image||!image.naturalWidth){toast('Wait for a live ADB screen image before teaching.');return}
  openTeachPrompt(event,image);
 });
-byId('harvestToggle').addEventListener('change',function(event){toggleHarvest(event.target.checked)});
-byId('exploreMenus').addEventListener('click',startAutoExplore);
+byId('harvestToggle').addEventListener('click',toggleHarvest);
+byId('exploreMenus').addEventListener('click',toggleAutoExplore);
 byId('refreshGallery').addEventListener('click',refreshGallery);
 byId('cleanHarvestLibrary').addEventListener('click',cleanHarvestLibrary);
 byId('tracebackNest').addEventListener('click',function(){runBrainAction('Traceback to Nest','/api/ui-brain/traceback',{instance_id:selectedInstanceId})});
@@ -3673,7 +3748,7 @@ else{
    const options=await ensureAuthOptions();
    if(options.guest_mode_enabled){await continueAsGuest();return}
    setAuthStatus('MonkeyBot is ready on this PC. Sign in with Discord or a Beta Access Key to continue.',false);
-  }catch(error){setAuthStatus(error.message||'Local desktop authentication is unavailable.',true)}
+  }catch(error){setAuthStatus('Sign-in did not finish. Tap Guest Mode to try again on this PC.',true)}
   showLogin();
  });
 }

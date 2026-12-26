@@ -5,6 +5,7 @@ services are one-shot streams. The client object is persistent and reuses the co
 ADB server endpoint, while each command gets a correctly scoped service socket.
 """
 from __future__ import annotations
+import re
 import socket
 import subprocess
 import threading
@@ -73,11 +74,13 @@ class ADBSocketClient:
             sock.close()
 
     def execute(self, serial, command, timeout=None):
+        serial = canonical_adb_serial(serial)
         with self._lock:
             service = ("exec:" if command.startswith("screencap ") else "shell:") + command
             return self._service(str(serial), service, timeout)
 
     def run(self, serial, args, timeout=15):
+        serial = canonical_adb_serial(serial)
         command = list(args)
         if command and command[0] in ("exec-out", "shell"):
             shell = " ".join(command[1:])
@@ -86,8 +89,51 @@ class ADBSocketClient:
                 return subprocess.CompletedProcess(command, 0, output, b"")
             except (OSError, RuntimeError, ConnectionError, ValueError, TimeoutError):
                 pass
-        return subprocess.run([self.adb_path, "-s", str(serial), *command],
-                              capture_output=True, timeout=timeout, check=False)
+        serial = canonical_adb_serial(serial)
+        result = subprocess.run([self.adb_path, "-s", serial, *command],
+                                capture_output=True, timeout=timeout, check=False)
+        if result.returncode and _is_device_gone(result.stderr or result.stdout):
+            # The shared ADB server was restarted (e.g. a second adb
+            # binary with a different server version killed it), which
+            # drops TCP transports.  Reconnect the canonical serial
+            # once and retry the exact command; never guess a device.
+            try:
+                subprocess.run([self.adb_path, "connect", serial],
+                               capture_output=True, timeout=timeout, check=False)
+                result = subprocess.run(
+                    [self.adb_path, "-s", serial, *command],
+                    capture_output=True, timeout=timeout, check=False)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        return result
+
+
+def canonical_adb_serial(serial):
+    """One canonical serial per guest: emulator-5558 == 127.0.0.1:5559.
+
+    LDPlayer exposes the same guest under a console serial
+    (emulator-<even>) and a TCP serial (127.0.0.1:<even+1>).  Callers
+    resolving at different moments picked different forms, so logs,
+    caches and device checks flip-flopped and mid-routine commands hit
+    "device not found" for a guest that was running.  Every execution
+    path normalizes to the TCP form, which can also be reconnected
+    with `adb connect` after a server restart.
+    """
+    text = str(serial).strip()
+    match = re.fullmatch(r"emulator-(\d{1,5})", text)
+    if match:
+        return f"127.0.0.1:{int(match.group(1)) + 1}"
+    match = re.fullmatch(r"localhost:(\d{1,5})", text, re.IGNORECASE)
+    if match:
+        return f"127.0.0.1:{int(match.group(1))}"
+    return text
+
+
+def _is_device_gone(output) -> bool:
+    text = output.decode("utf-8", "replace") if isinstance(output, bytes) else str(output or "")
+    return bool(re.search(
+        r"device .*not found|device offline|no devices/emulators found|"
+        r"adb server version .*doesn't match", text, re.IGNORECASE))
 
 
 _CLIENTS = {}
@@ -96,6 +142,7 @@ _CLIENTS_LOCK = threading.RLock()
 
 def run_adb_command(adb_path, serial, args, timeout=8):
     """Route shell actions through a cached ADB-server client, falling back safely."""
+    serial = canonical_adb_serial(serial)
     key = (str(adb_path), str(serial))
     with _CLIENTS_LOCK:
         client = _CLIENTS.pop(key, None)

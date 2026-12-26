@@ -31,6 +31,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .version import APP_VERSION
+from .release_train import RELEASE_TRAIN, STAMP
 
 UNKNOWN = "unknown"
 
@@ -93,6 +94,8 @@ def resolve_build_info(
     environ = os.environ if env is None else env
     commit = resolve_commit(root, environ)
     return {
+        "releaseTrain": RELEASE_TRAIN,
+        "stamp": STAMP,
         "universe": universe,
         "app": universe,
         "version": version,
