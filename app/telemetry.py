@@ -247,6 +247,8 @@ _FAILURE_CODE_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
     )),
     ("threat_detected", (r"incoming attack", r"emergency override",
                          r"shield timer is below")),
+    ("gather_tile_not_clear_skip", (r"gather_tile_not_clear_skip",)),
+    ("march_target_not_clear_skip", (r"march_target_not_clear_skip",)),
     ("reserve_floor", (r"reserve floor", r"march queue.*full",
                        r"no unlocked march slot", r"no gathering march")),
     ("adb_timeout", (r"adb.*(timed out|timeout)", r"command timed out")),

@@ -3158,6 +3158,143 @@ class DirectADBExecutor:
             )
             raise RuntimeError("Gather Tile Color Guard: occupied player/alliance nameplate detected; Gather was blocked.")
 
+    def _pre_dispatch_march_guard(
+        self, instance_id, routine_key, options, adb_path, adb_serial,
+        inspection, region, step_candidates, taps, stop_event=None,
+    ):
+        """Fail-closed recheck immediately before the final dispatch tap.
+
+        Captures two frames ~700 ms apart and proves the target is not
+        occupied/contested and no march line is converging on it
+        (app/march_clash_guard.py).  Gather retargets via world-map
+        search up to two fresh tiles, each fully re-guarded; hunt/host/
+        join share the same recheck without retargeting (their action
+        plans are currently human-confirmation only, so this arms the
+        shared dispatch path without inventing taps for them).
+
+        Returns (inspection, region) proven clear for the caller's tap,
+        or (None, blocked_result) -- a verified no-op with zero
+        dispatch taps and failure code gather_tile_not_clear_skip.
+        """
+        from .march_clash_guard import (
+            FAILURE_CODE, GuardVerdict, evaluate_tile_clear,
+            run_guarded_dispatch,
+        )
+        from .vision_detectors import detect_occupied_tiles
+
+        routine_label = CATALOG[routine_key][0]
+        resource = next(
+            (name for name, key in (
+                ("Food", "resource_food_enabled"),
+                ("Leaf", "resource_leaf_enabled"),
+                ("Water", "resource_water_enabled"),
+                ("Fungus", "resource_fungus_enabled"),
+            ) if (options or {}).get(key) is True),
+            "Predator" if routine_key == "hunt_predator" else "",
+        )
+        level = int((options or {}).get(
+            "predator_level" if routine_key == "hunt_predator"
+            else "preferred_tile_level", 1) or 1)
+        state = {"inspection": inspection, "region": region}
+
+        def capture_pair(attempt):
+            if stop_event is not None and stop_event.is_set():
+                raise RuntimeError("Direct execution stopped by operator.")
+            frame_a = self._capture_inspection(
+                instance_id, adb_path, adb_serial)
+            self._sleep(0.7)
+            frame_b = self._capture_inspection(
+                instance_id, adb_path, adb_serial)
+            verdict = evaluate_tile_clear(
+                frame_a.get("image"), frame_b.get("image"),
+                text_a=str(frame_a.get("text") or ""),
+                text_b=str(frame_b.get("text") or ""),
+                occupied_a=detect_occupied_tiles(frame_a["image"]),
+                occupied_b=detect_occupied_tiles(frame_b["image"]),
+                resource=resource, level=level,
+                require_empty_proof=routine_key == "gather_resources",
+            )
+            fresh_region = self._best_region(frame_b, step_candidates)
+            if verdict.clear and fresh_region is None:
+                verdict = GuardVerdict(
+                    False, "ambiguous",
+                    "dispatch control disappeared between guard frames",
+                    dict(verdict.evidence))
+            state["inspection"] = frame_b
+            state["region"] = fresh_region
+            return verdict, (frame_b, fresh_region)
+
+        def log_evidence(attempt, verdict):
+            motion = (verdict.evidence or {}).get("motion") or {}
+            record_execution_log(
+                instance_id, routine_label,
+                "INFO" if verdict.clear else "WARN",
+                f"March-clash guard attempt {attempt + 1}: {verdict.kind} "
+                f"({verdict.detail}); resource={resource or 'unknown'} "
+                f"level={level} frames="
+                f"{verdict.evidence.get('frame_a_fingerprint')}/"
+                f"{verdict.evidence.get('frame_b_fingerprint')} "
+                f"motion_ratio={motion.get('changed_ratio')} "
+                f"line_shaped={motion.get('line_shaped')}."
+                + ("" if verdict.clear else
+                   f" [{FAILURE_CODE}] no dispatch tap issued."))
+
+        def close_tile_view(attempt, verdict):
+            # Safe exit only via a verified Close/Back control; never a
+            # guessed tap, never the dispatch control itself.
+            current = state.get("inspection") or {}
+            close = self._best_region(current, ("Close X", "Back"))
+            if close is None:
+                return
+            try:
+                state["inspection"] = self._tap_verified_region(
+                    instance_id, routine_label, adb_path, adb_serial,
+                    current, close, taps, stop_event)
+            except Exception as exc:
+                record_execution_log(
+                    instance_id, routine_label, "WARN",
+                    f"March-clash close-tile-view could not verify Close/Back "
+                    f"({exc}); retarget search will re-read the screen.")
+
+        def retarget(attempt, verdict):
+            if routine_key != "gather_resources":
+                return False
+            searched = self._search_world_map_target(
+                instance_id, routine_key, options, adb_path, adb_serial,
+                taps, stop_event)
+            if searched is None:
+                return False
+            state["inspection"] = searched
+            record_execution_log(
+                instance_id, routine_label, "INFO",
+                f"March-clash retarget {attempt + 1}: world-map search "
+                f"found a fresh {resource or 'resource'} Level {level} "
+                "tile; it will be fully re-guarded before any dispatch.")
+            return True
+
+        outcome = run_guarded_dispatch(
+            capture_pair=capture_pair,
+            # The caller's verified tap happens immediately on return;
+            # this callback only hands back the proven-clear frame.
+            dispatch=lambda attempt, context: context,
+            retarget=retarget, close_tile_view=close_tile_view,
+            log_evidence=log_evidence,
+        )
+        if outcome["dispatched"]:
+            return outcome["result"]
+        failure_code = (FAILURE_CODE if routine_key == "gather_resources"
+                        else "march_target_not_clear_skip")
+        return None, {
+            "executor": "windows_adb", "verified": True, "success": False,
+            "blocked": True, "verified_noop": True,
+            "reason": failure_code, "failure_code": failure_code,
+            "dispatched": False, "dispatch_taps": 0,
+            "tap_count": len(taps), "taps": taps,
+            "attempts": outcome["attempts"],
+            "verdicts": outcome["verdicts"],
+            "evidence": outcome["evidence"],
+        }
+
     @staticmethod
     def _record_brain_transition(
         instance_id: str, before: dict, after: dict, label: str,
@@ -9678,7 +9815,10 @@ class DirectADBExecutor:
                 _pause_outbound_for_emergency(instance_id,
                     f"Peace Shield timer reached {shield_seconds//60} minute(s), below the {threshold//60}-minute safety floor.",stop_event)
                 raise RuntimeError("Emergency override: shield timer is below the configured floor; outbound marches paused.")
-            if routine_key == "gather_resources":
+            if routine_key == "gather_resources" and not (
+                    world_search_used or step_index > 0):
+                # On the dispatch step the march-clash guard below owns
+                # this decision, with close-tile-view + retarget on contested.
                 self._guard_gather_tile(instance_id, inspection["image"])
                 if world_search_used or (step_index > 0 and any(label in {"Gather", "March"} for label in (plan[step_index] if plan and step_index < len(plan) else ()))):
                     from .gameplay_suite import parse_march_queue
@@ -9706,7 +9846,9 @@ class DirectADBExecutor:
 
             # Gather is the only tile-moving routine. It requires a visible,
             # explicit Empty / Unoccupied marker and rejects Occupied.
-            if routine_key == "gather_resources" and not tile_is_verified_empty(text):
+            if routine_key == "gather_resources" and not (
+                    world_search_used or step_index > 0) \
+                    and not tile_is_verified_empty(text):
                 raise RuntimeError("Collection Tile Guard: no explicit empty/unoccupied tile proof; gather was skipped.")
 
             if plan is None:
@@ -9754,6 +9896,24 @@ class DirectADBExecutor:
 
             if is_hard_blocked_game_action(str(region.get("label") or ""), text):
                 raise RuntimeError(f"HARD BLOCK: alliance/state/equipment action {region.get('label')!r} is prohibited.")
+
+            if routine_key in {"gather_resources", "hunt_predator",
+                               "host_rally", "join_rally"} \
+                    and step_index == len(plan) - 1 \
+                    and str(region.get("label") or "").strip().casefold() in {
+                        "gather", "march", "attack", "hunt", "dispatch",
+                        "join", "join rally", "host rally", "rally"}:
+                guarded_inspection, guarded_region = \
+                    self._pre_dispatch_march_guard(
+                        instance_id, routine_key, options, adb_path,
+                        adb_serial, inspection, region, step_candidates,
+                        taps, stop_event)
+                if guarded_inspection is None:
+                    # Contested on every candidate: verified blocked
+                    # no-op (gather_tile_not_clear_skip), zero dispatch taps.
+                    return guarded_region
+                inspection, region = guarded_inspection, guarded_region
+                text = str(inspection.get("text") or "")
 
             inspection = self._tap_verified_region(
                 instance_id, CATALOG[routine_key][0], adb_path, adb_serial,
