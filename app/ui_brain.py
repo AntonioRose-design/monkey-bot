@@ -1075,6 +1075,12 @@ def traceback_to_nest(instance_id: str, max_hops: int = 5) -> dict[str, Any]:
                 origin = current
                 _execute_edge(adb_path, serial, image, chosen, regions)
                 steps.append({"action": chosen["tap_label"], "from_node": origin, "to_node": chosen["to_node"]})
+            elif current in ("unknown", "", None) or float(first.get("confidence") or 0) < 55:
+                # Unknown frame may be the nest HUD; Back there opens
+                # the quit prompt.  Stop named, tap nothing.
+                return {"recovered": False, "node_id": current,
+                        "hops": len(steps), "steps": steps,
+                        "reason": "unknown_screen_no_back"}
             else:
                 _adb_back(adb_path, serial)
                 steps.append({"action": "Android Back", "to_node": "pending"})

@@ -216,13 +216,23 @@ class CharacterSwitcher:
 
     @staticmethod
     def _adb(adb_path: str, adb_serial: str, *args: str, timeout: int = 12):
-        serial = str(adb_serial).strip()
+        from .adb_transport import canonical_adb_serial
+        serial = canonical_adb_serial(adb_serial)
         if not serial:
             raise RuntimeError("Character switching requires a resolved ADB serial.")
         result = run_hidden(
             [adb_path, "-s", serial, *args],
             capture_output=True, text=False, timeout=timeout, check=False,
         )
+        if result.returncode != 0:
+            detail = (result.stderr or b"").decode("utf-8", "replace")
+            if "not found" in detail or "offline" in detail:
+                run_hidden([adb_path, "connect", serial], capture_output=True,
+                           text=False, timeout=timeout, check=False)
+                result = run_hidden(
+                    [adb_path, "-s", serial, *args],
+                    capture_output=True, text=False, timeout=timeout, check=False,
+                )
         if result.returncode != 0:
             stderr = result.stderr.decode("utf-8", errors="replace") if isinstance(result.stderr, bytes) else str(result.stderr or "")
             stdout = result.stdout.decode("utf-8", errors="replace") if isinstance(result.stdout, bytes) else str(result.stdout or "")
@@ -760,10 +770,19 @@ class CharacterSwitcher:
 
     def _return_to_hud(self, adb_path: str, adb_serial: str) -> dict:
         last = None
-        for _ in range(4):
+        for _ in range(2):
             last = self._capture("character-switch", adb_path, adb_serial)
             if self._looks_like_hud(last):
                 return last
+            lines = last.get("lines") or []
+            text = str(last.get("text") or "").casefold()
+            if not lines or "quit" in text or "exit the game" in text:
+                # Empty OCR may be the HUD itself; Back there opens the
+                # quit prompt.  Fail named, tap nothing.
+                raise RuntimeError(
+                    "[character_return_unknown_no_back] Screen was not "
+                    "OCR-proven non-HUD; Android Back withheld to avoid "
+                    "the quit prompt.")
             self._adb(adb_path, adb_serial, "shell", "input", "keyevent", "4", timeout=8)
             self._sleep(0.4)
         last = self._capture("character-switch", adb_path, adb_serial)
