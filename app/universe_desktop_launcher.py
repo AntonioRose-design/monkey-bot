@@ -45,6 +45,47 @@ def _log_setup() -> None:
     configure_file_logging(LOG_DIR, filename=LOG_PATH.name)
 
 
+def _prod_universe_url() -> str:
+    """Hosted Universe URL keyed by the live prod build.
+
+    Fetches AccountMaster /build-info.json (no-store) so the persistent
+    webview profile can never pin an old AccountMaster build: a new
+    deploy changes ?v= and the shell loads the new build. Offline or
+    unknown build falls back to the bare URL and says so in the log —
+    parity unproven, never claimed.
+    """
+    import json as _json
+    from urllib.parse import quote as _quote
+    try:
+        request = urllib.request.Request(
+            f"{UNIVERSE_URL.rstrip('/')}/build-info.json",
+            headers={"Accept": "application/json", "Cache-Control": "no-cache"},
+        )
+        with urllib.request.urlopen(request, timeout=4.0) as response:
+            info = _json.loads(response.read().decode("utf-8"))
+        build = str(info.get("buildId") or info.get("commit") or "").strip()
+        if build and build != "unknown":
+            logging.info("Universe prod build %s (embed %s, monkey-bot pin %s)",
+                         build, str(info.get("antMetaEmbedSha", ""))[:8],
+                         str(info.get("monkeyBotPinnedSha", ""))[:8])
+            return f"{UNIVERSE_URL.rstrip('/')}/?v={_quote(build, safe='')}"
+        logging.warning("Universe prod build unknown; loading bare URL (parity unproven).")
+    except Exception as exc:
+        logging.warning("Universe prod build check failed (%s); loading bare URL.", exc)
+    return UNIVERSE_URL
+
+
+def _auto_update_local_clone() -> None:
+    """Pull a clean fast-forward before the local engine starts."""
+    try:
+        from .auto_update import publish_build_env, run_auto_update
+        status = run_auto_update(ROOT, platform="universe-desktop")
+        info = publish_build_env(ROOT, status, "universe-desktop")
+        logging.info("Universe shell auto-update: %s • %s", info["buildId"], status.message)
+    except Exception:
+        logging.exception("Universe shell auto-update failed; running installed build.")
+
+
 def _start_local_engine() -> subprocess.Popen:
     env = os.environ.copy()
     env.setdefault("MONKEY_BOT_DB", str(ROOT / "data" / "monkey-bot.sqlite3"))
@@ -168,7 +209,7 @@ def _run_windows() -> int:
         try:
             window.evaluate_js(f"window.setProgress(100,{final_label!r})")
             time.sleep(max(0, 2.4 - (time.monotonic() - start)))
-            window.load_url(UNIVERSE_URL)
+            window.load_url(_prod_universe_url())
         except Exception:
             logging.exception("Could not complete the Windows splash transition.")
     def on_shown():
@@ -228,7 +269,7 @@ def _run_linux() -> int:
         # continues independently if it is slower than the portal transition.
         if elapsed >= 2.4:
             timer.stop()
-            view.setUrl(QUrl(UNIVERSE_URL))
+            view.setUrl(QUrl(_prod_universe_url()))
     timer = QTimer()
     timer.timeout.connect(tick)
     timer.start(100)
@@ -247,7 +288,19 @@ def main() -> int:
     global _server
     # The AccountMaster portal may request a desktop window while MonkeyBot's
     # local API is already running. Reuse that engine rather than binding port 8000 twice.
+    _auto_update_local_clone()
     engine_already_running = _health_ready(timeout=0.15)
+    if engine_already_running:
+        try:
+            from .auto_update import engine_parity
+            _matches, _running, _checkout = engine_parity(BASE_URL, ROOT)
+            if _matches is False:
+                logging.warning(
+                    "Running engine build %s != checkout %s — restart the "
+                    "engine to finish the auto-update.",
+                    (_running or {}).get("runningBuildId"), _checkout["buildId"])
+        except Exception:
+            logging.exception("Engine parity check failed.")
     if not engine_already_running:
         _server = _start_local_engine()
     try:
