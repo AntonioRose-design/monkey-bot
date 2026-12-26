@@ -275,16 +275,6 @@ class FailureDataset:
             "notes": str(notes or "")[:500],
             "verified": bool(verified),
             "screenshot": screenshot_name,
-            "confidence": {
-                "avg": round(sum(float(r.get("confidence") or 0) for r in (evidence.get("regions") or [])) / max(1, len(evidence.get("regions") or [])), 3),
-                "max": round(max([float(r.get("confidence") or 0) for r in (evidence.get("regions") or [])] or [0]), 3),
-                "regions": len(evidence.get("regions") or []),
-            },
-            "ocr_text": str(ocr_text or "")[:1000],
-            "last_tap": None,
-            "recovery": "recover_to_verified_hud_or_park_named",
-            "next_fix": next_fix_for(code, scene),
-            "summary": f"[{code}] expected: {expected_text} | observed: {observed_text} | scene={scene} | next: {next_fix_for(code, scene)}",
             "labeled_at": datetime.now(timezone.utc).isoformat(),
             "golden_regression": bool(verified),
         }
@@ -363,7 +353,6 @@ class FailureDataset:
             "verified": False,
             "golden_regression": False,
             "tap_authority": False,
-            "screenshot": screenshot_name,
             "confidence": {
                 "avg": round(sum(float(r.get("confidence") or 0) for r in (evidence.get("regions") or [])) / max(1, len(evidence.get("regions") or [])), 3),
                 "max": round(max([float(r.get("confidence") or 0) for r in (evidence.get("regions") or [])] or [0]), 3),
@@ -374,6 +363,7 @@ class FailureDataset:
             "recovery": "recover_to_verified_hud_or_park_named",
             "next_fix": next_fix_for(code, scene),
             "summary": f"[{code}] expected: {expected_text} | observed: {observed_text} | scene={scene} | next: {next_fix_for(code, scene)}",
+            "screenshot": screenshot_name,
             "labeled_at": datetime.now(timezone.utc).isoformat(),
         }
         self.root.mkdir(parents=True, exist_ok=True)
