@@ -1,0 +1,40 @@
+{
+  "blockedPlatforms": {
+    "iphone-pwa": "device will not power on; no native store build",
+    "linux-desktop": "no Linux device available for proof"
+  },
+  "cutAt": "2026-12-25T23:54:00-05:00",
+  "knownStale": {
+    "windows-desktop": "77e1afa1"
+  },
+  "note": "Beard release train re-cut at fresh mains 2026-12-25 late. Embed pin is Ant-META content merge 3714a3fe; gate-workflow-only commits after it do not change embed files. Status defined-not-live until every surface shows this stamp and Beard accepts live.",
+  "pins": {
+    "antMetaEmbedSha": "3714a3fe5590d934cff5b035210bbd72ed6825d7",
+    "monkeyBotPinnedSha": "ce2420a7b86a9bdcde335ed450b5f14447980fe3"
+  },
+  "releaseTrain": "2026.12.25.2",
+  "stamp": "ALU-2026.12.25.2",
+  "status": "defined-not-live",
+  "universes": {
+    "accountmaster": {
+      "commit": "92fa4f8c347bbf72c49195d73ad507b2bfc18790",
+      "repo": "AccountMaster",
+      "version": "4.0.0"
+    },
+    "ant-meta": {
+      "commit": "9bdfc4cfa49088754a107c9e753899f6439920a6",
+      "repo": "Ant-META",
+      "version": "33.0.0-private.1"
+    },
+    "monkeybot": {
+      "commit": "ce2420a7b86a9bdcde335ed450b5f14447980fe3",
+      "repo": "monkey-bot",
+      "version": "0.6.0"
+    },
+    "multiplayer": {
+      "commit": "ce2420a7b86a9bdcde335ed450b5f14447980fe3",
+      "repo": "monkey-bot",
+      "version": "0.6.0"
+    }
+  }
+}

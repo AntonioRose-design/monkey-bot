@@ -75,7 +75,7 @@
     ".wn-overlay[hidden]{display:none}",
     ".wn-dialog{max-width:860px;width:100%;max-height:88vh;overflow:auto;border-radius:18px;padding:18px;background:#0d1020;color:#f8fafc;border:1px solid rgba(124,58,237,.55)}",
     ".wn-close{float:right;cursor:pointer;border-radius:10px;padding:7px 12px;font-weight:800}",
-    "@media (prefers-reduced-motion:reduce){.wn-panel *,.wn-dialog *{transition:none!important;animation:none!important}}"
+    "@media (prefers-reduced-motion:reduce){.wn-panel [class],.wn-dialog [class],.wn-panel button,.wn-dialog button{transition:none;animation:none}}"
   ].join("\n");
   function setFavicon(href) {
     var link = document.querySelector('link[rel="icon"]');

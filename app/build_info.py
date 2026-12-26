@@ -14,7 +14,9 @@ can silently lag the browser.
       "buildId": "0.6.0+32fe16eb",      # version+commit, the compare key
       "platform": "windows-desktop",    # windows-desktop|linux-desktop|pwa|web|...
       "updateChannel": "auto",
-      "builtAt": "<ISO-8601 UTC>"
+      "builtAt": "<ISO-8601 UTC>",
+      "stamp": "ALU-2026.12.25.2",      # release-train.json stamp or 'unknown'
+      "releaseTrain": "2026.12.25.2"    # train id, or 'unknown' 
     }
 
 AccountMaster emits the same shape from scripts/build-info.mjs and the
@@ -24,8 +26,10 @@ compare buildId/commit character-for-character; 'unknown' is never
 """
 from __future__ import annotations
 
+import json
 import os
 import platform as _platform
+import re
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
@@ -76,6 +80,40 @@ def default_platform() -> str:
             "darwin": "macos-desktop"}.get(system, system or "web")
 
 
+_STAMP_RE = re.compile(r"ALU-\d{4}\.\d{2}\.\d{2}\.\d+")
+_SHA_RE = re.compile(r"[0-9a-f]{40}")
+
+
+def resolve_release_train(root: Path | None, universe: str) -> dict:
+    """Release-train id + stamp from release-train.json in the tree.
+
+    The manifest is the parity stamp every universe surface reports
+    (verification gate, Beard 2026-12-25): stamp must be exactly
+    ``ALU-`` + releaseTrain and this universe must carry a full pinned
+    SHA, or both report 'unknown' — never an invented stamp.
+    """
+    unknown = {"stamp": UNKNOWN, "releaseTrain": UNKNOWN}
+    if root is None:
+        return unknown
+    try:
+        manifest = json.loads(
+            (Path(root) / "release-train.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return unknown
+    if not isinstance(manifest, dict):
+        return unknown
+    stamp = str(manifest.get("stamp") or "")
+    train = str(manifest.get("releaseTrain") or "")
+    universes = manifest.get("universes")
+    entry = universes.get(universe) if isinstance(universes, dict) else None
+    commit = str(entry.get("commit") or "").strip().lower() \
+        if isinstance(entry, dict) else ""
+    if (_STAMP_RE.fullmatch(stamp) and stamp == f"ALU-{train}"
+            and _SHA_RE.fullmatch(commit)):
+        return {"stamp": stamp, "releaseTrain": train}
+    return unknown
+
+
 def build_id(version: str, commit: str) -> str:
     short = commit[:8] if commit and commit != UNKNOWN else UNKNOWN
     return f"{version}+{short}"
@@ -92,6 +130,7 @@ def resolve_build_info(
 ) -> dict:
     environ = os.environ if env is None else env
     commit = resolve_commit(root, environ)
+    release_train = resolve_release_train(root, universe)
     return {
         "universe": universe,
         "app": universe,
@@ -102,6 +141,8 @@ def resolve_build_info(
         "platform": platform or default_platform(),
         "updateChannel": str(environ.get("MONKEYBOT_UPDATE_MODE", "auto")).strip().lower() or "auto",
         "builtAt": (now or datetime.now(timezone.utc)).isoformat().replace("+00:00", "Z"),
+        "stamp": release_train["stamp"],
+        "releaseTrain": release_train["releaseTrain"],
     }
 
 
