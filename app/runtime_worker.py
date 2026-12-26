@@ -2826,7 +2826,12 @@ class DirectADBExecutor:
             return inspection
         context = self._resource_guardian_context.get(instance_id) or {}
         routine_key = str(context.get("routine_key") or "")
-        if not self._popup_enabled(instance_id):
+        if not self._popup_enabled(instance_id) and \
+                classify_popup(inspection) != "offer_monetization":
+            # Offer popups always get safe dismissal (visual top-right X
+            # only, never a purchase control): parking them when saved
+            # rules had auto-dismiss off blocked every routine
+            # (2026-12-25). Everything else parks when disabled.
             inspection["popup_interrupter"] = {
                 "parked": True, "disabled": True,
                 "popup_class": classify_popup(inspection),
