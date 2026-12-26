@@ -268,6 +268,54 @@ class TransportReconnectTests(unittest.TestCase):
         self.assertEqual([call.args[0] for call in sleep.call_args_list],
                          [0.25, 0.5, 1.0, 2.0])
 
+    def test_frosty_input_refused_zero_input_every_path(self):
+        # Registered protected name: refused even with matching index.
+        register_identity("adb.exe", "127.0.0.1:5579", index=FROSTY_INDEX,
+                          name="Beard'sFrostyNutSack")
+        with patch.object(adb_transport.ADBSocketClient, "run") as run:
+            with self.assertRaises(AdbStabilityError) as ctx:
+                adb_transport.run_adb_command(
+                    "adb.exe", "127.0.0.1:5579",
+                    ["shell", "input", "tap", "1", "1"],
+                    expected_index=FROSTY_INDEX)
+            self.assertEqual(ctx.exception.code, "adb_wrong_device_guard")
+            self.assertIn("[protected_manual_slot]", str(ctx.exception))
+        run.assert_not_called()
+        # Index 12 with no registered exact name cannot prove it is not
+        # Frosty: refused even when the caller expects index 12.
+        clear_registry()
+        register_identity("adb.exe", "127.0.0.1:5579", index=FROSTY_INDEX)
+        with patch.object(adb_transport.ADBSocketClient, "run") as run:
+            with self.assertRaises(AdbStabilityError) as ctx:
+                adb_transport.run_adb_command(
+                    "adb.exe", FROSTY_EMULATOR,
+                    ["shell", "input", "tap", "1", "1"],
+                    expected_index=FROSTY_INDEX)
+            self.assertEqual(ctx.exception.code, "adb_identity_unproven")
+        run.assert_not_called()
+        # A different, exactly-named account occupying slot 12 is provable
+        # and not protected (index alone never protects another account).
+        clear_registry()
+        register_identity("adb.exe", "127.0.0.1:5579", index=FROSTY_INDEX,
+                          name="Some Other Nest")
+        self.assertEqual(
+            verify_input_identity("adb.exe", FROSTY_EMULATOR,
+                                  expected_index=FROSTY_INDEX),
+            "127.0.0.1:5579")
+
+    def test_client_run_single_attempt_reconnect_lives_in_transport(self):
+        # Clean replacement: no inner reconnect-once layer under the
+        # backoff loop; one subprocess attempt per client.run call.
+        client = adb_transport.ADBSocketClient(adb_path="adb.exe")
+        fail = CompletedProcess([], 1, b"", b"error: device offline")
+        with patch.object(adb_transport.ADBSocketClient, "execute",
+                          side_effect=OSError("no server")), \
+             patch.object(adb_transport.subprocess, "run",
+                          return_value=fail) as sub:
+            result = client.run(OZ_TCP, ["shell", "input", "tap", "1", "1"])
+        self.assertEqual(result.returncode, 1)
+        sub.assert_called_once()
+
     def test_character_switcher_input_uses_canonical_guard(self):
         from app.character_switcher import CharacterSwitcher
         ok = CompletedProcess([], 0, b"", b"")

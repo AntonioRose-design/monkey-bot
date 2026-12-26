@@ -250,6 +250,21 @@ def verify_input_identity(
     identity = lookup_identity(adb_path, text)
     implied_index = ldplayer_index_for_serial(text)
 
+    # Manual-play protected slot (Frosty, leidian12): input is refused at
+    # the transport layer even if an upstream bug selects it. A registered
+    # or expected protected name always refuses; index 12 without a
+    # registered non-protected exact name cannot prove it is not Frosty,
+    # so it refuses too. Zero input either way.
+    from .protected_slots import is_protected_name
+    registered_name = identity.name if identity else None
+    if (registered_name and is_protected_name(registered_name)) or (
+            expected_name and is_protected_name(expected_name)):
+        raise AdbStabilityError(
+            ADB_WRONG_DEVICE_GUARD,
+            f"ADB input refused: serial {text!r} is the manual-play "
+            "protected slot [protected_manual_slot]; BOT stays OFF and "
+            "no input was sent.",
+        )
     if expected_index is not None:
         expected = int(expected_index)
         proven_index = (
@@ -269,6 +284,19 @@ def verify_input_identity(
                 f"{proven_index}, not expected index {expected}; "
                 "no input was sent to the wrong emulator.",
             )
+    target_index = (
+        identity.index if identity is not None and identity.index is not None
+        else implied_index
+    )
+    if target_index == 12 and not registered_name:
+        raise AdbStabilityError(
+            ADB_IDENTITY_UNPROVEN,
+            f"ADB input refused: serial {text!r} is LDPlayer index 12 "
+            "with no registered exact name proving it is not the "
+            "manual-play protected slot [protected_manual_slot]; "
+            "no input was sent.",
+        )
+
     if identity is not None and identity.index is not None and implied_index is not None:
         if implied_index != identity.index:
             raise AdbStabilityError(

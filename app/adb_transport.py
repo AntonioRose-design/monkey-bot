@@ -96,23 +96,11 @@ class ADBSocketClient:
                 return subprocess.CompletedProcess(command, 0, output, b"")
             except (OSError, RuntimeError, ConnectionError, ValueError, TimeoutError):
                 pass
-        serial = canonical_adb_serial(serial)
-        result = subprocess.run([self.adb_path, "-s", serial, *command],
-                                capture_output=True, timeout=timeout, check=False)
-        if result.returncode and _is_device_gone(result.stderr or result.stdout):
-            # The shared ADB server was restarted (e.g. a second adb
-            # binary with a different server version killed it), which
-            # drops TCP transports.  Reconnect the canonical serial
-            # once and retry the exact command; never guess a device.
-            try:
-                subprocess.run([self.adb_path, "connect", serial],
-                               capture_output=True, timeout=timeout, check=False)
-                result = subprocess.run(
-                    [self.adb_path, "-s", serial, *command],
-                    capture_output=True, timeout=timeout, check=False)
-            except (OSError, subprocess.TimeoutExpired):
-                pass
-        return result
+        # Single attempt here: reconnect/backoff retry lives only in
+        # run_adb_command (clean replacement of the old reconnect-once
+        # layer, so retries are bounded by one schedule, not two).
+        return subprocess.run([self.adb_path, "-s", serial, *command],
+                              capture_output=True, timeout=timeout, check=False)
 
 
 def canonical_adb_serial(serial):
@@ -134,13 +122,6 @@ def canonical_adb_serial(serial):
     if match:
         return f"127.0.0.1:{int(match.group(1))}"
     return text
-
-
-def _is_device_gone(output) -> bool:
-    text = output.decode("utf-8", "replace") if isinstance(output, bytes) else str(output or "")
-    return bool(re.search(
-        r"device .*not found|device offline|no devices/emulators found|"
-        r"adb server version .*doesn't match", text, re.IGNORECASE))
 
 
 _CLIENTS = {}
@@ -180,8 +161,8 @@ def reconnect_adb(adb_path, serial, code, *, restart_server=False):
     """Reconnect one instance after a retryable ADB failure.
 
     Version mismatch: restart the server once with this same adb binary so
-    server and client versions match, then re-connect the TCP alias; the
-    emulator-form canonical is rediscovered by the new server on its own.
+    server and client versions match, then re-connect the TCP canonical
+    serial (the one canonical form; the emulator alias is never driven).
     Not-found/offline: drop any stale TCP connect state and reconnect the
     alias for the registered index. Never touches another instance's serial.
     """
