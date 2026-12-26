@@ -1,6 +1,14 @@
 {
   "monkey-emulator": [
     {
+      "badge": "Fixed",
+      "body": "MonkeyEmu Auto-Setup no longer dies reading its freshly created Android disk on Windows, retries once on a fresh verified disk if that ever happens, and a failed setup no longer shows 100%. The old Extract Local button is gone: Ant Legion installs only from the official Google Play Store inside MonkeyEmu with your own sign-in. Included in this build; it counts as proven only after it works on a real setup.",
+      "curated": true,
+      "date": "2026-12-26",
+      "status": "merged-not-live-proven",
+      "title": "MonkeyEmu setup disk fix, official store only"
+    },
+    {
       "badge": "Improved",
       "body": "Monkey MultiPlayer has its own What's New, updated automatically by default and separate from MonkeyBot. Emulators started after MonkeyBot are picked up by fleet rediscovery. Included in this build; it counts as proven only after it works on a real setup.",
       "curated": true,

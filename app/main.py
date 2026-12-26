@@ -405,18 +405,21 @@ def _run_auto_setup_job(job_id: str, finalize: bool, api_token: str) -> None:
         _set_auto_setup_job(
             job_id, state="completed" if completed else "needs_action",
             stage=stage_name,
-            progress=100, message=message[:400], next_step=next_step[:400],
+            progress=100 if completed else min(99, int(_AUTO_SETUP_JOBS.get(job_id, {}).get("progress") or 0)),
+            message=message[:400], next_step=next_step[:400],
             result=result,
         )
     except (ValueError, FileNotFoundError, TimeoutError, RuntimeError) as exc:
         _set_auto_setup_job(
-            job_id, state="failed", stage="error", progress=100,
+            job_id, state="failed", stage="error",
+            progress=min(99, int(_AUTO_SETUP_JOBS.get(job_id, {}).get("progress") or 0)),
             message=str(exc)[:700], error=str(exc)[:700], error_type=type(exc).__name__,
         )
     except Exception as exc:
         logging.exception("Unexpected Monkey Emulator Auto-Setup failure")
         _set_auto_setup_job(
-            job_id, state="failed", stage="error", progress=100,
+            job_id, state="failed", stage="error",
+            progress=min(99, int(_AUTO_SETUP_JOBS.get(job_id, {}).get("progress") or 0)),
             message="Unexpected setup failure. See the local MonkeyBot logs for details.",
             error=f"{type(exc).__name__}: {str(exc)[:500]}",
             error_type=type(exc).__name__,
@@ -2718,7 +2721,7 @@ def monkey_emulator_auto_provision_all(payload: dict[str, Any], background_tasks
     try:
         worker.start()
     except Exception as exc:
-        _set_auto_setup_job(job_id, state="failed", stage="error", progress=100,
+        _set_auto_setup_job(job_id, state="failed", stage="error", progress=0,
                              message=f"Could not start Auto-Setup worker: {type(exc).__name__}.",
                              error=str(exc)[:700], error_type=type(exc).__name__)
     return {"job_id": job_id, "state": "queued", "stage": "queued", "progress": 0}
