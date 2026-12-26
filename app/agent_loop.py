@@ -140,7 +140,10 @@ def classify_screen(observation: dict[str, Any]) -> str:
         return "world_map"
     if any(x in text for x in ("confirm", "cancel", "purchase", "are you sure")):
         return "popup_modal"
-    if any(x in text for x in ("mail", "quest", "alliance", "gift", "ranking", "login")):
+    if any(x in text for x in ("mail", "quest", "alliance", "gift", "ranking", "login",
+                               # Proven sub-menu title: stranded there,
+                               # Android Back recovery is safe (not HUD).
+                               "commander info")):
         return "sub_menu"
     # Never default an unrecognized screen to nest_hud: a stranded
     # Commander Info / promo menu then looked like home, so the loop
