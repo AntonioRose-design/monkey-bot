@@ -222,24 +222,29 @@ class DesktopLauncherTemplateTests(unittest.TestCase):
             self.assertTrue(card["title"])
             self.assertTrue(card["description"])
 
-    def test_startup_update_check_never_pulls_silently(self):
+    def test_startup_auto_update_pulls_clean_fast_forward_by_default(self):
+        # Beard standing rule 2026-12-25: auto by default, no platform
+        # left behind the browser. Clean ff pulls pre-start; guards in
+        # update_check still refuse dirty/diverged trees.
         import app.desktop_launcher as launcher
         from app.update_check import UpdateStatus
 
         available = UpdateStatus(
             state="update_available", current_commit="abc1234", behind=2, source="main")
-        with patch("app.update_check.check_for_update", return_value=available) as check:
+        applied = UpdateStatus(state="applied", current_commit="def5678")
+        with patch.dict("os.environ", {}, clear=False), \
+                patch("app.auto_update.check_for_update", return_value=available), \
+                patch("app.auto_update.apply_update", return_value=applied) as apply:
             commit_hash, update_status = launcher._auto_update_repository(Path("repo"))
-        self.assertEqual(commit_hash, "abc1234")
-        self.assertEqual(update_status, "Update Available")
-        check.assert_called_once_with(Path("repo"), timeout=5.0)
+        self.assertEqual(update_status, "Update Installed")
+        apply.assert_called_once_with(Path("repo"), confirmed=True)
 
     def test_startup_update_check_falls_back_to_cached_commit_when_offline(self):
         import app.desktop_launcher as launcher
         from app.update_check import UpdateStatus
 
         offline = UpdateStatus(state="offline", current_commit="abc1234")
-        with patch("app.update_check.check_for_update", return_value=offline):
+        with patch("app.auto_update.check_for_update", return_value=offline):
             commit_hash, update_status = launcher._auto_update_repository(Path("repo"))
         self.assertEqual(commit_hash, "abc1234")
         self.assertEqual(update_status, "Offline \u2022 Cached")

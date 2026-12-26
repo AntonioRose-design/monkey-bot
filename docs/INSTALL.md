@@ -117,24 +117,44 @@ Uninstalling removes the app and its `.venv` but deliberately leaves
 `data\` and `.env` behind. For a full wipe, delete
 `%LOCALAPPDATA%\MonkeyBot` after uninstalling.
 
-## Auto-update: check, prompt, fast-forward
+## Auto-update: every platform, by default
 
-[`app/update_check.py`](../app/update_check.py) is the one update path
-for git-checkout installs:
+Standing rule (2026-12-25): every commit/update/add-on/review/audit
+auto-updates all four universes on desktop, Linux, iPhone, Android and
+web — no platform left behind the browser. Native store builds do not
+exist; iPhone/Android update through the PWA, desktop/Linux through
+the launchers below. Nothing here claims a store release.
 
-- **Check** — compares `APP_VERSION` against the latest GitHub release
-  (`AntonioRose-design/monkey-bot`) and the checkout against
-  `origin/main` (`git fetch` only; the working tree is untouched). The
-  `origin` URL must actually point at that repo, or the check refuses.
-- **Prompt** — the desktop app checks in the background after the
-  window opens and asks before applying anything. Nothing is ever
-  pulled silently. `MONKEYBOT_UPDATE_MODE` controls this: `prompt`
-  (default), `check` (log/notify only), `off`.
-- **Apply** — fast-forward only (`git pull --ff-only origin main`),
-  re-checked immediately before pulling. A dirty tracked tree or a
-  diverged history blocks the update with an explanation; the updater
-  never stashes, resets, or force-checks-out your work. Offline is a
-  normal state: the installed checkout just keeps running.
+- **Shared build identity** — `app/build_info.py` emits one schema
+  (`universe`, `version`, full `commit`, `buildId`, `platform`,
+  `updateChannel`) at `GET /api/build-info` (public, secret-free).
+  AccountMaster serves the same shape at `/build-info.json`; the Ant
+  META embed marker carries `universe`/`commit`/`buildId`. The build
+  chip in the UI and `?v=<build>` URLs make any screenshot prove its
+  build. `unknown` means unproven, never "current".
+- **Desktop (Windows) + MultiPlayer + Universe shell** — auto-update
+  runs *before* the engine starts or is attached to, so the launch
+  already runs the latest build. While open, a periodic check (15 min)
+  pulls a clean fast-forward and offers one restart click; the engine
+  relaunches via the authenticated loopback-only
+  `POST /api/system/restart-engine`. If another shell owns port 8000
+  on an older build, parity is checked against `/api/build-info` and
+  reported instead of silently attaching to stale code. The Universe
+  shell keys the hosted AccountMaster URL by the live prod build.
+- **Linux** — same pre-start auto-pull, then the Uvicorn subprocess and
+  Qt window start on the new code at a build-keyed URL.
+- **iPhone/Android PWA + web** — `app/static/pwa.js` polls
+  `/api/build-info` every minute and on visibility/online, updates the
+  service worker, purges shell caches and reloads exactly once per new
+  build. The visible build chip opens What's New.
+- **Modes** — `MONKEYBOT_UPDATE_MODE`: `auto` (default), `prompt`
+  (ask first), `check` (report only), `off`.
+- **Safety unchanged** — fast-forward only (`git pull --ff-only origin
+  main`), re-checked immediately before pulling; a dirty tracked tree
+  or diverged history blocks with an explanation; never stashes,
+  resets, or force-checks-out work; the origin must name
+  `AntonioRose-design/monkey-bot`; offline keeps the installed build.
+  Auto removes the "nobody pressed update" lag, never the guards.
 
 Manual use:
 
@@ -145,10 +165,9 @@ Manual use:
 ```
 
 Exit codes: `0` up to date / applied / declined, `10` update
-available, `2` blocked or offline. After an update, restart MonkeyBot
-to run the new code. Installs that are not git checkouts (the .exe
-installer payload) update by running the newer installer; the checker
-still reports when a newer release exists.
+available, `2` blocked or offline. Installs that are not git checkouts
+(the .exe installer payload) update by running the newer installer;
+the checker still reports when a newer release exists.
 
 ## Cutting a release (maintainer checklist)
 

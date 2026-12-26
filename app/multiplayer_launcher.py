@@ -6,6 +6,7 @@ QEMU guest. Closing the portrait window never stops or mutates the guest.
 from __future__ import annotations
 
 import argparse
+import logging
 import json
 import os
 import queue
@@ -922,10 +923,30 @@ def _local_api_ready(timeout: float = 0.45) -> bool:
 
 
 def _ensure_local_api():
-    """Start a private local MonkeyBot engine only when no healthy engine exists."""
-    if _local_api_ready():
-        return None
+    """Start a private local MonkeyBot engine only when no healthy engine exists.
+
+    Auto-update first (Beard rule 2026-12-25): pull a clean fast-forward
+    before deciding to attach or start, so MultiPlayer never lags the
+    browser build. A running engine on an older build is reported, and
+    the desktop background updater offers the one-click engine restart.
+    """
     root = Path(__file__).resolve().parents[1]
+    try:
+        from .auto_update import engine_parity, publish_build_env, run_auto_update
+        status = run_auto_update(root, platform="multiplayer-desktop")
+        publish_build_env(root, status, "multiplayer-desktop")
+        if _local_api_ready():
+            matches, running, checkout = engine_parity("http://localhost:8000", root)
+            if matches is False:
+                logging.warning(
+                    "MultiPlayer engine build %s != checkout %s; restart the "
+                    "engine to finish the auto-update.",
+                    (running or {}).get("runningBuildId"), checkout["buildId"])
+            return None
+    except Exception:
+        logging.exception("MultiPlayer auto-update failed; running installed build.")
+        if _local_api_ready():
+            return None
     from .desktop_launcher import _configure_environment
     _configure_environment(root)
     env = os.environ.copy()
@@ -960,7 +981,18 @@ def _ensure_local_api():
     raise RuntimeError("MonkeyBot's local API did not become healthy on localhost:8000.")
 
 
-def _run_native_manager_window(url: str = DEFAULT_MANAGER_URL, icon_variant: str = "monkey_multiplayer") -> int:
+def _manager_url() -> str:
+    """MultiPlayer URL keyed by checkout build so webviews never pin stale UI."""
+    try:
+        from .build_info import resolve_build_info
+        info = resolve_build_info(Path(__file__).resolve().parents[1], universe="multiplayer")
+        return f"{DEFAULT_MANAGER_URL}&v={info['commitShort']}"
+    except Exception:
+        return DEFAULT_MANAGER_URL
+
+
+def _run_native_manager_window(url: str | None = None, icon_variant: str = "monkey_multiplayer") -> int:
+    url = url or _manager_url()
     """Open the dedicated MultiPlayer web control plane in a decorated OS window."""
     if not url.startswith("http://localhost:8000/"):
         raise ValueError("Monkey MultiPlayer must use the local http://localhost:8000 service.")
@@ -1068,7 +1100,7 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="Monkey MultiPlayer")
     parser.add_argument("--instance-id", help="Open a specific Ant Legion nest in the portrait player.")
     parser.add_argument("--window-geometry", help="Optional validated native window geometry for fleet tiling.")
-    parser.add_argument("--url", default=DEFAULT_MANAGER_URL, help="Local MultiPlayer dashboard URL.")
+    parser.add_argument("--url", default=None, help="Local MultiPlayer dashboard URL.")
     parser.add_argument("--icon", choices=("monkey_multiplayer", "monkey_emulator"), default="monkey_multiplayer", help="Native window identity icon.")
     args = parser.parse_args(argv)
     if args.instance_id:
