@@ -165,13 +165,16 @@ DAILY_QUEST_TASKS = (
     {
         "key": "worship_personal_cp_rank",
         "label": "Worship 1x in Personal CP Rank",
-        "aliases": ("Worship 1x in Personal CP Rank",),
+        "aliases": ("Worship 1x in Personal CP Rank",
+                    "Worship 1x Personal CP Rank",
+                    "Worship Personal CP Rank"),
         "default_enabled": True,
     },
     {
         "key": "boost_resource_output",
         "label": "Boost any resource building's output 1x",
-        "aliases": ("Boost any resource building's output 1x", "Boost any resource building output 1x"),
+        "aliases": ("Boost any resource building's output 1x", "Boost any resource building output 1x",
+                    "Boost resource output 1x", "Boost resource output"),
         "default_enabled": True,
     },
     {
@@ -189,31 +192,34 @@ DAILY_QUEST_TASKS = (
     {
         "key": "challenge_dark_cavern",
         "label": "Challenge Dark Cavern 1x",
-        "aliases": ("Challenge Dark Cavern 1x",),
+        "aliases": ("Challenge Dark Cavern 1x", "Challenge Dark Cavern"),
         "default_enabled": True,
     },
     {
         "key": "challenge_adventure",
         "label": "Challenge 1x in Adventure",
-        "aliases": ("Challenge 1x in Adventure", "Challenge 1 in Adventure"),
+        "aliases": ("Challenge 1x in Adventure", "Challenge 1 in Adventure",
+                    "Challenge Adventure 1x", "Challenge Adventure"),
         "default_enabled": True,
     },
     {
         "key": "answer_quiz",
         "label": "Answer quiz correctly x1",
-        "aliases": ("Answer quiz correctly x1", "Answer quiz correctly 1x"),
+        "aliases": ("Answer quiz correctly x1", "Answer quiz correctly 1x",
+                    "Answer quiz correctly"),
         "default_enabled": True,
     },
     {
         "key": "harvest_peanut",
         "label": "Harvest peanut 1x",
-        "aliases": ("Harvest peanut 1x",),
+        "aliases": ("Harvest peanut 1x", "Harvest peanut"),
         "default_enabled": True,
     },
     {
         "key": "donate_alliance_tech",
         "label": "Donate for alliance tech 10x",
-        "aliases": ("Donate for alliance tech 10x",),
+        "aliases": ("Donate for alliance tech 10x",
+                    "Donate alliance tech 10x", "Donate alliance tech"),
         "default_enabled": True,
     },
     {
@@ -225,7 +231,8 @@ DAILY_QUEST_TASKS = (
     {
         "key": "upgrade_gear_gene_cell",
         "label": "Upgrade Gear/Gene/Cell 1x",
-        "aliases": ("Upgrade Gear/Gene/Cell 1x", "Upgrade Gear Gene Cell 1x"),
+        "aliases": ("Upgrade Gear/Gene/Cell 1x", "Upgrade Gear Gene Cell 1x",
+                    "Upgrade Gear", "Upgrade Gene", "Upgrade Cell"),
         "default_enabled": True,
     },
     {
@@ -252,7 +259,11 @@ DAILY_QUEST_TASKS = (
 )
 DAILY_QUEST_TASK_BY_KEY = {item["key"]: item for item in DAILY_QUEST_TASKS}
 DAILY_QUEST_MILESTONES = (30, 60, 90, 120, 150)
-DAILY_QUEST_MAX_SCROLLS = 12
+# Slow <=2-row steps (manual capture 2026-12-25: a 700ms half swipe
+# moves ~2 of 35 rows; the old ~4-row step skipped Hatch / Train
+# Ranged / Alliance Shop rows entirely), so the scroll budget doubles.
+DAILY_QUEST_MAX_SCROLLS = 24
+DAILY_QUEST_SWIPE_DURATION_MS = 700
 DAILY_QUEST_SHOP_ACTIONS = ("Claim", "Exchange", "Redeem", "Get")
 
 MILESTONE_LABELS = {
@@ -927,16 +938,121 @@ def daily_quest_go_region(
     # The Buy Box objective is intentionally absent from the task allowlist.
     if any(normalize_label(alias) in {"buybox", "buyboxx1"} for alias in aliases):
         return None
-    pairs = _same_row_candidates(
-        image_width,
-        image_height,
-        regions,
-        aliases,
-        ("Go",),
-        row_tolerance=32,
-        max_label_width_ratio=0.94,
+    # Beard of Oz 2026-12-25: destination proven, all 14 subtasks
+    # skipped.  The live row copy differs from the old aliases
+    # ("Worship 1x Personal CP Rank", "Boost resource output 1x",
+    # separate Upgrade Gear/Gene/Cell rows) and OCR splits a row into
+    # several regions (name / (0/1) / +5), so no single region ever
+    # contained a whole alias.  Assemble the row text left of each
+    # exact right-side "Go" and match the alias against the assembled
+    # row.  A row carrying locked / required / purchase / buy /
+    # Train Now / diamond / completed copy is never selected: locked
+    # Odyssey and the shop-purchase rows park, gold Claim rows are
+    # not Go rows, and no spend surface can be entered from here.
+    alias_norms = [normalize_label(alias) for alias in aliases]
+    tolerance = max(32, int(image_height * 0.028))
+    pairs = []
+    for go in regions or []:
+        if normalize_label(str(go.get("label") or "")) != "go":
+            continue
+        if float(go.get("confidence") or 0) < 45.0:
+            continue
+        if not (4 <= int(go.get("width", 0)) <= image_width * 0.2
+                and 4 <= int(go.get("height", 0)) <= image_height * 0.16):
+            continue
+        go_x = int(go.get("left", 0)) + int(go.get("width", 0)) / 2
+        go_y = int(go.get("top", 0)) + int(go.get("height", 0)) / 2
+        if go_x < image_width * 0.55 or _overlaps_hazard(go, regions):
+            continue
+        row = []
+        for item in regions or []:
+            if item is go or float(item.get("confidence") or 0) < 40.0:
+                continue
+            center = _region_center(item)
+            if center is None or center[0] >= go_x:
+                continue
+            if abs(center[1] - go_y) <= tolerance:
+                row.append((int(item.get("left", 0)), center[1], item))
+        if not row:
+            continue
+        row.sort(key=lambda entry: entry[0])
+        row_text = "".join(
+            normalize_label(str(entry[2].get("label") or ""))
+            for entry in row)
+        if any(marker in row_text for marker in (
+                "locked", "required", "purchase", "buybox", "buy",
+                "trainnow", "diamond", "completed")):
+            continue
+        if not any(alias and alias in row_text for alias in alias_norms):
+            continue
+        score = min(abs(entry[1] - go_y) for entry in row)
+        pairs.append((score, go))
+    return min(pairs, key=lambda item: item[0])[1] if pairs else None
+
+
+def daily_quest_row_seen(
+    image_width: int,
+    image_height: int,
+    regions: list[dict[str, Any]],
+    task: dict[str, Any] | str,
+) -> bool:
+    """True when a task row is OCR-visible on the page, Go or not.
+
+    Diagnostics for the all-skipped failure: distinguishes "row never
+    seen while scrolling" from "row seen but parked / no safe Go"
+    (locked, purchase, Claim/completed) in the outcome evidence.
+    """
+    task_data = (
+        DAILY_QUEST_TASK_BY_KEY.get(task)
+        if isinstance(task, str) and task in DAILY_QUEST_TASK_BY_KEY
+        else task if isinstance(task, dict) else None
     )
-    return min(pairs, key=lambda item: item[0])[2] if pairs else None
+    if not task_data:
+        return False
+    haystack = "".join(
+        normalize_label(str(item.get("label") or ""))
+        for item in regions or [] if isinstance(item, dict))
+    return any(
+        normalize_label(alias) in haystack
+        for alias in (task_data.get("aliases") or (task_data["label"],)))
+
+
+def daily_quest_swipe(
+    image_width: int,
+    image_height: int,
+    regions: list[dict[str, Any]],
+) -> tuple[int, int, int, int] | None:
+    """Slow <=2-row Daily Quest scroll (manual capture 2026-12-25).
+
+    A (300,1350)->(300,650) 700ms swipe on 900x1600 moves ~4 rows and
+    skips tasks; a half swipe moves ~2 rows and fills the gaps.  The
+    sticky header (tabs/milestones/Pts) stays put while the list
+    scrolls, so the lane starts below it.  Pair with
+    DAILY_QUEST_SWIPE_DURATION_MS: a fast 400ms swipe does not scroll
+    this list at all.
+    """
+    if image_width < 80 or image_height < 120:
+        return None
+    center_x = round(image_width * 0.33)
+    start_y = round(image_height * 0.80)
+    end_y = round(image_height * 0.55)
+    lane_left = center_x - max(12, round(image_width * 0.025))
+    lane_right = center_x + max(12, round(image_width * 0.025))
+    for hazard in regions or []:
+        if str(hazard.get("label") or "") not in UNSAFE_EXPLORATION_LABELS:
+            continue
+        left = int(hazard.get("left", 0)) - 14
+        right = int(hazard.get("left", 0)) + int(hazard.get("width", 0)) + 14
+        top = int(hazard.get("top", 0)) - 14
+        bottom = int(hazard.get("top", 0)) + int(hazard.get("height", 0)) + 14
+        if lane_left < right and lane_right > left and end_y < bottom and start_y > top:
+            return None
+    return (
+        max(0, min(image_width - 1, center_x)),
+        max(0, min(image_height - 1, start_y)),
+        max(0, min(image_width - 1, center_x)),
+        max(0, min(image_height - 1, end_y)),
+    )
 
 
 def milestone_claim_region(
@@ -1090,14 +1206,46 @@ def _frame_label_text(text: str, regions: list[dict[str, Any]] | None) -> str:
     return f"{text or ''} {labels}".casefold()
 
 
+"""Alliance hub / help / tech proof helpers (Beard, 2026-12-25 manual capture).
+
+Ground truth (Beard of Oz direct run, steps 09-17): Alliance bottom-nav
+opens the hub (Alliance Territory / Gift Level: N / Alliance War /
+Alliance Tech / Alliance Treasury / Rank / Alliance Event / Alliance
+Member / Applications / Member Log tiles, Alliance Shop / Alliance
+Mail / Alliance Help / Options along the bottom). Alliance Help ->
+Speed Help -> Help All; after helping, Help All stays gold under
+"There are no pending help requests." -- tapping it again does nothing
+and must never repeat. Alliance Tech is a tree (Civil / War / Alliance
+Skill tabs, "Today's Donation: N", a HOT node); tapping the HOT node
+opens a detail modal with TWO Donate buttons: green LEFT = diamonds,
+gold RIGHT = resource, plus "Donation Attempts: remaining/total"
+(20/20 at the start of the day -- attempts REMAINING, not done).
+"""
+
+
+def alliance_tech_attempts(
+    text: str, regions: list[dict[str, Any]] | None = None,
+) -> tuple[int, int] | None:
+    """(remaining, total) from 'Donation Attempts: R/T', else None."""
+    haystack = _frame_label_text(text, regions)
+    match = re.search(
+        r"donation\s+attempts?\s*[:：]?\s*(\d+)\s*/\s*(\d+)", haystack)
+    if not match:
+        return None
+    return int(match.group(1)), int(match.group(2))
+
+
 def alliance_tech_screen_proof(
     text: str, regions: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Prove the Alliance Tech screen, not merely the Alliance hub.
 
     Requires the Alliance Tech title/phrase AND a tech-screen-only
-    evidence (Recommended tab, a Donate/Contribute control, or
-    contribution wording). The hub tile alone never proves it.
+    evidence. The manual-capture tree has no Recommended tab and no
+    Donate control until the HOT node opens: its evidences are the
+    "Today's Donation" header and the Civil / Alliance Skill tabs.
+    The detail modal evidences are Donate + Donation Attempts. The
+    hub tile alone never proves it.
     """
     haystack = _frame_label_text(text, regions)
     evidences = []
@@ -1109,6 +1257,14 @@ def alliance_tech_screen_proof(
         evidences.append("donate_control_or_contribution")
     if "tech level" in haystack or "research progress" in haystack:
         evidences.append("tech_progress")
+    if re.search(r"today'?s\s+donation", haystack):
+        evidences.append("todays_donation_header")
+    if "donation attempts" in haystack:
+        evidences.append("donation_attempts")
+    if "alliance skill" in haystack and re.search(r"\bcivil\b", haystack):
+        evidences.append("tech_tree_tabs")
+    if re.search(r"\bhot\b", haystack) and "alliance expansion" in haystack:
+        evidences.append("hot_tech_node")
     return {
         "proven": "alliance_tech_title" in evidences and len(evidences) >= 2,
         "evidences": evidences,
@@ -1118,16 +1274,39 @@ def alliance_tech_screen_proof(
 def alliance_hub_proof(
     text: str, regions: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Prove the Alliance hub (where the Alliance Tech tile lives)."""
+    """Prove the Alliance hub (where the Alliance Tech tile lives).
+
+    Two or more hub-tile phrases. The Member Log tile sits ON the hub,
+    so "member log" alone is never hub proof and never member-login
+    proof when hub tiles are present.
+    """
     haystack = _frame_label_text(text, regions)
     evidences = [
         phrase for phrase in (
             "alliance tech", "alliance help", "gift level",
             "alliance territory", "alliance member", "alliance shop",
-            "alliance war", "alliance treasury",
+            "alliance war", "alliance treasury", "alliance event",
+            "alliance mail", "applications",
         ) if phrase in haystack
     ]
     return {"proven": len(evidences) >= 2, "evidences": evidences}
+
+
+def alliance_help_outcome(
+    text: str, regions: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Help outcome evidence: helped, or verified nothing pending."""
+    haystack = _frame_label_text(text, regions)
+    evidences = [
+        phrase for phrase in (
+            "successfully provided help", "no pending help requests",
+            "no help requests", "help complete", "all helped",
+        ) if phrase in haystack
+    ]
+    return {"proven": bool(evidences), "evidences": evidences,
+            "nothing_pending": any(
+                "no pending" in e or "no help requests" in e
+                for e in evidences)}
 
 
 def alliance_tech_donate_region(
@@ -1135,13 +1314,26 @@ def alliance_tech_donate_region(
     *,
     minimum_confidence: float = 70.0,
 ) -> dict[str, Any] | None:
-    """Exact safe Donate/Contribute control, or None (fail closed).
+    """Exact safe resource Donate control, or None (fail closed).
 
-    Resource amounts beside the button are the intended donation and are
-    allowed; diamond/gem/cash/instant markers on the control or in its
-    row reject it. No coordinate fallback exists.
+    Manual capture: the detail modal pairs a green diamond Donate on
+    the LEFT with a gold resource Donate on the RIGHT. A spend marker
+    (diamond/gem/$) column-aligned with a candidate rejects only that
+    candidate; when two Donate controls share a row with no marker
+    distinguishing them, only the RIGHT one is the resource control
+    and the left is never returned. A single Donate with a spend
+    marker in its row is rejected outright. No coordinate fallback.
     """
     rows = [item for item in regions or [] if isinstance(item, dict)]
+
+    def _box(item):
+        try:
+            left = float(item.get("left", 0)); top = float(item.get("top", 0))
+            width = float(item.get("width", 0)); height = float(item.get("height", 0))
+        except (TypeError, ValueError):
+            return None
+        return left, top, width, height
+
     candidates = []
     for region in rows:
         label = str(region.get("label") or "")
@@ -1149,68 +1341,123 @@ def alliance_tech_donate_region(
             continue
         if float(region.get("confidence") or 0) < minimum_confidence:
             continue
-        lowered = label.casefold()
-        if any(marker in lowered for marker in _DONATE_SPEND_MARKERS):
+        if any(marker in label.casefold()
+               for marker in _DONATE_SPEND_MARKERS):
             continue
-        try:
-            center_y = (int(region.get("top", 0))
-                        + int(region.get("height", 0)) / 2)
-            row_height = max(24, int(region.get("height", 0)))
-        except (TypeError, ValueError):
-            continue
-        row_spend = any(
-            other is not region
-            and abs((int(other.get("top", 0))
-                     + int(other.get("height", 0)) / 2) - center_y) <= row_height
-            and any(marker in str(other.get("label") or "").casefold()
-                    for marker in ("diamond", "gem", "$", "💎"))
-            for other in rows
-            if all(isinstance(other.get(key), (int, float))
-                   for key in ("top", "height"))
-        )
-        if row_spend:
+        if _box(region) is None:
             continue
         candidates.append(region)
     if not candidates:
         return None
-    return max(candidates,
-               key=lambda item: float(item.get("confidence") or 0))
+
+    def _spend_aligned(region):
+        left, top, width, height = _box(region)
+        cx, cy = left + width / 2, top + height / 2
+        for other in rows:
+            if other is region:
+                continue
+            if not any(marker in str(other.get("label") or "").casefold()
+                       for marker in ("diamond", "gem", "$", "💎")):
+                continue
+            box = _box(other)
+            if box is None:
+                continue
+            ox, oy = box[0] + box[2] / 2, box[1] + box[3] / 2
+            # Marker in this candidate's column, at/above its row.
+            if abs(ox - cx) <= max(width, 60) and abs(oy - cy) <= max(height * 2.5, 60):
+                return True
+        return False
+
+    safe = [c for c in candidates if not _spend_aligned(c)]
+    if not safe:
+        return None
+    if len(safe) == 1:
+        # A lone Donate beside a spend marker anywhere in its row is
+        # the diamond control until proven otherwise.
+        only = safe[0]
+        left, top, width, height = _box(only)
+        cy = top + height / 2
+        for other in rows:
+            if other is only:
+                continue
+            if not any(marker in str(other.get("label") or "").casefold()
+                       for marker in ("diamond", "gem", "$", "💎")):
+                continue
+            box = _box(other)
+            if box is not None and abs(box[1] + box[3] / 2 - cy) <= max(24, height):
+                return None
+        return only
+    # Paired Donate row: resource is the rightmost (manual capture).
+    return max(safe, key=lambda item: _box(item)[0] + _box(item)[2] / 2)
 
 
 def alliance_tech_already_done(
     text: str, regions: list[dict[str, Any]] | None = None,
 ) -> bool:
+    """Verified donation no-op: attempts exhausted or explicit limit.
+
+    "Donation Attempts: 20/20" is attempts REMAINING at day start --
+    the old N/N rule read it as done and donated nothing. Attempts
+    remaining > 0 is never already-done.
+    """
     haystack = _frame_label_text(text, regions)
     if any(phrase in haystack for phrase in _ALLIANCE_TECH_ALREADY_DONE):
         return True
-    # A full daily counter in a donation context (level-agnostic: any
-    # N/N, never a specific queen/tech level).
-    return bool(re.search(r"\b(\d+)\s*/\s*\1\b", haystack)
-                and re.search(r"\b(donat|contribut)", haystack))
+    attempts = alliance_tech_attempts(text, regions)
+    if attempts is not None:
+        return attempts[0] <= 0
+    # A full contribution counter in a donation context (level-agnostic:
+    # any N/N, never a specific queen/tech level). The attempts counter
+    # is handled above and never reaches this rule.
+    stripped = re.sub(r"donation\s+attempts?\s*[:：]?\s*\d+\s*/\s*\d+",
+                      " ", haystack)
+    return bool(re.search(r"\b(\d+)\s*/\s*\1\b", stripped)
+                and re.search(r"\b(contribution|donated)\b", stripped))
 
 
 def alliance_tech_donation_outcome(
     before_text: str, after_text: str,
     after_regions: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Outcome evidence for one donation tap; a screen change alone is not."""
+    """Outcome evidence for one donation tap; a screen change alone is not.
+
+    Attempts remaining decreasing (20/20 -> 19/20), Today's Donation
+    increasing, a contribution counter increasing, or an explicit
+    donated/limit phrase. Attempts reaching 0 is completion, and the
+    starting 20/20 is never outcome evidence by itself.
+    """
     after = _frame_label_text(after_text, after_regions)
     evidences = [phrase for phrase in _ALLIANCE_TECH_OUTCOME
                  if phrase in after]
-    before_counts = {
-        (int(a), int(b)) for a, b in
-        re.findall(r"\b(\d+)\s*/\s*(\d+)\b", str(before_text or ""))
-    }
-    after_counts = {
-        (int(a), int(b)) for a, b in re.findall(r"\b(\d+)\s*/\s*(\d+)\b", after)
-    }
-    for done, total in after_counts:
+    before_attempts = alliance_tech_attempts(before_text)
+    after_attempts = alliance_tech_attempts(after_text, after_regions)
+    if (before_attempts and after_attempts
+            and after_attempts[0] < before_attempts[0]
+            and after_attempts[1] == before_attempts[1]):
+        evidences.append(
+            f"donation_attempts_{after_attempts[0]}_of_{after_attempts[1]}")
+    def _today(value):
+        match = re.search(r"today'?s\s+donation\s*[:：]?\s*([0-9][0-9,]*)",
+                          str(value or "").casefold())
+        return int(match.group(1).replace(",", "")) if match else None
+    before_today, after_today = _today(before_text), _today(after)
+    if (before_today is not None and after_today is not None
+            and after_today > before_today):
+        evidences.append(f"todays_donation_{after_today}")
+    def _counts(value):
+        cleaned = re.sub(r"donation\s+attempts?\s*[:：]?\s*\d+\s*/\s*\d+",
+                         " ", str(value or "").casefold())
+        return {(int(a), int(b)) for a, b in
+                re.findall(r"\b(\d+)\s*/\s*(\d+)\b", cleaned)}
+    before_counts = _counts(before_text)
+    for done, total in _counts(after):
         if total and any(done > prev and total == prev_total
                          for prev, prev_total in before_counts):
             evidences.append(f"donation_counter_{done}_of_{total}")
     if alliance_tech_already_done(after_text, after_regions):
         evidences.append("donation_limit_or_already_done")
     return {"proven": bool(evidences), "evidences": evidences}
+
 
 
 def arena_modes_to_run(options: dict[str, Any]) -> tuple[str, ...]:

@@ -1,6 +1,6 @@
 """One Daily Quest routine (Beard, 2026-12-25).
 
-Antonio found two Daily Quest cards: "Daily Quest (Go & Milestone
+Beard found two Daily Quest cards: "Daily Quest (Go & Milestone
 Claim)" and a gold-claim-only duplicate.  The single remaining routine
 does all of it -- Go tasks, gold Claim buttons, and the unlocked
 30/60/90/120/150 pt milestone chests -- and stored selections / queued
