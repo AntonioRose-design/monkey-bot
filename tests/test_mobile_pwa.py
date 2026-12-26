@@ -20,6 +20,13 @@ class MobilePwaTest(unittest.TestCase):
         for icon in svg_icons:
             self.assertTrue((STATIC / Path(icon["src"]).name).is_file(), icon["src"])
         self.assertEqual(manifest["shortcuts"][0]["url"], "/?view=multiplayer")
+        # Android Chrome install requires real 192/512 PNG icons; they are
+        # generated next to the favicon by app.desktop_icon on launcher runs.
+        png_sizes = {i["sizes"] for i in manifest["icons"] if i["type"] == "image/png"}
+        self.assertTrue({"192x192", "512x512"} <= png_sizes)
+        generator = (ROOT / "app" / "desktop_icon.py").read_text(encoding="utf-8")
+        self.assertIn("monkeybot-icon-192.png", generator)
+        self.assertIn("monkeybot-icon-512.png", generator)
 
     def test_pages_carry_android_and_ios_install_meta(self):
         for page in ("index.html", "multiplayer.html"):
