@@ -2,7 +2,7 @@
 
 Universe order 1 MonkeyBot, 2 Monkey MultiPlayer, 3 AccountMaster,
 4 Ant META everywhere; no static Connected pill; catalog-true routine
-count (49 catalog + Deep Tally = 50 runnable, app/licensing.py); every
+count derived from the loaded profile (+ Deep Tally); every
 button wired; whole-scene images (contain, never cover-crop); one
 Create Instance; SCAN ALL PAGES reserves space instead of overlapping.
 """
@@ -49,8 +49,13 @@ class HonestStatusTests(unittest.TestCase):
         for page in (INDEX,):
             self.assertNotIn("44+ Routines", page)
             self.assertNotIn("45 ROUTINES", page)
-        self.assertIn("50 runnable routines", INDEX)
-        self.assertIn("49 MATRIX PROFILES · 50 RUNNABLE", INDEX)
+        # Count is derived from the loaded Matrix profile (+ Deep Tally),
+        # so it stays catalog-true across the Daily Quest consolidation
+        # (49 Matrix + Deep Tally = clean 50 runnable) instead of a
+        # hardcoded 50/51 that goes stale.
+        self.assertIn("const matrixCount=(profile.routines||[]).length", INDEX)
+        self.assertIn("matrixCount+' MATRIX PROFILES", INDEX)
+        self.assertNotIn("50 MATRIX PROFILES · 51 RUNNABLE", INDEX)
         self.assertNotIn("44 routine profiles", INDEX)
         self.assertNotIn("43 routine profiles", INDEX)
 
