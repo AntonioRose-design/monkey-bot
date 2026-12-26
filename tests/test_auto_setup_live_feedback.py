@@ -71,3 +71,12 @@ def test_failure_never_shows_100_percent():
     assert "state:'failed',stage:'error',progress:100" not in HTML
     assert "lastSetupProgress" in HTML
     assert 'state="failed", stage="error", progress=100' not in MAIN
+
+
+def test_needs_action_wording_counts_remaining_steps_honestly():
+    # Live 2026-12-26: paused at Step 2/4 the title said "Setup needs one
+    # more step", understating two remaining steps.
+    assert "Setup needs one more step" not in HTML
+    assert "Setup paused at step " in HTML
+    assert "stage.number" in HTML
+    assert "Setup needs your attention" in HTML
