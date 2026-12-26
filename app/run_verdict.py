@@ -21,16 +21,46 @@ from pathlib import Path
 HEARTBEAT_STALL_SECONDS = 45.0
 PROVEN_STREAK = 3
 ZERO_ACTION_LABEL = "zero_action_not_proven"
+# Missing evidence uses the same honest label as zero-action
+# (PR #282 reference implementation); evidence_missing distinguishes it.
+MISSING_EVIDENCE_LABEL = ZERO_ACTION_LABEL
 CAPTURE_TRUNCATED_LABEL = "capture_truncated"
-_NON_PROOF_LABELS = {ZERO_ACTION_LABEL, CAPTURE_TRUNCATED_LABEL}
+VERIFIED_NOOP_LABEL = "verified_noop"
+_NON_PROOF_LABELS = {ZERO_ACTION_LABEL, MISSING_EVIDENCE_LABEL,
+                     CAPTURE_TRUNCATED_LABEL, VERIFIED_NOOP_LABEL}
 # Result fields that prove real work happened even when tap_count is 0
 # (read-only routines like Scan Characters navigate/read internally).
 _ACTION_EVIDENCE_KEYS = (
     "tap_count", "action_count", "actions_taken", "claims", "gold_claims",
     "characters_scanned", "donations", "help_count", "completed_count",
-    "collected_count", "claimed_count",
+    "collected_count", "claimed_count", "completed_actions",
+    "alliance_tech_donations", "tech_donations", "free_tech_donations",
+    "milestone_claims", "gift_level_claims", "personal_claims",
+    "phase_claims", "red_dot_claims", "settlement_claims", "free_claims",
+    "completed_tasks", "completed_steps", "completed_pins",
+    "pins_completed", "exchanges_completed", "free_hatches_completed",
+    "upgrades_completed", "barracks_completed", "buttons_harvested",
+    "screens_harvested", "shop_items_claimed", "milestones_claimed_count",
+    "visited_count",
 )
-_ACTION_LIST_KEYS = ("taps", "actions", "completed_actions")
+# Productive evidence: work product, not mere navigation taps.  A verified
+# no-op may have navigation taps but, without any of these, it is an honest
+# terminal that must not build a clean-run proof streak.
+_PRODUCTIVE_EVIDENCE_KEYS = tuple(
+    k for k in _ACTION_EVIDENCE_KEYS
+    if k not in ("tap_count", "action_count", "actions_taken"))
+_ACTION_LIST_KEYS = ("taps", "actions", "completed_actions",
+                     "outcome_evidence", "visited_tasks", "go_destinations",
+                     "characters", "roster", "milestones_claimed")
+# Every result key runtime_worker must copy into verdict metadata, so the
+# verdict (and later streak_for over stored metadata) sees all evidence.
+EVIDENCE_KEYS = _ACTION_EVIDENCE_KEYS + _ACTION_LIST_KEYS + (
+    "skipped", "already_done", "verified_noop", "already_claimed",
+    "login_gift_already_claimed", "alliance_tech_already_done", "reason",
+    "destination_proof", "capture_truncated", "ocr_truncated", "truncated",
+    "claim_scan_completed", "milestone_chests_scanned", "status",
+    "verified_skip",
+)
 
 
 def _as_count(value) -> int | None:
@@ -45,7 +75,8 @@ def _as_count(value) -> int | None:
 
 def _verified_noop(result: dict) -> bool:
     """Already-done with evidence: a legitimate pass with zero taps."""
-    if result.get("already_done") is True or result.get("verified_noop") is True:
+    if any(result.get(k) is True for k in
+           ("already_done", "verified_noop", "already_claimed")):
         return True
     if str(result.get("reason") or "") == "already_done_no_claimable":
         return True
@@ -55,14 +86,51 @@ def _verified_noop(result: dict) -> bool:
     return str(result.get("label") or "") == "verified_noop"
 
 
-def _action_evidence(result: dict) -> tuple[int | None, bool]:
-    """(best explicit action count or None if unknown, skipped flag)."""
+def _action_evidence(result: dict) -> tuple[int | None, bool, int | None]:
+    """(best explicit action count or None if unknown, skipped flag,
+    best productive-evidence count or None if unknown)."""
     counts = [c for c in (_as_count(result.get(k)) for k in _ACTION_EVIDENCE_KEYS)
               if c is not None]
-    counts += [len(result[k]) for k in _ACTION_LIST_KEYS
-               if isinstance(result.get(k), (list, tuple))]
-    skipped = bool(result.get("skipped"))
-    return (max(counts) if counts else None), skipped
+    for k in _ACTION_LIST_KEYS:
+        value = result.get(k)
+        if isinstance(value, (list, tuple, set)):
+            # A list of skipped/no-op entries is not action evidence.
+            counts.append(sum(
+                1 for item in value
+                if not (isinstance(item, dict) and str(
+                    item.get("status") or "").casefold() in {
+                        "skipped", "no_op", "unverified"})
+                and str(item).casefold() not in {
+                    "skipped", "no_op", "unverified"}))
+    productive = [c for c in (_as_count(result.get(k))
+                              for k in _PRODUCTIVE_EVIDENCE_KEYS)
+                  if c is not None]
+    for k in ("outcome_evidence", "characters", "roster",
+              "milestones_claimed"):
+        value = result.get(k)
+        if isinstance(value, (list, tuple, set)):
+            productive.append(len(value))
+    # Skipped / verified-skip takes precedence over any tap count.
+    skipped = bool(result.get("skipped") or result.get("verified_skip")
+                   or str(result.get("status") or "").casefold() in {
+                       "skipped", "verified_skip", "verified-skip",
+                       "zero_action"})
+    return ((max(counts) if counts else None), skipped,
+            (max(productive) if productive else None))
+
+
+def _counts_toward_proof(result: dict, label=None) -> bool:
+    """Fail-closed: only a success with explicit, non-zero action evidence
+    (not skipped, not truncated, not a verified no-op without productive
+    evidence) counts as a clean proof run.  Missing evidence never counts."""
+    if _capture_truncated(result, label):
+        return False
+    count, skipped, productive = _action_evidence(result)
+    if skipped or count is None or count == 0:
+        return False
+    if _verified_noop(result) and not (productive and productive > 0):
+        return False
+    return True
 
 
 def _capture_truncated(result: dict, label) -> bool:
@@ -137,19 +205,20 @@ def streak_for(routine_key: str) -> int:
         except Exception:
             meta = {}
         verdict = meta.get("verdict") if isinstance(meta.get("verdict"), dict) else {}
-        # Historical zero-action / truncated rows never seed or extend a
-        # streak, even if stored outcome=success with a pass verdict.
-        if verdict.get("label") in _NON_PROOF_LABELS:
+        # Historical zero-action / missing-evidence / truncated / verified
+        # no-op rows never seed or extend a streak, even if stored
+        # outcome=success with a pass verdict.  Evidence may live at the
+        # metadata top level and/or inside the stored verdict dict.
+        if verdict.get("label") in _NON_PROOF_LABELS \
+                or verdict.get("proof_credit") is False \
+                or verdict.get("counts_toward_proof") is False:
             break
-        if row["outcome"] == "success" and meta.get("verdict"):
-            count, skipped = _action_evidence(meta)
-            if (skipped or count == 0) and not _verified_noop(meta):
-                break
+        if row["outcome"] == "success" and verdict.get("verdict") == "pass" \
+                and _counts_toward_proof({**meta, **verdict},
+                                         verdict.get("label")):
             streak += 1
-        elif meta.get("verdict"):
-            break
         else:
-            break  # pre-verdict history never seeds a streak
+            break  # fail, no-op, missing evidence, or pre-verdict history
     return streak
 
 
@@ -166,19 +235,29 @@ def build_verdict(*, run_id, routine_key, instance_id, outcome,
     delta = (diamonds_after - diamonds_before
              if diamonds_before is not None and diamonds_after is not None else None)
     verdict = "pass" if outcome == "success" else "fail"
-    action_count, skipped = _action_evidence(result)
+    action_count, skipped, productive = _action_evidence(result)
+    verified_noop = _verified_noop(result) and not (
+        productive and productive > 0)
+    counts_toward_proof = False
     if verdict == "pass" and _capture_truncated(result, label):
         verdict, label = "fail", CAPTURE_TRUNCATED_LABEL
-    elif verdict == "pass" and (skipped or action_count == 0) \
-            and not _verified_noop(result):
-        # A skipped / zero-action run did no proven work; it must not
-        # build a clean-run streak.  Verified no-ops (already-done with
-        # evidence) and read-only work with evidence counts still pass.
+    elif verdict == "pass" and (skipped or action_count == 0
+                                 or verified_noop):
+        # Skipped / verified-skip / verified no-op / zero-action: honest
+        # terminal, but no work product -- fail zero_action_not_proven,
+        # never a clean-run proof streak (PR #282 reference).
         verdict, label = "fail", ZERO_ACTION_LABEL
+    elif verdict == "pass" and action_count is None:
+        # Fail-closed (Beard review PR #281): no action evidence at all
+        # is not proof of work, however clean the success looks.
+        verdict, label = "fail", MISSING_EVIDENCE_LABEL
+    elif verdict == "pass":
+        counts_toward_proof = True
     if verdict == "pass" and delta is not None and delta < 0:
         verdict, label = "fail", "diamond_delta_negative"
+        counts_toward_proof = False
     streak = streak_for(routine_key)
-    streak_after = streak + 1 if verdict == "pass" else 0
+    streak_after = streak + 1 if counts_toward_proof else 0
     shot = str(screenshot_path or result.get("screenshot") or "") or None
     return {
         "run_id": str(run_id or ""), "routine_key": str(routine_key),
@@ -190,8 +269,11 @@ def build_verdict(*, run_id, routine_key, instance_id, outcome,
         "diamonds_delta": delta, "screenshot": shot,
         "last_step": last_step, "streak_after": streak_after,
         "action_count": action_count, "skipped": skipped,
-        "verified_noop": _verified_noop(result),
-        "proven": streak_after >= PROVEN_STREAK,
+        "verified_noop": verified_noop,
+        "counts_toward_proof": counts_toward_proof,
+        "proof_credit": counts_toward_proof,
+        "evidence_missing": action_count is None,
+        "proven": counts_toward_proof and streak_after >= PROVEN_STREAK,
         "finished_at": datetime.now(timezone.utc).isoformat(),
         "delivery": {"state": "not_configured" if not os.environ.get(
             "MONKEYBOT_VERDICT_ENDPOINT") else "pending"},

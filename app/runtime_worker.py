@@ -511,6 +511,15 @@ def shield_timer_seconds(screen_text: str) -> int | None:
     return None
 
 
+def proof_evidence_metadata(result: dict) -> dict:
+    """Copy ALL proof-evidence keys from a routine result into verdict
+    metadata (Beard review PR #281): any key run_verdict reads that is
+    dropped here makes missing/zero-action/no-op runs look clean and
+    breaks historical streak checks over stored metadata."""
+    from .run_verdict import EVIDENCE_KEYS
+    return {key: result.get(key) for key in EVIDENCE_KEYS}
+
+
 def already_done_noop_result(routine_key: str, scene: str, options: dict) -> dict | None:
     """Verified no-op for claim-available-only routines with nothing to claim.
 
@@ -10084,7 +10093,9 @@ class DirectADBExecutor:
                 failure_class=failure_class,
                 failure_code=code if code != "unknown" else "routine_reported_failure",
                 error=error,
-                metadata={"executor": result.get("executor")},
+                metadata={"executor": result.get("executor"),
+                          "label": result.get("label"),
+                          **proof_evidence_metadata(result)},
             )
             self._auto_label_failure(
                 task, instance, error,
@@ -10102,20 +10113,10 @@ class DirectADBExecutor:
                     "diamond_spend": result.get("diamond_spend"),
                     "screenshot": result.get("screenshot"),
                     "label": result.get("label"),
-                    # Proof-integrity evidence for run_verdict: without
-                    # these, skipped/zero-action successes look clean.
-                    "skipped": result.get("skipped"),
-                    "already_done": result.get("already_done"),
-                    "verified_noop": result.get("verified_noop"),
-                    "reason": result.get("reason"),
-                    "action_count": result.get("action_count"),
-                    "gold_claims": result.get("gold_claims"),
-                    "characters_scanned": result.get("characters_scanned"),
-                    "capture_truncated": result.get("capture_truncated"),
-                    "ocr_truncated": result.get("ocr_truncated"),
-                    "destination_proof": result.get("destination_proof"),
-                    "taps": result.get("taps") if isinstance(
-                        result.get("taps"), list) else None,
+                    # Proof-integrity evidence for run_verdict: copy
+                    # every evidence key, or skipped/zero-action/
+                    # missing-evidence successes look clean.
+                    **proof_evidence_metadata(result),
                 }
             self._finish_telemetry_run(context, "success", metadata=metadata)
         _unregister_deadline()
