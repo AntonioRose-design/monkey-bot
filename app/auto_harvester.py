@@ -738,8 +738,9 @@ class AutoHarvester:
         return str(value).strip() if isinstance(value, str) else f"127.0.0.1:{int(value)}"
 
     def _device_is_running(self, adb_path: str, adb_serial: str | int) -> bool:
-        """Check adb devices -l and require this exact serial to be attached as a device."""
-        serial = self._serial(adb_serial)
+        """Check adb devices -l for this instance's canonical serial/aliases."""
+        from .adb_stability import canonical_serial_for, lookup_identity
+        serial = canonical_serial_for(adb_path, self._serial(adb_serial))
         try:
             result = run_hidden(
                 [adb_path, "devices", "-l"], capture_output=True, text=True,
@@ -749,15 +750,45 @@ class AutoHarvester:
             return False
         if result.returncode != 0:
             return False
+        identity = lookup_identity(adb_path, serial)
+        accepted = set(identity.aliases) if identity else {serial}
         for line in (result.stdout or "").splitlines():
             fields = line.strip().split()
-            if len(fields) >= 2 and fields[0] == serial:
-                return fields[1] == "device"
+            if len(fields) >= 2 and fields[0] in accepted:
+                if fields[1] == "device":
+                    return True
         return False
 
     def _capture_png(self, adb_path: str, adb_serial: str | int) -> bytes:
-        """Capture a raw PNG from the selected, already-resolved ADB serial."""
-        serial = self._serial(adb_serial)
+        """Capture a raw PNG from the instance's canonical ADB serial.
+
+        Reconnects with backoff on device-not-found/offline/server-version
+        mismatch instead of failing the routine on the first transient.
+        """
+        from .adb_stability import (
+            ADB_SERVER_VERSION_MISMATCH, RECONNECT_BACKOFF_SECONDS,
+            RETRYABLE_CODES, canonical_serial_for, classify_adb_error,
+        )
+        serial = canonical_serial_for(adb_path, self._serial(adb_serial))
+        server_restarted = False
+        for attempt in range(3):
+            try:
+                return self._capture_png_once(adb_path, serial)
+            except RuntimeError as exc:
+                code = classify_adb_error(str(exc))
+                if code not in RETRYABLE_CODES or attempt == 2:
+                    if code and not str(exc).startswith(f"[{code}]"):
+                        raise RuntimeError(f"[{code}] {exc}") from exc
+                    raise
+                from .adb_transport import reconnect_adb
+                restart = (
+                    code == ADB_SERVER_VERSION_MISMATCH and not server_restarted)
+                server_restarted = server_restarted or restart
+                reconnect_adb(adb_path, serial, code, restart_server=restart)
+                time.sleep(RECONNECT_BACKOFF_SECONDS[attempt])
+        raise RuntimeError("[adb_unreachable] ADB screen capture failed.")
+
+    def _capture_png_once(self, adb_path: str, serial: str) -> bytes:
         try:
             from .adb_transport import ADBSocketClient
             with self._adb_clients_lock:
@@ -1475,16 +1506,20 @@ class AutoHarvester:
 
     @staticmethod
     def _send_adb_input(adb_path: str, serial: str, *arguments: str) -> None:
-        command = [adb_path, "-s", serial, "shell", "input", *arguments]
+        # Central transport: canonical serial, identity guard before input,
+        # reconnect/retry on not-found/offline/version mismatch.
+        from .adb_transport import run_adb_command
         try:
-            result = run_hidden(
-                command, capture_output=True, text=True, encoding="utf-8",
-                errors="replace", timeout=8, check=False,
-            )
+            result = run_adb_command(
+                adb_path, serial, ["shell", "input", *arguments], timeout=8)
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise RuntimeError("ADB input command failed during menu exploration.") from exc
         if result.returncode != 0:
-            detail = (result.stderr or result.stdout or "").strip()[:240]
+            raw = result.stderr or result.stdout or b""
+            detail = (
+                raw.decode("utf-8", "replace") if isinstance(raw, bytes)
+                else str(raw)
+            ).strip()[:240]
             raise RuntimeError(detail or "ADB rejected a menu exploration input command.")
 
     @staticmethod

@@ -974,23 +974,27 @@ def _find_ocr_target(regions: list[dict[str, Any]], label: str) -> dict[str, Any
 
 
 def _adb_tap(adb_path: str, serial: str, x: int, y: int) -> None:
-    result = run_hidden(
-        [adb_path, "-s", serial, "shell", "input", "tap", str(int(x)), str(int(y))],
-        capture_output=True, text=True, encoding="utf-8", errors="replace",
-        timeout=5, check=False,
-    )
+    # Central transport: canonical serial + identity guard + reconnect.
+    from .adb_transport import run_adb_command
+    result = run_adb_command(
+        adb_path, serial,
+        ["shell", "input", "tap", str(int(x)), str(int(y))], timeout=5)
     if result.returncode != 0:
-        raise RuntimeError(str(result.stderr or "ADB tap failed")[:240])
+        detail = result.stderr
+        if isinstance(detail, bytes):
+            detail = detail.decode("utf-8", "replace")
+        raise RuntimeError(str(detail or "ADB tap failed")[:240])
 
 
 def _adb_back(adb_path: str, serial: str) -> None:
-    result = run_hidden(
-        [adb_path, "-s", serial, "shell", "input", "keyevent", "4"],
-        capture_output=True, text=True, encoding="utf-8", errors="replace",
-        timeout=5, check=False,
-    )
+    from .adb_transport import run_adb_command
+    result = run_adb_command(
+        adb_path, serial, ["shell", "input", "keyevent", "4"], timeout=5)
     if result.returncode != 0:
-        raise RuntimeError(str(result.stderr or "Android Back failed")[:240])
+        detail = result.stderr
+        if isinstance(detail, bytes):
+            detail = detail.decode("utf-8", "replace")
+        raise RuntimeError(str(detail or "Android Back failed")[:240])
 
 
 def _execute_edge(

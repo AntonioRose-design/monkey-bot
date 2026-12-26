@@ -560,8 +560,12 @@ class EmulatorScannerParserTests(unittest.TestCase):
                  patch("app.emulator_scanner.run_hidden") as hidden:
                 serial = resolve_ldplayer_adb_serial(str(console), 1, adb_path=str(adb), timeout=0)
             self.assertEqual(serial, "127.0.0.1:5557")
-            hidden.assert_called_once()
-            self.assertEqual(hidden.call_args.args[0], [str(adb), "connect", "127.0.0.1:5557"])
+            # Offline alias: stale connect state is dropped, then reconnected.
+            self.assertEqual(
+                [call.args[0] for call in hidden.call_args_list],
+                [[str(adb), "disconnect", "127.0.0.1:5557"],
+                 [str(adb), "connect", "127.0.0.1:5557"]],
+            )
 
     def test_ant_legion_launch_waits_for_boot_and_five_second_cooldown(self):
         with tempfile.TemporaryDirectory() as folder:

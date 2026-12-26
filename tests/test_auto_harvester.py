@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 from PIL import Image, ImageDraw
 
+from app.adb_stability import clear_registry, register_identity
 from app.auto_harvester import (
     AutoHarvester, SCREEN_DEDUP_HAMMING_DISTANCE, OCR_TRIGGER_HAMMING_DISTANCE, SCREEN_DEDUP_OCR_WINDOW_SECONDS,
     _Worker, _fingerprint, _hamming_distance, canonical_button_label,
@@ -35,6 +36,13 @@ def patterned_png(reverse=False):
 
 
 class AutoHarvesterTests(unittest.TestCase):
+    def setUp(self):
+        # Input identity guard: exploration taps need a resolved identity.
+        clear_registry()
+        register_identity("adb.exe", "emulator-5554", index=0)
+
+    def tearDown(self):
+        clear_registry()
     def test_harvester_imports_the_global_process_hook_after_future_annotations(self):
         source = (Path(__file__).resolve().parents[1] / "app" / "auto_harvester.py").read_text(encoding="utf-8")
         self.assertLess(source.index("from __future__ import annotations"), source.index("import app.process_utils"))
@@ -409,7 +417,7 @@ class AutoHarvesterTests(unittest.TestCase):
             ]
             completed = CompletedProcess(["adb"], 0, stdout="", stderr="")
             with patch("app.auto_harvester.random.randint", return_value=0), patch(
-                "app.auto_harvester.run_hidden", return_value=completed,
+                "app.adb_transport.run_adb_command", return_value=completed,
             ) as run, patch.object(
                 harvester, "_capture_png", return_value=png_bytes(),
             ), patch.object(
@@ -577,7 +585,7 @@ class AutoHarvesterTests(unittest.TestCase):
             ]
             completed = CompletedProcess(["adb"], 0, stdout="", stderr="")
             with patch(
-                "app.auto_harvester.run_hidden", return_value=completed,
+                "app.adb_transport.run_adb_command", return_value=completed,
             ) as run, patch.object(
                 harvester, "_capture_png", return_value=png_bytes(),
             ), patch.object(
@@ -592,12 +600,13 @@ class AutoHarvesterTests(unittest.TestCase):
             self.assertTrue(tapped)
             self.assertFalse(rejected)
             self.assertEqual(run.call_count, 1)
-            tap_command = run.call_args.args[0]
-            self.assertEqual(
-                tap_command[:6],
-                ["adb.exe", "-s", "127.0.0.1:5555", "shell", "input", "tap"],
-            )
-            tap_x, tap_y = int(tap_command[6]), int(tap_command[7])
+            self.assertEqual(run.call_args.args[0], "adb.exe")
+            # Alias is handed to the central transport, which rewrites it
+            # to the registered canonical serial (test_adb_stability).
+            self.assertEqual(run.call_args.args[1], "127.0.0.1:5555")
+            tap_command = run.call_args.args[2]
+            self.assertEqual(tap_command[:3], ["shell", "input", "tap"])
+            tap_x, tap_y = int(tap_command[3]), int(tap_command[4])
             go_region = regions[1]
             # A building exploration target must press its associated Go control,
             # not the OCR label naming the building. The chosen point stays in the
