@@ -540,11 +540,11 @@ class EmulatorScannerParserTests(unittest.TestCase):
     def test_expected_ldplayer_serials_use_index_formula_and_require_live_devices(self):
         self.assertEqual(
             ldplayer_expected_adb_serials(0),
-            ("emulator-5554", "127.0.0.1:5555"),
+            ("127.0.0.1:5555", "emulator-5554"),
         )
         self.assertEqual(
             ldplayer_expected_adb_serials(3),
-            ("emulator-5560", "127.0.0.1:5561"),
+            ("127.0.0.1:5561", "emulator-5560"),
         )
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

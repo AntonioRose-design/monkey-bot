@@ -208,6 +208,12 @@ def _enqueue_one_profile(db,profile,current,ts,fresh_after):
     Raises on corrupt profile data -- the caller isolates the failure
     with a savepoint so one poison profile cannot stall the fleet.
     """
+    # Switch Characters is orchestrator/manual only: the scheduler must
+    # never queue it inside a character's routine set, where it would
+    # change identity before the remaining selected routines finish.
+    # Rotation switches between characters after all routines succeed;
+    # Matrix Run Now creates its task directly, not through here.
+    if profile["routine_key"]=="switch_characters":return None
     last=parse(profile["last_run_at"])
     if last and current<last+timedelta(hours=int(profile["cooldown_hours"])):return None
     active=db.execute("SELECT id FROM automation_tasks WHERE nest_id=? AND routine_key=? AND status IN ('queued','claimed','running') LIMIT 1",
@@ -2820,7 +2826,12 @@ class DirectADBExecutor:
             return inspection
         context = self._resource_guardian_context.get(instance_id) or {}
         routine_key = str(context.get("routine_key") or "")
-        if not self._popup_enabled(instance_id):
+        if not self._popup_enabled(instance_id) and \
+                classify_popup(inspection) != "offer_monetization":
+            # Offer popups always get safe dismissal (visual top-right X
+            # only, never a purchase control): parking them when saved
+            # rules had auto-dismiss off blocked every routine
+            # (2026-12-25). Everything else parks when disabled.
             inspection["popup_interrupter"] = {
                 "parked": True, "disabled": True,
                 "popup_class": classify_popup(inspection),
@@ -9027,11 +9038,17 @@ class DirectADBExecutor:
 
     def _execute_scan_characters(self, instance_id: str, adb_path: str, adb_serial: str,
                                  stop_event: threading.Event | None = None) -> dict:
-        """Discover the Manage Characters roster, persist it, and return to the nest HUD."""
+        """Log the roster + active main account; never switch characters.
+
+        Discover the Manage Characters roster, persist it, and return to
+        the nest HUD.  No character card is tapped and no Switch dialog
+        is confirmed here: switching happens only between characters,
+        after all selected routines succeed on the current character.
+        """
         if stop_event is not None and stop_event.is_set():
             return {"success": False, "executor": "character_switcher",
                     "reason": "Stopped by operator.", "characters": []}
-        from .character_switcher import CharacterSwitcher, character_key
+        from .character_switcher import CharacterSwitcher, character_key, summarize_scan_roster
         discovered = CharacterSwitcher().scan_all(instance_id, adb_path, str(adb_serial))
         # The active nest HUD is a secondary Queen-level source when roster OCR
         # identifies a character card but misses its Queen Level line.
@@ -9052,6 +9069,9 @@ class DirectADBExecutor:
             return {"success": False, "executor": "character_switcher",
                     "reason": "Stopped by operator after roster discovery; results were not persisted.",
                     "characters": []}
+        # Fail closed before persisting: exactly one active main account
+        # with exact identities, or the previous roster stays untouched.
+        summary = summarize_scan_roster(discovered)
         scanned_at = datetime.now(timezone.utc).isoformat()
         saved = []
         with connect() as db:
@@ -9095,13 +9115,22 @@ class DirectADBExecutor:
                 })
             db.execute("UPDATE android_instances SET characters_scanned_at=?,updated_at=? WHERE id=?",
                        (scanned_at, scanned_at, instance_id))
+        roster_labels = "; ".join(
+            f"{name} ({state})" for state, name in summary["roster"])
         record_execution_log(
             instance_id, "Scan Characters", "SUCCESS",
-            f"Scanned and saved {len(saved)} character(s); CharacterSwitcher returned to nest HUD.",
+            "[scan_characters_main_account] Main emulator account is "
+            f"{summary['main_account'][1]} ({summary['main_account'][0]}); "
+            f"roster: {roster_labels}. Scan saved {len(saved)} "
+            "character(s) and returned to nest HUD without switching "
+            "characters or closing the emulator.",
         )
         return {
             "success": True, "executor": "character_switcher", "verified": True,
             "characters_scanned": len(saved), "characters": saved,
+            "main_account": summary["main_account"],
+            "roster": summary["roster"],
+            "switched": False, "emulator_closed": False,
             "scanned_at": scanned_at, "returned_to_nest": True, "diamond_spend": 0,
         }
 

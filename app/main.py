@@ -46,7 +46,7 @@ from .rotation_scheduler import rotation_scheduler
 from .self_healing_auto import AutoAdbHealer, auto_heal_enabled, auto_heal_interval
 from .self_healing_repair import read_self_heal_audit, repair_adb_target
 from .beta_auth import is_compromised_beta_access_key, resolve_beta_access_key, router as beta_auth_router, is_authorized_bearer, _is_local_guest_request
-from .character_switcher import CharacterSwitcher, character_key
+from .character_switcher import CharacterSwitcher, character_key, summarize_scan_roster
 from .commander_intent import router as commander_intent_router
 from .event_intelligence import router as event_intelligence_router
 from .fleet_command import router as fleet_command_router
@@ -109,6 +109,27 @@ _STARTUP_DISCOVERY_ATTEMPTED = False
 _FRAME_CAPTURE_TIMES: dict[str, float] = {}
 _FRAME_CAPTURE_LOCK = threading.Lock()
 harvester = AutoHarvester()
+# Stop is idempotent per instance: concurrent/duplicate Stop Bot and
+# Emulator Stop calls serialize on one re-entrant lock so the transition
+# (and its single log event) happens exactly once.
+_STOP_LOCKS: dict[str, threading.RLock] = {}
+_STOP_LOCKS_GUARD = threading.Lock()
+
+
+def _stop_lock(instance_id: str) -> threading.RLock:
+    key = str(instance_id)
+    with _STOP_LOCKS_GUARD:
+        lock = _STOP_LOCKS.get(key)
+        if lock is None:
+            lock = threading.RLock()
+            _STOP_LOCKS[key] = lock
+        return lock
+
+
+def _has_character_roster(db, instance_id: str) -> bool:
+    return bool(db.execute(
+        "SELECT 1 FROM instance_characters WHERE instance_id=? LIMIT 1",
+        (instance_id,)).fetchone())
 _DESKTOP_AUTH_FILE = Path(__file__).resolve().parents[1] / "data" / "desktop_auth.json"
 _RUNTIME_ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
 
@@ -2933,7 +2954,11 @@ def rescan_instance_characters(instance_id: str):
             str(instance["console_path"]), int(instance["emulator_index"]),
             adb_path=adb_path, known_serial=instance["endpoint"], timeout=20,
         )
+        # Scan only logs the roster + active main account; it never
+        # switches characters.  Exactly one active exact identity must
+        # be proven or the previous roster stays untouched.
         discovered = CharacterSwitcher().scan_all(instance_id, adb_path, adb_serial)
+        summary = summarize_scan_roster(discovered)
     except Exception as exc:
         logging.getLogger(__name__).exception("Manage Char. scan failed for %s", instance_id)
         raise HTTPException(409, f"Character discovery stopped safely: {str(exc)[:300]}") from exc
@@ -2971,10 +2996,22 @@ def rescan_instance_characters(instance_id: str):
                    (checked_at, checked_at, instance_id))
         rows = db.execute("""SELECT * FROM instance_characters
             WHERE instance_id=? ORDER BY sort_order,id""", (instance_id,)).fetchall()
+    record_execution_log(
+        instance_id, "Scan Characters", "SUCCESS",
+        "[scan_characters_main_account] Main emulator account is "
+        f"{summary['main_account'][1]} ({summary['main_account'][0]}); "
+        "roster: " + "; ".join(
+            f"{name} ({state})" for state, name in summary["roster"])
+        + ". Scan saved the roster without switching characters or "
+        "closing the emulator.")
     return {
         "instance_id": instance_id,
         "discovered": len(saved_ids),
         "characters": [_character_response(row) for row in rows],
+        "main_account": summary["main_account"],
+        "roster": summary["roster"],
+        "switched": False,
+        "emulator_closed": False,
         "reached_new_character_sentinel": True,
     }
 
@@ -3214,7 +3251,7 @@ def _character_rotation_response(instance_id: str, character_count: int,
             "message": (
                 "This LDPlayer slot is already participating in the ordered "
                 "character rotation." if already else
-                f"Ordered top-to-bottom character rotation started for "
+                f"Character rotation started (main account first; switch only after all selected routines succeed) for "
                 f"{character_count} selected character(s)."),
         }
     code = str(admission.get("failure_code")
@@ -3233,14 +3270,14 @@ def _character_rotation_response(instance_id: str, character_count: int,
         "failure_code": code,
         "bot_enabled": False,
         "message": (
-            f"Ordered character rotation QUEUED for {character_count} "
+            f"Character rotation QUEUED (main account first) for {character_count} "
             f"selected character(s) but NOT running yet. {detail}"),
     }
 
 
 @app.post('/api/instances/{instance_id}/start-bot')
 def start_instance_bot(instance_id: str):
-    """Start ordered character rotation when a saved roster exists; otherwise use the legacy profile."""
+    """Start character rotation (main account first) when a saved roster exists; otherwise use the legacy profile."""
     record_execution_log(instance_id, "Bot Control", "INFO", "Start Bot requested; validating profile, network guard, and due routines.")
     # Launch & Run must use the same ordered character-cycle engine as the
     # explicit rotation queue. Never let a saved roster fall through to the
@@ -3424,83 +3461,134 @@ def monkey_emulator_start_instance_bot(instance_id: str):
 
 @app.post('/api/instances/{instance_id}/stop-bot')
 def stop_instance_bot(instance_id: str):
-    """Cancel pending work and stop the local runtime or its active rotation queue."""
-    rotation_queue_stopped = False
-    rotation_state = rotation_scheduler.status()
-    selected_ids = {
-        str(item.get("instance_id"))
-        for item in rotation_state.get("slots", [])
-        if item.get("instance_id")
-    }
-    if rotation_state.get("active") and instance_id in selected_ids:
-        # Rotation uses a shared scheduler thread. Stop that queue before
-        # cancelling tasks, so it cannot advance to another character or
-        # relaunch this slot after an operator requests Stop.
-        rotation_scheduler.stop()
-        rotation_queue_stopped = True
-        with connect() as db:
-            state = db.execute("""SELECT status,emulator_state FROM android_instances
-                WHERE id=?""", (instance_id,)).fetchone()
-        if state and str(state["emulator_state"] or "").lower() != "stopped":
-            raise HTTPException(409, "Character rotation is still stopping safely. No emulator close command was issued; retry Stop after the active action finishes.")
-    from .runtime_worker import stop_direct_runtime
+    """Stop routines only for one slot. Never closes the emulator.
+
+    Idempotent: duplicate/concurrent calls after the first transition are
+    a verified no-op -- no second log event, no emulator stop, no
+    rotation reboot. A rotation-managed slot is paused in place (its
+    character cycle stops at the next verified boundary, emulator left
+    running); other rotation slots keep running.
+    """
+    with _stop_lock(instance_id):
+        return _stop_instance_bot_locked(instance_id)
+
+
+def _stop_instance_bot_locked(instance_id: str):
+    with connect() as db:
+        row = db.execute(
+            "SELECT id,name,bot_enabled,emulator_state FROM android_instances WHERE id=?",
+            (instance_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, 'Android emulator instance not found')
+        counts = db.execute(
+            """SELECT
+                 SUM(CASE WHEN status='queued' THEN 1 ELSE 0 END) AS queued,
+                 SUM(CASE WHEN status IN ('claimed','running') THEN 1 ELSE 0 END) AS active
+               FROM automation_tasks WHERE instance_id=?""",
+            (instance_id,)).fetchone()
+    queued = int(counts["queued"] or 0)
+    active = int(counts["active"] or 0)
+    from .runtime_worker import direct_runtime_manager, stop_direct_runtime
+    runtime_active = instance_id in direct_runtime_manager.active_instances()
+    rotation_managed = rotation_scheduler.manages_instance(instance_id)
+    rotation_needs_pause = rotation_managed and not rotation_scheduler.slot_paused(instance_id)
+    if not row["bot_enabled"] and not queued and not active \
+            and not runtime_active and not rotation_needs_pause:
+        return {'instance_id': instance_id, 'cancelled_queued': 0,
+                'revoked_active_leases': 0, 'rotation_queue_stopped': False,
+                'rotation_slot_paused': bool(rotation_managed),
+                'status': 'stopped', 'bot_enabled': False,
+                'already_stopped': True, 'emulator_closed': False,
+                'message': 'Bot already stopped; routines are off and the emulator was left running.'}
+    rotation_slot_paused = False
+    if rotation_needs_pause:
+        # Pause only this slot in place. Stopping the shared queue (the
+        # old path) closed legacy slots and, for character slots, then
+        # demanded a stopped emulator that must never be closed.
+        rotation_scheduler.pause_instance(instance_id, log_event=False)
+        rotation_slot_paused = True
     if not stop_direct_runtime(instance_id, timeout=25.0):
-        raise HTTPException(409, "The direct ADB worker did not finish its current action; the emulator was not closed.")
+        raise HTTPException(409, "The direct ADB worker did not finish its current action; routines are stopping and the emulator was not closed.")
     ts = now()
     with connect() as db:
-        exists = db.execute("SELECT id FROM android_instances WHERE id=?", (instance_id,)).fetchone()
-        if not exists:
-            raise HTTPException(404, 'Android emulator instance not found')
         db.execute("UPDATE android_instances SET bot_enabled=0,updated_at=? WHERE id=?", (ts, instance_id))
         pending = db.execute("""UPDATE automation_tasks SET status='cancelled',updated_at=?,
             last_error='Stopped by operator from Monkey Bot console.'
             WHERE instance_id=? AND status='queued'""", (ts, instance_id)).rowcount
-        active = db.execute("""UPDATE automation_tasks SET status='blocked',updated_at=?,
+        revoked = db.execute("""UPDATE automation_tasks SET status='blocked',updated_at=?,
             claimed_by=NULL,claimed_at=NULL,lease_expires_at=NULL,
             last_error='Operator stop requested; task lease revoked.'
             WHERE instance_id=? AND status IN ('claimed','running')""", (ts, instance_id)).rowcount
     record_execution_log(instance_id, "Bot Control", "WARN",
-        f"Stop Bot disabled this slot; cancelled {pending} queued task(s), revoked {active} active lease(s), "
-        + ("and stopped the shared rotation queue." if rotation_queue_stopped else "and stopped its local runtime."))
+        f"Stop Bot stopped routines only; cancelled {pending} queued task(s), revoked {revoked} active lease(s)"
+        + (", paused this rotation slot in place" if rotation_slot_paused else "")
+        + "; emulator left running, not closed.")
     return {'instance_id': instance_id, 'cancelled_queued': pending,
-            'revoked_active_leases': active, 'rotation_queue_stopped': rotation_queue_stopped,
+            'revoked_active_leases': revoked, 'rotation_queue_stopped': False,
+            'rotation_slot_paused': rotation_slot_paused,
             'status': 'stopped', 'bot_enabled': False,
-            'message': ('The shared rotation queue was stopped before pending work was cancelled.'
-                        if rotation_queue_stopped else
-                        'Queued work cancelled and active leases revoked. This does not terminate an external agent process.')}
+            'already_stopped': False, 'emulator_closed': False,
+            'message': 'Routines stopped for this slot. The emulator was left running.'}
 
 @app.post('/api/instances/{instance_id}/stop')
 def stop_emulator(instance_id: str):
-    """Stop the bot queue and close the exact owning LDPlayer VM."""
-    if not WINDOWS_ONLY:
-        raise HTTPException(501, 'Native LDPlayer stop is available only on Windows.')
+    """Close a plain LDPlayer farm slot. Character slots never close.
+
+    An instance with a character roster (e.g. the main account slot) is
+    routines-only here too: Stop stops the bot and leaves the emulator
+    running. Duplicate calls are a no-op with no repeat log event.
+    """
+    with _stop_lock(instance_id):
+        return _stop_emulator_locked(instance_id)
+
+
+def _stop_emulator_locked(instance_id: str):
     with connect() as db:
-        row = db.execute('''SELECT id,name,emulator_engine,emulator_index,console_path
-            FROM android_instances WHERE id=?''', (instance_id,)).fetchone()
+        row = db.execute("""SELECT id,name,emulator_engine,emulator_index,console_path,
+            emulator_state,bot_enabled FROM android_instances WHERE id=?""",
+            (instance_id,)).fetchone()
+        character_slot = bool(row) and _has_character_roster(db, instance_id)
     if not row:
         raise HTTPException(404, 'Android emulator instance not found')
+    if character_slot:
+        stop_result = stop_instance_bot(instance_id)
+        harvester.stop(instance_id)
+        return {
+            'instance_id': instance_id,
+            'instance_name': row['name'],
+            'status': 'online' if str(row['emulator_state'] or '').lower() == 'running' else row['emulator_state'],
+            'emulator_state': row['emulator_state'],
+            'bot_enabled': False,
+            'rotation_queue_stopped': False,
+            'already_stopped': bool(stop_result.get('already_stopped')),
+            'emulator_closed': False,
+            'never_close_character_slot': True,
+            'message': 'Character slot: routines stopped and the emulator was left running. Character slots are never closed by Stop.',
+        }
+    if not WINDOWS_ONLY:
+        raise HTTPException(501, 'Native LDPlayer stop is available only on Windows.')
     if row['emulator_engine'] != 'LDPlayer' or row['emulator_index'] is None or not row['console_path']:
         raise HTTPException(409, 'This instance is not a discovered LDPlayer VM.')
     console = Path(row['console_path'])
     if not console.is_file():
         raise HTTPException(409, 'The owning LDPlayer console executable is missing.')
-    stop_result = stop_instance_bot(instance_id)
-    harvester.stop(instance_id)
-    with connect() as db:
-        current_state = db.execute("""SELECT status,emulator_state FROM android_instances
-            WHERE id=?""", (instance_id,)).fetchone()
-    if current_state and str(current_state["emulator_state"] or "").lower() == "stopped":
-        record_execution_log(instance_id, 'Emulator Stop', 'SUCCESS',
-            f"Stopped {row['name']} as part of the active rotation shutdown.")
+    if str(row['emulator_state'] or '').lower() == 'stopped':
+        # Already closed: idempotent no-op, no repeat "Stopped ..." log.
+        stop_instance_bot(instance_id)
+        harvester.stop(instance_id)
         return {
             'instance_id': instance_id,
             'instance_name': row['name'],
             'status': 'offline',
             'emulator_state': 'stopped',
             'bot_enabled': False,
-            'rotation_queue_stopped': bool(stop_result.get('rotation_queue_stopped')),
-            'message': 'The active rotation was stopped and LDPlayer was already closed cleanly.',
+            'rotation_queue_stopped': False,
+            'already_stopped': True,
+            'emulator_closed': False,
+            'message': 'Emulator already stopped; nothing was closed again.',
         }
+    stop_result = stop_instance_bot(instance_id)
+    harvester.stop(instance_id)
     try:
         result = run_hidden(
             [str(console), 'quit', '--index', str(int(row['emulator_index']))],
@@ -3527,6 +3615,9 @@ def stop_emulator(instance_id: str):
         'status': 'offline',
         'emulator_state': 'stopped',
         'bot_enabled': False,
+        'rotation_queue_stopped': bool(stop_result.get('rotation_queue_stopped')),
+        'already_stopped': False,
+        'emulator_closed': True,
         'message': 'The automation queue is stopped and the native LDPlayer instance was asked to close.',
     }
 
@@ -3674,6 +3765,11 @@ def get_explore_status(instance_id: str):
 @app.post('/api/harvester/{instance_id}/stop')
 def stop_harvester(instance_id: str):
     return harvester.stop(instance_id)
+
+
+@app.post('/api/harvester/{instance_id}/stop-explore')
+def stop_harvester_exploration(instance_id: str):
+    return harvester.stop_exploration(instance_id)
 
 
 @app.get('/api/harvester/gallery')
