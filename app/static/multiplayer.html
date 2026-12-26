@@ -195,7 +195,7 @@ details.sources-panel summary::-webkit-details-marker{display:none}
   <a href="https://accountmaster.pages.dev/"><i class="orbit-dot"></i>3 · AccountMaster</a>
   <a href="https://accountmaster.pages.dev/ant-meta/index.html"><i class="orbit-dot"></i>4 · Ant META</a>
  </div>
- <div class="universe-status-pills"><span>51 runnable routines · 50 Matrix profiles + Deep Tally</span><span>Eco Mode · 15 FPS</span></div>
+ <div class="universe-status-pills"><span>50 runnable routines · 49 Matrix profiles + Deep Tally</span><span>Eco Mode · 15 FPS</span></div>
 </nav>
 <nav class="runtime-control-strip" aria-label="Nest services">
  <span class="runtime-kicker">Nest services</span>
@@ -269,7 +269,7 @@ details.sources-panel summary::-webkit-details-marker{display:none}
  </section>
  <section class="panel">
   <div class="panel-head"><div><h3>Your instances &amp; discovered nests</h3><p>Every card starts or opens its window · search, filter, groups and batch below</p></div></div>
-  <div class="toolbar"><input id="search" placeholder="Search your nests"><select id="group"><option value="All Groups">All Groups</option></select><select id="sort"><option value="name">Sort: Name</option><option value="status">Sort: Status</option><option value="group">Sort: Group</option></select><button id="extract">Extract Local Ant Legion</button><button id="universe">Open Ant Legion Universe</button></div>
+  <div class="toolbar"><input id="search" placeholder="Search your nests"><select id="group"><option value="All Groups">All Groups</option></select><select id="sort"><option value="name">Sort: Name</option><option value="status">Sort: Status</option><option value="group">Sort: Group</option></select><button id="universe">Open Ant Legion Universe</button></div>
   <div class="filter-chips" role="group" aria-label="Filter by state"><button type="button" data-state-filter="all" class="on">All <b id="chipAll">—</b></button><button type="button" data-state-filter="running">● Running <b id="chipRunning">—</b></button><button type="button" data-state-filter="stopped">Stopped <b id="chipStopped">—</b></button><button type="button" data-state-filter="ingame">In game <b id="chipInGame">—</b></button></div>
   <div class="fleet-controls">
    <button class="cyan" id="openAccountSelect" type="button">☑ Select Accounts</button>
@@ -282,7 +282,7 @@ details.sources-panel summary::-webkit-details-marker{display:none}
   <div class="fleet-controls"><button id="newGroup" type="button">+ Add Instance Group</button></div>
   <div class="fleet-controls">
    <button id="arrange">Auto-Arrange Windows</button>
-   <button id="syncApk" class="cyan">Update Ant Legion From Another Emulator</button>
+   <button id="syncApk" class="cyan">Check Official Ant Legion Update</button>
    <button id="routineAudit" class="cyan">Check My Routines</button>
    <button id="copyRepairBundle">Copy Help Report</button>
    <label class="auto-manage"><input id="autoManage" type="checkbox"> Auto-Manage Nests</label>
@@ -305,7 +305,7 @@ details.sources-panel summary::-webkit-details-marker{display:none}
  'use strict';
  const $=id=>document.getElementById(id);
  let token='',instances=[],hostInstances=[],groups=['Mains','New Farms','Events'],busy=false,refreshing=false,booting=false;let autoManageTimer=null;const selectedFleet=new Set();
- let lastRepairBundle=null,stateFilter='all';
+ let lastRepairBundle=null,stateFilter='all',lastSetupProgress=0;
  const selectedAccounts=new Set();let accountStarting=false;
  let activeSetupJob='';
  const base=window.location.origin;
@@ -320,7 +320,7 @@ details.sources-panel summary::-webkit-details-marker{display:none}
   return {number:0,label:snapshot.message||'Getting setup ready…'};
  }
  function renderSetupSnapshot(snapshot){
-  const modal=$('setupLive'),stage=setupStage(snapshot),progress=Math.max(0,Math.min(100,Number(snapshot.progress)||0));
+  const modal=$('setupLive'),stage=setupStage(snapshot);let progress=Math.max(0,Math.min(100,Number(snapshot.progress)||0));if(snapshot.state==='failed'){progress=progress>=100?lastSetupProgress:progress}else if(snapshot.state!=='completed'){lastSetupProgress=Math.min(99,progress)}
   modal.dataset.state=snapshot.state||'running';$('setupLivePercent').textContent=progress+'%';$('setupLiveBar').style.width=progress+'%';$('setupLiveStage').textContent=stage.label;
   document.querySelectorAll('.setup-step').forEach(node=>node.classList.toggle('is-active',Number(node.dataset.step)===stage.number));
   const logs=Array.isArray(snapshot.logs)?snapshot.logs:[];$('setupLiveConsole').textContent=logs.length?logs.map(line=>'['+(line.stage||'setup')+' · '+(Number(line.progress)||0)+'%] '+line.message).join('\n'):snapshot.message||'Setup details will appear here…';
@@ -805,7 +805,7 @@ details.sources-panel summary::-webkit-details-marker{display:none}
   if(busy){say('Another action is still running — '+label+' will start as soon as it finishes.');return false}
   busy=true;say(label+'…');
   try{const outcome=await fn();await refresh();say(typeof outcome==='string'&&outcome?outcome:label+' completed.')}
-  catch(error){say(error.message+(error.nextStep?' Next step: '+error.nextStep:''),true);if($('setupLive')?.classList.contains('is-open'))renderSetupSnapshot({state:'failed',stage:'error',progress:100,error:error.message,message:error.message,logs:[]})}
+  catch(error){say(error.message+(error.nextStep?' Next step: '+error.nextStep:''),true);if($('setupLive')?.classList.contains('is-open'))renderSetupSnapshot({state:'failed',stage:'error',progress:lastSetupProgress,error:error.message,message:error.message,logs:[]})}
   finally{busy=false}
   return true;
  }
@@ -892,13 +892,7 @@ $('refresh').addEventListener('click',()=>{if(token)action('Refreshing fleet',re
    await request('api/monkey-emulator/sync-game-update',{auto_update_enabled:enabled,apply:false,vision_check:false});
    if(enabled){
     const result=await discoverHost();
-    let packageMessage='No local Ant Legion APK source was available.';
-    try{
-     const extracted=await request('api/monkey-emulator/extract-local-apk',{install:true});
-     packageMessage=extracted.message||'Local Ant Legion split APK extracted and installed.';
-    }catch(error){
-     say('Local APK discovery skipped · '+error.message+' · trusted update scan will continue.',true);
-    }
+    const packageMessage='Ant Legion installs only from the official Google Play Store inside MonkeyEmu (manual sign-in).';
     const sync=await request('api/monkey-emulator/sync-game-update',{
      auto_update_enabled:true,apply:false,vision_check:false
     });
@@ -909,10 +903,9 @@ $('refresh').addEventListener('click',()=>{if(token)action('Refreshing fleet',re
    }
   });
  });
- $('syncApk').addEventListener('click',()=>action('Update Ant Legion From Another Emulator',async()=>{
-  const extracted=await request('api/monkey-emulator/extract-local-apk',{install:true});
-  const update=await request('api/monkey-emulator/sync-game-update',{apply:true,vision_check:false});
-  say((extracted.message||'Local Ant Legion package extracted.')+' '+(update.message||update.update_status||'Update sync checked.'));
+ $('syncApk').addEventListener('click',()=>action('Check Official Ant Legion Update',async()=>{
+  const update=await request('api/monkey-emulator/sync-game-update',{apply:false,vision_check:false});
+  say('Official Google Play Store only (manual sign-in inside MonkeyEmu). '+(update.message||update.update_status||'Update check complete.'));
  }));
  $('routineAudit').addEventListener('click',async()=>{
   const target=selectedManaged()[0]||instances.find(item=>item.running);
@@ -995,16 +988,15 @@ const showQuickActions=()=>{$('quickActionsModal').classList.add('is-open');$('q
  }
  document.addEventListener('click',event=>{if(event.target.closest('[data-create-instance]'))createInstanceFlow()});
  $('newGroup').addEventListener('click',async()=>{const name=await showGlassDialog({title:'Create instance group',message:'Give this group a clear name for organizing your nests.',input:true,placeholder:'Group name',confirmLabel:'Create group'});if(name)action('Creating group',()=>request('api/monkey-emulator/groups',{name:name.trim()}))});
- $('extract').addEventListener('click',()=>action('Extracting Ant Legion from local ADB',()=>request('api/monkey-emulator/extract-local-apk',{install:true})));
  $('setupLiveClose').addEventListener('click',hideSetupLive);$('setupLiveDone').addEventListener('click',hideSetupLive);
  $('autoSetup').addEventListener('click',async()=>{
   showSetupLive();
   renderSetupSnapshot({state:'queued',stage:'queued',progress:0,message:busy?'Waiting for the current action to finish, then Auto-Setup starts automatically…':'Getting Auto-Setup ready on this PC…',logs:[]});
   const waitDeadline=Date.now()+180000;
   while(busy&&Date.now()<waitDeadline)await new Promise(resolve=>window.setTimeout(resolve,500));
-  if(busy){renderSetupSnapshot({state:'failed',stage:'error',progress:100,error:'Another action is still running after 3 minutes, so Auto-Setup did not start. Wait for it to finish, then click 1-Click Auto-Setup again.',message:'Auto-Setup did not start.',logs:[]});return}
+  if(busy){renderSetupSnapshot({state:'failed',stage:'error',progress:lastSetupProgress,error:'Another action is still running after 3 minutes, so Auto-Setup did not start. Wait for it to finish, then click 1-Click Auto-Setup again.',message:'Auto-Setup did not start.',logs:[]});return}
   if(!token){renderSetupSnapshot({state:'queued',stage:'queued',progress:0,message:'Connecting to MonkeyBot on this PC first…',logs:[]});await boot()}
-  if(!token){renderSetupSnapshot({state:'failed',stage:'error',progress:100,error:'Not connected to MonkeyBot on this PC, so Auto-Setup cannot start. Open MonkeyBot Desktop, wait until it is ready, then tap 1-Click Auto-Setup again.',message:'Auto-Setup did not start.',logs:[]});return}
+  if(!token){renderSetupSnapshot({state:'failed',stage:'error',progress:lastSetupProgress,error:'Not connected to MonkeyBot on this PC, so Auto-Setup cannot start. Open MonkeyBot Desktop, wait until it is ready, then tap 1-Click Auto-Setup again.',message:'Auto-Setup did not start.',logs:[]});return}
   action('Running automatic host and Android setup',async()=>{
   const finalize=$('autoSetup').dataset.finalize==='true'||sessionStorage.getItem('monkeyAutoSetupFinalize')==='true';
   $('setupLiveConsole').textContent='[queue · 0%] Getting Auto-Setup ready on this PC…';
@@ -1098,13 +1090,7 @@ const showQuickActions=()=>{$('quickActionsModal').classList.add('is-open');$('q
     say('Found '+result.discovered+' emulator(s) on this PC · '+result.running+' running.');
    }).catch(error=>say('Could not finish finding emulators on this PC. Your nest list above is still live — tap Find Emulators on This PC to try again.',true));
    if($('autoManage').checked){
-    let sourceMessage='No local Ant Legion APK source was available; checking the configured trusted update source.';
-    try{
-     const extracted=await request('api/monkey-emulator/extract-local-apk',{install:true});
-     sourceMessage=extracted.message||'Local Ant Legion split APK extracted and installed into eligible managed guests.';
-    }catch(error){
-     say('Local APK auto-sync skipped · '+error.message+' · continuing with trusted version check.',true);
-    }
+    const sourceMessage='Ant Legion installs only from the official Google Play Store inside MonkeyEmu (manual sign-in); checking the configured trusted update source.';
     try{
      const sync=await request('api/monkey-emulator/sync-game-update',{
       auto_update_enabled:true,apply:false,vision_check:false

@@ -323,7 +323,7 @@ guide webador · apkbog 7.1.113 patch notes · Google Play listing.
 Low-trust SEO guides mixing other games' terms excluded unless corroborated.
 
 ## MonkeyBot encoded mechanics vs gaps (repo audit 2026-12-21)
-Encoded: 50 catalog routines + Deep Tally on-demand; 36 upgrade targets /
+Encoded: 49 catalog routines + Deep Tally on-demand (50 runnable; duplicate Daily Quest card consolidated 2026-12-25); 36 upgrade targets /
 37 building catalog (Mantis Cave catalog-only); T1–T14 per-barracks;
 OCR-label/state-first fail-closed free/owned-only guards; shield durations
 8h Charged/2h/8h/10h/24h/3d priority (inventory-only, timer-verified);

@@ -189,7 +189,7 @@ class SchedulerIsolationTests(unittest.TestCase):
             logs = db.execute(
                 "SELECT message FROM execution_logs").fetchall()
         self.assertEqual([(r["routine_key"], r["status"]) for r in rows],
-                         [("daily_quests", "queued")])
+                         [("daily_quest", "queued")])
         self.assertTrue(any("scheduler_item_isolated" in r["message"]
                             for r in logs))
 

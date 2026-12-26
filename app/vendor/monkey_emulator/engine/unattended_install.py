@@ -320,7 +320,12 @@ def build_installer_command(qemu, iso, disk, kernel, initrd, serial_log, qmp_por
         "-m", "1536", "-smp", "2", "-kernel", str(kernel), "-initrd", str(initrd),
         "-append", "root=/dev/ram0 androidboot.selinux=permissive quiet INSTALL=1 AUTO_INSTALL=0 DEBUG= console=ttyS0,115200n8",
         "-device", "ich9-ahci,id=installer_ahci",
-        "-drive", f"file={disk},format=qcow2,if=none,id=managed_disk,cache=none",
+        # cache=writeback, never cache=none: on Windows cache=none maps to
+        # FILE_FLAG_NO_BUFFERING, whose alignment rules make QEMU misread a
+        # freshly created (~197120-byte, non-4K-aligned) QCOW2 header and die
+        # with "Image is not in qcow2 format" (live 2026-12-26, TCG fallback).
+        # Every other MonkeyEmu launch path already uses the default cache.
+        "-drive", f"file={disk},format=qcow2,if=none,id=managed_disk,cache=writeback",
         "-device", "ide-hd,drive=managed_disk,bus=installer_ahci.0,bootindex=1",
         "-drive", f"file={iso},format=raw,media=cdrom,readonly=on,if=none,id=installer_media",
         "-device", "ide-cd,drive=installer_media,bus=installer_ahci.1",
@@ -333,6 +338,23 @@ def build_installer_command(qemu, iso, disk, kernel, initrd, serial_log, qmp_por
         "-nic", "none", "-display", "none", "-serial", "stdio",
         "-monitor", "none", "-qmp", f"tcp:127.0.0.1:{qmp_port},server=on,wait=off",
     ]
+
+
+def verify_fresh_disk(qemu_img, disk):
+    """Prove a just-created QCOW2 is readable before QEMU ever opens it.
+
+    Header magic/virtual-size (pure Python) plus `qemu-img check` from the
+    same toolchain that created it. Returns (ok, detail)."""
+    if qcow2_virtual_size(disk) < INSTALL_BYTES:
+        return False, "fresh QCOW2 header missing or virtual size below 8 GiB"
+    try:
+        checked = run_hidden([qemu_img, "check", str(disk)],
+                             capture_output=True, text=True, timeout=120, check=False)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return False, f"qemu-img check could not run: {exc}"
+    if checked.returncode:
+        return False, (checked.stderr or checked.stdout or "qemu-img check failed").strip()[-500:]
+    return True, ""
 
 
 def _qmp_port():
@@ -469,11 +491,21 @@ def _install_android_x86_once(*, qemu, qemu_img, base_dir, iso, progress=None, t
     report("extract_kernel", 12, "Extracting boot kernel and initrd.img from the verified Android-x86 ISO.")
     kernel, initrd = extract_boot_files(iso, base_dir / "android-x86-9.0-r2-boot")
     report("format_disk", 28, "Formatting a new 8 GiB managed QCOW2 virtual disk.")
-    created = run_hidden([qemu_img, "create", "-f", "qcow2", str(disk), f"{INSTALL_BYTES // 1024**3}G"],
-                         capture_output=True, text=True, timeout=120, check=False)
-    if created.returncode:
+    for attempt in (1, 2):
+        created = run_hidden([qemu_img, "create", "-f", "qcow2", str(disk), f"{INSTALL_BYTES // 1024**3}G"],
+                             capture_output=True, text=True, timeout=120, check=False)
+        if created.returncode:
+            disk.unlink(missing_ok=True)
+            raise RuntimeError((created.stderr or created.stdout or "Could not create the managed QCOW2.")[-900:])
+        ok, detail = verify_fresh_disk(qemu_img, disk)
+        if ok:
+            break
+        # A header QEMU/qem-img cannot read back (partial flush, AV/lock race
+        # on Windows) must never reach the installer launch: recreate once.
         disk.unlink(missing_ok=True)
-        raise RuntimeError((created.stderr or created.stdout or "Could not create the managed QCOW2.")[-900:])
+        if attempt == 2:
+            raise RuntimeError("[qcow2_create_unverified] Freshly created managed "
+                               f"QCOW2 failed verification twice: {detail}")
     Path(str(disk) + PENDING).write_text(json.dumps({
         "schema": 1, "disk": DISK_NAME, "iso_sha256": iso_digest,
         "created_at": int(time.time()),
@@ -591,22 +623,45 @@ def _install_android_x86_once(*, qemu, qemu_img, base_dir, iso, progress=None, t
 
 
 def install_android_x86(*, qemu, qemu_img, base_dir, iso, progress=None, timeout=1800):
-    """Install with one TCG retry when QEMU dies before writing anything."""
-    try:
-        return _install_android_x86_once(
-            qemu=qemu, qemu_img=qemu_img, base_dir=base_dir, iso=iso,
-            progress=progress, timeout=timeout)
-    except InstallerEarlyExit as exc:
-        if exc.accelerator == "tcg":
+    """Install with bounded retries for pre-write QEMU deaths only.
+
+    - WHPX/KVM early death -> one TCG retry (existing behaviour).
+    - "Image is not in qcow2 format" early death (any accelerator, incl.
+      TCG after WHPX fallback, live 2026-12-26) -> quarantine the still-
+      empty pending disk (never delete) and retry once on a fresh disk.
+      A disk with real install bytes is never quarantined by this path.
+    """
+    override, disk_retried, accel_retried = None, False, False
+    while True:
+        try:
+            result = _install_android_x86_once(
+                qemu=qemu, qemu_img=qemu_img, base_dir=base_dir, iso=iso,
+                progress=progress, timeout=timeout, accelerator_override=override)
+            if accel_retried or disk_retried:
+                result["accelerator_fallback"] = True
+            return result
+        except InstallerEarlyExit as exc:
+            qcow2_format = "not in qcow2 format" in (
+                (exc.stderr_tail or "") + str(exc)).lower()
+            if qcow2_format and not disk_retried:
+                disk = Path(base_dir) / DISK_NAME
+                if disk.is_file() and not pending_disk_is_resumable(disk):
+                    quarantine_incomplete_disk(disk)
+                disk_retried = True
+                if exc.accelerator != "tcg":
+                    override, accel_retried = "tcg", True
+                if callable(progress):
+                    progress("qcow2_recreate", 40,
+                             "QEMU could not read the freshly created disk "
+                             "image; it was moved aside (not deleted) and "
+                             "setup retries once on a fresh verified disk.")
+                continue
+            if exc.accelerator != "tcg" and not accel_retried:
+                accel_retried, override = True, "tcg"
+                if callable(progress):
+                    progress("accelerator_fallback", 40,
+                             f"QEMU died immediately on {exc.accelerator.upper()} "
+                             f"({exc.stderr_tail or 'no stderr'}); retrying the "
+                             "installer once on TCG software emulation.")
+                continue
             raise
-        if callable(progress):
-            progress("accelerator_fallback", 40,
-                     f"QEMU died immediately on {exc.accelerator.upper()} "
-                     f"({exc.stderr_tail or 'no stderr'}); retrying the "
-                     "installer once on TCG software emulation.")
-        result = _install_android_x86_once(
-            qemu=qemu, qemu_img=qemu_img, base_dir=base_dir, iso=iso,
-            progress=progress, timeout=timeout, accelerator_override="tcg")
-        result["accelerator_fallback"] = True
-        result["accelerator_fallback_reason"] = str(exc)
-        return result

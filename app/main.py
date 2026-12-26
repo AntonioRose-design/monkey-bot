@@ -26,7 +26,7 @@ from pydantic import BaseModel, Field
 from sqlite3 import IntegrityError
 from .database import connect, database_path, initialize_database
 from .maintenance import reconcile_stale_instances
-from .automation import router as automation_router, CATALOG, routine_order_for_profile
+from .automation import router as automation_router, CATALOG, canonical_routine_key, routine_order_for_profile
 from .emulator_scanner import (
     WINDOWS_ONLY, LINUX_HOST, scan_host_emulators, scan_host_emulators_with_status, connect_adb_device,
     launch_emulator_instance, launch_ant_legion_for_emulator,
@@ -405,18 +405,21 @@ def _run_auto_setup_job(job_id: str, finalize: bool, api_token: str) -> None:
         _set_auto_setup_job(
             job_id, state="completed" if completed else "needs_action",
             stage=stage_name,
-            progress=100, message=message[:400], next_step=next_step[:400],
+            progress=100 if completed else min(99, int(_AUTO_SETUP_JOBS.get(job_id, {}).get("progress") or 0)),
+            message=message[:400], next_step=next_step[:400],
             result=result,
         )
     except (ValueError, FileNotFoundError, TimeoutError, RuntimeError) as exc:
         _set_auto_setup_job(
-            job_id, state="failed", stage="error", progress=100,
+            job_id, state="failed", stage="error",
+            progress=min(99, int(_AUTO_SETUP_JOBS.get(job_id, {}).get("progress") or 0)),
             message=str(exc)[:700], error=str(exc)[:700], error_type=type(exc).__name__,
         )
     except Exception as exc:
         logging.exception("Unexpected Monkey Emulator Auto-Setup failure")
         _set_auto_setup_job(
-            job_id, state="failed", stage="error", progress=100,
+            job_id, state="failed", stage="error",
+            progress=min(99, int(_AUTO_SETUP_JOBS.get(job_id, {}).get("progress") or 0)),
             message="Unexpected setup failure. See the local MonkeyBot logs for details.",
             error=f"{type(exc).__name__}: {str(exc)[:500]}",
             error_type=type(exc).__name__,
@@ -456,6 +459,7 @@ class RoutineRecordingTap(BaseModel):
 @app.get("/api/routines/{routine_id}/recording")
 def get_routine_recording(routine_id: str):
     from .visual_routine_recorder import get_recording
+    routine_id = canonical_routine_key(routine_id)
     if routine_id not in CATALOG:
         raise HTTPException(404, "Unknown routine slot.")
     return {"routine_id": routine_id, "recording": get_recording(routine_id)}
@@ -464,6 +468,7 @@ def get_routine_recording(routine_id: str):
 @app.post("/api/routines/{routine_id}/recording")
 def record_routine_tap(routine_id: str, payload: RoutineRecordingTap):
     """Capture a user-directed preview tap as a before/after verified visual step."""
+    routine_id = canonical_routine_key(routine_id)
     if routine_id not in CATALOG:
         raise HTTPException(404, "Unknown routine slot.")
     if any(item is None for item in (_capture_instance, _screen_from_bytes, _ocr_scan)):
@@ -513,6 +518,7 @@ def record_routine_tap(routine_id: str, payload: RoutineRecordingTap):
 @app.delete("/api/routines/{routine_id}/recording")
 def remove_routine_recording(routine_id: str):
     from .visual_routine_recorder import delete_recording
+    routine_id = canonical_routine_key(routine_id)
     if routine_id not in CATALOG:
         raise HTTPException(404, "Unknown routine slot.")
     return {"ok": delete_recording(routine_id), "routine_id": routine_id}
@@ -2715,7 +2721,7 @@ def monkey_emulator_auto_provision_all(payload: dict[str, Any], background_tasks
     try:
         worker.start()
     except Exception as exc:
-        _set_auto_setup_job(job_id, state="failed", stage="error", progress=100,
+        _set_auto_setup_job(job_id, state="failed", stage="error", progress=0,
                              message=f"Could not start Auto-Setup worker: {type(exc).__name__}.",
                              error=str(exc)[:700], error_type=type(exc).__name__)
     return {"job_id": job_id, "state": "queued", "stage": "queued", "progress": 0}
